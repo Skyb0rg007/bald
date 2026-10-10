@@ -55,3 +55,33 @@ fn commas_and_brackets_inside_quoted_names_are_literal() {
         ]
     );
 }
+
+#[test]
+fn multiline_unquoted_lists_keep_every_symbol() {
+    let library = parse("--- !tapi-tbd\ninstall-name: /root\nexports:\n  - symbols: [\n      _one,\n      _two, _three\n    ]\n").unwrap();
+    assert_eq!(
+        library.exports,
+        [b"_one".to_vec(), b"_two".to_vec(), b"_three".to_vec()]
+    );
+}
+
+#[test]
+fn escaped_quotes_and_comment_brackets_keep_record_boundaries() {
+    let library = parse("--- !tapi-tbd\n# [ ignored ' comment\ninstall-name: /root\nexports:\n  - symbols: [ '_one',\n      \"_comma,\\\"quoted\", '_doubled''quote', '_line\nbreak' ]\n").unwrap();
+    assert_eq!(
+        library.exports,
+        [
+            b"_one".to_vec(),
+            b"_comma,\\\"quoted".to_vec(),
+            b"_doubled''quote".to_vec(),
+            b"_line\nbreak".to_vec()
+        ]
+    );
+}
+
+#[test]
+fn hashes_inside_long_unquoted_names_stay_literal() {
+    let name = format!("_name{}", "#".repeat(65536));
+    let text = format!("--- !tapi-tbd\ninstall-name: /root\nexports:\n  - symbols: [ {name} ]\n");
+    assert_eq!(parse(&text).unwrap().exports, [name.into_bytes()]);
+}

@@ -358,8 +358,39 @@ fn tbd_delimiters(text: &str, records: bool) -> impl Iterator<Item = usize> + '_
     let mut quote = 0;
     let mut depth = 0usize;
     let mut comment = false;
+    let mut structure_at = None;
     std::iter::from_fn(move || {
         while offset < bytes.len() {
+            let tail = &bytes[offset..];
+            let next = if comment {
+                memchr::memchr(b'\n', tail)
+            } else if quote == b'"' {
+                memchr::memchr2(b'"', b'\\', tail)
+            } else if quote == b'\'' {
+                memchr::memchr(b'\'', tail)
+            } else if records {
+                // Retain the next structural byte across scalar delimiters
+                // so repeated quotes or hashes never rescan the suffix.
+                let at = match structure_at {
+                    Some(at) if at >= offset => at,
+                    _ => {
+                        let at =
+                            offset + memchr::memchr3(b'[', b']', b'\n', tail).unwrap_or(tail.len());
+                        structure_at = Some(at);
+                        at
+                    }
+                };
+                let end = (at + 1).min(bytes.len()) - offset;
+                memchr::memchr3(b'\'', b'"', b'#', &tail[..end])
+                    .or_else(|| (at < bytes.len()).then_some(at - offset))
+            } else {
+                memchr::memchr3(b',', b'\'', b'"', tail)
+            };
+            let Some(next) = next else {
+                offset = bytes.len();
+                return None;
+            };
+            offset += next;
             let at = offset;
             let byte = bytes[offset];
             offset += 1;
@@ -406,9 +437,14 @@ fn tbd_list(value: &str) -> impl Iterator<Item = &str> {
         .and_then(|rest| rest.strip_suffix(']'))
         .unwrap_or(value);
     let mut delimiters = tbd_delimiters(inner, false);
+    let unquoted = memchr::memchr2(b'\'', b'"', inner.as_bytes()).is_none();
+    let mut plain = inner.split(',');
     let mut start = 0;
     let mut done = false;
     std::iter::from_fn(move || {
+        if unquoted {
+            return plain.next().map(tbd_unquote);
+        }
         if done {
             return None;
         }
