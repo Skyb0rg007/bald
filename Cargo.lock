@@ -2494,6 +2494,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-output-io",
  "bald-resolve-types",
+ "bald-symbol-pattern",
  "rayon",
  "rustc-hash",
 ]

@@ -305,18 +305,31 @@ pub fn apply_section_order(
                 list.sort_unstable();
                 match section_order {
                     bald_args_elf::SectionOrder::Reverse => list.reverse(),
-                    // A seeded shuffle: the same seed gives the same link, so
-                    // a program that misbehaves under one can be relinked
-                    // exactly. splitmix64 over (seed, section, position) —
-                    // no state to thread, and deterministic per element.
                     bald_args_elf::SectionOrder::Shuffle(seed) => {
-                        let n = list.len();
-                        for i in (1..n).rev() {
-                            let j = (splitmix64(
-                                seed ^ ((output_section.get() as u64) << 32)
-                                    ^ (i as u64).wrapping_mul(0x9E37),
-                            ) % (i as u64 + 1)) as usize;
-                            list.swap(i, j);
+                        shuffle(&mut list, seed, output_section);
+                    }
+                    // Each rule moves only the sections it matches, among
+                    // the places they hold.
+                    bald_args_elf::SectionOrder::ShuffleMatching(rules) => {
+                        for &(glob, seed) in rules {
+                            let glob = bald_symbol_pattern::Pattern::parse(glob);
+                            let places: Vec<usize> = (0..list.len())
+                                .filter(|&at| {
+                                    let section = list[at].1;
+                                    let file = &files[section.file().index()];
+                                    let header = &file.sections[section.section().index()];
+                                    glob.matches(file.section_name(header))
+                                })
+                                .collect();
+                            let mut matched: Vec<_> = places.iter().map(|&at| list[at]).collect();
+                            if seed == u64::MAX {
+                                matched.reverse();
+                            } else {
+                                shuffle(&mut matched, seed, output_section);
+                            }
+                            for (&at, section) in places.iter().zip(matched) {
+                                list[at] = section;
+                            }
                         }
                     }
                     // Stable, so equal keys keep their input order.
@@ -502,4 +515,16 @@ pub fn apply_link_order(
         }
     }
     link_order_targets
+}
+
+/// A seeded shuffle: the same seed gives the same link, so a program that
+/// misbehaves under one can be relinked exactly. splitmix64 over (seed,
+/// section, position): no state to thread, and deterministic per element.
+fn shuffle<T>(list: &mut [T], seed: u64, output_section: OutputSectionId) {
+    for i in (1..list.len()).rev() {
+        let j = (splitmix64(
+            seed ^ ((output_section.get() as u64) << 32) ^ (i as u64).wrapping_mul(0x9E37),
+        ) % (i as u64 + 1)) as usize;
+        list.swap(i, j);
+    }
 }

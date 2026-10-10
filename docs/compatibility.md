@@ -322,7 +322,11 @@ their own sections below.
   the result in `--symbol-ordering-file` form.
 - `--reverse-sections` and `--shuffle-sections[=SEED]` perturb input order
   within output sections, except constructor arrays, `.eh_frame` and
-  `.init`/`.fini`. A seed reproduces its layout.
+  `.init`/`.fini`. A seed reproduces its layout. lld's
+  `--shuffle-sections=GLOB=SEED` moves only the input sections the glob
+  names, among their own places (`-1` reverses them); repeated, each rule
+  applies in turn. Seed 0 is a fixed seed, not lld's random one, and the
+  permutation is bald's own.
 
 ### Linker scripts
 

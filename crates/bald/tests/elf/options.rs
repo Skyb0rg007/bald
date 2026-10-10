@@ -917,6 +917,57 @@ fn reverse_and_shuffle_sections_change_order_but_not_the_program() {
     );
 }
 
+/// lld's `--shuffle-sections=GLOB=SEED`: only the sections the glob names
+/// move, among the places they hold; a seed of -1 reverses them.
+#[test]
+fn shuffle_sections_by_glob_moves_only_matching_sections() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "r.c",
+        "int fa(void){return 1;}\nint gb(void){return 2;}\n\
+         int fc(void){return 3;}\nint gd(void){return 4;}\n\
+         void _start(void){ int s = fa()+gb()+fc()+gd();\n\
+           __asm__ volatile(\"mov %0,%%edi; mov $60,%%eax; syscall\" :: \"r\"(s-10)\n\
+                            : \"edi\",\"eax\"); }\n",
+        FUNCTION_SECTIONS,
+    );
+    let order = |exe: &Path| -> Vec<String> {
+        let mut fns: Vec<(u64, String)> = ["fa", "gb", "fc", "gd"]
+            .iter()
+            .map(|n| (symbol_value(exe, n).unwrap(), n.to_string()))
+            .collect();
+        fns.sort();
+        fns.into_iter().map(|(_, n)| n).collect()
+    };
+    let plain = order(&t.link_ok(&[]));
+    let reversed = t.link_ok(&["--shuffle-sections=.text.g*=-1"]);
+    assert_eq!(run(&reversed).status.code(), Some(0));
+    let want: Vec<String> = plain
+        .iter()
+        .map(|name| match name.as_str() {
+            "gb" => "gd".to_string(),
+            "gd" => "gb".to_string(),
+            other => other.to_string(),
+        })
+        .collect();
+    assert_eq!(order(&reversed), want);
+    // A seed shuffles the matching sections only; the rest keep their place.
+    for seed in [1u32, 2, 3, 7] {
+        let exe = t.link_ok(&[&format!("--shuffle-sections=.text.g*={seed}")]);
+        assert_eq!(run(&exe).status.code(), Some(0), "seed {seed} did not run");
+        let got = order(&exe);
+        for (at, name) in plain.iter().enumerate() {
+            if name.starts_with('f') {
+                assert_eq!(&got[at], name, "seed {seed}: {got:?}");
+            }
+        }
+    }
+}
+
 /// `--compress-sections=<glob>=<scheme>`: the general form of
 /// `--compress-debug-sections`, for any non-allocated section, with the last
 /// matching rule winning.

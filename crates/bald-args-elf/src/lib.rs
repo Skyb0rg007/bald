@@ -16,6 +16,10 @@ pub enum SectionOrder {
     Reverse,
     /// Shuffled deterministically from this seed.
     Shuffle(u64),
+    /// lld's `--shuffle-sections=GLOB=SEED`, in order: the input sections
+    /// whose names match each glob shuffle among their own places, by its
+    /// seed, or reverse there for a seed of -1 (`u64::MAX`).
+    ShuffleMatching(&'static [(&'static str, u64)]),
     /// `--sort-section=name`: by input section name (a script's input
     /// descriptions sort as GNU ld rewrites them).
     SortByName,

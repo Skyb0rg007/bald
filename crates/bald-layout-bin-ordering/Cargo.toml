@@ -20,6 +20,7 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-output-io = { path = "../bald-output-io" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 

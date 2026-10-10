@@ -66,10 +66,23 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--reverse-sections" => state.elf_layout.section_order = SectionOrder::Reverse,
         "--shuffle-sections" => state.elf_layout.section_order = SectionOrder::Shuffle(0),
         s if s.starts_with("--shuffle-sections=") => {
-            state.elf_layout.section_order = SectionOrder::Shuffle(
-                parse_u64(&s["--shuffle-sections=".len()..])
-                    .map_err(|_| anyhow::anyhow!("{s}: bad seed"))?,
-            )
+            let value = &s["--shuffle-sections=".len()..];
+            let seed = |seed: &str| match seed {
+                "-1" => Ok(u64::MAX),
+                seed => parse_u64(seed).map_err(|_| anyhow::anyhow!("{s}: bad seed")),
+            };
+            state.elf_layout.section_order = match value.rsplit_once('=') {
+                // lld's form; each adds a rule after the earlier ones.
+                Some((glob, value)) => {
+                    let mut rules = match state.elf_layout.section_order {
+                        SectionOrder::ShuffleMatching(rules) => rules.to_vec(),
+                        _ => Vec::new(),
+                    };
+                    rules.push((&*Box::leak(glob.into()), seed(value)?));
+                    SectionOrder::ShuffleMatching(Vec::leak(rules))
+                }
+                None => SectionOrder::Shuffle(seed(value)?),
+            }
         }
         // --compress-sections=<glob>=<zlib|zstd|none>: the general form
         // of --compress-debug-sections. Last matching rule wins, as in
