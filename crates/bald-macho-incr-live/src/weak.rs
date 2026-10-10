@@ -3,7 +3,7 @@
 //! that loses is not placed, and references reach the winner.
 
 use bald_macho_core::Def;
-use bald_macho_incr_state::Global;
+use bald_macho_incr_state::{Global, GlobalState};
 use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -65,6 +65,15 @@ pub fn choose_weak<'state>(
                             .is_some_and(|&(object, _)| old[object] as u32 != global.definer) =>
                 {
                     return Err(format!("another copy of weak {} would win", global.name));
+                }
+                // A changed object's strong copy turned weak: an unchanged
+                // object's weak copy, which lost to it and which the image
+                // does not record, may come first in link order.
+                Some(global) if global.addr != 0 && global.flags & GlobalState::WEAK == 0 => {
+                    return Err(format!(
+                        "{} is weak now, and an earlier weak copy may win",
+                        global.name
+                    ));
                 }
                 _ => copies.first().copied(),
             }

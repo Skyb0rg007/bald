@@ -1566,3 +1566,37 @@ fn null_links_keep_load_reports() {
     let rule = std::fs::read_to_string(&dep).unwrap();
     assert!(rule.contains("main.o") && rule.contains("libf.a"), "{rule}");
 }
+
+/// A strong definition turning weak while an earlier object's weak copy
+/// lost to it: the full link now takes that earlier copy, which the image
+/// does not record, so the edit links in full rather than keep the edited
+/// copy.
+#[test]
+fn incremental_strong_definitions_turning_weak_link_in_full() {
+    let Some(p) = Project::bare() else { return };
+    let main = p.object(
+        "main.c",
+        "int printf(const char *, ...);\nint f(int);\n\
+         __attribute__((weak)) int g(int x) { return x; }\n\
+         int main(int argc, char **argv) { printf(\"%d\\n\", g(f(argc))); return 0; }\n",
+    );
+    let early = p.object(
+        "early.c",
+        "__attribute__((weak, visibility(\"hidden\"), noinline)) int f(int x) { return x + 71; }\n",
+    );
+    let late = |weak: &str| {
+        p.object(
+            "late.c",
+            &format!("{weak} __attribute__((noinline)) int f(int x) {{ return x + 46; }}\n"),
+        )
+    };
+    let (_, stats) = link_incremental(&p, &[&main, &early, &late("")], true);
+    assert!(!patched(&stats), "{stats}");
+    p.settle();
+    let late = late("__attribute__((weak))");
+    let (out, stats) = link_incremental(&p, &[&main, &early, &late], true);
+    assert!(!patched(&stats), "{stats}");
+    if can_execute_macho() {
+        assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "72\n");
+    }
+}
