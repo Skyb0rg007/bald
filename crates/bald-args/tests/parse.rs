@@ -3,7 +3,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use bald_args_common::{IcfArg, InputKind};
-use bald_args_elf::{HashStyle, OutputKind, SortCommon};
+use bald_args_elf::{DebugCompress, HashStyle, OutputKind, SortCommon, UndefAction, Unresolved};
 use bald_args_types::Args;
 
 use bald_elf::{DF_1_GROUP, DF_1_ORIGIN, DF_ORIGIN};
@@ -1210,4 +1210,70 @@ fn arm_load_erratum_options_take_gnu_ld_values() {
         ok(&["--out-implib=new.o", "a.o"]).elf.linking.out_implib,
         None
     );
+}
+
+/// GNU ld reads a multi-letter option with one dash as the long option
+/// (getopt's long-only mode): `-eh-frame-hdr` is `--eh-frame-hdr`, not the
+/// entry symbol `h-frame-hdr`. Short-option clusters that name no long
+/// option keep their meaning, and names starting with `o` need two dashes.
+#[test]
+fn single_dash_long_options_are_long_options() {
+    let a = ok(&[
+        "-eh-frame-hdr",
+        "-emit-relocs",
+        "-disable-new-dtags",
+        "-entry=start",
+        "-allow-shlib-undefined",
+        "-fatal-warnings",
+        "-no-undefined-version",
+        "-warn-unresolved-symbols",
+        "-compress-debug-sections=zlib",
+        "-cref",
+        "-no-demangle",
+        "-unresolved-symbols",
+        "ignore-all",
+        "a.o",
+    ]);
+    assert_eq!(a.common.entry, "start");
+    assert!(a.elf.layout.eh_frame_hdr);
+    assert!(a.elf.optimization.emit_relocs);
+    assert!(a.elf.dynamic.legacy_rpath);
+    assert!(a.elf.linking.allow_shlib_undefined);
+    assert!(a.common.fatal_warnings);
+    assert!(a.elf.dynamic.no_undefined_version);
+    assert_eq!(a.elf.linking.undef_action, UndefAction::Warn);
+    assert_eq!(a.elf.layout.compress_debug, DebugCompress::Zlib);
+    assert!(a.elf.diagnostics.cref);
+    assert_eq!(a.elf.linking.unresolved, Unresolved::IgnoreAll);
+    assert_eq!(paths(&a), ["F:a.o"]);
+    let a = ok(&[
+        "-enable-new-dtags",
+        "-entry",
+        "go",
+        "-noinhibit-exec",
+        "a.o",
+    ]);
+    assert_eq!(a.common.entry, "go");
+    assert!(!a.elf.dynamic.legacy_rpath);
+    assert_eq!(a.elf.linking.undef_action, UndefAction::ReportOnly);
+    assert_eq!(
+        ok(&["-error-unresolved-symbols", "a.o"])
+            .elf
+            .linking
+            .undef_action,
+        UndefAction::Fail
+    );
+    // Clusters gcc and others pass stay short options.
+    let a = ok(&[
+        "-estart",
+        "-m",
+        "elf_x86_64",
+        "-znow",
+        "-lc",
+        "-omagic",
+        "a.o",
+    ]);
+    assert_eq!(a.common.entry, "start");
+    assert_eq!(a.common.output, PathBuf::from("magic"));
+    assert_eq!(paths(&a), ["L:c", "F:a.o"]);
 }

@@ -183,6 +183,7 @@ dependencies = [
  "bald-args-parse-c",
  "bald-args-pe-options",
  "bald-args-script",
+ "bald-args-spelling",
  "bald-args-state",
  "bald-args-types",
  "bald-args-values",
@@ -335,6 +336,10 @@ dependencies = [
  "bald-script-types",
  "bald-version-script",
 ]
+
+[[package]]
+name = "bald-args-spelling"
+version = "0.1.0"
 
 [[package]]
 name = "bald-args-state"

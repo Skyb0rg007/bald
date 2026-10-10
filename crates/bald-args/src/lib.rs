@@ -21,11 +21,12 @@ use bald_args_elf::{
 };
 use bald_args_types::Args;
 
+use bald_args_spelling::canonical_option;
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
     OptimizationState, ParseAction, ParseState, PrintRequest, ScriptState,
 };
-use bald_args_values::{VERSION, canonical_option, expand_sysroot_path, print_text};
+use bald_args_values::{VERSION, expand_sysroot_path, print_text};
 
 /// `Continue` carries a link to execute; `Break` carries the complete stdout
 /// response requested by an informational option such as `--help`.
@@ -109,8 +110,14 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             continue;
         }
         // ld's styles all name a demangler; only `none` turns it off.
-        if arg == "--demangle" || arg == "--no-demangle" || arg.starts_with("--demangle=") {
-            diagnostics.set_demangle(arg != "--no-demangle" && arg != "--demangle=none");
+        // With one dash too, as ld takes every multi-letter option; a bare
+        // `-demangle` is left to ld64's arm (which also demangles).
+        let name = (arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))).unwrap_or(arg);
+        if (name == "demangle" && arg.starts_with("--"))
+            || name == "no-demangle"
+            || name.starts_with("demangle=")
+        {
+            diagnostics.set_demangle(name != "no-demangle" && name != "demangle=none");
             continue;
         }
         if lto::handle(arg, argv, &mut state)? {
