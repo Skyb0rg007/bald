@@ -67,15 +67,28 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     let machine = u16_at(data, header).context(MALFORMED)?;
     let sections = usize::from(u16_at(data, header + 2).context(MALFORMED)?);
     let optional = header + 20;
-    let section_table = optional + usize::from(u16_at(data, header + 16).context(MALFORMED)?);
-    let directories = match u16_at(data, optional).context(MALFORMED)? {
-        0x10b => optional + 92,
-        0x20b => optional + 108,
+    let optional_size = usize::from(u16_at(data, header + 16).context(MALFORMED)?);
+    let section_table = optional + optional_size;
+    let optional_data = data.get(optional..section_table).context(MALFORMED)?;
+    let directories = match u16_at(optional_data, 0).context(MALFORMED)? {
+        0x10b => 92,
+        0x20b => 108,
         magic => bail!("unknown PE optional-header magic {magic:#06x}"),
     };
-    if u32_at(data, directories).context(MALFORMED)? < 1 {
+    let directory_count = u32_at(optional_data, directories).context(MALFORMED)? as usize;
+    let directory_end = directory_count
+        .checked_mul(8)
+        .and_then(|size| (directories + 4).checked_add(size))
+        .context(MALFORMED)?;
+    if directory_end > optional_data.len() {
+        bail!("PE data directories exceed the optional header");
+    }
+    data.get(section_table..section_table + sections * 40)
+        .context(MALFORMED)?;
+    if directory_count == 0 {
         return Ok(None);
     }
+    let directories = optional + directories;
     let export_rva = u32_at(data, directories + 4).context(MALFORMED)?;
     let mut export_size = u32_at(data, directories + 8).context(MALFORMED)?;
     if export_size == 0 {
@@ -90,8 +103,14 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
         let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(8)];
         let size = u32_at(data, at + 8).context(MALFORMED)?;
         let address = u32_at(data, at + 12).context(MALFORMED)?;
+        let raw_size = u32_at(data, at + 16).context(MALFORMED)?;
         let raw = u32_at(data, at + 20).context(MALFORMED)?;
-        let range = (address, address.wrapping_add(size));
+        let range = (
+            address,
+            address
+                .checked_add(size)
+                .context("PE section address range overflows")?,
+        );
         match name {
             b".data" => data_range = range,
             b".rdata" => rdata = range,
@@ -100,7 +119,11 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
         }
         if export_at.is_none() && address <= export_rva && export_rva - address < size {
             export_at = Some(raw as usize + (export_rva - address) as usize);
-            export_size = export_size.min(size - (export_rva - address));
+            let delta = export_rva - address;
+            let remaining = raw_size
+                .checked_sub(delta)
+                .context("PE export directory lies outside section raw bytes")?;
+            export_size = export_size.min(size - delta).min(remaining);
         }
     }
     let export_at = export_at.context("the PE export directory lies in no section")?;
@@ -127,7 +150,11 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     let within = |rva: u32, (start, end): (u32, u32)| rva >= start && rva < end;
     let mut exports = Vec::with_capacity(count.min(65536) as usize);
     for i in 0..count {
-        let entry = |table: u32| word(table.wrapping_add(i.wrapping_mul(4)));
+        let entry = |table: u32| {
+            i.checked_mul(4)
+                .and_then(|index| table.checked_add(index))
+                .and_then(word)
+        };
         let export =
             string(entry(names).context(MALFORMED)?).context("cannot read a PE export name")?;
         if export.is_empty() {
@@ -185,6 +212,7 @@ mod tests {
             image[at..at + name.len()].copy_from_slice(name.as_bytes());
             image[at + 8..at + 12].copy_from_slice(&0x200u32.to_le_bytes());
             image[at + 12..at + 16].copy_from_slice(&address.to_le_bytes());
+            image[at + 16..at + 20].copy_from_slice(&0x200u32.to_le_bytes());
             image[at + 20..at + 24].copy_from_slice(&0x200u32.to_le_bytes());
         }
         // The export directory, read from file offset 0x200.
@@ -261,5 +289,37 @@ mod tests {
         let mut empty = image;
         empty[0x58 + 116..0x58 + 120].fill(0);
         assert!(import_library(&empty).unwrap().is_none());
+    }
+    #[test]
+    fn optional_headers_cannot_borrow_directory_fields_from_sections() {
+        for size in [0u16, 2, 108, 110] {
+            let mut image = dll(&["run"], &[0x1000]);
+            image[0x54..0x56].copy_from_slice(&size.to_le_bytes());
+            image[0x58 + 108..0x58 + 112].fill(0);
+            assert!(import_library(&image).is_err(), "optional size {size}");
+        }
+    }
+
+    #[test]
+    fn declared_directory_count_must_fit_the_optional_header() {
+        let mut image = dll(&["run"], &[0x1000]);
+        image[0x58 + 108..0x58 + 112].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(import_library(&image).is_err());
+    }
+
+    #[test]
+    fn export_directory_cannot_read_past_the_sections_raw_bytes() {
+        let mut image = dll(&["run"], &[0x1000]);
+        let section = 0x58 + 240 + 2 * 40;
+        image[section + 16..section + 20].copy_from_slice(&40u32.to_le_bytes());
+        assert!(import_library(&image).is_err());
+    }
+
+    #[test]
+    fn the_entire_section_table_must_fit_even_without_exports() {
+        let mut image = dll(&["run"], &[0x1000]);
+        image[0x46..0x48].copy_from_slice(&u16::MAX.to_le_bytes());
+        image[0x58 + 116..0x58 + 120].fill(0);
+        assert!(import_library(&image).is_err());
     }
 }
