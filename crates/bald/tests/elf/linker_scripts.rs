@@ -1425,20 +1425,37 @@ fn linker_script_region_overflow_is_an_error() {
     assert!(err.contains("ram") && err.contains("overflow"), "{err}");
 }
 
+/// A script read as an input file that describes output sections: GNU ld
+/// warns that `-T` was probably meant, and lld applies it as `-T` would,
+/// which bald follows. A second SECTIONS script is still an error.
 #[test]
-fn a_positional_script_with_sections_says_to_pass_it_with_dash_t() {
-    // A positional script is read for INPUT/GROUP only (like glibc's libc.so
-    // stub); one with SECTIONS must come through -T.
-    let t = TestDir::new();
-    let path = write_file(&t, "full.ld", "SECTIONS { .text : { *(.text) } }");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["-o", "/dev/null"])
-        .arg(&path)
-        .output()
-        .unwrap();
+fn a_positional_script_with_sections_applies_like_dash_t() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "pos.s",
+        ".globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 7\n.data\n.quad 1\n",
+        &[],
+    );
+    let layout = "SECTIONS { . = 0x500000; .text : { *(.text) } .myfoo : { *(.foo) } \
+                  .data : { *(.data) } }\n";
+    let path = write_file(&t, "full.ld", layout);
+    let (positional, out) = t.link(&[path.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    assert!(err.contains("did you forget -T"), "{err}");
+    let positional_bytes = std::fs::read(&positional).unwrap();
+    let (dash_t, out) = t.link(&["-T", path.to_str().unwrap()]);
+    assert!(out.status.success());
+    assert_eq!(positional_bytes, std::fs::read(&dash_t).unwrap());
+    let sections = readelf_stdout(&["-SW"], &dash_t);
+    assert!(sections.contains(".myfoo"), "{sections}");
+    let (_, out) = t.link(&["-T", path.to_str().unwrap(), path.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
-    assert!(err.contains("-T"), "{err}");
+    assert!(err.contains("a second linker script"), "{err}");
 }
 
 #[test]

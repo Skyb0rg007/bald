@@ -413,10 +413,15 @@ their own sections below.
   link's symbols included, as top-level script assignments: like a `-T`
   script's, an absolute one may be reached PC-relative from a PIE.
   `OUTPUT_FORMAT`/`OUTPUT_ARCH` there are ignored; a `-r` link takes only
-  constant assignments from one.
+  constant assignments from one. A `SECTIONS` command describing output
+  sections there draws GNU ld's "did you forget -T?" warning and, as in lld,
+  becomes the layout as with `-T` (GNU ld adds it to its default script
+  instead); a second `SECTIONS` script is an error.
 - `ADDR`, `LOADADDR`, `SIZEOF` and `ALIGNOF` of a section that does not exist
   are ld's "undefined section" error only where they are evaluated: an
-  untaken `?:` arm or an unused `PROVIDE` may name anything.
+  untaken `?:` arm or an unused `PROVIDE` may name anything. The sections the
+  linker makes when a link needs them (`.got`, `.got.plt`, `.dynamic`, ...)
+  always exist for these, empty if the link made none, as in GNU ld and lld.
 - Pattern matching is indexed and binning stays parallel.
 
 ### Layout control

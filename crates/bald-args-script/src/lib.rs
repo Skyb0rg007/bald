@@ -406,7 +406,12 @@ pub fn implicit_script_args<'arg>(
     args: &bald_args_elf::LinkArgs<'_, 'arg>,
     scripts: &mut Vec<bald_input_script::ImplicitScript>,
 ) -> Result<Option<(bald_args_common::CommonArgs<'arg>, bald_args_elf::ElfArgs)>> {
-    scripts.retain(|s| s.entry.is_some() || !s.externs.is_empty() || !s.assignments.is_empty());
+    scripts.retain(|s| {
+        s.entry.is_some()
+            || !s.externs.is_empty()
+            || !s.assignments.is_empty()
+            || s.sections.is_some()
+    });
     if scripts.is_empty() {
         return Ok(None);
     }
@@ -426,7 +431,10 @@ pub fn apply_implicit_scripts(
     scripts: Vec<bald_input_script::ImplicitScript>,
 ) -> Result<()> {
     let mut assigns = Vec::new();
-    for script in scripts {
+    for mut script in scripts {
+        if let Some(layout) = script.sections.take() {
+            replace_layout(elf, common, &script.path, layout)?;
+        }
         if let Some(entry) = script.entry
             && !common.entry_explicit
         {
@@ -466,6 +474,49 @@ pub fn apply_implicit_scripts(
         set_address_overrides(sections.as_mut().unwrap(), starts, common.image_base);
     }
     elf.script.script_sections = sections.map(std::sync::Arc::new);
+    Ok(())
+}
+
+/// An input script's SECTIONS command. GNU ld warns that `-T` was likely
+/// meant (and adds it to its default script); lld, which bald follows,
+/// applies it as `-T` would. Assignments `--defsym` made into a script of
+/// their own move into it.
+fn replace_layout(
+    elf: &mut bald_args_elf::ElfArgs,
+    common: &bald_args_common::CommonArgs<'_>,
+    path: &str,
+    mut layout: Sections,
+) -> Result<()> {
+    eprintln!("bald: warning: {path} contains output sections; did you forget -T?");
+    let previous = elf.script.script_sections.take();
+    if let Some(previous) = previous {
+        if !elf.script.defsyms_only {
+            bail!("{path}: a second linker script with a SECTIONS command");
+        }
+        let assigns = (previous.commands.iter())
+            .filter_map(|command| match command {
+                Command::Assign(assign) => Some(assign.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut wrapped = Some(layout);
+        append_assignments(&mut wrapped, assigns);
+        layout = wrapped.unwrap_or_else(|| unreachable!());
+    }
+    elf.script.defsyms_only = false;
+    set_address_overrides(&mut layout, &elf.layout.section_start, common.image_base);
+    if elf.linking.orphan_handling == bald_args_elf::OrphanHandling::Discard {
+        layout.set_discard_orphans();
+    }
+    if let order @ (bald_args_elf::SectionOrder::SortByName
+    | bald_args_elf::SectionOrder::SortByAlignment) = elf.layout.section_order
+    {
+        bald_script_sort_section::apply(
+            &mut layout,
+            order == bald_args_elf::SectionOrder::SortByAlignment,
+        );
+    }
+    elf.script.script_sections = Some(std::sync::Arc::new(layout));
     Ok(())
 }
 

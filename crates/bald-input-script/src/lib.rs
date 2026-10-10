@@ -6,8 +6,9 @@
 //! [`ImplicitScript`], since it changes options that were settled before
 //! any input was opened.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_script_expr::Assign;
+use bald_script_sections::Sections;
 use bald_script_types::Script;
 
 /// What an implicit script asks of the link besides its files.
@@ -20,6 +21,9 @@ pub struct ImplicitScript {
     /// Assignments outside SECTIONS (`PROVIDE` and `HIDDEN` too), which
     /// join the link's top-level script assignments as `--defsym`'s do.
     pub assignments: Vec<Assign>,
+    /// A SECTIONS command that describes output sections: GNU ld warns
+    /// that `-T` was probably meant, and lld applies it as `-T` would.
+    pub sections: Option<Sections>,
 }
 
 /// Parse text that may be a linker script. Returns None for data that
@@ -45,25 +49,27 @@ pub fn parse(data: &[u8]) -> Result<Option<Script>> {
 
 /// What `script` asks of the link besides its files. OUTPUT_FORMAT and
 /// OUTPUT_ARCH are accepted and ignored: the objects decide the output's
-/// architecture. A SECTIONS command is refused: only `-T` makes a script
-/// the layout. (A `-T` script that only lists files is expanded here too,
-/// after its other commands were applied with the options.)
+/// architecture. A SECTIONS command that describes output sections travels
+/// whole, to become the layout as a `-T` script's would. (A `-T` script
+/// that only lists files is expanded here too, after its other commands
+/// were applied with the options.)
 pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
-    let assignments = match &script.sections {
-        None => Vec::new(),
-        Some(sections) => match sections.only_assignments() {
-            Some(assignments) => assignments.into_iter().cloned().collect(),
-            None => bail!(
-                "{path}: this linker script has a SECTIONS command; pass it as \
-                 `-T {path}` so its layout applies"
-            ),
-        },
+    let assignments = (script.sections.as_ref()).map(|sections| {
+        sections
+            .only_assignments()
+            .map(|a| a.into_iter().cloned().collect())
+    });
+    let (assignments, sections) = match assignments {
+        None => (Vec::new(), None),
+        Some(Some(assignments)) => (assignments, None),
+        Some(None) => (Vec::new(), script.sections.take()),
     };
     Ok(ImplicitScript {
         path: path.to_string(),
         entry: script.entry.take(),
         externs: std::mem::take(&mut script.externs),
         assignments,
+        sections,
     })
 }
 
@@ -122,6 +128,7 @@ mod tests {
         let mut layout = parse(b"SECTIONS { .text : { *(.text) } }")
             .unwrap()
             .unwrap();
-        assert!(directives("l.ld", &mut layout).is_err());
+        let found = directives("l.ld", &mut layout).unwrap();
+        assert!(found.sections.is_some() && found.assignments.is_empty());
     }
 }
