@@ -1,7 +1,7 @@
 //! The native LTO helper, built on demand.
 //!
 //! Cargo does not build the helper: it is C++ compiled against a shared LLVM
-//! SDK. The first test binary that needs it runs scripts/build-lto-adapter.py
+//! SDK. The first test binary that needs it runs the bald-lto-build Rust tool
 //! into the profile directory beside `bald` (where bald's own discovery
 //! looks), holding a lock so parallel test binaries build it once. A stamp
 //! of the toolchain and the adapter sources makes later runs reuse it.
@@ -12,7 +12,7 @@
 
 use crate::llvm_config_program;
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     fs::File,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
@@ -74,7 +74,7 @@ fn skip(why: &str) -> Option<PathBuf> {
     );
     eprintln!(
         "skipping: native LTO helper unavailable: {why}; build it with \
-         scripts/build-lto-adapter.py --install-dir <target>/<profile>, or set BALD_TEST_LTO_ADAPTER"
+         cargo run --locked -p bald-lto-build -- --install-dir <target>/<profile>, or set BALD_TEST_LTO_ADAPTER"
     );
     None
 }
@@ -110,8 +110,7 @@ fn build(binary: &Path, program: &OsStr) -> Option<PathBuf> {
     let helper = dir.join(format!("{prefix}{HELPER_STEM}-{major}{suffix}"));
     let stamp_path = helper.with_extension("stamp");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let script = root.join("scripts/build-lto-adapter.py");
-    let stamp = stamp(&root, &script, program, &version);
+    let stamp = stamp(&root, program, &version);
 
     let lock = File::create(dir.join(".bald-lto-helper.lock")).unwrap();
     lock.lock().unwrap();
@@ -122,20 +121,11 @@ fn build(binary: &Path, program: &OsStr) -> Option<PathBuf> {
         "building the native LTO helper {} with {shown} (LLVM {version})",
         helper.display()
     );
-    let python = ["python3", "python"]
-        .into_iter()
-        .find(|python| {
-            Command::new(python)
-                .arg("--version")
-                .output()
-                .is_ok_and(|output| output.status.success())
-        })
-        .map(OsString::from);
-    let Some(python) = python else {
-        return skip("no python3 to run scripts/build-lto-adapter.py");
-    };
-    let output = Command::new(python)
-        .arg(&script)
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args(["run", "--quiet", "--locked", "--manifest-path"])
+        .arg(root.join("Cargo.toml"))
+        .args(["-p", "bald-lto-build", "--"])
         .arg("--llvm-config")
         .arg(program)
         .arg("--install-dir")
@@ -144,7 +134,7 @@ fn build(binary: &Path, program: &OsStr) -> Option<PathBuf> {
         .unwrap();
     assert!(
         output.status.success() && helper.is_file(),
-        "scripts/build-lto-adapter.py --llvm-config {shown} --install-dir {} failed:\n{}{}",
+        "bald-lto-build --llvm-config {shown} --install-dir {} failed:\n{}{}",
         dir.display(),
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
@@ -153,19 +143,24 @@ fn build(binary: &Path, program: &OsStr) -> Option<PathBuf> {
     Some(helper)
 }
 
-/// What the helper was built from: the toolchain, the build script, and the
+/// What the helper was built from: the toolchain, the Rust build tool, and the
 /// adapter sources.
-fn stamp(root: &Path, script: &Path, program: &OsStr, version: &str) -> String {
+fn stamp(root: &Path, program: &OsStr, version: &str) -> String {
     let mut hasher = DefaultHasher::new();
-    std::fs::read(script).unwrap().hash(&mut hasher);
-    let sources = root.join("crates/bald-llvm-lto/adapter");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&sources)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
+    let mut files = vec![
+        root.join("Cargo.lock"),
+        root.join("crates/bald-lto-build/Cargo.toml"),
+    ];
+    for directory in ["crates/bald-lto-build/src", "crates/bald-llvm-lto/adapter"] {
+        files.extend(
+            std::fs::read_dir(root.join(directory))
+                .unwrap()
+                .map(|entry| entry.unwrap().path()),
+        );
+    }
     files.sort();
     for file in files {
-        file.file_name().hash(&mut hasher);
+        file.strip_prefix(root).unwrap().hash(&mut hasher);
         std::fs::read(&file).unwrap().hash(&mut hasher);
     }
     let prefix = config(program, &["--prefix"]).unwrap_or_default();

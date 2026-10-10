@@ -117,7 +117,7 @@ fi
 
 # --- native LTO helper ----------------------------------------------------
 # Cargo does not build libbald-lto. The LTO tests build it on first use
-# (bald-test-support-lto runs scripts/build-lto-adapter.py with llvm-config,
+# (bald-test-support-lto runs bald-lto-build with llvm-config,
 # or $LLVM_CONFIG, into the profile directory beside bald) and skip with a
 # "skipping:" line when no shared LLVM SDK is installed.
 if command -v llvm-config >/dev/null 2>&1 || command -v llvm-config-18 >/dev/null 2>&1; then

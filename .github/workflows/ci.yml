@@ -241,6 +241,8 @@ jobs:
         run: cargo build --release --locked -p bald
       - name: Workspace unit tests
         run: cargo test --profile ci-test --workspace --lib --bins --locked -- --nocapture
+      - name: LTO helper builder tests
+        run: cargo test --profile ci-test --locked -p bald-lto-build -- --nocapture
       - name: Native PE integration tests
         env:
           BALD_REQUIRE_PE_LTO: "1"

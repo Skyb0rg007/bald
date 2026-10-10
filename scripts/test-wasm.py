@@ -2834,9 +2834,10 @@ counter:
         self.assertNotEqual(result.returncode,0)
         self.assertIn('cannot load',result.stderr)
         self.assertEqual(out.read_bytes(),previous)
-        script=Path(__file__).resolve().with_name('build-lto-adapter.py')
+        manifest=Path(__file__).resolve().parent.parent/'Cargo.toml'
         previous=installed.stat().st_ino
-        failed=run(sys.executable,script,'--cxx','/bin/false','--output',installed,ok=False)
+        failed=run('cargo','run','--quiet','--locked','--manifest-path',manifest,'-p','bald-lto-build','--',
+                   '--cxx','/bin/false','--output',installed,ok=False)
         self.assertNotEqual(failed.returncode,0)
         self.assertEqual(installed.stat().st_ino,previous)
         self.assertEqual(installed.read_bytes(),worker.read_bytes())
@@ -2963,7 +2964,7 @@ counter:
     def test_resolution_lto_controls(self):
         worker = LTO_HELPER
         if not worker.is_file():
-            self.skipTest('build scripts/build-lto-adapter.py to test LLVM resolution controls')
+            self.skipTest('run cargo run --locked -p bald-lto-build -- to test LLVM resolution controls')
         for mode in ['full','thin']:
             a=self.obj('worker_a','extern int twice(int); int result(int x){return twice(x)+2;}', '-flto='+mode)
             b=self.obj('worker_b','int twice(int x){return x*2;}', '-flto='+mode)
@@ -2989,7 +2990,7 @@ counter:
     def test_distributed_thinlto_and_cache_policy(self):
         worker=LTO_HELPER
         if not worker.is_file():
-            self.skipTest('build scripts/build-lto-adapter.py to test distributed ThinLTO')
+            self.skipTest('run cargo run --locked -p bald-lto-build -- to test distributed ThinLTO')
         a=self.obj('distributed_a','extern int twice(int); int result(int x){return twice(x)+2;}','-flto=thin')
         b=self.obj('distributed_b','int twice(int x){return x*2;}','-flto=thin')
         for linker in [BINARY,LLD]:

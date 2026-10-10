@@ -1,0 +1,50 @@
+//! Build Bald's in-process LLVM helper without a Python interpreter.
+
+mod build;
+mod options;
+mod verify;
+
+use anyhow::{Context, Result, ensure};
+use options::{Action, Options};
+use std::path::Path;
+
+fn run() -> Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--verify") {
+        ensure!(args.len() == 4, "--verify requires LIBRARY VERSION SDK_BIN");
+        return verify::check(
+            Path::new(&args[1]),
+            args[2].to_str().context("LLVM version is not UTF-8")?,
+            Path::new(&args[3]),
+        );
+    }
+    match Options::parse(args)? {
+        Action::Help => println!(
+            "Build the in-process LLVM helper against a shared LLVM SDK.\n\
+             Usage: bald-lto-build [OPTIONS]\n\n\
+             --llvm-config PATH  SDK configuration tool (default: llvm-config)\n\
+             --cxx PATH          C++ compiler (default: SDK's clang++)\n\
+             --output PATH       Exact helper path (default: target/ci-test/{}bald-lto{})\n\
+             --install-dir DIR   Install a versioned helper; excludes --output\n\
+             -h, --help          Show this help",
+            std::env::consts::DLL_PREFIX,
+            std::env::consts::DLL_SUFFIX,
+        ),
+        Action::Build(options) => {
+            let output = build::helper(&options)?;
+            println!(
+                "{}: LLVM {} shared helper",
+                output.path.display(),
+                output.version
+            );
+        }
+    }
+    Ok(())
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("bald-lto-build: {error:#}");
+        std::process::exit(1);
+    }
+}

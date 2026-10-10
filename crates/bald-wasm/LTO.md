@@ -39,11 +39,12 @@ strict. `--verbose` reports the selected manifest.
 ## Building the helper
 
 ```sh
-uv run --managed-python --script scripts/build-lto-adapter.py --llvm-config llvm-config \
+cargo run --locked -p bald-lto-build -- --llvm-config llvm-config \
   --install-dir target/release
 ```
 
-The SDK must provide LLVM as a shared library. The compiler defaults to the
+The Rust build tool needs no Python interpreter. The SDK must provide LLVM as
+a shared library. The compiler defaults to the
 SDK's `clang++` (`--cxx` overrides). The helper is published only after it
 compiles and passes a load and version check, so a failed build leaves the
 installed helper untouched. Without `--install-dir` or `--output` it is written

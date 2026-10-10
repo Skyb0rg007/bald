@@ -2,7 +2,7 @@
 
 Discovers the shared C++ LTO helper and builds requests for synchronous,
 in-process compilation. `--lto-adapter=PATH` or `BALD_LTO_ADAPTER` selects the
-library explicitly; build it with `scripts/build-lto-adapter.py`.
+library explicitly; build it with `cargo run --locked -p bald-lto-build --`.
 [LTO.md](../bald-wasm/LTO.md) covers discovery order and packaging.
 
 The helper and libLTO must return the same LLVM-owned version-string address,

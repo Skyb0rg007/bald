@@ -1259,7 +1259,7 @@ and data exports, rebasing).
   caches are namespaced by backend arguments. ELF uses `--plugin-opt`
   instead.
 - **LTO helper.** Mach-O and PE need the matching LLVM shared helper:
-  `python3 scripts/build-lto-adapter.py --llvm-config /path/to/llvm-config`.
+  `cargo run --locked -p bald-lto-build -- --llvm-config /path/to/llvm-config`.
   Release Windows LLVM links `LTO.dll` statically, so on Windows
   `scripts/build-pe-llvm-sdk.py` builds LLVM as a DLL with `LTO.dll` and the
   helper together; put its `bin` first on `PATH`.

@@ -12,7 +12,7 @@ manually dispatched **WebAssembly acceptance** workflow
 ```sh
 cargo test -p bald-wasm
 cargo build --profile ci-test -p bald -p bald-wasm
-uv run --managed-python --script scripts/build-lto-adapter.py
+cargo run --locked -p bald-lto-build --
 uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald-wasm
 BALD_WASM_ARGS=--wasm uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald
 ```

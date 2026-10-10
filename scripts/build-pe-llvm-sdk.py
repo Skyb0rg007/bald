@@ -74,7 +74,8 @@ def main():
         except OSError:
             shutil.copy2(source, target)
     # The helper follows the checkout, so rebuild it even over a cached runtime.
-    subprocess.run([sys.executable, str(ROOT/'scripts/build-lto-adapter.py'), '--llvm-config', str(llvm_config),
+    subprocess.run(['cargo', 'run', '--quiet', '--locked', '--manifest-path', str(ROOT/'Cargo.toml'),
+                    '-p', 'bald-lto-build', '--', '--llvm-config', str(llvm_config),
                     '--cxx', str(llvm_bin/'clang++.exe'), '--install-dir', str(install/'bin')], check=True)
     # Bald accepts the helper only when it shares LTO.dll's loaded runtime.
     helper = install/'bin'/f"bald-lto-{TAG.removeprefix('llvmorg-').split('.')[0]}.dll"

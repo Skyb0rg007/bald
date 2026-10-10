@@ -197,7 +197,7 @@ impl Options {
                 }
             }
         }
-        let message = format!("LTO requires a shared helper matching libLTO ({version}); build scripts/build-lto-adapter.py with the matching --llvm-config and pass --lto-adapter=PATH{}",
+        let message = format!("LTO requires a shared helper matching libLTO ({version}); run cargo run --locked -p bald-lto-build -- with the matching --llvm-config and pass --lto-adapter=PATH{}",
             if rejected.is_empty() { String::new() } else { format!("; rejected: {}", rejected.join(", ")) });
         // A helper that fails to load is a broken installation, not a missing one.
         if broken {

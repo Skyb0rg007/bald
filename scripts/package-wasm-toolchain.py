@@ -44,7 +44,7 @@ def main():
     if output.exists():
         parser.error('--output must not exist; build a new package before replacing an installation')
     host_tools = {'linux': ['ldd', 'patchelf'], 'darwin': ['otool', 'install_name_tool', 'codesign'], 'win32': []}[sys.platform]
-    for tool in [*(['cargo'] if not args.binaries_dir else []), args.llvm_config, *host_tools]:
+    for tool in ['cargo', args.llvm_config, *host_tools]:
         if not shutil.which(tool):
             parser.error(f'required build tool not found: {tool}')
     version = run(args.llvm_config, '--version')
@@ -94,7 +94,8 @@ def main():
             (bindir/'wasm-ld').symlink_to('bald-wasm')
         helper_name = {'linux': f'libbald-lto-{major}.so', 'darwin': f'libbald-lto-{major}.dylib', 'win32': f'bald-lto-{major}.dll'}[sys.platform]
         helper = backend/helper_name
-        command = [sys.executable, str(ROOT/'scripts/build-lto-adapter.py'),
+        command = ['cargo', 'run', '--quiet', '--locked', '--manifest-path', str(ROOT/'Cargo.toml'),
+                   '-p', 'bald-lto-build', '--',
                    '--llvm-config', args.llvm_config, '--output', str(helper)]
         if args.cxx:
             command.extend(['--cxx', args.cxx])
