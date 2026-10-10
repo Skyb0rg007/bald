@@ -5,7 +5,7 @@ use bald_elf::SHF_WRITE;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolId};
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
-use bald_reloc::{BaseRelativeDynamic, base_relative_site, interposable_gidx, irelative_site};
+use bald_reloc::{BaseRelativeDynamic, base_relative_site, irelative_site, symbolic_word_gidx};
 use bald_reloc_scan::GF_BASE_REL;
 use bald_resolve_types::{Definition, Resolution};
 
@@ -105,7 +105,14 @@ pub fn count_abs64_dynamic_relocations(
                     true
                 } else if dynamic_present
                     && !base_relative
-                    && interposable_gidx(object, resolution, preemptible, target).is_some()
+                    && symbolic_word_gidx(
+                        object,
+                        resolution,
+                        (preemptible, global_flags),
+                        site.section().index(),
+                        target,
+                    )
+                    .is_some()
                 {
                     counts.symbolic += 1;
                     true

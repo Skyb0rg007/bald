@@ -498,9 +498,13 @@ fn pie_file_relocations(
                     r_addend: value as i64,
                 });
             }
-        } else if let Some(global_index) =
-            bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)
-        {
+        } else if let Some(global_index) = bald_reloc::symbolic_word_gidx(
+            object,
+            resolution,
+            (dynamic.preemptible, layout.global_flags),
+            section_index,
+            target,
+        ) {
             found.symbolic.push((
                 address,
                 global_index.get(),
@@ -644,9 +648,13 @@ fn non_pie_file_symbolic(
             FileId::from_usize_unchecked(file_index),
             SymbolId::from_u32(relocation.sym()),
         );
-        let Some(global_index) =
-            bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)
-        else {
+        let Some(global_index) = bald_reloc::symbolic_word_gidx(
+            object,
+            resolution,
+            (dynamic.preemptible, layout.global_flags),
+            section_index,
+            target,
+        ) else {
             continue;
         };
         if bald_reloc::base_relative_site(

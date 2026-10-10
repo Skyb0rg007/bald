@@ -242,7 +242,9 @@ their own sections below.
   it stays out of `.dynsym`, and an `--as-needed` library nothing live uses
   is not needed (lld; GNU ld drops the symbol but keeps the library).
 - Undefined weak references are left for the loader (in `.dynsym`) whenever
-  there is one, as GNU ld does. `-z nodynamic-undefined-weak` resolves them to
+  there is one, as GNU ld does; a word in writable data naming one is a
+  symbolic relocation the loader fills, as in lld (ppc64's `.toc` words for
+  crtstuff's `_ITM_*` hooks among them). `-z nodynamic-undefined-weak` resolves them to
   zero (mold's executable default); `-z dynamic-undefined-weak` requests the
   default explicitly.
 - Undefined references: error by default; warning under

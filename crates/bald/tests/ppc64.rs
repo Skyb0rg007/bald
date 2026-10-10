@@ -1539,3 +1539,21 @@ fn gnu_default_now_script_places_glink_and_plt() {
     assert_eq!(section_flags(&exe, ".plt").as_deref(), Some("WA"));
     assert!(section(&exe, ".glink").is_none(), ".glink belongs in .text");
 }
+
+/// crtstuff's `.toc` words naming the weak `_ITM_*` hooks are the loader's
+/// to fill in a dynamic executable, as with lld and on x86-64: symbolic
+/// R_PPC64_ADDR64 records, not a link-time zero.
+#[test]
+fn weak_hooks_in_toc_words_are_left_to_the_loader() {
+    let Some(p) = setup() else { return };
+    let src = p.write("hello.c", HELLO);
+    let exe = p.build("hello_itm", GCC, &["-O2", "-pie"], &[&src]);
+    p.expect(&exe, HELLO_OUT);
+    let records = dynamic_relocations(&exe);
+    for hook in ["_ITM_deregisterTMCloneTable", "_ITM_registerTMCloneTable"] {
+        assert!(
+            records.contains(&("R_PPC64_ADDR64".to_string(), hook.to_string())),
+            "{hook}: {records:?}"
+        );
+    }
+}

@@ -427,7 +427,10 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         let shared = s.shared();
         let interposable = s.interposable().is_some();
         match rtype {
-            R_PPC64_ADDR64 | R_PPC64_TOC => out.import_if(s.dso(), ImportKind::AbsRef),
+            // A word the loader may bind: an import, a preemptible export,
+            // or a weak reference left to it (crtstuff's `_ITM_*` hooks),
+            // as on every other target.
+            R_PPC64_ADDR64 | R_PPC64_TOC => out.absolute_word(s),
             _ if address_form(rtype) => {
                 let dso = if image_relative(rtype) {
                     s.pc_relative_dso(name)?

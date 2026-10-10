@@ -285,6 +285,30 @@ pub fn interposable_gidx(
     is_interposable(resolution, preemptible, gidx).then_some(gidx)
 }
 
+/// The global an absolute word names if the loader binds the word by name:
+/// an interposable one (`interposable_gidx`), or, in writable data, a weak
+/// reference nothing defines that is left to the loader (GF_INTERPOSABLE),
+/// such as crtstuff's `_ITM_*` hooks in ppc64 `.toc` words, as lld leaves
+/// it. Non-PIC code's own words stay the link-time zero.
+pub fn symbolic_word_gidx(
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    (preemptible, global_flags): (&GlobalSet, &[u8]),
+    section: usize,
+    target: InputSymbolId,
+) -> Option<GlobalId> {
+    let i = target.sym.index();
+    if i < obj.first_global || i >= obj.symbols.len() {
+        return None;
+    }
+    let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
+    (is_interposable(resolution, preemptible, gidx)
+        || matches!(resolution.globals[gidx.index()].def, Definition::WeakUndef)
+            && global_flags[gidx.index()] & GF_INTERPOSABLE != 0
+            && obj.sections[section].sh_flags & SHF_WRITE != 0)
+        .then_some(gidx)
+}
+
 /// The size a SIZE relocation reads (`Z`): the definition's `st_size`,
 /// what a shared library's `.dynsym` says for its symbols, and 0 for a name
 /// with no sized definition (undefined weak, linker-defined, `--defsym`).
