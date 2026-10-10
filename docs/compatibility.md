@@ -153,7 +153,9 @@ their own sections below.
 - TLS: LE/IE, GD/LD relaxed to LE, TLSDESC (`-mtls-dialect=gnu2`) relaxed to
   LE/IE, PT_TLS. Executable initial-exec access to its own thread-local
   becomes local-exec (`mov` to `mov $imm`, `add` to `lea`, or `add $imm` for
-  `%rsp`/`%r12`), with no GOT slot.
+  `%rsp`/`%r12`), with no GOT slot. Local-exec TLS against a thread-local a
+  shared library defines is refused on every target, as by lld ("relocation
+  ... cannot be used against symbol"): its offset is the loader's to choose.
 - Shared libraries use real dynamic TLS (DTPMOD64/DTPOFF64 `tls_index`,
   `__tls_get_addr` preserved) and are dlopen-safe; IE in a library uses
   TPOFF64 with DF_STATIC_TLS.

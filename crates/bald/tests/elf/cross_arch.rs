@@ -287,3 +287,64 @@ fn data_pointers_in_writable_data_are_bound_by_name() {
         }
     }
 }
+
+/// Local-exec TLS reaches only the executable's own thread-locals: the
+/// thread-pointer offset of one a shared library defines is the loader's
+/// to choose. lld refuses it ("cannot be used against symbol"), and so
+/// does bald on every target, rather than writing a wrong offset.
+#[test]
+fn local_exec_tls_against_a_library_thread_local_is_refused() {
+    if !x86_64_host() {
+        return;
+    }
+    let targets: [(&[&str], &str); 8] = [
+        (&["gcc", "-m32"], "R_386_TLS_LE"),
+        (&["aarch64-linux-gnu-gcc"], "R_AARCH64_TLSLE_ADD_TPREL_HI12"),
+        (&["riscv64-linux-gnu-gcc"], "R_RISCV_TPREL_HI20"),
+        (&["arm-linux-gnueabihf-gcc"], "R_ARM_TLS_LE32"),
+        (&["s390x-linux-gnu-gcc"], "R_390_TLS_LE64"),
+        (&["sparc64-linux-gnu-gcc"], "R_SPARC_TLS_LE_HIX22"),
+        (&["m68k-linux-gnu-gcc"], "R_68K_TLS_LE32"),
+        (&["sh4-linux-gnu-gcc"], "R_SH_TLS_LE_32"),
+    ];
+    for (cc, relocation) in targets {
+        if !available(cc[0]) {
+            eprintln!("skipping {cc:?}: not available");
+            continue;
+        }
+        let t = TestDir::new();
+        write_file(&t, "lib.c", "__thread int lib_tls = 11;\n");
+        write_file(
+            &t,
+            "le.c",
+            "extern __thread int lib_tls;\nint main(void) { return lib_tls; }\n",
+        );
+        let mut command = driver(&t, cc[0]);
+        command
+            .current_dir(t.dir.path())
+            .args(&cc[1..])
+            .args(["-fPIC", "-shared", "lib.c", "-o", "libtl.so"]);
+        output_ok(&mut command, &format!("{cc:?} libtl.so"));
+        let out = driver(&t, cc[0])
+            .current_dir(t.dir.path())
+            .args(&cc[1..])
+            .args([
+                "-O1",
+                "-ftls-model=local-exec",
+                "-fno-pie",
+                "-no-pie",
+                "le.c",
+                "./libtl.so",
+            ])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success()
+                && stderr.contains(&format!(
+                    "relocation {relocation} cannot be used against symbol 'lib_tls'"
+                )),
+            "{cc:?}: {stderr}"
+        );
+    }
+}

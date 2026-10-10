@@ -219,6 +219,8 @@ pub struct ScanCommonInputs<'a> {
     /// A PIE or a shared library.
     pub pic: bool,
     pub has_ifuncs: bool,
+    /// Some global is an import or a preemptible export.
+    pub has_interposable: bool,
 }
 
 /// Policy used only by the x86-64 relocation scanner.

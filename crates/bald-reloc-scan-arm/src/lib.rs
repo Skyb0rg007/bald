@@ -138,8 +138,8 @@ impl RelocScan for Arm {
                     s.symbol_name(),
                 )));
             }
-            R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL | R_ARM_TLS_LE32 | R_ARM_TLS_LDO32
-            | R_ARM_BASE_PREL => {}
+            R_ARM_TLS_LE32 => s.local_exec(rtype_name)?,
+            R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL | R_ARM_TLS_LDO32 | R_ARM_BASE_PREL => {}
             other => {
                 return Err(bald_error::unsupported(format!(
                     "{}: {} is not supported for 32-bit ARM",

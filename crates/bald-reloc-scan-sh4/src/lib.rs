@@ -112,7 +112,7 @@ impl RelocScan for Sh4 {
                     s.symbol_name()
                 ));
             }
-            R_SH_TLS_LE_32 => {}
+            R_SH_TLS_LE_32 => s.local_exec(rtype_name)?,
             other => return Err(refuse(s.cx, other, "is not supported on sh4")),
         }
         Ok(0)

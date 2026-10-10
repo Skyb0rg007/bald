@@ -526,6 +526,7 @@ pub fn scan_pre(
                 shared: opts.prepare.shared,
                 pic,
                 has_ifuncs,
+                has_interposable,
             },
         },
         x86: X86ScanOptions {

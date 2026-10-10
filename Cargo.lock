@@ -6765,6 +6765,7 @@ dependencies = [
  "bald-aarch64-got-relax",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-reloc-names",
  "bald-error",
  "bald-input-types",
  "bald-layout-placement",

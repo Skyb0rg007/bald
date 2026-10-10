@@ -124,7 +124,11 @@ impl<const RV32: bool> RelocScan for Riscv<RV32> {
                 | R_RISCV_SUB_ULEB128
         ) || match rtype {
             R_RISCV_PCREL_HI20 => !self.pic,
-            R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => !cx.shared,
+            // Scanned in a dynamic link, where the thread-local may be a
+            // shared library's (`Site::local_exec`).
+            R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
+                !cx.shared && !cx.common.has_interposable
+            }
             _ => false,
         };
         Ok((cx.common.has_ifuncs || !inert).then_some(rtype))
@@ -224,6 +228,9 @@ impl<const RV32: bool> RelocScan for Riscv<RV32> {
                     "cannot be used in a shared library",
                 ));
             }
+            R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
+                s.local_exec(rtype_name)?;
+            }
             // TLS descriptors, as for aarch64. The low parts name the
             // auipc's label and need no slot.
             R_RISCV_TLSDESC_HI20 if alloc => out.tls_descriptor(s),
@@ -239,7 +246,6 @@ impl<const RV32: bool> RelocScan for Riscv<RV32> {
             | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16
             | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8
             | R_RISCV_SET16 | R_RISCV_SET32 | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128
-            | R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S
                 // An RV32 image has no 64-bit pointer to relocate; a
                 // 64-bit field in debug data is only arithmetic.
                 if !(RV32 && alloc && rtype == R_RISCV_64) => {}

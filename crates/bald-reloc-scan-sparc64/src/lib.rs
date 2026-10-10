@@ -212,7 +212,7 @@ impl RelocScan for Sparc64 {
                     "cannot be used in a shared library",
                 ));
             }
-            R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 => {}
+            R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 => s.local_exec(rtype_name)?,
             _ => {
                 return Err(bald_error::unsupported(format!(
                     "{}: {} is not supported for sparc64",

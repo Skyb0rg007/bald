@@ -337,6 +337,7 @@ impl RelocScan for LoongArch {
                         "cannot be used when making a shared object; recompile with -fPIC",
                     ));
                 }
+                s.local_exec(|rtype| bald_elf_loongarch::rtype_name(rtype).to_owned())?;
             }
             // The descriptor sequence anchors on its first instruction;
             // the other three name the same symbol and slot. Its form is

@@ -50,35 +50,9 @@ pub fn scan_file_aarch64(
     )
 }
 
-/// The names of the relocations the scan can refuse.
+/// A relocation's name, for the scan's diagnostics.
 fn rtype_name(rtype: u32) -> String {
-    let name = match rtype {
-        R_AARCH64_ABS64 => "R_AARCH64_ABS64",
-        R_AARCH64_ABS32 => "R_AARCH64_ABS32",
-        R_AARCH64_PREL64 => "R_AARCH64_PREL64",
-        R_AARCH64_PREL32 => "R_AARCH64_PREL32",
-        R_AARCH64_ABS16 => "R_AARCH64_ABS16",
-        R_AARCH64_MOVW_UABS_G0 => "R_AARCH64_MOVW_UABS_G0",
-        R_AARCH64_MOVW_UABS_G0_NC => "R_AARCH64_MOVW_UABS_G0_NC",
-        R_AARCH64_MOVW_UABS_G1 => "R_AARCH64_MOVW_UABS_G1",
-        R_AARCH64_MOVW_UABS_G1_NC => "R_AARCH64_MOVW_UABS_G1_NC",
-        R_AARCH64_MOVW_UABS_G2 => "R_AARCH64_MOVW_UABS_G2",
-        R_AARCH64_MOVW_UABS_G2_NC => "R_AARCH64_MOVW_UABS_G2_NC",
-        R_AARCH64_MOVW_UABS_G3 => "R_AARCH64_MOVW_UABS_G3",
-        R_AARCH64_ADR_PREL_LO21 => "R_AARCH64_ADR_PREL_LO21",
-        R_AARCH64_ADR_PREL_PG_HI21 => "R_AARCH64_ADR_PREL_PG_HI21",
-        R_AARCH64_ADR_PREL_PG_HI21_NC => "R_AARCH64_ADR_PREL_PG_HI21_NC",
-        R_AARCH64_TLSLE_ADD_TPREL_HI12 => "R_AARCH64_TLSLE_ADD_TPREL_HI12",
-        R_AARCH64_TLSLE_ADD_TPREL_LO12 => "R_AARCH64_TLSLE_ADD_TPREL_LO12",
-        R_AARCH64_TLSLE_ADD_TPREL_LO12_NC => "R_AARCH64_TLSLE_ADD_TPREL_LO12_NC",
-        R_AARCH64_TLSGD_ADR_PREL21 => "R_AARCH64_TLSGD_ADR_PREL21",
-        R_AARCH64_TLSGD_ADR_PAGE21 => "R_AARCH64_TLSGD_ADR_PAGE21",
-        R_AARCH64_TLSGD_ADD_LO12_NC => "R_AARCH64_TLSGD_ADD_LO12_NC",
-        R_AARCH64_TLSGD_MOVW_G1 => "R_AARCH64_TLSGD_MOVW_G1",
-        R_AARCH64_TLSGD_MOVW_G0_NC => "R_AARCH64_TLSGD_MOVW_G0_NC",
-        _ => return format!("R_AARCH64_<{rtype}>"),
-    };
-    name.to_owned()
+    bald_elf_reloc_names::rtype_name(bald_elf::Arch::Aarch64, rtype)
 }
 
 /// Non-alloc sections (debug info) resolve to link-time values only; their
@@ -142,16 +116,22 @@ impl RelocScan for Aarch64 {
             // built by a MOVW sequence: no dynamic relocation can fill
             // it, so a PIC image refuses anything that moves; an
             // executable gets a canonical PLT or a copy for an import.
-            R_AARCH64_ABS32 | R_AARCH64_ABS16
-            | R_AARCH64_MOVW_UABS_G0 | R_AARCH64_MOVW_UABS_G0_NC
-            | R_AARCH64_MOVW_UABS_G1 | R_AARCH64_MOVW_UABS_G1_NC
-            | R_AARCH64_MOVW_UABS_G2 | R_AARCH64_MOVW_UABS_G2_NC
+            R_AARCH64_ABS32
+            | R_AARCH64_ABS16
+            | R_AARCH64_MOVW_UABS_G0
+            | R_AARCH64_MOVW_UABS_G0_NC
+            | R_AARCH64_MOVW_UABS_G1
+            | R_AARCH64_MOVW_UABS_G1_NC
+            | R_AARCH64_MOVW_UABS_G2
+            | R_AARCH64_MOVW_UABS_G2_NC
             | R_AARCH64_MOVW_UABS_G3 => out.absolute_field(s, self.pic, rtype_name)?,
             // adr/adrp reach their target PC-relatively: a library cannot
             // reach an interposable symbol that way, and a PIC image
             // cannot reach a fixed address (lld: "cannot refer to absolute
             // symbol").
-            R_AARCH64_ADR_PREL_LO21 | R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC
+            R_AARCH64_ADR_PREL_LO21
+            | R_AARCH64_ADR_PREL_PG_HI21
+            | R_AARCH64_ADR_PREL_PG_HI21_NC
                 if self.pic
                     && (shared && s.interposable().is_some()
                         || target_is_absolute(
@@ -172,10 +152,13 @@ impl RelocScan for Aarch64 {
             // what creates the copy or the PLT entry and AbsRef is what
             // publishes the stub as the symbol's process-wide address.
             R_AARCH64_ADR_PREL_LO21
-            | R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC
+            | R_AARCH64_ADR_PREL_PG_HI21
+            | R_AARCH64_ADR_PREL_PG_HI21_NC
             | R_AARCH64_ADD_ABS_LO12_NC
-            | R_AARCH64_LDST8_ABS_LO12_NC | R_AARCH64_LDST16_ABS_LO12_NC
-            | R_AARCH64_LDST32_ABS_LO12_NC | R_AARCH64_LDST64_ABS_LO12_NC
+            | R_AARCH64_LDST8_ABS_LO12_NC
+            | R_AARCH64_LDST16_ABS_LO12_NC
+            | R_AARCH64_LDST32_ABS_LO12_NC
+            | R_AARCH64_LDST64_ABS_LO12_NC
             | R_AARCH64_LDST128_ABS_LO12_NC
                 if !shared && let Some(dso) = dso =>
             {
@@ -197,26 +180,29 @@ impl RelocScan for Aarch64 {
                     "cannot be used in a shared library",
                 ));
             }
+            R_AARCH64_TLSLE_ADD_TPREL_HI12
+            | R_AARCH64_TLSLE_ADD_TPREL_LO12
+            | R_AARCH64_TLSLE_ADD_TPREL_LO12_NC => s.local_exec(rtype_name)?,
             R_AARCH64_NONE
             | R_AARCH64_ABS64
-            | R_AARCH64_PREL64 | R_AARCH64_PREL32 | R_AARCH64_PREL16
+            | R_AARCH64_PREL64
+            | R_AARCH64_PREL32
+            | R_AARCH64_PREL16
             | R_AARCH64_ADR_PREL_LO21
-            | R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC
+            | R_AARCH64_ADR_PREL_PG_HI21
+            | R_AARCH64_ADR_PREL_PG_HI21_NC
             | R_AARCH64_ADD_ABS_LO12_NC
-            | R_AARCH64_LDST8_ABS_LO12_NC | R_AARCH64_LDST16_ABS_LO12_NC
-            | R_AARCH64_LDST32_ABS_LO12_NC | R_AARCH64_LDST64_ABS_LO12_NC
+            | R_AARCH64_LDST8_ABS_LO12_NC
+            | R_AARCH64_LDST16_ABS_LO12_NC
+            | R_AARCH64_LDST32_ABS_LO12_NC
+            | R_AARCH64_LDST64_ABS_LO12_NC
             | R_AARCH64_LDST128_ABS_LO12_NC
-            | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14
-            // TLS local-exec: the TP-relative offset is patched directly
-            // into the instruction at link time; nothing more is needed.
-            | R_AARCH64_TLSLE_ADD_TPREL_HI12
-            | R_AARCH64_TLSLE_ADD_TPREL_LO12
-            | R_AARCH64_TLSLE_ADD_TPREL_LO12_NC => {}
+            | R_AARCH64_CONDBR19
+            | R_AARCH64_TSTBR14 => {}
             // TLS initial-exec: a GOT slot holds the TP-relative offset.
             // For a module-local thread-local it is a link-time constant;
             // an imported one needs a TLS_TPREL64 dynamic relocation.
-            R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
-            | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
+            R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
                 out.slot(GotEntry::TpOff(s.got_target()), dso, ImportKind::Tls);
             }
             // TLS general-dynamic via TLSDESC (clang's default for -fpic).
@@ -230,9 +216,7 @@ impl RelocScan for Aarch64 {
             // symbolic R_AARCH64_TLSDESC in a library, or
             // R_AARCH64_TLS_TPREL64 in an executable.
             R_AARCH64_TLSDESC_ADR_PAGE21 => out.tls_descriptor(s),
-            R_AARCH64_TLSDESC_LD64_LO12
-            | R_AARCH64_TLSDESC_ADD_LO12
-            | R_AARCH64_TLSDESC_CALL => {}
+            R_AARCH64_TLSDESC_LD64_LO12 | R_AARCH64_TLSDESC_ADD_LO12 | R_AARCH64_TLSDESC_CALL => {}
             // TLS general-dynamic, traditional dialect (gcc
             // -mtls-dialect=trad): a tls_index pair passed to
             // __tls_get_addr. A shared library keeps it (DTPMOD64 and
@@ -260,11 +244,10 @@ impl RelocScan for Aarch64 {
             // loader fills — so the address can be interposed and stays
             // consistent process-wide. Keyed on interposable_gidx, not just
             // DSO imports, or the vtable's GOT slot goes unrelocated.
-            R_AARCH64_ADR_GOT_PAGE
-            | R_AARCH64_LD64_GOT_LO12_NC
-            | R_AARCH64_LD64_GOTPAGE_LO15 => {
+            R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
                 let direct = s.gidx().map(|_| {
-                    s.flags() & (GF_RELAXABLE | GF_BASE_REL | GF_IFUNC) == GF_RELAXABLE | GF_BASE_REL
+                    s.flags() & (GF_RELAXABLE | GF_BASE_REL | GF_IFUNC)
+                        == GF_RELAXABLE | GF_BASE_REL
                 });
                 let section = s.section_bytes()?;
                 let symbol = &s.cx.obj.symbols[s.si()];

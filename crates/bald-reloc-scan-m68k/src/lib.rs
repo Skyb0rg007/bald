@@ -126,7 +126,8 @@ impl RelocScan for M68k {
                     "cannot be used when making a shared object",
                 ));
             }
-            Op::TlsLdo | Op::TlsLe => {}
+            Op::TlsLe => s.local_exec(rtype_name)?,
+            Op::TlsLdo => {}
         }
         Ok(0)
     }

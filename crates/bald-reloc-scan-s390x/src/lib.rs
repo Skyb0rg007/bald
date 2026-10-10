@@ -154,7 +154,8 @@ impl RelocScan for S390x {
                     "cannot be used in a shared library",
                 ));
             }
-            R_390_TLS_LE32 | R_390_TLS_LE64 | R_390_TLS_LDO32 | R_390_TLS_LDO64 => {}
+            R_390_TLS_LE32 | R_390_TLS_LE64 => s.local_exec(rtype_name)?,
+            R_390_TLS_LDO32 | R_390_TLS_LDO64 => {}
             other => {
                 return Err(bald_error::unsupported(format!(
                     "{}: {} is not supported for s390x",

@@ -104,7 +104,7 @@ impl RelocScan for I386 {
                     "cannot be used with -shared",
                 ));
             }
-            R_386_TLS_LE | R_386_TLS_LE_32 => {}
+            R_386_TLS_LE | R_386_TLS_LE_32 => s.local_exec(bald_elf_i386::rtype_name)?,
             R_386_SIZE32 => out.size_word(s),
             // Relative to the PC, or to the GOT, which moves with the image
             // the same way. A PIC image cannot reach an absolute symbol
