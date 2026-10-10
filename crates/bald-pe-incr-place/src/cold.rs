@@ -94,7 +94,12 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         .iter()
         .filter_map(|(&si, &start)| Some((si, start?)))
         .filter(|&(si, start)| {
-            run_of(start).is_some() && !fixed_position(object.section_name_at(si))
+            let name = object.section_name_at(si);
+            // A definition that changed sections (zero-filled data turned
+            // read-only) keeps no slot in an output its section avoids.
+            run_of(start).is_some_and(|run| {
+                crate::place::output_named(state, name).is_none_or(|out| out == runs[run].0)
+            }) && !fixed_position(name)
         })
         .collect();
     let mut bounds: Vec<(u64, usize)> = anchored.iter().map(|&(si, start)| (start, si)).collect();

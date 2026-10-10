@@ -216,10 +216,16 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
             },
         );
         let bss = header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0;
-        let previous = old.get(keys[si].as_slice()).copied();
+        // Its old self, unless that lies in another output section than the
+        // one its name goes to: a slot there cannot hold it.
+        let named = output_named(state, name);
+        let previous = old
+            .get(keys[si].as_slice())
+            .copied()
+            .filter(|previous| named.is_none_or(|named| named == previous.out));
         let out = match previous {
             Some(previous) => previous.out,
-            None => output_named(state, name).ok_or_else(|| {
+            None => named.ok_or_else(|| {
                 format!(
                     "{} has no output section for {}",
                     object.name,

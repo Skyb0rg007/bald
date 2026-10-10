@@ -1783,6 +1783,54 @@ fn pdb_publics(pdb: &Path) -> Vec<String> {
     names
 }
 
+/// A cold archive member's zero-filled global turns read-only, its user
+/// edited too: its new section belongs in `.rdata`, not in the `.bss` run
+/// the global's old address lies in, which has no file bytes (writing it
+/// there once overwrote the image's headers).
+#[test]
+fn cold_members_moving_data_between_sections_keep_the_headers() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let peer = |body: &str| cv(&t, "peer.c", body);
+    let other = t.cc("other.c", "int other(void){return 1;}");
+    let lib = |peer: &Path| t.llvm_ar("peer.lib", &[peer, &other]);
+    let entry = |decl: &str| {
+        cv(
+            &t,
+            "entry.c",
+            &format!(
+                "int peer(void);extern {decl}unsigned peer_data[7];\
+                 int entry(void){{return peer()+(int)peer_data[1];}}"
+            ),
+        )
+    };
+    let main = entry("");
+    let archive = lib(&peer(
+        "unsigned peer_data[7];int peer(void){return 40+(int)peer_data[0];}",
+    ));
+    let extra = [archive.to_str().unwrap()];
+    link_replacing(&t, &main, &extra);
+    assert_exit(&t, 40);
+    let main = entry("const ");
+    lib(&peer(
+        "const unsigned peer_data[7]={1u,2u,3u,4u,5u,6u,7u};\
+         int peer(void){return 40+(int)peer_data[0];}",
+    ));
+    link_replacing(&t, &main, &extra);
+    assert_exit(&t, 43);
+    let mut scratch = incremental(&t, "scratch");
+    let scratch = scratch.arg(&main).args(extra).env("BALD_CACHE", "0");
+    assert_ok(&scratch.output().unwrap());
+    assert_eq!(
+        read(&t, "app.exe")[..0x40],
+        read(&t, "scratch.exe")[..0x40],
+        "the DOS header changed"
+    );
+    readobj(&["--file-headers", "--sections"], &t.path("app.exe"));
+}
+
 /// An archive member's first edit patches too: the full link recorded only
 /// where it lies, and the image's name table says where its definitions are.
 #[test]
