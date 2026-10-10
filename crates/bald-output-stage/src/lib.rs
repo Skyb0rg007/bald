@@ -157,13 +157,51 @@ fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FileIdentity(pub u64, pub u64);
 
+/// The process's file mode creation mask, read once. `main` reads it before
+/// any thread starts: where no `/proc` reports it, reading it means setting
+/// it, which a thread creating a file meanwhile would see.
+#[cfg(unix)]
+pub fn umask() -> u32 {
+    static UMASK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *UMASK.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        if let Some(mask) = std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|status| {
+                let line = status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("Umask:"))?;
+                u32::from_str_radix(line.trim(), 8).ok()
+            })
+        {
+            return mask & 0o777;
+        }
+        // SAFETY: umask only swaps the process's mask; the old one goes
+        // straight back. 022 meanwhile is the usual mask.
+        let mask: libc::mode_t = unsafe {
+            let old = libc::umask(0o022);
+            libc::umask(old);
+            old
+        };
+        // A u16 on macOS.
+        mask as u32 & 0o777
+    })
+}
+
+/// The mode a full link creates an output with: 0755, or 0666 for one that
+/// is not executable, less the umask.
+#[cfg(unix)]
+pub fn output_mode(executable: bool) -> u32 {
+    (if executable { 0o755 } else { 0o666 }) & !umask()
+}
+
 /// Whether an existing output's metadata allows overwriting it in place: a
-/// regular file with one link, and an executable's usual mode.
+/// regular file with one link, and the mode a full link would create it with.
 #[cfg(unix)]
 pub fn reusable_metadata(metadata: &std::fs::Metadata, executable: bool) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     metadata.is_file()
-        && (!executable || metadata.mode() & 0o7777 == 0o755)
+        && metadata.mode() & 0o7777 == output_mode(executable)
         && metadata.nlink() == 1
 }
 

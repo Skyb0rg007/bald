@@ -115,9 +115,11 @@ fn ensure_executable(path: &Path) -> Result<()> {
     let metadata = std::fs::metadata(path)
         .with_context(|| format!("cannot inspect output permissions for {}", path.display()))?;
     let mut permissions = metadata.permissions();
+    // The execute bits a full link gives it, which the umask may limit.
+    let execute = bald_output_stage::output_mode(true) & 0o111;
     let mode = permissions.mode();
-    if mode & 0o111 != 0o111 {
-        permissions.set_mode(mode | 0o111);
+    if mode & execute != execute {
+        permissions.set_mode(mode | execute);
         std::fs::set_permissions(path, permissions)
             .with_context(|| format!("cannot make linked output {} executable", path.display()))?;
     }
@@ -788,8 +790,10 @@ fn write_signed(
             )
         })
         .with_context(|| format!("cannot write {}", path.display()))?;
-    file.set_permissions(std::fs::Permissions::from_mode(0o755))
-        .with_context(|| format!("cannot set permissions on {}", path.display()))
+    file.set_permissions(std::fs::Permissions::from_mode(
+        bald_output_stage::output_mode(true),
+    ))
+    .with_context(|| format!("cannot set permissions on {}", path.display()))
 }
 
 #[cfg(not(unix))]

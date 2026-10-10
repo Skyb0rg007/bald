@@ -709,7 +709,10 @@ their own sections below.
   full link, as does any case where a full link is cheaper. The cached
   architecture is part of the proof. `-r` outputs are never patched, and a
   patch that would write through a hard link (or into an output whose mode a
-  full link replaces) falls back to a full link.
+  full link replaces) falls back to a full link. A full link creates an
+  executable output 0755 less the umask (0666 less it for other outputs), on
+  every format, and that is the mode a patch reuses, so patches happen under
+  `umask 027` or `077` too; the umask is read once, at startup.
 - **`--incremental`** lays out `.text`-class sections in growth slots (a
   1-1.5-2 ladder, about 22–33% headroom). A function that grows or shrinks
   within its slot and keeps its relocation set (type, symbol, addend) is

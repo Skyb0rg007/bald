@@ -16,4 +16,5 @@ rayon.workspace = true
 workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+bald-output-stage = { path = "../bald-output-stage" }
 libc.workspace = true

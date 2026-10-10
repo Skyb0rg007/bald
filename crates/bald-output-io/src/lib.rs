@@ -393,8 +393,10 @@ fn write_file_mode(
     #[cfg(unix)]
     if mode == OutputMode::Executable {
         use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o755))
-            .with_context(|| format!("cannot set permissions on {}", path.display()))?;
+        file.set_permissions(std::fs::Permissions::from_mode(
+            bald_output_stage::output_mode(true),
+        ))
+        .with_context(|| format!("cannot set permissions on {}", path.display()))?;
     }
     Ok(())
 }

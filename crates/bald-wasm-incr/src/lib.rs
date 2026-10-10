@@ -102,7 +102,8 @@ fn write_staged(
         path,
         &file,
         &transaction,
-        bald_output_io::OutputMode::Regular,
+        // Created as wasm-ld creates it: see `bald_wasm_output::temporary`.
+        bald_output_io::OutputMode::Executable,
     )
     .map_err(|error| format!("the output cannot be staged: {error}"))?;
     writes

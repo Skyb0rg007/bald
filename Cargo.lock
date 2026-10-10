@@ -3518,6 +3518,7 @@ dependencies = [
  "bald-macho-sign",
  "bald-output-io",
  "bald-output-retain",
+ "bald-output-stage",
  "bald-timing",
  "rayon",
  "rustc-hash",
@@ -6636,6 +6637,7 @@ version = "0.1.0"
 dependencies = [
  "bald-env",
  "bald-input-storage",
+ "bald-output-stage",
  "bald-pool-policy",
  "bald-pool-topology",
  "bald-process-lifetime",

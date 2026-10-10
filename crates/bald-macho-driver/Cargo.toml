@@ -35,6 +35,7 @@ bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-link = { path = "../bald-macho-link" }
 bald-macho-rel = { path = "../bald-macho-rel" }
 bald-output-io = { path = "../bald-output-io" }
+bald-output-stage = { path = "../bald-output-stage" }
 bald-timing = { path = "../bald-timing" }
 
 [lints]

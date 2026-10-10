@@ -788,7 +788,7 @@ fn commit(
             request.output,
             &file,
             request.output_transaction,
-            bald_output_io::OutputMode::Regular,
+            bald_output_io::OutputMode::Executable,
         )?;
         if let Some((path, pdb, _)) = &pdb_file {
             bald_output_io::stage_for_patch(

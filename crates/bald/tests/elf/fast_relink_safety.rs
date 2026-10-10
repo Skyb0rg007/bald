@@ -83,6 +83,42 @@ fn patch_links_leave_hard_link_peers_alone() {
     assert_ne!(before, std::fs::read(&exe).unwrap());
 }
 
+/// Under a restrictive umask a full link creates the output 0750 or 0700,
+/// which a patch then reuses in place, as it reuses 0755 under 022.
+#[test]
+fn patch_links_honour_the_umask() {
+    if !x86_64_host() {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt as _;
+    let t = fast_objects();
+    for (umask, mode) in [("027", 0o750), ("077", 0o700)] {
+        let link = || {
+            let exe = t.path(&format!("masked-{umask}"));
+            let out = std::process::Command::new("sh")
+                .args(["-c", &format!("umask {umask} && exec \"$0\" \"$@\"")])
+                .arg(bald_test_support_base::bald_executable())
+                .args(["--no-fork", "--stats", "-o"])
+                .arg(&exe)
+                .args(&t.objects)
+                .output()
+                .unwrap();
+            (exe, out)
+        };
+        let (exe, out) = link();
+        assert_verdict(&out, "full");
+        let created = std::fs::metadata(&exe).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(created, mode, "umask {umask}");
+        edit_value(&t, 0x2a, 0x2b);
+        let (exe, out) = link();
+        assert_verdict(&out, "patch");
+        assert_eq!(run(&exe).status.code(), Some(0x2b));
+        let (_, out) = link();
+        assert_verdict(&out, "null");
+        edit_value(&t, 0x2b, 0x2a);
+    }
+}
+
 #[test]
 fn symbol_list_file_edits_relink() {
     if !x86_64_host() {

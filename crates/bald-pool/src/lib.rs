@@ -235,11 +235,9 @@ fn reusable_ext4_output_bytes(path: &std::path::Path) -> Option<u64> {
 #[cfg(target_os = "linux")]
 fn reusable_placement_metadata(metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
-    // Match bald_output_io::reusable_metadata's executable-output rules,
-    // then exclude sparse files whose allocation still needs fresh work.
-    metadata.is_file()
-        && metadata.mode() & 0o7777 == 0o755
-        && metadata.nlink() == 1
+    // bald_output_stage::reusable_metadata's executable-output rules, then
+    // exclude sparse files whose allocation still needs fresh work.
+    bald_output_stage::reusable_metadata(metadata, true)
         && metadata
             .blocks()
             .checked_mul(512)
