@@ -5862,6 +5862,7 @@ dependencies = [
  "bald-env",
  "bald-error",
  "bald-fast-relink",
+ "bald-fast-relink-commit",
  "bald-fast-relink-plan",
  "bald-fast-relink-probe",
  "bald-input-cache-fingerprint",

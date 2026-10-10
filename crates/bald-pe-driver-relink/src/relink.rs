@@ -833,6 +833,7 @@ fn commit(
         for (at, bytes) in &c.repairs {
             valid &= write_all_at(&cache_file, bytes, *at as u64).is_ok();
         }
+        valid &= bald_fast_relink_commit::reseal_notes(&cache_file);
         // Published above: the proof sees the side outputs in place.
         valid &= proof_path(c.cache)
             .zip(output_proof(&request.side_outputs()))

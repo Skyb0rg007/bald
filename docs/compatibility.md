@@ -685,7 +685,9 @@ their own sections below.
   on the next link. Cached parse tables are served only to an input whose
   inode and ctime are also unchanged, and each cache entry carries checksums
   of its tables and patch data: a cache damaged on disk is ignored entry by
-  entry, never trusted. Auxiliary files (`-T` scripts and their `INCLUDE`s,
+  entry, never trusted. The input notes a null link or patch proves itself
+  against carry a checksum too, rewritten with every note field; damaged
+  notes mean a full link. Auxiliary files (`-T` scripts and their `INCLUDE`s,
   version scripts, dynamic lists, `--symbol-ordering-file`,
   `--retain-symbols-file`, call-graph and remap files) are part of the
   command identity by content. A direct input renamed to a same-length path

@@ -554,6 +554,8 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
         cache_range_mut(&mut *buf, notes_off, notes_len)?,
     )
     .ok_or_else(|| std::io::Error::other("cache notes exceed their wire representation"))?;
+    bald_input_cache_format::seal_notes(&mut *buf)
+        .ok_or_else(|| std::io::Error::other("cache notes cannot be sealed"))?;
     let mut path_cursor = paths_off;
     for (i, ((r, plan), blob)) in records.iter().zip(&plans).zip(&blobs).enumerate() {
         CacheEntryRecord {

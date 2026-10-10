@@ -21,7 +21,8 @@ pub fn commit_null(cache: CacheCommit<'_>, plan: &CacheUpdatePlan) -> std::io::R
         }) && plan
             .rename
             .as_ref()
-            .is_none_or(|rename| write_cache_rename_fields(file, rename));
+            .is_none_or(|rename| write_cache_rename_fields(file, rename))
+            && ((plan.repairs.is_empty() && plan.rename.is_none()) || reseal_notes(file));
     }
 
     if let Some(out) = cache.output_path() {
@@ -67,7 +68,8 @@ pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
             .cache
             .rename
             .as_ref()
-            .is_none_or(|rename| write_cache_rename_fields(&file, rename));
+            .is_none_or(|rename| write_cache_rename_fields(&file, rename))
+        && reseal_notes(&file);
     if !fields_valid {
         return;
     }
@@ -108,7 +110,7 @@ pub fn commit_foreign(cache: CacheCommit<'_>, plan: &ForeignChanges) {
         .rename
         .as_ref()
         .is_none_or(|rename| write_cache_rename_fields(&file, rename));
-    if !fields_valid {
+    if !fields_valid || !reseal_notes(&file) {
         return;
     }
     settle_output_best_effort(cache);
@@ -262,7 +264,7 @@ fn commit_patch_mapped(
     let Ok(mut cache) = (unsafe { memmap2::MmapMut::map_mut(&file) }) else {
         return false;
     };
-    let mut write_field = |offset: usize, bytes: &[u8]| -> bool {
+    fn write_field(cache: &mut [u8], offset: usize, bytes: &[u8]) -> bool {
         let Some(end) = offset.checked_add(bytes.len()) else {
             return false;
         };
@@ -271,20 +273,22 @@ fn commit_patch_mapped(
         };
         destination.copy_from_slice(bytes);
         true
-    };
-    let mut fields_valid = write_repair_fields(&plan.cache, &mut write_field);
-    fields_valid &= write_patch_fields(&plan.output, &mut write_field);
+    }
+    let mut write = |offset: usize, bytes: &[u8]| write_field(&mut cache, offset, bytes);
+    let mut fields_valid = write_repair_fields(&plan.cache, &mut write);
+    fields_valid &= write_patch_fields(&plan.output, &mut write);
     if let Some(rename) = &plan.cache.rename {
         let invalid = CacheHeader::rename_args_hash_patch(0);
-        fields_valid &= write_field(invalid.offset(), invalid.bytes());
+        fields_valid &= write(invalid.offset(), invalid.bytes());
         for (offset, path) in &rename.writes {
-            fields_valid &= write_field(*offset, path.as_bytes());
+            fields_valid &= write(*offset, path.as_bytes());
         }
         let args = CacheHeader::args_hash_patch(rename.args_hash);
-        fields_valid &= write_field(args.offset(), args.bytes());
+        fields_valid &= write(args.offset(), args.bytes());
         let rename_args = CacheHeader::rename_args_hash_patch(rename.rename_args_hash);
-        fields_valid &= write_field(rename_args.offset(), rename_args.bytes());
+        fields_valid &= write(rename_args.offset(), rename_args.bytes());
     }
+    fields_valid &= bald_input_cache_format::seal_notes(&mut cache).is_some();
     settle_output_best_effort(cache_session);
     if fields_valid && let Some((md, identity)) = stat_path(out) {
         let identity = CacheOutputIdentity::of(&md, identity);
@@ -292,11 +296,30 @@ fn commit_patch_mapped(
         // per-input field so a rejected/truncated cache mapping leaves the
         // old identity behind and forces a safe full link next time.
         let marker = CacheHeader::output_identity_patch(identity);
-        let _marker_written = write_field(marker.offset(), marker.bytes());
+        let _marker_written = write_field(&mut cache, marker.offset(), marker.bytes());
     }
     // No flush: readers observe coherent page-cache contents, and stale state
     // after a crash only disables the fast path.
     true
+}
+
+/// Rewrite the notes check after note fields changed in `file`, a cache
+/// opened for in-place updates; false leaves the cache to fail its check.
+pub fn reseal_notes(file: &std::fs::File) -> bool {
+    let read = |offset: usize, len: usize| {
+        let mut bytes = vec![0u8; len];
+        bald_input_cache_io::read_exact_at(file, &mut bytes, offset as u64)
+            .ok()
+            .map(|()| bytes)
+    };
+    let Some((offset, len)) = read(0, CacheHeader::PREFIX_LEN)
+        .as_deref()
+        .and_then(CacheHeader::notes_span)
+    else {
+        return false;
+    };
+    read(offset, len)
+        .is_some_and(|notes| write_header_patch(file, &CacheHeader::notes_check_patch(&notes)))
 }
 
 fn write_header_patch<const N: usize>(file: &std::fs::File, patch: &CacheHeaderPatch<N>) -> bool {

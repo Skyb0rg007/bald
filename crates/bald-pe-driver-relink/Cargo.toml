@@ -30,6 +30,7 @@ bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-fast-relink = { path = "../bald-fast-relink" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 

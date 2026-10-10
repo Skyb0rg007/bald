@@ -16,7 +16,8 @@ use std::sync::atomic::AtomicBool;
 const MAGIC: &[u8; 8] = b"BALDHCC\0";
 /// Cache header: [0..8] magic, [8..12] entry len, [12..16] GsymMeta size,
 /// [16..24] entry count, [24..32] total file len, [32..40] args hash
-/// (0 = null path disabled), [40..72] reserved, [72..80] notes
+/// (0 = null path disabled), [40..44] the notes blob's `blob_check`,
+/// rewritten with every note field, [44..72] reserved, [72..80] notes
 /// blob offset, [80..88] notes blob len, [88..96] build-id descriptor
 /// offset in the output, [96..100] its length, [100..101] its kind,
 /// [101..102] incremental mode, [102..103] recent fast-relink hint,
@@ -32,6 +33,7 @@ const HEADER_OUT_MTIME: usize = 128;
 const HEADER_OUT_CTIME: usize = 136;
 const HEADER_OUT_INO: usize = 144;
 const HEADER_OUT_DEV: usize = 152;
+const HEADER_NOTES_CHECK: usize = 40;
 const HEADER_NOTES_OFF: usize = 72;
 const HEADER_NOTES_LEN: usize = 80;
 const HEADER_BUILD_ID_OFF: usize = 88;
@@ -254,6 +256,35 @@ impl CacheHeader {
     pub fn recent_relink_patch(value: bool) -> CacheHeaderPatch<1> {
         CacheHeaderPatch::new(HEADER_RECENT_RELINK, [value as u8])
     }
+
+    /// The bytes before the entries: what [`Self::notes_span`] reads.
+    pub const PREFIX_LEN: usize = HEADER_LEN;
+
+    /// The notes blob's (offset, len), from a cache's first
+    /// [`Self::PREFIX_LEN`] bytes.
+    pub fn notes_span(prefix: &[u8]) -> Option<(usize, usize)> {
+        Some((
+            usize::try_from(rd_u64(prefix, HEADER_NOTES_OFF)?).ok()?,
+            usize::try_from(rd_u64(prefix, HEADER_NOTES_LEN)?).ok()?,
+        ))
+    }
+
+    /// The check of `notes`, the whole notes blob as it now stands. Every
+    /// write to a note field writes this after it: a cache whose notes do
+    /// not match it proves nothing.
+    pub fn notes_check_patch(notes: &[u8]) -> CacheHeaderPatch<4> {
+        CacheHeaderPatch::new(HEADER_NOTES_CHECK, blob_check(notes).to_le_bytes())
+    }
+}
+
+/// Write the notes check of `data`, a whole cache image with its notes in
+/// place.
+pub fn seal_notes(data: &mut [u8]) -> Option<()> {
+    let (offset, len) = CacheHeader::notes_span(data)?;
+    let patch = CacheHeader::notes_check_patch(data.get(offset..offset.checked_add(len)?)?);
+    data.get_mut(patch.offset()..patch.offset() + 4)?
+        .copy_from_slice(patch.bytes());
+    Some(())
 }
 
 pub struct CacheHeaderPatch<const N: usize> {
@@ -620,6 +651,13 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
             .is_some_and(|end| end <= data.len())
     {
         &data[notes_off..notes_off + notes_len]
+    } else {
+        &[]
+    };
+    // Damaged notes would prove a link against fewer inputs than it read:
+    // without them nothing null-links or patches.
+    let notes = if rd_u32(data, HEADER_NOTES_CHECK)? == blob_check(notes) {
+        notes
     } else {
         &[]
     };

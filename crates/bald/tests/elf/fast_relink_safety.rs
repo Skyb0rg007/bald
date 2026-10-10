@@ -3,7 +3,9 @@
 //! ELF end-to-end tests: relinks the cache must not patch or reuse.
 
 use bald_test_support_base::elf_core::{TestDir, run};
-use bald_test_support_elf::elf_cache::{FAST_A_ASM, FAST_START_ASM, assert_verdict};
+use bald_test_support_elf::elf_cache::{
+    FAST_A_ASM, FAST_START_ASM, assert_verdict, relink_verdict,
+};
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};
 
 const UNCACHED: &[(&str, &str)] = &[("BALD_CACHE", "0")];
@@ -357,6 +359,54 @@ fn damaged_caches_are_ignored() {
                 "byte {offset} {args:?}"
             );
         }
+    }
+}
+
+/// The input notes a null link proves itself against: a bit flipped among
+/// them (a record count that drops the edited input, say) must not let an
+/// edited input null-link to the old output.
+#[test]
+fn damaged_input_notes_never_hide_an_edit() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = fast_objects();
+    let cache = t.path("out.bald-cache");
+    let link = || t.link(&["--no-fork", "--stats"]);
+    edit_value(&t, 0x2a, 0x2b);
+    let (_, out) = link();
+    assert_verdict(&out, "full");
+    let header = std::fs::read(&cache).unwrap();
+    let word = |at: usize| u64::from_le_bytes(header[at..at + 8].try_into().unwrap()) as usize;
+    let (notes, len) = (word(72), word(80));
+    assert!(len > 16, "the cache records its input notes");
+    // Each byte's low bit, and each smaller count of notes.
+    let count = u32::from_le_bytes(header[notes..notes + 4].try_into().unwrap());
+    let damage: Vec<(usize, Option<u8>)> = ((notes..notes + len).step_by(4))
+        .map(|offset| (offset, None))
+        .chain((0..count).map(|fewer| (notes, Some(fewer as u8))))
+        .collect();
+    for (offset, byte) in damage {
+        // A settled cache: the output and its notes as a null link leaves them.
+        edit_value(&t, 0x2b, 0x2a);
+        let (_, out) = link();
+        assert!(out.status.success());
+        let (_, out) = link();
+        assert_verdict(&out, "null");
+        let mut damaged = std::fs::read(&cache).unwrap();
+        damaged[offset] = byte.unwrap_or(damaged[offset] ^ 0x01);
+        let file = std::fs::File::options().write(true).open(&cache).unwrap();
+        let mtime = file.metadata().unwrap().modified().unwrap();
+        std::os::unix::fs::FileExt::write_all_at(&file, &damaged[offset..=offset], offset as u64)
+            .unwrap();
+        file.set_modified(mtime).unwrap();
+        drop(file);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        edit_value(&t, 0x2a, 0x2b);
+        let (exe, out) = link();
+        assert!(out.status.success(), "byte {offset}");
+        assert_ne!(relink_verdict(&out), "null", "byte {offset}");
+        assert_eq!(run(&exe).status.code(), Some(0x2b), "byte {offset}");
     }
 }
 
