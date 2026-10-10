@@ -666,10 +666,10 @@ their own sections below.
   `ld`, `ld.bfd`, `ld.gold`, `ld.lld`, `ld.mold` and their `<triple>-`
   prefixed forms to bald (`$BALD_PATH`). This reaches gcc's `collect2`.
   `BALD_WRAPPER_DEBUG=1` traces it. `bald -run ld ...` runs bald directly. The
-  C shim is built by `crates/bald-run-wrapper/build.rs` with the target C
-  compiler and written at run time to `$XDG_RUNTIME_DIR` (or
-  `$TMPDIR/bald-<uid>`) under a content-hash name. Without a target C
-  compiler, `-run` reports itself unavailable. Statically linked drivers
+  Rust shim is built by `crates/bald-run-wrapper/build.rs` with Cargo's Rust
+  compiler and target linker, then written at run time to `$XDG_RUNTIME_DIR`
+  (or `$TMPDIR/bald-<uid>`) under a content-hash name. `-run` is supported
+  only on Linux; the shim needs no C compiler. Statically linked drivers
   ignore `LD_PRELOAD`; put an `ld` symlink to bald first in their search path
   instead.
 

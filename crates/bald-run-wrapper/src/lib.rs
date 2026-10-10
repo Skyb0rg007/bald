@@ -1,7 +1,7 @@
 //! mold's `-run COMMAND ARGS...`: run a build with bald standing in for the
 //! system linker.
 //!
-//! The command runs with an LD_PRELOAD shim (see `shim/bald-wrapper.c`) that
+//! The command runs with an LD_PRELOAD shim (see `shim/bald-wrapper.rs`) that
 //! turns every exec or spawn of `ld`, `ld.bfd`, `ld.gold`, `ld.lld`,
 //! `ld.mold` or a `<triple>-ld*` variant into an exec of this bald. The shim is
 //! compiled with bald and embedded in its binary, so there is no second file
@@ -14,8 +14,7 @@ use std::ffi::OsString;
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
 
-/// The compiled shim; empty when bald was built without a C compiler for
-/// its target.
+/// The compiled Rust shim; empty on platforms other than Linux.
 #[cfg(unix)]
 static SHIM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bald-wrapper.so"));
 
@@ -85,7 +84,7 @@ fn run(args: Vec<OsString>) -> Result<()> {
 
 #[cfg(not(unix))]
 fn run(_args: Vec<OsString>) -> Result<()> {
-    bail!("-run is supported only on Unix: it works by preloading into the command")
+    bail!("-run is supported only on Linux")
 }
 
 /// Where the shim is loaded from: a per-user directory no one else can
@@ -94,9 +93,7 @@ fn run(_args: Vec<OsString>) -> Result<()> {
 #[cfg(unix)]
 fn shim_path() -> Result<PathBuf> {
     if SHIM.is_empty() {
-        bail!(
-            "-run: this bald was built without its LD_PRELOAD shim (no C compiler for the target)"
-        );
+        bail!("-run is supported only on Linux");
     }
     let dir = private_dir()?;
     let hash = SHIM.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, &b| {
