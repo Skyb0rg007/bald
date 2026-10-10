@@ -438,7 +438,8 @@ fn tbd_delimiters(text: &str, records: bool) -> impl Iterator<Item = usize> + '_
             match byte {
                 b'\'' | b'"' => quote = byte,
                 b'#' if records && (at == 0 || bytes[at - 1].is_ascii_whitespace()) => {
-                    comment = true
+                    comment = true;
+                    return Some(at);
                 }
                 b'[' if records => depth += 1,
                 b']' if records => depth = depth.saturating_sub(1),
@@ -485,21 +486,39 @@ fn tbd_list(value: &str) -> impl Iterator<Item = &str> {
     .filter(|item| !item.is_empty())
 }
 
-fn tbd_records(text: &str) -> impl Iterator<Item = &str> {
+fn tbd_records(text: &str) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
     let mut delimiters = tbd_delimiters(text, true);
     let mut start = 0;
     let mut done = false;
+    let mut filtered: Option<String> = None;
     std::iter::from_fn(move || {
         if done {
             return None;
         }
-        let end = delimiters.next().unwrap_or_else(|| {
-            done = true;
-            text.len()
-        });
-        let record = &text[start..end];
-        start = end + 1;
-        Some(record)
+        loop {
+            let end = delimiters.next().unwrap_or_else(|| {
+                done = true;
+                text.len()
+            });
+            if text.as_bytes().get(end) == Some(&b'#') {
+                filtered
+                    .get_or_insert_with(String::new)
+                    .push_str(&text[start..end]);
+                // Keep the newline as whitespace between multiline list items.
+                start = end
+                    + memchr::memchr(b'\n', &text.as_bytes()[end..]).unwrap_or(text.len() - end);
+                continue;
+            }
+            let record = match filtered.take() {
+                Some(mut record) => {
+                    record.push_str(&text[start..end]);
+                    std::borrow::Cow::Owned(record)
+                }
+                None => std::borrow::Cow::Borrowed(&text[start..end]),
+            };
+            start = end + 1;
+            return Some(record);
+        }
     })
 }
 
@@ -559,6 +578,9 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
 
     for raw in tbd_records(text) {
         let line = raw.trim_end();
+        if line.is_empty() {
+            continue;
+        }
         if line.starts_with("---") {
             if let Some(name) = document_install_name.take() {
                 if doc_index == 0 {

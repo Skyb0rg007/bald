@@ -85,3 +85,45 @@ fn hashes_inside_long_unquoted_names_stay_literal() {
     let text = format!("--- !tapi-tbd\ninstall-name: /root\nexports:\n  - symbols: [ {name} ]\n");
     assert_eq!(parse(&text).unwrap().exports, [name.into_bytes()]);
 }
+
+#[test]
+fn blank_lines_and_comments_preserve_export_and_reexport_blocks() {
+    let library = parse("--- !tapi-tbd\ninstall-name: /root\nexports:\n\n  - symbols: [ _one ]\n# between export entries\n  - symbols: [ _two ]\nreexported-libraries:\n\n  - libraries: [ /one ]\n# between library entries\n  - libraries: [ /two ]\n").unwrap();
+    assert_eq!(library.exports, [b"_one".to_vec(), b"_two".to_vec()]);
+    assert_eq!(library.reexported, ["/one", "/two"]);
+}
+
+#[test]
+fn trailing_comments_do_not_change_metadata_or_section_keys() {
+    let library = parse("--- !tapi-tbd-v2 # format\ninstall-name: '/root' # name\ncurrent-version: 2.3 # version\ncompatibility-version: 1 # version\nexports: # exports\n  - archs: [ arm64 ] # targets\n    objc-classes: [ _Class ] # classes\n").unwrap();
+    assert_eq!(library.install_name, "/root");
+    assert_eq!(library.current_version, 0x20300);
+    assert_eq!(library.compatibility_version, 0x10000);
+    assert_eq!(
+        library.exports,
+        [
+            b"_OBJC_CLASS_$_Class".to_vec(),
+            b"_OBJC_METACLASS_$_Class".to_vec()
+        ]
+    );
+}
+
+#[test]
+fn multiline_list_comments_do_not_become_export_names() {
+    let library = parse("--- !tapi-tbd\ninstall-name: /root\nexports:\n  - symbols: [ _one, # ignore ], ' and commas,\n      '_two#literal', # ignore [,\n      _three#literal ] # ignored\n").unwrap();
+    assert_eq!(
+        library.exports,
+        [
+            b"_one".to_vec(),
+            b"_two#literal".to_vec(),
+            b"_three#literal".to_vec()
+        ]
+    );
+}
+
+#[test]
+fn comment_markers_in_quoted_metadata_are_literal() {
+    let library = parse("--- !tapi-tbd\ninstall-name: '/root # literal' # ignored\nreexported-libraries:\n  - libraries: [ '/dependency # literal' ] # ignored\n").unwrap();
+    assert_eq!(library.install_name, "/root # literal");
+    assert_eq!(library.reexported, ["/dependency # literal"]);
+}
