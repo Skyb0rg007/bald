@@ -2133,3 +2133,8 @@ uses it; a shared library's default entry is `__wasm_call_ctors`, so it is
 exported unless `--no-entry`/`--entry` say otherwise, and a PIE exports it
 only when asked; `--unresolved-symbols=import-dynamic` gives non-PIC output
 an exported (empty) `__wasm_apply_data_relocs`.
+`--export-all` exports what wasm-ld 18 defines: always `__wasm_call_ctors`
+(empty if nothing needs it, and then exports are not wrapped to call it);
+for non-PIC output also the table it defines, `__memory_base` (0) and
+`__table_base`, but not `__wasm_first_page_end`, which wasm-ld 18 lacks; for
+a PIE also `__data_end` and `__wasm_apply_global_relocs`.

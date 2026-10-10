@@ -90,6 +90,22 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             linker_names.remove(name);
         }
     }
+    // wasm-ld defines a non-PIC __memory_base and __table_base, as data
+    // symbols, only for --export-all or an export naming them; a reference
+    // to them as globals is synthesized instead (see bald-wasm-imports).
+    if !opts.pic() {
+        for base in ["__memory_base", "__table_base"] {
+            let named = (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == base);
+            let global = || {
+                (objects.iter().zip(&active))
+                    .filter(|(_, active)| **active)
+                    .any(|(o, _)| o.symbols.iter().any(|s| s.kind != 1 && s.name == base))
+            };
+            if (opts.export_all || named) && !global() {
+                linker_names.insert(base.to_owned());
+            }
+        }
+    }
     let mut section_bounds = HashMap::new();
     for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for section in &object.data_names {
@@ -234,7 +250,8 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     let runtime_names = ["__wasm_init_tls", "__tls_base", "__tls_size", "__tls_align"];
     let mut runtime_exports = BTreeSet::new();
     let mut exports: BTreeMap<String, Ref> = BTreeMap::new();
-    let mut want_ctors = opts.pic();
+    // --export-all exports __wasm_call_ctors, which wasm-ld always defines.
+    let mut want_ctors = opts.pic() || opts.export_all;
     // Undefined runtime entry points are synthesized instead of exported.
     let mut synthesized = |name: &str| {
         if defs.contains_key(name) {

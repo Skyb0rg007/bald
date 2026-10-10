@@ -87,12 +87,10 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     if let Some(name) = &opts.export_memory {
         export_rows.push((name.clone(), 2, 0));
     }
-    if opts.export_table {
-        export_rows.push((
-            "__indirect_function_table".into(),
-            1,
-            tables.indirect.unwrap(),
-        ));
+    // --export-all exports the table wasm-ld defines (not one imported).
+    let export_table = opts.export_table || (opts.export_all && !opts.pic() && !opts.import_table);
+    if let Some(table) = tables.indirect.filter(|_| export_table) {
+        export_rows.push(("__indirect_function_table".into(), 1, table));
     }
     let mut globals = Vec::<(u32, Vec<u8>)>::new();
     for (name, mutable) in synthetic_globals {
@@ -204,6 +202,10 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     }
     if opts.apply_data_relocs() {
         export_rows.push(("__wasm_apply_data_relocs".into(), 0, data_relocs_id));
+    }
+    // wasm-ld's synthetic functions are exported by --export-all.
+    if emit_global_relocs && opts.export_all {
+        export_rows.push(("__wasm_apply_global_relocs".into(), 0, global_relocs_id));
     }
     // As in wasm-ld, PIC output exports its constructors only when asked:
     // as the entry (a shared library's default), or by name.

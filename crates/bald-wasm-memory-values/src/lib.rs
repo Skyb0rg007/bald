@@ -61,6 +61,8 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
         "__stack_low" => Some(stack_bottom),
         "__stack_high" => Some(stack_top),
         "__wasm_first_page_end" => Some(opts.page_size),
+        "__memory_base" => Some(0),
+        "__table_base" => Some(opts.table_base),
         _ => None,
     };
     for r in &symbols {

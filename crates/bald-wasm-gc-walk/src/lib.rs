@@ -75,11 +75,17 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             if s.kind == 3 || o.discarded(s) {
                 continue;
             }
-            let export = !(opts.pic() && i == synthetic_object && s.name != "__dso_handle")
+            // PIC output defines only __dso_handle of the linker's data
+            // symbols, and a PIE __data_end too.
+            let export = !(opts.pic()
+                && i == synthetic_object
+                && !(s.name == "__dso_handle" || (s.name == "__data_end" && !opts.shared)))
                 && !s.undefined()
                 && !s.local()
                 && (s.flags & 0x20 != 0
-                    || opts.export_all
+                    // wasm-ld 18 has no __wasm_first_page_end to export.
+                    || (opts.export_all
+                        && !(i == synthetic_object && s.name == "__wasm_first_page_end"))
                     || (opts.export_dynamic && s.flags & 4 == 0));
             // Deliberately honor local NO_STRIP as well as global retention.
             let keep = s.flags & 0x80 != 0 || (!opts.gc && s.kind == 5);
