@@ -179,6 +179,7 @@ pub fn pdb(
             patch_inputs: options.incremental_inputs.as_ref(),
             comdats: Some(&prepared.comdats),
             public_sources: symbols.public_sources.as_deref(),
+            code_publics: options.gnu_symbols,
         },
     )?;
     if let Some(base) = &options.pdb_source_path {

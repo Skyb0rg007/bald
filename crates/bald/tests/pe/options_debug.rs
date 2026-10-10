@@ -6,8 +6,8 @@ mod lto;
 
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, bald, has, header_field, pdb_stream, read_u32, readobj, run, run_err,
-    stderr, tools,
+    P, assert_runs_42, bald, bald_as_lld_link, has, header_field, pdb_stream, read_u32, readobj,
+    run, run_err, stderr, tools,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -736,11 +736,12 @@ fn pdb_merges_types_and_remaps_module_symbols() {
     }
 }
 
-/// A PDB public is a function when its COFF symbol has the function type,
-/// as lld's are: a MinGW import library's thunk (`Sleep`, plain `.text`
-/// code with no type) is not.
+/// lld-link's PDB public is a function when its COFF symbol has the
+/// function type: a MinGW import library's thunk (`Sleep`, plain `.text`
+/// code with no type) is not. GNU ld's `--pdb` takes the section instead,
+/// so in a GNU-style link every public in code is a function.
 #[test]
-fn pdb_publics_take_function_flags_from_the_symbol_type() {
+fn pdb_public_function_flags_follow_each_linker() {
     let kernel32 = Path::new("/usr/x86_64-w64-mingw32/lib/libkernel32.a");
     if !tools() || !has("llvm-pdbutil") || !kernel32.exists() {
         eprintln!("skipping: tools or MinGW libkernel32.a unavailable");
@@ -767,28 +768,43 @@ fn pdb_publics_take_function_flags_from_the_symbol_type() {
             lines[at + 1].split(',').next().unwrap().to_owned()
         })
     };
-    let pdb = t.path("m.pdb");
-    let bald = flags(
-        bald("start", &t.path("m.exe"))
+    let gnu_pdb = t.path("gnu.pdb");
+    let gnu = flags(
+        bald("start", &t.path("gnu.exe"))
             .args(["-m", "i386pep", "--pdb"])
-            .arg(&pdb),
-        &pdb,
+            .arg(&gnu_pdb),
+        &gnu_pdb,
     );
+    assert_eq!(gnu, ["flags = function"; 3], "{gnu:?}");
+    if has("x86_64-w64-mingw32-ld") {
+        let ld_pdb = t.path("ld.pdb");
+        let ld = flags(
+            Command::new("x86_64-w64-mingw32-ld")
+                .args(["-e", "start", "-o"])
+                .arg(t.path("ld.exe"))
+                .arg(format!("--pdb={}", ld_pdb.display())),
+            &ld_pdb,
+        );
+        assert_eq!(gnu, ld);
+    }
+    let lld_pdb = t.path("lld.pdb");
+    let lld_link = |command: &mut Command| {
+        flags(
+            command
+                .args(["/entry:start", "/subsystem:console", "/debug"])
+                .arg(format!("/out:{}", t.path("lld.exe").display()))
+                .arg(format!("/pdb:{}", lld_pdb.display())),
+            &lld_pdb,
+        )
+    };
+    let bald = lld_link(&mut bald_as_lld_link(t.dir.path()));
     assert_eq!(
         bald,
         ["flags = function", "flags = none", "flags = none"],
         "{bald:?}"
     );
-    if has("ld.lld") {
-        let lld_pdb = t.path("lld.pdb");
-        let lld = flags(
-            Command::new("ld.lld")
-                .args(["-m", "i386pep", "-e", "start", "-o"])
-                .arg(t.path("lld.exe"))
-                .arg(format!("--pdb={}", lld_pdb.display())),
-            &lld_pdb,
-        );
-        assert_eq!(bald, lld);
+    if has("lld-link") {
+        assert_eq!(bald, lld_link(&mut Command::new("lld-link")));
     }
 }
 

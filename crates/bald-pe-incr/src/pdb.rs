@@ -35,12 +35,12 @@ pub fn update(
     objects: &[(usize, CoffObject<'_>)],
     layouts: &[Layout],
     image: &mut bald_pe_incr_image::image::Image<'_>,
-    pdb: &[u8],
-    page_size: Option<u32>,
+    pdb_input: &crate::PdbInput<'_>,
     retired: &rustc_hash::FxHashSet<u128>,
     imported: &[(Vec<u8>, u64, u32)],
     phase: &mut dyn FnMut(&str),
 ) -> Result<PdbWrites, String> {
+    let (pdb, page_size) = (pdb_input.bytes, pdb_input.page_size);
     let guid_at = guid_offset(image.base(), headers).ok_or("the image has no CodeView record")?;
     let old_guid: [u8; 16] = image.base()[guid_at..guid_at + 16].try_into().unwrap();
     let reader = bald_pe_pdb::PatchReader::new(pdb).ok_or("the PDB is unreadable")?;
@@ -132,6 +132,7 @@ pub fn update(
                 patch_inputs: None,
                 comdats: None,
                 public_sources: Some(&[Vec::new()]),
+                code_publics: false,
             },
         )
         .map_err(|e| format!("{}: {e:#}", object.name))?
@@ -141,13 +142,23 @@ pub fn update(
         // module takes the imports it bound, as the full link names them: a
         // jump in code is a function, an address slot is data.
         let imported = if modules.is_empty() { imported } else { &[] };
-        let imported = imported.iter().map(|(name, rva, out)| {
-            let code = (state.outputs.get(*out as usize))
-                .is_some_and(|o| o.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0);
-            (name, *rva, *out, code)
-        });
+        // GNU ld's `--pdb` takes a public's section rather than its type.
+        let code = |out: u32| {
+            (state.outputs.get(out as usize))
+                .is_some_and(|o| o.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0)
+        };
+        let imported = imported
+            .iter()
+            .map(|(name, rva, out)| (name, *rva, *out, code(*out)));
         let publics: Vec<bald_pdb_model::PublicSymbol<'_>> = (layout.new_names.iter())
-            .map(|(name, rva, out, function)| (name, *rva, *out, *function))
+            .map(|(name, rva, out, function)| {
+                let function = if pdb_input.code_publics {
+                    code(*out)
+                } else {
+                    *function
+                };
+                (name, *rva, *out, function)
+            })
             .chain(imported)
             .filter_map(|(name, rva, out, function)| {
                 let number = *numbers.get(out as usize)?;

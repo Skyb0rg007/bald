@@ -317,3 +317,62 @@ fn removed_names_lose_their_public_symbols() {
     assert!(publics.contains("`f`"), "{publics}");
     assert!(!publics.contains("unused_name"), "{publics}");
 }
+
+/// In a GNU-style link a patch's new public in code is a PDB function even
+/// without the COFF function type, as the full link's are (GNU ld's
+/// `--pdb` rule).
+#[test]
+fn gnu_style_patches_flag_code_publics_as_functions() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    let t = P::new();
+    let pdb = t.path("app.pdb");
+    let link = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--stats", "-m", "i386pep", "--incremental"])
+            .args(["-e", "entry", "-o"])
+            .arg(t.path("app.exe"))
+            .arg(format!("--pdb={}", pdb.display()))
+            .args([t.path("m.o"), t.path("a.o")])
+            .env_remove("BALD_CACHE")
+            .output()
+            .unwrap();
+        assert_ok(&out);
+        out
+    };
+    let flags = ["-g", "-gcodeview", "-O0", "-c", "-o"];
+    let compile = |name: &str, src: &str| {
+        fs::write(t.path(&format!("{name}.c")), src).unwrap();
+        assert_ok(
+            &Command::new("clang")
+                .args(["--target=x86_64-w64-mingw32"])
+                .args(flags)
+                .arg(t.path(&format!("{name}.o")))
+                .arg(t.path(&format!("{name}.c")))
+                .output()
+                .unwrap(),
+        );
+    };
+    compile("m", "int f(int);int entry(void){return f(3);}");
+    compile("a", "int f(int x){return x+1;}");
+    link();
+    compile(
+        "a",
+        "int f(int x){return x+2;}\n__asm__(\".text\\n.globl untyped\\nuntyped: ret\\n\");",
+    );
+    assert_patched(&link(), "new untyped name");
+    let publics = Command::new("llvm-pdbutil")
+        .args(["dump", "-publics"])
+        .arg(&pdb)
+        .output()
+        .unwrap();
+    assert_ok(&publics);
+    let publics = String::from_utf8_lossy(&publics.stdout);
+    let lines: Vec<&str> = publics.lines().map(str::trim).collect();
+    let at = lines
+        .iter()
+        .position(|line| line.ends_with("`untyped`"))
+        .unwrap_or_else(|| panic!("{publics}"));
+    assert!(lines[at + 1].starts_with("flags = function"), "{publics}");
+}

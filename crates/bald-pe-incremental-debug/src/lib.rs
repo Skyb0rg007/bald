@@ -48,6 +48,8 @@ pub struct Context {
     locals: Vec<u64>,
     defs: Vec<Option<(u64, OutputSectionId)>>,
     publics: Vec<usize>,
+    /// GNU ld's rule for PDB public functions (`ModuleMetadata::code_publics`).
+    code_publics: bool,
     image_base: u64,
     state: Vec<u8>,
     source_path: String,
@@ -361,6 +363,7 @@ pub fn record(
         locals: symbols.local_rvas[oi].clone(),
         defs: Vec::new(),
         publics: Vec::new(),
+        code_publics: opts.gnu_symbols,
         image_base: opts.image_base,
         state: state.to_vec(),
         source_path: opts.pdb_source_path.clone().unwrap_or_default(),
@@ -568,6 +571,7 @@ fn encode(c: &Context) -> Vec<u8> {
     for &i in &c.publics {
         put(&mut out, i);
     }
+    put(&mut out, usize::from(c.code_publics));
     put(&mut out, c.sections.len());
     for s in &c.sections {
         for n in [
@@ -668,6 +672,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
         }
         publics.push(i);
     }
+    let code_publics = c.flag()?;
     let n = c.count(96)?;
     let mut sections = Vec::with_capacity(n);
     for _ in 0..n {
@@ -749,6 +754,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
         locals,
         defs,
         publics,
+        code_publics,
         image_base,
         state,
         source_path,
@@ -890,6 +896,7 @@ impl Change {
                 patch_inputs: None,
                 comdats: None,
                 public_sources: Some(std::slice::from_ref(&c.publics)),
+                code_publics: c.code_publics,
             },
         )
         .ok()?;

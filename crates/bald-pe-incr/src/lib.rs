@@ -94,6 +94,8 @@ fn merged(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
 pub struct PdbInput<'p> {
     pub bytes: &'p [u8],
     pub page_size: Option<u32>,
+    /// GNU ld's rule for public functions (`ModuleMetadata::code_publics`).
+    pub code_publics: bool,
 }
 
 /// A COFF object with nothing in it: what a removed input becomes.
@@ -415,8 +417,7 @@ fn finish(
                 &objects,
                 &layouts,
                 &mut image,
-                pdb.bytes,
-                pdb.page_size,
+                &pdb,
                 &tables.retired,
                 &imported,
                 phase,

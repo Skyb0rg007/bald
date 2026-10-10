@@ -8,7 +8,7 @@ use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_COMDAT_SELECT_ANY, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64,
     IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION,
-    IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION,
+    IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION, IMAGE_SCN_CNT_CODE,
     IMAGE_SYM_CLASS_EXTERNAL, is_codeview_type_section,
 };
 use bald_coff_types::{
@@ -44,6 +44,9 @@ pub struct ModuleMetadata<'a, 'data> {
     /// Selected input symbol indices in each object's original symbol order.
     /// Invalidate these if an input definition is subsequently replaced.
     pub public_sources: Option<&'a [Vec<usize>]>,
+    /// GNU ld's `--pdb` rule for public functions: any definition in a code
+    /// section. Otherwise lld-link's: the COFF function type alone.
+    pub code_publics: bool,
 }
 
 pub fn collect_pdb_modules_with_metadata<'a>(
@@ -71,7 +74,6 @@ pub fn collect_pdb_modules_with_metadata<'a>(
             collect_pdb_module(
                 object,
                 object_index,
-                defs,
                 &relocation_context,
                 metadata.record_patches
                     && metadata
@@ -81,6 +83,7 @@ pub fn collect_pdb_modules_with_metadata<'a>(
                 metadata
                     .public_sources
                     .map(|rows| rows[object_index].as_slice()),
+                metadata.code_publics,
             )
         })
         .collect();
@@ -90,11 +93,11 @@ pub fn collect_pdb_modules_with_metadata<'a>(
 fn collect_pdb_module<'a>(
     object: &'a CoffObject<'a>,
     object_index: usize,
-    defs: &NameMap<'_, Def>,
     context: &DebugRelocationContext<'_, '_>,
     record_patches: bool,
     comdats: Option<&[Option<Comdat<'a>>]>,
     public_sources: Option<&[usize]>,
+    code_publics: bool,
 ) -> Result<Module<'a>> {
     let (object_rvas, object_placements) = context.object(object, object_index, "PDB")?;
     let public_capacity =
@@ -118,7 +121,8 @@ fn collect_pdb_module<'a>(
         }
         let name = object.symbol_name(symbol);
         if public_sources.is_none()
-            && defs
+            && context
+                .definitions
                 .get(name)
                 .is_none_or(|def| !def.is_source(object_index, symbol_index))
         {
@@ -169,8 +173,13 @@ fn collect_pdb_module<'a>(
             section,
             offset,
             // lld-link's isFunctionDefinition(): the function type alone,
-            // not the section (a MinGW import thunk has none).
-            function: bald_coff_types::is_function_type(symbol.sym_type),
+            // not the section (a MinGW import thunk has none). GNU ld's
+            // `--pdb` takes the section instead.
+            function: if code_publics {
+                output.chars & IMAGE_SCN_CNT_CODE != 0
+            } else {
+                bald_coff_types::is_function_type(symbol.sym_type)
+            },
         });
     }
 
@@ -713,6 +722,7 @@ mod tests {
                     patch_inputs: None,
                     comdats: None,
                     public_sources: sources,
+                    code_publics: false,
                 },
             )
             .unwrap()

@@ -651,6 +651,7 @@ fn replace(
     let input = pdb.as_ref().map(|(_, _, bytes)| bald_pe_incr::PdbInput {
         bytes,
         page_size: c.request.options.pdb_page_size,
+        code_publics: !c.request.options.lld_link,
     });
     let patched = bald_pe_incr::patch(&state, changed, removed, &output, input, &mut |name| {
         timer.phase(name)
