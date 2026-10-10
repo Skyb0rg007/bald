@@ -2,11 +2,12 @@
 
 //! ELF end-to-end tests: relinks the cache must not patch or reuse.
 
-use bald_test_support_base::elf_core::{TestDir, run};
+use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_elf::elf_cache::{
     FAST_A_ASM, FAST_START_ASM, assert_verdict, relink_verdict,
 };
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};
+use std::process::Command;
 
 const UNCACHED: &[(&str, &str)] = &[("BALD_CACHE", "0")];
 
@@ -171,6 +172,52 @@ fn null_and_patch_links_keep_side_reports() {
     assert_verdict(&out, "full");
     let traced = String::from_utf8_lossy(&out.stderr);
     assert!(traced.contains("definition of value"), "{traced}");
+}
+
+/// An archive member that goes back to earlier contents (A, B, then A
+/// again): the full link of B records B's identity, so the return to A is a
+/// change, not a null link to B's output; and an unchanged archive after
+/// a full link null-links.
+#[test]
+fn archives_returning_to_earlier_contents_relink() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("start.s", FAST_START_ASM, &[]);
+    let member = |t: &mut TestDir, value: u8| {
+        let object = t.obj(
+            "value.s",
+            &format!(".globl value\nvalue:\n movl ${value}, %eax\n ret\n"),
+            &[],
+        );
+        let _ = std::fs::remove_file(t.path("libvalue.a"));
+        let archive = t.path("libvalue.a");
+        output_ok(
+            Command::new("ar").arg("rcs").arg(&archive).arg(&object),
+            "ar",
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    member(&mut t, 7);
+    t.objects.push(t.path("libvalue.a"));
+    for incremental in [false, true] {
+        let mut args = vec!["--no-fork", "--stats"];
+        if incremental {
+            args.push("--incremental");
+        }
+        for (value, want) in [(7, None), (99, None), (7, None), (7, Some("null"))] {
+            if want.is_none() {
+                member(&mut t, value);
+            }
+            let (exe, out) = t.link(&args);
+            assert!(out.status.success());
+            if let Some(want) = want {
+                assert_verdict(&out, want);
+            }
+            assert_eq!(run(&exe).status.code(), Some(i32::from(value)), "{value}");
+        }
+    }
 }
 
 #[test]

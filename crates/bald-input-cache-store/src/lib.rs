@@ -314,6 +314,30 @@ pub fn persist_best_effort(cache: FinalizedCache<'_>, foreground: bool) {
 
 const FOREGROUND_HASH_LIMIT: usize = 4 << 20;
 
+/// Whether any file this link read differs from the cache's note of it
+/// (size, times, or a racy read), or has none: archives and shared
+/// libraries keep no parse tables to go stale, so only their notes say
+/// they changed. Kept, an old note would prove a later link against
+/// contents this link did not read.
+fn notes_moved(stored: &[u8], offset: usize, notes: &[bald_input_cache_state::Note<'_>]) -> bool {
+    let Some(mut decoded) = bald_input_cache_notes::DecodedCacheNotes::decode(stored, offset)
+    else {
+        return true;
+    };
+    let mut known = std::collections::HashMap::with_capacity(decoded.counts.notes);
+    for _ in 0..decoded.counts.notes {
+        let Some(note) = decoded.cursor.next_note() else {
+            return true;
+        };
+        known.insert(note.path, (note.size, note.mtime_ns, note.stamp));
+    }
+    notes.iter().any(|note| {
+        note.racy
+            || known.get(note.path.as_str())
+                != Some(&(note.size, note.time.mtime_ns, note.time.stamp))
+    })
+}
+
 /// Where one record's variable-length tables go in the cache file.
 struct EntryPlan<'r, 'link> {
     meta: usize,
@@ -365,7 +389,8 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
     // only the output's identity moved — patch it in place.
     let stored = read.loaded();
     let needs_rewrite = cache_stale(read)
-        || stored.is_none_or(|l| l.args_hash != eff_args || (l.notes.is_empty() && eff_args != 0));
+        || stored.is_none_or(|l| l.args_hash != eff_args || (l.notes.is_empty() && eff_args != 0))
+        || stored.is_some_and(|l| notes_moved(l.notes, l.notes_off, &pending.notes));
     if !needs_rewrite {
         // Nothing structural changed; output finalization (called by teardown
         // right after) re-stamps the output identity in place.
