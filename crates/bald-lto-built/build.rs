@@ -1,5 +1,5 @@
 //! Compile Bald's own C++ code as part of a normal Cargo build.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use bald_lto_build::options::Options;
 use bald_lto_build::{build, sdk, verify};
 use std::path::PathBuf;
@@ -19,10 +19,20 @@ fn run() -> Result<()> {
     ] {
         println!("cargo:rerun-if-changed={}", sources.join(name).display());
     }
-    ensure!(
-        std::env::var("HOST")? == std::env::var("TARGET")?,
-        "the LLVM helper must be built for the machine running Bald; build Bald natively on the target host"
-    );
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").context("Cargo did not set OUT_DIR")?);
+    // The helper must be built for the machine running Bald, which a cross
+    // build is not: embed none, leaving installed or --lto-adapter helpers.
+    if std::env::var("HOST")? != std::env::var("TARGET")? {
+        println!(
+            "cargo:warning=cross build: no LLVM LTO helper embedded; build Bald natively on the target host to embed one"
+        );
+        std::fs::write(
+            out.join("built.rs"),
+            "const VERSION: &str = \"\";\nconst NAME: &str = \"\";\n\
+             const LIBRARY: &str = \"\";\nconst HELPER: &[u8] = &[];\n",
+        )?;
+        return Ok(());
+    }
     let program = sdk::find()?;
     let library = sdk::library(&program)?;
     println!("cargo:rerun-if-changed={}", library.display());
@@ -32,7 +42,6 @@ fn run() -> Result<()> {
             sdk::query(&program, &[directory])?
         );
     }
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").context("Cargo did not set OUT_DIR")?);
     let options = Options {
         llvm_config: program,
         cxx: std::env::var_os("CXX"),

@@ -12,6 +12,9 @@ pub fn library_path() -> PathBuf {
 }
 
 pub fn library() -> Option<PathBuf> {
+    if LIBRARY.is_empty() {
+        return None;
+    }
     let path = library_path();
     path.is_file().then_some(path)
 }
@@ -19,7 +22,8 @@ pub fn library() -> Option<PathBuf> {
 /// Materialize the helper only for a compatible runtime. LLVM's caller also
 /// verifies that both libraries share the exact same loaded LLVM instance.
 pub fn helper(version: &str) -> Result<Option<PathBuf>> {
-    if version != format!("LLVM version {VERSION}") {
+    // A cross build embeds no helper.
+    if HELPER.is_empty() || version != format!("LLVM version {VERSION}") {
         return Ok(None);
     }
     let hash: String = bald_sha256::sha256(HELPER)
@@ -72,6 +76,7 @@ fn private_directory() -> Result<PathBuf> {
 }
 
 fn create_private(path: &Path) -> Result<()> {
+    #[cfg_attr(not(unix), expect(unused_mut))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {

@@ -51,7 +51,9 @@ to override its compiler. A missing or incompatible SDK fails the build with
 installation instructions. Cargo compiles the helper automatically and embeds
 it in the linker; no separate helper build command is needed. LLVM's shared
 libraries remain runtime dependencies. Build Bald natively on its host; it can
-still link programs for other supported targets.
+still link programs for other supported targets. A cross build (or a
+`cargo check --target` for another host) embeds no helper and warns; that
+Bald finds an installed helper or takes `--lto-adapter`.
 
 Python, CMake and Ninja are not required by `cargo build` against an installed
 SDK. Building LLVM itself and running the broader developer tooling have
