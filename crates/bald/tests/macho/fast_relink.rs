@@ -1573,7 +1573,7 @@ fn null_links_keep_load_reports() {
 /// copy.
 #[test]
 fn incremental_strong_definitions_turning_weak_link_in_full() {
-    let Some(p) = Project::bare() else { return };
+    let Some(p) = Project::new() else { return };
     let main = p.object(
         "main.c",
         "int printf(const char *, ...);\nint f(int);\n\
