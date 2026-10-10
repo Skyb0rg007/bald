@@ -460,6 +460,18 @@ fn tls_type_mismatches_are_refused() {
         ".section .tdata,\"awT\",@progbits\n.globl x\n.type x,@tls_object\n.size x,4\nx: .long 1\n",
         &[],
     );
+    let weak_tls_def = t.obj(
+        "weak_tls_def.s",
+        ".section .tdata,\"awT\",@progbits\n.weak x\n.type x,@tls_object\nx: .long 7\n\
+         .text\nf: movq x@gottpoff(%rip), %rax\nret\n",
+        &[],
+    );
+    let weak_object_def = t.obj(
+        "weak_object_def.s",
+        ".data\n.weak x\n.type x,@object\nx: .long 9\n\
+         .text\nf: movl x(%rip), %eax\nret\n",
+        &[],
+    );
     let link = |inputs: &[&std::path::PathBuf], extra: &[&str]| {
         Command::new(bald_executable())
             .arg("-o")
@@ -488,6 +500,10 @@ fn tls_type_mismatches_are_refused() {
         vec![&weak_tls_ref],
         vec![&tls_ref, &tls_library],
         vec![&start, &plain_ref, &object_def],
+        vec![&start, &weak_tls_def, &tls_def],
+        vec![&start, &tls_def, &weak_tls_def],
+        vec![&start, &weak_object_def, &object_def],
+        vec![&start, &object_def, &weak_object_def],
     ] {
         let output = link(&inputs, &["-pie"]);
         assert!(
@@ -543,6 +559,20 @@ fn tls_type_mismatches_are_refused() {
         assert!(!output.status.success(), "{inputs:?} linked");
         for fragment in expected {
             assert!(stderr.contains(fragment), "{inputs:?}: {stderr}");
+        }
+    }
+    // References inside the defining object still use that declaration's
+    // addressing model when another object overrides its weak definition.
+    for (weak, strong, expected) in [
+        (&weak_tls_def, &object_def, "weak_tls_def.o"),
+        (&weak_object_def, &tls_def, "weak_object_def.o"),
+    ] {
+        for inputs in [vec![&start, weak, strong], vec![&start, strong, weak]] {
+            let output = link(&inputs, &["-pie"]);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{inputs:?} linked");
+            assert!(stderr.contains("mismatches non-TLS definition"), "{stderr}");
+            assert!(stderr.contains(expected), "{stderr}");
         }
     }
 }

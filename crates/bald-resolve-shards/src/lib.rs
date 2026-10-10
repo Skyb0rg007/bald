@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 use bald_cardinality::Cardinality;
 
-use bald_elf::{STB_WEAK, STT_NOTYPE, STT_TLS};
+use bald_elf::{SHF_TLS, STB_WEAK, STT_NOTYPE, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId};
@@ -792,6 +792,19 @@ pub fn resolve_mid<'link>(
                         continue;
                     }
 
+                    // Defined symbols can carry references too: overriding
+                    // a weak definition must not change its addressing model.
+                    // Ordinary definitions keep TLS bookkeeping off this path.
+                    if sym.sym_type() == STT_TLS || g.tls & TLS_REFERENCE != 0 {
+                        record_tls_definition(
+                            files,
+                            file_idx,
+                            sym_idx,
+                            g,
+                            gidx.get(),
+                            &mut tls_touched,
+                        );
+                    }
                     if sym.is_common() {
                         saw_common = true;
                         match g.rank {
@@ -842,9 +855,6 @@ pub fn resolve_mid<'link>(
                             file_idx, sym_idx,
                         ));
                         g.rank = rank;
-                        if sym.sym_type() == STT_TLS {
-                            tls_touched.push(gidx.get());
-                        }
                     }
                 }
             }
@@ -871,5 +881,43 @@ pub fn resolve_mid<'link>(
         shard_out,
         file_globals,
         errors: Vec::new(),
+    }
+}
+
+/// Only TLS definitions/references need this check. No extra table walk or
+/// type lookup is charged to an ordinary definition's resolution.
+#[cold]
+#[inline(never)]
+fn record_tls_definition(
+    files: &[FileRef<'_>],
+    file: usize,
+    symbol: usize,
+    global: &mut Global<'_>,
+    index: u32,
+    touched: &mut Vec<u32>,
+) {
+    let is_tls = |file: FileRef<'_>, index: usize| {
+        let symbol = &file.symbols[index];
+        symbol.sym_type() == STT_TLS
+            || (symbol.sym_type() == STT_NOTYPE
+                && file
+                    .sym_real_section(index)
+                    .is_some_and(|section| file.sections[section.index()].sh_flags & SHF_TLS != 0))
+    };
+    if is_tls(files[file], symbol) {
+        global.tls |= TLS_REFERENCE;
+        touched.push(index);
+        let plain = match global.def {
+            Definition::Section(previous) => {
+                !is_tls(files[previous.file.index()], previous.sym.index())
+            }
+            Definition::Common { .. } => true,
+            _ => false,
+        };
+        if plain {
+            global.tls |= TLS_PLAIN_REFERENCE;
+        }
+    } else {
+        global.tls |= TLS_PLAIN_REFERENCE;
     }
 }

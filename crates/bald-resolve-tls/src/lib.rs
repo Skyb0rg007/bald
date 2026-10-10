@@ -17,7 +17,7 @@ use bald_resolve_types::{Definition, Global, tls_mismatch};
 /// The other side of a confirmed mismatch, filled from the symbol scan.
 struct Mismatch {
     definition_is_tls: bool,
-    reference: Option<usize>,
+    reference: Option<(usize, bool)>,
     common: Option<usize>,
 }
 
@@ -65,21 +65,26 @@ pub fn diagnose_tls_mismatches(
     if pending.is_empty() {
         return;
     }
-    // Error path only: find the first conflicting reference (and a COMMON
+    // Error path only: find the first conflicting reference or definition (and a COMMON
     // definition's file) in command-line order.
     for (file_index, (file, slots)) in files.iter().zip(file_globals).enumerate() {
         let first = file.first_global.min(file.symbols.len());
-        for (symbol, id) in file.symbols[first..].iter().zip(slots.iter()) {
+        for (offset, (symbol, id)) in file.symbols[first..].iter().zip(slots.iter()).enumerate() {
             let Some(mismatch) = pending.get_mut(&id.get()) else {
                 continue;
             };
-            if symbol.is_undef() {
-                if mismatch.reference.is_none()
-                    && (symbol.sym_type() == STT_TLS) != mismatch.definition_is_tls
-                {
-                    mismatch.reference = Some(file_index);
-                }
-            } else if symbol.is_common() && mismatch.common.is_none() {
+            let is_tls = symbol.sym_type() == STT_TLS
+                || (!symbol.is_undef()
+                    && symbol.sym_type() == STT_NOTYPE
+                    && file
+                        .sym_real_section(first + offset)
+                        .is_some_and(|section| {
+                            file.sections[section.index()].sh_flags & SHF_TLS != 0
+                        }));
+            if mismatch.reference.is_none() && is_tls != mismatch.definition_is_tls {
+                mismatch.reference = Some((file_index, !symbol.is_undef()));
+            }
+            if symbol.is_common() && mismatch.common.is_none() {
                 mismatch.common = Some(file_index);
             }
         }
@@ -111,14 +116,19 @@ pub fn diagnose_tls_mismatches(
             _ => format!("{} section COMMON", file_name(mismatch.common)),
         };
         let name = symbol_name(global.name, demangle);
-        let reference = file_name(mismatch.reference);
+        let reference = file_name(mismatch.reference.map(|(index, _)| index));
+        let kind = if mismatch.reference.is_some_and(|(_, defined)| defined) {
+            "definition"
+        } else {
+            "reference"
+        };
         errors.push(if mismatch.definition_is_tls {
             format!(
-                "{name}: TLS definition in {definition} mismatches non-TLS reference in {reference}"
+                "{name}: TLS definition in {definition} mismatches non-TLS {kind} in {reference}"
             )
         } else {
             format!(
-                "{name}: TLS reference in {reference} mismatches non-TLS definition in {definition}"
+                "{name}: TLS {kind} in {reference} mismatches non-TLS definition in {definition}"
             )
         });
     }

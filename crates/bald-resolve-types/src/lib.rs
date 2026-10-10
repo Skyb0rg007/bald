@@ -187,15 +187,16 @@ pub struct Global<'link> {
     /// of binding strength. Non-default undefined symbols cannot bind through
     /// the dynamic symbol scope.
     pub visibility: u8,
-    /// `TLS_*` bits: which kinds of regular-object reference were seen, so
+    /// `TLS_*` bits: which kinds of regular-object reference or competing
+    /// definition were seen, so
     /// a TLS reference to a non-TLS definition, or the reverse, can be
     /// refused after resolution without revisiting any symbol table.
     pub tls: u8,
 }
 
-/// An STT_TLS undefined reference was seen.
+/// An STT_TLS reference or definition was seen.
 pub const TLS_REFERENCE: u8 = 1;
-/// An undefined reference of any other type was seen.
+/// A non-TLS reference or a definition competing with TLS was seen.
 pub const TLS_PLAIN_REFERENCE: u8 = 2;
 
 /// Whether a definition of the given TLS-ness conflicts with the
