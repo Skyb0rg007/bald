@@ -13,6 +13,7 @@ bald-layout-control = { path = "../bald-layout-control" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-user-placement = { path = "../bald-layout-user-placement" }
+bald-script-decls = { path = "../bald-script-decls" }
 
 [lints]
 workspace = true

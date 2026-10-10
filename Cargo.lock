@@ -2567,6 +2567,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-user-placement",
+ "bald-script-decls",
 ]
 
 [[package]]

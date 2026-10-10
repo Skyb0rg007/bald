@@ -101,6 +101,9 @@ pub struct MemoryRegion {
 pub struct Insert {
     /// After the named section, rather than before it.
     pub after: bool,
+    /// Empty for after the layout's last allocated section: where GNU ld's
+    /// default script, to which it appends an input script's SECTIONS,
+    /// leaves them.
     pub section: String,
 }
 
@@ -146,4 +149,68 @@ impl AddressOverrides {
             .find(|(n, _)| n == name)
             .map(|&(_, address)| address)
     }
+}
+
+/// The allocated output sections GNU ld's default ELF scripts name, across
+/// its targets.
+pub fn default_script_section(name: &[u8]) -> bool {
+    name.starts_with(b".note")
+        || name.starts_with(b".rela.")
+        || name.starts_with(b".rel.")
+        || name.starts_with(b".gnu.version")
+        || matches!(
+            name,
+            b".interp"
+                | b".hash"
+                | b".gnu.hash"
+                | b".dynsym"
+                | b".dynstr"
+                | b".relr.dyn"
+                | b".init"
+                | b".plt"
+                | b".plt.got"
+                | b".plt.sec"
+                | b".iplt"
+                | b".text"
+                | b".fini"
+                | b".rodata"
+                | b".rodata1"
+                | b".srodata"
+                | b".sdata2"
+                | b".sbss2"
+                | b".eh_frame_hdr"
+                | b".eh_frame"
+                | b".sframe"
+                | b".gcc_except_table"
+                | b".gnu_extab"
+                | b".exception_ranges"
+                | b".ARM.extab"
+                | b".ARM.exidx"
+                | b".tdata"
+                | b".tbss"
+                | b".preinit_array"
+                | b".init_array"
+                | b".fini_array"
+                | b".ctors"
+                | b".dtors"
+                | b".jcr"
+                | b".data.rel.ro"
+                | b".dynamic"
+                | b".got"
+                | b".got.plt"
+                | b".got2"
+                | b".toc"
+                | b".opd"
+                | b".branch_lt"
+                | b".glink"
+                | b".data"
+                | b".data1"
+                | b".sdata"
+                | b".sbss"
+                | b".bss"
+                | b".lrodata"
+                | b".ldata"
+                | b".lbss"
+                | b".tm_clone_table"
+        )
 }

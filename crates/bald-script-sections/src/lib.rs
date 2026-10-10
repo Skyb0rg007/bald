@@ -457,7 +457,7 @@ pub struct Sections {
     /// `INSERT AFTER|BEFORE <section>`: with one, the script's output
     /// sections join the linker's own layout at that point; without one, the
     /// script *is* the layout.
-    insert: Option<Insert>,
+    pub insert: Option<Insert>,
     /// `MEMORY { ... }` regions, in declaration order.
     regions: Vec<MemoryRegion>,
     /// `REGION_ALIAS("alias", "region")`: another name for one of them —

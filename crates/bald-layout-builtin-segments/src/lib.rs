@@ -290,7 +290,10 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                 if section.is_nobits() {
                     section.offset = *off;
                 } else {
-                    *off += pad;
+                    // Contents after a NOBITS section in the same segment (an
+                    // INSERT AFTER .bss) still sit at the offset their address
+                    // maps from; the bytes it skipped are zeros in the file.
+                    *off = (*off + pad).max(seg_off + (*vaddr - seg_vaddr));
                     section.offset = *off;
                     *off += section.size;
                 }
@@ -321,71 +324,8 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
 /// script? Such an orphan gets a LOAD segment of its own, and what follows
 /// it continues from where the layout was.
 pub fn orphan_placement(name: &[u8], section_start: &[(String, u64)]) -> bool {
-    section_start.iter().any(|(n, _)| n.as_bytes() == name) && !default_script_section(name)
-}
-
-/// The allocated output sections GNU ld's default ELF scripts name, across
-/// its targets.
-fn default_script_section(name: &[u8]) -> bool {
-    name.starts_with(b".note")
-        || name.starts_with(b".rela.")
-        || name.starts_with(b".rel.")
-        || name.starts_with(b".gnu.version")
-        || matches!(
-            name,
-            b".interp"
-                | b".hash"
-                | b".gnu.hash"
-                | b".dynsym"
-                | b".dynstr"
-                | b".relr.dyn"
-                | b".init"
-                | b".plt"
-                | b".plt.got"
-                | b".plt.sec"
-                | b".iplt"
-                | b".text"
-                | b".fini"
-                | b".rodata"
-                | b".rodata1"
-                | b".srodata"
-                | b".sdata2"
-                | b".sbss2"
-                | b".eh_frame_hdr"
-                | b".eh_frame"
-                | b".sframe"
-                | b".gcc_except_table"
-                | b".gnu_extab"
-                | b".exception_ranges"
-                | b".ARM.extab"
-                | b".ARM.exidx"
-                | b".tdata"
-                | b".tbss"
-                | b".preinit_array"
-                | b".init_array"
-                | b".fini_array"
-                | b".ctors"
-                | b".dtors"
-                | b".jcr"
-                | b".data.rel.ro"
-                | b".dynamic"
-                | b".got"
-                | b".got.plt"
-                | b".got2"
-                | b".toc"
-                | b".opd"
-                | b".branch_lt"
-                | b".glink"
-                | b".data"
-                | b".data1"
-                | b".sdata"
-                | b".sbss"
-                | b".bss"
-                | b".lrodata"
-                | b".ldata"
-                | b".lbss"
-                | b".tm_clone_table"
-        )
+    section_start.iter().any(|(n, _)| n.as_bytes() == name)
+        && !bald_script_decls::default_script_section(name)
 }
 
 /// Move the segments laid out so far, and their sections, `delta` (a

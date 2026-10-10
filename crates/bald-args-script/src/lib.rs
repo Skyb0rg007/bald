@@ -478,9 +478,11 @@ pub fn apply_implicit_scripts(
 }
 
 /// An input script's SECTIONS command. GNU ld warns that `-T` was likely
-/// meant (and adds it to its default script); lld, which bald follows,
-/// applies it as `-T` would. Assignments `--defsym` made into a script of
-/// their own move into it.
+/// meant and appends it to its default script. Bald does too, as an INSERT
+/// after the last allocated section, when the script only adds sections;
+/// one that also sets addresses or describes the default script's sections
+/// it applies as `-T` would, as lld applies any. Assignments `--defsym`
+/// made into a script of their own move into it.
 fn replace_layout(
     elf: &mut bald_args_elf::ElfArgs,
     common: &bald_args_common::CommonArgs<'_>,
@@ -504,6 +506,12 @@ fn replace_layout(
         layout = wrapped.unwrap_or_else(|| unreachable!());
     }
     elf.script.defsyms_only = false;
+    if layout.insert.is_none() && only_adds_sections(&layout) {
+        layout.insert = Some(bald_script_decls::Insert {
+            after: true,
+            section: String::new(),
+        });
+    }
     set_address_overrides(&mut layout, &elf.layout.section_start, common.image_base);
     if elf.linking.orphan_handling == bald_args_elf::OrphanHandling::Discard {
         layout.set_discard_orphans();
@@ -518,6 +526,24 @@ fn replace_layout(
     }
     elf.script.script_sections = Some(std::sync::Arc::new(layout));
     Ok(())
+}
+
+/// Whether a SECTIONS command only adds output sections to a default
+/// layout: it moves no address and names no section of GNU ld's script.
+fn only_adds_sections(layout: &Sections) -> bool {
+    layout.regions().is_empty()
+        && layout.phdrs().is_empty()
+        && layout.commands.iter().all(|command| match command {
+            Command::Assign(assign) => !assign.is_dot(),
+            Command::Output(output) => {
+                !bald_script_decls::default_script_section(output.name.as_bytes())
+                    && output.addr.is_none()
+                    && output.region.is_none()
+                    && output.lma_region.is_none()
+                    && output.at.is_none()
+            }
+            _ => true,
+        })
 }
 
 /// ld loads the inputs in its statement walk's order: a `-T` script ahead

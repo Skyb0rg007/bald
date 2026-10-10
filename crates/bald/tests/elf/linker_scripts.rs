@@ -1458,6 +1458,61 @@ fn a_positional_script_with_sections_applies_like_dash_t() {
     assert!(err.contains("a second linker script"), "{err}");
 }
 
+/// A positional script whose SECTIONS only add sections joins the default
+/// layout after its last allocated section, as GNU ld appends it to its
+/// default script, rather than replacing the layout (lld) and leaving a
+/// dynamic program's headers unmapped. Its sections then follow `.bss`,
+/// whose zeros the file holds.
+#[test]
+fn a_positional_script_that_only_adds_sections_joins_the_default_layout() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let src = write_file(
+        &t,
+        "m.c",
+        "#include <stdio.h>\n\
+         __attribute__((section(\".foo\"), used)) int foo_data[4] = {1, 2, 3, 4};\n\
+         static char zeros[100];\n\
+         extern int __foo_start[], __foo_end[];\n\
+         int main(void) { printf(\"n=%ld first=%d %d\\n\", (long)(__foo_end - __foo_start), \
+         __foo_start[0], zeros[7]); return 0; }\n",
+    );
+    let script = write_file(
+        &t,
+        "adds.ld",
+        "SECTIONS { .foo : { __foo_start = .; KEEP(*(.foo)) __foo_end = .; } }\n",
+    );
+    for flags in [&["-pie"][..], &["-no-pie"], &["-static"]] {
+        if flags == ["-static"] && !glibc_static_available() {
+            continue;
+        }
+        let exe = t.path("adds.out");
+        let out = driver(&t, "gcc")
+            .args(flags)
+            .arg("-o")
+            .arg(&exe)
+            .arg(&src)
+            .arg(&script)
+            .output()
+            .unwrap();
+        assert_success(&out);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("did you forget -T"),
+            "{out:?}"
+        );
+        let r = run(&exe);
+        assert_eq!(
+            String::from_utf8_lossy(&r.stdout),
+            "n=4 first=1 0\n",
+            "{flags:?}"
+        );
+        let secs = section_table(&exe);
+        assert!(find(&secs, ".foo").1 > find(&secs, ".bss").1, "{secs:?}");
+    }
+}
+
 #[test]
 fn linker_script_insert_adds_to_the_built_in_layout() {
     if !x86_64_host() {

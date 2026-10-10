@@ -469,9 +469,12 @@ their own sections below.
   script's, an absolute one may be reached PC-relative from a PIE.
   `OUTPUT_FORMAT`/`OUTPUT_ARCH` there are ignored; a `-r` link takes only
   constant assignments from one. A `SECTIONS` command describing output
-  sections there draws GNU ld's "did you forget -T?" warning and, as in lld,
-  becomes the layout as with `-T` (GNU ld adds it to its default script
-  instead); a second `SECTIONS` script is an error.
+  sections there draws GNU ld's "did you forget -T?" warning. One that only
+  adds output sections (no `.` assignment, no address, region or `AT`, no
+  section GNU ld's default script names) joins the built-in layout after its
+  last allocated section, as GNU ld appends it to its default script; any
+  other becomes the layout as with `-T`, as in lld. A second `SECTIONS`
+  script is an error.
 - `ADDR`, `LOADADDR`, `SIZEOF` and `ALIGNOF` of a section that does not exist
   are ld's "undefined section" error only where they are evaluated: an
   untaken `?:` arm or an unused `PROVIDE` may name anything. The sections the

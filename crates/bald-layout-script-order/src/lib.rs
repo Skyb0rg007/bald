@@ -306,10 +306,16 @@ pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<Ou
     };
     let names: Vec<&[u8]> = sc.names().collect();
     let anchor = ins.section.as_bytes();
-    let Some(at) = order
-        .iter()
-        .position(|section| outsecs[section.index()].name.as_ref() == anchor)
-    else {
+    // No name: after the last allocated section the script does not own.
+    let is_anchor = |section: &OutputSectionId| {
+        let output = &outsecs[section.index()];
+        if anchor.is_empty() {
+            output.flags & SHF_ALLOC != 0 && !names.contains(&output.name.as_ref())
+        } else {
+            output.name.as_ref() == anchor
+        }
+    };
+    let Some(at) = order.iter().rposition(is_anchor) else {
         // Nothing to insert next to: leave the sections where their own rank
         // put them rather than moving them somewhere arbitrary.
         return;
@@ -326,7 +332,7 @@ pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<Ou
     // The anchor may have shifted while the script's own sections came out.
     let at = order
         .iter()
-        .position(|section| outsecs[section.index()].name.as_ref() == anchor)
+        .rposition(is_anchor)
         .map(|p| if ins.after { p + 1 } else { p })
         .unwrap_or(at);
     order.splice(at..at, moved);
