@@ -3,6 +3,7 @@
 //! `__declspec(dllexport)` produces).
 
 use bald_error::{Diagnostic, ErrorKind};
+use std::sync::Arc;
 
 type DiagnosticResult<T> = std::result::Result<T, Diagnostic>;
 
@@ -32,14 +33,14 @@ pub struct Entry {
 }
 
 struct NamePlan {
-    name: String,
+    name: Arc<str>,
     name_off: u64,
     ordinal_index: u16,
 }
 
 #[derive(Clone)]
 struct FunctionPlan {
-    name: String,
+    name: Arc<str>,
     forwarder: Option<String>,
     forwarder_off: u64,
 }
@@ -109,7 +110,7 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
             )));
         }
         functions[index] = Some(FunctionPlan {
-            name: entry.name.clone(),
+            name: Arc::from(entry.name.as_str()),
             forwarder: entry.forwarder.clone(),
             forwarder_off: 0,
         });
@@ -133,7 +134,13 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
     let mut names = Vec::new();
     for entry in named {
         names.push(NamePlan {
-            name: entry.name.clone(),
+            // The address and name tables own the same immutable string.
+            name: Arc::clone(
+                &functions[usize::from(entry.ordinal - base_ordinal)]
+                    .as_ref()
+                    .unwrap()
+                    .name,
+            ),
             name_off: cur,
             ordinal_index: entry.ordinal - base_ordinal,
         });
@@ -258,18 +265,20 @@ fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Diagnos
             Some(function) if function.forwarder.is_some() => {
                 encoded_rva(function.forwarder_off, "forwarder")?
             }
-            Some(function) => u32::try_from(*rva_of.get(&function.name).ok_or_else(|| {
-                invariant(format!(
-                    "PE export `{}` has no resolved target RVA",
-                    function.name
-                ))
-            })?)
-            .map_err(|_| {
-                invariant(format!(
-                    "PE export `{}` target RVA exceeds u32",
-                    function.name
-                ))
-            })?,
+            Some(function) => {
+                u32::try_from(*rva_of.get(function.name.as_ref()).ok_or_else(|| {
+                    invariant(format!(
+                        "PE export `{}` has no resolved target RVA",
+                        function.name
+                    ))
+                })?)
+                .map_err(|_| {
+                    invariant(format!(
+                        "PE export `{}` target RVA exceeds u32",
+                        function.name
+                    ))
+                })?
+            }
             None => 0,
         };
         put32(&mut buf, eat + i * 4, sym_rva);

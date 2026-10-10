@@ -43,21 +43,41 @@ fn memory_limits(s: &mut Reader<'_>, unsupported: &str) -> Result<bool> {
 }
 // Keep optional export checks out of the main parser's hot loops.
 #[inline(never)]
-fn validate_exports(o: &Object<'_>) -> Result<()> {
-    for (_, index) in &o.exports {
+fn validate_exports(exports: &[(String, u32)], function_count: usize) -> Result<()> {
+    for (_, index) in exports {
         ensure!(
-            (*index as usize) < o.imports.len() + o.functions.len(),
+            (*index as usize) < function_count,
             "invalid exported function index"
         );
     }
     // Most relocatable objects export nothing. Check names only when there
     // can be a collision, leaving that common case allocation-free.
-    if o.exports.len() > 1 {
-        let mut names = hashbrown::HashSet::with_capacity(o.exports.len());
-        for (name, _) in &o.exports {
+    if exports.len() > 1 {
+        let mut names = hashbrown::HashSet::with_capacity(exports.len());
+        for (name, _) in exports {
             ensure!(names.insert(name), "duplicate export name {name}");
         }
     }
+    Ok(())
+}
+
+// Derive order from the relocation section index already being collected,
+// keeping a new loop-carried rank out of the parser's register state.
+#[inline(never)]
+fn validate_section_order(sections: &[u8]) -> Result<()> {
+    let (&id, previous) = sections.split_last().unwrap();
+    let previous = previous
+        .iter()
+        .rev()
+        .copied()
+        .find(|&id| id != 0)
+        .unwrap_or(0);
+    // Tag and data-count precede globals and code despite their numeric IDs.
+    const RANK: [u8; 14] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 11, 6];
+    ensure!(
+        RANK[id as usize] > RANK[previous as usize],
+        "section {id} is out of order"
+    );
     Ok(())
 }
 
@@ -77,7 +97,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
     let mut data_count = None;
     let mut has_memory = false;
     let mut relocations = Vec::new();
-    let mut previous_rank = 0u8;
+    let mut seen = [false; 14];
     while !r.done() {
         let id = r.byte()?;
         let bytes = r.blob()?;
@@ -85,19 +105,9 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         let mut s = Reader::new(bytes);
         ensure!(id < 14, "unsupported section {id}");
         if id != 0 {
-            // Tag and data-count sections precede globals and code despite
-            // their later numeric IDs. Custom sections may occur anywhere.
-            let rank = [0u8, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 11, 6][id as usize];
-            if rank <= previous_rank {
-                // Order also rejects duplicates. Consult the existing section
-                // list only on failure to retain the precise diagnostic.
-                ensure!(
-                    !sections[..sections.len() - 1].contains(&id),
-                    "duplicate section {id}"
-                );
-                bail!("section {id} is out of order");
-            }
-            previous_rank = rank;
+            ensure!(!seen[id as usize], "duplicate section {id}");
+            seen[id as usize] = true;
+            validate_section_order(&sections)?;
         }
         match id {
             0 => {
@@ -414,7 +424,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         o.type_info.function(ty)?;
     }
     if !o.exports.is_empty() {
-        validate_exports(&o)?;
+        validate_exports(&o.exports, o.imports.len() + o.functions.len())?;
     }
     for ty in o
         .globals
