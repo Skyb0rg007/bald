@@ -7122,6 +7122,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-resolve-shards",
  "bald-resolve-symver",
+ "bald-resolve-tls",
  "bald-resolve-types",
  "bald-version-script",
  "bytemuck",
@@ -7159,6 +7160,18 @@ dependencies = [
  "bald-version-script",
  "memchr",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-tls"
+version = "0.1.0"
+dependencies = [
+ "bald-args-diagnostics",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input-types",
+ "bald-resolve-types",
  "rustc-hash",
 ]
 

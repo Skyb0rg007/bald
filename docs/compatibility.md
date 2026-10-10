@@ -188,6 +188,12 @@ their own sections below.
   like legacy ones (GOT load to `lea`, IE and TLSDESC to LE). EVEX forms keep
   their GOT slots; an EVEX TLS descriptor in an executable is refused, as in
   mold.
+- A TLS (STT_TLS) reference resolved to a non-TLS definition, or a non-TLS
+  reference to a TLS definition, from an object, COMMON, absolute symbol or
+  shared library, fails the link as in GNU ld ("x: TLS reference in a.o
+  mismatches non-TLS definition in b.o section .data"); lld 18 accepted it.
+  This holds on every ELF target. An untyped definition in a TLS section
+  counts as TLS.
 - Text relocations: `-z text` is the default on every ELF target except
   SH-4, as in ld.lld (GNU ld and mold default to `-z notext`; SH-4 follows
   them, see its section). A dynamic relocation

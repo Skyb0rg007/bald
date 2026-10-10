@@ -418,3 +418,131 @@ fn reference_to_a_symbol_only_in_a_discarded_comdat_copy_is_an_error() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("bar"), "{error}");
 }
+
+/// A TLS reference bound to a non-TLS definition, or the reverse, makes
+/// code address the variable the wrong way; GNU ld refuses it, from
+/// objects and shared libraries alike.
+#[test]
+fn tls_type_mismatches_are_refused() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let tls_ref = t.obj(
+        "tls_ref.s",
+        ".globl _start\n_start:\n movq x@gottpoff(%rip), %rcx\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let weak_tls_ref = t.obj(
+        "weak_tls_ref.s",
+        ".weak x\n.globl _start\n_start:\n movq x@gottpoff(%rip), %rcx\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let start = t.obj(
+        "start.s",
+        ".globl _start\n_start:\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let plain_ref = t.obj(
+        "plain_ref.s",
+        ".globl f\nf:\n lea x(%rip), %rax\n ret\n",
+        &[],
+    );
+    let object_def = t.obj(
+        "object_def.s",
+        ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 1\n",
+        &[],
+    );
+    let common_def = t.obj("common_def.s", ".comm x,4,4\n", &[]);
+    let tls_def = t.obj(
+        "tls_def.s",
+        ".section .tdata,\"awT\",@progbits\n.globl x\n.type x,@tls_object\n.size x,4\nx: .long 1\n",
+        &[],
+    );
+    let link = |inputs: &[&std::path::PathBuf], extra: &[&str]| {
+        Command::new(bald_executable())
+            .arg("-o")
+            .arg(t.path("out"))
+            .args(extra)
+            .args(inputs)
+            .output()
+            .unwrap()
+    };
+    let shared = |name: &str, object: &Path| {
+        let library = t.path(name);
+        output_ok(
+            Command::new(bald_executable())
+                .args(["-shared", "-o"])
+                .arg(&library)
+                .arg(object),
+            "shared library",
+        );
+        library
+    };
+    let object_library = shared("libobject.so", &object_def);
+    let tls_library = shared("libtls.so", &tls_def);
+
+    for inputs in [
+        vec![&tls_ref, &tls_def],
+        vec![&weak_tls_ref],
+        vec![&tls_ref, &tls_library],
+        vec![&start, &plain_ref, &object_def],
+    ] {
+        let output = link(&inputs, &["-pie"]);
+        assert!(
+            output.status.success(),
+            "{inputs:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    for (inputs, expected) in [
+        (
+            vec![&tls_ref, &object_def],
+            [
+                "x: TLS reference in ",
+                "tls_ref.o mismatches non-TLS definition in ",
+                "object_def.o section .data",
+            ],
+        ),
+        (
+            vec![&weak_tls_ref, &common_def],
+            [
+                "x: TLS reference in ",
+                "weak_tls_ref.o mismatches non-TLS definition in ",
+                "common_def.o section COMMON",
+            ],
+        ),
+        (
+            vec![&start, &plain_ref, &tls_def],
+            [
+                "x: TLS definition in ",
+                "tls_def.o section .tdata mismatches non-TLS reference in ",
+                "plain_ref.o",
+            ],
+        ),
+        (
+            vec![&tls_ref, &object_library],
+            [
+                "x: TLS reference in ",
+                "tls_ref.o mismatches non-TLS definition in ",
+                "libobject.so",
+            ],
+        ),
+        (
+            vec![&start, &plain_ref, &tls_library],
+            [
+                "x: TLS definition in ",
+                "libtls.so mismatches non-TLS reference in ",
+                "plain_ref.o",
+            ],
+        ),
+    ] {
+        let output = link(&inputs, &["-pie"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{inputs:?} linked");
+        for fragment in expected {
+            assert!(stderr.contains(fragment), "{inputs:?}: {stderr}");
+        }
+    }
+}

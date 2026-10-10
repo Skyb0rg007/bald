@@ -1,0 +1,125 @@
+//! Refuse a TLS reference bound to a non-TLS definition, or a non-TLS
+//! reference bound to a TLS one, as GNU ld does: the code would address
+//! the variable through the wrong mechanism and fault or read garbage.
+//!
+//! Resolution flags the candidates per global from the symbol types it
+//! already reads; this module only runs when it found any, to confirm
+//! them and name the files involved.
+
+use rustc_hash::FxHashMap;
+
+use bald_args_diagnostics::symbol_name;
+use bald_dynamic::SharedObject;
+use bald_elf::{SHF_TLS, SHN_ABS, STT_NOTYPE, STT_TLS};
+use bald_input_types::{FileRef, GlobalId};
+use bald_resolve_types::{Definition, Global, tls_mismatch};
+
+/// The other side of a confirmed mismatch, filled from the symbol scan.
+struct Mismatch {
+    definition_is_tls: bool,
+    reference: Option<usize>,
+    common: Option<usize>,
+}
+
+/// Append one diagnostic per global in `candidates` whose definition's TLS
+/// type really disagrees with a reference's.
+pub fn diagnose_tls_mismatches(
+    files: &[FileRef<'_>],
+    dsos: &[SharedObject<'_>],
+    globals: &[Global<'_>],
+    file_globals: &[&mut [GlobalId]],
+    candidates: &[GlobalId],
+    demangle: bool,
+    errors: &mut Vec<String>,
+) {
+    let mut pending: FxHashMap<u32, Mismatch> = FxHashMap::default();
+    for &id in candidates {
+        let global = &globals[id.index()];
+        let definition_is_tls = match global.def {
+            Definition::Section(symbol) => {
+                let file = files[symbol.file.index()];
+                let index = symbol.sym.index();
+                let symbol = &file.symbols[index];
+                // An untyped label in a TLS section is a TLS definition.
+                symbol.sym_type() == STT_TLS
+                    || (symbol.sym_type() == STT_NOTYPE
+                        && file.sym_real_section(index).is_some_and(|section| {
+                            file.sections[section.index()].sh_flags & SHF_TLS != 0
+                        }))
+            }
+            Definition::Dynamic { sym_type, .. } => sym_type == STT_TLS,
+            Definition::Common { .. } => false,
+            _ => continue,
+        };
+        if tls_mismatch(global.tls, definition_is_tls) {
+            pending.insert(
+                id.get(),
+                Mismatch {
+                    definition_is_tls,
+                    reference: None,
+                    common: None,
+                },
+            );
+        }
+    }
+    if pending.is_empty() {
+        return;
+    }
+    // Error path only: find the first conflicting reference (and a COMMON
+    // definition's file) in command-line order.
+    for (file_index, (file, slots)) in files.iter().zip(file_globals).enumerate() {
+        let first = file.first_global.min(file.symbols.len());
+        for (symbol, id) in file.symbols[first..].iter().zip(slots.iter()) {
+            let Some(mismatch) = pending.get_mut(&id.get()) else {
+                continue;
+            };
+            if symbol.is_undef() {
+                if mismatch.reference.is_none()
+                    && (symbol.sym_type() == STT_TLS) != mismatch.definition_is_tls
+                {
+                    mismatch.reference = Some(file_index);
+                }
+            } else if symbol.is_common() && mismatch.common.is_none() {
+                mismatch.common = Some(file_index);
+            }
+        }
+    }
+    let mut ids: Vec<u32> = pending.keys().copied().collect();
+    ids.sort_unstable();
+    for id in ids {
+        let mismatch = &pending[&id];
+        let global = &globals[id as usize];
+        let file_name = |index: Option<usize>| index.map_or("<unknown>", |index| files[index].name);
+        let definition = match global.def {
+            Definition::Section(symbol) => {
+                let file = files[symbol.file.index()];
+                let index = symbol.sym.index();
+                let section = match file.sym_real_section(index) {
+                    Some(section) => {
+                        String::from_utf8_lossy(file.section_name(&file.sections[section.index()]))
+                            .into_owned()
+                    }
+                    None if file.symbols[index].st_shndx == SHN_ABS => "*ABS*".to_owned(),
+                    None => "*UND*".to_owned(),
+                };
+                format!("{} section {section}", file.name)
+            }
+            Definition::Dynamic { source, .. } => source
+                .dso()
+                .map_or("<unknown>", |dso| dsos[dso.index()].name.as_str())
+                .to_owned(),
+            _ => format!("{} section COMMON", file_name(mismatch.common)),
+        };
+        let name = symbol_name(global.name, demangle);
+        let reference = file_name(mismatch.reference);
+        errors.push(if mismatch.definition_is_tls {
+            format!(
+                "{name}: TLS definition in {definition} mismatches non-TLS reference in {reference}"
+            )
+        } else {
+            format!(
+                "{name}: TLS reference in {reference} mismatches non-TLS definition in {definition}"
+            )
+        });
+    }
+}

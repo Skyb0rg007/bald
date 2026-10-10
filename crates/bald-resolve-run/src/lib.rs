@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_args_elf::{UndefAction, Unresolved};
-use bald_elf::SHF_ALLOC;
+use bald_elf::{SHF_ALLOC, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
@@ -13,7 +13,7 @@ use bald_parallel_write::{UninitVec, prefetch_read};
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
     Resolution, Shard, StrongReference, intern_extra, is_linker_defined, lookup_gidx,
-    phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target,
+    phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target, tls_mismatch,
     visibility_name,
 };
 
@@ -105,6 +105,7 @@ struct MergedResolution<'link> {
     positional_history: Vec<PositionalHistory>,
     has_common: bool,
     undefined: Vec<GlobalId>,
+    tls_candidates: Vec<GlobalId>,
 }
 
 /// Concatenate the shard-local tables and rebase every encoded global index.
@@ -141,6 +142,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
                 saw_common: _,
                 positional_history,
                 undefined,
+                tls_candidates,
             } = out;
             // SAFETY: this shard owns [base, base + len), every Global is
             // moved exactly once, and the source is forgotten before drop.
@@ -159,20 +161,26 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
                 .into_iter()
                 .map(|history| history.rebase(base))
                 .collect();
-            let undefined: Vec<GlobalId> = (undefined.into_iter())
-                .map(|local| GlobalId::from_usize_unchecked((base + local) as usize))
-                .collect();
-            (map, errors, positional_history, undefined)
+            let rebase = |locals: Vec<u32>| -> Vec<GlobalId> {
+                (locals.into_iter())
+                    .map(|local| GlobalId::from_usize_unchecked((base + local) as usize))
+                    .collect()
+            };
+            let undefined = rebase(undefined);
+            let tls_candidates = rebase(tls_candidates);
+            (map, errors, positional_history, undefined, tls_candidates)
         })
         .collect::<Vec<_>>();
     let mut positional_history = Vec::new();
     let mut undefined = Vec::new();
+    let mut tls_candidates = Vec::new();
     let shards = merged_shards
         .into_iter()
-        .map(|(map, shard_errors, history, shard_undefined)| {
+        .map(|(map, shard_errors, history, shard_undefined, shard_tls)| {
             errors.extend(shard_errors);
             positional_history.extend(history);
             undefined.extend(shard_undefined);
+            tls_candidates.extend(shard_tls);
             map
         })
         .collect();
@@ -197,6 +205,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
         positional_history,
         has_common,
         undefined,
+        tls_candidates,
     })
 }
 
@@ -322,6 +331,7 @@ struct UndefinedClassification<'link> {
     start_stop_defined: Vec<GlobalId>,
     strong_dynamic_references: Vec<GlobalId>,
     start_stop_renamed: Vec<(&'link [u8], &'link [u8])>,
+    tls_candidates: Vec<GlobalId>,
 }
 
 /// The distinct output names of every allocated input section, which is
@@ -436,6 +446,7 @@ fn classify_undefined<'link>(
         (reference, marker) => reference.min(marker),
     };
     let mut strong_dynamic_references = Vec::new();
+    let mut tls_candidates = Vec::new();
     // Undefined globals are sparse; resolution listed the candidates.
     let undefined: Vec<usize> = (candidates.iter())
         .map(|global| global.index())
@@ -477,6 +488,11 @@ fn classify_undefined<'link>(
         } else if (global.visibility == 0 || inputs.relocatable)
             && let Some(dynamic) = dso_lookup(global.name, weak_ref)
         {
+            if let Definition::Dynamic { sym_type, .. } = dynamic
+                && tls_mismatch(global.tls, sym_type == STT_TLS)
+            {
+                tls_candidates.push(index);
+            }
             global.def = dynamic;
             if matches!(global.strong_ref, Some(StrongReference::File(_))) {
                 strong_dynamic_references.push(index);
@@ -526,6 +542,7 @@ fn classify_undefined<'link>(
         start_stop_defined,
         strong_dynamic_references,
         start_stop_renamed,
+        tls_candidates,
     }
 }
 
@@ -790,6 +807,7 @@ pub fn resolve_finish<'link>(
         positional_history,
         has_common,
         mut undefined,
+        mut tls_candidates,
     } = merge_mid(mid)?;
     let merged_len = globals.len();
     // Names from objects carry a version only if parsing saw `@` in them;
@@ -834,6 +852,7 @@ pub fn resolve_finish<'link>(
         mut start_stop_defined,
         strong_dynamic_references,
         start_stop_renamed,
+        tls_candidates: dynamic_tls_candidates,
     } = classify_undefined(
         &mut globals,
         &undefined,
@@ -857,6 +876,19 @@ pub fn resolve_finish<'link>(
         &mut start_stop_defined,
         &mut errors,
     );
+
+    tls_candidates.extend(dynamic_tls_candidates);
+    if !tls_candidates.is_empty() {
+        bald_resolve_tls::diagnose_tls_mismatches(
+            files,
+            dsos,
+            &globals,
+            &file_globals,
+            &tls_candidates,
+            diagnostics.demangles(),
+            &mut errors,
+        );
+    }
 
     if !errors.is_empty() {
         // Shards resolve in parallel, so duplicate-symbol diagnostics can be

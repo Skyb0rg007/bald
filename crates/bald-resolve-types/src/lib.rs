@@ -187,7 +187,30 @@ pub struct Global<'link> {
     /// of binding strength. Non-default undefined symbols cannot bind through
     /// the dynamic symbol scope.
     pub visibility: u8,
+    /// `TLS_*` bits: which kinds of regular-object reference were seen, so
+    /// a TLS reference to a non-TLS definition, or the reverse, can be
+    /// refused after resolution without revisiting any symbol table.
+    pub tls: u8,
 }
+
+/// An STT_TLS undefined reference was seen.
+pub const TLS_REFERENCE: u8 = 1;
+/// An undefined reference of any other type was seen.
+pub const TLS_PLAIN_REFERENCE: u8 = 2;
+
+/// Whether a definition of the given TLS-ness conflicts with the
+/// references recorded in `tls`.
+#[inline]
+pub const fn tls_mismatch(tls: u8, definition_is_tls: bool) -> bool {
+    if definition_is_tls {
+        tls & TLS_PLAIN_REFERENCE != 0
+    } else {
+        tls & TLS_REFERENCE != 0
+    }
+}
+
+// The TLS bits live in padding: the hot table must stay one cache line.
+const _: [(); 64] = [(); std::mem::size_of::<Global<'static>>()];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StrongReference {
@@ -225,6 +248,7 @@ impl<'link> Global<'link> {
             strong_ref: None,
             undef_type: STT_NOTYPE,
             visibility: 0,
+            tls: 0,
         }
     }
 

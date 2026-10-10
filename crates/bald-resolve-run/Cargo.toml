@@ -20,6 +20,7 @@ bald-input-types = { path = "../bald-input-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-resolve-symver = { path = "../bald-resolve-symver" }
+bald-resolve-tls = { path = "../bald-resolve-tls" }
 bald-version-script = { path = "../bald-version-script" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 

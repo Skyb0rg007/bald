@@ -7,15 +7,16 @@ use rayon::prelude::*;
 
 use bald_cardinality::Cardinality;
 
-use bald_elf::{STB_WEAK, STT_NOTYPE};
+use bald_elf::{STB_WEAK, STT_NOTYPE, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId};
 use bald_parallel_write::{SharedMut, assume_init_prefix, prefetch_ahead, prefetch_read};
 use bald_resolve_types::{
     Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, PositionalHistory, RANK_COMMON,
-    RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference, WrappedOccurrence,
-    build_wrap_rename, merge_visibility, name_confirm, name_hash, shard_of_hash,
+    RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference, TLS_PLAIN_REFERENCE,
+    TLS_REFERENCE, WrappedOccurrence, build_wrap_rename, merge_visibility, name_confirm, name_hash,
+    shard_of_hash,
 };
 
 /// Phase 1 of resolution, split out so the caller can run it CONCURRENTLY
@@ -247,6 +248,10 @@ pub struct ShardOut<'link> {
     /// Shard-local indices of globals left undefined, gathered while this
     /// shard's table is still in its worker's cache.
     pub undefined: Vec<u32>,
+    /// Shard-local indices of defined globals with a TLS definition or
+    /// reference somewhere, deduplicated: the only names whose TLS types
+    /// can disagree.
+    pub tls_candidates: Vec<u32>,
 }
 
 /// Shard-local `PositionalHistory`, recorded before global-table
@@ -656,6 +661,7 @@ pub fn resolve_mid<'link>(
             let mut errors: Vec<String> = Vec::new();
             let mut saw_common = false;
             let mut positional_history = Vec::new();
+            let mut tls_touched = Vec::new();
             let mut ahead =
                 prefetch_ahead().then(|| Lookahead::new(files, &per_file, discarded, s));
 
@@ -743,6 +749,12 @@ pub fn resolve_mid<'link>(
                     }
 
                     if sym.is_undef() {
+                        if sym.sym_type() == STT_TLS {
+                            g.tls |= TLS_REFERENCE;
+                            tls_touched.push(gidx.get());
+                        } else {
+                            g.tls |= TLS_PLAIN_REFERENCE;
+                        }
                         if sym.binding() != STB_WEAK {
                             if g.strong_ref.is_none() {
                                 // A strong declaration supersedes any weak
@@ -830,6 +842,9 @@ pub fn resolve_mid<'link>(
                             file_idx, sym_idx,
                         ));
                         g.rank = rank;
+                        if sym.sym_type() == STT_TLS {
+                            tls_touched.push(gidx.get());
+                        }
                     }
                 }
             }
@@ -837,6 +852,9 @@ pub fn resolve_mid<'link>(
                 .filter(|(_, global)| global.rank == RANK_UNDEF)
                 .map(|(index, _)| index as u32)
                 .collect();
+            tls_touched.sort_unstable();
+            tls_touched.dedup();
+            tls_touched.retain(|&index| globals[index as usize].rank != RANK_UNDEF);
             ShardOut {
                 map,
                 globals,
@@ -844,6 +862,7 @@ pub fn resolve_mid<'link>(
                 saw_common,
                 positional_history,
                 undefined,
+                tls_candidates: tls_touched,
             }
         })
         .collect();
