@@ -24,7 +24,7 @@ pub enum Pattern {
 impl Pattern {
     pub fn parse(s: &str) -> Pattern {
         let b = s.as_bytes();
-        if !b.iter().any(|c| matches!(c, b'*' | b'?' | b'[')) {
+        if !b.iter().any(|c| matches!(c, b'*' | b'?' | b'[' | b'\\')) {
             return Pattern::Exact(s.to_string());
         }
         if b == b"*" {
@@ -33,14 +33,14 @@ impl Pattern {
         // One trailing or leading `*` and no other metacharacter: the two
         // shapes worth special-casing, and between them nearly every
         // pattern a script or version script contains.
-        let plain = |part: &[u8]| !part.iter().any(|c| matches!(c, b'*' | b'?' | b'['));
+        let plain = |part: &[u8]| !part.iter().any(|c| matches!(c, b'*' | b'?' | b'[' | b'\\'));
         if b[b.len() - 1] == b'*' && plain(&b[..b.len() - 1]) {
             return Pattern::Prefix(s[..s.len() - 1].to_string());
         }
         if b[0] == b'*' && plain(&b[1..]) {
             return Pattern::Suffix(s[1..].to_string());
         }
-        if !b.iter().any(|c| matches!(c, b'?' | b'[')) {
+        if !b.iter().any(|c| matches!(c, b'?' | b'[' | b'\\')) {
             return Pattern::StarGlob(StarGlob::new(s));
         }
         Pattern::Glob(s.to_string())
@@ -138,9 +138,12 @@ fn glob_match(pat: &[u8], s: &[u8]) -> bool {
     let (mut star_p, mut star_s): (Option<usize>, usize) = (None, 0);
     while si < s.len() {
         if pi < pat.len()
-            && (pat[pi] == b'?' || (!matches!(pat[pi], b'*' | b'[') && pat[pi] == s[si]))
+            && (pat[pi] == b'?' || (!matches!(pat[pi], b'*' | b'[' | b'\\') && pat[pi] == s[si]))
         {
             pi += 1;
+            si += 1;
+        } else if pi + 1 < pat.len() && pat[pi] == b'\\' && pat[pi + 1] == s[si] {
+            pi += 2;
             si += 1;
         } else if pi < pat.len() && pat[pi] == b'[' {
             if let Some((matched, next)) = match_class(&pat[pi..], s[si]) {
@@ -154,6 +157,13 @@ fn glob_match(pat: &[u8], s: &[u8]) -> bool {
                 } else {
                     return false;
                 }
+            } else if s[si] == b'[' {
+                pi += 1;
+                si += 1;
+            } else if let Some(sp) = star_p {
+                pi = sp + 1;
+                star_s += 1;
+                si = star_s;
             } else {
                 return false;
             }
@@ -187,22 +197,50 @@ fn match_class(pat: &[u8], c: u8) -> Option<(bool, usize)> {
     let mut matched = false;
     let start = i;
     while i < pat.len() && (pat[i] != b']' || i == start) {
-        if i + 2 < pat.len() && pat[i + 1] == b'-' && pat[i + 2] != b']' {
-            if pat[i] <= c && c <= pat[i + 2] {
-                matched = true;
-            }
-            i += 3;
+        if pat[i..].starts_with(b"[:")
+            && let Some(end) = pat[i + 2..].windows(2).position(|w| w == b":]")
+        {
+            let class = &pat[i + 2..i + 2 + end];
+            matched |= match class {
+                b"alnum" => c.is_ascii_alphanumeric(),
+                b"alpha" => c.is_ascii_alphabetic(),
+                b"blank" => matches!(c, b' ' | b'\t'),
+                b"cntrl" => c.is_ascii_control(),
+                b"digit" => c.is_ascii_digit(),
+                b"graph" => c.is_ascii_graphic(),
+                b"lower" => c.is_ascii_lowercase(),
+                b"print" => c.is_ascii_graphic() || c == b' ',
+                b"punct" => c.is_ascii_punctuation(),
+                b"space" => c.is_ascii_whitespace() || c == 0x0b,
+                b"upper" => c.is_ascii_uppercase(),
+                b"xdigit" => c.is_ascii_hexdigit(),
+                _ => return None,
+            };
+            i += end + 4;
+            continue;
+        }
+        let (first, width) = class_byte(&pat[i..])?;
+        i += width;
+        if pat.get(i) == Some(&b'-') && pat.get(i + 1).is_some_and(|&b| b != b']') {
+            let (last, width) = class_byte(&pat[i + 1..])?;
+            matched |= first <= c && c <= last;
+            i += 1 + width;
         } else {
-            if pat[i] == c {
-                matched = true;
-            }
-            i += 1;
+            matched |= first == c;
         }
     }
     if i >= pat.len() {
         return None; // unterminated class
     }
     Some((matched ^ negate, i + 1))
+}
+
+fn class_byte(pat: &[u8]) -> Option<(u8, usize)> {
+    if pat.first() == Some(&b'\\') {
+        Some((*pat.get(1)?, 2))
+    } else {
+        Some((*pat.first()?, 1))
+    }
 }
 
 #[cfg(test)]
