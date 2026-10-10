@@ -725,6 +725,9 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
+/// Ends, like GNU ld's, lld's and mold's, with a `<name>: supported targets:`
+/// line: libtool.m4 builds shared libraries only when `$LD --help` matches
+/// `: supported targets:.* elf`.
 pub const HELP: &str = "bald — a fast ELF linker
 
 USAGE: bald [OPTIONS] <objects/archives>...
@@ -768,7 +771,12 @@ OPTIONS:
     --repro         Write a reproducer tar to <output>.repro.tar
     -run <cmd> ...  Run a build with bald standing in for ld (first argument only)
     --version       Print version and exit
-    -v, -V          Print version, then link any inputs";
+    -v, -V          Print version, then link any inputs
+
+bald: supported targets: elf64-x86-64 elf32-i386 elf64-littleaarch64 elf64-bigaarch64 \
+elf32-littlearm elf32-bigarm elf64-littleriscv elf64-bigriscv elf32-littleriscv elf32-bigriscv \
+elf64-loongarch elf32-loongarch elf64-powerpcle elf64-powerpc elf32-powerpc elf64-s390 \
+elf64-sparc elf32-m68k elf32-sh-linux elf32-shbig-linux";
 
 /// The version line. Like mold's and lld's, it says "compatible with GNU
 /// linkers": meson's linker detection and libtool's `$LD -v | grep GNU`
