@@ -300,6 +300,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             jump_sites: Vec::new(),
             branch_routes: Default::default(),
             x86_jump_flips: FxHashMap::default(),
+            relr: None,
         },
         image: ImageLayout {
             segments,

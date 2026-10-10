@@ -42,6 +42,8 @@ pub struct DynamicLayout<'a, 'link> {
     pub android_relr_tags: bool,
     pub mark_plt: bool,
     pub dynamic: Option<&'a DynInfo>,
+    /// `.relr.dyn`'s entries, as layout encoded them.
+    pub relr: Option<&'a [u64]>,
 }
 
 /// Write .interp, .dynsym/.dynstr/.hash, the lazy-binding PLT and .got.plt,
@@ -152,7 +154,7 @@ pub fn write_dynamic<'link>(
     };
     relocs::write_iplt(out, relocation_layout, relocation_info)?;
     relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
-    relocs::write_relr(out, files, resolution, relocation_layout, relocation_info)?;
+    relocs::write_relr(out, relocation_layout, relocation_info, layout.relr)?;
     write_version_tables(
         out,
         VersionLayout {

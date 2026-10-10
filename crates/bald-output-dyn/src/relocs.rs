@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Result, bail};
 use bald_elf_arch_dynamic::{
     r_abs64, r_copy, r_dtpmod, r_dtpoff, r_glob_dat, r_irelative, r_relative, r_tlsdesc, r_tpoff64,
 };
@@ -679,44 +679,30 @@ fn collect_non_pie_symbolic(
     Ok(bald_parallel_write::par_flatten(runs))
 }
 
+/// Copy layout's `.relr.dyn` entries into place.
 pub(super) fn write_relr(
     out: &mut [u8],
-    files: &[FileRef],
-    resolution: &Resolution,
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
+    words: Option<&[u64]>,
 ) -> Result<()> {
     let Some(relr_sec) = dynamic.relr_dyn_sec else {
         return Ok(());
     };
-    let mut addresses = bald_reloc::relr_addresses(
-        files,
-        resolution,
-        bald_reloc::RelrLayout {
-            outsecs: layout.outsecs,
-            placements: layout.placements,
-            got: layout.got,
-            got_addr: layout.got_addr,
-            abs64_sites: layout.abs64_sites,
-            global_flags: layout.global_flags,
-            glob_dat: dynamic.glob_dat,
-            pie: layout.pie,
-            arch: layout.arch,
-            word: layout.arch.word_size(),
-        },
-    )?;
+    let Some(words) = words else {
+        bail!("internal error: layout did not encode .relr.dyn");
+    };
     // Entries are machine words: four bytes in an ELFCLASS32 image.
     let size = layout.arch.word_size();
-    let words = bald_elf_relr::encode_relr_words(&mut addresses, size);
     let section = &layout.outsecs[relr_sec.index()];
-    debug_assert_eq!(
-        words.len() as u64 * size,
-        section.size,
-        "relr size mismatch"
-    );
-    let size = size as usize;
-    let mut offset = section.offset as usize;
-    for word in words {
+    let (need, have) = (words.len() as u64 * size, section.size);
+    if need > have {
+        bail!("internal error: .relr.dyn needs {need:#x} bytes but has {have:#x}");
+    }
+    // Layout only grows it: pad, as lld does, with words relocating nothing.
+    let filler = std::iter::repeat_n(&1, ((have - need) / size) as usize);
+    let (size, mut offset) = (size as usize, section.offset as usize);
+    for &word in words.iter().chain(filler) {
         out[offset..offset + size].copy_from_slice(&word.to_le_bytes()[..size]);
         offset += size;
     }

@@ -300,6 +300,10 @@ their own sections below.
   `-z rewrite-endbr` (x86-64 and aarch64) turns `endbr64`/`bti c` into NOP at
   the head of global functions only called directly (not address-taken,
   exported, loader-entered or veneer-entered).
+- `-z pack-relative-relocs` sizes `.relr.dyn` as lld does: when its own
+  growth moves the sites it encodes so that they need more words, the image
+  is laid out again with the larger section, which never shrinks; an encoding
+  left shorter is padded with bitmap words that relocate nothing.
 - `--use-android-relr-tags` uses Android's pre-standard RELR tags and section
   type. `--android-memtag-mode=<sync|async|none>`, `--android-memtag-heap` and
   `--android-memtag-stack` write `.note.android.memtag`, byte-identical to

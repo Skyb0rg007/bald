@@ -854,6 +854,8 @@ pub struct RelocationLayout {
     /// Final destinations of immutable unconditional branch chains.
     pub branch_routes: bald_veneer_routes::VeneerRoutes,
     pub x86_jump_flips: FxHashMap<InputSectionId, X86JumpFlip>,
+    /// `.relr.dyn`'s encoded entries, once layout has made them fit.
+    pub relr: Option<Vec<u64>>,
 }
 
 pub struct ImageLayout {

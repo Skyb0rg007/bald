@@ -610,14 +610,24 @@ pub fn relr_packable(align: u64, r_offset: u64, word: u64) -> bool {
 }
 
 /// Encoded `.relr.dyn` bytes for `layout`'s relative relocation sites, in
-/// `word`-byte entries. The count is invariant under the uniform shift that
-/// `.relr.dyn`'s own size imposes on the sites after it.
+/// `word`-byte entries.
 pub fn relr_size(
     files: &[FileRef],
     resolution: &Resolution,
     layout: &bald_layout_types::Layout,
     word: u64,
 ) -> Result<u64> {
+    Ok(relr_words(files, resolution, layout, word)?.len() as u64 * word)
+}
+
+/// `.relr.dyn`'s entries for `layout`'s relative relocation sites, each a
+/// `word`-byte value.
+pub fn relr_words(
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &bald_layout_types::Layout,
+    word: u64,
+) -> Result<Vec<u64>> {
     let Some(dynamic) = &layout.dynamic.info else {
         bail!("internal error: RELR sizing without dynamic sections");
     };
@@ -637,7 +647,7 @@ pub fn relr_size(
             word,
         },
     )?;
-    Ok(bald_elf_relr::encode_relr_words(&mut addrs, word).len() as u64 * word)
+    Ok(bald_elf_relr::encode_relr_words(&mut addrs, word))
 }
 
 /// The addresses of every R_*_RELATIVE dynamic relocation site that

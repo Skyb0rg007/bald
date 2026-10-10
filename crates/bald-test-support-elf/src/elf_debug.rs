@@ -74,3 +74,55 @@ pub fn readelf_sections(exe: &Path) -> String {
 pub fn section_line<'a>(sections: &'a str, name: &str) -> &'a str {
     sections.lines().find(|l| l.contains(name)).unwrap_or("")
 }
+
+/// Assembly whose `.relr.dyn` needs a word more once its own size shifts the
+/// data: `.mya` moves with it, while 1024-aligned `.myb` stays put, so the
+/// gap between their pointers ends up longer than one bitmap reaches. Link it
+/// `-pie -e f -z norelro -z noseparate-code -z pack-relative-relocs`; `ret`
+/// assembles on x86-64 and RISC-V alike.
+pub const RELR_SHIFT_ASM: &str = r#".text
+.globl f
+.hidden f
+f: ret
+.space 248
+.section .mya,"aw"
+.balign 8
+a: .quad f
+.section .myb,"aw"
+.balign 1024
+b: .quad f
+.quad f
+"#;
+
+/// The places `image`'s `.relr.dyn` relocates, decoded from its 64-bit
+/// entries; empty without one.
+pub fn relr_places(image: &Path) -> Vec<u64> {
+    let sections = readelf_stdout(&["-S", "-W"], image);
+    let Some(columns) = sections
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .find(|columns| columns.contains(&".relr.dyn"))
+    else {
+        return Vec::new();
+    };
+    let name = columns.iter().position(|c| *c == ".relr.dyn").unwrap();
+    let hex = |i: usize| u64::from_str_radix(columns[name + i], 16).unwrap() as usize;
+    let (offset, size) = (hex(3), hex(4));
+    let file = std::fs::read(image).unwrap();
+    let (mut places, mut next) = (Vec::new(), 0);
+    for &word in file[offset..offset + size].as_chunks::<8>().0 {
+        let word = u64::from_le_bytes(word);
+        if word & 1 == 0 {
+            places.push(word);
+            next = word + 8;
+        } else {
+            places.extend(
+                (1..64)
+                    .filter(|bit| word >> bit & 1 != 0)
+                    .map(|bit| next + (bit - 1) * 8),
+            );
+            next += 63 * 8;
+        }
+    }
+    places
+}

@@ -31,6 +31,7 @@ fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         + std::mem::size_of::<bald_args_elf::CallNop>()
         + std::mem::size_of::<bald_args_elf::ArmOptions>()
         + std::mem::size_of::<usize>() // symtab.local_globals
+        + std::mem::size_of::<Option<Vec<u64>>>() // relr
         // linker_contents, eh.base, eh.unsorted
         + std::mem::size_of::<(Vec<(OutputSectionId, u64, u64)>, u64, Vec<InputSectionId>)>()
         - std::mem::size_of::<rustc_hash::FxHashSet<InputSectionId>>(); // icf_folded

@@ -17,6 +17,7 @@ use bald_test_support_base::cross::{gnu_and_qemu, link_glibc, run_glibc};
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::{read_at_va, readelf, readelf_stdout, sym_addr};
 use bald_test_support_base::fs::make_file_link;
+use bald_test_support_elf::elf_debug::{RELR_SHIFT_ASM, relr_places};
 
 /// The riscv64 GNU cross compiler and a qemu to run its output.
 fn cross() -> Option<(&'static str, &'static str)> {
@@ -976,6 +977,28 @@ int call_it(int x){ return gptr(x) + (int)*arrptr; }
         addends.contains(&sym_addr(&exe, "arr")),
         "no RELATIVE addend for arr: {addends:?}"
     );
+}
+
+/// `.relr.dyn` sized from a layout without it needs another word once its
+/// size shifts `.mya` but not 1024-aligned `.myb`: the relaxing layout grows
+/// it and lays out again rather than writing past it.
+#[test]
+fn relr_resizes_when_its_growth_changes_the_encoding() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let obj = t.clang("shift.s", RELR_SHIFT_ASM, &[]);
+    let flags = ["-pie", "-z", "norelro", "-z", "noseparate-code"];
+    let exe = t.link_ok(
+        "shift",
+        "f",
+        &[&obj],
+        &[&flags[..], &["-z", "pack-relative-relocs"]].concat(),
+    );
+    let (a, b) = (sym_addr(&exe, "a"), sym_addr(&exe, "b"));
+    assert_eq!(relr_places(&exe), [a, b, b + 8]);
 }
 
 #[test]

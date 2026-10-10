@@ -2,7 +2,7 @@
 //! addresses and file offsets, place the TLS template, resolve every symbol
 //! value, and assemble the final Layout.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 
 use bald_args_diagnostics::Diagnostics;
@@ -14,7 +14,7 @@ use bald_layout_assign::assign_addresses;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 
-use bald_layout_merge_types::MergeRoot;
+use bald_layout_merge_types::{MergeRoot, OutputSectionId};
 use bald_layout_options::Options;
 use bald_layout_placement::Deletions;
 use bald_layout_types::Layout;
@@ -126,16 +126,14 @@ where
     }
 }
 
-/// Layout entry. When `-z pack-relative-relocs` is set, relative dynamic
-/// relocations pack into `.relr.dyn` — whose encoded size depends on the
-/// addresses it encodes, which its own size shifts (it precedes every
-/// relative-reloc target in the one RW segment). That circularity resolves
-/// by a two-pass: `.relr.dyn` sized 0 for pass 1 gives the correct encoded
-/// WORD COUNT (invariant under the uniform shift its real size imposes),
-/// then pass 2 sizes it exactly and re-lays-out. The non-RELR path is a
-/// single `compute_inner` call. The size hint is explicit pass state rather
-/// than mutable configuration, so the shared `LayoutInputs` remains immutable
-/// and independent layout computations cannot interfere with one another.
+/// Layout entry. With `-z pack-relative-relocs`, relative dynamic relocations
+/// pack into `.relr.dyn`, whose encoded size depends on the addresses its own
+/// size shifts. Pass 1 sizes it 0; later passes lay out again until the
+/// encoding fits. Aligned sections absorb the shift unevenly, so the count can
+/// change and even oscillate: as in lld, the section only grows and the writer
+/// pads it with no-op bitmap words. The size hint is explicit pass state, so
+/// the shared `LayoutInputs` stays immutable and independent layout
+/// computations cannot interfere. Without RELR it is one `compute_inner` call.
 pub fn compute<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -195,23 +193,41 @@ fn compute_impl<'link>(
         let planning = finish_with(prepared.duplicate(b.storage), true, resolution)?;
         let size = bald_reloc::relr_size(b.files, resolution, &planning, retry.arch.word_size())?;
         prepared.bin.outsecs.secs[relr.index()].size = size;
-        return finish_with(prepared, false, resolution);
+        let layout = finish_with(prepared, false, resolution)?;
+        return settle_relr(diagnostics, cache, &plan, resolution, layout, relr);
     }
     let l0 = compute_inner(diagnostics, cache, &plan, resolution, pre, 0)?;
-    let relr = l0.dynamic.info.as_ref().and_then(|d| d.layout.relr_dyn_sec);
-    if !pack_relative_relocs || relr.is_none() {
-        return Ok(l0);
+    match l0.dynamic.info.as_ref().and_then(|d| d.layout.relr_dyn_sec) {
+        Some(relr) if pack_relative_relocs => {
+            settle_relr(diagnostics, cache, &plan, resolution, l0, relr)
+        }
+        _ => Ok(l0),
     }
-    // Pass 2: size `.relr.dyn` exactly (shift-invariant word count from pass
-    // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
-    // A thunked image already sized it from its planning layout.
-    let word = retry.arch.word_size();
-    let relr_bytes = bald_reloc::relr_size(plan.build_inputs.files, resolution, &l0, word)?;
-    if relr.is_some_and(|relr| l0.sections.outsecs[relr.index()].size == relr_bytes) {
-        return Ok(l0);
-    }
-    compute_inner(diagnostics, cache, &plan, resolution, None, relr_bytes)
 }
+
+/// Grow `.relr.dyn` and lay out again (from scratch: pass 1 consumed `pre`)
+/// until `layout`'s relative sites fit, keeping their encoding for output.
+fn settle_relr<'link>(
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
+    plan: &LayoutPlan<'_, 'link>,
+    resolution: &mut Resolution<'link>,
+    mut layout: Layout<'link>,
+    relr: OutputSectionId,
+) -> Result<Layout<'link>> {
+    let (files, word) = (plan.build_inputs.files, plan.retry.arch.word_size());
+    for _ in 0..RELR_PASSES {
+        let words = bald_reloc::relr_words(files, resolution, &layout, word)?;
+        let needed = words.len() as u64 * word;
+        if needed <= layout.sections.outsecs[relr.index()].size {
+            layout.relocations.relr = Some(words);
+            return Ok(layout);
+        }
+        layout = compute_inner(diagnostics, cache, plan, resolution, None, needed)?;
+    }
+    bail!("internal error: .relr.dyn size did not converge after {RELR_PASSES} layouts")
+}
+const RELR_PASSES: usize = 16;
 
 fn compute_inner<'link>(
     diagnostics: &Diagnostics,
@@ -339,9 +355,8 @@ fn compute_inner<'link>(
     if !thunked(retry.arch) {
         return Ok(layout);
     }
-    // A long image's island builds start from the retained binning: size
-    // `.relr.dyn` there from this layout, as the word count does not change
-    // when islands shift the data. `compute_impl` verifies the final size.
+    // Island builds start from the retained binning: size `.relr.dyn` there
+    // from this layout. `settle_relr` grows it if the islands' shift needs.
     let relr = layout
         .dynamic
         .info

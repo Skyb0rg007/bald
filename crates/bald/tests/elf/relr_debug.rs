@@ -3,12 +3,12 @@
 //! ELF end-to-end tests: relr debug.
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
-use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
+use bald_test_support_base::elf_tools::{bald_ok, readelf, readelf_stdout, sym_addr};
 use bald_test_support_base::python;
 use bald_test_support_dynamic::driver::with_bald;
 use bald_test_support_elf::elf_debug::{
-    DEBUG_PROG, RELR_PROG, readelf_dynamic, readelf_sections, relr_prereqs, run_aslr_times,
-    section_line,
+    DEBUG_PROG, RELR_PROG, RELR_SHIFT_ASM, readelf_dynamic, readelf_sections, relr_places,
+    relr_prereqs, run_aslr_times, section_line,
 };
 use std::{path::Path, process::Command};
 
@@ -427,4 +427,31 @@ fn compress_debug_sections_zstd_roundtrips() {
         std::fs::read(&zst2).unwrap(),
         "zstd output not deterministic"
     );
+}
+
+/// Growing `.relr.dyn` moves the data after it unevenly without
+/// `-z separate-code`, so the encoding can need more words than the layout
+/// that sized it: bald lays out again until it fits, as lld does, instead of
+/// writing the last word over `.text`.
+#[test]
+fn relr_resizes_when_its_growth_changes_the_encoding() {
+    if !elf_x86_64_host() || !relr_prereqs() {
+        eprintln!("skipping: host cannot assemble x86-64 ELF");
+        return;
+    }
+    let t = TestDir::new();
+    let src = t.path("shift.s");
+    std::fs::write(&src, RELR_SHIFT_ASM).unwrap();
+    let obj = t.path("shift.o");
+    output_ok(Command::new("as").arg(&src).arg("-o").arg(&obj), "as");
+    let exe = t.path("shift");
+    let flags = ["-pie", "-e", "f", "-z", "norelro", "-z", "noseparate-code"];
+    for threads in ["--threads=1", "--threads=4"] {
+        let relr = ["-z", "pack-relative-relocs", threads];
+        bald_ok(&exe, &[&flags[..], &relr].concat(), &[&obj]);
+        let (a, b) = (sym_addr(&exe, "a"), sym_addr(&exe, "b"));
+        assert_eq!(relr_places(&exe), [a, b, b + 8], "{threads}");
+        let text = readelf_stdout(&["-x", ".text"], &exe);
+        assert!(text.contains(" c3"), "f's ret was overwritten:\n{text}");
+    }
 }

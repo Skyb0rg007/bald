@@ -7,9 +7,9 @@
 //! AArch64, RISC-V, Arm, POWER and s390x where the GNU cross compilers are
 //! installed), MinGW PE, Wasm and arm64 Mach-O (against a stand-in
 //! libSystem). The ELF links cover --gc-sections, --icf=all,
-//! -z pack-relative-relocs, --build-id, --emit-relocs, --gdb-index,
-//! compressed debug sections, -r and a linker script with FILL, LONG and
-//! QUAD. A missing toolchain skips its case with a "skipping:" line.
+//! -z pack-relative-relocs (also with -z noseparate-code), --build-id,
+//! --emit-relocs, --gdb-index, compressed debug sections, -r and a linker
+//! script with FILL, LONG and QUAD. A missing toolchain skips its case with a "skipping:" line.
 //!
 //! `BALD_DETERMINISM_LONG=1` grows the corpus, adds thread counts, and
 //! repeats each six times, cycling through --threads, RAYON_NUM_THREADS and
@@ -138,6 +138,11 @@ fn elf_x86_64() {
                 ],
             ),
             (
+                // RELR whose growth shifts the sections after it unevenly.
+                "pie-relr-noseparate-code",
+                &["-pie", "-Wl,-z,pack-relative-relocs,-z,noseparate-code"],
+            ),
+            (
                 "pie-gdb-index-zlib",
                 &[
                     "-pie",
@@ -264,7 +269,7 @@ fn elf_aarch64() {
 fn elf_riscv64() {
     elf_cross(
         "riscv64-linux-gnu-",
-        &["-Wl,--compress-debug-sections=zlib"],
+        &["-Wl,--compress-debug-sections=zlib,-z,pack-relative-relocs,-z,noseparate-code"],
     );
 }
 

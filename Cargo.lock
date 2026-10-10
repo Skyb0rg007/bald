@@ -5053,7 +5053,6 @@ dependencies = [
  "bald-elf-arch-dynamic",
  "bald-elf-byteorder",
  "bald-elf-ppc64",
- "bald-elf-relr",
  "bald-error",
  "bald-input-cache-state",
  "bald-input-types",
