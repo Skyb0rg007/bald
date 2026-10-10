@@ -37,7 +37,9 @@ pub struct BuiltinLayout<'a, 'opts> {
     pub control: &'opts LayoutControl,
     pub magic: Magic,
     pub now: bool,
-    pub base: u64,
+    /// The image base, lowered when the headers' segment has to move below
+    /// a `-Ttext` (or other `--section-start`) address on its page.
+    pub base: &'a mut u64,
     pub page: u64,
     pub relro_enabled: bool,
     /// No headers lead the first segment (a raw image).
@@ -74,46 +76,111 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         relro_end,
     } = inputs;
     let requested = user_placement::segment_addresses(control, segments, outsecs, order);
+    let placed: Vec<Option<u64>> = (0..segments.len())
+        .map(|seg_idx| {
+            let first_name = &outsecs[order[segments[seg_idx].first].index()].name;
+            section_start
+                .iter()
+                .find_map(|(name, addr)| (name.as_bytes() == first_name.as_ref()).then_some(*addr))
+                .or_else(|| {
+                    let &(_, addr, _) = requested.iter().find(|(i, _, _)| *i == seg_idx)?;
+                    Some(addr)
+                })
+        })
+        .collect();
+    // A section GNU ld's default script does not name, placed by
+    // `--section-start`, leaves the rest of the layout where it was: ld puts
+    // such an orphan's statement ahead of the script.
+    let detached: Vec<bool> = (0..segments.len())
+        .map(|seg_idx| {
+            seg_idx > 0
+                && placed[seg_idx].is_some()
+                && orphan_placement(
+                    &outsecs[order[segments[seg_idx].first].index()].name,
+                    section_start,
+                )
+        })
+        .collect();
+    // One below the image goes first in the file, and the lowest LOAD
+    // carries the headers, as in GNU ld: loaders find the program headers
+    // from the first LOAD.
+    let low: Vec<bool> = (0..segments.len())
+        .map(|i| detached[i] && placed[i].is_some_and(|addr| addr < *base))
+        .collect();
+    let visits: Vec<usize> = (0..segments.len())
+        .filter(|&i| low[i])
+        .chain((0..segments.len()).filter(|&i| !low[i]))
+        .collect();
+    let mut headers_taken = false;
+    let mut resume = false;
     let mut prev_flags = 0;
     let mut data_placed = false;
-    for (seg_idx, seg) in segments.iter_mut().enumerate() {
-        let before = *vaddr;
-        if seg_idx > 0 {
-            (*vaddr, *off) = user_placement::next_segment_start(
-                separate, prev_flags, seg.flags, *vaddr, *off, page,
-            );
+    for (visit, &seg_idx) in visits.iter().enumerate() {
+        let before = (*vaddr, prev_flags);
+        let flags = segments[seg_idx].flags;
+        if std::mem::take(&mut resume) {
+            // Back from the headers' orphan, the image goes on right after
+            // the headers in memory.
+            *off += vaddr.wrapping_sub(*off) & (page - 1);
+        } else if visit > 0 {
+            (*vaddr, *off) =
+                user_placement::next_segment_start(separate, prev_flags, flags, *vaddr, *off, page);
         }
-        prev_flags = seg.flags;
+        prev_flags = flags;
+        let seg = &segments[seg_idx];
         if ld_relro && seg.flags & PF_W != 0 && !data_placed {
             data_placed = true;
             *vaddr = relro_base(
                 outsecs,
                 &order[seg.first..=seg.last],
-                align_up(before, page),
+                align_up(before.0, page),
                 page,
                 now,
             );
             *off += vaddr.wrapping_sub(*off) & (page - 1);
         }
-        let first_name = &outsecs[order[seg.first].index()].name;
-        let placed_addr = section_start
-            .iter()
-            .find_map(|(name, addr)| {
-                (name.as_bytes() == first_name.as_ref()).then_some((*addr, "--section-start"))
-            })
-            .or_else(|| {
-                let &(_, addr, option) = requested.iter().find(|(i, _, _)| *i == seg_idx)?;
-                Some((addr, option))
-            });
+        let placed_addr = placed[seg_idx];
+        let detached = detached[seg_idx];
+        // `-Ttext` at the image base, or just above it: the headers and what
+        // precedes the text move down to end on the page below it, as GNU
+        // ld places them, rather than share a page the text maps over.
+        if let Some(addr) = placed_addr
+            && !detached
+            && !headerless
+            && !headers_taken
+            && seg_idx > 0
+            && placed[..seg_idx].iter().all(Option::is_none)
+            && addr >= *base
+        {
+            let delta = align_up(before.0, page).saturating_sub(addr & !(page - 1));
+            if delta > 0 && delta <= *base {
+                lower(
+                    outsecs,
+                    order,
+                    &mut segments[..seg_idx],
+                    delta,
+                    relro_start,
+                    relro_end,
+                );
+                *base -= delta;
+            }
+        }
+        let seg = &mut segments[seg_idx];
         // An address below the layout so far restarts it there, as GNU ld
         // does for `-Ttext=0x7c00`: what follows is laid out after it, and
         // an actual overlap is the section-address check's to report.
-        if let Some((addr, _)) = placed_addr {
+        if let Some(addr) = placed_addr {
             *off = align_up(*off, page) + (addr & (page - 1));
             *vaddr = addr;
         }
-        let placed_addr = placed_addr.map(|(addr, _)| addr);
-        let leads_headers = seg_idx == 0 && placed_addr.is_none() && !headerless;
+        let takes_headers = visit == 0 && low[seg_idx] && !headerless && *off <= *vaddr;
+        if takes_headers {
+            headers_taken = true;
+            resume = true;
+            *base = *vaddr - *off;
+        }
+        let leads_headers = takes_headers
+            || (seg_idx == 0 && placed_addr.is_none() && !headerless && !headers_taken);
         // A section aligned beyond the page (`_Alignas(1 << 20)`) keeps that
         // alignment at run time only if p_align says so, and the loader then
         // wants the offset congruent to the address modulo it, as lld lays
@@ -127,7 +194,7 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
             *off += vaddr.wrapping_sub(*off) & (widest - 1);
         }
         let (seg_vaddr, seg_off) = if leads_headers {
-            (base, 0)
+            (*base, 0)
         } else {
             (*vaddr, *off)
         };
@@ -189,6 +256,143 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         }
         seg.filesz = *off - seg_off;
         seg.memsz = *vaddr - seg_vaddr;
+        if detached {
+            (*vaddr, prev_flags) = before;
+        }
+    }
+    // The loader wants the LOADs in ascending address order, which an
+    // orphan placed below the image breaks in layout order.
+    segments.sort_by_key(|seg| seg.vaddr);
+    if magic == Magic::Normal {
+        check_pages(outsecs, order, segments, page)?;
+    }
+    Ok(())
+}
+
+/// Is `name` placed by `--section-start` and outside GNU ld's default
+/// script? Such an orphan gets a LOAD segment of its own, and what follows
+/// it continues from where the layout was.
+pub fn orphan_placement(name: &[u8], section_start: &[(String, u64)]) -> bool {
+    section_start.iter().any(|(n, _)| n.as_bytes() == name) && !default_script_section(name)
+}
+
+/// The allocated output sections GNU ld's default ELF scripts name, across
+/// its targets.
+fn default_script_section(name: &[u8]) -> bool {
+    name.starts_with(b".note")
+        || name.starts_with(b".rela.")
+        || name.starts_with(b".rel.")
+        || name.starts_with(b".gnu.version")
+        || matches!(
+            name,
+            b".interp"
+                | b".hash"
+                | b".gnu.hash"
+                | b".dynsym"
+                | b".dynstr"
+                | b".relr.dyn"
+                | b".init"
+                | b".plt"
+                | b".plt.got"
+                | b".plt.sec"
+                | b".iplt"
+                | b".text"
+                | b".fini"
+                | b".rodata"
+                | b".rodata1"
+                | b".srodata"
+                | b".sdata2"
+                | b".sbss2"
+                | b".eh_frame_hdr"
+                | b".eh_frame"
+                | b".sframe"
+                | b".gcc_except_table"
+                | b".gnu_extab"
+                | b".exception_ranges"
+                | b".ARM.extab"
+                | b".ARM.exidx"
+                | b".tdata"
+                | b".tbss"
+                | b".preinit_array"
+                | b".init_array"
+                | b".fini_array"
+                | b".ctors"
+                | b".dtors"
+                | b".jcr"
+                | b".data.rel.ro"
+                | b".dynamic"
+                | b".got"
+                | b".got.plt"
+                | b".got2"
+                | b".toc"
+                | b".opd"
+                | b".branch_lt"
+                | b".glink"
+                | b".data"
+                | b".data1"
+                | b".sdata"
+                | b".sbss"
+                | b".bss"
+                | b".lrodata"
+                | b".ldata"
+                | b".lbss"
+                | b".tm_clone_table"
+        )
+}
+
+/// Move the segments laid out so far, and their sections, `delta` (a
+/// multiple of the page) lower.
+fn lower(
+    outsecs: &mut [OutputSection],
+    order: &[OutputSectionId],
+    segments: &mut [Segment],
+    delta: u64,
+    relro_start: &mut Option<u64>,
+    relro_end: &mut u64,
+) {
+    for seg in segments {
+        seg.vaddr -= delta;
+        seg.paddr -= delta;
+        for &sec in &order[seg.first..=seg.last] {
+            let section = &mut outsecs[sec.index()];
+            section.addr -= delta;
+            section.lma -= delta;
+        }
+    }
+    if let Some(start) = relro_start {
+        *start -= delta;
+        *relro_end -= delta;
+    }
+}
+
+/// Two LOAD segments on one page map over each other: the later mapping
+/// takes the page, and whatever the other put there is gone.
+fn check_pages(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    segments: &[Segment],
+    page: u64,
+) -> Result<()> {
+    let loads: Vec<&Segment> = segments.iter().filter(|seg| seg.memsz > 0).collect();
+    for pair in loads.windows(2) {
+        let (low, high) = (pair[0], pair[1]);
+        let low_end = align_up(low.vaddr.saturating_add(low.memsz), page);
+        if high.vaddr & !(page - 1) < low_end {
+            let name = |seg: &Segment| {
+                String::from_utf8_lossy(&outsecs[order[seg.first].index()].name).into_owned()
+            };
+            return Err(bald_error::invalid_invocation(format!(
+                "the LOAD segment of {} [{:#x}, {:#x}) and the one of {} [{:#x}, {:#x}) share \
+                 a {page:#x}-byte page, which one would map over the other; place them \
+                 (-T, --section-start) at least a page apart",
+                name(low),
+                low.vaddr,
+                low.vaddr + low.memsz,
+                name(high),
+                high.vaddr,
+                high.vaddr + high.memsz,
+            )));
+        }
     }
     Ok(())
 }

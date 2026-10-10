@@ -3095,6 +3095,7 @@ dependencies = [
  "bald-elf-m68k",
  "bald-elf-ppc64",
  "bald-error",
+ "bald-layout-builtin-segments",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",

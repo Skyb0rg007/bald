@@ -471,6 +471,15 @@ their own sections below.
   do; a link with unwind tables differs only by the 4-byte `.eh_frame`
   terminator bald writes. `-Ttext`/`--section-start` may name an address
   below the default base (`-Ttext=0x7c00`).
+- `--section-start` and `-T` placement follow GNU ld: a section its default
+  script names (`.text`, `.rodata`, `.data`, ...) restarts the layout at the
+  address, while an orphan (`.farcode`) gets a LOAD of its own and the rest
+  of the image stays where it would be without it. An orphan below the image
+  goes first in the file and its LOAD carries the headers. PT_LOADs are
+  listed in ascending address order. `-Ttext` at (or just above) the image
+  base moves the headers and what precedes the text to the page below it.
+  Two LOADs sharing a page are refused (GNU ld merges them into one RWX
+  segment; bald used to write both, the later mapping hiding the other).
 - ld.lld's LTO options (`--thinlto-jobs`, `--thinlto-cache-dir`,
   `--lto-partitions`, `--lto-whole-program-visibility`, the
   `--opt-remarks-*` family and the rest LLVMgold can express) become the

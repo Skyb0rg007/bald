@@ -2044,6 +2044,8 @@ fn i386_narrow_absolute_fields_are_refused_in_pic_output() {
                 "{name} {kind}: {stderr}"
             );
         }
-        t.link_ok("fixed", &["-Ttext=0x10", "-Tdata=0x40"]);
+        // Fixed addresses that fit: the data below 0x100, a page apart from
+        // the text so the two LOADs do not map over each other.
+        t.link_ok("fixed", &["-Ttext=0x1010", "-Tdata=0x40"]);
     }
 }

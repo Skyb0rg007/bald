@@ -500,6 +500,51 @@ fn tls_calls_through_an_inline_plt_are_rewritten_in_executables() {
     }
 }
 
+/// Code placed by `--section-start` below the image: its LOAD comes first
+/// in the table, in ascending address order, and carries the headers, as in
+/// GNU ld, where it once followed the others and glibc's loader asserted.
+/// Calls between it and the text cross 256 MiB through thunks.
+#[test]
+fn code_placed_below_the_image_loads_in_address_order() {
+    let Some(p) = setup() else { return };
+    let main = p.write(
+        "below.c",
+        "#include <stdio.h>\nint far_fn(int); int far_static_caller(int);\n\
+         int main(void) { printf(\"%d %d\\n\", far_fn(3), far_static_caller(4)); return 0; }\n\
+         int near_fn(int x) { return x + 100; }\n",
+    );
+    let far = p.write(
+        "below_far.s",
+        "\t.abiversion 2\n\t.section .farcode,\"ax\",@progbits\n\
+         \t.globl far_fn\n\t.type far_fn,@function\nfar_fn:\n\taddi 3,3,5\n\tblr\n\
+         \t.globl far_static_caller\n\t.type far_static_caller,@function\n\
+         far_static_caller:\n\tmflr 0\n\tstd 0,16(1)\n\tstdu 1,-32(1)\n\tbl near_fn\n\tnop\n\
+         \taddi 1,1,32\n\tld 0,16(1)\n\tmtlr 0\n\taddi 3,3,200\n\tblr\n",
+    );
+    let main = p.object(&main, &[]);
+    let far = p.object(&far, &[]);
+    for link in ["-no-pie", "-static"] {
+        let exe = p.build(
+            &format!("below{link}"),
+            GCC,
+            &[link, "-Wl,--section-start=.farcode=0x2000000"],
+            &[&main, &far],
+        );
+        p.expect(&exe, "8 304");
+        let headers = tool("powerpc64le-linux-gnu-readelf", &["-lW"], &exe);
+        let loads: Vec<(u64, u64)> = headers
+            .lines()
+            .filter_map(|line| {
+                let f: Vec<&str> = line.split_whitespace().collect();
+                let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
+                (f.first() == Some(&"LOAD")).then(|| (hex(f[1]), hex(f[2])))
+            })
+            .collect();
+        assert!(loads.is_sorted_by_key(|&(_, vaddr)| vaddr), "{headers}");
+        assert_eq!(loads[0], (0, 0x1ff_0000), "{headers}");
+    }
+}
+
 const IFUNC: &str = include_str!("fixtures/glibc/ifunc.c");
 
 /// IFUNCs: called directly, through a data pointer and through a local

@@ -1435,3 +1435,64 @@ fn malformed_relocations_are_refused() {
         );
     }
 }
+
+/// `-Ttext` at the image base (0x120000000) with data placed far above:
+/// the headers and the read-only `.got` that precede the text move to the
+/// page below it, as GNU ld places the headers, instead of sharing the
+/// text's first page, whose mapping hid them and crashed the program.
+#[test]
+fn text_at_the_image_base_keeps_what_precedes_it_mapped() {
+    if !tools() {
+        return;
+    }
+    let la = La::new();
+    let src = la.write(
+        "ttext.c",
+        "extern int a1, a2, a3, a4; extern int arr[];\n\
+         extern long fn_far(long);\n\
+         long g(long i) { return a1 + a2 * 3 + a3 + a4 + arr[i] + arr[i + 1]; }\n\
+         void _start(void) { long r = g(1); r += fn_far(2);\n\
+           register long a0 __asm__(\"a0\") = r; register long a7 __asm__(\"a7\") = 93;\n\
+           __asm__ volatile(\"syscall 0\" :: \"r\"(a0), \"r\"(a7)); }\n\
+         __attribute__((section(\".fard\"))) int a1 = 1, a2 = 2, a3 = 3, a4 = 4;\n\
+         __attribute__((section(\".fard\"))) int arr[4] = {5, 6, 7, 8};\n\
+         long fn_far(long x) { return x * 10; }\n",
+    );
+    let obj = la.path("ttext.o");
+    la.object(&src, &obj, &["-O2", "-fno-pic", "-mcmodel=extreme"]);
+    let exe = la.path("ttext");
+    let out = Command::new(bald_test_support_base::bald_executable())
+        .args([
+            "-static",
+            "-Ttext=0x120000000",
+            "--section-start=.fard=0x300000000",
+            "-o",
+        ])
+        .arg(&exe)
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(la.run(&exe).status.code(), Some(47));
+    let headers = Command::new(READELF).arg("-lW").arg(&exe).output().unwrap();
+    let loads: Vec<(u64, u64)> = String::from_utf8_lossy(&headers.stdout)
+        .lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            (f.first() == Some(&"LOAD")).then(|| {
+                let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
+                (hex(f[2]), hex(f[5]))
+            })
+        })
+        .collect();
+    for pair in loads.windows(2) {
+        assert!(
+            (pair[0].0 + pair[0].1).next_multiple_of(0x10000) <= pair[1].0 & !0xffff,
+            "{loads:#x?}"
+        );
+    }
+}

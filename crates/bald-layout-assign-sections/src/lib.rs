@@ -76,10 +76,19 @@ fn order_sections(
     script: Option<&Sections>,
     orphan_handling: OrphanHandling,
     control: &LayoutControl,
+    section_start: &[(String, u64)],
 ) -> Result<(Vec<OutputSectionId>, Vec<i64>)> {
     for osec in &mut *outsecs {
         osec.rank = user_placement::large_data_rank(control, &osec.name)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type));
+        // An orphan placed by hand is laid out apart from the rest, which
+        // goes on as if it were not there: last, so it splits no segment.
+        if script.is_none()
+            && osec.flags & SHF_ALLOC != 0
+            && bald_layout_builtin_segments::orphan_placement(&osec.name, section_start)
+        {
+            osec.rank = 99;
+        }
     }
     let mut order: Vec<OutputSectionId> = (0..outsecs.len())
         .map(OutputSectionId::from_usize_unchecked)
@@ -229,6 +238,8 @@ struct AddressInputs<'a, 'opts, 'link> {
 }
 
 struct AssignedAddresses {
+    /// Where the headers ended up, when not at the base asked for.
+    headers_addr: Option<u64>,
     segments: Vec<Segment>,
     vaddr: u64,
     file_data_end: u64,
@@ -270,6 +281,7 @@ fn assign_addresses(
         ld_relro,
         relro_enabled,
     } = inputs;
+    let (inputs_base, mut base) = (base, base);
     // A raw image loads no headers: its first section starts at the base,
     // the file (only a staging copy) a page in to keep offsets congruent.
     let (mut vaddr, mut off) = if headerless {
@@ -304,7 +316,7 @@ fn assign_addresses(
             control,
             magic,
             now,
-            base,
+            base: &mut base,
             page,
             relro_enabled,
             headerless,
@@ -369,6 +381,7 @@ fn assign_addresses(
 
     layout_non_allocated_sections(outsecs, order, &mut off);
     Ok(AssignedAddresses {
+        headers_addr: (base != inputs_base).then_some(base),
         segments,
         vaddr,
         file_data_end: off,
@@ -424,6 +437,7 @@ fn ordered_addresses(
         .find(|s| s.flags & SHF_ALLOC != 0 && !s.is_nobits() && s.addr == relro_addr)
         .map_or(0, |s| s.offset);
     AssignedAddresses {
+        headers_addr: ordered.headers_addr,
         segments: ordered.segments,
         vaddr: ordered.vaddr,
         file_data_end: off,
@@ -579,6 +593,7 @@ pub fn prepare<'link>(
         opts.script,
         opts.orphan_handling,
         opts.control,
+        opts.section_start,
     )?;
 
     let has_tls = outsecs.iter().any(|s| s.flags & SHF_TLS != 0);
@@ -720,8 +735,8 @@ pub fn prepare<'link>(
     };
     // With EHDR in the order the headers, and so the image base, are where
     // it put them.
-    let ordered_base = ordered.as_ref().and_then(|o| o.headers_addr);
     let AssignedAddresses {
+        headers_addr,
         mut segments,
         vaddr,
         file_data_end,
@@ -785,7 +800,7 @@ pub fn prepare<'link>(
             script_fills,
         )?,
     };
-    let base = ordered_base.unwrap_or(base);
+    let base = headers_addr.unwrap_or(base);
     if let Some(physical) = opts.control.physical_image_base {
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);
     }

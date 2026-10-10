@@ -21,6 +21,8 @@ pub fn build_load_segments(
 ) -> (Vec<Segment>, bool) {
     let one_segment = magic != bald_args_elf::Magic::Normal;
     let mut segments: Vec<Segment> = Vec::new();
+    // After an orphan placed by hand, the layout resumes where it was.
+    let mut after_orphan = false;
     if !scripted {
         for (pos, &i) in order.iter().enumerate() {
             // Non-alloc sections (a strict suffix, by rank) join no segment.
@@ -43,11 +45,16 @@ pub fn build_load_segments(
             }
             // A section placed by hand starts its own LOAD segment even when
             // its permissions match the previous one.
+            let name = &outsecs[i.index()].name;
             let placed = section_start
                 .iter()
-                .any(|(name, _)| name.as_bytes() == outsecs[i.index()].name.as_ref());
+                .any(|(n, _)| n.as_bytes() == name.as_ref());
+            let resumes = std::mem::replace(
+                &mut after_orphan,
+                bald_layout_builtin_segments::orphan_placement(name, section_start),
+            );
             match segments.last_mut() {
-                Some(seg) if seg.flags == perm && !placed => seg.last = pos,
+                Some(seg) if seg.flags == perm && !placed && !resumes => seg.last = pos,
                 _ => segments.push(empty_segment(perm, pos)),
             }
         }

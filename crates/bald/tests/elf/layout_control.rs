@@ -519,3 +519,94 @@ fn rodata_and_ldata_segments_go_where_asked() {
     assert!(ldata.addr > lrodata.addr);
     assert!(bss.addr < lbss.addr && lbss.addr < lrodata.addr);
 }
+
+fn assert_loads_apart(exe: &Path) -> Vec<Load> {
+    let l = loads(exe);
+    for pair in l.windows(2) {
+        assert!(
+            (pair[0].vaddr + pair[0].memsz).next_multiple_of(PAGE) <= pair[1].vaddr & !(PAGE - 1),
+            "LOADs out of order or on one page in {}: {l:#x?}",
+            exe.display()
+        );
+    }
+    l
+}
+
+/// `-Ttext` at the image base: the headers and notes that precede the text
+/// go to the page below it, as GNU ld puts them, rather than share the
+/// text's first page (whose mapping would hide them).
+#[test]
+fn text_at_the_image_base_leaves_the_headers_below_it() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    for flags in [&["-no-pie"][..], &["-static"]] {
+        let exe = link_via_gcc(
+            &t,
+            "ttext.c",
+            HELLO,
+            &[flags, &["-Wl,-Ttext=0x400000", "-Wl,--build-id"]].concat(),
+        );
+        runs_hello(&exe);
+        let l = assert_loads_apart(&exe);
+        assert!(l[0].offset == 0 && l[0].vaddr < 0x40_0000, "{l:#x?}");
+        assert_eq!(section(&exe, ".text").addr, 0x40_0000);
+        assert!(section(&exe, ".note.gnu.build-id").addr < 0x40_0000);
+    }
+}
+
+/// An orphan placed by `--section-start` below the image gets a LOAD of its
+/// own, sorted first and carrying the headers, as in GNU ld; the rest of the
+/// image stays where it would be without it. On the headers' page it is
+/// refused: two LOADs on one page map over each other.
+#[test]
+fn an_orphan_placed_below_the_image_loads_first() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let src = "#include <stdio.h>\n\
+         __attribute__((section(\".farcode\"), noinline)) int far_fn(int x) { return x + 5; }\n\
+         int data_var = 37;\n\
+         int main(void) { printf(\"%d\\n\", far_fn(data_var)); return 0; }\n";
+    let plain = link_via_gcc(&t, "plain.c", src, &["-no-pie"]);
+    for flags in [&["-no-pie"][..], &["-static"]] {
+        for start in ["0x200000", "0x30000000"] {
+            let exe = link_via_gcc(
+                &t,
+                "orphan.c",
+                src,
+                &[
+                    flags,
+                    &[&format!("-Wl,--section-start=.farcode={start}")[..]],
+                ]
+                .concat(),
+            );
+            assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "42\n");
+            let l = assert_loads_apart(&exe);
+            let far = section(&exe, ".farcode");
+            assert_eq!(far.addr, hex(start));
+            if flags == ["-no-pie"] {
+                assert_eq!(section(&exe, ".data").addr, section(&plain, ".data").addr);
+            }
+            if far.addr < 0x40_0000 {
+                // The headers lead the lowest LOAD, below the orphan.
+                assert_eq!(l[0].offset, 0, "{l:#x?}");
+                assert!(l[0].vaddr <= far.addr && far.addr < l[0].vaddr + l[0].memsz);
+            }
+        }
+    }
+    let (_, out) = gcc_link(
+        &t,
+        "clash.c",
+        src,
+        &["-no-pie", "-Wl,--section-start=.farcode=0x400800"],
+    );
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("share a 0x1000-byte page"),
+        "{}",
+        stderr(&out)
+    );
+}
