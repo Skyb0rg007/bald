@@ -396,8 +396,11 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .as_deref()
             .map(bald_symbol_pattern::Pattern::parse),
         balanced_order: &args.elf.optimization.balanced_order,
-        call_graph_profile_sort: args.elf.optimization.call_graph_profile_sort
-            && symbol_order.is_empty(),
+        call_graph_profile_sort: if symbol_order.is_empty() {
+            args.elf.optimization.call_graph_profile_sort
+        } else {
+            bald_call_graph_types::CallGraphProfileSort::None
+        },
         call_graph_order: &args.elf.optimization.call_graph_order,
         print_symbol_order: args.elf.diagnostics.print_symbol_order.as_deref(),
         // Not under -r (the output is re-linked; debug stays raw) nor

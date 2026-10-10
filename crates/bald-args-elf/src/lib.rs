@@ -569,7 +569,7 @@ pub struct OptimizationArgs {
     /// `--call-graph-profile-sort`: order text sections by the call graph
     /// the objects carry in `.llvm.call-graph-profile`. On by default, as in
     /// lld.
-    pub call_graph_profile_sort: bool,
+    pub call_graph_profile_sort: bald_call_graph_types::CallGraphProfileSort,
     /// `--call-graph-ordering-file=FILE`: the same graph, given as
     /// `<caller> <callee> <count>` lines instead of measured sections.
     pub call_graph_order: Vec<NamedCallGraphEdge>,

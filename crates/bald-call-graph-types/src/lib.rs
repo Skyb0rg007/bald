@@ -21,3 +21,21 @@ impl NamedCallGraphEdge {
 
 const _: [(); std::mem::size_of::<(String, String, u64)>()] =
     [(); std::mem::size_of::<NamedCallGraphEdge>()];
+
+/// `--call-graph-profile-sort=`: how to order sections by the call graph.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CallGraphProfileSort {
+    /// Leave the profile unused.
+    None,
+    /// lld's default, Call-Chain Clustering (C³), which it names `hfsort`.
+    #[default]
+    Hfsort,
+    /// lld's Cache-Directed Sort.
+    Cdsort,
+}
+
+impl CallGraphProfileSort {
+    pub fn enabled(self) -> bool {
+        self != Self::None
+    }
+}

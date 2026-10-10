@@ -327,6 +327,7 @@ dependencies = [
  "bald-args-pe-defaults",
  "bald-args-pe-values",
  "bald-args-state",
+ "bald-call-graph-types",
  "bald-chroot",
 ]
 
@@ -1079,6 +1080,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-errata-types",
  "bald-args-elf",
+ "bald-call-graph-types",
  "bald-dynamic",
  "bald-elf",
  "bald-elf-arm",

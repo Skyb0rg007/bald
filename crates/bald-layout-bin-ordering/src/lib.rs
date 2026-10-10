@@ -3,7 +3,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_call_graph_sort as cgsort;
-use bald_call_graph_types::NamedCallGraphEdge;
+use bald_call_graph_types::{CallGraphProfileSort, NamedCallGraphEdge};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_names::{InitPriority, init_priority};
 use bald_layout_bin_order::{
@@ -156,7 +156,7 @@ pub fn apply_call_graph_order(
     resolution: &Resolution,
     relocatable: bool,
     scripted: bool,
-    profile_sort: bool,
+    profile_sort: CallGraphProfileSort,
     text_edges: &[NamedCallGraphEdge],
     print_order: Option<&std::path::Path>,
     deletions: &Deletions,
@@ -169,13 +169,13 @@ pub fn apply_call_graph_order(
     // profile can supply the same graph as text. Either way the hot chains
     // are clustered and placed first, by the same pass the symbol ordering
     // file uses.
-    let any_profile = profile_sort && files.iter().any(|f| f.has_cg_profile);
+    let any_profile = profile_sort.enabled() && files.iter().any(|f| f.has_cg_profile);
     if (any_profile || !text_edges.is_empty()) && !relocatable && !scripted {
         let edges = collect_call_graph(
             diagnostics,
             files,
             resolution,
-            profile_sort,
+            profile_sort.enabled(),
             text_edges,
             placements,
         )?;
@@ -214,10 +214,12 @@ pub fn apply_call_graph_order(
                     weight: edge.weight,
                 });
             }
-            let order: Vec<InputSectionId> = cgsort::sort(&sizes, &graph)
-                .into_iter()
-                .map(|node| nodes[node.index()])
-                .collect();
+            let order = match profile_sort {
+                CallGraphProfileSort::Cdsort => cgsort::cdsort::sort(&sizes, &graph),
+                _ => cgsort::sort(&sizes, &graph),
+            };
+            let order: Vec<InputSectionId> =
+                order.into_iter().map(|node| nodes[node.index()]).collect();
             if let Some(path) = print_order {
                 write_symbol_order(path, output_transaction, &order, files, resolution)?;
             }

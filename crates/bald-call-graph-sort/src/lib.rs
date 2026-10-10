@@ -15,6 +15,8 @@
 //! or a `--call-graph-ordering-file` — and gets back an order over the same
 //! node indices. Nothing here knows what a section is.
 
+pub mod cdsort;
+
 /// One call, with its measured count.
 #[derive(Clone, Copy)]
 pub struct Edge {
@@ -120,11 +122,13 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         }
     }
     for edge in edges {
+        // As in lld, a self-call adds to the section's weight (its density)
+        // but is no candidate predecessor.
+        let to = &mut clusters[edge.to.index()];
+        to.weight = to.weight.saturating_add(edge.weight);
         if edge.from == edge.to || edge.weight == 0 {
             continue;
         }
-        let to = &mut clusters[edge.to.index()];
-        to.weight = to.weight.saturating_add(edge.weight);
         if to.best_pred.is_none_or(|(_, w)| edge.weight > w) {
             to.best_pred = Some((edge.from, edge.weight));
         }
@@ -179,11 +183,9 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         if size > MAX_CLUSTER_SIZE {
             continue;
         }
+        // Measured against the caller's cluster, as lld measures it.
         let new_density = density(weight_sum, size);
-        let parts = clusters[pred.index()]
-            .density()
-            .max(clusters[this.index()].density());
-        if new_density < parts / MAX_DENSITY_DEGRADATION {
+        if new_density < clusters[pred.index()].density() / MAX_DENSITY_DEGRADATION {
             continue;
         }
         let moved = std::mem::take(&mut clusters[this.index()].members);
@@ -199,9 +201,8 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
 
     let mut live: Vec<NodeId> = (0..clusters.len())
         .map(NodeId::from_usize_unchecked)
-        .filter(|&node| {
-            !clusters[node.index()].merged && !clusters[node.index()].members.is_empty()
-        })
+        // lld orders only clusters with bytes in them.
+        .filter(|&node| !clusters[node.index()].merged && clusters[node.index()].size > 0)
         .collect();
     sort_densest_first(&clusters, &mut live);
     let mut out = Vec::new();

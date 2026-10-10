@@ -160,20 +160,52 @@ pub fn collect_call_graph(
         let shndx = files[sym_ref.file.index()].sym_real_section(sym_ref.sym.index())?;
         Some(InputSectionId::new(sym_ref.file, shndx))
     };
-    let live = |sec: InputSectionId| -> bool {
+    let output = |sec: InputSectionId| {
         placements
             .get(sec.file().index())
             .and_then(|f| f.get(sec.section().index()))
-            .is_some_and(|p| p.out_sec.output_section().is_some())
+            .and_then(|p| p.out_sec.output_section())
     };
-    let mut edges: FxHashMap<(InputSectionId, InputSectionId), u64> = FxHashMap::default();
+    // As lld's map: one edge per section pair, in the order first seen, the
+    // weights summed. Self-calls and zero weights stay (each algorithm
+    // treats them its own way); an edge between output sections cannot be
+    // laid out and is dropped, as lld drops it.
+    let mut index: FxHashMap<(InputSectionId, InputSectionId), usize> = FxHashMap::default();
+    let mut out: Vec<CallGraphEdge> = Vec::new();
     let mut add = |from: InputSectionId, to: InputSectionId, weight: u64| {
-        if from == to || weight == 0 || !live(from) || !live(to) {
+        let Some(section) = output(from) else {
+            return;
+        };
+        if output(to) != Some(section) {
             return;
         }
-        *edges.entry((from, to)).or_insert(0) += weight;
+        let at = *index.entry((from, to)).or_insert_with(|| {
+            out.push(CallGraphEdge {
+                from,
+                to,
+                weight: 0,
+            });
+            out.len() - 1
+        });
+        out[at].weight = out[at].weight.saturating_add(weight);
     };
 
+    // The text form first, as lld reads it: a build without instrumented
+    // objects can write it by hand or generate it from a profile.
+    for edge in text_edges {
+        let lookup = |name: &str| -> Option<InputSectionId> {
+            match resolution.lookup(name.as_bytes())?.def {
+                Definition::Section(r) => {
+                    let shndx = files[r.file.index()].sym_real_section(r.sym.index())?;
+                    Some(InputSectionId::new(r.file, shndx))
+                }
+                _ => None,
+            }
+        };
+        if let (Some(from), Some(to)) = (lookup(&edge.caller), lookup(&edge.callee)) {
+            add(from, to, edge.weight);
+        }
+    }
     if profile_sort {
         for (fi, obj) in files.iter().enumerate() {
             if !obj.has_cg_profile {
@@ -238,34 +270,9 @@ pub fn collect_call_graph(
             }
         }
     }
-    // The text form, which a build without instrumented objects can write by
-    // hand or generate from a profile.
-    for edge in text_edges {
-        let lookup = |name: &str| -> Option<InputSectionId> {
-            match resolution.lookup(name.as_bytes())?.def {
-                Definition::Section(r) => {
-                    let shndx = files[r.file.index()].sym_real_section(r.sym.index())?;
-                    Some(InputSectionId::new(r.file, shndx))
-                }
-                _ => None,
-            }
-        };
-        if let (Some(from), Some(to)) = (lookup(&edge.caller), lookup(&edge.callee)) {
-            add(from, to, edge.weight);
-        }
-    }
     // Deterministic order in, deterministic order out: the clustering reads
-    // the edges in sequence and its merges depend on it.
-    let mut out: Vec<CallGraphEdge> = edges
-        .into_iter()
-        .map(|((from, to), weight)| CallGraphEdge { from, to, weight })
-        .collect();
-    out.sort_unstable_by(|a, b| {
-        b.weight
-            .cmp(&a.weight)
-            .then(a.from.cmp(&b.from))
-            .then(a.to.cmp(&b.to))
-    });
+    // the edges in sequence, numbers the sections as it meets them, and
+    // breaks ties by those numbers, as lld does.
     Ok(out)
 }
 

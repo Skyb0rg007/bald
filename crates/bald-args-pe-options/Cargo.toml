@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-call-graph-types = { path = "../bald-call-graph-types" }
 anyhow.workspace = true
 bald-args-common = { path = "../bald-args-common" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

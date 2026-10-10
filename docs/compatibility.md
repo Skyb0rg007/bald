@@ -321,8 +321,10 @@ their own sections below.
   call-graph-profile sorting off, and cannot be combined with
   `--call-graph-ordering-file`.
 - `--call-graph-profile-sort` (default on, as in lld) clusters
-  `.llvm.call-graph-profile` edges with C³, producing lld's order.
-  `--call-graph-ordering-file` supplies edges. `--print-symbol-order` writes
+  `.llvm.call-graph-profile` edges with C³ (`=hfsort`) or lld's
+  Cache-Directed Sort (`=cdsort`), producing lld's order for either, ties,
+  self-calls and zero weights included. `--call-graph-ordering-file`
+  supplies edges (read before the objects' profiles, as lld reads them). `--print-symbol-order` writes
   the result in `--symbol-ordering-file` form.
 - `--reverse-sections` and `--shuffle-sections[=SEED]` perturb input order
   within output sections, except constructor arrays, `.eh_frame` and

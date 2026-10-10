@@ -202,7 +202,8 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
             state.optimization.call_graph_order.is_empty(),
             "/order and /call-graph-order-file may not be used together"
         );
-        state.optimization.call_graph_profile_sort = false;
+        state.optimization.call_graph_profile_sort =
+            bald_call_graph_types::CallGraphProfileSort::None;
     }
     if state.pe.no_implib {
         state.pe.out_implib = None;

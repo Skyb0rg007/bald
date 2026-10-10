@@ -214,7 +214,13 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>, diagnostics: &Diagnostics) 
             &mut state.common,
             &mut state.optimization,
         )?,
-        "call-graph-profile-sort" => state.optimization.call_graph_profile_sort = boolean(value)?,
+        "call-graph-profile-sort" => {
+            state.optimization.call_graph_profile_sort = if boolean(value)? {
+                bald_call_graph_types::CallGraphProfileSort::Hfsort
+            } else {
+                bald_call_graph_types::CallGraphProfileSort::None
+            }
+        }
         "nologo" => no_value()?,
         // A read-ahead hint: Bald's input loading needs none.
         "prefetch-inputs" if value.is_none_or(|value| value.eq_ignore_ascii_case("no")) => {}

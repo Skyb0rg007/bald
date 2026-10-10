@@ -199,6 +199,95 @@ _start:
     );
 }
 
+/// Assemble functions `f0..` of the given sizes, each in its own section,
+/// plus a `_start`, and return the test directory with the object added.
+fn sized_functions(sizes: &[u32]) -> TestDir {
+    let mut t = TestDir::new();
+    let mut source = String::new();
+    for (i, size) in sizes.iter().enumerate() {
+        source.push_str(&format!(
+            ".section .text.f{i},\"ax\",@progbits\n.globl f{i}\nf{i}: .skip {size},0x90\n"
+        ));
+    }
+    source.push_str(".section .text._start,\"ax\",@progbits\n.globl _start\n_start: ret\n");
+    t.compile("f.s", &source, &[]);
+    t
+}
+
+/// Both of lld's algorithms give lld's order, ties and self-calls included
+/// (orders taken from ld.lld 18).
+#[test]
+fn call_graph_profile_sort_algorithms_match_lld() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let t = sized_functions(&[16, 300, 64, 1000, 4, 100, 5000, 1]);
+    let graph = t.path("cg.txt");
+    std::fs::write(
+        &graph,
+        "f7 f7 1000\nf3 f6 100\nf1 f2 5\nf2 f1 7\nf4 f5 1000\nf5 f0 900\nf0 f3 10\nf6 f6 3\n",
+    )
+    .expect("write");
+    let graph = format!("--call-graph-ordering-file={}", graph.display());
+    for (algorithm, expected) in [
+        ("hfsort", "f7 f4 f5 f0 f1 f2 f3 f6 _start"),
+        ("cdsort", "f4 f5 f0 f3 f6 f2 f1 f7 _start"),
+    ] {
+        let exe = t.link_ok(&[&graph, &format!("--call-graph-profile-sort={algorithm}")]);
+        assert_eq!(text_symbol_order(&exe).join(" "), expected, "{algorithm}");
+    }
+}
+
+/// Random call graphs give ld.lld's order under both algorithms.
+#[test]
+fn call_graph_profile_sort_agrees_with_lld_on_random_graphs() {
+    if !elf_x86_64_host() || Command::new("ld.lld").arg("--version").output().is_err() {
+        eprintln!("skipping: needs x86-64 and ld.lld");
+        return;
+    }
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = |bound: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) % bound
+    };
+    for round in 0..12 {
+        let n = 3 + next(60);
+        let sizes: Vec<u32> = (0..n)
+            .map(|_| [1, 4, 16, 64, 300, 1000, 5000][next(7) as usize])
+            .collect();
+        let t = sized_functions(&sizes);
+        let mut graph = String::new();
+        for _ in 0..1 + next(3 * n) {
+            let (from, to) = (next(n), next(n));
+            let weight = [0, 1, 5, 100, 1000, next(100_000)][next(6) as usize];
+            graph.push_str(&format!("f{from} f{to} {weight}\n"));
+        }
+        let path = t.path("cg.txt");
+        std::fs::write(&path, &graph).expect("write");
+        let graph_arg = format!("--call-graph-ordering-file={}", path.display());
+        for algorithm in ["hfsort", "cdsort"] {
+            let algorithm = format!("--call-graph-profile-sort={algorithm}");
+            let ours = text_symbol_order(&t.link_ok(&[&graph_arg, &algorithm]));
+            let lld = t.path("lld");
+            output_ok(
+                Command::new("ld.lld")
+                    .args([graph_arg.as_str(), algorithm.as_str(), "-o"])
+                    .arg(&lld)
+                    .args(&t.objects),
+                "ld.lld",
+            );
+            assert_eq!(
+                ours,
+                text_symbol_order(&lld),
+                "round {round}, {algorithm}, graph:\n{graph}"
+            );
+        }
+    }
+}
+
 /// The same ordering from a text file, and `--print-symbol-order`, which
 /// writes the result in the form `--symbol-ordering-file` reads.
 #[test]
@@ -1100,7 +1189,10 @@ hot_b: ret
             "clang",
         );
         t.objects.push(obj.clone());
-        let image = t.link_ok(&[]);
+        // cdsort, which (unlike C3, as in lld) leaves a zero-weight call
+        // unordered, so zeroing the weight below changes the order.
+        let cdsort = ["--call-graph-profile-sort=cdsort"];
+        let image = t.link_ok(&cdsort);
         assert_eq!(
             text_symbol_order(&image),
             ["hot_a", "hot_b", "_start"],
@@ -1128,7 +1220,7 @@ hot_b: ret
                     bytes[payload..payload + 8].copy_from_slice(&0u64.to_le_bytes());
                     std::fs::write(&obj, &bytes).unwrap();
                     touch();
-                    let reordered = t.link_ok(&[]);
+                    let reordered = t.link_ok(&cdsort);
                     let symbols = Command::new("nm")
                         .arg("-n")
                         .arg(reordered)
@@ -1145,7 +1237,7 @@ hot_b: ret
             }
             std::fs::write(&obj, bytes).unwrap();
             touch();
-            let (_, output) = t.link(&[]);
+            let (_, output) = t.link(&cdsort);
             assert!(!output.status.success());
             assert!(String::from_utf8_lossy(&output.stderr).contains("call-graph profile weight"));
         }

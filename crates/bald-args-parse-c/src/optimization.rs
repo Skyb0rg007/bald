@@ -3,6 +3,7 @@ use super::{
     bail, check_oformat, fnv1a, parse_remap_rule, read_remap_file,
 };
 use anyhow::Context as _;
+use bald_call_graph_types::CallGraphProfileSort;
 
 pub(super) struct State<'state> {
     pub common: &'state mut CommonState,
@@ -81,19 +82,24 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // Call-graph ordering: hot callers and callees onto the same
         // pages. lld's default is on, and a link whose objects carry no
         // profile never notices.
-        "--call-graph-profile-sort" => state.optimization.call_graph_profile_sort = true,
-        "--no-call-graph-profile-sort" => state.optimization.call_graph_profile_sort = false,
+        "--call-graph-profile-sort" => {
+            state.optimization.call_graph_profile_sort = CallGraphProfileSort::Hfsort
+        }
+        "--no-call-graph-profile-sort" => {
+            state.optimization.call_graph_profile_sort = CallGraphProfileSort::None
+        }
         s if s.starts_with("--call-graph-profile-sort=") => {
-            // lld names its clustering algorithms here. bald has one,
-            // C^3, which is what `hfsort` selects there.
-            match &s["--call-graph-profile-sort=".len()..] {
-                "none" => state.optimization.call_graph_profile_sort = false,
-                "hfsort" | "c3" => state.optimization.call_graph_profile_sort = true,
-                other => bail!(
-                    "--call-graph-profile-sort={other} is not implemented: \
-                         bald sorts with C^3 (`hfsort`) or not at all (`none`)"
-                ),
-            }
+            // lld's algorithms: C^3, which it calls `hfsort`, and
+            // Cache-Directed Sort.
+            state.optimization.call_graph_profile_sort =
+                match &s["--call-graph-profile-sort=".len()..] {
+                    "none" => CallGraphProfileSort::None,
+                    "hfsort" | "c3" => CallGraphProfileSort::Hfsort,
+                    "cdsort" => CallGraphProfileSort::Cdsort,
+                    other => {
+                        bail!("--call-graph-profile-sort={other}: expected none, hfsort or cdsort")
+                    }
+                }
         }
         s if s.starts_with("--call-graph-ordering-file=") || s == "--call-graph-ordering-file" => {
             let path = match s.strip_prefix("--call-graph-ordering-file=") {
