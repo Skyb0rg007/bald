@@ -811,10 +811,11 @@ fn prepare_pdb_recorded(
             .zip(&objects)
             .map(|(c, o)| c.module(o))
             .collect::<Option<_>>()?;
-        let mut update =
-            bald_pdb_incremental::incremental::prepare(old, plan.guid, &changes, page_size, phase)
-                .map_err(|error| *why = Some(error))
-                .ok()?;
+        let mut update = bald_pdb_incremental::incremental::prepare(
+            old, plan.guid, &changes, None, page_size, phase,
+        )
+        .map_err(|error| *why = Some(error))
+        .ok()?;
         let mut replacements = Vec::new();
         let mut new_states: BTreeMap<_, _> = update.states.into_iter().collect();
         let graph_changed = !new_states.is_empty();

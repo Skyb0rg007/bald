@@ -1182,8 +1182,10 @@ EC name table, the linker's `S_COMPILE3`, an `S_ENVBLOCK` (working
 directory or `/PDBSOURCEPATH`, program, PDB and the options after
 response-file expansion, inputs and bald's own process controls left out)
 and an `S_SECTION` per image section; unlike lld-link's it has no COFF
-groups and no contributions of linker-made sections, and an incremental
-patch keeps the full link's. `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP` and embedded
+groups and no contributions of linker-made sections. A re-placing
+incremental patch that changes the image's section table (`.reloc` grows,
+shrinks or goes) updates the PDB's section headers, section map and
+`S_SECTION` records to match. `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP` and embedded
 `/NATVIS` are supported; as in lld-link, `/PDBSOURCEPATH` roots relative
 module, object and source names, in its own path style (POSIX when it
 starts with `/`, Windows otherwise), keeping a `\\server` or `//server`

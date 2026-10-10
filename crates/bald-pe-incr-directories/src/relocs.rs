@@ -84,3 +84,14 @@ pub fn rewrite(
     put32(image, initialized_at, others + raw)?;
     Ok(())
 }
+
+/// The section header table as the patch leaves it, if it changed (as a
+/// `rewrite` changes `.reloc`'s): the PDB keeps a copy.
+pub fn changed_sections(headers: &Headers, image: &image::Image<'_>) -> Option<Vec<u8>> {
+    let at = headers.sections.first()?.at;
+    let count = image.read(headers.optional - 18, 2)?;
+    let count = usize::from(u16::from_le_bytes([count[0], count[1]]));
+    let new = image.read(at, count * 40)?;
+    (image.base().get(at..at + headers.sections.len() * 40) != Some(&new[..]))
+        .then(|| new.into_owned())
+}

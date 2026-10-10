@@ -36,11 +36,12 @@ pub fn update(
     layouts: &[Layout],
     image: &mut bald_pe_incr_image::image::Image<'_>,
     pdb_input: &crate::PdbInput<'_>,
+    sections: Option<&[u8]>,
     retired: &rustc_hash::FxHashSet<u128>,
     imported: &[(Vec<u8>, u64, u32)],
     phase: &mut dyn FnMut(&str),
 ) -> Result<PdbWrites, String> {
-    let (pdb, page_size) = (pdb_input.bytes, pdb_input.page_size);
+    let pdb = pdb_input.bytes;
     let guid_at = guid_offset(image.base(), headers).ok_or("the image has no CodeView record")?;
     let old_guid: [u8; 16] = image.base()[guid_at..guid_at + 16].try_into().unwrap();
     let reader = bald_pe_pdb::PatchReader::new(pdb).ok_or("the PDB is unreadable")?;
@@ -202,8 +203,15 @@ pub fn update(
             },
         )
         .collect();
-    let update = bald_pdb_incremental::incremental::prepare(pdb, guid, &changes, page_size, phase)
-        .map_err(|e| format!("the PDB update is outside the recorded proof: {e}"))?;
+    let update = bald_pdb_incremental::incremental::prepare(
+        pdb,
+        guid,
+        &changes,
+        sections,
+        pdb_input.page_size,
+        phase,
+    )
+    .map_err(|e| format!("the PDB update is outside the recorded proof: {e}"))?;
     // Changed type graphs only append records, so no other module's type
     // proof moves.
     let mut new_states: rustc_hash::FxHashMap<usize, Vec<u8>> = update.states.into_iter().collect();

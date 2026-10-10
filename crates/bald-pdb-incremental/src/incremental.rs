@@ -39,19 +39,24 @@ pub struct Update {
     pub writes: Vec<(usize, Vec<u8>)>,
     pub len: usize,
 }
+/// `sections` is the image's new section header table, when the patch
+/// changed it.
 pub fn prepare(
     bytes: &[u8],
     guid: [u8; 16],
     changes: &[Change<'_>],
+    sections: Option<&[u8]>,
     page_size: Option<u32>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Update, String> {
-    prepare_checked(bytes, guid, changes, page_size, phase).map_err(|error| format!("{error:#}"))
+    prepare_checked(bytes, guid, changes, sections, page_size, phase)
+        .map_err(|error| format!("{error:#}"))
 }
 fn prepare_checked(
     bytes: &[u8],
     guid: [u8; 16],
     changes: &[Change<'_>],
+    sections: Option<&[u8]>,
     page_size: Option<u32>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Update> {
@@ -454,6 +459,22 @@ fn prepare_checked(
         phase("pe-patch-publics");
     }
     streams.insert(records_stream, global);
+    if let Some(headers) = sections {
+        use bald_pdb_incremental_edits::{edits, sections};
+        if let Some(index) = sections::replace_section_map(&mut dbi, headers)? {
+            streams.insert(index, headers.to_vec());
+        }
+        if linker {
+            let at = edits::module_record(&dbi, edits::module_count(&dbi)? - 1)?;
+            let index = usize::from(u16_at(&dbi, at + 34)?);
+            let old = stream(index)?;
+            let (new, size) =
+                sections::refresh_linker_sections(&old, u32_at(&dbi, at + 36)? as usize, headers)?;
+            crate::put32(&mut dbi, at + 36, size);
+            streams.insert(index, new);
+        }
+        phase("pe-patch-sections");
+    }
     streams.insert(3, dbi);
     for ((_, built), module_stream) in updates.into_iter().zip(module_streams) {
         streams.insert(module_stream, built.bytes);

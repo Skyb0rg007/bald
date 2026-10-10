@@ -376,3 +376,40 @@ fn gnu_style_patches_flag_code_publics_as_functions() {
         .unwrap_or_else(|| panic!("{publics}"));
     assert!(lines[at + 1].starts_with("flags = function"), "{publics}");
 }
+
+/// A patch that drops `.reloc` (its object's last absolute pointer goes)
+/// drops it from the PDB's section headers, section map and `* Linker *`
+/// sections too, as a full link leaves them.
+#[test]
+fn patches_that_drop_reloc_drop_it_from_the_pdb() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    let t = P::new();
+    let pdb = format!("/pdb:{}", t.path("app.pdb").display());
+    let extra = ["/debug:full", pdb.as_str()];
+    let flags = ["-g", "-gcodeview", "-O0"];
+    let a = t.cc_flags(
+        X64,
+        "a.c",
+        "int x = 5; int *px = &x; int entry(void){return *px;}",
+        &flags,
+    );
+    link_to(&t, "app", &[&a], &extra);
+    t.cc_flags(X64, "a.c", "int x = 5; int entry(void){return x;}", &flags);
+    assert_patched(&link_to(&t, "app", &[&a], &extra), "dropped .reloc");
+    let image = readobj(&["--sections"], &t.path("app.exe"));
+    assert!(!image.contains("Name: .reloc"), "{image}");
+    let count = image.matches("Name: ").count();
+    let dump = Command::new("llvm-pdbutil")
+        .args(["dump", "-section-headers", "-section-map", "-symbols"])
+        .arg(t.path("app.pdb"))
+        .output()
+        .unwrap();
+    assert_ok(&dump);
+    let dump = String::from_utf8_lossy(&dump.stdout);
+    assert!(!dump.contains(".reloc"), "{dump}");
+    assert_eq!(dump.matches("S_SECTION").count(), count, "{dump}");
+    // One map entry per section, and the absolute one.
+    assert_eq!(dump.matches("  Section 00").count(), count + 1, "{dump}");
+}
