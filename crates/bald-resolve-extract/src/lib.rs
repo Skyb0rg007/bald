@@ -8,8 +8,8 @@ use bald_input_types::{LoadedFile, ObjectFile, RawInput};
 
 use bald_resolve_extract_types::WhyExtract;
 
-/// Select archive members before the linker plugin is loaded. Raw LLVM
-/// bitcode without a symbol summary retains the conservative fallback.
+/// Select archive members before the linker plugin is loaded. IR without a
+/// readable symbol summary retains the conservative fallback.
 pub fn select_live_raw<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[RawInput<'link>],

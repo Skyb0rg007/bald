@@ -685,8 +685,20 @@ inputs without an available plugin are an error.
   common beats weak, so a native weak or common definition no longer
   preempts a strong IR one. Two strong definitions (IR/IR or IR/native) are
   a `duplicate symbol` error unless `--allow-multiple-definition` is given.
-  On a weak/weak tie the native copy wins (lld keeps the first in command-line
-  order). A member of an archive not known to load never preempts IR.
+  On a weak/weak tie the first in command-line order wins, counting an IR
+  file at its own position, as in GNU ld and lld; when the IR copy wins that
+  way, the plugin's objects join the link just before the losing native
+  input instead of after every input.
+- IR archive members are extracted like native ones, before the plugin runs:
+  a member loads only if it defines a symbol still undefined (from `-u`,
+  `--undefined-glob`, the entry, `--defsym` and script reads, or a loaded
+  input), iterated to a fixed point. GCC IR is read from its
+  `.gnu.lto_.symtab`, LLVM bitcode from its IR symbol table, as lld does.
+  An unneeded member is never compiled: it cannot clash with a program that
+  overrides one of its functions, and its constructors do not run. A member
+  not known to load never preempts IR. Bitcode without a readable symbol
+  table (from before LLVM 5, or in an unknown layout) is offered to the
+  plugin whole.
 - Plugin messages are printf-formatted. `LDPL_ERROR` fails the link, and
   `LDPL_FATAL` ends it immediately, as in GNU ld.
 - `--wrap` with LLVMgold matches lld: the plugin gets the names through

@@ -8,6 +8,7 @@ use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym};
+use bald_llvm_irsymtab::SymbolKind;
 use bald_parallel_write::{assume_init_prefix, prefetch_read};
 
 /// Section headers ahead of the member scan whose names are fetched.
@@ -60,36 +61,86 @@ fn scan_gcc_lto_symbols<'link>(
         next(&mut pos)?;
         count += 1;
     }
+    pos = 0;
+    let summary = retain_summary(
+        storage,
+        name_hash_keys,
+        count,
+        std::iter::from_fn(|| {
+            let (name, kind) = next(&mut pos)?;
+            Some(match kind {
+                DEF => LazySym::StrongDef(name),
+                WEAK_DEF => LazySym::Def(name),
+                UNDEF => LazySym::StrongUndef(name),
+                WEAK_UNDEF => LazySym::WeakUndef(name),
+                COMMON => LazySym::Common(name),
+                _ => unreachable!(),
+            })
+        }),
+    );
+    Some(summary)
+}
+
+/// LLVM bitcode's IR symbol table as an archive summary, as lld reads it to
+/// decide which bitcode members to extract. Bitcode without a table this
+/// reader understands yields `None`, so selection fails closed.
+fn scan_bitcode_symbols<'link>(
+    storage: &'link LinkStorage,
+    name_hash_keys: &NameHashKeys,
+    data: &'link [u8],
+) -> Option<(&'link [LazySym<'link>], &'link [GsymMeta])> {
+    let symbols = bald_llvm_irsymtab::linker_symbols(data)?;
+    let summary = retain_summary(
+        storage,
+        name_hash_keys,
+        symbols.len(),
+        symbols.into_iter().map(|(name, kind)| match kind {
+            SymbolKind::Defined => LazySym::StrongDef(name),
+            SymbolKind::WeakDefined => LazySym::Def(name),
+            SymbolKind::Common => LazySym::Common(name),
+            SymbolKind::Undefined => LazySym::StrongUndef(name),
+            SymbolKind::WeakUndefined => LazySym::WeakUndef(name),
+        }),
+    );
+    Some(summary)
+}
+
+/// Copy exactly `count` summary rows into the link arena, hashing each name
+/// as the ELF member scan does.
+fn retain_summary<'link>(
+    storage: &'link LinkStorage,
+    name_hash_keys: &NameHashKeys,
+    count: usize,
+    symbols: impl Iterator<Item = LazySym<'link>>,
+) -> (&'link [LazySym<'link>], &'link [GsymMeta]) {
     let (meta, syms) = storage.with_arena(|arena| {
         (
             arena.slice_zeroed::<GsymMeta>(count),
             arena.slice_uninit::<LazySym<'link>>(count),
         )
     });
-    pos = 0;
-    for (row, slot) in meta.iter_mut().zip(syms.iter_mut()) {
-        let (name, kind) = next(&mut pos)?;
-        let h = name_bytes_hash(name);
-        let c = name_confirm(name_hash_keys, name);
+    let mut written = 0;
+    for ((row, slot), symbol) in meta.iter_mut().zip(syms.iter_mut()).zip(symbols) {
+        let name = match symbol {
+            LazySym::StrongDef(name)
+            | LazySym::Def(name)
+            | LazySym::Common(name)
+            | LazySym::StrongUndef(name)
+            | LazySym::WeakUndef(name) => name,
+        };
         *row = GsymMeta {
             len: name.len() as u32,
             _pad: 0,
-            h,
-            c,
+            h: name_bytes_hash(name),
+            c: name_confirm(name_hash_keys, name),
         };
-        slot.write(match kind {
-            DEF => LazySym::StrongDef(name),
-            WEAK_DEF => LazySym::Def(name),
-            UNDEF => LazySym::StrongUndef(name),
-            WEAK_UNDEF => LazySym::WeakUndef(name),
-            COMMON => LazySym::Common(name),
-            _ => unreachable!(),
-        });
+        slot.write(symbol);
+        written += 1;
     }
-    // SAFETY: the validation pass counted exactly `count` records, and the
-    // second pass initialized one slot for every metadata row.
-    let syms = unsafe { assume_init_prefix(syms, syms.len()) };
-    Some((syms, meta))
+    assert_eq!(written, count, "symbol summary changed length while copied");
+    // SAFETY: the assertion proves every slot was initialized.
+    let syms = unsafe { assume_init_prefix(syms, count) };
+    (syms, meta)
 }
 
 /// Unaligned symbol summary scan of a relocatable object. Only reads the
@@ -137,8 +188,9 @@ fn compact_object_error(name: &str) -> anyhow::Error {
 /// Archive-member probe whose immutable summary already has the process
 /// lifetime required by `MemberUnit` and `LtoUnit`. ELF LTO members retain
 /// GCC's real IR summary so archive reachability can be decided before the
-/// plugin compiles them. Raw LLVM bitcode and unknown future LTO encodings
-/// leave `summary_known` false so the caller can fail closed.
+/// plugin compiles them, and LLVM bitcode its IR symbol table. Bitcode
+/// without one and unknown future LTO encodings leave `summary_known` false
+/// so the caller can fail closed.
 pub fn scan_member_retained<'link>(
     storage: &'link LinkStorage,
     name: &str,
@@ -201,11 +253,12 @@ fn scan_member_impl<'link>(
         data
     };
     if is_bitcode(data) {
+        let summary = scan_bitcode_symbols(storage, name_hash_keys, data);
         return Ok(MemberScan {
-            symbols: &[],
-            metadata: &[],
+            symbols: summary.map_or(&[], |summary| summary.0),
+            metadata: summary.map_or(&[], |summary| summary.1),
             is_lto: true,
-            summary_known: false,
+            summary_known: summary.is_some(),
         });
     }
     let view = checked_elf64_view(name, data)?;

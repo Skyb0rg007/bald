@@ -1140,6 +1140,7 @@ dependencies = [
  "bald-args-elf",
  "bald-arm-cmse",
  "bald-elf-archive-prepare",
+ "bald-elf-driver-inputs",
  "bald-elf-driver-state",
  "bald-elf-reports",
  "bald-input-cache-state",
@@ -1900,6 +1901,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
+ "bald-llvm-irsymtab",
  "bald-parallel-write",
 ]
 
@@ -3190,6 +3192,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-llvm-irsymtab"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "bald-llvm-lto"
 version = "0.1.0"
 dependencies = [
@@ -3262,6 +3271,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-llvm-irsymtab",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
 ]

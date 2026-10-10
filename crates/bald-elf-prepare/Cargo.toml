@@ -10,6 +10,7 @@ bald-args-elf = { path = "../bald-args-elf" }
 anyhow.workspace = true
 bald-arm-cmse = { path = "../bald-arm-cmse" }
 bald-elf-archive-prepare = { path = "../bald-elf-archive-prepare" }
+bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-driver-state = { path = "../bald-elf-driver-state" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

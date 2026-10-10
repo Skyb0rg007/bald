@@ -1,5 +1,5 @@
 use super::*;
-use crate::bitstream::tests::runtime_input;
+use bald_llvm_irsymtab::fixture::bitcode_with_symtab;
 use std::cell::Cell;
 fn names() -> Vec<String> {
     [
@@ -122,4 +122,26 @@ fn failed_llvm_reconstruction_keeps_all_runtime_candidates() {
             .unwrap(),
         names()
     );
+}
+
+fn runtime_input(name: &[u8], producer: &[u8]) -> Vec<u8> {
+    let mut strings = producer.to_vec();
+    strings.extend_from_slice(name);
+    let mut table = vec![0u8; 112];
+    for (at, value) in [
+        (0, 3),
+        (8, producer.len() as u32),
+        (12, 76),
+        (16, 1),
+        (28, 88),
+        (32, 1),
+        (80, 1),
+        (88, producer.len() as u32),
+        (92, name.len() as u32),
+        // Intrinsics are format-specific: resolution metadata excludes them.
+        (108, (1 << 10) | (1 << 11)),
+    ] {
+        table[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bitcode_with_symtab(&table, &strings)
 }

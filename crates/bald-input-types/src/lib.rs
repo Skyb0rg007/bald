@@ -959,10 +959,10 @@ pub struct ExpandedInputs<'link> {
 pub struct LtoUnit<'link> {
     pub name: &'link str,
     pub data: &'link [u8],
-    /// Linker-visible IR symbol summary for archive reachability. GCC embeds
-    /// one in ELF LTO objects; raw LLVM bitcode has none, so `None` makes the
-    /// optional early selection route fail closed and preserves the plugin's
-    /// previous all-input behavior.
+    /// Linker-visible IR symbol summary for archive reachability: GCC's
+    /// `.gnu.lto_.symtab`, or LLVM bitcode's IR symbol table. An unreadable
+    /// summary is `None`, which makes the early selection route fail closed
+    /// and offer every member to the plugin.
     pub syms: Option<&'link [LazySym<'link>]>,
     pub meta: &'link [GsymMeta],
     /// An archive member outside --whole-archive, which — if no plugin

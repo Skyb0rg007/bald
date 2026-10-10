@@ -60,7 +60,7 @@ impl Reader {
 
     /// Absent or mismatched LLVM symbol tables require libLTO metadata parsing.
     pub fn read<'a>(&self, bytes: &'a [u8]) -> Result<Option<Metadata<'a>>> {
-        let tables = crate::bitstream::extract(bytes)?;
+        let tables = bald_llvm_irsymtab::bitstream::extract(bytes)?;
         if std::env::var_os("LLVM_OVERRIDE_PRODUCER").is_some() {
             return Ok(None);
         }

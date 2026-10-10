@@ -719,18 +719,14 @@ fn expand_path<'link>(
             data,
             context.static_mode,
         ),
-        Kind::Bitcode => Ok(RawGroup::One(
-            RawInput::Lto(context.input.storage().with_arena(|arena| {
-                arena.boxed(LtoUnit {
-                    name: path,
-                    data,
-                    syms: None,
-                    meta: &[],
-                    lazy: false,
-                })
-            })),
-            data.len() as u64,
-        )),
+        Kind::Bitcode => {
+            let storage = context.input.storage();
+            let scan = scan_member_retained(storage, path, data)?;
+            Ok(RawGroup::One(
+                lto_unit(storage, path, data, scan, false),
+                data.len() as u64,
+            ))
+        }
         Kind::Unknown => expand_input_script(path, data, as_needed, whole_archive, context, depth),
     }
 }

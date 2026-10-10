@@ -82,6 +82,9 @@ pub struct PluginOptions<'a> {
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
     pub entry: &'a str,
+    /// Every name that extracts archive members before an input refers to
+    /// it: `-u`, expanded `--undefined-glob`, the entry, and what
+    /// `--defsym` and script expressions read.
     pub undefined: &'a [String],
     pub wrap: &'a [String],
     pub defsym_aliases: &'a [(String, String)],
@@ -261,14 +264,16 @@ fn load_plugin<'link>(
     })
 }
 
-/// Parse code-generated objects and materialize non-relocatable pass-through
-/// libraries into the final raw input stream.
+/// Parse code-generated objects into the final raw input stream at
+/// `generated_at`, and materialize non-relocatable pass-through libraries
+/// after it.
 ///
 /// `redirect_wrap` names the `--wrap` symbols whose same-object references
 /// LLVM left in place for the linker to redirect.
 fn integrate_generated<'link>(
     input_context: &InputContext<'link>,
     mut kept: Vec<RawInput<'link>>,
+    generated_at: usize,
     generated: GeneratedInputs,
     output_kind: OutputKind,
     library_options: LibraryOptions<'_>,
@@ -302,7 +307,7 @@ fn integrate_generated<'link>(
         } else {
             objects.iter().map(parse_generated).collect::<Result<_>>()?
         };
-    kept.extend(generated);
+    kept.splice(generated_at..generated_at, generated);
     // A relocatable link produces an object, not a program; plugin
     // pass-through libraries have nothing valid to contribute under -r.
     if !libraries.is_empty() && !output_kind.is_relocatable() {
@@ -333,6 +338,8 @@ fn integrate_generated<'link>(
 
 struct ClaimedInputs<'link, 'names> {
     kept: Vec<RawInput<'link>>,
+    /// The link-order position of each `kept` input.
+    kept_positions: Vec<usize>,
     claimed: Vec<ClaimedFile<'link>>,
     excluded_symbols: ExcludedLtoSymbols,
     claimed_bytes: usize,
@@ -427,6 +434,7 @@ fn claim_inputs<'link: 'names, 'names>(
     let mut excluded_symbols = ExcludedLtoSymbols::default();
     let mut claimed_bytes = 0usize;
     let mut kept = Vec::with_capacity(raw_count - lto_count);
+    let mut kept_positions = Vec::with_capacity(raw_count - lto_count);
     let mut native = NativeSymbols::default();
     native.references.insert(symbol_options.entry.as_bytes());
     for undefined in symbol_options.undefined {
@@ -482,15 +490,17 @@ fn claim_inputs<'link: 'names, 'names>(
                     claimed.push(ClaimedFile {
                         handle,
                         name: unit.name,
+                        position: index,
                         symbols,
                     });
                 } else {
                     if let Ok(symbols) = scan_lazy_symbols(storage, unit.name, unit.data) {
                         let loaded = !unit.lazy || live == Some(true);
                         for symbol in symbols {
-                            native.record(symbol, unit.name, loaded);
+                            native.record(symbol, unit.name, index, loaded);
                         }
                     }
+                    kept_positions.push(index);
                     kept.push(RawInput::Lto(unit));
                 }
             }
@@ -499,23 +509,28 @@ fn claim_inputs<'link: 'names, 'names>(
                 // its definitions only once it is known to load.
                 if live != Some(false) {
                     for &symbol in unit.syms {
-                        native.record(symbol, unit.name, live == Some(true));
+                        native.record(symbol, unit.name, index, live == Some(true));
                     }
                 }
+                kept_positions.push(index);
                 kept.push(RawInput::Member(unit));
             }
             RawInput::Object(object) => {
-                object.for_each_lazy_symbol(|symbol| native.record(symbol, object.name, true));
+                object
+                    .for_each_lazy_symbol(|symbol| native.record(symbol, object.name, index, true));
+                kept_positions.push(index);
                 kept.push(RawInput::Object(object));
             }
             RawInput::Dso(dso) => {
                 native.dynamic.extend(dso.defs.keys().copied());
+                kept_positions.push(index);
                 kept.push(RawInput::Dso(dso));
             }
         }
     }
     Ok(ClaimedInputs {
         kept,
+        kept_positions,
         claimed,
         excluded_symbols,
         claimed_bytes,
@@ -541,9 +556,10 @@ pub fn run<'link: 'options, 'options>(
     // A linker plugin should see only archive IR members selected by ordinary
     // symbol reachability: offering every member makes GCC optimize code a
     // conventional archive scan never extracts (and can retain constructors
-    // from otherwise-unused members). Regular lazy members stay for the final
-    // extraction pass over the generated objects. Raw LLVM bitcode has no IR
-    // symbol summary, so the selector returns None and nothing is dropped.
+    // from otherwise-unused members), and lets an unused member's copy of a
+    // name count as a definition. Regular lazy members stay for the final
+    // extraction pass over the generated objects. Only IR whose symbol table
+    // cannot be read makes the selector return None, dropping nothing.
     let storage = input_context.storage();
     let (raw, archive_live) = select_archive_ir(
         storage,
@@ -572,6 +588,7 @@ pub fn run<'link: 'options, 'options>(
 
     let ClaimedInputs {
         kept,
+        kept_positions,
         claimed,
         excluded_symbols,
         claimed_bytes,
@@ -609,9 +626,18 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
+    // The compiled objects follow every input unless an IR definition beat
+    // an equal native one by coming first: then they go just before that
+    // input, so the ordinary resolver, which keeps the first of equal
+    // definitions, makes the same choice.
+    let generated_at = resolutions
+        .first_outranked_native
+        .map_or(kept.len(), |position| {
+            kept_positions.partition_point(|&kept_position| kept_position < position)
+        });
     let generated = finish_plugin(
         &mut plugin,
-        resolutions,
+        resolutions.values,
         options.plugin.kind.is_final_executable(),
         BackendShape {
             claimed_units: claimed.len(),
@@ -624,6 +650,7 @@ pub fn run<'link: 'options, 'options>(
     let out = integrate_generated(
         input_context,
         kept,
+        generated_at,
         generated,
         options.plugin.kind,
         options.libraries,

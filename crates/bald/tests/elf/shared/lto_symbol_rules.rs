@@ -205,3 +205,164 @@ fn plugin_messages_are_formatted_and_fatal_ones_fail_the_link() {
         "{stderr}"
     );
 }
+
+/// What the compiler's usual linker prints for the same link: GNU ld for
+/// GCC, lld for clang. `None` when that linker is not installed.
+fn reference_output(
+    t: &TestDir,
+    compiler: &str,
+    flag: &str,
+    args: &[&str],
+    inputs: &[&Path],
+) -> Option<String> {
+    let linker = if compiler == "gcc" { "bfd" } else { "lld" };
+    if linker == "lld"
+        && !Command::new("ld.lld")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    {
+        return None;
+    }
+    let exe = t.path("reference.out");
+    output_ok(
+        Command::new(compiler)
+            .args(["-O2", flag, &format!("-fuse-ld={linker}"), "-o"])
+            .arg(&exe)
+            .args(args)
+            .args(inputs),
+        "reference LTO link",
+    );
+    Some(String::from_utf8_lossy(&run(&exe).stdout).into_owned())
+}
+
+/// Link `inputs` with bald, check the program prints `expected`, and check
+/// the reference linker agrees.
+fn assert_runs_like_reference(
+    t: &TestDir,
+    compiler: &str,
+    flag: &str,
+    args: &[&str],
+    inputs: &[&Path],
+    expected: &str,
+    what: &str,
+) {
+    assert_eq!(
+        link_and_run(t, compiler, flag, args, inputs),
+        expected,
+        "{compiler} {flag}: {what}"
+    );
+    if let Some(reference) = reference_output(t, compiler, flag, args, inputs) {
+        assert_eq!(reference, expected, "{compiler} {flag}: reference {what}");
+    }
+}
+
+fn archive(t: &TestDir, name: &str, members: &[&Path]) -> PathBuf {
+    let path = t.path(name);
+    output_ok(Command::new("ar").arg("rcs").arg(&path).args(members), "ar");
+    path
+}
+
+#[test]
+fn ir_archive_members_load_only_when_they_define_a_needed_symbol() {
+    for (cc, flag) in lto_modes() {
+        let t = TestDir::new();
+        let ir = |name: &str, src: &str| compile_with(&t, cc, &["-O2", flag], name, src);
+        // A program overriding a library function: the member that also
+        // defines it is never loaded, so the two are not duplicates.
+        let main = ir(
+            "main.c",
+            "#include <stdio.h>\nint foo(void){return 99;}\nint main(void){printf(\"%d\\n\",foo());return 0;}\n",
+        );
+        let library = ir("library.c", "int foo(void){return 20;}\n");
+        let overrides = archive(&t, "liboverride.a", &[&library]);
+        assert_runs_like_reference(&t, cc, flag, &[], &[&main, &overrides], "99\n", "override");
+
+        // Two members define the name; only the first is needed.
+        let main = ir(
+            "main2.c",
+            "#include <stdio.h>\nint pick2(void);\nint main(void){printf(\"%d\\n\",pick2());return 0;}\n",
+        );
+        let first = ir("first.c", "int pick2(void){return 1;}\n");
+        let second = ir(
+            "second.c",
+            "int pick2(void){return 2;}\nint other2(void){return 3;}\n",
+        );
+        let both = archive(&t, "libboth.a", &[&first, &second]);
+        assert_runs_like_reference(&t, cc, flag, &[], &[&main, &both], "1\n", "first member");
+
+        // An unneeded member's constructor never runs.
+        let main = ir(
+            "main3.c",
+            "#include <stdio.h>\nint main(void){puts(\"main\");return 0;}\n",
+        );
+        let constructor = ir(
+            "ctor.c",
+            "#include <stdio.h>\n__attribute__((constructor)) static void c(void){puts(\"CTOR\");}\nint unused_api(void){return 5;}\n",
+        );
+        let constructors = archive(&t, "libctor.a", &[&constructor]);
+        assert_runs_like_reference(
+            &t,
+            cc,
+            flag,
+            &[],
+            &[&main, &constructors],
+            "main\n",
+            "unused constructor",
+        );
+
+        // The entry is a root like `-u`.
+        let entry = ir(
+            "entry.c",
+            "#include <stdio.h>\n#include <stdlib.h>\nvoid lto_entry(void){puts(\"entry\");exit(0);}\n",
+        );
+        let entries = archive(&t, "libentry.a", &[&entry]);
+        assert_runs_like_reference(
+            &t,
+            cc,
+            flag,
+            &["-Wl,-e,lto_entry"],
+            &[&main, &entries],
+            "entry\n",
+            "entry member",
+        );
+    }
+}
+
+#[test]
+fn equal_weak_definitions_go_to_the_first_input() {
+    for (cc, flag) in lto_modes() {
+        let t = TestDir::new();
+        let main = compile_with(
+            &t,
+            cc,
+            &["-O2"],
+            "main.c",
+            "#include <stdio.h>\nint pick(void);\nint main(void){printf(\"%d\\n\",pick());return 0;}\n",
+        );
+        let ir = compile_with(
+            &t,
+            cc,
+            &["-O2", flag],
+            "w_ir.c",
+            "__attribute__((weak)) int pick(void){return 1;}\n",
+        );
+        let native = compile_with(
+            &t,
+            cc,
+            &["-O2"],
+            "w_nat.c",
+            "__attribute__((weak)) int pick(void){return 2;}\n",
+        );
+        assert_runs_like_reference(&t, cc, flag, &[], &[&main, &ir, &native], "1\n", "IR first");
+        assert_runs_like_reference(
+            &t,
+            cc,
+            flag,
+            &[],
+            &[&main, &native, &ir],
+            "2\n",
+            "native first",
+        );
+    }
+}

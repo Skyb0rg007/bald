@@ -1,34 +1,10 @@
 //! Checked reader for LLVM's serialized IRSymtab storage layout.
 //! This is LLVM's existing format number, not a Bald protocol version.
 use crate::wasm_metadata::Metadata;
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
+use bald_llvm_irsymtab::{range, word};
 use bald_llvm_lto_types::ModuleMetadata;
 use std::borrow::Cow;
-
-fn word(bytes: &[u8], offset: usize) -> Result<usize> {
-    let bytes = bytes
-        .get(
-            offset
-                ..offset
-                    .checked_add(4)
-                    .context("symbol table offset overflow")?,
-        )
-        .context("truncated LLVM symbol table")?;
-    Ok(u32::from_le_bytes(bytes.try_into().unwrap()) as usize)
-}
-fn range<'a>(header: &[u8], offset: usize, data: &'a [u8], stride: usize) -> Result<&'a [u8]> {
-    let start = word(header, offset)?;
-    let size = word(header, offset + 4)?
-        .checked_mul(stride)
-        .context("symbol table size overflow")?;
-    data.get(
-        start
-            ..start
-                .checked_add(size)
-                .context("symbol table range overflow")?,
-    )
-    .context("LLVM symbol table range out of bounds")
-}
 
 fn compatible(table: &[u8], strings: &[u8], producer: &[u8], modules: usize) -> Result<bool> {
     // Unknown or missing layouts and producers must go through LLVM's upgrade

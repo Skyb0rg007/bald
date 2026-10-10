@@ -1,5 +1,5 @@
 //! Extract only top-level LLVM bitcode tables; module bodies remain opaque.
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 type Abbreviations = Vec<Vec<Op>>;
 type BlockInfo = BTreeMap<u64, Abbreviations>;

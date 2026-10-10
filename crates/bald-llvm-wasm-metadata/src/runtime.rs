@@ -96,7 +96,7 @@ impl Runtime {
     }
 }
 fn input_names<'a>(bytes: &'a [u8], producer: &[u8]) -> Result<Option<Vec<&'a [u8]>>> {
-    let tables = crate::bitstream::extract(bytes)?;
+    let tables = bald_llvm_irsymtab::bitstream::extract(bytes)?;
     if std::env::var_os("LLVM_OVERRIDE_PRODUCER").is_some() {
         return Ok(None);
     }

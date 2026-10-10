@@ -5,6 +5,8 @@
 //! a strong definition beats a common one, which beats a weak one. Two strong
 //! definitions are a multiple-definition error; two commons merge (the larger
 //! wins, which the ordinary resolver settles when the IR one is compiled).
+//! Among equal weak definitions the first in input order wins, counting each
+//! IR file at its own place on the command line.
 
 use anyhow::{Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -34,6 +36,8 @@ fn ir_rank(symbol: &PluginSym) -> Option<u8> {
 struct NativeDefinition<'a> {
     rank: u8,
     file: &'a str,
+    /// The input's place in link order.
+    position: usize,
 }
 
 /// What the link's native inputs say about each name.
@@ -50,7 +54,7 @@ impl<'a> NativeSymbols<'a> {
     /// not known to load contributes no definition: ordinary archive
     /// semantics never pull a member to override a definition, so its copy
     /// can neither preempt IR nor duplicate it.
-    pub fn record(&mut self, symbol: LazySym<'a>, file: &'a str, loaded: bool) {
+    pub fn record(&mut self, symbol: LazySym<'a>, file: &'a str, position: usize, loaded: bool) {
         let (name, rank) = match symbol {
             LazySym::StrongDef(name) => (name, RANK_STRONG),
             LazySym::Common(name) => (name, RANK_COMMON),
@@ -68,10 +72,18 @@ impl<'a> NativeSymbols<'a> {
             .entry(name)
             .and_modify(|current| {
                 if rank > current.rank {
-                    *current = NativeDefinition { rank, file };
+                    *current = NativeDefinition {
+                        rank,
+                        file,
+                        position,
+                    };
                 }
             })
-            .or_insert(NativeDefinition { rank, file });
+            .or_insert(NativeDefinition {
+                rank,
+                file,
+                position,
+            });
     }
 }
 
@@ -79,6 +91,8 @@ impl<'a> NativeSymbols<'a> {
 pub struct ClaimedFile<'a> {
     pub handle: usize,
     pub name: &'a str,
+    /// The input's place in link order, on the same scale as native inputs.
+    pub position: usize,
     pub symbols: Vec<PluginSym>,
 }
 
@@ -102,12 +116,19 @@ enum Winner {
     Ir(usize, usize),
 }
 
+/// Each defined name's winner, and where the earliest native definition an
+/// IR one beat on input order alone sits.
+struct Settled {
+    winners: FxHashMap<Vec<u8>, Winner>,
+    first_outranked_native: Option<usize>,
+}
+
 /// Pick each defined name's winner, reporting strong duplicates.
 fn settle(
     claimed: &[ClaimedFile<'_>],
     native: &NativeSymbols<'_>,
     options: ResolutionOptions<'_>,
-) -> Result<FxHashMap<Vec<u8>, Winner>> {
+) -> Result<Settled> {
     let symbol_name = |name: &[u8]| -> String {
         bald_args_diagnostics::symbol_name(name, options.demangle).into_owned()
     };
@@ -143,6 +164,7 @@ fn settle(
         }
     }
     let mut winners = FxHashMap::default();
+    let mut first_outranked_native: Option<usize> = None;
     for (name, (claim, index)) in best {
         let symbol = &claimed[claim].symbols[index];
         let rank = ir_rank(symbol).unwrap_or(0);
@@ -159,10 +181,20 @@ fn settle(
                     definition.file
                 ));
             }
-            // Equal ranks go to the native copy, which the ordinary resolver
-            // also meets before the compiled IR; equal commons go to the IR
-            // so that its size takes part in the merge.
-            definition.rank > rank || (definition.rank == rank && rank != RANK_COMMON)
+            // Equal ranks go to the earlier input, as in GNU ld and lld;
+            // equal commons go to the IR so that its size takes part in the
+            // merge.
+            if definition.rank != rank || rank == RANK_COMMON {
+                return definition.rank > rank;
+            }
+            let native_first = definition.position < claimed[claim].position;
+            if !native_first {
+                first_outranked_native = Some(
+                    first_outranked_native
+                        .map_or(definition.position, |first| first.min(definition.position)),
+                );
+            }
+            native_first
         });
         let winner = if native_wins {
             Winner::Native
@@ -174,17 +206,35 @@ fn settle(
     if !errors.is_empty() {
         bail!("{}", errors.join("\n"));
     }
-    Ok(winners)
+    Ok(Settled {
+        winners,
+        first_outranked_native,
+    })
 }
 
-/// The LDPR_* answer for every claimed symbol, by plugin handle.
+/// The plugin's answers, and where its objects must join the link.
+#[derive(Debug)]
+pub struct Resolutions {
+    /// The LDPR_* answer for every claimed symbol, by plugin handle.
+    pub values: Vec<(usize, Vec<c_int>)>,
+    /// The position of the first native input holding a definition that an
+    /// equal IR one beat by coming earlier. The ordinary resolver keeps the
+    /// first of equal definitions, so the compiled objects must precede it;
+    /// otherwise they can follow every input.
+    pub first_outranked_native: Option<usize>,
+}
+
+/// Answer the plugin's resolution query for every claimed symbol.
 pub fn build_resolutions(
     claimed: &[ClaimedFile<'_>],
     native: &NativeSymbols<'_>,
     options: ResolutionOptions<'_>,
-) -> Result<Vec<(usize, Vec<c_int>)>> {
-    let winners = settle(claimed, native, options)?;
-    Ok(claimed
+) -> Result<Resolutions> {
+    let Settled {
+        winners,
+        first_outranked_native,
+    } = settle(claimed, native, options)?;
+    let values = claimed
         .iter()
         .enumerate()
         .map(|(claim, file)| {
@@ -196,7 +246,11 @@ pub fn build_resolutions(
                 .collect();
             (file.handle, values)
         })
-        .collect())
+        .collect();
+    Ok(Resolutions {
+        values,
+        first_outranked_native,
+    })
 }
 
 fn resolve_one(
@@ -280,13 +334,14 @@ mod tests {
         let claimed = [ClaimedFile {
             handle: 0,
             name: "ir.o",
+            position: 1,
             symbols: vec![symbol("x", kind)],
         }];
         let mut symbols = NativeSymbols::default();
         if let Some(native) = native {
-            symbols.record(native, "native.o", true);
+            symbols.record(native, "native.o", 0, true);
         }
-        Ok(build_resolutions(&claimed, &symbols, options())?[0].1[0])
+        Ok(build_resolutions(&claimed, &symbols, options())?.values[0].1[0])
     }
 
     #[test]
@@ -294,12 +349,13 @@ mod tests {
         let claimed = [ClaimedFile {
             handle: 0,
             name: "ir.o",
+            position: 1,
             symbols: vec![symbol("from_dso", LDPK_UNDEF)],
         }];
         let mut native = NativeSymbols::default();
         native.dynamic.insert(b"from_dso");
         let resolutions = build_resolutions(&claimed, &native, options()).unwrap();
-        assert_eq!(resolutions[0].1, [LDPR_RESOLVED_DYN]);
+        assert_eq!(resolutions.values[0].1, [LDPR_RESOLVED_DYN]);
     }
 
     #[test]
@@ -323,12 +379,13 @@ mod tests {
         let claimed = [ClaimedFile {
             handle: 0,
             name: "ir.o",
+            position: 1,
             symbols: vec![symbol("x", LDPK_DEF)],
         }];
         let mut native = NativeSymbols::default();
-        native.record(LazySym::StrongDef(b"x"), "lib.a(x.o)", false);
+        native.record(LazySym::StrongDef(b"x"), "lib.a(x.o)", 0, false);
         let resolutions = build_resolutions(&claimed, &native, options()).unwrap();
-        assert_eq!(resolutions[0].1, [LDPR_PREVAILING_DEF_IRONLY]);
+        assert_eq!(resolutions.values[0].1, [LDPR_PREVAILING_DEF_IRONLY]);
     }
 
     #[test]
@@ -342,11 +399,13 @@ mod tests {
             ClaimedFile {
                 handle: 0,
                 name: "a.o",
+                position: 0,
                 symbols: vec![symbol("x", LDPK_DEF)],
             },
             ClaimedFile {
                 handle: 1,
                 name: "b.o",
+                position: 1,
                 symbols: vec![symbol("x", LDPK_DEF)],
             },
         ];
@@ -361,7 +420,29 @@ mod tests {
             ..options()
         };
         let resolutions = build_resolutions(&claimed, &native, allowed).unwrap();
-        assert_eq!(resolutions[0].1, [LDPR_PREVAILING_DEF_IRONLY]);
-        assert_eq!(resolutions[1].1, [LDPR_PREEMPTED_IR]);
+        assert_eq!(resolutions.values[0].1, [LDPR_PREVAILING_DEF_IRONLY]);
+        assert_eq!(resolutions.values[1].1, [LDPR_PREEMPTED_IR]);
+    }
+
+    #[test]
+    fn equal_weak_definitions_go_to_the_earlier_input() {
+        let claimed = [ClaimedFile {
+            handle: 0,
+            name: "ir.o",
+            position: 1,
+            symbols: vec![symbol("x", LDPK_WEAKDEF)],
+        }];
+        let mut native = NativeSymbols::default();
+        native.record(LazySym::Def(b"x"), "before.o", 0, true);
+        let resolutions = build_resolutions(&claimed, &native, options()).unwrap();
+        assert_eq!(resolutions.values[0].1, [LDPR_PREEMPTED_REG]);
+        assert_eq!(resolutions.first_outranked_native, None);
+
+        let mut native = NativeSymbols::default();
+        native.record(LazySym::Def(b"x"), "after.o", 2, true);
+        native.record(LazySym::Def(b"x"), "later.o", 3, true);
+        let resolutions = build_resolutions(&claimed, &native, options()).unwrap();
+        assert_eq!(resolutions.values[0].1, [LDPR_PREVAILING_DEF]);
+        assert_eq!(resolutions.first_outranked_native, Some(2));
     }
 }

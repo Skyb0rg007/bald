@@ -8,6 +8,10 @@ bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 anyhow = { workspace = true }
+bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
+
+[dev-dependencies]
+bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab", features = ["fixture"] }
 
 [target.'cfg(windows)'.dependencies]
 

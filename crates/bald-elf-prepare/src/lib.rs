@@ -29,6 +29,19 @@ pub fn prepare_link_expanded<'link>(
         ElfOutputKind::Shared => lto::OutputKind::Shared,
         ElfOutputKind::Relocatable => lto::OutputKind::Relocatable,
     };
+    // Archive IR is selected before the plugin runs, so it needs every root
+    // the ordinary extraction below starts from.
+    let extract_only = extraction_roots(args);
+    let mut lto_roots = bald_elf_driver_inputs::expand_undefined_globs(
+        &args.elf.dynamic.undefined,
+        &args.elf.dynamic.undefined_glob,
+        raw.iter().filter_map(|unit| match unit {
+            input_types::RawInput::Member(member) => Some(member.syms),
+            input_types::RawInput::Lto(unit) => unit.syms,
+            _ => None,
+        }),
+    );
+    lto_roots.extend(extract_only.iter().cloned());
     let lto::RunOutput {
         raw_inputs: raw,
         plugin: lto,
@@ -46,7 +59,7 @@ pub fn prepare_link_expanded<'link>(
             },
             symbols: lto::SymbolOptions {
                 entry: &args.common.entry,
-                undefined: &args.elf.dynamic.undefined,
+                undefined: &lto_roots,
                 wrap: &args.elf.dynamic.wrap,
                 defsym_aliases: &args.elf.dynamic.defsym_aliases,
                 script: args.elf.script.script_sections.as_deref(),
@@ -87,7 +100,7 @@ pub fn prepare_link_expanded<'link>(
         },
         roots: bald_elf_archive_prepare::Roots {
             undefined: &args.elf.dynamic.undefined,
-            extract_only: &extraction_roots(args),
+            extract_only: &extract_only,
             undefined_glob: &args.elf.dynamic.undefined_glob,
             wrap: &args.elf.dynamic.wrap,
         },

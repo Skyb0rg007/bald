@@ -1,0 +1,169 @@
+//! LLVM bitcode's IR symbol table ("irsymtab"), read without LLVM.
+//!
+//! Since LLVM 5 every bitcode file carries a SYMTAB_BLOCK beside its module:
+//! a little-endian table of the module's linker-visible symbols, with names
+//! in the file's STRTAB_BLOCK. It is what lld reads to decide which bitcode
+//! archive members to extract, and it is enough to give bitcode the same
+//! archive semantics as native members before any plugin sees the IR.
+
+use anyhow::{Context, Result};
+
+pub mod bitstream;
+#[cfg(any(test, feature = "fixture"))]
+pub mod fixture;
+
+/// The storage::Header layout this reader understands (LLVM's
+/// `kCurrentVersion`, unchanged since LLVM 11).
+pub const VERSION: usize = 3;
+/// Bytes in storage::Header.
+pub const HEADER_SIZE: usize = 76;
+/// Bytes in one storage::Symbol.
+pub const SYMBOL_SIZE: usize = 24;
+
+// storage::Symbol::FlagBits.
+const FB_UNDEFINED: u32 = 1 << 3;
+const FB_WEAK: u32 = 1 << 4;
+const FB_COMMON: u32 = 1 << 5;
+const FB_GLOBAL: u32 = 1 << 10;
+const FB_FORMAT_SPECIFIC: u32 = 1 << 11;
+
+/// The little-endian word at `offset`.
+pub fn word(bytes: &[u8], offset: usize) -> Result<usize> {
+    let bytes = bytes
+        .get(
+            offset
+                ..offset
+                    .checked_add(4)
+                    .context("symbol table offset overflow")?,
+        )
+        .context("truncated LLVM symbol table")?;
+    Ok(u32::from_le_bytes(bytes.try_into().unwrap()) as usize)
+}
+
+/// The storage::Range or storage::Str at `offset` of `header`, as a slice of
+/// `data` with `stride`-byte elements.
+pub fn range<'a>(header: &[u8], offset: usize, data: &'a [u8], stride: usize) -> Result<&'a [u8]> {
+    let start = word(header, offset)?;
+    let size = word(header, offset + 4)?
+        .checked_mul(stride)
+        .context("symbol table size overflow")?;
+    data.get(
+        start
+            ..start
+                .checked_add(size)
+                .context("symbol table range overflow")?,
+    )
+    .context("LLVM symbol table range out of bounds")
+}
+
+/// One global name of a bitcode module, borrowed from the file.
+pub type Symbol<'a> = (&'a [u8], SymbolKind);
+
+/// How a bitcode module uses one global name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SymbolKind {
+    Defined,
+    WeakDefined,
+    Common,
+    Undefined,
+    WeakUndefined,
+}
+
+/// The global, non-intrinsic symbols of bitcode `data`, in table order, with
+/// names borrowed from it. `None` when the file carries no symbol table this
+/// reader understands: callers must then treat the module as opaque.
+pub fn linker_symbols(data: &[u8]) -> Option<Vec<Symbol<'_>>> {
+    let tables = bitstream::extract(data).ok()?;
+    read_symbols(tables.symbols, tables.strings).ok()?
+}
+
+fn read_symbols<'a>(table: &[u8], strings: &'a [u8]) -> Result<Option<Vec<Symbol<'a>>>> {
+    if table.len() < HEADER_SIZE || word(table, 0)? != VERSION {
+        return Ok(None);
+    }
+    let symbols = range(table, 28, table, SYMBOL_SIZE)?;
+    let mut out = Vec::with_capacity(symbols.len() / SYMBOL_SIZE);
+    for symbol in symbols.as_chunks::<SYMBOL_SIZE>().0 {
+        let flags = word(symbol, 20)? as u32;
+        if flags & FB_GLOBAL == 0 || flags & FB_FORMAT_SPECIFIC != 0 {
+            continue;
+        }
+        let name = range(symbol, 0, strings, 1)?;
+        let weak = flags & FB_WEAK != 0;
+        let kind = if flags & FB_UNDEFINED != 0 {
+            if weak {
+                SymbolKind::WeakUndefined
+            } else {
+                SymbolKind::Undefined
+            }
+        } else if flags & FB_COMMON != 0 {
+            SymbolKind::Common
+        } else if weak {
+            SymbolKind::WeakDefined
+        } else {
+            SymbolKind::Defined
+        };
+        out.push((name, kind));
+    }
+    Ok(Some(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FB_FORMAT_SPECIFIC, FB_GLOBAL, FB_UNDEFINED, FB_WEAK, SymbolKind, linker_symbols};
+    use crate::fixture::bitcode_with_symtab;
+
+    fn table(symbols: &[(&str, u32)]) -> (Vec<u8>, Vec<u8>) {
+        let mut strings = Vec::new();
+        let mut table = vec![0u8; 76];
+        let put = |table: &mut Vec<u8>, at: usize, value: usize| {
+            table[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+        };
+        put(&mut table, 0, 3);
+        put(&mut table, 28, 76);
+        put(&mut table, 32, symbols.len());
+        for (name, flags) in symbols {
+            let at = table.len();
+            table.resize(at + 24, 0);
+            put(&mut table, at, strings.len());
+            put(&mut table, at + 4, name.len());
+            put(&mut table, at + 20, *flags as usize);
+            strings.extend_from_slice(name.as_bytes());
+        }
+        (table, strings)
+    }
+
+    #[test]
+    fn reads_global_symbols_and_skips_locals_and_intrinsics() {
+        let (table, strings) = table(&[
+            ("def", FB_GLOBAL),
+            ("weak", FB_GLOBAL | FB_WEAK),
+            ("common", FB_GLOBAL | (1 << 5)),
+            ("undef", FB_GLOBAL | FB_UNDEFINED),
+            ("weak_undef", FB_GLOBAL | FB_UNDEFINED | FB_WEAK),
+            ("local", 0),
+            ("llvm.memcpy", FB_GLOBAL | FB_UNDEFINED | FB_FORMAT_SPECIFIC),
+        ]);
+        let file = bitcode_with_symtab(&table, &strings);
+        let symbols = linker_symbols(&file).unwrap();
+        assert_eq!(
+            symbols,
+            [
+                (b"def".as_slice(), SymbolKind::Defined),
+                (b"weak", SymbolKind::WeakDefined),
+                (b"common", SymbolKind::Common),
+                (b"undef", SymbolKind::Undefined),
+                (b"weak_undef", SymbolKind::WeakUndefined),
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_layouts_and_missing_tables_are_opaque() {
+        let (mut table, strings) = table(&[("def", FB_GLOBAL)]);
+        table[0] = 4;
+        assert!(linker_symbols(&bitcode_with_symtab(&table, &strings)).is_none());
+        assert!(linker_symbols(b"BC\xc0\xde").is_none());
+        assert!(linker_symbols(b"not bitcode").is_none());
+    }
+}
