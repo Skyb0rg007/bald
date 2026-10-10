@@ -241,8 +241,14 @@ impl<'link> SharedObject<'link> {
                             std::mem::size_of::<Sym>()
                         );
                     }
+                    if !shdr.sh_size.is_multiple_of(entry_size) {
+                        bail!("{name}: dynsym contains a partial entry");
+                    }
                     let count = usize::try_from(shdr.sh_size / entry_size)
                         .with_context(|| format!("{name}: dynsym has too many entries"))?;
+                    if versym.is_some_and(|versions| versions.len() != count) {
+                        bail!("{name}: versym count does not match dynsym");
+                    }
                     if shdr.sh_info as usize > count {
                         let first_global = shdr.sh_info;
                         bail!("{name}: dynsym sh_info {first_global} exceeds its {count} symbols");
@@ -279,7 +285,7 @@ impl<'link> SharedObject<'link> {
                     let entries =
                         storage.with_arena(|arena| arena.slice_uninit::<DsoSym<'link>>(count));
                     for (i, (sym, entry_slot)) in syms.iter().zip(entries).enumerate().skip(1) {
-                        if sym.binding() == STB_LOCAL {
+                        if sym.binding() == STB_LOCAL || matches!(sym.st_other & 3, 1 | 2) {
                             continue;
                         }
                         let name_offset = sym.st_name;
@@ -315,6 +321,9 @@ impl<'link> SharedObject<'link> {
                         let raw = versym.and_then(|v| v.get(i).copied()).unwrap_or(0);
                         let hidden = raw & VERSYM_HIDDEN != 0;
                         let vndx = raw & !VERSYM_HIDDEN;
+                        if vndx == 0 && versym.is_some() {
+                            continue;
+                        }
                         let version = if vndx > VER_NDX_GLOBAL {
                             Some(verdef_names.get(&vndx).copied().with_context(|| {
                                 format!(
@@ -380,6 +389,9 @@ impl<'link> SharedObject<'link> {
                     }
                 }
                 SHT_DYNAMIC => {
+                    if shdr.sh_entsize != 16 || !shdr.sh_size.is_multiple_of(16) {
+                        bail!("{name}: invalid .dynamic entry size or partial entry");
+                    }
                     let count = (shdr.sh_size / 16) as usize;
                     let dyns: &[Dyn] = cast_slice(data, shdr.sh_offset, count, ".dynamic")
                         .with_context(|| format!("{name}: bad .dynamic"))?;
@@ -399,6 +411,9 @@ impl<'link> SharedObject<'link> {
                         .with_context(|| format!("{name}: .dynamic strtab out of range"))?;
                     validate_elf_string_table(&name, strtab, ".dynamic string table")?;
                     for d in dyns {
+                        if d.d_tag == bald_elf::DT_NULL {
+                            break;
+                        }
                         match d.d_tag {
                             DT_SONAME => {
                                 let string_offset = d.d_val;
@@ -517,6 +532,9 @@ fn parse_versym<'link>(
             std::mem::size_of::<u16>()
         );
     }
+    if !hdr.sh_size.is_multiple_of(2) {
+        bail!("{name}: versym contains a partial entry");
+    }
     let count = usize::try_from(hdr.sh_size / std::mem::size_of::<u16>() as u64)
         .with_context(|| format!("{name}: versym has too many entries"))?;
     let entries = cast_slice(data, hdr.sh_offset, count, "versym")
@@ -539,6 +557,9 @@ fn parse_verdef<'link>(
     let strtab_hdr = sections
         .get(vd_hdr.sh_link as usize)
         .with_context(|| format!("{name}: bad verdef strtab link"))?;
+    if strtab_hdr.sh_type != SHT_STRTAB {
+        bail!("{name}: verdef link is not a string table");
+    }
     let vstart = strtab_hdr.sh_offset as usize;
     let strtab = vstart
         .checked_add(strtab_hdr.sh_size as usize)
@@ -550,12 +571,19 @@ fn parse_verdef<'link>(
         .checked_add(vd_hdr.sh_size as usize)
         .filter(|&e| e <= data.len())
         .with_context(|| format!("{name}: verdef section out of range"))?;
+    if vd_hdr.sh_size != 0 && vd_hdr.sh_size < std::mem::size_of::<Verdef>() as u64 {
+        bail!("{name}: truncated version definition");
+    }
     let mut pos = base;
     // Every non-terminal vd_next must reach another complete record inside
     // this section. Otherwise a corrupt graph could silently stop after the
     // definitions parsed before an out-of-section edge.
     while pos + std::mem::size_of::<Verdef>() <= end {
         let vd: &Verdef = &cast_slice(data, pos as u64, 1, "verdef")?[0];
+        if vd.vd_version != 1 || vd.vd_cnt == 0 || vd.vd_aux < std::mem::size_of::<Verdef>() as u32
+        {
+            bail!("{name}: invalid version definition header");
+        }
         let aux_off = pos
             .checked_add(vd.vd_aux as usize)
             .with_context(|| format!("{name}: verdef vd_aux overflows"))?;
