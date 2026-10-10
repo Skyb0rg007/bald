@@ -612,6 +612,11 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
                     linker_contents: &layout.sections.linker_contents,
                 },
                 file_data_end: layout.image.file_data_end,
+                slots: layout.image.incremental
+                    && matches!(
+                        layout.target.arch,
+                        bald_elf::Arch::X86_64 | bald_elf::Arch::X86
+                    ),
                 merge_writes: &layout.sections.merge_writes,
                 prepared_output,
                 ordered_chunk_bytes,

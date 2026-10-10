@@ -38,6 +38,9 @@ pub struct OpenPlanRequest<'a, 'link> {
     pub ordered_chunk_bytes: Option<usize>,
     pub streaming_write: bool,
     pub giant_write: bool,
+    /// `--incremental` on x86: no-op padding restarts at each `.text`
+    /// slot's end, where a patch refills it from (see `write_code_fill`).
+    pub slots: bool,
 }
 
 pub struct OpenPlan {
@@ -72,6 +75,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         ordered_chunk_bytes,
         streaming_write,
         giant_write,
+        slots,
     } = request;
     // A preparation whose reservation failed hands back nothing.
     let prepared = prepared_output
@@ -153,6 +157,12 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                 .checked_add(output.size)
                 .and_then(|end| usize::try_from(end).ok())
                 .context("output-section end exceeds address space")?;
+            let slotted = slots
+                && nested.is_empty()
+                && output.flags & bald_elf::SHF_EXECINSTR != 0
+                && output.name.starts_with(b".text");
+            // Where the previous job's slot ends, if inside the gap after it.
+            let mut slot_end = None;
             for job in section_jobs.iter() {
                 let start = job.output.start();
                 if start < previous_end {
@@ -160,7 +170,10 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                         "internal error: reused copy jobs overlap",
                     ));
                 }
-                let leading = if nested.is_empty() {
+                let leading = if let Some(split) = slot_end.filter(|&end| end < start) {
+                    pieces_to.push((previous_end as u64, split as u64));
+                    (start - split) as u64
+                } else if nested.is_empty() {
                     (start - previous_end) as u64
                 } else {
                     let mut pieces = uncovered(previous_end as u64, start as u64, &nested);
@@ -180,6 +193,13 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                     0,
                 ));
                 previous_end = job.output.end();
+                slot_end = slotted
+                    .then(|| {
+                        start
+                            + bald_input_types::incremental_slot_of(job.output.len() as u64)
+                                as usize
+                    })
+                    .filter(|&end| end > previous_end);
             }
             if let Some(last) = job_gaps.last_mut() {
                 if output_end < previous_end {
@@ -188,6 +208,12 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                     ));
                 }
                 let mut pieces = uncovered(previous_end as u64, output_end as u64, &nested);
+                if let Some(split) = slot_end.filter(|&end| end < output_end) {
+                    pieces = vec![
+                        (previous_end as u64, split as u64),
+                        (split as u64, output_end as u64),
+                    ];
+                }
                 let trailing = match pieces.first() {
                     Some(&(from, to)) if from == previous_end as u64 => {
                         pieces.remove(0);

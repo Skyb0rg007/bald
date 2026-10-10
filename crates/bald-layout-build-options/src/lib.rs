@@ -72,6 +72,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             page_size: opts.target.page_size,
             image_base: opts.image.image_base,
             emit_relocs: opts.sections.emit_relocs,
+            incremental: opts.image.incremental,
             script: opts.script.sections,
             orphan_handling: opts.script.orphan_handling,
             magic: opts.image.magic,

@@ -76,6 +76,7 @@ pub struct PreparedImage {
     pub relro_size: u64,
     pub stack_exec: bool,
     pub filler: Option<u8>,
+    pub incremental: bool,
 }
 
 pub struct PreparedScript {

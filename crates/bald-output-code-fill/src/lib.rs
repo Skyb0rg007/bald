@@ -185,7 +185,31 @@ pub fn write_code_fill(
             veneer_spans.push((at + start as usize, at + end as usize));
         }
     }
+    // `--incremental` slots: a patch refills a function's slot from its new
+    // end to the slot's end, so the no-ops of a full link restart there
+    // too, rather than running on into the alignment padding that follows.
+    // Only x86's no-ops vary in length; elsewhere the split changes nothing.
+    if layout.image.incremental && matches!(layout.arch, Arch::X86_64 | Arch::X86) {
+        let slotted = |section: OutputSectionId| {
+            exec[section.index()] && layout.outsecs[section.index()].name.starts_with(b".text")
+        };
+        let ends = (per_file.iter().flat_map(|file| &file.found))
+            .filter(|&&(section, _, size)| size > 0 && slotted(section))
+            .map(|&(section, offset, size)| {
+                let at = layout.outsecs[section.index()].offset + offset;
+                let end = (at + bald_input_types::incremental_slot_of(size)) as usize;
+                (end, end)
+            });
+        veneer_spans.extend(ends);
+    }
     veneer_spans.sort_unstable();
+    // A split point inside a span is no split: the spans must not nest.
+    let mut reach = 0;
+    veneer_spans.retain(|&(start, end)| {
+        let keep = start != end || start >= reach;
+        reach = reach.max(end);
+        keep
+    });
     let local_gaps = per_file.iter().flat_map(|file| &file.gaps);
     let local_gaps: Vec<_> = local_gaps
         .filter(|&&(sec, _, _)| !jumbled[sec.index()])

@@ -58,6 +58,8 @@ pub struct SectionOptions<'a> {
     pub now: bool,
     pub check_sections: bool,
     pub control: &'a LayoutControl,
+    /// `--incremental`: executable `.text` sections sit in growth slots.
+    pub incremental: bool,
 }
 
 pub(crate) fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
@@ -908,6 +910,7 @@ pub fn prepare<'link>(
                 relro_size,
                 stack_exec,
                 filler: opts.control.filler,
+                incremental: opts.incremental,
             },
             script: PreparedScript {
                 script_writes,

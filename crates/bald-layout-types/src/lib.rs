@@ -871,6 +871,8 @@ pub struct ImageLayout {
     pub load_align: u64,
     /// `--filler`: the byte for file gaps between sections.
     pub filler: Option<u8>,
+    /// `--incremental`: executable `.text` sections sit in growth slots.
+    pub incremental: bool,
 }
 
 pub struct SymbolLayout<'link> {

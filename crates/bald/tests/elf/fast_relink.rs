@@ -1007,6 +1007,59 @@ msg: .byte 1
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 }
 
+/// A function whose slot ends short of the next, more aligned, section: a
+/// resize patch refills its slot from the new end, and the full link's
+/// no-ops restart at the slot's end too, so the patch matches a scratch
+/// link (x86's no-ops differ by length).
+#[test]
+fn incremental_slot_padding_matches_a_full_link() {
+    if !x86_64_host() {
+        return;
+    }
+    const A: &str = r#"
+.section .text.value,"ax",@progbits
+.globl value
+value:
+    lea msg(%rip), %rsi
+    movl $0x2a, %eax
+    ret
+.section .text.aligned,"ax",@progbits
+.p2align 8
+.globl aligned
+aligned:
+    ret
+.data
+msg: .byte 1
+"#;
+    let mut t = TestDir::new();
+    t.compile("a.s", A, &[]);
+    t.compile("start.s", FAST_START_ASM, &[]);
+    let args = ["--no-fork", "--incremental", "--stats"];
+    let (_, out) = t.link(&args);
+    assert_success(&out);
+    // Grown by 7 bytes, within the slot.
+    t.obj(
+        "a.s",
+        &A.replace("value:\n", "value:\n    .fill 7, 1, 0x90\n"),
+        &[],
+    );
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "patch");
+    assert_eq!(run(&exe).status.code(), Some(0x2a));
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
+    );
+    // A full link over the patched output writes the same bytes again.
+    std::fs::remove_file(t.path("out.bald-cache")).unwrap();
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
+    );
+}
+
 /// With `--emit-relocs` the output carries the input relocations at their
 /// output offsets: a resize in the slot moves those past it, which a patch
 /// does not rewrite, so the edit links in full and matches a scratch link.

@@ -128,6 +128,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 relro_size,
                 stack_exec,
                 filler,
+                incremental,
             },
         script:
             PreparedScript {
@@ -317,6 +318,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             stack_size: opts.stack_size.unwrap_or(0),
             load_align: if one_segment { 1 } else { page },
             filler,
+            incremental,
         },
         symbols: SymbolLayout {
             values,
