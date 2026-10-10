@@ -27,7 +27,7 @@ use bald_layout_types::ImportKind;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GotUse, ScanCommonInputs, ScanResult, X86ScanOptions,
     absolute_global, absolute_pc_error, classify_gotpcrel, gotpcrel_relaxable, gottpoff_relaxable,
-    pic_error, target_of, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
+    pic_error, target_of, tlsdesc_relaxable, tlsgd_form, tlsld_form,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_sections};
@@ -535,7 +535,7 @@ impl X86 {
             | R_X86_64_CODE_6_GOTTPOFF => out.got.push(GotEntry::TpOff(s.got_target())),
             R_X86_64_TLSGD if shared => out.got.push(GotEntry::TlsIndex(s.got_target())),
             R_X86_64_TLSGD => {
-                if !tlsgd_relaxable(section.bytes, relocation.r_offset) || last {
+                if tlsgd_form(section.bytes, relocation.r_offset).is_none() || last {
                     bail!(
                         "{}: unrecognized TLSGD code sequence for {} (cannot relax)",
                         obj.name,

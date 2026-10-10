@@ -3,7 +3,7 @@ use bald_input_types::{InputSymbolId, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_util::{check_i32, write32, write32_at_off, write64_at_off};
 use bald_reloc::got_target;
-use bald_reloc_scan::{LdForm, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form};
+use bald_reloc_scan::{GdForm, LdForm, tlsdesc_relaxable, tlsgd_form, tlsld_form};
 
 use crate::{ApplyInput, internal_reloc_err, reloc_err};
 
@@ -201,30 +201,53 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
         )?;
         return Ok(false);
     }
-    if !tlsgd_relaxable(src, rela.r_offset) {
+    let Some(form) = tlsgd_form(src, rela.r_offset) else {
         return Err(internal_reloc_err(
             obj,
             rtype,
             sym_idx,
             "internal error: unrelaxable TLSGD at apply time",
         ));
-    }
+    };
 
-    if imported(input) {
-        // GD → IE: mov %fs:0,%rax; add x@gottpoff(%rip),%rax.
-        const IE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x03, 0x05];
-        dst[off - 4..off + 8].copy_from_slice(&IE);
-        let value = got_entry(input, GotEntry::TpOff)? - (place + 12);
-        check_i32(value)
-            .map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT TP offset out of range"))?;
-        write32(dst, off + 8, value as u32);
-    } else {
-        // GD → LE: mov %fs:0,%rax; add $x@tpoff,%rax.
-        const LE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x81, 0xc0];
-        dst[off - 4..off + 8].copy_from_slice(&LE);
-        let value = symbol.wrapping_sub(thread_pointer);
-        check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
-        write32(dst, off + 8, value as u32);
+    match (form, imported(input)) {
+        (GdForm::Small, true) => {
+            // GD → IE: mov %fs:0,%rax; add x@gottpoff(%rip),%rax.
+            const IE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x03, 0x05];
+            dst[off - 4..off + 8].copy_from_slice(&IE);
+            let value = got_entry(input, GotEntry::TpOff)? - (place + 12);
+            check_i32(value)
+                .map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT TP offset out of range"))?;
+            write32(dst, off + 8, value as u32);
+        }
+        (GdForm::Small, false) => {
+            // GD → LE: mov %fs:0,%rax; add $x@tpoff,%rax.
+            const LE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x81, 0xc0];
+            dst[off - 4..off + 8].copy_from_slice(&LE);
+            let value = symbol.wrapping_sub(thread_pointer);
+            check_i32(value)
+                .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
+            write32(dst, off + 8, value as u32);
+        }
+        // The large model's 22 bytes, as GNU ld rewrites them:
+        // mov %fs:0,%rax; add x@gottpoff(%rip),%rax / lea x@tpoff(%rax),%rax;
+        // nopw 0(%rax,%rax).
+        (GdForm::Large, imported) => {
+            const MOV_FS: [u8; 9] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0];
+            const NOPW: [u8; 6] = [0x66, 0x0f, 0x1f, 0x44, 0, 0];
+            dst[off - 3..off + 6].copy_from_slice(&MOV_FS);
+            dst[off + 13..off + 19].copy_from_slice(&NOPW);
+            let value = if imported {
+                dst[off + 6..off + 9].copy_from_slice(&[0x48, 0x03, 0x05]);
+                got_entry(input, GotEntry::TpOff)? - (place + 13)
+            } else {
+                dst[off + 6..off + 9].copy_from_slice(&[0x48, 0x8d, 0x80]);
+                symbol.wrapping_sub(thread_pointer)
+            };
+            check_i32(value)
+                .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
+            write32(dst, off + 9, value as u32);
+        }
     }
     Ok(true)
 }
@@ -268,6 +291,15 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
             const LE: [u8; 9] = [0x48, 0x31, 0xc0, 0x64, 0x48, 0x8b, 0x00, 0x48, 0x2d];
             dst[off - 3..off + 6].copy_from_slice(&LE);
             write32(dst, off + 6, tls_size);
+        }
+        // The large model's 22 bytes: mov %fs:0,%rax; sub $tls_size,%rax;
+        // nopl 0(%rax).
+        Some(LdForm::Large) => {
+            const LE: [u8; 11] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x2d];
+            const NOPL: [u8; 7] = [0x0f, 0x1f, 0x80, 0, 0, 0, 0];
+            dst[off - 3..off + 8].copy_from_slice(&LE);
+            write32(dst, off + 8, tls_size);
+            dst[off + 12..off + 19].copy_from_slice(&NOPL);
         }
         None => {
             return Err(internal_reloc_err(

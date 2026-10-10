@@ -310,23 +310,52 @@ pub enum LdForm {
     Direct,
     /// `call *__tls_get_addr@GOT(%rip)` (ff 15 rel32)
     Indirect,
+    /// The large code model's call through the GOT base (see
+    /// [`large_model_call`]).
+    Large,
+}
+
+/// The call-instruction form of a TLSGD sequence (determines rewrite length).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GdForm {
+    /// The small model's 16-byte sequence, direct or indirect call.
+    Small,
+    /// The large model's 22-byte sequence (see [`large_model_call`]).
+    Large,
+}
+
+/// gcc's `-mcmodel=large -fPIC` call after a GD/LD `lea ...(%rip), %rdi`
+/// whose displacement is at `off`:
+///   48 b8 xx*8    movabs $__tls_get_addr@PLTOFF, %rax
+///   48|4c 01 xx   add %reg, %rax           (%reg holds the GOT base)
+///   ff d0         call *%rax
+/// GNU ld and mold rewrite the whole 22 bytes, `lea` included.
+fn large_model_call(sec: &[u8], off: usize) -> bool {
+    off + 19 <= sec.len()
+        && sec[off + 4..off + 6] == [0x48, 0xb8]
+        && matches!(sec[off + 14], 0x48 | 0x4c)
+        && sec[off + 15] == 0x01
+        && sec[off + 16] & 0xc7 == 0xc0
+        && sec[off + 17..off + 19] == [0xff, 0xd0]
 }
 
 /// Validate a TLSGD code sequence (psABI general-dynamic, small model):
 ///   66 48 8d 3d xx xx xx xx    data16 lea x@tlsgd(%rip), %rdi
 ///   66 66 48 e8 xx xx xx xx    data16 data16 rex64 call __tls_get_addr
 /// (or 66 48 ff 15 for the indirect-call variant). Both relax to the same
-/// 16-byte LE sequence, so only validity matters.
-pub fn tlsgd_relaxable(sec: &[u8], r_offset: u64) -> bool {
+/// 16-byte LE sequence. The large model's sequence is a plain
+/// `48 8d 3d` `lea` followed by [`large_model_call`].
+pub fn tlsgd_form(sec: &[u8], r_offset: u64) -> Option<GdForm> {
     let off = r_offset as usize;
-    if off < 4 || off + 12 > sec.len() {
-        return false;
+    if off < 3 || off + 12 > sec.len() {
+        return None;
     }
-    if sec[off - 4..off] != [0x66, 0x48, 0x8d, 0x3d] {
-        return false;
+    if off >= 4 && sec[off - 4..off] == [0x66, 0x48, 0x8d, 0x3d] {
+        let call = &sec[off + 4..off + 8];
+        return (call == [0x66, 0x66, 0x48, 0xe8] || call == [0x66, 0x48, 0xff, 0x15])
+            .then_some(GdForm::Small);
     }
-    let call = &sec[off + 4..off + 8];
-    call == [0x66, 0x66, 0x48, 0xe8] || call == [0x66, 0x48, 0xff, 0x15]
+    (sec[off - 3..off] == [0x48, 0x8d, 0x3d] && large_model_call(sec, off)).then_some(GdForm::Large)
 }
 
 /// Validate a TLSDESC code sequence (-mtls-dialect=gnu2, small model):
@@ -449,6 +478,7 @@ pub fn rex2_reg_to_rm(payload: u8) -> u8 {
 ///   48 8d 3d xx xx xx xx    lea x@tlsld(%rip), %rdi
 ///   e8 xx xx xx xx          call __tls_get_addr        (Direct)
 ///   ff 15 xx xx xx xx       call *__tls_get_addr@GOT   (Indirect)
+/// or the large model's [`large_model_call`]                  (Large)
 pub fn tlsld_form(sec: &[u8], r_offset: u64) -> Option<LdForm> {
     let off = r_offset as usize;
     if off < 3 || off + 5 > sec.len() || sec[off - 3..off] != [0x48, 0x8d, 0x3d] {
@@ -458,6 +488,8 @@ pub fn tlsld_form(sec: &[u8], r_offset: u64) -> Option<LdForm> {
         Some(LdForm::Direct)
     } else if off + 10 <= sec.len() && sec[off + 4..off + 6] == [0xff, 0x15] {
         Some(LdForm::Indirect)
+    } else if large_model_call(sec, off) {
+        Some(LdForm::Large)
     } else {
         None
     }

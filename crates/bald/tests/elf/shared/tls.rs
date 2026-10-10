@@ -190,3 +190,55 @@ int main(void) {
         String::from_utf8_lossy(&res.stderr)
     );
 }
+
+#[test]
+fn large_model_tls_sequences_relax_in_an_executable() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !glibc_static_available() {
+        eprintln!("skipping: glibc not installed");
+        return;
+    }
+    // gcc -mcmodel=large -fPIC calls __tls_get_addr as `movabs
+    // $__tls_get_addr@PLTOFF,%rax; add %rbx,%rax; call *%rax` after the
+    // GD/LD `lea`. GNU ld rewrites the 22 bytes to IE (the variable is in
+    // a shared library) or LE (in the executable); bald used to refuse
+    // the sequence as unrecognized.
+    let t = TestDir::new();
+    bald_shared_lib(&t, "libev.so", "ev.c", "__thread int ev = 100;\n", &[]);
+    let dir = t.dir.path().to_str().unwrap();
+    let src = t.path("main.c");
+    std::fs::write(
+        &src,
+        r"
+__thread int tv = 42;                        /* GD -> LE */
+extern __thread int ev;                      /* GD -> IE */
+static __thread int a = 3, b = 4;            /* LD -> LE */
+__attribute__((noinline)) int gd(void) { return tv + ev; }
+__attribute__((noinline)) int ld(int x) { a += x; b += x; return a + b; }
+int main(int argc, char **argv) {
+    (void)argv;
+    return gd() == 142 && ld(argc) == 9 ? 42 : 1;
+}
+",
+    )
+    .unwrap();
+    let exe = t.path("m.out");
+    checked(
+        Command::new("gcc")
+            .arg(format!("-B{}", bald_as_ld(&t).display()))
+            .args(["-O1", "-fPIC", "-mcmodel=large", "-pie", "-o"])
+            .arg(&exe)
+            .arg(&src)
+            .args(["-L", dir, "-lev"]),
+    );
+    let res = run_with_library_path(&exe, dir);
+    assert_eq!(
+        res.status.code(),
+        Some(42),
+        "stderr: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+}
