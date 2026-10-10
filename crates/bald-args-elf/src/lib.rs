@@ -213,6 +213,17 @@ impl OutputKind {
     }
 }
 
+impl ElfArgs {
+    /// Whether `--export-dynamic` takes effect. GNU ld ignores it where it
+    /// makes no dynamic symbol table: a non-PIE executable without shared
+    /// libraries, as every `-static` one is. There it neither roots
+    /// `--gc-sections` nor keeps LTO definitions.
+    pub fn exports_dynamic(&self, has_dsos: bool) -> bool {
+        self.linking.export_dynamic
+            && (has_dsos || !matches!(self.output_kind, OutputKind::Executable))
+    }
+}
+
 /// Parsed ELF configuration, retained in concern-specific groups.
 ///
 /// Keeping the validated output discriminant at the root makes the image

@@ -42,6 +42,9 @@ pub fn prepare_link_expanded<'link>(
         }),
     );
     lto_roots.extend(extract_only.iter().cloned());
+    let has_dsos = raw
+        .iter()
+        .any(|unit| matches!(unit, input_types::RawInput::Dso(_)));
     let lto::RunOutput {
         raw_inputs: raw,
         plugin: lto,
@@ -67,7 +70,7 @@ pub fn prepare_link_expanded<'link>(
                 exclude_libs: &args.elf.dynamic.exclude_libs,
                 version_script: args.elf.dynamic.version_script.as_ref(),
                 exports_all: args.elf.output_kind.is_shared()
-                    || args.elf.linking.export_dynamic
+                    || args.elf.exports_dynamic(has_dsos)
                     || args.elf.output_kind.is_relocatable(),
                 allow_multiple_definitions: args.common.allow_multiple_def,
                 demangle: diagnostics.demangles(),

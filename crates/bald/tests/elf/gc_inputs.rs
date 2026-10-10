@@ -1260,3 +1260,34 @@ named_merge_root: .asciz "{named}"
         assert_eq!(occurrences(b"UNREFERENCED_DEBUG_MUST_SURVIVE"), 1);
     }
 }
+
+/// GNU ld ignores --export-dynamic where it makes no dynamic symbol table,
+/// a non-PIE executable without shared libraries (every -static one): the
+/// exports are no GC roots there. A PIE, static or not, keeps them.
+#[test]
+fn export_dynamic_roots_nothing_without_a_dynamic_symbol_table() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "exports.s",
+        ".section .text._start,\"ax\"\n.globl _start\n_start:\n mov $60, %eax\n xor %edi, %edi\n syscall\n\
+         .section .text.unused,\"ax\"\n.globl unused\nunused:\n call missing\n",
+        &[],
+    );
+    for flags in [&[][..], &["-static"]] {
+        let mut args = vec!["--gc-sections", "--export-dynamic"];
+        args.extend_from_slice(flags);
+        let exe = t.link_ok(&args);
+        assert_eq!(run(&exe).status.code(), Some(0));
+    }
+    for flags in [&["-pie"][..], &["-static", "-pie"]] {
+        let mut args = vec!["--gc-sections", "--export-dynamic"];
+        args.extend_from_slice(flags);
+        let (_, out) = t.link(&args);
+        assert!(!out.status.success(), "{flags:?}: an export lost its root");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("missing"));
+    }
+}

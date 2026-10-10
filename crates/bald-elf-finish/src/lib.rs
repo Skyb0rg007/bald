@@ -253,7 +253,7 @@ pub fn finish_link_expanded<'link>(
                 enabled: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
                 entry: &args.common.entry,
                 keep_exported: args.elf.output_kind.is_shared()
-                    || args.elf.linking.export_dynamic
+                    || args.elf.exports_dynamic(!dsos.is_empty())
                     || args.elf.linking.gc_keep_exported,
                 version_script: args.elf.dynamic.version_script.as_ref(),
                 start_stop_gc: args.elf.linking.z_flags.symbols.start_stop_gc,
@@ -313,7 +313,7 @@ pub fn finish_link_expanded<'link>(
                     keep_unique: &args.elf.layout.keep_unique,
                     ignore_data_address_equality: args.elf.layout.ignore_data_address_equality,
                     exports_all: args.elf.output_kind.is_shared()
-                        || args.elf.linking.export_dynamic,
+                        || args.elf.exports_dynamic(!dsos.is_empty()),
                     version_script: args.elf.dynamic.version_script.as_ref(),
                     dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
                     print_sections: args.elf.layout.print_icf_sections,

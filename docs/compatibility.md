@@ -215,6 +215,10 @@ their own sections below.
   (glibc alias sets honored), R_X86_64_RELATIVE, `.dynsym`,
   `--hash-style=sysv|gnu|both` (`.gnu.hash` sized and ordered as lld does),
   DT_NEEDED, DT_FLAGS_1, `-rpath` (DT_RUNPATH), `-E`/`--export-dynamic`.
+  As in GNU ld, `--export-dynamic` does nothing in a non-PIE executable
+  without shared libraries (every `-static` one), which has no `.dynsym`:
+  it roots nothing for `--gc-sections` and keeps no LTO definition. A
+  static PIE honours it.
 - Shared libraries (`-shared`): DT_SONAME, transitive DT_NEEDED, weak imports
   bound to 0. Exports are interposable by default (LD_PRELOAD and cross-DSO
   overrides behave as with GNU ld). `-Bsymbolic`/`-Bsymbolic-functions`
@@ -850,6 +854,9 @@ inputs without an available plugin are an error.
   them: they bind to a shared library defining the name rather than
   extracting an earlier archive's member; the IR's own references extract
   what they did before the plugin ran.
+- An IR definition a shared library on the line references (strongly or
+  weakly) stays exported, as in GNU ld and lld: the plugin is told it
+  prevails non-IR-only, and the definition goes to `.dynsym`.
 - IR archive members are extracted like native ones, before the plugin runs:
   a member loads only if it defines a symbol still undefined (from `-u`,
   `--undefined-glob`, the entry, `--defsym` and script reads, or a loaded
