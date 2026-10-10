@@ -556,6 +556,33 @@ fn rodata_and_ldata_segments_go_where_asked() {
     }
 }
 
+/// gcc -fPIC -mcmodel=medium reaches big arrays in .lbss through the GOT;
+/// past 2 GiB of them a relaxed `lea` cannot, and the load stays a GOT load
+/// (as in GNU ld and lld). The arrays are NOBITS: nothing big hits the disk.
+#[test]
+fn medium_model_got_loads_past_2_gib_keep_their_slots() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let source = "#include <stdio.h>\n\
+         char big1[2500u << 20], big2[2500u << 20];\n\
+         int main(void) {\n\
+           big1[1] = 1; big2[(2500u << 20) - 1] = 2;\n\
+           printf(\"%d %d\\n\", big1[1], big2[(2500u << 20) - 1]);\n\
+           return 0;\n\
+         }\n";
+    for pie in ["-pie", "-no-pie"] {
+        let exe = link_via_gcc(
+            &t,
+            "two.c",
+            source,
+            &["-O1", "-fPIC", "-mcmodel=medium", pie],
+        );
+        assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "1 2\n", "{pie}");
+    }
+}
+
 fn assert_loads_apart(exe: &Path) -> Vec<Load> {
     let l = loads(exe);
     for pair in l.windows(2) {

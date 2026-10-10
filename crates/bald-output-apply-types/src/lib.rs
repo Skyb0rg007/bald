@@ -283,6 +283,8 @@ pub struct RelocationLayout<'a, 'link> {
     pub pie: bool,
     /// `-z call-nop=`: how a relaxed x86 GOT call is padded.
     pub x86_call_nop: bald_args_elf::CallNop,
+    /// x86-64 GOT-load relaxation (off under `--no-relax`).
+    pub x86_relax: bool,
     /// 32-bit ARM's TARGET1/TARGET2 readings and instruction rewrites.
     pub arm: bald_args_elf::ArmOptions,
     /// Set when the places dynamic relocations fill are to stay zero.
@@ -335,6 +337,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             files: &[],
             pie: layout.image.pie,
             x86_call_nop: layout.target.x86_call_nop,
+            x86_relax: layout.target.x86_relax,
             arm: layout.target.arm,
             unapplied: None,
             iplt: &layout.synthetic.iplt,

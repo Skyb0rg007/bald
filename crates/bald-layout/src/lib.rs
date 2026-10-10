@@ -143,9 +143,19 @@ pub fn compute<'link>(
 ) -> bald_error::Result<Layout<'link>> {
     let branch_to_branch =
         inputs.options.target.branch_to_branch && !inputs.options.image.relocatable;
-    let files = inputs.files;
-    let mut layout = compute_impl(diagnostics, cache, inputs, resolution, pre)
-        .with_kind(ErrorKind::MalformedInput)?;
+    let (files, relax) = (inputs.files, inputs.options.target.relax);
+    let malformed = ErrorKind::MalformedInput;
+    let mut layout =
+        compute_impl(diagnostics, cache, inputs, resolution, pre, None).with_kind(malformed)?;
+    // x86-64 GOT loads relaxed out of reach keep their slots after all.
+    let mut far = rustc_hash::FxHashSet::default();
+    while bald_x86_got_reach::extend_far_targets(files, resolution, &layout, relax, &mut far)
+        .with_kind(malformed)?
+    {
+        drop(layout);
+        layout = compute_impl(diagnostics, cache, inputs, resolution, None, Some(&far))
+            .with_kind(malformed)?;
+    }
     if branch_to_branch || !layout.relocations.x86_jump_flips.is_empty() {
         bald_branch_chain::optimize(files, resolution, &mut layout, branch_to_branch)
             .with_kind(ErrorKind::MalformedInput)?;
@@ -159,9 +169,11 @@ fn compute_impl<'link>(
     inputs: LayoutInputs<'_, '_, 'link>,
     resolution: &mut Resolution<'link>,
     pre: Option<PreLayout<'link>>,
+    far_got: Option<&rustc_hash::FxHashSet<bald_layout_types::GotTarget>>,
 ) -> Result<Layout<'link>> {
     let pack_relative_relocs = inputs.options.dynamic.pack_relative_relocs;
-    let plan = layout_plan(inputs);
+    let mut plan = layout_plan(inputs);
+    plan.build_options.scan.x86_far_got = far_got;
     let retry = plan.retry;
     if pack_relative_relocs
         && !thunked(retry.arch)

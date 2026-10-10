@@ -190,7 +190,7 @@ pub fn scan_eh_frame_absolute(
 pub struct ScanContext<'a> {
     pub arch: Arch,
     pub inputs: ScanInputs<'a>,
-    pub x86: X86ScanOptions,
+    pub x86: X86ScanOptions<'a>,
     pub arm: bald_args_elf::ArmOptions,
 }
 
@@ -218,7 +218,7 @@ pub struct ScanCommonInputs<'a> {
 
 /// Policy used only by the x86-64 relocation scanner.
 #[derive(Clone, Copy)]
-pub struct X86ScanOptions {
+pub struct X86ScanOptions<'a> {
     pub has_interposable: bool,
     /// Some global is an object's absolute symbol ([`absolute_global`]).
     pub has_absolute: bool,
@@ -226,6 +226,14 @@ pub struct X86ScanOptions {
     /// `-z noreloc-overflow`: R_X86_64_32 is an absolute word the loader
     /// relocates (R_X86_64_RELATIVE), not a refusal.
     pub no_reloc_overflow: bool,
+    /// GOT-load relaxation is on (no `--no-relax`).
+    pub relax: bool,
+    /// A relaxable GOT load may keep its slot all the same: without
+    /// `relax`, outside PIC (absolute targets), or with `far_got`.
+    pub keep_slots: bool,
+    /// Targets a relaxed GOT load cannot reach from some site in an earlier
+    /// layout (see bald-x86-got-reach): they keep their slots.
+    pub far_got: Option<&'a FxHashSet<GotTarget>>,
 }
 
 /// Instruction-relaxation decision for GOT-relative relocations.
@@ -250,6 +258,59 @@ pub fn gotpcrel_relaxable(global: Option<u8>, local: &bald_elf_abi::Sym, pic: bo
         Some(flags) => flags & GF_RELAXABLE != 0 && (!pic || flags & GF_BASE_REL != 0),
         None => !local.is_undef() && !(pic && local.is_abs()),
     }
+}
+
+/// How a relaxable GOT load ends up once addresses are known, as GNU ld and
+/// lld choose it: PC-relative while the target is within ±2 GiB, else (no
+/// PIC) an absolute `mov $imm32`, else the GOT slot after all. A non-PIC
+/// `mov` of an absolute symbol takes the immediate first, as in GNU ld.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GotReach {
+    /// `lea sym(%rip), %reg` or `addr32 call sym`.
+    PcRelative,
+    /// `mov $sym, %reg` (sign-extended 32-bit immediate).
+    Immediate,
+    /// Out of reach: load the address from the GOT slot.
+    Slot,
+}
+
+/// Decide [`GotReach`] for a relaxable site of kind `kind` (not
+/// [`GotUse::Slot`]) at `place`, its target at `symbol`, the field's addend
+/// `addend`. Each distance must stay `margin` inside the 32-bit range: the
+/// layout's check passes a margin, so slots it adds absorb the drift of the
+/// layout they cause, and the apply pass none.
+#[inline]
+pub fn gotpcrel_reach(
+    kind: GotUse,
+    pic: bool,
+    absolute: bool,
+    (symbol, addend, place): (i64, i64, i64),
+    margin: i64,
+) -> GotReach {
+    let fits = |value: i64| -(1i64 << 31) + margin <= value && value < (1i64 << 31) - margin;
+    let pc = fits(symbol.wrapping_add(addend).wrapping_sub(place));
+    let imm = kind == GotUse::RelaxMovToLea && !pic && fits(symbol);
+    if imm && (absolute || !pc) {
+        GotReach::Immediate
+    } else if pc {
+        GotReach::PcRelative
+    } else {
+        GotReach::Slot
+    }
+}
+
+/// Rewrite a relaxable `mov sym@GOTPCREL(%rip), %reg` (legacy REX or APX
+/// REX2, whose field is at `off`) to `mov $imm32, %reg`.
+pub fn rewrite_mov_to_immediate(dst: &mut [u8], off: usize, apx: bool) {
+    let (prefix, modrm) = (dst[off - 3], dst[off - 1]);
+    dst[off - 3] = if apx {
+        rex2_reg_to_rm(prefix)
+    } else {
+        // REX.R moves to REX.B: the register is ModRM.rm in the new form.
+        0x48 | ((prefix >> 2) & 1)
+    };
+    dst[off - 2] = 0xc7;
+    dst[off - 1] = 0xc0 | ((modrm >> 3) & 7);
 }
 
 pub fn classify_gotpcrel(

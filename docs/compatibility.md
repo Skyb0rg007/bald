@@ -159,7 +159,14 @@ their own sections below.
 ### Relocations and TLS (x86-64)
 
 - GOTPCREL relaxation (`mov`→`lea`, `call *`→direct) with GOT fallback. An
-  absolute symbol keeps its GOT slot in a PIE or shared library, as in mold.
+  absolute symbol keeps its GOT slot in a PIE or shared library, as in mold;
+  outside PIC its `mov` becomes `mov $imm32`, as in GNU ld (bald still
+  reserves the slot, used when the value is too wide). A site whose target
+  is out of `lea`'s ±2 GiB (medium-model data past 2 GiB) keeps the GOT load,
+  as in lld: the layout is redone with slots for such targets. `--no-relax`
+  turns GOT-load relaxation off, as in GNU ld and lld (TLS relaxations
+  stay). gcc's large-model TLS GD/LD sequences (`movabs
+  $__tls_get_addr@PLTOFF`, `call *%rax`) relax to IE/LE as in GNU ld.
 - Large code model (`-mcmodel=large`): GOTPC64, GOTOFF64, GOT64, PLTOFF64.
 - GOT32 (a slot's offset from `_GLOBAL_OFFSET_TABLE_`, signed 32-bit) and
   SIZE32/SIZE64 (the symbol's `st_size`). A size the loader binds — a shared

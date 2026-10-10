@@ -31,6 +31,7 @@ pub struct FinishOptions<'a> {
     pub e_flags: u32,
     pub gnu_osabi: bool,
     pub x86_call_nop: bald_args_elf::CallNop,
+    pub x86_relax: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub no_section_headers: bool,
     pub stack_size: Option<u64>,
@@ -228,6 +229,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             },
             gnu_osabi: opts.gnu_osabi,
             x86_call_nop: opts.x86_call_nop,
+            x86_relax: opts.x86_relax,
             arm: opts.arm,
             arm_cpu_arch: match (arch, &metadata.riscv_attributes) {
                 (Arch::Arm | Arch::ArmBe, Some(attributes)) => {

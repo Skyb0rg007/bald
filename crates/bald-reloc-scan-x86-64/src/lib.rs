@@ -181,8 +181,8 @@ const fn build_rclasses() -> ClassTables {
 /// The x86-64 part of the scan. `classes` is the class table for the link's
 /// output kind.
 #[derive(Clone, Copy)]
-struct X86 {
-    options: X86ScanOptions,
+struct X86<'a> {
+    options: X86ScanOptions<'a>,
     classes: &'static [u8; 256],
 }
 
@@ -195,7 +195,7 @@ struct X86Section<'a> {
     writable: bool,
 }
 
-impl RelocScan for X86 {
+impl RelocScan for X86<'_> {
     /// The relocation type's class byte.
     type Class = u8;
     type Section<'a> = X86Section<'a>;
@@ -443,7 +443,25 @@ impl Full<'_> {
     }
 }
 
-impl X86 {
+impl X86<'_> {
+    /// Whether a relaxable GOT load keeps its slot all the same, where
+    /// `options.keep_slots` says one may: under `--no-relax`; for an
+    /// absolute value outside PIC, which `mov $imm32` may not hold; for a
+    /// target an earlier layout found out of reach. The apply pass uses the
+    /// slot wherever the relaxed form does not reach.
+    #[cold]
+    #[inline(never)]
+    fn keeps_slot(&self, s: Full<'_>) -> bool {
+        let pic = self.options.pie || s.shared();
+        !self.options.relax
+            || (!pic
+                && match s.gidx {
+                    Some(_) => absolute_global(s.flags),
+                    None => s.cx.obj.symbols[s.si].is_abs(),
+                })
+            || (self.options.far_got).is_some_and(|far| far.contains(&s.got_target()))
+    }
+
     /// The classes that may need a GOT slot, a TLS rewrite or a PIE check.
     #[inline(always)]
     fn full(&self, s: Full<'_>, section: &X86Section<'_>, out: &mut Demands) -> Result<usize> {
@@ -647,6 +665,7 @@ impl X86 {
                         relocation.r_addend,
                         section.executable,
                     ) == GotUse::Slot
+                    || (self.options.keep_slots && self.keeps_slot(s))
                 {
                     out.got.push(GotEntry::Addr(s.got_target()));
                 }
@@ -662,7 +681,7 @@ impl X86 {
 
 pub fn scan_file_x86_64(
     inputs: &ScanCommonInputs<'_>,
-    options: X86ScanOptions,
+    options: X86ScanOptions<'_>,
     file: FileId,
     object: &ObjectFile,
     placements: &[Placement],

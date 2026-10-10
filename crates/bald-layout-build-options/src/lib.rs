@@ -95,6 +95,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             e_flags: opts.target.e_flags,
             gnu_osabi: opts.target.gnu_osabi,
             x86_call_nop: opts.target.x86_call_nop,
+            x86_relax: opts.target.relax,
             arm: opts.target.arm,
             no_section_headers: opts.image.no_section_headers,
             stack_size: opts.image.stack_size,
@@ -204,6 +205,8 @@ where
         pie: opts.image.pie,
         arm: opts.target.arm,
         x86_no_reloc_overflow: opts.target.x86_no_reloc_overflow,
+        x86_relax: opts.target.relax,
+        x86_far_got: None,
         prepare: bald_layout_dyn_scan::ScanPrepareOptions {
             shared: opts.image.shared,
             export_dynamic: opts.dynamic.export_dynamic,

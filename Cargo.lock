@@ -2054,7 +2054,9 @@ dependencies = [
  "bald-reloc",
  "bald-resolve-types",
  "bald-veneer-calls",
+ "bald-x86-got-reach",
  "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -8531,6 +8533,21 @@ dependencies = [
  "bald-wasm-parse",
  "bald-wasm-resolution",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-x86-got-reach"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
+ "bald-resolve-types",
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]

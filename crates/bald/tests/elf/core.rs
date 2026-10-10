@@ -297,7 +297,7 @@ _start:
 /// An absolute symbol's value does not move with a position-independent
 /// image, so there `mov abs@GOTPCREL(%rip)` keeps its GOT load: rewritten to
 /// `lea abs(%rip)` it would add the load base. Only an executable at a fixed
-/// address relaxes it.
+/// address relaxes it, to `mov $abs`, as GNU ld does.
 #[test]
 fn gotpcrel_to_an_absolute_symbol_relaxes_only_at_a_fixed_address() {
     if !available("clang") || !available("llvm-nm") || !available(readelf()) {
@@ -325,9 +325,9 @@ fn gotpcrel_to_an_absolute_symbol_relaxes_only_at_a_fixed_address() {
         );
         objects.push(obj);
     }
-    // 48 8b 05 is the GOT load; 48 8d 05 the relaxed lea.
+    // 48 8b 05 is the GOT load; 48 c7 c0 the relaxed `mov $imm32`.
     for (flags, opcode) in [
-        (&["-static"][..], 0x8d),
+        (&["-static"][..], 0xc7),
         (&["-pie"][..], 0x8b),
         (&["-shared"][..], 0x8b),
     ] {
@@ -344,6 +344,60 @@ fn gotpcrel_to_an_absolute_symbol_relaxes_only_at_a_fixed_address() {
         let start = sym_addr(&image, "_start");
         assert_eq!(read_at_va(&image, start + 1, 1)[0], opcode, "{flags:?}");
     }
+}
+
+/// A relaxed GOT load whose target is out of `lea`'s ±2 GiB keeps the GOT
+/// load, as in lld, where bald used to refuse the link; `--no-relax` keeps
+/// every one, as in GNU ld and lld.
+#[test]
+fn gotpcrel_relaxation_keeps_the_slot_out_of_reach() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "far.s",
+        r"
+    .text
+    .globl _start
+_start:
+    movq near@GOTPCREL(%rip), %rax
+    movq (%rax), %rdi
+    movq far@GOTPCREL(%rip), %rax
+    addq (%rax), %rdi
+    movq absy@GOTPCREL(%rip), %rax
+    addq %rax, %rdi
+    call *fn@GOTPCREL(%rip)
+    addq %rax, %rdi
+    mov $60, %eax
+    syscall
+fn: mov $3, %eax
+    ret
+    .section .rodata
+near: .quad 4
+    .data
+far: .quad 7
+    .globl absy
+    .set absy, 0x10
+",
+        &[],
+    );
+    // The opcode byte of each GOT load in order (`call *` reads ff, its
+    // relaxed form 67 e8).
+    let opcodes = |exe: &Path| {
+        let start = sym_addr(exe, "_start");
+        [1, 11, 21, 31].map(|at| read_at_va(exe, start + at, 1)[0])
+    };
+    let far = ["--section-start=.data=0x100001000"];
+    let exe = t.link_ok(&far);
+    assert_eq!(run(&exe).status.code(), Some(30));
+    assert_eq!(opcodes(&exe), [0x8d, 0x8b, 0xc7, 0xe8]);
+    let exe = t.link_ok(&["--section-start=.data=0x100001000", "--no-relax"]);
+    assert_eq!(run(&exe).status.code(), Some(30));
+    assert_eq!(opcodes(&exe), [0x8b, 0x8b, 0x8b, 0x15]);
+    let exe = t.link_ok(&[]);
+    assert_eq!(run(&exe).status.code(), Some(30));
+    assert_eq!(opcodes(&exe), [0x8d, 0x8d, 0xc7, 0xe8]);
 }
 
 #[test]

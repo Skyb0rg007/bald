@@ -69,6 +69,10 @@ pub struct ScanOptions<'a> {
     pub pie: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub x86_no_reloc_overflow: bool,
+    /// x86-64 GOT-load relaxation (off under `--no-relax`).
+    pub x86_relax: bool,
+    /// Targets whose relaxed GOT loads an earlier layout found out of reach.
+    pub x86_far_got: Option<&'a rustc_hash::FxHashSet<bald_layout_types::GotTarget>>,
     pub prepare: ScanPrepareOptions<'a>,
 }
 
@@ -540,6 +544,9 @@ pub fn scan_pre(
             has_absolute,
             pie: pic,
             no_reloc_overflow: opts.x86_no_reloc_overflow,
+            relax: opts.x86_relax,
+            far_got: opts.x86_far_got,
+            keep_slots: !opts.x86_relax || !pic || opts.x86_far_got.is_some(),
         },
         arm: opts.arm,
     };

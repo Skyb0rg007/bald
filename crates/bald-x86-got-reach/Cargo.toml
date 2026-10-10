@@ -1,0 +1,18 @@
+[package]
+name = "bald-x86-got-reach"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

@@ -1,8 +1,12 @@
 use anyhow::Result;
+use bald_elf::R_X86_64_CODE_4_GOTPCRELX;
 use bald_elf::SHF_EXECINSTR;
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
-use bald_reloc_scan::{GotUse, classify_gotpcrel, gotpcrel_relaxable};
+use bald_reloc_scan::{
+    GotReach, GotUse, absolute_global, classify_gotpcrel, gotpcrel_reach, gotpcrel_relaxable,
+    rewrite_mov_to_immediate,
+};
 
 use crate::{ApplyInput, got_addr_offset, preemptible_plt_target, reloc_err};
 
@@ -77,13 +81,17 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             // Must mirror the scan pass: only a target whose address is a
             // link-time constant relative to this code may become lea/direct;
             // imports, undefined-weak symbols, and absolute values in a
-            // position-independent image keep the GOT slot.
+            // position-independent image keep the GOT slot. So does a
+            // relaxable load out of reach: the layout kept such a target's
+            // slot (see bald-x86-got-reach), as the scan keeps an absolute
+            // one's outside PIC.
             let global = (sym_idx >= obj.first_global).then(|| {
                 let file_globals = &resolution.file_globals[job.section.file().index()];
                 layout.global_flags[file_globals[sym_idx - obj.first_global].index()]
             });
+            let symbol = &obj.symbols[sym_idx];
             let pic = layout.pie || layout.shared;
-            let use_kind = if gotpcrel_relaxable(global, &obj.symbols[sym_idx], pic) {
+            let use_kind = if gotpcrel_relaxable(global, symbol, pic) {
                 classify_gotpcrel(
                     rtype,
                     src,
@@ -94,41 +102,88 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             } else {
                 GotUse::Slot
             };
-            match use_kind {
-                GotUse::RelaxMovToLea => {
-                    dst[off - 2] = 0x8d;
-                    let v = s + a - p;
-                    check_i32(v).map_err(|_| {
-                        reloc_err(obj, rtype, sym_idx, "out of range after GOT relaxation")
-                    })?;
-                    write32_at_off(dst, off, v as u32);
+            // `--no-relax` keeps every GOT load, as in GNU ld and lld.
+            let use_kind = if layout.x86_relax {
+                use_kind
+            } else {
+                GotUse::Slot
+            };
+            let slot = 'relaxed: {
+                match use_kind {
+                    GotUse::RelaxMovToLea => {
+                        dst[off - 2] = 0x8d;
+                        let v = s + a - p;
+                        let absolute =
+                            !pic && global.map_or_else(|| symbol.is_abs(), absolute_global);
+                        if check_i32(v).is_err() || absolute {
+                            break 'relaxed !rewrite_out_of_reach(
+                                dst,
+                                off,
+                                rtype,
+                                (pic, absolute),
+                                (s, a, p),
+                            );
+                        }
+                        write32_at_off(dst, off, v as u32);
+                    }
+                    GotUse::RelaxCallToDirect => {
+                        // One byte keeps the length at 6: GNU ld's `addr32`
+                        // prefix unless `-z call-nop` asks for another.
+                        let nop = layout.x86_call_nop;
+                        let (call, disp, pad, v) = if nop.suffix {
+                            (off - 2, off - 1, off + 3, s + a - p + 1)
+                        } else {
+                            (off - 1, off, off - 2, s + a - p)
+                        };
+                        if check_i32(v).is_err() {
+                            break 'relaxed true;
+                        }
+                        dst[pad] = nop.byte;
+                        dst[call] = 0xe8;
+                        write32_at_off(dst, disp, v as u32);
+                    }
+                    GotUse::Slot => break 'relaxed true,
                 }
-                GotUse::RelaxCallToDirect => {
-                    // One byte keeps the length at 6: GNU ld's `addr32`
-                    // prefix unless `-z call-nop` asks for another.
-                    let nop = layout.x86_call_nop;
-                    let (call, disp, pad, v) = if nop.suffix {
-                        (off - 2, off - 1, off + 3, s + a - p + 1)
-                    } else {
-                        (off - 1, off, off - 2, s + a - p)
-                    };
-                    dst[pad] = nop.byte;
-                    dst[call] = 0xe8;
-                    let off = disp;
-                    check_i32(v).map_err(|_| {
-                        reloc_err(obj, rtype, sym_idx, "out of range after GOT relaxation")
-                    })?;
-                    write32_at_off(dst, off, v as u32);
-                }
-                GotUse::Slot => {
-                    let got_entry =
-                        layout.got_addr + got_addr_offset(obj, resolution, layout, target)?;
-                    let v = got_entry as i64 + a - p;
-                    check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
-                    write32_at_off(dst, off, v as u32);
-                }
+                false
+            };
+            if slot {
+                let got_entry = layout.got_addr + got_addr_offset(obj, resolution, layout, target)?;
+                let v = got_entry as i64 + a - p;
+                check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
+                write32_at_off(dst, off, v as u32);
             }
         }
     }
     Ok(())
+}
+
+/// A relaxable `mov` GOT load, its opcode already `lea`'s, of a target out
+/// of reach, or of an `absolute` symbol outside PIC: `mov $imm32` where that
+/// fits, as in GNU ld, or `lea` for an absolute symbol in reach that does not
+/// fit it. False restores the load, for the slot the layout (or, for an
+/// absolute target, the scan) kept.
+#[cold]
+#[inline(never)]
+fn rewrite_out_of_reach(
+    dst: &mut [u8],
+    off: usize,
+    rtype: u32,
+    (pic, absolute): (bool, bool),
+    (s, a, p): (i64, i64, i64),
+) -> bool {
+    match gotpcrel_reach(GotUse::RelaxMovToLea, pic, absolute, (s, a, p), 0) {
+        GotReach::Immediate => {
+            rewrite_mov_to_immediate(dst, off, rtype == R_X86_64_CODE_4_GOTPCRELX);
+            write32_at_off(dst, off, s as u32);
+            true
+        }
+        GotReach::PcRelative => {
+            write32_at_off(dst, off, (s + a - p) as u32);
+            true
+        }
+        GotReach::Slot => {
+            dst[off - 2] = 0x8b;
+            false
+        }
+    }
 }
