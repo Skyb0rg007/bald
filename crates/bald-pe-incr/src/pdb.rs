@@ -38,6 +38,7 @@ pub fn update(
     pdb: &[u8],
     page_size: Option<u32>,
     retired: &rustc_hash::FxHashSet<u128>,
+    imported: &[(Vec<u8>, u64, u32)],
     phase: &mut dyn FnMut(&str),
 ) -> Result<PdbWrites, String> {
     let guid_at = guid_offset(image.base(), headers).ok_or("the image has no CodeView record")?;
@@ -136,18 +137,26 @@ pub fn update(
         .map_err(|e| format!("{}: {e:#}", object.name))?
         .pop()
         .ok_or("no PDB module was built")?;
-        // Names the patch defines anew get public symbols.
-        let publics: Vec<bald_pdb_model::PublicSymbol<'_>> = layout
-            .new_names
-            .iter()
+        // Names the patch defines anew get public symbols, and the first
+        // module takes the imports it bound, as the full link names them: a
+        // jump in code is a function, an address slot is data.
+        let imported = if modules.is_empty() { imported } else { &[] };
+        let imported = imported.iter().map(|(name, rva, out)| {
+            let code = (state.outputs.get(*out as usize))
+                .is_some_and(|o| o.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0);
+            (name, *rva, *out, code)
+        });
+        let publics: Vec<bald_pdb_model::PublicSymbol<'_>> = (layout.new_names.iter())
+            .map(|(name, rva, out, function)| (name, *rva, *out, *function))
+            .chain(imported)
             .filter_map(|(name, rva, out, function)| {
-                let number = *numbers.get(*out as usize)?;
-                let o = &state.outputs[*out as usize];
+                let number = *numbers.get(out as usize)?;
+                let o = &state.outputs[out as usize];
                 (number != 0).then(|| bald_pdb_model::PublicSymbol {
                     name: name.as_slice(),
                     section: number,
                     offset: (rva - o.rva) as u32,
-                    function: *function,
+                    function,
                 })
             })
             .collect();

@@ -1682,6 +1682,14 @@ fn re_placed_objects_may_add_imports() {
     );
     assert_patched(&link(&t, &object, &extra), "new code import");
     assert_exit(&t, 43);
+    // Named in the PDB as a full link names them.
+    let mut scratch = incremental(&t, "scratch");
+    let scratch = scratch.arg(&object).args(extra).env("BALD_CACHE", "0");
+    assert_ok(&scratch.output().unwrap());
+    assert_eq!(
+        pdb_publics(&t.path("app.pdb")),
+        pdb_publics(&t.path("scratch.pdb"))
+    );
     helper(
         "__declspec(dllimport) unsigned long GetCurrentThreadId(void);\
          __declspec(dllimport) unsigned long RtlGetCurrentProcessorNumber(void);\
@@ -1700,6 +1708,32 @@ fn re_placed_objects_may_add_imports() {
     ] {
         assert!(imports.contains(name), "{name}: {imports}");
     }
+    // The PDB names the new address slots and jumps.
+    let publics = pdb_publics(&t.path("app.pdb"));
+    for name in [
+        "GetCurrentProcessId",
+        "__imp_GetCurrentProcessId",
+        "__imp_GetCurrentThreadId",
+        "__imp_RtlGetCurrentProcessorNumber",
+    ] {
+        assert!(
+            publics.is_empty() || publics.iter().any(|p| p == name),
+            "{name}: {publics:?}"
+        );
+    }
+}
+
+/// The PDB's public symbol names, sorted; empty without `llvm-pdbutil`.
+fn pdb_publics(pdb: &Path) -> Vec<String> {
+    if !has("llvm-pdbutil") {
+        return Vec::new();
+    }
+    let dump = pdbutil(&["dump", "-publics"], pdb);
+    let mut names: Vec<String> = (dump.lines())
+        .filter_map(|line| Some(line.split('`').nth(1)?.to_owned()))
+        .collect();
+    names.sort();
+    names
 }
 
 /// An archive member's first edit patches too: the full link recorded only

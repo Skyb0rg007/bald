@@ -55,13 +55,16 @@ fn arm64_thunk(rva: u64, slot: u64) -> Result<Vec<u8>, String> {
         .collect())
 }
 
+/// Returns the names it bound, as a full link names them in the PDB's
+/// public symbols: each new address slot (`__imp_X`) and each jump (`X`),
+/// with its RVA and output section.
 pub fn bind(
     state: &mut State,
     headers: &Headers,
     objects: &[(usize, CoffObject<'_>)],
     layouts: &[Layout],
     image: &mut Image<'_>,
-) -> Result<(), String> {
+) -> Result<Vec<(Vec<u8>, u64, u32)>, String> {
     // (name, importable entry) for each name nothing resolves yet.
     let mut wanted: Vec<(Vec<u8>, u32)> = Vec::new();
     for ((_, object), layout) in objects.iter().zip(layouts) {
@@ -85,8 +88,9 @@ pub fn bind(
             }
         }
     }
+    let mut bound = Vec::new();
     if wanted.is_empty() {
-        return Ok(());
+        return Ok(bound);
     }
     // Address slots: the image's own where it has one, else new ones.
     let slot_name = |name: &[u8], entry: u32| {
@@ -144,6 +148,7 @@ pub fn bind(
         image.write(at + 4, &directory.size.to_le_bytes())?;
         for ((_, slot), rva) in added.iter().zip(directory.slots) {
             insert(state, slot, rva);
+            bound.push((slot.clone(), rva, out as u32));
         }
     }
     // A jump through the slot for each code reference.
@@ -167,8 +172,9 @@ pub fn bind(
         };
         image.write((o.file_off + at) as usize, &jump)?;
         insert(state, name, rva);
+        bound.push((name.clone(), rva, out as u32));
     }
-    Ok(())
+    Ok(bound)
 }
 
 #[cfg(test)]

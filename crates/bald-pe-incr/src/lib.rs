@@ -369,7 +369,7 @@ fn finish(
         }
         layouts.push(layout);
     }
-    imports::bind(&mut state, tables.headers, &objects, &layouts, &mut image)?;
+    let imported = imports::bind(&mut state, tables.headers, &objects, &layouts, &mut image)?;
     // Each output section's 1-based header number, for SECTION relocations.
     let numbers = section_numbers(&state, tables.headers);
     phase("pe-replace-place");
@@ -418,6 +418,7 @@ fn finish(
                 pdb.bytes,
                 pdb.page_size,
                 &tables.retired,
+                &imported,
                 phase,
             )
         })
