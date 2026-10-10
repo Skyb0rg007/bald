@@ -93,13 +93,17 @@ pub fn collect(
 
     // Strong undefined symbol-table entries can retain as-needed providers
     // even when no relocation names them. Keep them separate from imports
-    // carrying concrete reference flags.
-    let naked_dynamic_imports = resolution
-        .strong_dynamic_references
-        .iter()
-        .copied()
-        .filter(|gidx| !import_flags.contains_key(gidx))
-        .collect();
+    // carrying concrete reference flags. Under --gc-sections only a live
+    // section's relocation makes an import: a name only collected code
+    // used leaves .dynsym, and needs no library, as in lld (GNU ld drops
+    // the symbol too, but keeps an --as-needed library).
+    let naked_dynamic_imports = match scan_options.prepare.gc_sections {
+        true => Vec::new(),
+        false => (resolution.strong_dynamic_references.iter())
+            .copied()
+            .filter(|gidx| !import_flags.contains_key(gidx))
+            .collect(),
+    };
 
     Ok(DynamicInputs {
         exports,

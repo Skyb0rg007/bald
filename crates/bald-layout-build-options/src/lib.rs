@@ -216,6 +216,7 @@ where
             excluded_lto_symbols: opts.symbols.excluded_lto_symbols,
             dynamic_undefined_weak: opts.symbols.dynamic_undefined_weak,
             script: opts.script.sections,
+            gc_sections: opts.sections.gc_sections,
         },
     };
     BuildOptions {

@@ -59,6 +59,8 @@ pub struct ScanPrepareOptions<'a> {
     /// The linker script, whose assigned symbols are exported like any
     /// other definition.
     pub script: Option<&'a bald_script_sections::Sections>,
+    /// `--gc-sections`: only relocations in live sections make imports.
+    pub gc_sections: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -105,6 +107,7 @@ pub fn scan_prepare(
         excluded_lto_symbols,
         dynamic_undefined_weak,
         script,
+        gc_sections: _,
     } = opts;
     // A script's assignments define symbols as an object would, and ld
     // exports them alike: `g = 5;` in a shared library's script is in
