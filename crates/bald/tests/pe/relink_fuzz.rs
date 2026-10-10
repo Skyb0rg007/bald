@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_pe::pe::pdb_streams_without_invocation;
 use bald_test_support_relink::exec::{available, checked};
 use bald_test_support_relink::session::{Format, LinkRun, Same, Spec, bytes_equal, fuzz, scenario};
 use bald_test_support_relink_program::edits::{DEFAULT_ONLY, Edit};
@@ -233,7 +234,11 @@ impl Format for Pe {
         verdicts: &[&str],
         _spec: &Spec,
     ) -> Result<Same, String> {
-        let bytes = bytes_equal(live, scratch);
+        let bytes = if live.extension().is_some_and(|e| e == "pdb") {
+            pdb_equal(live, scratch)
+        } else {
+            bytes_equal(live, scratch)
+        };
         let replaced = verdicts.iter().any(|v| *v == "replace" || *v == "diverged");
         // Tail reserves grow for objects patches touched, so a full link
         // with a history lays sections out differently from a scratch one
@@ -289,6 +294,23 @@ impl Format for Pe {
 }
 
 /// Each section's name, address and sizes.
+/// A PDB records the invocation that wrote it (lld-link's `* Linker *`
+/// module), and the live and scratch links write to different directories:
+/// their PDBs must agree in every stream but that record.
+fn pdb_equal(live: &Path, scratch: &Path) -> Result<(), String> {
+    let bytes = bytes_equal(live, scratch);
+    if bytes.is_err() {
+        let read =
+            |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+        if pdb_streams_without_invocation(&read(live)?)
+            == pdb_streams_without_invocation(&read(scratch)?)
+        {
+            return Ok(());
+        }
+    }
+    bytes
+}
+
 fn section_table(image: &Path) -> Result<Vec<String>, String> {
     let text = checked(
         Command::new("llvm-readobj").arg("--sections").arg(image),
