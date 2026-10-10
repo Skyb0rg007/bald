@@ -292,6 +292,7 @@ impl<'f> Session<'f> {
         let dialect = self.format.dialect();
         let suffix = self.format.object_suffix();
         let mut written = Vec::new();
+        let mut retargeted = Vec::new();
         let hub = self.program.hub_source(dialect);
         if hub != self.hub_source {
             let object = self.path(&format!("obj/hub.{suffix}"));
@@ -352,6 +353,9 @@ impl<'f> Session<'f> {
                 if std::fs::read_link(&link).ok().as_ref() != Some(target) {
                     let _ = std::fs::remove_file(&link);
                     make_file_link(target, &link).map_err(|e| e.to_string())?;
+                    // Pointing back at an earlier object writes nothing, but
+                    // an archive holding a copy of the link is stale.
+                    retargeted.push(link);
                 }
             }
         }
@@ -365,8 +369,7 @@ impl<'f> Session<'f> {
         let archive = self.path(&format!("obj/{}", self.format.archive_name()));
         let real = |p: &PathBuf| std::fs::canonicalize(p).ok();
         let stale = members != self.archive_members
-            || written
-                .iter()
+            || (written.iter().chain(&retargeted))
                 .any(|w| members.iter().any(|m| real(m) == real(w)));
         if stale || (!members.is_empty() && !archive.exists()) {
             let _ = std::fs::remove_file(&archive);
