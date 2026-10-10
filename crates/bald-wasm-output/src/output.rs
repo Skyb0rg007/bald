@@ -37,13 +37,13 @@ impl Staged {
 }
 
 /// A temporary output in `parent`, created like the ELF outputs and
-/// wasm-ld's: mode 0755 less the umask, rather than tempfile's 0600.
+/// wasm-ld's: mode 0777 less the umask, rather than tempfile's 0600.
 pub fn temporary(parent: &Path) -> Result<tempfile::NamedTempFile> {
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     let builder = {
         use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o755))
+        builder.permissions(std::fs::Permissions::from_mode(0o777))
     };
     #[cfg(not(unix))]
     let builder = &mut builder;

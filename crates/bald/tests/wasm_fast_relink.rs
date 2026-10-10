@@ -584,8 +584,8 @@ fn cached_links_to_a_fifo_finish() {
     }
 }
 
-/// Like wasm-ld and the ELF outputs, every output is created 0755 less the
-/// umask, scratch, cached and relocatable alike, replacing an older mode.
+/// Like wasm-ld, every output is created 0777 less the umask, scratch,
+/// cached and relocatable alike, replacing an older mode.
 #[cfg(unix)]
 #[test]
 fn outputs_take_executable_mode_less_umask() {
@@ -596,7 +596,7 @@ fn outputs_take_executable_mode_less_umask() {
     let t = two_objects(&[]);
     std::fs::write(t.path("old.wasm"), b"").unwrap();
     std::fs::set_permissions(t.path("old.wasm"), std::fs::Permissions::from_mode(0o644)).unwrap();
-    for (umask, want) in [("022", 0o755), ("077", 0o700)] {
+    for (umask, want) in [("002", 0o775), ("022", 0o755), ("077", 0o700)] {
         for (output, cache, extra) in [
             ("plain.wasm", "0", "--no-entry"),
             ("old.wasm", "0", "--no-entry"),

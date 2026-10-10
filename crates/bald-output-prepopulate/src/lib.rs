@@ -156,7 +156,7 @@ impl LayoutPrepopulate {
         let mut options = OpenOptions::new();
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]
-        options.mode(0o755);
+        options.mode(0o777);
         match options.open(&working) {
             Ok(file) => Self::prepare(
                 staging,

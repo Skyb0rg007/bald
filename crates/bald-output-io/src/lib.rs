@@ -607,7 +607,7 @@ fn open_output_mode(
     options.read(true).write(true).create(true).truncate(true);
     #[cfg(unix)]
     options.mode(if mode == OutputMode::Executable {
-        0o755
+        0o777
     } else {
         0o666
     });
@@ -709,7 +709,7 @@ fn open_staged(
     options.read(true).write(true).create(true).truncate(true);
     #[cfg(unix)]
     options.mode(if mode == OutputMode::Executable {
-        0o755
+        0o777
     } else {
         0o666
     });

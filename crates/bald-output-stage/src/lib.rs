@@ -188,11 +188,12 @@ pub fn umask() -> u32 {
     })
 }
 
-/// The mode a full link creates an output with: 0755, or 0666 for one that
-/// is not executable, less the umask.
+/// The mode a full link creates an output with: 0777, or 0666 for one that
+/// is not executable, less the umask, as GNU ld, lld, ld64 and wasm-ld have
+/// it.
 #[cfg(unix)]
 pub fn output_mode(executable: bool) -> u32 {
-    (if executable { 0o755 } else { 0o666 }) & !umask()
+    (if executable { 0o777 } else { 0o666 }) & !umask()
 }
 
 /// Whether an existing output's metadata allows overwriting it in place: a
