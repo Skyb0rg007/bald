@@ -73,7 +73,10 @@ pub fn apply_site(
         let global = (sym_idx >= obj.first_global).then(|| {
             resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]
         });
-        layout.symbolic_word(obj, resolution, job, global)
+        // An import's plain PLT entry (calls only) is no address the word
+        // could hold: the loader fills it, as the dynamic writer decided.
+        let symbol = layout.word_symbol(global, site.symbol);
+        layout.symbolic_word(obj, resolution, job, global, symbol)
     };
     let symbol = if symbolic {
         0

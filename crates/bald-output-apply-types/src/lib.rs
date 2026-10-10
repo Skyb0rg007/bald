@@ -373,6 +373,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         resolution: &Resolution<'_>,
         job: &Job,
         global: Option<GlobalId>,
+        symbol: i64,
     ) -> bool {
         obj.sections[job.section.section().index()].sh_flags & bald_elf::SHF_ALLOC != 0
             && global
@@ -382,10 +383,20 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                         || matches!(
                             resolution.globals[global.index()].def,
                             bald_resolve_types::Definition::Dynamic { .. }
-                        ) && (dynamic.shared
-                            || self.global_flags[global.index()] & bald_reloc_scan::GF_BASE_REL
-                                == 0)
+                        ) && (dynamic.shared || symbol == 0)
                 })
+    }
+
+    /// The value `symbolic_word` weighs for a word naming `global`: none
+    /// (0) for an import whose PLT entry is not its address (a plain entry
+    /// for calls), which the dynamic writer leaves to the loader. Kept out
+    /// of line, off the other targets' paths.
+    #[inline(never)]
+    pub fn word_symbol(&self, global: Option<GlobalId>, symbol: i64) -> i64 {
+        match global {
+            Some(g) if self.global_flags[g.index()] & bald_reloc_scan::GF_BASE_REL == 0 => 0,
+            _ => symbol,
+        }
     }
 
     /// A SIZE relocation's symbol size, unless a dynamic record supplies it
