@@ -317,6 +317,11 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
             z.flags.cet.ibt = true;
             z.flags.cet.ibt_plt = true;
         }
+        "force-ibt" => {
+            z.flags.cet.ibt = true;
+            z.flags.cet.ibt_plt = true;
+            z.flags.cet.force_ibt = true;
+        }
         "shstk" => z.flags.cet.shstk = true,
         "ibtplt" => z.flags.cet.ibt_plt = true,
         "cet-report=none" => z.flags.cet.report = bald_args_elf::CetReport::None,

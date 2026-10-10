@@ -297,7 +297,8 @@ pub fn aarch64_attributes(properties: &[GnuProperty], big: bool) -> Vec<u8> {
 type FeatureReport = (u32, &'static str, &'static str, CetReport);
 
 /// The feature word reports read (x86's or AArch64's `FEATURE_1_AND`) and
-/// the reports asked for: `-z cet-report` on x86; `-z bti-report` (or a
+/// the reports asked for: `-z cet-report` (or a warning under `-z
+/// force-ibt`, as lld gives) on x86; `-z bti-report` (or a
 /// warning under `-z force-bti`, as ld and lld give) and, under `-z
 /// gcs=always`, `-z gcs-report` on AArch64.
 fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool) -> (u32, Vec<FeatureReport>) {
@@ -320,6 +321,11 @@ fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool) -> (u32, Vec<Featu
             if report != CetReport::None {
                 reports.push((bit, name, option, report));
             }
+        }
+        if cet.report == CetReport::None && cet.force_ibt {
+            let name = "GNU_PROPERTY_X86_FEATURE_1_IBT";
+            let report = CetReport::Warning;
+            reports.push((GNU_PROPERTY_X86_FEATURE_1_IBT, name, "force-ibt", report));
         }
         if cet.report != CetReport::None {
             reports.push((

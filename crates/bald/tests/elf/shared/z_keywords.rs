@@ -300,3 +300,36 @@ fn noreloc_overflow_makes_a_pic_r_x86_64_32_relative() {
     ];
     assert!(!bald(&t, &both).status.success());
 }
+
+#[test]
+fn force_ibt_marks_the_output_and_names_inputs_without_ibt() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // As lld: the output is IBT with landing pads in its PLT, and each input
+    // lacking IBT draws a warning, unless -z cet-report already reports it.
+    let t = TestDir::new();
+    write(&t, "n.c", "void ext(void);\nvoid g(void) { ext(); }\n");
+    cc(&t, &["-fPIC", "-fcf-protection=none"], "n.c", "n.o");
+    let link = |args: &[&str]| {
+        let mut all = vec!["-shared", "n.o", "-o", "n.so", "-z", "force-ibt"];
+        all.extend(args);
+        let out = bald_ok(&t, &all);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let stderr = link(&[]);
+    assert!(
+        stderr.contains("n.o: -z force-ibt: missing GNU_PROPERTY_X86_FEATURE_1_IBT")
+            && !stderr.contains("ignored"),
+        "{stderr}"
+    );
+    let notes = readelf_stdout(&["-nW"], &t.path("n.so"));
+    assert!(notes.contains("x86 feature: IBT"), "{notes}");
+    let plt = readelf_stdout(&["-x", ".plt"], &t.path("n.so"));
+    assert!(plt.contains("f30f1efa"), "{plt}");
+    let stderr = link(&["-z", "cet-report=warning"]);
+    assert!(
+        !stderr.contains("force-ibt") && stderr.contains("-z cet-report: missing"),
+        "{stderr}"
+    );
+}

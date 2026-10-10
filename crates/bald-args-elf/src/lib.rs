@@ -827,6 +827,9 @@ pub struct CetOptions {
     pub gcs_report_dynamic: Option<CetReport>,
     /// `-z ibt`: mark the output IBT-compatible whatever the inputs say.
     pub ibt: bool,
+    /// `-z force-ibt`: `-z ibt`, warning about inputs that lack IBT unless
+    /// `-z cet-report` reports them, as lld does.
+    pub force_ibt: bool,
     /// `-z shstk`: mark the output shadow-stack compatible.
     pub shstk: bool,
     /// `-z ibtplt` (implied by `-z ibt`): landing pads in the PLT even when

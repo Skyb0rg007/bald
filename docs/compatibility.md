@@ -294,7 +294,8 @@ their own sections below.
   at every linker-made branch target: mold's x86-64 PLT (`endbr64; mov
   $n,%r11d; jmp *slot`, 32-byte PLT0, lazy slots enter through PLT0), the
   matching `endbr32` i386 PLT, and padded IFUNC stubs. `-z ibt`/`-z shstk`
-  force the bits, `-z ibtplt` requests the pads only,
+  force the bits, `-z force-ibt` (lld) forces IBT and warns about each input
+  lacking it unless `-z cet-report` reports it, `-z ibtplt` requests the pads only,
   `-z x86-64-baseline|v2|v3|v4` add ISA-needed bits, and
   `-z cet-report=warning|error` names inputs lacking IBT or SHSTK.
   `-z rewrite-endbr` (x86-64 and aarch64) turns `endbr64`/`bti c` into NOP at
