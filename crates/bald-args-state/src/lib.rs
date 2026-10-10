@@ -240,11 +240,10 @@ pub struct ElfLinkState {
 
 impl ElfLinkState {
     /// GNU ld's -shared makes unresolved symbols ignored unless a policy was
-    /// given, and a later -pie makes a PIE that keeps it; -z defs is a
-    /// policy too.
-    pub fn keep_shared_unresolved(&mut self, common: &CommonState, pie: bool) {
+    /// given, and a later -pie or -no-pie makes an executable that keeps it;
+    /// -z defs is a policy too.
+    pub fn keep_shared_unresolved(&mut self, common: &CommonState) {
         if common.shared_seen
-            && pie
             && !common.shared
             && self.unresolved == Unresolved::Default
             && !self.z.no_undefined

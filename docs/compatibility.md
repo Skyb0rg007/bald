@@ -616,10 +616,12 @@ their own sections below.
   abbreviations are not accepted. Otherwise, as
   getopt allows, short options take joined values (`-uSYM`, `-RPATH`,
   `-aarchive`). An unknown `-z` keyword warns and is ignored, and of
-  `-shared` and `-pie` the last given wins, both as in GNU ld. As there,
-  `-shared` still makes unresolved symbols ignored when a later `-pie` wins
-  (unless `-z defs` or `--unresolved-symbols` says otherwise); lld refuses
-  the pair.
+  `-shared`, `-pie` and `-no-pie` the last given wins, both as in GNU ld
+  (`-shared -no-pie` links a position-dependent executable). As there,
+  `-shared` still makes unresolved symbols ignored when a later `-pie` or
+  `-no-pie` wins (unless `-z defs` or `--unresolved-symbols` says
+  otherwise); lld refuses `-shared -pie` and ignores `-no-pie` beside
+  `-shared`.
 - `--copy-dt-needed-entries` and `--add-needed` warn; bald resolves against
   the link line only.
 - mold spellings `--nopie`, `--no-build-id`, `--dc`, `--dp` work.

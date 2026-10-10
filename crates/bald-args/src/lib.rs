@@ -790,8 +790,7 @@ fn finish_parse<'arg>(
     if !state.input_stack.is_empty() {
         bail!("--push-state has no matching --pop-state");
     }
-    let pie = state.elf_layout.pie;
-    state.elf_link.keep_shared_unresolved(&state.common, pie);
+    state.elf_link.keep_shared_unresolved(&state.common);
     let FinalizedPaths {
         auxiliary_files: aux_files,
         separate_debug_file,

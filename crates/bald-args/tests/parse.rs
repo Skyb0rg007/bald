@@ -1419,3 +1419,20 @@ fn single_dash_output_is_the_short_option() {
     assert_eq!(paths(&a), ["F:a.o"]);
     assert_eq!(ok(&["--output=x", "a.o"]).common.output, PathBuf::from("x"));
 }
+
+/// `-no-pie` after `-shared` links a position-dependent executable, which
+/// keeps ignoring unresolved symbols, as GNU ld does (lld ignores -no-pie
+/// beside -shared); before it, -shared still wins.
+#[test]
+fn shared_then_no_pie_links_an_executable() {
+    for spelling in ["-no-pie", "--no-pie", "-nopie"] {
+        let args = ["-shared", spelling, "a.o"];
+        let a = ok(&args);
+        assert_eq!(a.elf.output_kind, OutputKind::Executable, "{spelling}");
+        assert_eq!(a.elf.linking.unresolved, Unresolved::IgnoreAll);
+    }
+    let a = ok(&["-shared", "-no-pie", "-z", "defs", "a.o"]);
+    assert_eq!(a.elf.linking.unresolved, Unresolved::Default);
+    let a = ok(&["-no-pie", "-shared", "a.o"]);
+    assert_eq!(a.elf.output_kind, OutputKind::Shared);
+}
