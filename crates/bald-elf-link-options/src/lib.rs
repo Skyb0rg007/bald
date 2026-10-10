@@ -67,6 +67,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         has_lto,
         rpath,
     } = inputs;
+    // lld: an ordering file is the whole order, so it turns call-graph
+    // sorting off, and naming a call graph as well is an error.
+    let symbol_order = &args.elf.layout.symbol_order;
+    if !symbol_order.is_empty() && !args.elf.optimization.call_graph_order.is_empty() {
+        return Err(bald_error::invalid_invocation(
+            "--symbol-ordering-file and --call-graph-ordering-file may not be used together",
+        ));
+    }
     // Target architecture: inferred from the first regular object, or from a
     // DSO when the link contains no regular objects, and required to match
     // across all inputs (no cross-arch links).
@@ -388,7 +396,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .as_deref()
             .map(bald_symbol_pattern::Pattern::parse),
         balanced_order: &args.elf.optimization.balanced_order,
-        call_graph_profile_sort: args.elf.optimization.call_graph_profile_sort,
+        call_graph_profile_sort: args.elf.optimization.call_graph_profile_sort
+            && symbol_order.is_empty(),
         call_graph_order: &args.elf.optimization.call_graph_order,
         print_symbol_order: args.elf.diagnostics.print_symbol_order.as_deref(),
         // Not under -r (the output is re-linked; debug stays raw) nor

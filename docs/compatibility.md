@@ -315,7 +315,9 @@ their own sections below.
   `.symtab`.
 - `--symbol-ordering-file` places the sections defining listed symbols first
   in their output section, matching lld's order. `--warn-symbol-ordering`
-  reports names nothing defines.
+  reports names nothing defines. As in lld, an ordering file turns
+  call-graph-profile sorting off, and cannot be combined with
+  `--call-graph-ordering-file`.
 - `--call-graph-profile-sort` (default on, as in lld) clusters
   `.llvm.call-graph-profile` edges with C³, producing lld's order.
   `--call-graph-ordering-file` supplies edges. `--print-symbol-order` writes

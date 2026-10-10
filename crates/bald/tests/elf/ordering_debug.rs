@@ -129,6 +129,76 @@ _start:
     assert!(!sections.contains("call_graph"), "{sections}");
 }
 
+/// As in lld, an ordering file is the whole order: the objects' call-graph
+/// profile no longer sorts, and a call-graph file alongside it is refused.
+#[test]
+fn symbol_ordering_file_turns_call_graph_profile_sort_off() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let source = r#"
+    .section .text.cold1,"ax",@progbits
+    .globl cold1
+cold1: ret
+    .section .text.hot_a,"ax",@progbits
+    .globl hot_a
+hot_a: ret
+    .section .text.hot_b,"ax",@progbits
+    .globl hot_b
+hot_b: ret
+    .section .text._start,"ax",@progbits
+    .globl _start
+_start:
+    mov $60, %eax
+    xor %edi, %edi
+    syscall
+    .cg_profile hot_a, hot_b, 5000
+"#;
+    let src = t.path("cg.s");
+    std::fs::write(&src, source).expect("write");
+    let obj = t.path("cg.o");
+    // GNU as has no .cg_profile; clang's integrated assembler does.
+    let Ok(out) = Command::new("clang")
+        .args(["-c", "-o"])
+        .arg(&obj)
+        .arg(&src)
+        .output()
+    else {
+        eprintln!("skipping: clang not installed");
+        return;
+    };
+    if !out.status.success() || !readelf_stdout(&["-S", "-W"], &obj).contains("call") {
+        eprintln!("skipping: clang emitted no call-graph profile section");
+        return;
+    }
+    t.objects.push(obj);
+    let sorted = t.link_ok(&[]);
+    assert_eq!(text_symbol_order(&sorted)[..2], ["hot_a", "hot_b"]);
+    let list = t.path("order.txt");
+    std::fs::write(&list, "hot_b\n").expect("write");
+    let ordered = t.link_ok(&[&format!("--symbol-ordering-file={}", list.display())]);
+    assert_eq!(
+        text_symbol_order(&ordered),
+        ["hot_b", "cold1", "hot_a", "_start"],
+        "the ordering file should override the call-graph profile"
+    );
+    let graph = t.path("cg.txt");
+    std::fs::write(&graph, "hot_a hot_b 10\n").expect("write");
+    let (_, out) = t.link(&[
+        &format!("--symbol-ordering-file={}", list.display()),
+        &format!("--call-graph-ordering-file={}", graph.display()),
+    ]);
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains(
+                "--symbol-ordering-file and --call-graph-ordering-file may not be used together"
+            ),
+        "{out:?}"
+    );
+}
+
 /// The same ordering from a text file, and `--print-symbol-order`, which
 /// writes the result in the form `--symbol-ordering-file` reads.
 #[test]
