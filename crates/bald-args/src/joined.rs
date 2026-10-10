@@ -5,32 +5,6 @@
 //! `--output=a.out`. The arms here take the separated form; this adapter
 //! splits the joined one and hands the value back as the next argument.
 
-/// Value-taking options whose arms read the value from the next argument.
-const SEPARATED_VALUE: &[&str] = &[
-    "architecture",
-    "assert",
-    "chroot",
-    "discard-section",
-    "dynamic-linker",
-    "filler",
-    "fini",
-    "gpsize",
-    "init",
-    "library",
-    "library-path",
-    "Map",
-    "mri-script",
-    "no-discard-section",
-    "output",
-    "physical-image-base",
-    "plugin",
-    "section-align",
-    "section-order",
-    "split-stack-adjust-size",
-    "task-link",
-    "version-exports-section",
-];
-
 pub(crate) struct JoinedValues<'a, 'arg, I> {
     rest: &'a mut I,
     value: Option<&'arg str>,
@@ -48,7 +22,7 @@ impl<'a, 'arg, I: Iterator<Item = &'arg str>> JoinedValues<'a, 'arg, I> {
         let Some((name, value)) = arg[dashes.min(arg.len())..].split_once('=') else {
             return arg;
         };
-        if !SEPARATED_VALUE.contains(&name) {
+        if !bald_args_spelling::splits_joined_value(name, dashes == 1) {
             return arg;
         }
         self.value = Some(value);

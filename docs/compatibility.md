@@ -592,8 +592,14 @@ their own sections below.
   the same line and, as in GNU ld, go on to link any inputs.
 - As in GNU ld (getopt's long-only mode), a multi-letter option with one
   dash is the long option of that name (`-eh-frame-hdr`, `-entry=main`,
-  `-unresolved-symbols ignore-all`), except names starting with `o`
-  (`-omagic` is `-o magic`); abbreviations are not accepted. Otherwise, as
+  `-unresolved-symbols ignore-all`, `-orphan-handling=error`, `-hash-style
+  sysv`), except ld 2.42's two-dash-only options, whose one-dash spellings
+  are short-option clusters there too (`-omagic` and `-output=x` set the
+  output file, `-export-dynamic-symbol=x` the entry symbol,
+  `-undefined-version` makes `ndefined-version` undefined, and
+  `-architecture`, `-format`, `-no-omagic` are refused), and names starting
+  with `l`, which ld reads as `-l` (`-library=b` is the library `ibrary=b`);
+  abbreviations are not accepted. Otherwise, as
   getopt allows, short options take joined values (`-uSYM`, `-RPATH`,
   `-aarchive`). An unknown `-z` keyword warns and is ignored, and of
   `-shared` and `-pie` the last given wins, both as in GNU ld. As there,

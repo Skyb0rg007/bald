@@ -3,7 +3,9 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use bald_args_common::{IcfArg, InputKind};
-use bald_args_elf::{DebugCompress, HashStyle, OutputKind, SortCommon, UndefAction, Unresolved};
+use bald_args_elf::{
+    DebugCompress, HashStyle, OrphanHandling, OutputKind, SortCommon, UndefAction, Unresolved,
+};
 use bald_args_types::Args;
 
 use bald_elf::{DF_1_GROUP, DF_1_ORIGIN, DF_ORIGIN};
@@ -1377,4 +1379,43 @@ fn shared_then_pie_keeps_ignoring_unresolved_symbols() {
     assert_eq!(a.elf.linking.unresolved, Unresolved::ReportAll);
     let a = ok(&["-pie", "-shared", "a.o"]);
     assert_eq!(a.elf.output_kind, OutputKind::Shared);
+}
+
+/// ld 2.42's long options take one dash, value attached or separate,
+/// except its EXACTLY_TWO_DASHES set, whose one-dash spellings are
+/// short-option clusters; and ld turns every `-lNAME` into `--library=NAME`
+/// before reading long options.
+#[test]
+fn single_dash_spellings_follow_gnu_ld() {
+    let a = ok(&["-orphan-handling=error", "-o", "out", "a.o"]);
+    assert_eq!(a.elf.linking.orphan_handling, OrphanHandling::Error);
+    assert_eq!(a.common.output, PathBuf::from("out"));
+    let a = ok(&["-orphan-handling", "warn", "-hash-style", "sysv", "a.o"]);
+    assert_eq!(a.elf.linking.orphan_handling, OrphanHandling::Warn);
+    assert_eq!(a.elf.layout.hash_style, HashStyle::Sysv);
+    assert_eq!(paths(&a), ["F:a.o"]);
+    let a = ok(&["--Ttext-segment", "0x500000", "a.o"]);
+    assert_eq!(a.common.image_base, Some(0x500000));
+    assert_eq!(paths(&a), ["F:a.o"]);
+    // `-export-dynamic-symbol=x` is `-e xport-dynamic-symbol=x` in ld.
+    let a = ok(&["-export-dynamic-symbol=main", "a.o"]);
+    assert_eq!(a.common.entry, "xport-dynamic-symbol=main");
+    let a = ok(&["-undefined-version", "a.o"]);
+    assert_eq!(a.elf.dynamic.undefined, ["ndefined-version"]);
+    // `-library=b` is `--library=ibrary=b`; `-library b` names a file b.
+    assert_eq!(paths(&ok(&["-library=b"])), ["L:ibrary=b"]);
+    assert_eq!(paths(&ok(&["-library", "b"])), ["L:ibrary", "F:b"]);
+    assert_eq!(paths(&ok(&["-library-path=d"])), ["L:ibrary-path=d"]);
+    for refused in [&["-architecture", "x", "a.o"][..], &["-no-omagic", "a.o"]] {
+        assert!(p(refused).is_err(), "{refused:?}");
+    }
+}
+
+/// `-output=x` with one dash is `-o utput=x` in ld, as `-omagic` is.
+#[test]
+fn single_dash_output_is_the_short_option() {
+    let a = ok(&["-output=x", "a.o"]);
+    assert_eq!(a.common.output, PathBuf::from("utput=x"));
+    assert_eq!(paths(&a), ["F:a.o"]);
+    assert_eq!(ok(&["--output=x", "a.o"]).common.output, PathBuf::from("x"));
 }

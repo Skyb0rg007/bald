@@ -36,8 +36,14 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "Ttext",
         "Tdata",
         "Tbss",
+        "Ttext-segment",
         "Trodata-segment",
         "Tldata-segment",
+        "dT",
+        "Qy",
+        "Ur",
+        "qmagic",
+        "flto",
     ];
     /// Arms spelled with TWO dashes: raise `-x` to `--x`, which is how GNU
     /// spells most of these on a real command line.
@@ -118,13 +124,19 @@ pub fn canonical_option(arg: &str) -> Option<String> {
     /// GNU ld's other long options with a double-dash arm in bald. ld reads
     /// any multi-letter option with one dash as the long option (getopt's
     /// long-only mode), so `-eh-frame-hdr` is `--eh-frame-hdr`, not
-    /// `-e h-frame-hdr`; only a name starting with `o` needs two dashes, to
-    /// keep `-omagic` the output file `magic`.
+    /// `-e h-frame-hdr`. Not listed, as in ld 2.42's lexsup.c: the
+    /// EXACTLY_TWO_DASHES options (`architecture`, `format`, `mri-script`,
+    /// `omagic`, `no-omagic`, `output`, `oformat`, `undefined-version`,
+    /// `export-dynamic-symbol` and `-list`), whose one-dash spellings are
+    /// short-option clusters (`-export-dynamic-symbol=x` is the entry
+    /// `xport-dynamic-symbol=x`), and any name starting with `l`: ld turns
+    /// every `-lNAME` into `--library=NAME` first, so `-library=b` asks for
+    /// the library `ibrary=b`.
     const GNU_LONG: &[&str] = &[
         "accept-unknown-input-arch",
+        "add-needed",
         "allow-multiple-definition",
         "allow-shlib-undefined",
-        "architecture",
         "audit",
         "auxiliary",
         "base_file",
@@ -162,27 +174,22 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "error-handling-script",
         "error-rwx-segments",
         "error-unresolved-symbols",
-        "export-dynamic-symbol",
-        "export-dynamic-symbol-list",
         "fatal-warnings",
         "filter",
         "force-group-allocation",
-        "format",
         "gc-keep-exported",
         "gpsize",
         "hash-size",
+        "hash-style",
         "heap",
         "help",
         "ignore-unresolved-symbol",
         "just-symbols",
-        "ld-generated-unwind-info",
-        "library",
-        "library-path",
         "map-whole-files",
         "max-cache-size",
-        "mri-script",
         "nmagic",
         "no-accept-unknown-input-arch",
+        "no-add-needed",
         "no-allow-shlib-undefined",
         "no-check-sections",
         "no-copy-dt-needed-entries",
@@ -198,7 +205,6 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "no-keep-memory",
         "no-ld-generated-unwind-info",
         "no-map-whole-files",
-        "no-omagic",
         "no-print-gc-sections",
         "no-print-map-discarded",
         "no-print-map-locals",
@@ -210,6 +216,7 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "no-warn-search-mismatch",
         "no-warnings",
         "noinhibit-exec",
+        "orphan-handling",
         "package-metadata",
         "pic-executable",
         "pop-state",
@@ -243,7 +250,6 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "thumb-entry",
         "trace-symbol",
         "traditional-format",
-        "undefined-version",
         "unique",
         "unresolved-symbols",
         "version",
@@ -256,6 +262,7 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "warn-once",
         "warn-rwx-segments",
         "warn-section-align",
+        "warn-shared-textrel",
         "warn-textrel",
         "warn-unresolved-symbols",
     ];
@@ -269,6 +276,9 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "Tldata-segment",
         "hash-style",
         "plugin-opt",
+        "flto",
+        "flto-partition",
+        "fuse-ld",
     ];
     if let Some(rest) = arg.strip_prefix("--") {
         let (name, attached) = match rest.split_once('=') {
@@ -285,6 +295,57 @@ pub fn canonical_option(arg: &str) -> Option<String> {
     let rest = arg.strip_prefix('-')?;
     let name = rest.split('=').next().unwrap_or(rest);
     (TO_DOUBLE.contains(&name) || GNU_LONG.contains(&name)).then(|| format!("--{rest}"))
+}
+
+/// Whether `-name=value` (`one_dash`) or `--name=value` is an option whose
+/// arm reads its value as the next word, so the value is split off.
+pub fn splits_joined_value(name: &str, one_dash: bool) -> bool {
+    /// Value-taking options whose arms read the value from the next argument.
+    const SEPARATED_VALUE: &[&str] = &[
+        "architecture",
+        "assert",
+        "chroot",
+        "discard-section",
+        "dynamic-linker",
+        "filler",
+        "fini",
+        "gpsize",
+        "init",
+        "library",
+        "library-path",
+        "Map",
+        "mri-script",
+        "no-discard-section",
+        "output",
+        "physical-image-base",
+        "plugin",
+        "section-align",
+        "section-order",
+        "split-stack-adjust-size",
+        "task-link",
+        "version-exports-section",
+    ];
+    SEPARATED_VALUE.contains(&name) && !(one_dash && short_with_one_dash(name))
+}
+
+/// Whether ld reads `-name` with one dash as a short-option cluster rather
+/// than the long option `name`: its EXACTLY_TWO_DASHES options, and any
+/// `-l...`, which it rewrites to `--library=...` first. `-output=x` is
+/// `-o utput=x`.
+pub fn short_with_one_dash(name: &str) -> bool {
+    const EXACTLY_TWO_DASHES: &[&str] = &[
+        "architecture",
+        "export-dynamic-symbol",
+        "export-dynamic-symbol-list",
+        "format",
+        "mri-script",
+        "no-omagic",
+        "oformat",
+        "omagic",
+        "output",
+        "undefined-version",
+    ];
+    name.starts_with('l') || EXACTLY_TWO_DASHES.contains(&name)
 }
 
 /// `--demangle[=style]` or `--no-demangle`, with one dash or two: whether
