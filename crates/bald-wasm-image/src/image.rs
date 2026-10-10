@@ -576,6 +576,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 tag_imports.len(),
                 tables.imports.len(),
             ],
+            dynamic_got: &dynamic_got,
         }
         .append(&mut output)?;
     }

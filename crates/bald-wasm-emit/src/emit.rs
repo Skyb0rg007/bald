@@ -135,6 +135,8 @@ pub struct Final<'a, 'b> {
     pub strings: &'a Strings,
     pub segments: &'a [segments::Output<'a>],
     pub imported: [usize; 6],
+    /// The GOT import of each symbol reached through one.
+    pub dynamic_got: &'a BTreeMap<Ref, u32>,
 }
 impl Final<'_, '_> {
     pub fn append(&self, output: &mut Vec<u8>) -> Result<()> {
@@ -231,6 +233,32 @@ impl Final<'_, '_> {
                 }
                 _ => bail!("unsupported retained symbol kind {}", s.kind),
             }
+        }
+        // A function taken only by address has no index; its GOT relocations
+        // name the GOT.func import, an undefined global under its name.
+        let got_only: Vec<(Ref, u32)> = self
+            .dynamic_got
+            .iter()
+            .filter(|&(r, _)| {
+                let s = &self.objects[r.0].symbols[r.1];
+                s.kind == 0 && s.undefined() && symbol_ids.get(r).is_none()
+            })
+            .map(|(&r, &index)| (r, index))
+            .collect();
+        for (r, index) in got_only {
+            let s = &self.objects[r.0].symbols[r.1];
+            if let Some(&id) = undefined_ids.get(&(2, s.name, u64::from(index))) {
+                symbol_ids.insert(r, id);
+                continue;
+            }
+            undefined_ids.insert((2, s.name, u64::from(index)), count);
+            symbol_ids.insert(r, count);
+            count += 1;
+            symtab.push(2);
+            // LLVM refuses a weak undefined global: the import info carries it.
+            uint(&mut symtab, 0x10 | 0x40);
+            uint(&mut symtab, index);
+            name(&mut symtab, wrap::output_name(self.opts, s.name));
         }
         let mut section_symbols = HashMap::new();
         for (i, (label, &section)) in custom_sections.iter().enumerate() {

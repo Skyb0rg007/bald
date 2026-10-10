@@ -470,6 +470,21 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                     '[b.has_weak(),b.call(),table.get(b.apply())===b.__wasm_apply_data_relocs]'),
                     [0, 0, True], (linker, flags))
 
+    def test_pic_emit_relocs_keep_got_func_references(self):
+        # A function taken only by address has no index of its own, so its
+        # retained GOT reference names the GOT.func import, an undefined
+        # global. (wasm-ld 18 crashes writing this symbol table.)
+        obj = self.obj('address_only_relocs', '''
+            __attribute__((weak)) extern int weakf(int);
+            int has_weak(void){ return weakf ? 1 : 0; }''', '-fPIC')
+        out = self.link([obj], '--shared', '--emit-relocs', '--export=has_weak')
+        dump = run('llvm-readobj', '--relocations', '--symbols', out).stdout
+        self.assertIn('R_WASM_GLOBAL_INDEX_LEB weakf', dump)
+        self.assertIn('ImportModule: GOT.func', dump)
+        self.assertIn('Name: weakf', dump)
+        run('obj2yaml', out)
+        self.assertEqual(self.shared_execute(out, 'b.has_weak()'), 0)
+
     def test_pie_local_got_initialized_before_loader_callbacks(self):
         obj=self.obj('got', '''
             extern char __dso_handle;
