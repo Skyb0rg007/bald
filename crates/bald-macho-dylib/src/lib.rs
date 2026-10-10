@@ -7,12 +7,12 @@ use bald_error::{ErrorKind, ResultExt as _};
 use std::path::Path;
 
 use bald_macho::{
-    DyldInfoCommand, DylibCommand, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, LC_DYLD_INFO,
-    LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_SYMTAB, LoadCommand, MH_DYLIB,
-    MH_EXECUTE, MachHeader64, Nlist64, SymtabCommand,
+    DyldInfoCommand, DylibCommand, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, LC_DYLD_EXPORTS_TRIE,
+    LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_SYMTAB,
+    LinkeditDataCommand, LoadCommand, MH_DYLIB, MH_EXECUTE, MachHeader64, Nlist64, SymtabCommand,
 };
 use bald_macho_fat::{fat_slice, is_fat};
-use bald_macho_read::{array_bounds, filetype, read_at, validate_string_table};
+use bald_macho_read::{array_bounds, filetype, load_commands, read_at, validate_string_table};
 
 /// A shared library on the link line: its install name (recorded as an
 /// `LC_LOAD_DYLIB` dependency) and the set of symbols it exports.
@@ -86,6 +86,10 @@ fn parse_dylib_bytes_impl(
     // pod_read_unaligned, not from_bytes: a slice of a universal file need
     // not be 4-byte aligned, and from_bytes panics on one that is not.
     let hdr: MachHeader64 = bytemuck::pod_read_unaligned(&data[..32]);
+    if hdr.cputype != cputype {
+        bail!("{name}: Mach-O dylib architecture does not match the requested CPU");
+    }
+    let commands = load_commands(data, &hdr)?;
     let mut install_name = name.to_string();
     let mut reexported = Vec::new();
     let mut compatibility_version = 0x1_0000u32;
@@ -104,9 +108,10 @@ fn parse_dylib_bytes_impl(
         if cmdsize < 8 || off + cmdsize > data.len() {
             bail!("{name}: bad load command size");
         }
+        let command = &commands[off..off + cmdsize];
         match lc.cmd {
             LC_ID_DYLIB | LC_REEXPORT_DYLIB => {
-                let dc: DylibCommand = read_at(data, off, "LC_ID_DYLIB")?;
+                let dc: DylibCommand = read_at(command, 0, "LC_ID_DYLIB")?;
                 if lc.cmd == LC_ID_DYLIB {
                     compatibility_version = dc.compatibility_version;
                     current_version = dc.current_version;
@@ -114,7 +119,9 @@ fn parse_dylib_bytes_impl(
                 let command_end = off + cmdsize;
                 let nstart = off
                     .checked_add(dc.name_off as usize)
-                    .filter(|&start| start >= off && start < command_end)
+                    .filter(|&start| {
+                        start >= off + std::mem::size_of::<DylibCommand>() && start < command_end
+                    })
                     .with_context(|| format!("{name}: bad LC_ID_DYLIB name offset"))?;
                 let rest = &data[nstart..command_end];
                 let end = rest
@@ -131,7 +138,7 @@ fn parse_dylib_bytes_impl(
                 }
             }
             LC_DYLD_INFO_ONLY | LC_DYLD_INFO => {
-                let di: DyldInfoCommand = read_at(data, off, "LC_DYLD_INFO")?;
+                let di: DyldInfoCommand = read_at(command, 0, "LC_DYLD_INFO")?;
                 if di.export_size > 0 {
                     let s = di.export_off as usize;
                     let e = array_bounds(data, s, di.export_size as usize, 1, "export trie")?;
@@ -141,8 +148,18 @@ fn parse_dylib_bytes_impl(
                     weak_exports.extend(names.weak);
                 }
             }
+            LC_DYLD_EXPORTS_TRIE => {
+                let trie: LinkeditDataCommand = read_at(command, 0, "LC_DYLD_EXPORTS_TRIE")?;
+                if trie.datasize > 0 {
+                    let start = trie.dataoff as usize;
+                    let end = array_bounds(data, start, trie.datasize as usize, 1, "export trie")?;
+                    let names = decode_export_trie(&data[start..end])?;
+                    exports.extend(names.all);
+                    weak_exports.extend(names.weak);
+                }
+            }
             LC_SYMTAB => {
-                let st: SymtabCommand = read_at(data, off, "LC_SYMTAB")?;
+                let st: SymtabCommand = read_at(command, 0, "LC_SYMTAB")?;
                 symtab = Some((
                     st.symoff as usize,
                     st.nsyms as usize,
@@ -168,7 +185,7 @@ fn parse_dylib_bytes_impl(
                 let offset = sym.n_strx;
                 bail!("{name}: dylib symbol {i} name offset {offset} is outside its string table");
             }
-            if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
+            if sym.is_stab() || !sym.is_ext() || !(sym.is_defined_sect() || sym.is_absolute()) {
                 continue;
             }
             if sym.n_strx == 0 {
@@ -210,14 +227,10 @@ fn decode_export_trie(blob: &[u8]) -> Result<TrieNames> {
         })
     }
 
-    fn walk(
-        blob: &[u8],
-        node: usize,
-        prefix: &mut Vec<u8>,
-        out: &mut TrieNames,
-        visited: &mut [bool],
-        depth: usize,
-    ) -> Result<()> {
+    let mut out = TrieNames::default();
+    let mut visited = vec![false; blob.len()];
+    let mut pending = vec![(0usize, Vec::<u8>::new(), 0usize)];
+    while let Some((node, prefix, depth)) = pending.pop() {
         if depth > 4096 {
             bail!("export trie exceeds maximum depth");
         }
@@ -228,49 +241,52 @@ fn decode_export_trie(blob: &[u8]) -> Result<TrieNames> {
             bail!("export trie contains a cycle or shared child at {node:#x}");
         }
         *was_visited = true;
-
         let mut pos = node;
         let term_size = usize::try_from(read_uleb(blob, &mut pos)?)
             .context("export-trie terminal size exceeds memory")?;
         let after_term = pos
             .checked_add(term_size)
-            .filter(|&after_term| after_term <= blob.len())
+            .filter(|&end| end <= blob.len())
             .context("export-trie terminal extends past end of data")?;
         if term_size > 0 {
-            // A full name ends here (skip re-exports for now, which carry a
-            // different flags encoding; a plain export is enough for imports).
-            out.all.push(prefix.to_vec());
-            let mut flags_at = after_term - term_size;
-            if read_uleb(blob, &mut flags_at)? & EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION != 0 {
-                out.weak.push(prefix.to_vec());
+            let terminal = &blob[pos..after_term];
+            let mut cursor = 0;
+            let flags = read_uleb(terminal, &mut cursor)?;
+            read_uleb(terminal, &mut cursor)?; // address, or re-export ordinal
+            if flags & 0x08 != 0 {
+                let length = memchr::memchr(0, &terminal[cursor..])
+                    .context("unterminated export-trie import name")?;
+                cursor += length + 1;
+            } else if flags & 0x10 != 0 {
+                read_uleb(terminal, &mut cursor)?; // resolver address
             }
+            if cursor != terminal.len() {
+                bail!("unexpected trailing export-trie terminal data");
+            }
+            if flags & EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION != 0 {
+                out.weak.push(prefix.clone());
+            }
+            out.all.push(prefix.clone());
         }
-        let mut p = after_term;
+        let mut cursor = after_term;
         let child_count = *blob
-            .get(p)
+            .get(cursor)
             .context("export-trie node is missing its child count")?;
-        p += 1;
+        cursor += 1;
+        let first_child = pending.len();
         for _ in 0..child_count {
-            // Edge substring (NUL-terminated), then child node offset (ULEB).
-            let start = p;
-            let edge_len =
+            let start = cursor;
+            let length =
                 memchr::memchr(0, &blob[start..]).context("unterminated export-trie edge")?;
-            p = start + edge_len;
-            let prefix_len = prefix.len();
-            prefix.extend_from_slice(&blob[start..p]);
-            p += 1; // skip NUL
-            let child = usize::try_from(read_uleb(blob, &mut p)?)
+            cursor += length + 1;
+            let child = usize::try_from(read_uleb(blob, &mut cursor)?)
                 .context("export-trie child offset exceeds memory")?;
-            walk(blob, child, prefix, out, visited, depth + 1)?;
-            prefix.truncate(prefix_len);
+            let mut child_prefix = prefix.clone();
+            child_prefix.extend_from_slice(&blob[start..start + length]);
+            pending.push((child, child_prefix, depth + 1));
         }
-        Ok(())
+        pending[first_child..].reverse();
     }
-
-    let mut out = TrieNames::default();
-    let mut prefix = Vec::new();
-    let mut visited = vec![false; blob.len()];
-    walk(blob, 0, &mut prefix, &mut out, &mut visited, 0)?;
     Ok(out)
 }
 
