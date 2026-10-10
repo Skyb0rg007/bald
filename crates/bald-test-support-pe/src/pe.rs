@@ -306,18 +306,8 @@ pub fn header_field(exe: &Path, key: &str) -> String {
 }
 
 pub fn pdb_stream(bytes: &[u8], wanted: usize) -> Vec<u8> {
-    let u32_at = |at: usize| le_u32(bytes, at);
-    let block = u32_at(32);
-    let directory_size = u32_at(44);
-    let block_map = u32_at(52);
-    let mut directory = Vec::with_capacity(directory_size);
-    for i in 0..directory_size.div_ceil(block) {
-        let map_at = block_map * block + i * 4;
-        let directory_block = u32_at(map_at);
-        let take = (directory_size - directory.len()).min(block);
-        directory
-            .extend_from_slice(&bytes[directory_block * block..directory_block * block + take]);
-    }
+    let block = le_u32(bytes, 32);
+    let directory = pdb_directory(bytes);
     let dir32 = |at: usize| le_u32(&directory, at);
     let streams = dir32(0);
     assert!(wanted < streams);
@@ -338,6 +328,72 @@ pub fn pdb_stream(bytes: &[u8], wanted: usize) -> Vec<u8> {
         cursor += blocks * 4;
     }
     unreachable!()
+}
+
+/// Every stream of a PDB, with what lld-link's `* Linker *` module records
+/// of the invocation (its `S_ENVBLOCK`: directory, program, PDB path and
+/// command line, and the DBI's EC name table naming the PDB) left out, so
+/// links to different files can be compared.
+pub fn pdb_streams_without_invocation(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let count = le_u32(&pdb_directory(bytes), 0);
+    let mut streams: Vec<Vec<u8>> = (0..count).map(|i| pdb_stream(bytes, i)).collect();
+    let mut dbi = streams[3].clone();
+    let sizes: Vec<usize> = [24, 28, 32, 36, 40, 52]
+        .into_iter()
+        .map(|at| le_u32(&dbi, at))
+        .collect();
+    // The last module record.
+    let (mut at, mut last) = (64, None);
+    while at < 64 + sizes[0] {
+        let name = at + 64;
+        let name_end = name + dbi[name..].iter().position(|&b| b == 0).unwrap();
+        let object_end = name_end + 1 + dbi[name_end + 1..].iter().position(|&b| b == 0).unwrap();
+        last = Some((at, dbi[name..name_end].to_vec()));
+        at = (object_end + 1 + 3) & !3;
+    }
+    let Some((record, name)) = last else {
+        return streams;
+    };
+    if name != b"* Linker *" {
+        return streams;
+    }
+    let stream = usize::from(u16::from_le_bytes([dbi[record + 34], dbi[record + 35]]));
+    let mut symbols = Vec::new();
+    let module = &streams[stream];
+    let size = le_u32(&dbi, record + 36);
+    let mut at = 4;
+    while at < size {
+        let len = usize::from(u16::from_le_bytes([module[at], module[at + 1]])) + 2;
+        let kind = u16::from_le_bytes([module[at + 2], module[at + 3]]);
+        if kind == 0x113d {
+            at += len;
+            continue;
+        }
+        symbols.extend_from_slice(&module[at..at + len]);
+        at += len;
+    }
+    symbols.extend_from_slice(&module[size..]);
+    streams[stream] = symbols;
+    dbi[record + 36..record + 40].fill(0);
+    let ec = 64 + sizes[..5].iter().sum::<usize>();
+    dbi.drain(ec..ec + sizes[5]);
+    dbi[52..56].fill(0);
+    streams[3] = dbi;
+    streams
+}
+
+fn pdb_directory(bytes: &[u8]) -> Vec<u8> {
+    let block = le_u32(bytes, 32);
+    let directory_size = le_u32(bytes, 44);
+    let block_map = le_u32(bytes, 52);
+    let mut directory = Vec::with_capacity(directory_size);
+    for i in 0..directory_size.div_ceil(block) {
+        let directory_block = le_u32(bytes, block_map * block + i * 4);
+        let take = (directory_size - directory.len()).min(block);
+        directory
+            .extend_from_slice(&bytes[directory_block * block..directory_block * block + take]);
+    }
+    directory
 }
 
 /// The little-endian value at a virtual address, mapped through the section

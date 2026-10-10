@@ -5538,6 +5538,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pdb-linker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-pdb-model",
+]
+
+[[package]]
 name = "bald-pdb-model"
 version = "0.1.0"
 dependencies = [
@@ -5726,6 +5734,7 @@ name = "bald-pe-driver-finish"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-args-pe",
  "bald-coff",
  "bald-coff-archive",
@@ -5734,6 +5743,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-probe",
  "bald-output-io",
+ "bald-pdb-linker",
  "bald-pe-driver-directives",
  "bald-pe-driver-relink",
  "bald-pe-driver-types",
@@ -5748,6 +5758,7 @@ dependencies = [
  "bald-pe-write-link",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bald-response",
  "bald-timing",
  "rayon",
  "rustc-hash",
@@ -6008,6 +6019,7 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-coff-types",
+ "bald-pdb-linker",
  "bald-pdb-model",
  "bald-pe-export",
  "bald-pe-image-layout",
@@ -6292,6 +6304,7 @@ dependencies = [
  "bald-codeview-types",
  "bald-pdb-incremental-state",
  "bald-pdb-index",
+ "bald-pdb-linker",
  "bald-pdb-model",
  "bald-pdb-msf",
  "bald-pdb-msf-write",

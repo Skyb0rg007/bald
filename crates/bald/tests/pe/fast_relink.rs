@@ -1,7 +1,7 @@
 //! PE incremental relinks: null links, in-place patches, and their fallbacks.
 use bald_test_support_pe::pe::{
-    P, assert_ok, has, pe_data_directory, pe_section_bytes, read_at_rva, read_u32, readobj,
-    run_arm64_pe_payload, stderr, tools,
+    P, assert_ok, has, pdb_streams_without_invocation, pe_data_directory, pe_section_bytes,
+    read_at_rva, read_u32, readobj, run_arm64_pe_payload, stderr, tools,
 };
 use std::{
     fs,
@@ -136,9 +136,13 @@ fn equal_to_scratch_retained(t: &P, object: &Path, extra: &[&str]) {
             .output()
             .unwrap(),
     );
-    for (live, scratch) in [("app.exe", "scratch.exe"), ("app.pdb", "scratch.pdb")] {
-        assert_eq!(read(t, live), read(t, scratch), "{live}");
-    }
+    assert_eq!(read(t, "app.exe"), read(t, "scratch.exe"), "app.exe");
+    // The PDBs' `* Linker *` modules record their own command lines.
+    assert!(
+        pdb_streams_without_invocation(&read(t, "app.pdb"))
+            == pdb_streams_without_invocation(&read(t, "scratch.pdb")),
+        "app.pdb"
+    );
 }
 
 #[test]

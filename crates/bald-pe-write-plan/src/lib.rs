@@ -269,6 +269,8 @@ pub struct PeOptions {
     pub timestamp: u32,
     pub pdb_page_size: Option<u32>,
     pub pdb_source_path: Option<String>,
+    /// The PDB's `* Linker *` environment: cwd, program, PDB path, command.
+    pub pdb_environment: Option<[String; 4]>,
     pub natvis: Vec<(String, Vec<u8>)>,
     /// Discard unreferenced COMDAT sections after duplicate selection.
     pub gc_sections: bool,
@@ -362,6 +364,7 @@ impl Default for PeOptions {
             delay_load: Vec::new(),
             timestamp: 0,
             pdb_page_size: None,
+            pdb_environment: None,
             pdb_source_path: None,
             natvis: Vec::new(),
             gc_sections: false,

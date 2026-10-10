@@ -1,0 +1,210 @@
+//! The `* Linker *` module lld-link adds to every PDB: the linker's compile
+//! record, its environment block (working directory, program, PDB path and
+//! command line) and one `S_SECTION` per image section.
+use anyhow::{Context, Result};
+use bald_pdb_model::{begin_symbol_record, finish_symbol_record, hash_string_v1, push16, push32};
+
+/// The module's name, as lld-link and link.exe write it.
+pub const NAME: &str = "* Linker *";
+
+/// What the environment block records, each as lld-link writes it.
+#[derive(Clone, Copy, Debug)]
+pub struct Environment<'a> {
+    pub cwd: &'a str,
+    pub exe: &'a str,
+    pub pdb: &'a str,
+    pub command: &'a str,
+}
+
+/// The module's symbols after its `S_OBJNAME`: `S_COMPILE3`, `S_ENVBLOCK`
+/// and the image's sections (`image` may be empty, for none).
+pub fn symbols(machine: u16, environment: &Environment<'_>, image: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    // S_COMPILE3: lld's fillLinkerVerRecord(), language LINK, backend
+    // 14.10.25019 (debuggers want an MSVC linker version), no frontend.
+    let record = begin_symbol_record(&mut out, 0x113c);
+    push32(&mut out, 7);
+    push16(&mut out, codeview_machine(machine));
+    for value in [0, 0, 0, 0, 14, 10, 25019, 0] {
+        push16(&mut out, value);
+    }
+    out.extend_from_slice(b"LLVM Linker\0");
+    finish_symbol_record(&mut out, record)?;
+    // S_ENVBLOCK: a reserved byte, then name/value strings and an empty one.
+    let record = begin_symbol_record(&mut out, 0x113d);
+    out.push(0);
+    for field in [
+        "cwd",
+        environment.cwd,
+        "exe",
+        environment.exe,
+        "pdb",
+        environment.pdb,
+        "cmd",
+        environment.command,
+    ] {
+        out.extend_from_slice(field.as_bytes());
+        out.push(0);
+    }
+    out.push(0);
+    finish_symbol_record(&mut out, record)?;
+    for section in sections(image)? {
+        // S_SECTION, 4 KiB aligned as lld writes it.
+        let record = begin_symbol_record(&mut out, 0x1136);
+        push16(&mut out, section.number);
+        out.extend_from_slice(&[12, 0]);
+        push32(&mut out, section.rva);
+        push32(&mut out, section.length);
+        push32(&mut out, section.characteristics);
+        out.extend_from_slice(&section.name);
+        out.push(0);
+        finish_symbol_record(&mut out, record)?;
+    }
+    Ok(out)
+}
+
+/// The DBI's EC name table holding the PDB path, which the linker module
+/// names by its offset, 1.
+pub fn ec_names(pdb: &str) -> Vec<u8> {
+    let mut buffer = vec![0];
+    buffer.extend_from_slice(pdb.as_bytes());
+    buffer.push(0);
+    // NMT's growth from one bucket: two after the first string.
+    let mut buckets = [0u32; 2];
+    buckets[hash_string_v1(pdb.as_bytes()) as usize % 2] = 1;
+    let mut out = Vec::new();
+    push32(&mut out, 0xeffe_effe);
+    push32(&mut out, 1);
+    push32(&mut out, buffer.len() as u32);
+    out.extend_from_slice(&buffer);
+    push32(&mut out, 2);
+    for bucket in buckets {
+        push32(&mut out, bucket);
+    }
+    push32(&mut out, 1);
+    out
+}
+
+/// lld's toCodeViewMachine().
+fn codeview_machine(machine: u16) -> u16 {
+    match machine {
+        0x8664 => 0xd0, // X64
+        0xaa64 => 0xf6, // ARM64
+        0x01c4 => 0xf4, // ARMNT
+        0x014c => 0x07, // Pentium3
+        _ => 0xffff,    // Unknown
+    }
+}
+
+struct Section {
+    number: u16,
+    rva: u32,
+    length: u32,
+    characteristics: u32,
+    name: Vec<u8>,
+}
+
+/// The image's sections, long names (`/4`) read from its string table.
+fn sections(image: &[u8]) -> Result<Vec<Section>> {
+    if image.is_empty() {
+        return Ok(Vec::new());
+    }
+    let u16_at = |at: usize| -> Result<u16> {
+        Ok(u16::from_le_bytes(
+            image
+                .get(at..at + 2)
+                .context("truncated image")?
+                .try_into()?,
+        ))
+    };
+    let u32_at = |at: usize| -> Result<u32> {
+        Ok(u32::from_le_bytes(
+            image
+                .get(at..at + 4)
+                .context("truncated image")?
+                .try_into()?,
+        ))
+    };
+    let pe = u32_at(0x3c)? as usize;
+    let count = usize::from(u16_at(pe + 6)?);
+    let strings = (u32_at(pe + 12)? as usize).checked_add(u32_at(pe + 16)? as usize * 18);
+    let start = pe + 24 + usize::from(u16_at(pe + 20)?);
+    let mut sections = Vec::with_capacity(count);
+    for index in 0..count {
+        let at = start + index * 40;
+        let raw = image.get(at..at + 8).context("truncated section header")?;
+        let raw = &raw[..raw.iter().position(|&b| b == 0).unwrap_or(8)];
+        let long = raw
+            .strip_prefix(b"/")
+            .and_then(|offset| std::str::from_utf8(offset).ok()?.parse::<usize>().ok())
+            .zip(strings.filter(|&table| table != 0))
+            .and_then(|(offset, table)| {
+                let name = image.get(table + offset..)?;
+                Some(&name[..name.iter().position(|&b| b == 0)?])
+            });
+        sections.push(Section {
+            number: u16::try_from(index + 1)?,
+            rva: u32_at(at + 12)?,
+            length: u32_at(at + 8)?,
+            characteristics: u32_at(at + 36)?,
+            name: long.unwrap_or(raw).to_vec(),
+        });
+    }
+    Ok(sections)
+}
+
+/// lld's quote() of a command line: words joined by spaces, a word with a
+/// space or quote quoted, its quotes doubled.
+pub fn command_line<S: AsRef<str>>(args: &[S]) -> String {
+    let mut out = String::new();
+    for arg in args {
+        let arg = arg.as_ref();
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        let quoted = arg.contains([' ', '"']);
+        if quoted {
+            out.push('"');
+        }
+        out.push_str(&arg.replace('"', "\"\""));
+        if quoted {
+            out.push('"');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_lines_quote_as_lld_does() {
+        assert_eq!(
+            command_line(&["/out:a b.exe", "x\"y", "c.obj"]),
+            "\"/out:a b.exe\" \"x\"\"y\" c.obj"
+        );
+    }
+
+    #[test]
+    fn records_are_aligned_and_well_formed() {
+        let environment = Environment {
+            cwd: "/w",
+            exe: "/bin/lld-link",
+            pdb: "/w/a.pdb",
+            command: "a.obj",
+        };
+        let bytes = symbols(0x8664, &environment, &[]).unwrap();
+        let mut at = 0;
+        let mut kinds = Vec::new();
+        while at < bytes.len() {
+            let len = usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]])) + 2;
+            assert_eq!(len % 4, 0);
+            kinds.push(u16::from_le_bytes([bytes[at + 2], bytes[at + 3]]));
+            at += len;
+        }
+        assert_eq!(kinds, [0x113c, 0x113d]);
+        let names = ec_names("/w/a.pdb");
+        assert_eq!(&names[12..22], b"\0/w/a.pdb\0");
+    }
+}

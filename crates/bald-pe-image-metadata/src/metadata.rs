@@ -285,6 +285,15 @@ pub fn pdb(
         page_size: options.pdb_page_size,
         type_server_dir: options.type_server_dir.as_deref(),
         injected_sources: &options.natvis,
+        linker: options
+            .pdb_environment
+            .as_ref()
+            .map(|[cwd, exe, pdb, command]| bald_pdb_linker::Environment {
+                cwd,
+                exe,
+                pdb,
+                command,
+            }),
     };
     // Without a mapped-output writer, the PDB is built in memory.
     let mut bytes = Vec::new();

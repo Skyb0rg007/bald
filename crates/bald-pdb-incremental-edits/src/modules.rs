@@ -68,9 +68,15 @@ pub fn extend_names<'a>(
 }
 
 /// Append DBI module records for new modules: (name, module stream,
-/// source-file count). Their first contribution and sizes come later.
+/// source-file count), before a trailing `* Linker *` module. Their first
+/// contribution and sizes come later.
 pub fn add_modules(dbi: &mut Vec<u8>, new: &[(&str, u16, u16)]) -> Result<()> {
-    let module_end = 64 + u32_at(dbi, 24)? as usize;
+    let module_end = if crate::edits::has_linker_module(dbi)? {
+        let count = crate::edits::module_count(dbi)?;
+        crate::edits::module_record(dbi, count - 1)?
+    } else {
+        64 + u32_at(dbi, 24)? as usize
+    };
     let mut records = Vec::new();
     for &(name, stream, sources) in new {
         let mut record = vec![0u8; 64];
@@ -91,8 +97,10 @@ pub fn add_modules(dbi: &mut Vec<u8>, new: &[(&str, u16, u16)]) -> Result<()> {
     Ok(())
 }
 
-/// Append new modules' source files to the DBI file-info substream.
-pub fn add_file_info(dbi: &mut Vec<u8>, sources: &[&[String]]) -> Result<()> {
+/// Append new modules' source files to the DBI file-info substream, the
+/// last module staying last when `before_last` (`* Linker *`, which has
+/// none).
+pub fn add_file_info(dbi: &mut Vec<u8>, sources: &[&[String]], before_last: bool) -> Result<()> {
     let start =
         64 + u32_at(dbi, 24)? as usize + u32_at(dbi, 28)? as usize + u32_at(dbi, 32)? as usize;
     let len = u32_at(dbi, 36)? as usize;
@@ -125,6 +133,7 @@ pub fn add_file_info(dbi: &mut Vec<u8>, sources: &[&[String]]) -> Result<()> {
     }
     let mut buffer = names[..buffer_len].to_vec();
     let mut all_counts = counts;
+    let last = before_last.then(|| all_counts.pop()).flatten();
     let mut all_offsets = offsets;
     for module in sources {
         all_counts.push(u16::try_from(module.len()).context("too many source files")?);
@@ -142,6 +151,7 @@ pub fn add_file_info(dbi: &mut Vec<u8>, sources: &[&[String]]) -> Result<()> {
             all_offsets.push(offset);
         }
     }
+    all_counts.extend(last);
     let mut out = Vec::new();
     push16(
         &mut out,

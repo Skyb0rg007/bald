@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-common = { path = "../bald-args-common" }
 bald-args-pe = { path = "../bald-args-pe" }
 bald-pe-section-order = { path = "../bald-pe-section-order" }
 bald-input-name = { path = "../bald-input-name" }
@@ -22,6 +23,8 @@ bald-pe-incremental = { path = "../bald-pe-incremental" }
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-incr-archive = { path = "../bald-pe-incr-archive" }
 bald-coff-archive = { path = "../bald-coff-archive" }
+bald-pdb-linker = { path = "../bald-pdb-linker" }
+bald-response = { path = "../bald-response" }
 bald-pe-pdb = { path = "../bald-pe-pdb" }
 bald-pe-resources = { path = "../bald-pe-resources" }
 bald-pe-write-link = { path = "../bald-pe-write-link" }

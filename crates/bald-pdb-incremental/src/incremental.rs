@@ -238,7 +238,8 @@ fn prepare_checked(
     let mut name_stream = stream(6)?;
     // Modules the patch adds (objects it pulled in) come after the DBI's
     // last, each with a new module stream.
-    let known = bald_pdb_incremental_edits::edits::module_count(&dbi)?;
+    let linker = bald_pdb_incremental_edits::edits::has_linker_module(&dbi)?;
+    let known = bald_pdb_incremental_edits::edits::module_count(&dbi)? - usize::from(linker);
     let added: Vec<&Change<'_>> = changes.iter().filter(|c| c.module >= known).collect();
     if replacing {
         let strings = changes.iter().flat_map(|c| {
@@ -274,7 +275,7 @@ fn prepare_checked(
             .collect::<Result<_>>()?;
         bald_pdb_incremental_edits::modules::add_modules(&mut dbi, &records)?;
         let sources: Vec<&[String]> = added.iter().map(|c| c.input.sources.as_slice()).collect();
-        bald_pdb_incremental_edits::modules::add_file_info(&mut dbi, &sources)?;
+        bald_pdb_incremental_edits::modules::add_file_info(&mut dbi, &sources, linker)?;
         // A module stream of its signature and no global references.
         for k in 0..added.len() {
             streams.insert(first + k, vec![4, 0, 0, 0, 0, 0, 0, 0]);

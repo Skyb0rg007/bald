@@ -1085,7 +1085,15 @@ As in lld-link's PDBs, publics include import slots (`__imp_x`) and thunks,
 an archive member's module is named for the member and its object for the
 absolute archive path, and relative object and source paths are made
 absolute (unlike lld-link, bald emits thunks only for imports called
-directly). `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP` and embedded
+directly). A public is a function only when its COFF symbol has the
+function type, as in lld (a MinGW import library's untyped thunks are
+not). The last module is lld-link's `* Linker *`: the PDB path in the DBI's
+EC name table, the linker's `S_COMPILE3`, an `S_ENVBLOCK` (working
+directory or `/PDBSOURCEPATH`, program, PDB and the options after
+response-file expansion, inputs and bald's own process controls left out)
+and an `S_SECTION` per image section; unlike lld-link's it has no COFF
+groups and no contributions of linker-made sections, and an incremental
+patch keeps the full link's. `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP` and embedded
 `/NATVIS` are supported; as in lld-link, `/PDBSOURCEPATH` roots relative
 module, object and source names, in its own path style (POSIX when it
 starts with `/`, Windows otherwise); LLVM and native DIA read the injected sources. Name

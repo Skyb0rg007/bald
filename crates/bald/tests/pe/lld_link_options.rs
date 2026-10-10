@@ -555,6 +555,90 @@ fn pdb_source_path_names_modules_and_sources() {
     }
 }
 
+/// Like lld-link's, the PDB ends with a `* Linker *` module: no object, the
+/// PDB's path in the EC table, the linker's compile record, and an
+/// environment block of the directory, program, PDB and options (inputs
+/// left out), then one `S_SECTION` per image section.
+#[test]
+fn pdb_has_lld_links_linker_module() {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    fs::write(t.path("m.c"), "int main(void){ return 42; }\n").unwrap();
+    run(Command::new("clang").current_dir(t.dir.path()).args([
+        "--target=x86_64-pc-windows-msvc",
+        "-g",
+        "-gcodeview",
+        "-c",
+        "m.c",
+    ]));
+    let dump = |mut command: Command| {
+        run(command.current_dir(t.dir.path()).args([
+            "/nodefaultlib",
+            "/entry:main",
+            "/subsystem:console",
+            "/debug",
+            "/out:m.exe",
+            "m.o",
+        ]));
+        let text = run(Command::new("llvm-pdbutil")
+            .args(["dump", "--modules", "--symbols", "--modi=1"])
+            .arg(t.path("m.pdb")));
+        // Section layouts differ between the linkers.
+        text.lines()
+            .map(str::trim)
+            .take_while(|line| !line.contains("S_SECTION"))
+            .filter(|line| !line.is_empty() && !line.contains("debug stream"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let bald = dump(bald_as_lld_link(t.dir.path()));
+    let text = bald.join("\n");
+    for expected in [
+        "Mod 0001 | `* Linker *`:",
+        "Obj: ``:",
+        "S_OBJNAME [size = 20] sig=0, `* Linker *`",
+        "Ver = LLVM Linker, language = link",
+        "backend = 14.10.25019.0",
+        "- /nodefaultlib /entry:main /subsystem:console /debug /out:m.exe",
+    ] {
+        assert!(text.contains(expected), "{expected}:\n{text}");
+    }
+    let pdb = t.path("m.pdb").display().to_string();
+    assert!(text.contains(&format!("pdb file ni: 1 `{pdb}`")), "{text}");
+    assert!(text.contains(&format!("- {pdb}")), "{text}");
+    assert!(
+        run(Command::new("llvm-pdbutil")
+            .args(["dump", "--symbols", "--modi=1"])
+            .arg(t.path("m.pdb")))
+        .contains("S_SECTION")
+    );
+    if has("lld-link") {
+        // lld-link names itself by its argv[0], made absolute.
+        let lld = dump(Command::new("lld-link"))
+            .into_iter()
+            .map(|line| {
+                line.replace(
+                    &t.path("lld-link").display().to_string(),
+                    &bald_executable().display().to_string(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let bald = bald
+            .into_iter()
+            .map(|line| {
+                line.replace(
+                    &t.path("lld-link").display().to_string(),
+                    &bald_executable().display().to_string(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(bald, lld);
+    }
+}
+
 /// /RELEASE writes the PE checksum; /Brepro replaces the timestamps with a
 /// hash of the image, the same for the same inputs.
 #[test]

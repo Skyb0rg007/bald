@@ -52,6 +52,7 @@ pub fn finish<'link>(
         diagnostics,
         strip_debug,
         strip_all,
+        inputs,
         ..
     } = request;
     let LoadedInputs {
@@ -261,6 +262,9 @@ pub fn finish<'link>(
             )
         }),
         pdb_page_size: pe_args.pdb_page_size,
+        pdb_environment: pe_args.pdb.as_ref().map(|pdb| {
+            lld_options::pdb_environment(pdb, pe_args.pdb_source_path.as_deref(), inputs)
+        }),
         pdb_source_path: pe_args
             .pdb_source_path
             .as_ref()

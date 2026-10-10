@@ -173,3 +173,43 @@ pub fn full_path_rsp(paths: &[std::path::PathBuf]) -> Vec<u8> {
     }
     out.into_bytes()
 }
+
+/// lld-link's `* Linker *` environment block: the working directory (or
+/// `/PDBSOURCEPATH`), the program and PDB paths made absolute under it as
+/// pdbMakeAbsolute() makes them, and the options, quoted.
+pub fn pdb_environment(
+    pdb: &std::path::Path,
+    source_path: Option<&std::path::Path>,
+    inputs: &[bald_args_common::Input<'_>],
+) -> [String; 4] {
+    let cwd =
+        std::env::current_dir().map_or_else(|_| String::new(), |cwd| cwd.display().to_string());
+    let base = source_path.map_or_else(|| cwd.clone(), |path| path.display().to_string());
+    let exe = std::env::args().next().unwrap_or_default();
+    // Response files expanded and inputs left out, as link.exe does; so
+    // are Bald's own process controls, which say nothing about the link.
+    let inputs: rustc_hash::FxHashSet<&str> = inputs
+        .iter()
+        .filter_map(|input| match &input.kind {
+            bald_args_common::InputKind::File(path) => Some(path.as_ref()),
+            _ => None,
+        })
+        .collect();
+    let option = |arg: &&str| {
+        const PROCESS: [&str; 5] = ["--no-fork", "--fork", "--stats", "--perf", "--threads"];
+        !inputs.contains(arg)
+            && !PROCESS.iter().any(|control| {
+                arg.strip_prefix(control)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+            })
+    };
+    let args: Vec<String> = bald_response::Arguments::load()
+        .map(|arguments| arguments.iter().filter(option).map(str::to_owned).collect())
+        .unwrap_or_default();
+    [
+        base.clone(),
+        bald_pe_write_types::pdb_absolute_path(&base, &exe),
+        bald_pe_write_types::pdb_absolute_path(&base, &pdb.display().to_string()),
+        bald_pdb_linker::command_line(&args),
+    ]
+}

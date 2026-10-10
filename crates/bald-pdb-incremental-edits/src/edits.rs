@@ -170,6 +170,18 @@ pub fn module_count(dbi: &[u8]) -> Result<usize> {
     Ok(count)
 }
 
+/// Whether the last module is lld-link's `* Linker *`, which stays last:
+/// modules a patch adds go before it.
+pub fn has_linker_module(dbi: &[u8]) -> Result<bool> {
+    let count = module_count(dbi)?;
+    if count == 0 {
+        return Ok(false);
+    }
+    let at = module_record(dbi, count - 1)? + 64;
+    let end = types::cstring_end(dbi, at)?;
+    Ok(dbi.get(at..end - 1) == Some(b"* Linker *".as_slice()))
+}
+
 pub fn module_record(dbi: &[u8], module: usize) -> Result<usize> {
     let mut at = 64;
     for _ in 0..module {
