@@ -521,7 +521,10 @@ their own sections below.
   section's below the base (`-Ttext=0x200000`, `-Tdata=0x100000`), and what
   precedes it in the layout resumes after the headers at the base. PT_LOADs are
   listed in ascending address order. `-Ttext` at (or just above) the image
-  base moves the headers and what precedes the text to the page below it.
+  base moves the headers and what precedes the text to the page below it;
+  where there is no room for that (a PIE's `-Ttext=0x1000`), the text's LOAD
+  carries the headers from the base and what preceded it follows the image,
+  as lld lays it out.
   Two LOADs sharing a page are refused (GNU ld merges them into one RWX
   segment; bald used to write both, the later mapping hiding the other).
 - ld.lld's LTO options (`--thinlto-jobs`, `--thinlto-cache-dir`,

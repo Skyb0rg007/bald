@@ -373,12 +373,13 @@ fn section_start_places_a_section_without_padding_the_file() {
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 
-    // An address behind what the layout already assigned is refused.
+    // An address on the headers' page is refused. (A PIE's -Ttext=0x1000
+    // links, as in lld: the text's LOAD carries the headers.)
     let low = with_bald("gcc", &t)
         .args(["-O1", "-o"])
         .arg(t.path("low.out"))
         .arg(&src)
-        .arg("-Wl,-Ttext=0x1000")
+        .arg("-Wl,-Ttext=0x100")
         .output()
         .unwrap();
     assert!(

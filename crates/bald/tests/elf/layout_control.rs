@@ -650,3 +650,28 @@ fn a_named_section_below_the_image_carries_the_headers() {
         }
     }
 }
+
+/// A PIE's `-Ttext=0x1000` leaves no room below the text for the headers
+/// and what precedes it: the text's LOAD carries the headers from address 0
+/// and the rest follows the image, as lld lays it out, where the two LOADs
+/// used to be refused for sharing a page. `-Ttext=0x100`, on the headers'
+/// page, is still refused (lld writes overlapping LOADs; GNU ld refuses).
+#[test]
+fn pie_text_one_page_up_carries_the_headers() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let exe = link_via_gcc(&t, "pie.c", HELLO, &["-fPIE", "-pie", "-Wl,-Ttext=0x1000"]);
+    runs_hello(&exe);
+    let l = assert_loads_apart(&exe);
+    assert_eq!(section(&exe, ".text").addr, 0x1000);
+    assert_eq!((l[0].offset, l[0].vaddr), (0, 0), "{l:#x?}");
+    assert!(0x1000 < l[0].vaddr + l[0].memsz, "{l:#x?}");
+    let (_, out) = gcc_link(&t, "low.c", HELLO, &["-fPIE", "-pie", "-Wl,-Ttext=0x100"]);
+    assert!(
+        stderr(&out).contains("share a 0x1000-byte page"),
+        "{}",
+        stderr(&out)
+    );
+}

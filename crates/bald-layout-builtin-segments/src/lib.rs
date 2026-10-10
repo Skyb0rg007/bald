@@ -124,169 +124,189 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         .flatten()
         .filter(|&(addr, _)| align_up(initial_off, page) + (addr & (page - 1)) <= addr)
         .map(|(_, i)| i);
-    let visits: Vec<usize> = match named_low {
-        Some(first) => (first..segments.len()).chain(0..first).collect(),
-        None => (0..segments.len())
-            .filter(|&i| low[i])
-            .chain((0..segments.len()).filter(|&i| !low[i]))
-            .collect(),
-    };
-    let mut headers_taken = false;
-    let mut resume = false;
-    let mut prev_flags = 0;
-    let mut data_placed = false;
-    for (visit, &seg_idx) in visits.iter().enumerate() {
-        let before = (*vaddr, prev_flags);
-        let flags = segments[seg_idx].flags;
-        if named_low.is_some() && seg_idx == 0 {
-            // Back from the low sections, the image goes on right after the
-            // headers in memory.
-            *vaddr = initial_vaddr;
-            *off += vaddr.wrapping_sub(*off) & (page - 1);
-        } else if std::mem::take(&mut resume) {
-            // Back from the headers' orphan, the image goes on right after
-            // the headers in memory.
-            *off += vaddr.wrapping_sub(*off) & (page - 1);
-        } else if visit > 0 {
-            (*vaddr, *off) =
-                user_placement::next_segment_start(separate, prev_flags, flags, *vaddr, *off, page);
-        }
-        prev_flags = flags;
-        let seg = &segments[seg_idx];
-        if ld_relro && seg.flags & PF_W != 0 && !data_placed {
-            data_placed = true;
-            *vaddr = relro_base(
-                outsecs,
-                &order[seg.first..=seg.last],
-                align_up(before.0, page),
-                page,
-                now,
-            );
-            *off += vaddr.wrapping_sub(*off) & (page - 1);
-        }
-        let placed_addr = placed[seg_idx];
-        let detached = detached[seg_idx];
-        // `-Ttext` at the image base, or just above it: the headers and what
-        // precedes the text move down to end on the page below it, as GNU
-        // ld places them, rather than share a page the text maps over.
-        if let Some(addr) = placed_addr
-            && !detached
-            && !headerless
-            && !headers_taken
-            && seg_idx > 0
-            && placed[..seg_idx].iter().all(Option::is_none)
-            && addr >= *base
-        {
-            let delta = align_up(before.0, page).saturating_sub(addr & !(page - 1));
-            if delta > 0 && delta <= *base {
-                lower(
-                    outsecs,
-                    order,
-                    &mut segments[..seg_idx],
-                    delta,
-                    relro_start,
-                    relro_end,
+    // The run from `first` goes first in the file and carries the headers;
+    // `restore` says whether what precedes it resumes at the base.
+    let mut rotation = named_low.map(|first| (first, true));
+    let (initial_base, initial_relro) = (*base, (*relro_start, *relro_end));
+    'attempt: loop {
+        let visits: Vec<usize> = match rotation {
+            Some((first, _)) => (first..segments.len()).chain(0..first).collect(),
+            None => (0..segments.len())
+                .filter(|&i| low[i])
+                .chain((0..segments.len()).filter(|&i| !low[i]))
+                .collect(),
+        };
+        (*vaddr, *off, *base) = (initial_vaddr, initial_off, initial_base);
+        (*relro_start, *relro_end) = initial_relro;
+        let mut headers_taken = false;
+        let mut resume = false;
+        let mut prev_flags = 0;
+        let mut data_placed = false;
+        for (visit, &seg_idx) in visits.iter().enumerate() {
+            let before = (*vaddr, prev_flags);
+            let flags = segments[seg_idx].flags;
+            if seg_idx == 0 && rotation.is_some_and(|(_, restore)| restore) {
+                // Back from the low sections, the image goes on right after the
+                // headers in memory.
+                *vaddr = initial_vaddr;
+                *off += vaddr.wrapping_sub(*off) & (page - 1);
+            } else if std::mem::take(&mut resume) {
+                // Back from the headers' orphan, the image goes on right after
+                // the headers in memory.
+                *off += vaddr.wrapping_sub(*off) & (page - 1);
+            } else if visit > 0 {
+                (*vaddr, *off) = user_placement::next_segment_start(
+                    separate, prev_flags, flags, *vaddr, *off, page,
                 );
-                *base -= delta;
             }
-        }
-        let seg = &mut segments[seg_idx];
-        // An address below the layout so far restarts it there, as GNU ld
-        // does for `-Ttext=0x7c00`: what follows is laid out after it, and
-        // an actual overlap is the section-address check's to report.
-        if let Some(addr) = placed_addr {
-            *off = align_up(*off, page) + (addr & (page - 1));
-            *vaddr = addr;
-        }
-        let takes_headers = visit == 0
-            && (low[seg_idx] || named_low == Some(seg_idx))
-            && !headerless
-            && *off <= *vaddr;
-        if takes_headers {
-            headers_taken = true;
-            resume = low[seg_idx];
-            *base = *vaddr - *off;
-        }
-        let leads_headers = takes_headers
-            || (seg_idx == 0 && placed_addr.is_none() && !headerless && !headers_taken);
-        // A section aligned beyond the page (`_Alignas(1 << 20)`) keeps that
-        // alignment at run time only if p_align says so, and the loader then
-        // wants the offset congruent to the address modulo it, as lld lays
-        // it out. -N/-n images promise no alignment at all.
-        let widest = order[seg.first..=seg.last]
-            .iter()
-            .map(|section| outsecs[section.index()].align)
-            .max()
-            .unwrap_or(1);
-        if magic == Magic::Normal && widest > page && !leads_headers {
-            *off += vaddr.wrapping_sub(*off) & (widest - 1);
-        }
-        let (seg_vaddr, seg_off) = if leads_headers {
-            (*base, 0)
-        } else {
-            (*vaddr, *off)
-        };
-        seg.vaddr = seg_vaddr;
-        seg.paddr = seg_vaddr;
-        seg.offset = seg_off;
-        seg.align = if magic == Magic::Normal
-            && widest > page
-            && seg_vaddr.wrapping_sub(seg_off) & (widest - 1) == 0
-        {
-            widest
-        } else {
-            0
-        };
-        let mut prev_relro = false;
-        let mut wrote_writable = false;
-        for &sec in &order[seg.first..=seg.last] {
-            let section = &mut outsecs[sec.index()];
-            if magic == Magic::NMagic && !wrote_writable && section.flags & SHF_WRITE != 0 {
-                wrote_writable = true;
-                let aligned = align_up(*vaddr, page);
-                *off += aligned - *vaddr;
-                *vaddr = aligned;
+            prev_flags = flags;
+            let seg = &segments[seg_idx];
+            if ld_relro && seg.flags & PF_W != 0 && !data_placed {
+                data_placed = true;
+                *vaddr = relro_base(
+                    outsecs,
+                    &order[seg.first..=seg.last],
+                    align_up(before.0, page),
+                    page,
+                    now,
+                );
+                *off += vaddr.wrapping_sub(*off) & (page - 1);
             }
-            // A read-only section (`-z rodynamic`'s `.dynamic`) is protected
-            // already and does not belong in the RELRO run.
-            let this_relro = relro_enabled
-                && section.flags & SHF_WRITE != 0
-                && is_relro(&section.name, section.flags, now);
-            if prev_relro && !this_relro {
-                let aligned = align_up(*vaddr, page);
-                *off += aligned - *vaddr;
-                *vaddr = aligned;
-                *relro_end = *vaddr;
+            let placed_addr = placed[seg_idx];
+            let detached = detached[seg_idx];
+            // `-Ttext` at the image base, or just above it: the headers and what
+            // precedes the text move down to end on the page below it, as GNU
+            // ld places them, rather than share a page the text maps over.
+            if let Some(addr) = placed_addr
+                && !detached
+                && !headerless
+                && !headers_taken
+                && seg_idx > 0
+                && placed[..seg_idx].iter().all(Option::is_none)
+                && addr >= *base
+            {
+                let delta = align_up(before.0, page).saturating_sub(addr & !(page - 1));
+                if delta > *base
+                    && rotation.is_none()
+                    && align_up(initial_off, page) + (addr & (page - 1)) <= addr
+                {
+                    // No room below it (a PIE's `-Ttext=0x1000`): the text
+                    // carries the headers on the page below it and what
+                    // preceded it follows the image, as lld lays it out.
+                    rotation = Some((seg_idx, false));
+                    continue 'attempt;
+                }
+                if delta > 0 && delta <= *base {
+                    lower(
+                        outsecs,
+                        order,
+                        &mut segments[..seg_idx],
+                        delta,
+                        relro_start,
+                        relro_end,
+                    );
+                    *base -= delta;
+                }
             }
-            prev_relro = this_relro;
-            if section.flags & SHF_TLS != 0 && section.is_nobits() {
-                section.addr = align_up(*vaddr, section.align);
-                section.lma = section.addr;
-                section.offset = *off;
-                continue;
+            let seg = &mut segments[seg_idx];
+            // An address below the layout so far restarts it there, as GNU ld
+            // does for `-Ttext=0x7c00`: what follows is laid out after it, and
+            // an actual overlap is the section-address check's to report.
+            if let Some(addr) = placed_addr {
+                *off = align_up(*off, page) + (addr & (page - 1));
+                *vaddr = addr;
             }
-            let pad = align_up(*vaddr, section.align) - *vaddr;
-            *vaddr += pad;
-            section.addr = *vaddr;
-            section.lma = *vaddr;
-            if section.is_nobits() {
-                section.offset = *off;
+            let takes_headers = visit == 0
+                && (low[seg_idx] || rotation.is_some_and(|(first, _)| first == seg_idx))
+                && !headerless
+                && *off <= *vaddr;
+            if takes_headers {
+                headers_taken = true;
+                resume = low[seg_idx];
+                *base = *vaddr - *off;
+            }
+            let leads_headers = takes_headers
+                || (seg_idx == 0 && placed_addr.is_none() && !headerless && !headers_taken);
+            // A section aligned beyond the page (`_Alignas(1 << 20)`) keeps that
+            // alignment at run time only if p_align says so, and the loader then
+            // wants the offset congruent to the address modulo it, as lld lays
+            // it out. -N/-n images promise no alignment at all.
+            let widest = order[seg.first..=seg.last]
+                .iter()
+                .map(|section| outsecs[section.index()].align)
+                .max()
+                .unwrap_or(1);
+            if magic == Magic::Normal && widest > page && !leads_headers {
+                *off += vaddr.wrapping_sub(*off) & (widest - 1);
+            }
+            let (seg_vaddr, seg_off) = if leads_headers {
+                (*base, 0)
             } else {
-                *off += pad;
-                section.offset = *off;
-                *off += section.size;
+                (*vaddr, *off)
+            };
+            seg.vaddr = seg_vaddr;
+            seg.paddr = seg_vaddr;
+            seg.offset = seg_off;
+            seg.align = if magic == Magic::Normal
+                && widest > page
+                && seg_vaddr.wrapping_sub(seg_off) & (widest - 1) == 0
+            {
+                widest
+            } else {
+                0
+            };
+            let mut prev_relro = false;
+            let mut wrote_writable = false;
+            for &sec in &order[seg.first..=seg.last] {
+                let section = &mut outsecs[sec.index()];
+                if magic == Magic::NMagic && !wrote_writable && section.flags & SHF_WRITE != 0 {
+                    wrote_writable = true;
+                    let aligned = align_up(*vaddr, page);
+                    *off += aligned - *vaddr;
+                    *vaddr = aligned;
+                }
+                // A read-only section (`-z rodynamic`'s `.dynamic`) is protected
+                // already and does not belong in the RELRO run.
+                let this_relro = relro_enabled
+                    && section.flags & SHF_WRITE != 0
+                    && is_relro(&section.name, section.flags, now);
+                if prev_relro && !this_relro {
+                    let aligned = align_up(*vaddr, page);
+                    *off += aligned - *vaddr;
+                    *vaddr = aligned;
+                    *relro_end = *vaddr;
+                }
+                prev_relro = this_relro;
+                if section.flags & SHF_TLS != 0 && section.is_nobits() {
+                    section.addr = align_up(*vaddr, section.align);
+                    section.lma = section.addr;
+                    section.offset = *off;
+                    continue;
+                }
+                let pad = align_up(*vaddr, section.align) - *vaddr;
+                *vaddr += pad;
+                section.addr = *vaddr;
+                section.lma = *vaddr;
+                if section.is_nobits() {
+                    section.offset = *off;
+                } else {
+                    *off += pad;
+                    section.offset = *off;
+                    *off += section.size;
+                }
+                *vaddr += section.size;
+                if this_relro {
+                    relro_start.get_or_insert(section.addr);
+                    *relro_end = *vaddr;
+                }
             }
-            *vaddr += section.size;
-            if this_relro {
-                relro_start.get_or_insert(section.addr);
-                *relro_end = *vaddr;
+            seg.filesz = *off - seg_off;
+            seg.memsz = *vaddr - seg_vaddr;
+            if detached {
+                (*vaddr, prev_flags) = before;
             }
         }
-        seg.filesz = *off - seg_off;
-        seg.memsz = *vaddr - seg_vaddr;
-        if detached {
-            (*vaddr, prev_flags) = before;
-        }
+        break;
     }
     // The loader wants the LOADs in ascending address order, which an
     // orphan placed below the image breaks in layout order.
