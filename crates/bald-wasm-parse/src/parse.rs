@@ -58,6 +58,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
     let mut has_memory = false;
     let mut relocations = Vec::new();
     let mut seen = [false; 14];
+    let mut previous_rank = 0;
     while !r.done() {
         let id = r.byte()?;
         let bytes = r.blob()?;
@@ -67,6 +68,11 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         if id != 0 {
             ensure!(!seen[id as usize], "duplicate section {id}");
             seen[id as usize] = true;
+            // Tag and data-count sections precede globals and code despite
+            // their later numeric IDs. Custom sections may occur anywhere.
+            let rank = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 11, 6][id as usize];
+            ensure!(rank > previous_rank, "section {id} is out of order");
+            previous_rank = rank;
         }
         match id {
             0 => {
@@ -381,6 +387,20 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
             "invalid function type index"
         );
         o.type_info.function(ty)?;
+    }
+    for (_, index) in &o.exports {
+        ensure!(
+            (*index as usize) < o.imports.len() + o.functions.len(),
+            "invalid exported function index"
+        );
+    }
+    // Most relocatable objects export nothing. Check names only when there
+    // can be a collision, leaving that common case allocation-free.
+    if o.exports.len() > 1 {
+        let mut names = hashbrown::HashSet::with_capacity(o.exports.len());
+        for (name, _) in &o.exports {
+            ensure!(names.insert(name), "duplicate export name {name}");
+        }
     }
     for ty in o
         .globals
