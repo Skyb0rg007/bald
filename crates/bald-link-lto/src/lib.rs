@@ -13,6 +13,7 @@ use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 
 use bald_args_common::{Input, InputKind};
+use bald_dynamic::DsoRefKind;
 #[cfg(all(test, target_os = "linux"))]
 use bald_gcc_lto_route::GCC_LTO_ROUTE_GLIBC_TUNABLES;
 use bald_gcc_lto_route::{
@@ -525,6 +526,15 @@ fn claim_inputs<'link: 'names, 'names>(
             }
             RawInput::Dso(dso) => {
                 native.dynamic.extend(dso.defs.keys().copied());
+                // A library's undefined dynsym entries, weak ones too, are
+                // references the IR definition must stay exported for, as
+                // GNU ld and lld export a definition any shared library uses.
+                native.references.extend(
+                    dso.refs
+                        .iter()
+                        .filter(|reference| reference.kind != DsoRefKind::Needed)
+                        .map(|reference| reference.name),
+                );
                 kept_positions.push(index);
                 kept.push(RawInput::Dso(dso));
             }

@@ -366,3 +366,60 @@ fn equal_weak_definitions_go_to_the_first_input() {
         );
     }
 }
+
+#[test]
+fn ir_definitions_a_shared_library_references_stay_exported() {
+    for (cc, flag) in lto_modes() {
+        let t = TestDir::new();
+        // The library's strong and weak references are the definitions' only
+        // users; internalizing either breaks the program at load or run time.
+        let library_object = compile_with(
+            &t,
+            cc,
+            &["-O2", "-fPIC"],
+            "dsoref.c",
+            "extern int ctor_acc;\nextern int weak_hook(void) __attribute__((weak));\n\
+             int get(void){return ctor_acc + (weak_hook ? weak_hook() : 100);}\n",
+        );
+        let library = t.path("libdsoref.so");
+        output_ok(
+            Command::new(cc)
+                .args(["-shared", "-o"])
+                .arg(&library)
+                .arg(&library_object),
+            "shared library",
+        );
+        let main = compile_with(
+            &t,
+            cc,
+            &["-O2", flag],
+            "main.c",
+            "#include <stdio.h>\nint ctor_acc = 42;\nint weak_hook(void){return 1;}\nint get(void);\n\
+             int main(void){printf(\"%d\\n\",get());return 0;}\n",
+        );
+        let rpath = format!("-Wl,-rpath,{}", t.path("").display());
+        assert_runs_like_reference(
+            &t,
+            cc,
+            flag,
+            &[&rpath],
+            &[&main, &library],
+            "43\n",
+            "definitions a shared library references",
+        );
+        let symbols = Command::new("readelf")
+            .args(["--dyn-syms", "-W"])
+            .arg(t.path("t.out"))
+            .output()
+            .unwrap();
+        let symbols = String::from_utf8_lossy(&symbols.stdout);
+        for name in ["ctor_acc", "weak_hook"] {
+            assert!(
+                symbols
+                    .lines()
+                    .any(|line| line.contains(" GLOBAL ") && line.ends_with(&format!(" {name}"))),
+                "{cc} {flag}: {name} not exported:\n{symbols}"
+            );
+        }
+    }
+}

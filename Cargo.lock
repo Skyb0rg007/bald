@@ -3243,6 +3243,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-dynamic",
  "bald-gcc-lto-discovery",
  "bald-gcc-lto-route",
  "bald-input",

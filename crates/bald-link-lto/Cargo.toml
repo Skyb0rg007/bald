@@ -7,6 +7,7 @@ edition.workspace = true
 bald-gcc-lto-discovery = { path = "../bald-gcc-lto-discovery" }
 bald-resolve-extract = { path = "../bald-resolve-extract" }
 bald-args-common = { path = "../bald-args-common" }
+bald-dynamic = { path = "../bald-dynamic" }
 anyhow.workspace = true
 bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
 bald-input = { path = "../bald-input" }
