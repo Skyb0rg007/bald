@@ -950,6 +950,13 @@ ones, from COFF objects, import libraries and static archives.
   `/ALTERNATENAME:from=to` fallbacks resolve lazily without overriding real
   or COFF weak definitions. `/FAILIFMISMATCH:key=value` rejects
   ABI-incompatible live objects.
+- `.drectve` (`#pragma comment(linker, ...)`) takes lld-link's image
+  settings, the last of each winning: `/SUBSYSTEM` and `/STACK` replace the
+  command line's (a subsystem version sets the OS version too), `/ENTRY`
+  applies unless the command line names an entry, and `/RELEASE` writes the
+  checksum. Empty `/NODEFAULTLIB:` and `/DEFAULTLIB:` and a section merged
+  into itself do nothing; other options lld-link refuses there (`/HEAP`,
+  `/GUARD`, `/OPT`) are refused too.
 - The exception directory (`.pdata`) is registered and sorted for SEH and C++
   unwinding. The TLS directory points at `_tls_used` when present
   (`__declspec(thread)`), its Characteristics carrying the largest `.tls`

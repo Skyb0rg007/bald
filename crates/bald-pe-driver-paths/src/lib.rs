@@ -170,20 +170,25 @@ pub fn next_pe_default_library(
             if option.eq_ignore_ascii_case(b"nodefaultlib")
                 || option.eq_ignore_ascii_case(b"disallowlib")
             {
-                let Some(name) = value.filter(|name| !name.is_empty()) else {
+                let Some(name) = value else {
                     bail!(
                         "{}: /NODEFAULTLIB is not allowed without a library name in .drectve",
                         object.name
                     );
                 };
+                // lld-link suppresses nothing for an empty name.
+                if name.is_empty() {
+                    continue;
+                }
                 suppressed.insert(cache.resolve(name, dirs, recorder)?.1.clone());
                 continue;
             }
             if !option.eq_ignore_ascii_case(b"defaultlib") {
                 continue;
             }
+            // lld-link loads nothing for an empty name.
             let Some(name) = value.filter(|name| !name.is_empty()) else {
-                bail!("{}: /DEFAULTLIB has an empty library name", object.name);
+                continue;
             };
             let folded = name.iter().map(u8::to_ascii_lowercase).collect::<Vec<_>>();
             if suppress_all || !visited_names.insert(folded) {

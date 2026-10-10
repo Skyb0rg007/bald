@@ -106,11 +106,11 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>, diagnostics: &Diagnostics) 
                 .push(format!("/{}:{}", key.to_ascii_lowercase(), required()?));
         }
         "nodefaultlib" | "disallowlib" => {
+            // lld-link suppresses nothing for an empty name.
             if let Some(name) = value {
-                if name.is_empty() {
-                    bail!("empty library name in {arg}");
+                if !name.is_empty() {
+                    state.pe.directives.push(format!("/nodefaultlib:{name}"));
                 }
-                state.pe.directives.push(format!("/nodefaultlib:{name}"));
             } else {
                 state.pe.no_default_libraries = true;
             }

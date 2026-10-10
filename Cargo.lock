@@ -5693,6 +5693,7 @@ name = "bald-pe-driver-directives"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-pe-values",
  "bald-coff",
 ]
 
@@ -5854,6 +5855,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-output-io",
  "bald-pe-definition",
+ "bald-pe-driver-directives",
  "bald-pe-write-plan",
  "bald-pool-policy",
 ]

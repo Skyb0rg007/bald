@@ -18,6 +18,8 @@ pub struct LoadedInputs<'link> {
     /// lld-link's inferred subsystem, when the command line gave none and
     /// the entry functions decide it.
     pub subsystem: Option<u16>,
+    /// The live objects' `.drectve` image settings.
+    pub settings: bald_pe_driver_directives::ImageSettings,
     pub warnings: Vec<String>,
 }
 

@@ -75,7 +75,11 @@ pub fn load<'link>(
     } else {
         "mainCRTStartup"
     };
-    let lld_link_inference = pe_args.lld_link && pe_args.subsystem.is_none();
+    // `.drectve` may name the entry (unless the command line did) and the
+    // subsystem; it is read again as the live objects change.
+    let mut requested_entry = requested_entry.to_owned();
+    let mut directive_entries = rustc_hash::FxHashSet::default();
+    let mut settings;
     let mut entry = if pe_args.no_entry {
         String::new()
     } else if requested_entry == "_start" {
@@ -383,6 +387,25 @@ pub fn load<'link>(
             &mut lto,
             &mut |name| timer.phase(name),
         )?;
+        settings = directives::image_settings(objects.iter().map(|object| &**object))?;
+        // lld-link: the last `.drectve` /ENTRY, unless the command line
+        // named one. Each is tried once, so an entry whose root drops the
+        // object naming another cannot cycle.
+        if !pe_args.no_entry
+            && (requested_entry == "_start" || directive_entries.contains(&requested_entry))
+            && let Some(name) = settings.entry.clone()
+            && directive_entries.insert(name.clone())
+        {
+            entry = if i386 {
+                i386_entry(&name, false, dll, pe_args.lld_link)
+            } else {
+                name.clone()
+            };
+            requested_entry = name;
+            continue;
+        }
+        let subsystem = settings.subsystem(pe_args.subsystem.as_deref());
+        let lld_link_inference = pe_args.lld_link && subsystem.is_none();
         // Only LLVM bitcode named no machine before: its objects do now.
         if !i386
             && objects
@@ -410,7 +433,7 @@ pub fn load<'link>(
             // libraries: pulling mainCRTStartup for a wmain application
             // otherwise creates an unresolved reference to main.
             let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
-            let startup = if is_gui_subsystem(pe_args.subsystem.as_deref())
+            let startup = if is_gui_subsystem(subsystem)
                 || (lld_link_inference && infer_subsystem(dll, mains) == Some(SUBSYSTEM_GUI))
             {
                 if !mains[2] && mains[3] {
@@ -533,12 +556,13 @@ pub fn load<'link>(
 
     // lld-link infers a missing /SUBSYSTEM from the entry functions defined,
     // lazily or not.
-    let subsystem = if lld_link_inference {
-        let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
-        infer_subsystem(dll, mains)
-    } else {
-        None
-    };
+    let subsystem =
+        if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
+            let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
+            infer_subsystem(dll, mains)
+        } else {
+            None
+        };
     drop(extraction_cache);
     let mut comdats = lto.take_comdats();
     let thin_paths = lto.into_thin_paths();
@@ -585,6 +609,7 @@ pub fn load<'link>(
             explicit_exports,
             auto_import_names: auto_imports.names,
             subsystem,
+            settings,
             warnings,
         },
         compact_arena,

@@ -3,8 +3,8 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
-    P, assert_ok, bald, bald_as_lld_link, contains_bytes, file_has_u64, has, header_field, hex,
-    pe_has_section, pe_section_bytes, readobj, run, run_err, stderr, tools,
+    P, assert_ok, assert_runs_42, bald, bald_as_lld_link, contains_bytes, file_has_u64, has,
+    header_field, hex, pe_has_section, pe_section_bytes, readobj, run, run_err, stderr, tools,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -425,6 +425,70 @@ fn last_debug_option_decides_pdb_dwarf_and_symbol_table() {
         }
     }
     assert!(!t.path("x.pdb").exists());
+}
+
+/// `#pragma comment(linker, ...)` /SUBSYSTEM, /STACK and /RELEASE replace
+/// the command line's (a subsystem version sets the OS version too), and
+/// /ENTRY applies unless the command line names one; empty /NODEFAULTLIB:
+/// and /DEFAULTLIB: and a self /MERGE do nothing. As lld-link.
+#[test]
+fn drectve_image_settings_match_lld_link() {
+    if !tools() {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "pragma.c",
+        "#pragma comment(linker, \"/SUBSYSTEM:WINDOWS,6.2 /STACK:0x300000,0x3000\")\n\
+         #pragma comment(linker, \"/ENTRY:pragma_entry /RELEASE /NODEFAULTLIB: /DEFAULTLIB:\")\n\
+         #pragma comment(linker, \"/MERGE:.text=.text\")\n\
+         int pragma_entry(void){ return 42; }\n\
+         int main(void){ return 7; }\n",
+    );
+    let fields = [
+        "AddressOfEntryPoint",
+        "Subsystem",
+        "MajorOperatingSystemVersion",
+        "MinorOperatingSystemVersion",
+        "MajorSubsystemVersion",
+        "SizeOfStackReserve",
+        "SizeOfStackCommit",
+    ];
+    for (name, options) in [
+        ("plain", &[][..]),
+        (
+            "cli",
+            &[
+                "/entry:main",
+                "/subsystem:console,5.2",
+                "/osversion:10.0",
+                "/stack:0x100000",
+            ][..],
+        ),
+    ] {
+        let out = t.path(&format!("{name}.exe"));
+        let link = |mut command: Command| {
+            run(command
+                .args(["/nologo", "/nodefaultlib"])
+                .args(options)
+                .arg(format!("/out:{}", out.display()))
+                .arg(&object));
+            let values: Vec<String> = fields.iter().map(|f| header_field(&out, f)).collect();
+            let checksum = header_field(&out, "CheckSum");
+            (values, checksum)
+        };
+        let (bald, checksum) = link(bald_as_lld_link(t.dir.path()));
+        assert_ne!(checksum, "0x0", "{name}");
+        assert!(bald[1].contains("WINDOWS_GUI"), "{name}: {bald:?}");
+        assert_eq!(&bald[2..], ["6", "2", "6", "3145728", "12288"], "{name}");
+        if name == "plain" {
+            assert_runs_42(&out);
+        }
+        if has("lld-link") {
+            assert_eq!(bald, link(Command::new("lld-link")).0, "{name}");
+        }
+    }
 }
 
 /// /RELEASE writes the PE checksum; /Brepro replaces the timestamps with a

@@ -21,6 +21,11 @@ pub fn validate(objects: &[bald_coff::CoffObject<'_>]) -> Result<()> {
                     | b"section"
                     | b"merge"
                     | b"disallowlib"
+                    // Image settings, taken by `image_settings`.
+                    | b"entry"
+                    | b"subsystem"
+                    | b"stack"
+                    | b"release"
                     // MinGW auto-export exclusions, as emitted by rustc.
                     | b"exclude-symbols"
                     // GNU common-symbol alignment, applied when commons are laid out.
@@ -46,6 +51,90 @@ pub fn validate(objects: &[bald_coff::CoffObject<'_>]) -> Result<()> {
             .join("; ")
     );
     Ok(())
+}
+
+/// The image settings lld-link takes from `.drectve` (`#pragma
+/// comment(linker, ...)`), the last of each winning.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ImageSettings {
+    /// `/ENTRY`. A command-line `/ENTRY` wins over it.
+    pub entry: Option<String>,
+    /// `/SUBSYSTEM`, which replaces the command line's; `Some(None)` is
+    /// DEFAULT, which leaves the subsystem to inference.
+    pub subsystem: Option<Option<String>>,
+    /// A `/SUBSYSTEM` version, which sets the OS version too.
+    pub subsystem_version: Option<(u16, u16)>,
+    /// `/STACK` reserve and commit, which replace the command line's.
+    pub stack_reserve: Option<u64>,
+    pub stack_commit: Option<u64>,
+    /// `/RELEASE`: write the checksum.
+    pub release: bool,
+}
+
+impl ImageSettings {
+    /// The subsystem name the link uses: the directives', else `command_line`'s.
+    pub fn subsystem<'s>(&'s self, command_line: Option<&'s str>) -> Option<&'s str> {
+        match &self.subsystem {
+            Some(name) => name.as_deref(),
+            None => command_line,
+        }
+    }
+}
+
+/// Read the `/ENTRY`, `/SUBSYSTEM`, `/STACK` and `/RELEASE` directives of
+/// `objects`, in order.
+pub fn image_settings<'o, 'a: 'o>(
+    objects: impl IntoIterator<Item = &'o bald_coff::CoffObject<'a>>,
+) -> Result<ImageSettings> {
+    let mut settings = ImageSettings::default();
+    for object in objects {
+        for (name, value) in object.directives() {
+            // Read on every extraction round: decide without allocating.
+            let Some(kind) = [&b"entry"[..], b"subsystem", b"stack", b"release"]
+                .into_iter()
+                .find(|kind| name.eq_ignore_ascii_case(kind))
+            else {
+                continue;
+            };
+            let value = std::str::from_utf8(value.unwrap_or_default())
+                .with_context(|| format!("{}: directive is not UTF-8", object.name))?;
+            let context = || {
+                format!(
+                    "/{}:{value} in {}",
+                    String::from_utf8_lossy(name),
+                    object.name
+                )
+            };
+            match kind {
+                b"entry" => {
+                    ensure!(
+                        !value.is_empty(),
+                        "{}: missing entry point symbol name",
+                        object.name
+                    );
+                    settings.entry = Some(value.to_owned());
+                }
+                b"subsystem" => {
+                    let (name, version) =
+                        bald_args_pe_values::subsystem(value).with_context(context)?;
+                    settings.subsystem = Some(name);
+                    if version.is_some() {
+                        settings.subsystem_version = version;
+                    }
+                }
+                b"stack" => {
+                    let (reserve, commit) =
+                        bald_args_pe_values::size_pair(value).with_context(context)?;
+                    settings.stack_reserve = Some(reserve);
+                    if commit.is_some() {
+                        settings.stack_commit = commit;
+                    }
+                }
+                _ => settings.release = true,
+            }
+        }
+    }
+    Ok(settings)
 }
 
 /// Add `-exclude-symbols:a,b` directive names to the auto-export exclusions,
@@ -83,6 +172,11 @@ pub fn object(machine: u16, directives: &[String]) -> Result<Vec<u8>> {
         data.extend(std::iter::repeat_n(b'\\', trailing));
         data.extend_from_slice(b"\" ");
     }
+    directive_object(machine, &data)
+}
+
+/// A COFF object whose only section is the `.drectve` `data`.
+fn directive_object(machine: u16, data: &[u8]) -> Result<Vec<u8>> {
     let size = u32::try_from(data.len())?;
     let mut out = vec![0; 60];
     out[0..2].copy_from_slice(&machine.to_le_bytes());
@@ -92,7 +186,7 @@ pub fn object(machine: u16, directives: &[String]) -> Result<Vec<u8>> {
     out[36..40].copy_from_slice(&size.to_le_bytes());
     out[40..44].copy_from_slice(&60u32.to_le_bytes());
     out[56..60].copy_from_slice(&0x0010_0a00u32.to_le_bytes());
-    out.extend_from_slice(&data);
+    out.extend_from_slice(data);
     out.extend_from_slice(&4u32.to_le_bytes());
     Ok(out)
 }
@@ -122,6 +216,28 @@ mod tests {
             parsed.directive_values(b"defaultlib").collect::<Vec<_>>(),
             [b"C:\\Program Files\\a.lib".as_slice(), b"dir\\"]
         );
+    }
+
+    #[test]
+    fn image_settings_take_the_last_of_each_directive() {
+        let data = b" /SUBSYSTEM:WINDOWS,6.2 /STACK:0x300000,0x3000 /ENTRY:a /ENTRY:b \
+            -subsystem:console /stack:0x400000 /RELEASE";
+        let bytes = directive_object(0x8664, data).unwrap();
+        let parsed = bald_coff::CoffObject::parse("pragma.obj", &bytes).unwrap();
+        validate(std::slice::from_ref(&parsed)).unwrap();
+        let settings = image_settings([&parsed]).unwrap();
+        assert_eq!(
+            settings,
+            ImageSettings {
+                entry: Some("b".into()),
+                subsystem: Some(Some("console".into())),
+                subsystem_version: Some((6, 2)),
+                stack_reserve: Some(0x40_0000),
+                stack_commit: Some(0x3000),
+                release: true,
+            }
+        );
+        assert_eq!(settings.subsystem(Some("windows")), Some("console"));
     }
 
     #[test]

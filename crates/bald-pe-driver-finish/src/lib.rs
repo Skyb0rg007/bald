@@ -66,6 +66,7 @@ pub fn finish<'link>(
         explicit_exports,
         auto_import_names,
         subsystem: inferred_subsystem,
+        settings,
         warnings: load_warnings,
     } = loaded;
     directives::validate(&objects)?;
@@ -80,7 +81,8 @@ pub fn finish<'link>(
                 .map(|name| name.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "a.dll".to_string());
-    let subsystem = match pe_args.subsystem.as_deref() {
+    // lld-link: `.drectve` /SUBSYSTEM replaces the command line's.
+    let subsystem = match settings.subsystem(pe_args.subsystem.as_deref()) {
         Some(name) => subsystem_id(name).unwrap_or(SUBSYSTEM_CONSOLE),
         // lld-link infers it from main, wmain, WinMain or wWinMain.
         None if pe_args.lld_link => inferred_subsystem.context("subsystem must be defined")?,
@@ -147,9 +149,16 @@ pub fn finish<'link>(
     // each nonzero definition-file field independently. Thus a definition
     // reserve can replace `--stack` while an omitted commit keeps the command
     // line's commit, and VERSION 0.5 changes only the minor component.
-    let header = gnu_defaults::header(pe_args, machine);
-    let mut stack_reserve = header.stack_reserve;
-    let mut stack_commit = pe_args.stack_commit;
+    let mut header = gnu_defaults::header(pe_args, machine);
+    // `.drectve` /SUBSYSTEM and /STACK replace the command line's; a
+    // subsystem version sets the OS version too.
+    if let Some(version) = settings.subsystem_version {
+        header.subsystem_version = version;
+        header.os_version = version;
+    }
+    let mut stack_reserve = settings.stack_reserve.unwrap_or(header.stack_reserve);
+    let mut stack_commit = settings.stack_commit.unwrap_or(pe_args.stack_commit);
+    let release = pe_args.release || settings.release;
     let mut heap_reserve = pe_args.heap_reserve;
     let mut heap_commit = pe_args.heap_commit;
     let mut image_version = header.image_version;
@@ -179,7 +188,7 @@ pub fn finish<'link>(
     // Patching knows x64 and ARM64 images only: a 32-bit link is full.
     let incremental = incremental
         && !i386
-        && !pe_args.release
+        && !release
         && !pe_args.repro
         && pe_args.order.is_empty()
         && function_pad_min == 0;
@@ -277,7 +286,7 @@ pub fn finish<'link>(
         high_entropy_va: pe_args.high_entropy_va && !i386,
         file_characteristics: lld_options::file_characteristics(pe_args) | header.characteristics,
         dll_characteristics: lld_options::dll_characteristics(pe_args, dll),
-        checksum: pe_args.release,
+        checksum: release,
         repro: pe_args.repro,
         function_pad_min,
         dependent_load_flags: pe_args.dependent_load_flags,

@@ -62,6 +62,11 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
     }
     let mut resolved = Vec::with_capacity(rules.len());
     for (&from, &to) in &rules {
+        // lld-link: merging a section into itself does nothing, though a
+        // chain through it is still a cycle.
+        if from == to {
+            continue;
+        }
         let mut target = to;
         let mut steps = 0;
         while let Some(&next) = rules.get(target) {

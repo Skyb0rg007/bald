@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-pe-values = { path = "../bald-args-pe-values" }
 bald-coff = { path = "../bald-coff" }
 anyhow.workspace = true
 
