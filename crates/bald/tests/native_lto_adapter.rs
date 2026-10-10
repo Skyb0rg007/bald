@@ -277,16 +277,10 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         );
         let inputs = [&*caller, &*helper, &*ir[0], &*ir[1]];
         let modern = path("modern");
-        let missing = command(&inputs, &modern, false).output().unwrap();
-        if macho {
-            // Mach-O falls back to libLTO's own code generators, the only
-            // route to Xcode's libLTO.
-            assert!(missing.status.success(), "{missing:?}");
-            execute(&modern, 42);
-        } else {
-            assert!(!missing.status.success());
-            assert!(String::from_utf8_lossy(&missing.stderr).contains("requires a shared helper"));
-        }
+        // With no helper installed, the one embedded in Bald serves the
+        // matching libLTO.
+        success(&mut command(&inputs, &modern, false));
+        execute(&modern, 42);
         link(&inputs, &modern, true);
         execute(&modern, 42);
         let disassemble = |file: &Path| {
@@ -364,22 +358,16 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
                 "{target}: {restored:?}\n{}",
                 disassemble(&modern)
             );
-            // Without a helper, Mach-O compiles through libLTO itself and
-            // COFF fails; neither may reuse the helper's previous link.
+            // Without an installed helper the embedded one compiles, and the
+            // link may not reuse the installed helper's previous link.
             let without_helper = |out: std::process::Output| {
-                if macho {
-                    assert!(out.status.success(), "{out:?}");
-                    assert!(!String::from_utf8_lossy(&out.stderr).contains("null-link"));
-                    execute(&modern, 42);
-                } else {
-                    assert!(!out.status.success());
-                }
+                assert!(out.status.success(), "{out:?}");
+                assert!(!String::from_utf8_lossy(&out.stderr).contains("null-link"));
+                execute(&modern, 42);
             };
             std::fs::remove_file(&installed_worker).unwrap();
             without_helper(command(&inputs, &modern, true).output().unwrap());
-            if !macho {
-                assert_eq!(std::fs::read(&modern).unwrap(), original);
-            }
+            assert_eq!(calls(&disassemble(&modern)), calls(&new));
             // Changing only the search environment must also invalidate reuse.
             let search_bin = path("search-bin");
             std::fs::create_dir(&search_bin).unwrap();
@@ -389,15 +377,11 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             success(command(&inputs, &modern, true).env("PATH", &search_path));
             assert_eq!(calls(&disassemble(&modern)), calls(&new));
             without_helper(command(&inputs, &modern, true).output().unwrap());
-            if !macho {
-                assert_eq!(calls(&disassemble(&modern)), calls(&new));
-            }
+            assert_eq!(calls(&disassemble(&modern)), calls(&new));
             success(command(&inputs, &modern, true).env("BALD_LTO_ADAPTER", &searched_worker));
             assert_eq!(calls(&disassemble(&modern)), calls(&new));
             without_helper(command(&inputs, &modern, true).output().unwrap());
-            if !macho {
-                assert_eq!(calls(&disassemble(&modern)), calls(&new));
-            }
+            assert_eq!(calls(&disassemble(&modern)), calls(&new));
         }
     }
 }

@@ -197,6 +197,11 @@ impl Options {
                 }
             }
         }
+        // A helper that fails to load is a broken installation, not a missing
+        // one: report it rather than mask it with the embedded helper.
+        if broken {
+            anyhow::bail!(helper_message(version, &rejected));
+        }
         if let Some(path) = bald_lto_built::builtin::helper(version)? {
             probe(&path)?;
             match Compiler::open(&path, runtime) {
@@ -207,15 +212,18 @@ impl Options {
                 }
             }
         }
-        let message = format!("LTO requires a shared helper matching libLTO ({version}); run cargo run --locked -p bald-lto-build -- with the matching --llvm-config and pass --lto-adapter=PATH{}",
-            if rejected.is_empty() { String::new() } else { format!("; rejected: {}", rejected.join(", ")) });
-        // A helper that fails to load is a broken installation, not a missing one.
+        let message = helper_message(version, &rejected);
         if broken {
             anyhow::bail!(message);
         }
         Err(NoMatchingHelper(message).into())
     }
 }
+fn helper_message(version: &str, rejected: &[String]) -> String {
+    format!("LTO requires a shared helper matching libLTO ({version}); run cargo run --locked -p bald-lto-build -- with the matching --llvm-config and pass --lto-adapter=PATH{}",
+        if rejected.is_empty() { String::new() } else { format!("; rejected: {}", rejected.join(", ")) })
+}
+
 /// No helper, or only helpers built for another LLVM: a driver with another
 /// way to compile may use it.
 #[derive(Debug)]
