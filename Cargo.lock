@@ -2047,6 +2047,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-relax",
  "bald-layout-relax-loongarch64",
+ "bald-layout-retain",
  "bald-layout-types",
  "bald-layout-veneer",
  "bald-layout-veneer-view",
@@ -2976,6 +2977,17 @@ dependencies = [
  "bald-reloc-scan-loongarch64",
  "bald-resolve-types",
  "rayon",
+]
+
+[[package]]
+name = "bald-layout-retain"
+version = "0.1.0"
+dependencies = [
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-bin-types",
+ "bald-layout-dyn",
+ "bald-layout-types",
 ]
 
 [[package]]

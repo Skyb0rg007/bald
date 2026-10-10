@@ -17,6 +17,7 @@ use rayon::prelude::*;
 use bald_layout_merge_types::{MergeRoot, OutputSectionId};
 use bald_layout_options::Options;
 use bald_layout_placement::Deletions;
+use bald_layout_retain::{Prepared, Retained};
 use bald_layout_types::Layout;
 
 use bald_layout_errata as errata;
@@ -563,32 +564,6 @@ fn thunked(arch: Arch) -> bool {
     arch.is_aarch64() || arch.is_arm() || arch.is_ppc64() || arch == Arch::Ppc32
 }
 
-/// Binning and shape kept for aarch64 retries.
-struct Retained<'link> {
-    prepared: Option<Prepared<'link>>,
-    /// Erratum passes may need it again: hand out copies.
-    keep: bool,
-}
-
-impl<'link> Retained<'link> {
-    /// The state for the build replacing `replaced`, if still retained.
-    /// Copies carry no merge write plan, so the replaced layout's moves in:
-    /// copying every placement again for the rare shrink retry of a thunked
-    /// link cost more than preparing that retry from scratch.
-    fn take(
-        &mut self,
-        replaced: &mut Layout<'link>,
-        storage: &'link LinkStorage,
-    ) -> Option<Prepared<'link>> {
-        let mut prepared = match self.keep {
-            true => self.prepared.as_ref()?.duplicate(storage),
-            false => self.prepared.take()?,
-        };
-        prepared.bin.merge_writes = std::mem::take(&mut replaced.sections.merge_writes);
-        Some(prepared)
-    }
-}
-
 /// What a build inserts into executable output sections: erratum stub
 /// groups into the binning, then thunk islands.
 #[derive(Clone, Copy)]
@@ -733,25 +708,6 @@ fn relax_layout<'link>(
         prepared,
         relr_size_hint,
     )
-}
-
-/// Everything layout decides before addresses: binning, the relocation
-/// scan's dynamic shape and the rebuilt `.eh_frame`. aarch64 thunk islands
-/// only shift executable placements, so retries can reuse this state.
-struct Prepared<'link> {
-    bin: bald_layout_bin_types::Bin<'link>,
-    shape: bald_layout_dyn::DynShape,
-    jump_sites: Vec<Vec<bald_input_types::SectionRelocationId>>,
-}
-
-impl<'link> Prepared<'link> {
-    fn duplicate(&self, storage: &'link LinkStorage) -> Self {
-        Self {
-            bin: self.bin.duplicate(storage),
-            shape: self.shape.duplicate(),
-            jump_sites: self.jump_sites.clone(),
-        }
-    }
 }
 
 /// Lay out once: bin, shape, then assign addresses, with no stubs.

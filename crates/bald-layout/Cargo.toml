@@ -30,6 +30,7 @@ bald-layout-dyn = { path = "../bald-layout-dyn" }
 bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
 bald-layout-relax = { path = "../bald-layout-relax" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-retain = { path = "../bald-layout-retain" }
 bald-reloc = { path = "../bald-reloc" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-output-io = { path = "../bald-output-io" }

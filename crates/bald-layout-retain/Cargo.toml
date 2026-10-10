@@ -1,0 +1,14 @@
+[package]
+name = "bald-layout-retain"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-bin-types = { path = "../bald-layout-bin-types" }
+bald-layout-dyn = { path = "../bald-layout-dyn" }
+bald-layout-types = { path = "../bald-layout-types" }
+
+[lints]
+workspace = true

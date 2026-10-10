@@ -529,7 +529,15 @@ fn empty_sections_have_an_address_and_alignment_but_take_no_room() {
         &[],
     );
     let values: Vec<u64> = [
-        "got", "got_align", "zs", "zs_align", "mine", "mine_align", "fixed", "data", "after",
+        "got",
+        "got_align",
+        "zs",
+        "zs_align",
+        "mine",
+        "mine_align",
+        "fixed",
+        "data",
+        "after",
         "after_size",
     ]
     .iter()
@@ -600,7 +608,10 @@ fn undefined_sections_and_wrapping_dots_are_errors() {
     for section in [".dynamic", ".eh_frame_hdr", ".plt"] {
         let script = format!("SECTIONS {{ .text : {{ *(.text) }} }}\nx = SIZEOF({section});\n");
         let error = link_err(&t, "unmade", &script, &[]);
-        assert!(error.contains(&format!("undefined section `{section}'")), "{error}");
+        assert!(
+            error.contains(&format!("undefined section `{section}'")),
+            "{error}"
+        );
     }
     // ld reports an undefined section only where it evaluates the name: an
     // untaken `?:` arm and an unused PROVIDE may name anything.
