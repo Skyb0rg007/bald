@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
-use bald_binary_read::{FixedRecord, FixedRecordTable};
+use bald_binary_read::FixedRecord;
 
 const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
@@ -84,9 +84,9 @@ impl<'a> Archive<'a> {
             let stored_size = if external { 0 } else { size };
             let body = bald_ar::member_body(data, body_off, stored_size)
                 .with_context(|| format!("archive member at {off:#x} extends past end of file"))?;
-            let member = if name == "/" || name.is_empty() {
+            let member = if matches!(name, "/" | "/SYM64/" | "") {
                 if !linker_member_seen {
-                    parse_first_linker_member(body, &mut index)?;
+                    parse_first_linker_member(body, &mut index, name == "/SYM64/")?;
                 }
                 linker_member_seen = true;
                 Member::Meta
@@ -130,7 +130,8 @@ impl<'a> Archive<'a> {
                 Member::Meta => "".into(),
                 Member::Thin(path) => path.into(),
                 _ => bald_input_name::stable_input_name(
-                    member_name(name, long_names).unwrap_or(name),
+                    member_name(name, long_names)
+                        .context("invalid or unterminated archive member name")?,
                 ),
             });
             members.push((off as u64, member));
@@ -140,8 +141,11 @@ impl<'a> Archive<'a> {
                 bail!("archive member at {body_off:#x} is missing its alignment byte");
             }
         }
-        let member_offsets: rustc_hash::FxHashSet<u64> =
-            members.iter().map(|(offset, _)| *offset).collect();
+        let member_offsets: rustc_hash::FxHashSet<u64> = members
+            .iter()
+            .filter(|(_, member)| !matches!(member, Member::Meta))
+            .map(|(offset, _)| *offset)
+            .collect();
         if let Some((_, offset)) = index
             .iter()
             .find(|(_, offset)| !member_offsets.contains(offset))
@@ -173,30 +177,41 @@ fn member_name<'a>(field: &'a str, long_names: &'a [u8]) -> Option<&'a str> {
         return Some(field.strip_suffix('/').unwrap_or(field));
     };
     let entry = long_names.get(offset.trim().parse::<usize>().ok()?..)?;
-    let end = bald_ar::long_name_end(entry, 0).unwrap_or(entry.len());
+    let end = bald_ar::long_name_end(entry, 0)?;
     std::str::from_utf8(&entry[..end]).ok()
 }
 
-fn parse_first_linker_member<'a>(body: &'a [u8], index: &mut Vec<(&'a [u8], u64)>) -> Result<()> {
-    let header = FixedRecord::<4>::at(body, 0).context("archive linker member is too small")?;
-    let n = header.u32_be::<0>() as usize;
-    let offsets_start = 4usize;
-    let Some(offsets) = FixedRecordTable::<4>::new(body, offsets_start, n) else {
-        bail!("archive symbol index is truncated");
-    };
-    let names_start = offsets_start + offsets.bytes().len();
-    let mut name_cur = names_start;
-    index.reserve(n);
-    for offset in offsets.iter() {
-        if name_cur >= body.len() {
-            bail!("archive symbol index has fewer than {n} names");
+fn parse_first_linker_member<'a>(
+    body: &'a [u8],
+    index: &mut Vec<(&'a [u8], u64)>,
+    wide: bool,
+) -> Result<()> {
+    let word = |at| {
+        if wide {
+            bald_binary_read::read_u64_be(body, at)
+        } else {
+            bald_binary_read::read_u32_be(body, at).map(u64::from)
         }
-        let moff = offset.u32_be::<0>() as u64;
-        let end = memchr::memchr(0, &body[name_cur..])
-            .map(|p| name_cur + p)
-            .context("archive symbol-index name is not NUL-terminated")?;
-        index.push((&body[name_cur..end], moff));
-        name_cur = end + 1;
+    };
+    let width = if wide { 8 } else { 4 };
+    let count = usize::try_from(word(0).context("archive linker member is too small")?)
+        .context("archive symbol count exceeds memory")?;
+    let names_start = bald_binary_read::array_end(body, width, count, width)
+        .context("archive symbol index is truncated")?;
+    let mut name_cur = names_start;
+    index.reserve(count);
+    for i in 0..count {
+        let offset = word(width + i * width).unwrap();
+        let rest = body
+            .get(name_cur..)
+            .context("archive symbol index has fewer names than offsets")?;
+        let length =
+            memchr::memchr(0, rest).context("archive symbol-index name is not NUL-terminated")?;
+        if length == 0 {
+            bail!("archive symbol index has an empty symbol name");
+        }
+        index.push((&rest[..length], offset));
+        name_cur += length + 1;
     }
     Ok(())
 }
@@ -237,6 +252,9 @@ struct ShortImportRef<'a> {
 
 fn parse_short_import_ref(body: &[u8]) -> Result<ShortImportRef<'_>> {
     let header = FixedRecord::<20>::at(body, 0).context("short import member too small")?;
+    if header.u16_le::<0>() != 0 || header.u16_le::<2>() != 0xffff {
+        bail!("invalid short-import signature");
+    }
     let machine = header.u16_le::<6>();
     if !matches!(
         machine,
