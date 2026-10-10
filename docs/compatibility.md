@@ -517,7 +517,9 @@ their own sections below.
   script names (`.text`, `.rodata`, `.data`, ...) restarts the layout at the
   address, while an orphan (`.farcode`) gets a LOAD of its own and the rest
   of the image stays where it would be without it. An orphan below the image
-  goes first in the file and its LOAD carries the headers. PT_LOADs are
+  goes first in the file and its LOAD carries the headers; so does a named
+  section's below the base (`-Ttext=0x200000`, `-Tdata=0x100000`), and what
+  precedes it in the layout resumes after the headers at the base. PT_LOADs are
   listed in ascending address order. `-Ttext` at (or just above) the image
   base moves the headers and what precedes the text to the page below it.
   Two LOADs sharing a page are refused (GNU ld merges them into one RWX

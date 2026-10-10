@@ -107,10 +107,30 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
     let low: Vec<bool> = (0..segments.len())
         .map(|i| detached[i] && placed[i].is_some_and(|addr| addr < *base))
         .collect();
-    let visits: Vec<usize> = (0..segments.len())
-        .filter(|&i| low[i])
-        .chain((0..segments.len()).filter(|&i| !low[i]))
-        .collect();
+    // Without one, a named section placed below the image (`-Ttext`,
+    // `-Tdata`, `-Tbss` under the base) restarts the layout there, and its
+    // LOAD, the lowest, carries the headers on the page below it: it goes
+    // first in the file, and what precedes it in the order resumes after
+    // the headers at the base, as GNU ld lays it out.
+    let (initial_vaddr, initial_off) = (*vaddr, *off);
+    let named_low = (!headerless && !low.contains(&true))
+        .then(|| {
+            (1..segments.len())
+                .filter(|&i| !detached[i])
+                .filter_map(|i| Some((placed[i]?, i)))
+                .filter(|&(addr, _)| addr < *base)
+                .min()
+        })
+        .flatten()
+        .filter(|&(addr, _)| align_up(initial_off, page) + (addr & (page - 1)) <= addr)
+        .map(|(_, i)| i);
+    let visits: Vec<usize> = match named_low {
+        Some(first) => (first..segments.len()).chain(0..first).collect(),
+        None => (0..segments.len())
+            .filter(|&i| low[i])
+            .chain((0..segments.len()).filter(|&i| !low[i]))
+            .collect(),
+    };
     let mut headers_taken = false;
     let mut resume = false;
     let mut prev_flags = 0;
@@ -118,7 +138,12 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
     for (visit, &seg_idx) in visits.iter().enumerate() {
         let before = (*vaddr, prev_flags);
         let flags = segments[seg_idx].flags;
-        if std::mem::take(&mut resume) {
+        if named_low.is_some() && seg_idx == 0 {
+            // Back from the low sections, the image goes on right after the
+            // headers in memory.
+            *vaddr = initial_vaddr;
+            *off += vaddr.wrapping_sub(*off) & (page - 1);
+        } else if std::mem::take(&mut resume) {
             // Back from the headers' orphan, the image goes on right after
             // the headers in memory.
             *off += vaddr.wrapping_sub(*off) & (page - 1);
@@ -173,10 +198,13 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
             *off = align_up(*off, page) + (addr & (page - 1));
             *vaddr = addr;
         }
-        let takes_headers = visit == 0 && low[seg_idx] && !headerless && *off <= *vaddr;
+        let takes_headers = visit == 0
+            && (low[seg_idx] || named_low == Some(seg_idx))
+            && !headerless
+            && *off <= *vaddr;
         if takes_headers {
             headers_taken = true;
-            resume = true;
+            resume = low[seg_idx];
             *base = *vaddr - *off;
         }
         let leads_headers = takes_headers

@@ -610,3 +610,43 @@ fn an_orphan_placed_below_the_image_loads_first() {
         stderr(&out)
     );
 }
+
+/// A named section placed below the image base (`-Ttext`, `-Tdata`, `-Tbss`
+/// under 0x400000) restarts the layout there, and its LOAD, the lowest,
+/// carries the ELF and program headers on the page below it, first in the
+/// file, as GNU ld lays it out. Loaders that find the program headers from
+/// the first LOAD (qemu-user, kernels before 5.18) crashed when they stayed
+/// at the base.
+#[test]
+fn a_named_section_below_the_image_carries_the_headers() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let qemu = Path::new("/usr/bin/qemu-x86_64-static");
+    for flags in [&["-no-pie"][..], &["-static"]] {
+        for (option, name, addr) in [
+            ("-Wl,-Ttext=0x200000", ".text", 0x20_0000),
+            ("-Wl,-Tdata=0x100000", ".data", 0x10_0000),
+            ("-Wl,-Tbss=0x100000", ".bss", 0x10_0000),
+        ] {
+            let exe = link_via_gcc(&t, "low.c", HELLO, &[flags, &[option]].concat());
+            runs_hello(&exe);
+            let l = assert_loads_apart(&exe);
+            assert_eq!(section(&exe, name).addr, addr);
+            assert_eq!(l[0].offset, 0, "{option}: {l:#x?}");
+            assert!(
+                l[0].vaddr < addr && addr < l[0].vaddr + l[0].memsz,
+                "{option}: {l:#x?}"
+            );
+            if qemu.exists() {
+                let out = std::process::Command::new(qemu).arg(&exe).output().unwrap();
+                assert_eq!(
+                    String::from_utf8_lossy(&out.stdout),
+                    "hi 42 0 3\n",
+                    "{option} {flags:?}: {out:?}"
+                );
+            }
+        }
+    }
+}
