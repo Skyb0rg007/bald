@@ -1,0 +1,57 @@
+use bald_macho_dylib::parse_tbd_text;
+
+fn parse(text: &str) -> bald_error::Result<bald_macho_dylib::MachoDylib> {
+    parse_tbd_text::<true>(text, Some("arm64"), &|_| true)
+}
+
+#[test]
+fn document_targets_apply_to_exports_and_reexported_libraries() {
+    let library = parse("--- !tapi-tbd\ntargets: [ x86_64-macos ]\ninstall-name: /wrong\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ _wrong ]\nreexported-libraries:\n  - targets: [ arm64-macos ]\n    libraries: [ /wrong-dependency ]\n").unwrap();
+    assert!(library.exports.is_empty());
+    assert!(library.reexported.is_empty());
+}
+
+#[test]
+fn target_filters_do_not_leak_into_other_sections_or_documents() {
+    let library = parse("--- !tapi-tbd\ninstall-name: /root\nexports:\n  - targets: [ x86_64-macos ]\n    symbols: [ _wrong ]\nreexports:\n  - symbols: [ _right ]\n--- !tapi-tbd\ninstall-name: /embedded\nexports:\n  - symbols: [ _embedded ]\n").unwrap();
+    assert_eq!(library.exports, [b"_right".to_vec(), b"_embedded".to_vec()]);
+}
+
+#[test]
+fn versions_are_read_without_a_document_marker() {
+    let library =
+        parse("install-name: /root\ncurrent-version: 2.3.4\ncompatibility-version: 1.2\n").unwrap();
+    assert_eq!(library.current_version, 0x20304);
+    assert_eq!(library.compatibility_version, 0x10200);
+}
+
+#[test]
+fn invalid_versions_are_rejected() {
+    for version in ["1.2.3.4", "65536", "1.256", "1.2.256", "garbage", "1..2"] {
+        for key in ["current-version", "compatibility-version"] {
+            let text = format!("--- !tapi-tbd\ninstall-name: /root\n{key}: {version}\n");
+            assert!(parse(&text).is_err(), "accepted {key}: {version}");
+        }
+    }
+}
+
+#[test]
+fn each_document_resets_the_objc_name_format() {
+    let library = parse("--- !tapi-tbd-v2\ninstall-name: /root\n--- !tapi-tbd\ntbd-version: 4\ninstall-name: /embedded\nexports:\n  - symbols: [ _foo ]\n    objc-classes: [ _Swift ]\n").unwrap();
+    assert!(library.exports.contains(&b"_OBJC_CLASS_$__Swift".to_vec()));
+}
+
+#[test]
+fn commas_and_brackets_inside_quoted_names_are_literal() {
+    let library = parse("--- !tapi-tbd\ninstall-name: '/root[lib'\nexports:\n  - symbols: [ '_comma,name', '_bracket[name', '_end]name' ]\n    weak-symbols: [ '_weak' ]\n").unwrap();
+    assert_eq!(library.install_name, "/root[lib");
+    assert_eq!(
+        library.exports,
+        [
+            b"_comma,name".to_vec(),
+            b"_bracket[name".to_vec(),
+            b"_end]name".to_vec(),
+            b"_weak".to_vec()
+        ]
+    );
+}

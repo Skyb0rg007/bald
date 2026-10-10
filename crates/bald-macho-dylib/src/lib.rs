@@ -46,7 +46,7 @@ fn parse_dotted(v: &str) -> Option<u32> {
     let major: u32 = it.next()?.trim().parse().ok()?;
     let minor: u32 = it.next().map_or(Ok(0), |t| t.trim().parse()).ok()?;
     let patch: u32 = it.next().map_or(Ok(0), |t| t.trim().parse()).ok()?;
-    if major > 0xffff || minor > 0xff || patch > 0xff {
+    if it.next().is_some() || major > 0xffff || minor > 0xff || patch > 0xff {
         return None;
     }
     Some((major << 16) | (minor << 8) | patch)
@@ -350,43 +350,94 @@ fn tbd_unquote(value: &str) -> &str {
         .unwrap_or(value)
 }
 
+// Scan delimiters outside quoted YAML scalars. A doubled single quote and
+// backslash-escaped double quote stay inside their scalar.
+fn tbd_delimiters(text: &str, records: bool) -> impl Iterator<Item = usize> + '_ {
+    let bytes = text.as_bytes();
+    let mut offset = 0;
+    let mut quote = 0;
+    let mut depth = 0usize;
+    let mut comment = false;
+    std::iter::from_fn(move || {
+        while offset < bytes.len() {
+            let at = offset;
+            let byte = bytes[offset];
+            offset += 1;
+            if comment && byte != b'\n' {
+                continue;
+            }
+            if quote != 0 {
+                if quote == b'"' && byte == b'\\' {
+                    offset = (offset + 1).min(bytes.len());
+                } else if byte == quote {
+                    if quote == b'\'' && bytes.get(offset) == Some(&quote) {
+                        offset += 1;
+                    } else {
+                        quote = 0;
+                    }
+                }
+                continue;
+            }
+            match byte {
+                b'\'' | b'"' => quote = byte,
+                b'#' if records && (at == 0 || bytes[at - 1].is_ascii_whitespace()) => {
+                    comment = true
+                }
+                b'[' if records => depth += 1,
+                b']' if records => depth = depth.saturating_sub(1),
+                b'\n' if records => {
+                    comment = false;
+                    if depth == 0 {
+                        return Some(at);
+                    }
+                }
+                b',' if !records => return Some(at),
+                _ => {}
+            }
+        }
+        None
+    })
+}
+
 fn tbd_list(value: &str) -> impl Iterator<Item = &str> {
     let inner = value
         .trim()
         .strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
         .unwrap_or(value);
-    inner
-        .split(',')
-        .map(tbd_unquote)
-        .filter(|item| !item.is_empty())
+    let mut delimiters = tbd_delimiters(inner, false);
+    let mut start = 0;
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let end = delimiters.next().unwrap_or_else(|| {
+            done = true;
+            inner.len()
+        });
+        let item = tbd_unquote(&inner[start..end]);
+        start = end + 1;
+        Some(item)
+    })
+    .filter(|item| !item.is_empty())
 }
 
 fn tbd_records(text: &str) -> impl Iterator<Item = &str> {
-    let bytes = text.as_bytes();
-    let mut start = 0usize;
-    let mut depth = 0i32;
-    let mut specials = memchr::memchr3_iter(b'[', b']', b'\n', bytes);
+    let mut delimiters = tbd_delimiters(text, true);
+    let mut start = 0;
+    let mut done = false;
     std::iter::from_fn(move || {
-        for offset in specials.by_ref() {
-            match bytes[offset] {
-                b'[' => depth += 1,
-                b']' => depth = (depth - 1).max(0),
-                b'\n' if depth == 0 => {
-                    let record = &text[start..offset];
-                    start = offset + 1;
-                    return Some(record);
-                }
-                _ => {}
-            }
+        if done {
+            return None;
         }
-        if start < bytes.len() {
-            let record = &text[start..];
-            start = bytes.len();
-            Some(record)
-        } else {
-            None
-        }
+        let end = delimiters.next().unwrap_or_else(|| {
+            done = true;
+            text.len()
+        });
+        let record = &text[start..end];
+        start = end + 1;
+        Some(record)
     })
 }
 
@@ -458,6 +509,8 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
             in_reex_libs = false;
             doc_index += 1;
             document_live = true;
+            entry_live = true;
+            tbd_version = 4;
             // `--- !tapi-tbd-v2` / `-v3`; a bare `--- !tapi-tbd` carries its
             // version in the `tbd-version:` key below.
             if let Some(v) = line.split("!tapi-tbd-v").nth(1)
@@ -470,6 +523,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         let trimmed = line.trim_start();
         let top_level = !line.starts_with(' ') && !trimmed.starts_with('-');
         if top_level {
+            entry_live = true;
             in_exports = matches!(trimmed, "exports:" | "reexports:");
             in_reex_libs = trimmed == "reexported-libraries:";
             if let Some(v) = trimmed.strip_prefix("tbd-version:")
@@ -490,22 +544,28 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
             // them at load time. Written dotted-decimal, and a stub may give
             // only a major ("1319"). FIRST DOCUMENT only: the later ones
             // describe the libraries it re-exports.
-            if doc_index == 0 {
+            if doc_index <= 0 {
                 if let Some(v) = trimmed.strip_prefix("current-version:") {
-                    tbd_current = parse_dotted(tbd_unquote(v));
+                    tbd_current =
+                        Some(parse_dotted(tbd_unquote(v)).context("invalid current-version")?);
                 }
                 if let Some(v) = trimmed.strip_prefix("compatibility-version:") {
-                    tbd_compat = parse_dotted(tbd_unquote(v));
+                    tbd_compat = Some(
+                        parse_dotted(tbd_unquote(v)).context("invalid compatibility-version")?,
+                    );
                 }
             }
             continue;
         }
         if in_reex_libs {
+            if trimmed.starts_with("- ") {
+                entry_live = true;
+            }
             let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
             if let Some((key, value)) = body.split_once(':') {
                 match key.trim() {
                     "targets" | "archs" => entry_live = arch_matches(value),
-                    "libraries" if entry_live => {
+                    "libraries" if document_live && entry_live => {
                         reexported.extend(tbd_list(value).map(str::to_string))
                     }
                     _ => {}
@@ -518,13 +578,16 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         }
         // Inside an exports block: entries start with "- "; keys may sit on
         // the same line as the dash.
+        if trimmed.starts_with("- ") {
+            entry_live = true;
+        }
         let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
         let Some((key, value)) = body.split_once(':') else {
             continue;
         };
         match key.trim() {
             "targets" | "archs" => entry_live = arch_matches(value),
-            "weak-symbols" | "weak-def-symbols" if entry_live && EXPORTS => {
+            "weak-symbols" | "weak-def-symbols" if document_live && entry_live && EXPORTS => {
                 for name in tbd_list(value) {
                     weak_exports.push(name.as_bytes().to_vec());
                     if keep(name.as_bytes()) {
@@ -532,14 +595,14 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
                     }
                 }
             }
-            "symbols" | "thread-local-symbols" if entry_live && EXPORTS => {
+            "symbols" | "thread-local-symbols" if document_live && entry_live && EXPORTS => {
                 for name in tbd_list(value) {
                     if keep(name.as_bytes()) {
                         exports.push(name.as_bytes().to_vec());
                     }
                 }
             }
-            "objc-classes" if entry_live && EXPORTS => {
+            "objc-classes" if document_live && entry_live && EXPORTS => {
                 for name in tbd_list(value) {
                     let name = objc_name(name, tbd_version);
                     for v in [
@@ -552,7 +615,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
                     }
                 }
             }
-            key @ ("objc-ivars" | "objc-eh-types") if entry_live && EXPORTS => {
+            key @ ("objc-ivars" | "objc-eh-types") if document_live && entry_live && EXPORTS => {
                 let prefix = if key == "objc-ivars" {
                     "_OBJC_IVAR_$_"
                 } else {
