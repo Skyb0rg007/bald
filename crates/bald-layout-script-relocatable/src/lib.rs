@@ -28,6 +28,7 @@ pub fn assign(
     sc: &Sections,
     bin: &mut Bin<'_>,
     resolution: &Resolution<'_>,
+    files: &[bald_input_types::FileRef<'_>],
     page: u64,
     address_mask: u64,
 ) -> Result<Symbols> {
@@ -58,11 +59,13 @@ pub fn assign(
         .iter()
         .map(|d| (d.assignment, d.offset))
         .collect();
-    let no_object_symbols = FxHashMap::default();
+    let mut object_symbols =
+        bald_layout_script_state::object_symbols(Some(sc), resolution, files, &bin.placements);
     let linker_made = bald_layout_bin_script::linker_made(outsecs);
     let mut previous: Option<Symbols> = None;
     let mut snapshot = FxHashMap::default();
     for _ in 0..8 {
+        bald_layout_script_state::refresh_objsyms(&mut object_symbols, &bin.placements);
         let pass = bald_layout_script_walk::one_pass(
             outsecs,
             &mut bin.placements,
@@ -71,7 +74,7 @@ pub fn assign(
                     sections: sc,
                     order: &order,
                     script_dots: &bin.script_dots,
-                    object_symbols: &no_object_symbols,
+                    object_symbols: &object_symbols,
                     provided_symbols: provided,
                     base: 0,
                     page,

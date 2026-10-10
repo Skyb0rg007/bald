@@ -712,7 +712,14 @@ pub fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
     let ident = val
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'));
-    let rhs = match parse_u64(val) {
+    let digits = val.strip_prefix('+').unwrap_or(val);
+    let number =
+        if digits.len() > 1 && digits.starts_with('0') && !digits[1..].starts_with(['x', 'X']) {
+            u64::from_str_radix(&digits[1..], 8)
+        } else {
+            parse_u64(val)
+        };
+    let rhs = match number {
         Ok(n) => DefsymRhs::Abs(n),
         Err(_) if ident && !val.starts_with(|c: char| c.is_ascii_digit()) && val != "." => {
             DefsymRhs::Alias(val.to_string())
@@ -724,12 +731,39 @@ pub fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
 
 /// Record one `--defsym` on the state its kind of value belongs to.
 pub fn push_defsym(state: &mut bald_args_state::ElfDynamicState, text: &str) -> Result<()> {
+    use bald_args_state::DefsymKind;
     match parse_defsym(text)? {
-        (n, DefsymRhs::Abs(v)) => state.defsyms.push((n, v)),
-        (n, DefsymRhs::Alias(a)) => state.defsym_aliases.push((n, a)),
-        (n, DefsymRhs::Expr(e)) => state.defsym_exprs.push((n, e)),
+        (n, DefsymRhs::Abs(v)) => {
+            record_defsym(state, DefsymKind::Absolute, state.defsyms.len());
+            state.defsyms.push((n, v));
+        }
+        (n, DefsymRhs::Alias(a)) => {
+            record_defsym(state, DefsymKind::Alias, state.defsym_aliases.len());
+            state.defsym_aliases.push((n, a));
+        }
+        (n, DefsymRhs::Expr(e)) => {
+            record_defsym(state, DefsymKind::Expression, state.defsym_exprs.len());
+            state.defsym_exprs.push((n, e));
+        }
     }
     Ok(())
+}
+
+fn record_defsym(
+    state: &mut bald_args_state::ElfDynamicState,
+    kind: bald_args_state::DefsymKind,
+    index: usize,
+) {
+    use bald_args_state::DefsymKind;
+    if state.defsym_order.is_empty() {
+        if kind == DefsymKind::Absolute {
+            return;
+        }
+        state
+            .defsym_order
+            .extend((0..state.defsyms.len()).map(|index| (DefsymKind::Absolute, index)));
+    }
+    state.defsym_order.push((kind, index));
 }
 
 pub fn check_oformat(name: &str) -> Result<Option<bald_args_elf::RawFormat>> {

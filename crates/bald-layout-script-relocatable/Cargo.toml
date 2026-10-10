@@ -16,6 +16,7 @@ bald-layout-script-walk = { path = "../bald-layout-script-walk" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+bald-input-types = { path = "../bald-input-types" }
 
 [lints]
 workspace = true

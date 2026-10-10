@@ -253,6 +253,13 @@ impl ElfLinkState {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DefsymKind {
+    Absolute,
+    Alias,
+    Expression,
+}
+
 pub struct ElfDynamicState {
     pub rpath_link: Vec<String>,
     pub legacy_rpath: bool,
@@ -273,6 +280,9 @@ pub struct ElfDynamicState {
     /// `--defsym name=expr` with any other expression: (name, expr text),
     /// assignments the link's script evaluates.
     pub defsym_exprs: Vec<(String, String)>,
+    /// Argument order across the three storage paths. Empty for the ordinary
+    /// all-numeric case, whose injection loop already applies last-wins order.
+    pub defsym_order: Vec<(DefsymKind, usize)>,
     pub bsymbolic: Bsymbolic,
     pub undefined: Vec<String>,
     pub require_defined: Vec<String>,
@@ -483,6 +493,7 @@ impl Default for ElfDynamicState {
             defsyms: Vec::new(),
             defsym_aliases: Vec::new(),
             defsym_exprs: Vec::new(),
+            defsym_order: Vec::new(),
             bsymbolic: Bsymbolic::Off,
             undefined: Vec::new(),
             require_defined: Vec::new(),

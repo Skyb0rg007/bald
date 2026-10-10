@@ -857,3 +857,63 @@ fn memory_regions_read_earlier_regions() {
     let data = data.iter().find(|s| s.0 == ".data").unwrap();
     assert_eq!(data.1, 0x410000);
 }
+
+fn check_relocatable_object_reference(source: &str, expected: i32) {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let object = t.obj("referenced.s", source, &[]);
+    let script = write_file(
+        &t,
+        "reference.ld",
+        "SECTIONS { .text : { *(.text) } .data : { *(.data) } } result = datum;",
+    );
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        let partial = t.path("reference-partial.o");
+        assert_success(
+            &std::process::Command::new(&linker)
+                .args(["-r", "-T"])
+                .arg(&script)
+                .arg("-o")
+                .arg(&partial)
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        for consumer in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("reference.out");
+            assert_success(
+                &std::process::Command::new(consumer)
+                    .arg("-o")
+                    .arg(&output)
+                    .arg(&partial)
+                    .output()
+                    .unwrap(),
+            );
+            assert_eq!(
+                std::process::Command::new(output).status().unwrap().code(),
+                Some(expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn relocatable_scripts_can_read_absolute_object_symbols() {
+    check_relocatable_object_reference(
+        ".text\n.globl _start\n_start: mov $result,%edi\n mov $60,%eax\n syscall\n.globl datum\n.set datum,67\n",
+        67,
+    );
+}
+
+#[test]
+fn relocatable_scripts_keep_section_relative_object_references() {
+    check_relocatable_object_reference(
+        ".text\n.globl _start\n_start: mov result(%rip),%edi\n mov $60,%eax\n syscall\n.data\n.quad 0\n.globl datum\ndatum: .long 42\n",
+        42,
+    );
+}

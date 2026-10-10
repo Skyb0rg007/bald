@@ -6,11 +6,13 @@ edition.workspace = true
 [dependencies]
 bald-chroot = { path = "../bald-chroot" }
 anyhow.workspace = true
+rustc-hash.workspace = true
 bald-error = { path = "../bald-error" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-input-script = { path = "../bald-input-script" }
 bald-args-values = { path = "../bald-args-values" }
+bald-args-state = { path = "../bald-args-state" }
 bald-script = { path = "../bald-script" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-decls = { path = "../bald-script-decls" }

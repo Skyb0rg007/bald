@@ -376,6 +376,7 @@ pub fn finish_link_expanded<'link>(
                     sc,
                     &mut bin,
                     &resolution,
+                    &files,
                     page,
                     mask,
                 )?)

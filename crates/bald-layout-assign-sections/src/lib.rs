@@ -6,9 +6,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS};
+use bald_elf::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE};
 use bald_elf_abi::Phdr;
-use bald_input_types::{FileRef, InputSectionId};
+use bald_input_types::FileRef;
 use bald_layout_assign_state::{
     Prepared, PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSymbols,
     PreparedSynthetic,
@@ -176,48 +176,6 @@ fn report_orphans(
         )));
     }
     Ok(())
-}
-
-fn script_object_symbols(
-    sc: Option<&Sections>,
-    resolution: &Resolution,
-    files: &[FileRef],
-    placements: &[&mut [Placement]],
-) -> FxHashMap<Vec<u8>, ObjSym> {
-    let Some(sc) = sc else {
-        return FxHashMap::default();
-    };
-    sc.symbol_refs()
-        .into_iter()
-        .filter_map(|name| {
-            let g = resolution.lookup(name.as_bytes())?;
-            let value = match g.def {
-                Definition::Absolute(value) => ObjSym::Abs(value),
-                Definition::Section(reference) => {
-                    let object = &files[reference.file.index()];
-                    let symbol = object.symbols.get(reference.sym.index())?;
-                    if symbol.st_shndx == SHN_ABS {
-                        ObjSym::Abs(symbol.st_value)
-                    } else {
-                        let placement =
-                            placements[reference.file.index()].get(symbol.st_shndx as usize)?;
-                        let sec = placement.out_sec.output_section()?;
-                        ObjSym::Sec {
-                            sec,
-                            off: placement.offset + symbol.st_value,
-                            input: InputSectionId::from_u32(
-                                reference.file.get(),
-                                symbol.st_shndx as u32,
-                            ),
-                            val: symbol.st_value,
-                        }
-                    }
-                }
-                _ => return None,
-            };
-            Some((name.as_bytes().to_vec(), value))
-        })
-        .collect()
 }
 
 struct AddressInputs<'a, 'opts, 'link> {
@@ -655,7 +613,8 @@ pub fn prepare<'link>(
     // are captured as (output section, offset) so every pass of the walk
     // reads the address that pass assigned, and the values converge with the
     // layout instead of lagging one iteration behind it.
-    let script_objsyms = script_object_symbols(opts.script, resolution, files, &placements);
+    let script_objsyms =
+        bald_layout_script_state::object_symbols(opts.script, resolution, files, &placements);
     // A SECTIONS command owns the allocated image: which sections exist, in
     // what order, at what address, in which segments, and what the symbols
     // it assigns are worth.

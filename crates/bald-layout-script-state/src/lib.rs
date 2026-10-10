@@ -3,12 +3,14 @@
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
-use bald_input_types::InputSectionId;
+use bald_elf::SHN_ABS;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::{
     LinkerMade, MemoryRegionUsage, ReplayOut, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite,
 };
+use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::eval::SymbolSection;
 use bald_script_expr::{AssignId, Env};
 use bald_script_sections::Sections;
@@ -650,4 +652,46 @@ pub fn validate(
         }
     }
     Ok(())
+}
+
+pub fn object_symbols(
+    sc: Option<&Sections>,
+    resolution: &Resolution,
+    files: &[FileRef],
+    placements: &[&mut [Placement]],
+) -> FxHashMap<Vec<u8>, ObjSym> {
+    let Some(sc) = sc else {
+        return FxHashMap::default();
+    };
+    sc.symbol_refs()
+        .into_iter()
+        .filter_map(|name| {
+            let g = resolution.lookup(name.as_bytes())?;
+            let value = match g.def {
+                Definition::Absolute(value) => ObjSym::Abs(value),
+                Definition::Section(reference) => {
+                    let object = &files[reference.file.index()];
+                    let symbol = object.symbols.get(reference.sym.index())?;
+                    if symbol.st_shndx == SHN_ABS {
+                        ObjSym::Abs(symbol.st_value)
+                    } else {
+                        let placement =
+                            placements[reference.file.index()].get(symbol.st_shndx as usize)?;
+                        let sec = placement.out_sec.output_section()?;
+                        ObjSym::Sec {
+                            sec,
+                            off: placement.offset + symbol.st_value,
+                            input: InputSectionId::from_u32(
+                                reference.file.get(),
+                                symbol.st_shndx as u32,
+                            ),
+                            val: symbol.st_value,
+                        }
+                    }
+                }
+                _ => return None,
+            };
+            Some((name.as_bytes().to_vec(), value))
+        })
+        .collect()
 }

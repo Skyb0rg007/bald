@@ -1492,3 +1492,124 @@ fn copy_aliases_stay_with_their_provider_across_many_imports() {
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 }
+
+fn check_defsym_order(options: &[&str], expected: i32, partial: bool) {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj("ordered.s", ".text\n.globl _start\n_start: mov $result,%edi\n mov $60,%eax\n syscall\n.globl target\n.set target,3\n", &[]);
+    for linker in ["ld".as_ref(), bald_executable().as_os_str()] {
+        let output = t.path("ordered.out");
+        let input = if partial {
+            let input = t.path("ordered-partial.o");
+            output_ok(
+                Command::new(linker)
+                    .args(["-r", "-o"])
+                    .arg(&input)
+                    .args(options)
+                    .arg(&object),
+                "ordered partial link",
+            );
+            input
+        } else {
+            object.clone()
+        };
+        let mut command = Command::new(linker);
+        command.arg("-o").arg(&output).arg(input);
+        if !partial {
+            command.args(options);
+        }
+        output_ok(&mut command, "ordered final link");
+        assert_eq!(run(&output).status.code(), Some(expected));
+    }
+}
+
+#[test]
+fn defsym_alias_followed_by_constant_uses_the_later_value() {
+    for partial in [false, true] {
+        check_defsym_order(&["--defsym=result=target", "--defsym=result=2"], 2, partial);
+    }
+}
+
+#[test]
+fn defsym_expression_followed_by_constant_uses_the_later_value() {
+    check_defsym_order(&["--defsym=result=target+1", "--defsym=result=2"], 2, false);
+}
+
+#[test]
+fn defsym_alias_and_expression_overrides_follow_argument_order() {
+    check_defsym_order(
+        &["--defsym=result=target", "--defsym=result=target+1"],
+        4,
+        false,
+    );
+    check_defsym_order(
+        &["--defsym=result=target+1", "--defsym=result=target"],
+        3,
+        false,
+    );
+    check_defsym_order(
+        &["--defsym=result=target+1", "--defsym=result=(2+3)"],
+        5,
+        false,
+    );
+}
+
+#[test]
+fn defsym_alias_captures_the_value_at_its_assignment() {
+    for partial in [false, true] {
+        check_defsym_order(
+            &[
+                "--defsym=value=1",
+                "--defsym=result=value",
+                "--defsym=value=2",
+            ],
+            1,
+            partial,
+        );
+    }
+}
+
+#[test]
+fn defsym_expression_captures_the_value_at_its_assignment() {
+    check_defsym_order(
+        &[
+            "--defsym=value=1",
+            "--defsym=result=value+1",
+            "--defsym=value=2",
+        ],
+        2,
+        false,
+    );
+}
+
+#[test]
+fn defsym_self_updates_settle_from_the_earlier_assignment() {
+    check_defsym_order(&["--defsym=result=1", "--defsym=result=result+1"], 2, false);
+    check_defsym_order(
+        &["--defsym=result=target", "--defsym=result=result+1"],
+        4,
+        false,
+    );
+}
+
+#[test]
+fn octal_defsym_values_reach_the_running_program() {
+    for partial in [false, true] {
+        check_defsym_order(&["--defsym=result=020"], 16, partial);
+        check_defsym_order(&["--defsym=result=+020"], 16, partial);
+    }
+}
+
+#[test]
+fn overwritten_undefined_defsym_targets_are_still_errors() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("undefined.s", ".text\n.globl _start\n_start: ret\n", &[]);
+    let (_, output) = t.link(&["--defsym=result=missing", "--defsym=result=2"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing"));
+}

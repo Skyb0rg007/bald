@@ -346,6 +346,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-elf",
+ "bald-args-state",
  "bald-args-values",
  "bald-chroot",
  "bald-error",
@@ -357,6 +358,7 @@ dependencies = [
  "bald-script-sort-section",
  "bald-script-types",
  "bald-version-script",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -3070,6 +3072,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-input-types",
  "bald-layout-bin-script",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
@@ -3105,6 +3108,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
+ "bald-resolve-types",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",

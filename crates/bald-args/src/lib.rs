@@ -226,13 +226,18 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.common.output = PathBuf::from(output);
     }
     let dynamic = &mut state.elf_dynamic;
+    let ordered_defsyms_only = bald_args_script::ordered_defsym_assignments(
+        &mut state.script.script_sections,
+        dynamic,
+        state.common.relocatable,
+    )?;
     state.script.defsyms_only = bald_args_script::add_defsym_assignments(
         &mut state.script.script_sections,
         &dynamic.defsym_exprs,
         &mut dynamic.defsyms,
         &mut dynamic.defsym_aliases,
         state.common.relocatable,
-    )?;
+    )? || ordered_defsyms_only;
     if let (Some(size), Some(sections)) = (
         state.elf_link.z.common_page_size,
         state.script.script_sections.as_mut(),
@@ -551,6 +556,7 @@ fn build_elf_args(
         defsyms,
         defsym_aliases,
         defsym_exprs: _,
+        defsym_order: _,
         bsymbolic,
         undefined,
         require_defined,
