@@ -705,7 +705,11 @@ their own sections below.
   new timestamps), the link validates the stored proof (command-line hash,
   every opened file's identity, every failed library-search probe, the
   output's size, mtime, ctime, inode and device, so an in-place edit that
-  puts the mtime back still relinks; Windows has no ctime to check) and
+  puts the mtime back still relinks; Windows has no ctime to check. The
+  kernel stamps ctime from a coarse clock, so an edit that restores the
+  mtime within the same clock tick as the link's last write, usually a
+  millisecond, still matches; bald does not wait the tick out on every
+  link to close that window) and
   stops. Repeated warm invocations reuse the retained worker pool. A null
   link or patch writes `--dependency-file` from the inputs the cache
   recorded; options that report what reading the inputs finds

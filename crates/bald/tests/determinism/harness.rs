@@ -259,8 +259,14 @@ fn garbage(len: usize, seed: u64) -> Vec<u8> {
 }
 
 /// Overwrite `path` with garbage of `len` bytes, keeping its mtime when
-/// `keep_mtime` (a build tool that restores timestamps).
+/// `keep_mtime` (a build tool that restores timestamps). An edit that
+/// restores the mtime within the clock tick of the link's last write keeps
+/// the old ctime too, which bald documents as undetectable, so that case
+/// first waits longer than any kernel's tick.
 fn clobber(path: &Path, len: usize, keep_mtime: bool) {
+    if keep_mtime {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     let mtime: Option<SystemTime> = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     std::fs::write(path, garbage(len, len as u64)).unwrap();
     if keep_mtime && let Some(mtime) = mtime {
