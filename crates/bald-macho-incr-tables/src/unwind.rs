@@ -2,14 +2,14 @@
 //! the changed objects' old functions' entries dropped and their new ones
 //! added, in the room the incremental layout kept.
 
-use bald_binary_read::{read_u16_le, read_u32_le};
+use bald_binary_read::{read_u16_le, read_u32_le, read_u64_le};
 use bald_macho_ids::{InputSymbolId, ObjectId, OutputSectionId, PersonalityId, SymbolId};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
 use bald_macho_incr_place::place::Mini;
 use bald_macho_names::NameId;
 use bald_macho_unwind::{Fde, UnwindEntry};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 const REGULAR_PAGE: u32 = 2;
 const HAS_LSDA: u32 = 0x4000_0000;
@@ -83,19 +83,35 @@ pub fn rewrite(
     // The changed objects' personalities, by the GOT slot the array names.
     let mut personality_indices: FxHashMap<NameId, PersonalityId> = FxHashMap::default();
     for (object_index, object) in mini.objects.iter().enumerate() {
+        // Section relocations repeat the same personality across handlers.
+        // Resolve each pointer once, rather than scanning the symbol table
+        // once per handler. Extern relocations need no cache or symbol scan.
+        let mut local_personalities = FxHashSet::default();
         for section in object
             .sections
             .iter()
             .filter(|section| section.sectname == "__compact_unwind")
         {
-            for relocation in section
-                .relocs
-                .iter()
-                .filter(|r| r.r_address % 32 == 16 && r.is_extern())
-            {
+            for relocation in section.relocs.iter().filter(|r| r.r_address % 32 == 16) {
+                let symbol = if relocation.is_extern() {
+                    SymbolId::from_raw(relocation.symbolnum())
+                } else {
+                    let bytes = object.section_bytes(section);
+                    let address = usize::try_from(relocation.r_address)
+                        .ok()
+                        .and_then(|at| read_u64_le(bytes, at))
+                        .ok_or("a changed object's personality pointer is unreadable")?;
+                    let key = (relocation.symbolnum(), relocation.field_width(), address);
+                    if !local_personalities.insert(key) {
+                        continue;
+                    }
+                    object
+                        .pointer_symbol(bytes, relocation)
+                        .ok_or("a changed object's personality has no external symbol")?
+                };
                 let name = mini.object_names.get(InputSymbolId::new(
                     ObjectId::from_usize_unchecked(object_index),
-                    SymbolId::from_raw(relocation.symbolnum()),
+                    symbol,
                 ));
                 let slot = (mini.imports.got.get(&name))
                     .or_else(|| mini.imports.local_got.get(&name))

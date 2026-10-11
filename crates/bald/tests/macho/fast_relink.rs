@@ -130,6 +130,118 @@ fn patched(stats: &str) -> bool {
     stats.contains("patch-link")
 }
 
+/// A personality defined beside its handler is named by section in clang's
+/// compact-unwind record. Patching must keep its index, as a full link does.
+#[test]
+fn incremental_local_personalities_keep_their_unwind_indices() {
+    use bald_test_support_macho::macho::{have_clangxx, sym_addr};
+
+    if !have_tools() || !have_clangxx() {
+        return;
+    }
+    for chained in [false, true] {
+        let t = Md::new();
+        let link = |cached: bool, object: &Path| {
+            let dir = t.path(if cached { "cached" } else { "scratch" });
+            std::fs::create_dir_all(&dir).unwrap();
+            let output = dir.join("personality.dylib");
+            let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args([
+                    "--incremental",
+                    "--no-fork",
+                    "--stats",
+                    "-dylib",
+                    "-install_name",
+                    "/usr/lib/personality.dylib",
+                    "-arch",
+                    "arm64",
+                    "-platform_version",
+                    "macos",
+                    if chained { "14" } else { "11" },
+                    if chained { "14" } else { "11" },
+                    "-undefined",
+                    "dynamic_lookup",
+                ])
+                .arg(object)
+                .arg("-o")
+                .arg(&output)
+                .env(
+                    "BALD_CACHE",
+                    if cached {
+                        t.path("cache")
+                    } else {
+                        PathBuf::from("0")
+                    },
+                )
+                .output()
+                .unwrap();
+            assert_success(&result, "personality relink");
+            (output, String::from_utf8_lossy(&result.stderr).into_owned())
+        };
+        let encoding = |image: &Path, symbol: &str| {
+            let user = sym_addr(image, symbol);
+            let text = objdump(&["--macho", "--unwind-info"], image);
+            text.lines()
+                .find_map(|line| {
+                    let (_, values) = line.split_once("function offset=0x")?;
+                    let (address, encoding) = values.split_once(", encoding=0x")?;
+                    (u64::from_str_radix(address, 16).ok()? == user)
+                        .then(|| u32::from_str_radix(encoding, 16).unwrap())
+                })
+                .unwrap_or_else(|| panic!("no user unwind entry: {text}"))
+        };
+        for (index, body) in [
+            "return 1;",
+            "return 2;",
+            "volatile int y = x; return y + 3;",
+            "return 4;",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let object = t.compile(
+                &["clang++", "-target", "arm64-apple-macos11"], "personality.cpp",
+                &format!(
+                    "extern \"C\" int __gxx_personality_v0(int,int,unsigned long,void*,void*) {{ return 0; }}\n\
+                     void may_throw(int);\n\
+                     int user(int x) {{ try {{ may_throw(x); }} catch (int i) {{ return i; }} {body} }}\n\
+                     int other(int x) {{ try {{ may_throw(x + 1); }} catch (int i) {{ return i + 1; }} {body} }}\n"
+                ), &["-O2"],
+            );
+            let relocations = objdump(&["--macho", "--reloc"], &object);
+            let compact = relocations.split("(__LD,__compact_unwind)").nth(1).unwrap();
+            assert!(
+                compact.lines().any(|line| {
+                    let words: Vec<_> = line.split_whitespace().collect();
+                    words
+                        .first()
+                        .and_then(|address| u32::from_str_radix(address, 16).ok())
+                        .is_some_and(|address| address % 32 == 16)
+                        && words.windows(2).any(|pair| pair == ["False", "UNSIGND"])
+                }),
+                "fixture must name its personality by section"
+            );
+            let (output, stats) = link(true, &object);
+            if index > 0 {
+                assert!(patched(&stats), "{stats}");
+            }
+            let (scratch, _) = link(false, &object);
+            let symbols = ["__Z4useri", "__Z5otheri"];
+            let encodings = symbols.map(|symbol| encoding(&output, symbol));
+            for (symbol, patched_encoding) in symbols.into_iter().zip(encodings) {
+                assert_eq!(patched_encoding & 0x3000_0000, 0x1000_0000, "{stats}");
+                assert_eq!(
+                    patched_encoding & 0xff00_0000,
+                    encoding(&scratch, symbol) & 0xff00_0000
+                );
+            }
+            let (_, stats) = link(true, &object);
+            assert!(stats.contains("null-link"), "{stats}");
+            assert_eq!(symbols.map(|symbol| encoding(&output, symbol)), encodings);
+        }
+    }
+}
+
 #[test]
 fn same_size_edits_patch_loose_objects_and_archive_members() {
     let Some(p) = Project::new() else { return };
