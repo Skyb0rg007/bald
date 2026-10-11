@@ -8,7 +8,9 @@ use bald_macho_ids::{AtomId, GlobalId, InputSymbolId, OutputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::diagnostic_symbol;
 use bald_macho_rel_support::{OutSect, Strtab, append_debug_map, indr_target};
-use bald_macho_types::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_DEF, N_WEAK_REF, Nlist64};
+use bald_macho_types::{
+    N_ABS, N_EXT, N_INDR, N_PEXT, N_SECT, N_UNDF, N_WEAK_DEF, N_WEAK_REF, Nlist64,
+};
 use bald_ragged_table::RaggedTable;
 
 const CU_RECORD: u64 = 32;
@@ -21,7 +23,8 @@ struct Global {
     /// (`N_WEAK_DEF | N_WEAK_REF`): one that is not makes the merged one
     /// visible, as in ld64.
     can_be_hidden: bool,
-    common: Option<(u64, u32)>,
+    /// Size, alignment and whether every common definition is private.
+    common: Option<(u64, u32, bool)>,
     weak_ref: bool,
 }
 
@@ -73,8 +76,12 @@ pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlo
             if sym.is_common() {
                 let align = sym.comm_align();
                 g.common = Some(match g.common {
-                    Some((sz, al)) => (sz.max(sym.n_value), al.max(align)),
-                    None => (sym.n_value, align),
+                    Some((sz, al, private)) => (
+                        sz.max(sym.n_value),
+                        al.max(align),
+                        private && sym.is_private_ext(),
+                    ),
+                    None => (sym.n_value, align, sym.is_private_ext()),
                 });
             } else if sym.is_undef() {
                 if sym.n_desc & N_WEAK_REF == 0 {
@@ -300,9 +307,9 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
             None => match g.common {
                 // A common stays common: which section it is allocated in is
                 // the final link's decision, not this one's.
-                Some((size, align)) => Nlist64 {
+                Some((size, align, private)) => Nlist64 {
                     n_strx: strx,
-                    n_type: N_UNDF | N_EXT,
+                    n_type: N_UNDF | N_EXT | if private { N_PEXT } else { 0 },
                     n_sect: 0,
                     n_desc: (align as u16) << 8,
                     n_value: size,

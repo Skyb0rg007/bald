@@ -1,9 +1,9 @@
 //! Mach-O backend tests: relocatable.
 
-use bald_test_support_macho::image::{le64, macho_sections, section};
+use bald_test_support_macho::image::{le64, macho_sections, section, symbol_table};
 use bald_test_support_macho::macho::{
-    Md, assert_success, can_execute_macho, exit_code, have_ld64, have_tools, ld64, llvm_tool,
-    native_sdk, nm_with, objdump, run,
+    Md, assert_success, can_execute_macho, exit_code, exports_text, have_ld64, have_tools, ld64,
+    llvm_tool, native_sdk, nm_with, objdump, run,
 };
 use std::{
     path::{Path, PathBuf},
@@ -182,6 +182,62 @@ fn r_leaves_commons_and_undefined_symbols_alone() {
         Some('U'),
         "an undefined must stay undefined:\n{syms}"
     );
+}
+
+/// Hidden commons must not become public exports after one or more partial
+/// links; a public common copy makes the merged common public in either order.
+#[test]
+fn r_preserves_common_visibility_and_maxima() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let mut definitions = Vec::new();
+    for (count, alignment) in [(4, 32), (8, 64)] {
+        for private in [false, true] {
+            let visibility = if private {
+                "__attribute__((visibility(\"hidden\")))"
+            } else {
+                ""
+            };
+            definitions.push(t.cc_with(
+                &format!("common_{count}_{private}.c"),
+                &format!("{visibility} int secret[{count}] __attribute__((aligned({alignment})));"),
+                &["-fcommon"],
+            ));
+        }
+    }
+    let caller = t.cc(
+        "get.c",
+        "extern int secret[]; int get(void) { return secret[0]; }",
+    );
+    for (a, b, private) in [(1, 3, true), (1, 2, false), (0, 3, false)] {
+        for (a, b) in [(a, b), (b, a)] {
+            let inputs: [&Path; 3] = [&caller, &definitions[a], &definitions[b]];
+            let direct = t.link_to_ok("direct.dylib", &inputs, &["-dylib"]);
+            let partial = t.link_to_ok("part.o", &inputs, &["-r"]);
+            let again = t.link_to_ok("again.o", &[&partial], &["-r"]);
+            for object in [&partial, &again] {
+                let symbols = symbol_table(&std::fs::read(object).unwrap());
+                let common = symbols.iter().find(|s| s.name == "_secret").unwrap();
+                assert_eq!(common.n_type & 0x10 != 0, private, "{symbols:?}");
+                assert_eq!(common.n_type & 0x0e, 0, "common stays undefined");
+                assert_eq!(common.n_value, 32, "maximum common size");
+                assert!(nm_with(&["-m"], object).contains("(alignment 2^6)"));
+                let staged = t.link_to_ok("staged.dylib", &[object], &["-dylib"]);
+                for image in [&direct, &staged] {
+                    let exports = exports_text(image);
+                    let exported = |name| {
+                        exports
+                            .lines()
+                            .any(|l| l.split_whitespace().last() == Some(name))
+                    };
+                    assert_eq!(exported("_secret"), !private, "{exports}");
+                    assert!(exported("_get"), "{exports}");
+                }
+            }
+        }
+    }
 }
 
 /// Two strong definitions of one name are an error under -r, as in ld64.
