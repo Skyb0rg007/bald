@@ -48,6 +48,15 @@ def main():
         script.write_text(
             "SECTIONS { .many : { *(.bald_custom*) } } INSERT AFTER .text;\n"
         )
+        flags_script = root / "flags.ld"
+        flags_script.write_text(
+            "SECTIONS { .many : {\n"
+            + "".join(
+                f"INPUT_SECTION_FLAGS(!SHF_WRITE) *(.bald_custom_{i:05d})\n"
+                for i in range(12288)
+            )
+            + "} } INSERT AFTER .text;\n"
+        )
         source = root / "common.s"
         source.write_text(
             ".text\n.global _start\n_start: mov $60,%eax\nmov $23,%edi\nsyscall\n"
@@ -62,6 +71,7 @@ def main():
         workloads = {
             "12288_sections_default": [str(custom)],
             "12288_sections_script": ["-T", str(script), str(custom)],
+            "12288_section_flag_specs": ["-T", str(flags_script), str(custom)],
             "20000_commons_script": ["-T", str(common_script), str(common)],
         }
         for name, link_args in workloads.items():
