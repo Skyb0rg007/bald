@@ -4,7 +4,7 @@ mod map;
 
 use bald_test_support_pe::pe::{
     P, assert_exit_in_prefix, assert_ok, bald, file_has_u64, has, lld_link, output_with_timeout,
-    pe_command, readobj, run, run_err, stderr, tools,
+    pe_command, pe_section_bytes, readobj, run, run_err, stderr, tools,
 };
 use std::{
     path::{Path, PathBuf},
@@ -105,6 +105,104 @@ fn weak_external_uses_its_auxiliary_fallback() {
     let prefix = t.path("wineprefix-weak");
     for exe in [&bald, &lld] {
         assert_exit_in_prefix(exe, &prefix, 42);
+    }
+}
+
+/// Fallback aliases must neither shadow a real absolute definition nor leave
+/// an absolute target unresolved when /INCLUDE forces the alias.
+#[test]
+fn absolute_definitions_take_precedence_over_fallback_aliases() {
+    if !tools() || !has("lld-link") {
+        return;
+    }
+    for (target, width, entry_body) in [
+        ("x86_64-pc-windows-msvc", 8, "movabs $chosen, %rax\nretq"),
+        ("i686-pc-windows-msvc", 4, "movl $chosen, %eax\nretl"),
+    ] {
+        let t = P::new();
+        let entry_name = if width == 8 { "entry" } else { "_entry" };
+        let absolute = t.cc_flags(target, "absolute.s", ".globl chosen\nchosen = 42\n", &[]);
+        for weak in [false, true] {
+            let alias = if weak {
+                ".weak chosen\n.set chosen, fallback\n"
+            } else {
+                ""
+            };
+            let source = t.cc_flags(target, "use.s", &format!(
+                "{alias}.text\n.globl {entry_name}\n{entry_name}:\n{entry_body}\n.data\n.globl fallback\nfallback: .long 99\nprobe: {} chosen\n",
+                if width == 8 { ".quad" } else { ".long" }
+            ), &[]);
+            for reverse in [false, true] {
+                let inputs = if reverse {
+                    [&source, &absolute]
+                } else {
+                    [&absolute, &source]
+                };
+                for (tag, mut linker) in [
+                    ("bald", bald(entry_name, &t.path("absolute.exe"))),
+                    ("lld", lld_link("entry", &t.path("absolute_lld.exe"))),
+                ] {
+                    if width == 4 {
+                        linker.arg("/safeseh:no");
+                    }
+                    if !weak {
+                        linker.arg("/alternatename:chosen=fallback");
+                    }
+                    run(linker.args(inputs));
+                    let image = t.path(if tag == "bald" {
+                        "absolute.exe"
+                    } else {
+                        "absolute_lld.exe"
+                    });
+                    let data = pe_section_bytes(&image, b".data");
+                    assert_eq!(
+                        &data[4..4 + width],
+                        &42u64.to_le_bytes()[..width],
+                        "{target}, {weak}, {reverse}, {tag}"
+                    );
+                    let text = pe_section_bytes(&image, b".text");
+                    let start = if width == 8 { 2 } else { 1 };
+                    assert_eq!(&text[start..start + width], &42u64.to_le_bytes()[..width]);
+                    assert!(
+                        !readobj(&["--sections"], &image).contains("Name: .reloc"),
+                        "constant was treated as an address"
+                    );
+                    if width == 8 && !weak && !reverse {
+                        assert_exit_in_prefix(&image, &t.path("wineprefix-absolute"), 42);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn include_accepts_fallback_aliases_to_absolute_symbols() {
+    if !tools() || !has("lld-link") {
+        return;
+    }
+    let t = P::new();
+    for weak in [false, true] {
+        for value in [0, 42] {
+            let alias = if weak {
+                ".weak chosen\n.set chosen, fallback\n"
+            } else {
+                ""
+            };
+            let object = t.cc_flags("x86_64-pc-windows-msvc", "forced.s", &format!(
+                "{alias}.globl fallback\nfallback = {value}\n.text\n.globl entry\nentry:\nxorl %eax, %eax\nretq\n"
+            ), &[]);
+            for mut linker in [
+                bald("entry", &t.path("forced.exe")),
+                lld_link("entry", &t.path("forced_lld.exe")),
+            ] {
+                linker.arg("/include:chosen");
+                if !weak {
+                    linker.arg("/alternatename:chosen=fallback");
+                }
+                run(linker.arg(&object));
+            }
+        }
     }
 }
 

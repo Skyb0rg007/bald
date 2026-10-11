@@ -198,7 +198,7 @@ pub fn resolve<'a>(
         local_rvas.push(local);
     }
     add_synthetic_definitions(&mut definitions, prepared);
-    resolve_aliases(&mut definitions, prepared);
+    resolve_aliases(&mut definitions, &mut absolutes, prepared);
     for &name in &prepared.forced_symbols {
         if !definitions.contains_key(name)
             && !absolutes.contains_key(name)
@@ -273,7 +273,23 @@ fn add_synthetic_definitions<'a>(definitions: &mut NameMap<'a, Def>, prepared: &
     }
 }
 
-fn resolve_aliases<'a>(definitions: &mut NameMap<'a, Def>, prepared: &Prepared<'a>) {
+fn resolve_aliases<'a>(
+    definitions: &mut NameMap<'a, Def>,
+    absolutes: &mut FxHashMap<&'a [u8], u64>,
+    prepared: &Prepared<'a>,
+) {
+    // Ordinary images have no input absolute definitions. Keep their existing
+    // alias path, without extra per-alias hash lookups or allocations.
+    if !absolutes.is_empty() {
+        resolve_absolute_aliases(
+            definitions,
+            absolutes,
+            &prepared.weak_aliases,
+            &prepared.directive_aliases,
+            &prepared.coff_weak_by_source,
+        );
+        return;
+    }
     loop {
         let before = definitions.len();
         for &(name, fallback) in &prepared.weak_aliases {
@@ -292,6 +308,34 @@ fn resolve_aliases<'a>(definitions: &mut NameMap<'a, Def>, prepared: &Prepared<'
             }
         }
         if definitions.len() == before {
+            break;
+        }
+    }
+}
+
+fn resolve_absolute_aliases<'a>(
+    definitions: &mut NameMap<'a, Def>,
+    absolutes: &mut FxHashMap<&'a [u8], u64>,
+    weak: &[(&'a [u8], &'a [u8])],
+    alternate: &[(&'a [u8], &'a [u8])],
+    coff_weak: &FxHashMap<&'a [u8], &'a [u8]>,
+) {
+    loop {
+        let before = definitions.len() + absolutes.len();
+        let eligible = alternate
+            .iter()
+            .filter(|(name, _)| !coff_weak.contains_key(name));
+        for &(name, fallback) in weak.iter().chain(eligible) {
+            if definitions.contains_key(name) || absolutes.contains_key(name) {
+                continue;
+            }
+            if let Some(definition) = definitions.get(fallback).copied() {
+                definitions.insert(name, definition);
+            } else if let Some(value) = absolutes.get(fallback).copied() {
+                absolutes.insert(name, value);
+            }
+        }
+        if definitions.len() + absolutes.len() == before {
             break;
         }
     }
@@ -343,6 +387,49 @@ pub fn import_addresses(prepared: &Prepared<'_>) -> ImportAddresses {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn absolute_alias_chains_keep_definition_strength_and_coff_precedence() {
+        let out = bald_pe_write_plan::Placement::default().out;
+        let section = Def::synthetic(0x1000, out);
+        let mut definitions = NameMap::from_groups(
+            &[vec![
+                (b"section".as_slice(), section),
+                (b"strong_section", section),
+            ]],
+            |_, _| {},
+        );
+        let mut absolutes: FxHashMap<&[u8], u64> =
+            [(b"constant".as_slice(), 42), (b"strong_absolute", 7)]
+                .into_iter()
+                .collect();
+        let weak = [
+            (b"weak".as_slice(), b"constant".as_slice()),
+            (b"strong_absolute", b"section"),
+            (b"strong_section", b"constant"),
+        ];
+        let alternate = [
+            (b"chain".as_slice(), b"middle".as_slice()),
+            (b"middle", b"weak"),
+            (b"weak", b"section"),
+            (b"cycle_a", b"cycle_b"),
+            (b"cycle_b", b"cycle_a"),
+        ];
+        resolve_absolute_aliases(
+            &mut definitions,
+            &mut absolutes,
+            &weak,
+            &alternate,
+            &weak.into_iter().collect(),
+        );
+        for name in [b"weak".as_slice(), b"middle", b"chain"] {
+            assert_eq!(absolutes.get(name), Some(&42));
+            assert!(!definitions.contains_key(name));
+        }
+        assert_eq!(absolutes.get(b"strong_absolute".as_slice()), Some(&7));
+        assert_eq!(definitions.get(b"strong_section").unwrap().rva, 0x1000);
+        assert!(!absolutes.contains_key(b"cycle_a".as_slice()));
+    }
 
     #[test]
     fn replacing_an_input_definition_invalidates_cached_pdb_publics() {
