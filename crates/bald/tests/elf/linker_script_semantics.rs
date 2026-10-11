@@ -5050,3 +5050,153 @@ fn scripts_read_got_and_dynamic_symbols_as_their_storage_moves() {
         }
     }
 }
+
+#[test]
+fn shared_script_aliases_keep_their_declared_section_outside_its_address_range() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "relative-alias.s",
+            ".text\n.global _start\n_start: ret\n.data\n.quad 42\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for symbolic in [false, true] {
+            for stripped in [false, true] {
+                for expression in ["7", "0x10000", ". + 0x10000", ". - 0x1000"] {
+                    let script = write_file(
+                        &t,
+                        "relative-alias.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .host : {{ *(.data) alias = {expression}; }} }}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("relative-alias.so");
+                        let mut command = std::process::Command::new(linker);
+                        command.arg("-shared");
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        if symbolic {
+                            command.arg("-Bsymbolic");
+                        }
+                        if stripped {
+                            command.arg("-s");
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let mut observed = script_symbol_snapshot(&output, "alias");
+                        let host = section_table(&output)
+                            .into_iter()
+                            .find(|(name, _, _)| name == ".host")
+                            .unwrap()
+                            .1;
+                        observed.0 = observed.0.wrapping_sub(host);
+                        if let Some(previous) = &expected {
+                            assert_eq!(
+                                &observed, previous,
+                                "{elf32} {symbolic} {stripped} {expression}"
+                            );
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dlopen_relocates_out_of_range_script_aliases() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "loader-alias.s",
+        ".data\n.global pointer\npointer: .quad alias\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "loader-alias.ld",
+        "SECTIONS { . = SIZEOF_HEADERS; .host : { * (.data) alias = 0x10000; } }\n",
+    );
+    let source = write_file(
+        &t,
+        "loader-alias.c",
+        r#"
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <link.h>
+#include <stdint.h>
+#include <stdlib.h>
+int main(int argc, char **argv) {
+    if (argc != 3) return 1;
+    void *h = dlopen(argv[1], RTLD_NOW);
+    if (!h) return 2;
+    struct link_map *map;
+    if (dlinfo(h, RTLD_DI_LINKMAP, &map)) return 3;
+    uintptr_t expected = map->l_addr + strtoull(argv[2], 0, 16);
+    uintptr_t actual = (uintptr_t)dlsym(h, "alias");
+    uintptr_t *pointer = dlsym(h, "pointer");
+    return actual != expected || !pointer || *pointer != expected;
+}
+"#,
+    );
+    let executable = t.path("loader-alias");
+    assert_success(
+        &std::process::Command::new("cc")
+            .arg(&source)
+            .args(["-ldl", "-o"])
+            .arg(&executable)
+            .output()
+            .unwrap(),
+    );
+    for symbolic in [false, true] {
+        for stripped in [false, true] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let library = t.path("loader-alias.so");
+                let mut command = std::process::Command::new(linker);
+                command.arg("-shared");
+                if symbolic {
+                    command.arg("-Bsymbolic");
+                }
+                if stripped {
+                    command.arg("-s");
+                }
+                assert_success(
+                    &command
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&library)
+                        .output()
+                        .unwrap(),
+                );
+                assert_success(
+                    &std::process::Command::new(&executable)
+                        .arg(&library)
+                        .arg(format!("{:x}", sym(&library, "alias")))
+                        .output()
+                        .unwrap(),
+                );
+            }
+        }
+    }
+}
