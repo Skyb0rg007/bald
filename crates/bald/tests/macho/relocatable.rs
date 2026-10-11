@@ -309,6 +309,92 @@ fn r_merges_weak_visibility_in_both_orders() {
     }
 }
 
+/// A keep annotation on a losing weak copy keeps the selected definition,
+/// including after partial links. Strong overrides keep their own policy.
+#[test]
+fn r_merges_weak_no_dead_strip_annotations() {
+    if !have_tools() {
+        return;
+    }
+    for target in ["arm64-apple-macos11", "x86_64-apple-macos11"] {
+        let arch = target.split('-').next().unwrap();
+        let t = Md::new();
+        for strong in [false, true] {
+            for pinned in [false, true] {
+                let retained = pinned && !strong;
+                let make = |file, weak, keep| {
+                    t.cc_for(target, file, &format!(
+                        ".text\n.globl _keep\n.private_extern _keep\n{}{}\n_keep:\nret\n.subsections_via_symbols\n",
+                        if weak { ".weak_definition _keep\n" } else { "" },
+                        if keep { ".no_dead_strip _keep\n" } else { "" },
+                    ))
+                };
+                let winner = make("winner.s", !strong, false);
+                let other = make("other.s", true, pinned);
+                for inputs in [
+                    [winner.as_path(), other.as_path()],
+                    [other.as_path(), winner.as_path()],
+                ] {
+                    let direct = t.link_to_ok(
+                        "direct.dylib",
+                        &inputs,
+                        &["-arch", arch, "-dylib", "-dead_strip"],
+                    );
+                    let partial = t.link_to_ok("partial.o", &inputs, &["-arch", arch, "-r"]);
+                    let again = t.link_to_ok("again.o", &[&partial], &["-arch", arch, "-r"]);
+                    for object in [&partial, &again] {
+                        let symbols = nm_with(&["-m"], object);
+                        let keep = symbols
+                            .lines()
+                            .find(|l| l.ends_with(" _keep") && !l.contains("non-external"))
+                            .unwrap();
+                        assert_eq!(keep.contains("[no dead strip]"), retained, "{symbols}");
+                        let staged = t.link_to_ok(
+                            "staged.dylib",
+                            &[object],
+                            &["-arch", arch, "-dylib", "-dead_strip"],
+                        );
+                        for image in [&direct, &staged] {
+                            let symbols = nm_with(&["-m"], image);
+                            assert_eq!(
+                                symbols.lines().any(|l| l.ends_with(" _keep")),
+                                retained,
+                                "{symbols}"
+                            );
+                        }
+                    }
+                    if have_ld64() {
+                        let reference = t.path("reference.dylib");
+                        let result = Command::new(ld64())
+                            .args([
+                                "-arch",
+                                arch,
+                                "-platform_version",
+                                "macos",
+                                "11",
+                                "11",
+                                "-dylib",
+                                "-dead_strip",
+                            ])
+                            .args(inputs)
+                            .arg("-o")
+                            .arg(&reference)
+                            .output()
+                            .unwrap();
+                        assert_success(&result, "ld64 retention");
+                        assert_eq!(
+                            nm_with(&["-m"], &reference)
+                                .lines()
+                                .any(|l| l.ends_with(" _keep")),
+                            retained
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Two strong definitions of one name are an error under -r, as in ld64.
 #[test]
 fn r_rejects_duplicate_definitions() {

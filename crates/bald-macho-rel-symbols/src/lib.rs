@@ -9,7 +9,7 @@ use bald_macho_input::MachoObject;
 use bald_macho_names::diagnostic_symbol;
 use bald_macho_rel_support::{OutSect, Strtab, append_debug_map, indr_target};
 use bald_macho_types::{
-    N_ABS, N_EXT, N_INDR, N_PEXT, N_SECT, N_UNDF, N_WEAK_DEF, N_WEAK_REF, Nlist64,
+    N_ABS, N_EXT, N_INDR, N_NO_DEAD_STRIP, N_PEXT, N_SECT, N_UNDF, N_WEAK_DEF, N_WEAK_REF, Nlist64,
 };
 use bald_ragged_table::RaggedTable;
 
@@ -22,6 +22,7 @@ struct Global {
     /// Whether every weak definition is private extern or automatically
     /// hidden. A public copy makes the merged weak definition visible.
     hidden_weak: bool,
+    no_dead_strip: bool,
     /// Size, alignment and whether every common definition is private.
     common: Option<(u64, u32, bool)>,
     weak_ref: bool,
@@ -63,6 +64,7 @@ pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlo
                         def: None,
                         def_weak: false,
                         hidden_weak: true,
+                        no_dead_strip: false,
                         common: None,
                         weak_ref: true,
                     });
@@ -89,6 +91,7 @@ pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlo
             } else {
                 // A definition: N_SECT, N_ABS or N_INDR.
                 let weak = sym.is_weak_def();
+                g.no_dead_strip |= sym.n_desc & N_NO_DEAD_STRIP != 0;
                 g.hidden_weak &= weak && (sym.is_private_ext() || sym.n_desc & N_WEAK_REF != 0);
                 let definition = InputSymbolId::from_indices_unchecked(oi, si);
                 match g.def {
@@ -272,6 +275,9 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
                 let mut n = *sym;
                 n.n_strx = strx;
                 n.n_desc &= !N_WEAK_REF;
+                if g.def_weak && g.no_dead_strip {
+                    n.n_desc |= N_NO_DEAD_STRIP;
+                }
                 if n.n_desc & N_WEAK_DEF != 0 {
                     if g.hidden_weak {
                         // The winner already encodes hiding via N_PEXT or

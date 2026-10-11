@@ -34,6 +34,10 @@ impl Definitions {
             Some((atom, _)) => std::slice::from_ref(atom),
         })
     }
+
+    pub fn is_weak(&self, name: usize) -> bool {
+        matches!(self.targets.get(name), Some(Some((_, true))))
+    }
 }
 
 /// The definitions reachability has not asked for yet. Each name's atoms

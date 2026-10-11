@@ -32,18 +32,22 @@ pub fn collect(
                 let pinned = symbol.n_desc & N_NO_DEAD_STRIP != 0;
                 let exported = keep_all_globals && symbol.is_ext() && !symbol.is_private_ext();
                 let section = object.sym_sect[symbol_index];
-                if exported && symbol.is_weak_def() {
+                if symbol.is_weak_def() && (exported || (pinned && symbol.is_ext())) {
                     // A public losing copy makes the chosen copy public too.
                     // Root that definition, even if it was private in its input.
+                    // A keep annotation on a losing copy also keeps the winner.
                     let name = object_names.get(InputSymbolId::from_indices_unchecked(
                         object_index,
                         symbol_index,
                     ));
-                    if let Some(atoms) = definitions.get(name.index()) {
+                    // A strong override keeps its own retention policy.
+                    let keep = exported || definitions.is_weak(name.index());
+                    if keep && let Some(atoms) = definitions.get(name.index()) {
                         roots.extend_from_slice(atoms);
                     }
                 }
-                if (pinned || (exported && !symbol.is_weak_def()))
+                if ((pinned && !(symbol.is_ext() && symbol.is_weak_def()))
+                    || (exported && !symbol.is_weak_def()))
                     && section.index() < object.sections.len()
                 {
                     roots.push(AtomId::from_indices_unchecked(
