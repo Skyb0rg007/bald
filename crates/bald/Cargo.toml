@@ -2,6 +2,15 @@
 name = "bald"
 version.workspace = true
 edition.workspace = true
+default-run = "bald"
+
+[[bin]]
+name = "bald"
+path = "src/main.rs"
+
+[[bin]]
+name = "bald-dynamic"
+path = "src/dynamic.rs"
 
 [dependencies]
 bald-elf = { path = "../bald-elf" }

@@ -6,6 +6,16 @@ use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+// A static glibc process cannot safely load libraries with dynamic TLS.
+// One-shot frontends may hand the invocation to a dynamic companion instead.
+static LOADER_HOST: std::sync::OnceLock<fn() -> Result<()>> = std::sync::OnceLock::new();
+
+/// Install a process handoff before any libraries or worker threads exist.
+/// The callback must replace this process or return an error.
+pub fn set_process_loader_host(host: fn() -> Result<()>) {
+    let _ = LOADER_HOST.set(host);
+}
+
 static OPENED: AtomicBool = AtomicBool::new(false);
 
 /// Whether any library was loaded; its exit handlers must then run.
@@ -16,6 +26,10 @@ pub fn any_opened() -> bool {
 pub struct DynamicLibrary(NonNull<c_void>);
 impl DynamicLibrary {
     pub fn open(path: &Path) -> Result<Self> {
+        if let Some(host) = LOADER_HOST.get() {
+            host()?;
+            anyhow::bail!("dynamic plugin host returned without replacing this process");
+        }
         #[cfg(unix)]
         let handle = {
             let path = CString::new(path.as_os_str().as_encoded_bytes())?;

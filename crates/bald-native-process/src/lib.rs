@@ -3,6 +3,15 @@
 use bald_error::ErrorKind;
 use bald_native_types::{CliFailure, Completion, Invocation};
 
+#[cfg(target_os = "linux")]
+mod loader_host;
+
+/// Configure the companion for a one-shot frontend linked with static glibc.
+#[cfg(target_os = "linux")]
+pub fn configure_static_loader_host() {
+    bald_dynamic_library::library::set_process_loader_host(loader_host::exec);
+}
+
 pub type WasmLink = fn(&[&str]) -> anyhow::Result<()>;
 
 pub fn main(
