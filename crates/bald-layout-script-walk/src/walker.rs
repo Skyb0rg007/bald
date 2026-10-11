@@ -8,10 +8,12 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_output::region_fits;
 use bald_layout_script_state::{
-    DotSections, EmptySections, Event, LayoutEnv, LoadTracking, Overlay, PassInputs, PassResult,
-    Region, RelroBounds, Replayed, evaluate_memory_regions, region_index, region_slot,
+    DotSections, EmptySections, Event, LayoutEnv, Overlay, PassInputs, PassResult, Region,
+    RelroBounds, Replayed, evaluate_memory_regions, is_tbss, region_index,
 };
-use bald_layout_script_types::{MemoryRegionUsage, ReplayOut, ScriptItem};
+use bald_layout_script_types::{
+    LoadTracking, MemoryRegionUsage, ReplayOut, ScriptItem, region_slot,
+};
 use bald_script_expr::eval::{SymbolSection, eval_in_section};
 use bald_script_expr::{AssignId, Expr, SectionRef};
 use bald_script_sections::{Command, SecCommand};
@@ -20,11 +22,6 @@ use rustc_hash::FxHashMap;
 use bald_layout_script_order::events::events;
 
 type BodyAssignment<'a> = (Option<Vec<u8>>, &'a Expr);
-
-/// `.tbss` occupies no address space in the image, so it does not advance `.`.
-fn is_tbss(section: &OutputSection) -> bool {
-    section.flags & SHF_TLS != 0 && section.sh_type == SHT_NOBITS
-}
 
 pub struct Walker<'pass, 'script, 'out, 'link> {
     outsecs: &'out mut [OutputSection],

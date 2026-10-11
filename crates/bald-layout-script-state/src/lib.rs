@@ -826,20 +826,6 @@ pub struct DotSections {
     pub pending: Vec<String>,
 }
 
-/// What GNU ld consults to give a section without `AT` a load address.
-#[derive(Default)]
-pub struct LoadTracking {
-    /// Per run-time region (slot 0 for none): the address and load address
-    /// of the last section placed there without a load region.
-    pub last: Vec<Option<(u64, u64)>>,
-    /// The previous output section's run-time and load regions.
-    pub previous: Option<(Option<usize>, Option<usize>)>,
-}
-
-pub fn region_slot(region: Option<usize>) -> usize {
-    region.map_or(0, |index| index + 1)
-}
-
 #[derive(Default)]
 pub struct Overlay {
     pub group: Option<u32>,
@@ -1000,4 +986,9 @@ impl PassInputs<'_> {
             description.body.iter().any(|command| matches!(command, bald_script_sections::SecCommand::Input(spec) if spec.keep && spec.rank == rank))
         })
     }
+}
+
+/// `.tbss` occupies no address space in the image, so it does not advance `.`.
+pub fn is_tbss(section: &OutputSection) -> bool {
+    section.flags & bald_elf_types::SHF_TLS != 0 && section.sh_type == bald_elf_types::SHT_NOBITS
 }

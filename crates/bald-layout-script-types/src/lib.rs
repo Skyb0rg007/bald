@@ -484,3 +484,17 @@ fn array_type(name: &[u8], sh_type: u32) -> u32 {
         _ => sh_type,
     }
 }
+
+/// What GNU ld consults to give a section without `AT` a load address.
+#[derive(Default)]
+pub struct LoadTracking {
+    /// Per run-time region (slot 0 for none): the address and load address
+    /// of the last section placed there without a load region.
+    pub last: Vec<Option<(u64, u64)>>,
+    /// The previous output section's run-time and load regions.
+    pub previous: Option<(Option<usize>, Option<usize>)>,
+}
+
+pub fn region_slot(region: Option<usize>) -> usize {
+    region.map_or(0, |index| index + 1)
+}
