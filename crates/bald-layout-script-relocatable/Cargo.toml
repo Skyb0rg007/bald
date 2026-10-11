@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 anyhow.workspace = true

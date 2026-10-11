@@ -28,6 +28,7 @@ pub struct ResolveOptions<'a> {
     pub just_symbols: &'a [String],
     pub script: Option<&'a bald_script_sections::Sections>,
     pub layout_control: &'a bald_layout_control::LayoutControl,
+    pub synthetic: bald_layout_bin_names::SyntheticPolicy,
 }
 
 #[derive(Clone, Copy)]
@@ -123,7 +124,10 @@ pub fn run<'link>(
     // ONLY_IF_RO/ONLY_IF_RW descriptions, which ld does for a description
     // as a whole.
     if let Some(sections) = resolve.script {
-        decide_constraints(sections, files);
+        if let Some(first) = files.first() {
+            bald_layout_bin_names::bind_linker_file(sections, first.name);
+        }
+        decide_constraints(sections, files, resolve);
     }
     let empty_deletions = bald_layout_placement::Deletions::default();
     let overlap_gc = gc.enabled
@@ -379,7 +383,7 @@ pub fn run<'link>(
 /// `-z start-stop-gc`: a `__start_`/`__stop_` whose sections were all
 /// collected names nothing, as in GNU ld: undefined, so a strong reference
 /// is an error and a weak one is zero.
-fn decide_constraints(sections: &Sections, files: &[FileRef<'_>]) {
+fn decide_constraints(sections: &Sections, files: &[FileRef<'_>], options: ResolveOptions<'_>) {
     if !sections
         .commands
         .iter()
@@ -399,6 +403,11 @@ fn decide_constraints(sections: &Sections, files: &[FileRef<'_>]) {
         .collect();
     met.extend(bald_layout_common_storage::constrained_inputs(
         sections, files,
+    ));
+    met.extend(bald_layout_bin_names::synthetic_constraints(
+        sections,
+        options.synthetic,
+        options.relocatable,
     ));
     sections.decide_constraints(&met);
 }

@@ -18,7 +18,7 @@ pub fn of<'view, 'link>(
         values: &layout.symbols.values,
         arm: arch.is_arm().then(|| bald_elf_arm::branch::BranchContext {
             plt: (layout.dynamic.info.as_ref())
-                .and_then(|dynamic| dynamic.layout.plt)
+                .and_then(|dynamic| dynamic.layout.plt.entries())
                 .map(|plt| &layout.sections.outsecs[plt.code.index()])
                 .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
             shared: layout.dynamic.shared,
@@ -36,7 +36,7 @@ pub fn of<'view, 'link>(
                 layout.dynamic.shared,
                 &layout.sections.outsecs,
                 dynamic.and_then(|dynamic| {
-                    let plt = dynamic.layout.plt?;
+                    let plt = dynamic.layout.plt.entries()?;
                     let code = &layout.sections.outsecs[plt.code.index()];
                     Some((code.addr + plt.header_size, &dynamic.metadata.plt_map))
                 }),

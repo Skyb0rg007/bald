@@ -119,40 +119,20 @@ pub fn assign(
     // What the linker appended to a script section after binning (a thunk
     // group past its last contribution): its size beyond what replaying the
     // body where binning did, at zero, gives.
-    let linker_made = bald_layout_bin_script::linker_made(outsecs);
+    let mut linker_made = bald_layout_bin_script::linker_made(outsecs);
+    let mut empty_inputs_added = false;
     let mut injected_tails = vec![0u64; outsecs.len()];
     for plan in plans {
-        // A section holding nothing but linker-made sections takes its type
-        // from the first of them there is, as ld's takes its first input's.
-        if !plan
+        if plan
             .items
             .iter()
-            .any(|item| matches!(item, ScriptItem::Input { .. }))
-            && let Some(first) = plan.items.iter().find_map(|item| match item {
-                ScriptItem::Synthetic { name } => linker_made.iter().find(|m| m.name == *name),
-                _ => None,
-            })
+            .any(|item| matches!(item, ScriptItem::Synthetic { .. }))
         {
-            // A note the linker made reaches it untyped, and ld then types
-            // the section by its flags — unless its own name says note.
-            let host = &mut outsecs[plan.out_sec.index()];
-            host.sh_type = match bald_layout_bin_script::linker_made_type(first.name) {
-                bald_elf_types::SHT_NOTE if !host.name.starts_with(b".note.") => {
-                    bald_elf_types::SHT_PROGBITS
-                }
-                sh_type => sh_type,
-            };
-        }
-        // A linker-made section a pattern claims aligns the section it lies
-        // in, as any input section does.
-        for item in &plan.items {
-            if let ScriptItem::Synthetic { name } = item
-                && let Some(within) = outsecs.iter().position(|o| o.name.as_ref() == *name)
-            {
-                let align = outsecs[within].align;
-                let host = &mut outsecs[plan.out_sec.index()];
-                host.align = host.align.max(align);
+            if !empty_inputs_added {
+                add_empty_inputs(&mut linker_made, arch, outsecs);
+                empty_inputs_added = true;
             }
+            bald_layout_bin_script::apply_backend_inputs(plan, &linker_made, outsecs, sc, false);
         }
         let provisional = replay_script_section(plan, 0, &linker_made, placements, None)?.size;
         let section = plan.out_sec.index();
@@ -413,4 +393,46 @@ pub fn symbols(
     Err(bald_error::invalid_invocation(
         "the script's symbols do not settle: their expressions keep changing each other",
     ))
+}
+
+/// Empty backend inputs still contribute alignment and permissions; replay
+/// skips their contents and does not create an otherwise empty output section.
+#[cold]
+fn add_empty_inputs(
+    made: &mut Vec<bald_layout_script_types::LinkerMade>,
+    arch: bald_elf_types::Arch,
+    outsecs: &[OutputSection],
+) {
+    let dynamic = outsecs
+        .iter()
+        .any(|section| section.sh_type == bald_elf_types::SHT_DYNAMIC);
+    let plt: &[(&[u8], u64)] = if dynamic
+        && matches!(
+            arch,
+            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+        ) {
+        &[(b".plt", 16)]
+    } else {
+        &[]
+    };
+    for &(name, align) in EmptySections::made(arch).iter().chain(plt) {
+        if dynamic && matches!(name, b".igot.plt" | b".iplt") {
+            continue;
+        }
+        if made.iter().any(|input| input.name == name) {
+            continue;
+        }
+        if let Some(&(_, flags)) = bald_script_sections::LINKER_MADE
+            .iter()
+            .find(|&&(n, _)| n == name)
+        {
+            made.push(bald_layout_script_types::LinkerMade {
+                name,
+                id: None,
+                size: 0,
+                align,
+                flags,
+            });
+        }
+    }
 }

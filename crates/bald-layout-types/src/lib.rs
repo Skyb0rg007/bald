@@ -306,6 +306,31 @@ impl PltSections {
     }
 }
 
+/// Dynamic PLT state, including reserved loader words without call entries.
+/// The rare state shares the existing optional PLT storage.
+#[derive(Clone, Copy, Default)]
+pub enum DynamicPlt {
+    #[default]
+    None,
+    Reserved(OutputSectionId),
+    Entries(PltSections),
+}
+impl DynamicPlt {
+    pub fn entries(self) -> Option<PltSections> {
+        match self {
+            Self::Entries(entries) => Some(entries),
+            _ => None,
+        }
+    }
+    pub fn reserved(self) -> Option<OutputSectionId> {
+        match self {
+            Self::Reserved(section) => Some(section),
+            _ => None,
+        }
+    }
+}
+const _: [(); std::mem::size_of::<Option<PltSections>>()] = [(); std::mem::size_of::<DynamicPlt>()];
+
 /// How a relocation references an imported symbol.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ImportKind {
@@ -456,7 +481,7 @@ pub struct DynamicLayout {
     /// `.rel[a].plt`, including the ifunc-only case where no regular PLT is
     /// emitted.
     pub rela_plt_sec: Option<OutputSectionId>,
-    pub plt: Option<PltSections>,
+    pub plt: DynamicPlt,
     pub dynamic_sec: OutputSectionId,
     /// Init/fini sections for DT_INIT/DT_FINI/DT_INIT_ARRAY/DT_FINI_ARRAY.
     pub init_sec: Option<OutputSectionId>,
@@ -632,7 +657,7 @@ const _: [(); 12] = [(); std::mem::size_of::<VersionRequirement>()];
 impl DynInfo {
     /// PLT entry address for a gidx (entry 0 is PLT0).
     pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: GlobalId) -> Option<u64> {
-        let sections = self.layout.plt?;
+        let sections = self.layout.plt.entries()?;
         let entry = *self.metadata.plt_map.get(&gidx)?;
         let sec = &outsecs[sections.code.index()];
         Some(sec.addr + sections.entry_offset(entry.get() as u64))

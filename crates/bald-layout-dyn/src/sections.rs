@@ -16,7 +16,8 @@ use bald_resolve_types::{Definition, Resolution};
 
 use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
 
-pub(super) struct DynamicSectionPlan {
+pub(super) struct DynamicSectionPlan<'a> {
+    pub script: Option<&'a bald_script_sections::Sections>,
     pub counts: DynamicRelocCounts,
     pub ifunc: IfuncRouting,
     pub relr_ok: bool,
@@ -62,7 +63,7 @@ pub(super) fn configure_dynamic_sections(
     resolution: &Resolution,
     got: &GotTable,
     iplt: &IpltTable,
-    plan: DynamicSectionPlan,
+    plan: DynamicSectionPlan<'_>,
     opts: DynamicOutputOptions<'_>,
 ) -> DynInfo {
     let nsym = (metadata.dynsyms.len() + metadata.copy_aliases.len()) as u64 + 1;
@@ -122,6 +123,15 @@ pub(super) fn configure_dynamic_sections(
             arm_long: opts.arm_long_plt,
         },
     );
+    let reserved_got_plt = if plt.sections.is_none()
+        && (!got.entries.is_empty() || resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
+    {
+        plan.script.and_then(|script| {
+            bald_layout_dyn_plt::configure_reserved_got_plt(outsecs, opts.arch, script)
+        })
+    } else {
+        None
+    };
     let init_fini = configure_init_fini(outsecs, resolution, opts.init, opts.fini, opts.arch);
     let (dt_flags, dt_flags_1) = configure_dynamic_flags(
         got,
@@ -177,7 +187,11 @@ pub(super) fn configure_dynamic_sections(
             rela_dyn_sec: relocations.dynamic,
             relr_dyn_sec: relocations.relative,
             rela_plt_sec: plt.relocations,
-            plt: plt.sections,
+            plt: match (plt.sections, reserved_got_plt) {
+                (Some(entries), _) => bald_layout_types::DynamicPlt::Entries(entries),
+                (_, Some(section)) => bald_layout_types::DynamicPlt::Reserved(section),
+                _ => bald_layout_types::DynamicPlt::None,
+            },
             dynamic_sec: dynamic,
             init_sec: init_fini.init,
             fini_sec: init_fini.fini,

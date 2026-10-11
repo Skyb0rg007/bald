@@ -449,36 +449,30 @@ pub struct Sections {
     /// Per-rank flags, indexed by `InputSpec::rank`: (keep, section order,
     /// file order).
     spec_flags: Vec<(bool, SortKind, FileSort)>,
-    /// `INSERT AFTER|BEFORE <section>`: with one, the script's output
-    /// sections join the linker's own layout at that point; without one, the
-    /// script *is* the layout.
+    /// Insert descriptions into the built-in layout, or replace it when absent.
     pub insert: Option<Insert>,
-    /// `MEMORY { ... }` regions, in declaration order.
     regions: Vec<MemoryRegion>,
     /// `REGION_ALIAS("alias", "region")`: another name for one of them —
     /// the same region, not a copy, so both names spend one cursor.
     aliases: Vec<(String, String)>,
-    /// `PHDRS { ... }`: when the script declares the program headers, they
-    /// are exactly what the image carries — order, types and all.
+    /// Declared program headers, in script order.
     phdrs: Vec<PhdrDecl>,
-    /// `--orphan-handling=discard`: a section no description claims is
-    /// dropped rather than placed. Set from the command line, not the
-    /// script, and answered here so the walks that ask `place` need no
-    /// second question.
+    /// `--orphan-handling=discard`.
     discard_orphans: bool,
-    /// `LD_FEATURE("SANE_EXPR")`.
     sane_expr: bool,
     /// `-z common-page-size` for constants and data-segment expressions.
     common_page_size: u64,
     /// Whole-script section-name bloom filter.
     bloom: u64,
-    /// Section name -> the specs that could claim it.
     index: SpecIndex,
     constrained: bool,
     /// `-Ttext=`, `-Ttext-segment=` and the like.
     overrides: AddressOverrides,
-    /// Constraint decisions after every input is known.
-    dropped: std::sync::OnceLock<Vec<bool>>,
+    // Boxing rare decisions preserves the parser container size.
+    #[expect(clippy::box_collection)]
+    dropped: std::sync::OnceLock<Box<Vec<bool>>>,
+    #[expect(clippy::box_collection)]
+    linker_file: std::sync::OnceLock<Box<String>>,
 }
 
 const SHF_WRITE: u64 = 0x1;
@@ -567,6 +561,7 @@ impl Sections {
             constrained,
             overrides: AddressOverrides::default(),
             dropped: std::sync::OnceLock::new(),
+            linker_file: std::sync::OnceLock::new(),
         }
     }
 
@@ -578,6 +573,12 @@ impl Sections {
             .or_else(|| self.unclaimed())
     }
 
+    pub fn set_linker_file(&self, file: &str) {
+        let _ = self.linker_file.set(Box::new(file.to_owned()));
+    }
+    pub fn linker_file(&self) -> &str {
+        self.linker_file.get().map_or("", |file| file.as_str())
+    }
     /// Where a section the linker makes itself goes when a pattern of this
     /// (replacing) script claims it for another output section or for
     /// `/DISCARD/`, as ld's patterns claim the sections of its internal input.
@@ -587,7 +588,7 @@ impl Sections {
             return None;
         }
         let &(_, flags) = LINKER_MADE.iter().find(|(n, _)| *n == name)?;
-        match self.claim("", name, flags)? {
+        match self.claim(self.linker_file(), name, flags)? {
             Place::Into { name: out, .. } if out == name => None,
             place => Some(place),
         }
@@ -704,7 +705,7 @@ impl Sections {
             });
             dropped[index] = any_writable != want_write;
         }
-        let _ = self.dropped.set(dropped);
+        let _ = self.dropped.set(Box::new(dropped));
     }
 
     /// Whether the link dropped this command, an `ONLY_IF_RO`/`ONLY_IF_RW`
@@ -951,7 +952,6 @@ impl Sections {
         &self.phdrs
     }
 
-    /// How many input specs the script has; their ranks are 0..this.
     pub fn spec_count(&self) -> usize {
         self.spec_flags.len()
     }

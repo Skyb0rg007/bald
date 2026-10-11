@@ -342,6 +342,7 @@ pub fn build_dynamic_shape(
             &got,
             &iplt,
             DynamicSectionPlan {
+                script: opts.script,
                 counts,
                 ifunc: ifunc_routing,
                 relr_ok: relr.enabled,
@@ -381,7 +382,7 @@ fn dynamic_sections_disabled(
 ) -> bool {
     let discarded_by_script = script.is_some_and(|script| {
         script.insert().is_none()
-            && script.place("", b".dynamic", SHF_ALLOC | SHF_WRITE)
+            && script.place(script.linker_file(), b".dynamic", SHF_ALLOC | SHF_WRITE)
                 == Some(bald_script_sections::Place::Discard)
     });
     (!shared && !pie && !has_dsos) || discarded_by_script

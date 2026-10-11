@@ -45,7 +45,7 @@ pub struct ErrataLayout<'view, 'link> {
 impl<'view, 'link> ErrataLayout<'view, 'link> {
     pub fn of(layout: &'view Layout<'link>, resolution: &'view Resolution<'link>) -> Self {
         let plt = (layout.dynamic.info.as_ref())
-            .and_then(|dynamic| dynamic.layout.plt)
+            .and_then(|dynamic| dynamic.layout.plt.entries())
             .map(|plt| &layout.sections.outsecs[plt.code.index()])
             .map(|plt| (plt.addr, plt.size));
         Self {

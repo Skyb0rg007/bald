@@ -2465,6 +2465,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-types",
+ "bald-layout-script-state",
  "bald-script-sections",
 ]
 
@@ -2795,6 +2796,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -3119,6 +3121,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-script-order",
  "bald-layout-script-state",
+ "bald-layout-script-types",
  "bald-layout-script-walk",
  "bald-resolve-types",
  "bald-script-expr",

@@ -145,3 +145,26 @@ pub fn configure_plt_relocations(
         }),
     }
 }
+
+/// x86's backend reserves its loader words when a script selects GOT/PLT
+/// storage, even without call entries. No PLT code or relocation tags exist.
+#[cold]
+pub fn configure_reserved_got_plt(
+    outsecs: &mut OutSecs,
+    arch: Arch,
+    script: &bald_script_sections::Sections,
+) -> Option<OutputSectionId> {
+    if !matches!(arch, Arch::X86 | Arch::X86_64)
+        || !matches!(
+            script.place(script.linker_file(), b".got.plt", SHF_ALLOC | SHF_WRITE),
+            Some(bald_script_sections::Place::Into { .. })
+        )
+    {
+        return None;
+    }
+    let id = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    let section = &mut outsecs.secs[id.index()];
+    section.align = arch.word_size();
+    section.size = arch.got_plt_reserved() * arch.word_size();
+    Some(id)
+}

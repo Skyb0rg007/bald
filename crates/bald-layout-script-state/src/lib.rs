@@ -137,6 +137,8 @@ pub enum ObjSym {
     /// Absolute value.
     Abs(u64),
     Undefined(u64),
+    /// A backend symbol relative to a linker-created output section.
+    Output(OutputSectionId),
     /// Allocated COMMON, whose block can move during script replay.
     Common {
         sec: OutputSectionId,
@@ -162,6 +164,7 @@ impl ObjSym {
     fn value(&self, outsecs: &[OutputSection]) -> u64 {
         match *self {
             ObjSym::Abs(v) | ObjSym::Undefined(v) => v,
+            ObjSym::Output(sec) => outsecs[sec.index()].addr,
             ObjSym::Sec { sec, off, .. } | ObjSym::Common { sec, off, .. } => {
                 outsecs[sec.index()].addr.wrapping_add(off)
             }
@@ -395,7 +398,7 @@ impl Env for LayoutEnv<'_> {
             return match object {
                 ObjSym::Abs(_) => None,
                 ObjSym::Undefined(_) => Some(bald_script_expr::SectionRef::Undefined),
-                ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } => {
+                ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } | ObjSym::Output(sec) => {
                     Some(bald_script_expr::SectionRef::Output(sec.index() as u32))
                 }
             };
@@ -600,7 +603,7 @@ impl Replayed {
             }
             let size = linker_made
                 .iter()
-                .find(|m| m.id == id)
+                .find(|m| m.id == Some(id))
                 .map_or(0, |m| m.size);
             if size != 0 && size < outsecs[within].size {
                 let contents = (id, offset, offset + size);
@@ -840,4 +843,26 @@ pub struct Overlay {
     pub vma: u64,
     pub lma: u64,
     pub end: u64,
+}
+
+/// Backend symbols follow their storage while a script's addresses converge.
+#[cold]
+pub fn add_backend_symbols(
+    resolution: &Resolution<'_>,
+    got_base: Option<OutputSectionId>,
+    dynamic: Option<OutputSectionId>,
+    symbols: &mut FxHashMap<Vec<u8>, ObjSym>,
+) {
+    for (name, section) in [
+        (b"_GLOBAL_OFFSET_TABLE_".as_slice(), got_base),
+        (b"_DYNAMIC".as_slice(), dynamic),
+    ] {
+        if let Some(section) = section
+            && resolution
+                .lookup(name)
+                .is_none_or(|global| matches!(global.def, Definition::LinkerDefined))
+        {
+            symbols.insert(name.to_vec(), ObjSym::Output(section));
+        }
+    }
 }

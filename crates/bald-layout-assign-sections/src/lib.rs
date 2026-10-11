@@ -632,6 +632,29 @@ pub fn prepare<'link>(
     // layout instead of lagging one iteration behind it.
     let mut script_objsyms =
         bald_layout_script_state::object_symbols(opts.script, resolution, files, &placements);
+    if opts.script.is_some() && (got_sec.is_some() || dyn_info.is_some()) {
+        let got_base = if arch == Arch::X86 {
+            dyn_info
+                .as_ref()
+                .and_then(|dynamic| {
+                    dynamic
+                        .layout
+                        .plt
+                        .entries()
+                        .map(|plt| plt.got)
+                        .or(dynamic.layout.plt.reserved())
+                })
+                .or(got_sec)
+        } else {
+            got_sec
+        };
+        bald_layout_script_state::add_backend_symbols(
+            resolution,
+            got_base,
+            dyn_info.as_ref().map(|dynamic| dynamic.layout.dynamic_sec),
+            &mut script_objsyms,
+        );
+    }
     bald_layout_script_state::add_common_symbols(
         opts.script,
         resolution,
@@ -806,7 +829,13 @@ pub fn prepare<'link>(
     let got_base = if arch == Arch::X86 {
         dyn_info
             .as_ref()
-            .and_then(|d| d.layout.plt.map(|plt| plt.got))
+            .and_then(|d| {
+                d.layout
+                    .plt
+                    .entries()
+                    .map(|plt| plt.got)
+                    .or(d.layout.plt.reserved())
+            })
             .map(|section| outsecs[section.index()].addr)
             .unwrap_or(got_addr)
     } else {

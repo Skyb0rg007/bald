@@ -10,7 +10,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_types::{LinkerMade, OutSecs, ReplayOut, ScriptItem, ScriptSecPlan};
-use bald_script_sections::{FileSort, InputSpecId, SortKind};
+use bald_script_sections::{FileSort, InputSpecId, Sections, SortKind};
 
 /// One input section's contribution to a script-placed output section. The
 /// walk records these in input order; `apply_script_order` groups them by
@@ -471,7 +471,7 @@ pub fn apply_script_order(
     let linker_made: Vec<(&'static [u8], InputSpecId)> = bald_script_sections::LINKER_MADE
         .iter()
         .filter_map(|&(name, flags)| match sc.claim_linker_made(name).or_else(|| {
-            sc.place("", name, flags).filter(|p| {
+            sc.place(sc.linker_file(), name, flags).filter(|p| {
                 sc.insert().is_none()
                     && matches!(p, bald_script_sections::Place::Into { name: out, .. } if *out == name)
             })
@@ -837,9 +837,10 @@ pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
             let id = outsecs.iter().position(|o| o.name.as_ref() == name)?;
             Some(LinkerMade {
                 name,
-                id: OutputSectionId::from_usize_unchecked(id),
+                id: Some(OutputSectionId::from_usize_unchecked(id)),
                 size: outsecs[id].size,
                 align: outsecs[id].align,
+                flags: outsecs[id].flags,
             })
         })
         .collect()
@@ -869,6 +870,71 @@ pub fn order_profile_inputs(
         }
     }
     order_link_order_items(files, link_order_inputs, plans)
+}
+
+#[cold]
+pub fn apply_backend_inputs(
+    plan: &ScriptSecPlan,
+    linker_made: &[bald_layout_script_types::LinkerMade],
+    outsecs: &mut [OutputSection],
+    sc: &Sections,
+    relocatable: bool,
+) {
+    if !plan.items.iter().any(|item| {
+        matches!(
+            item,
+            ScriptItem::Input { .. } | ScriptItem::Commons { size: 1.., .. }
+        )
+    }) {
+        let mut flags = None;
+        for item in &plan.items {
+            if let ScriptItem::Synthetic { name } = item
+                && let Some(input) = linker_made.iter().find(|m| m.name == *name)
+            {
+                *flags.get_or_insert(0) |= input.flags;
+            }
+        }
+        if let Some(flags) = flags {
+            outsecs[plan.out_sec.index()].flags = flags;
+        }
+        // Data commands type the output only if they precede its first
+        // backend input. Assignments and fills do not supply a type.
+        if let Some(sh_type) = plan.items.iter().find_map(|item| match item {
+            ScriptItem::Data { .. } => Some(bald_elf_types::SHT_PROGBITS),
+            ScriptItem::Synthetic { name } => linker_made
+                .iter()
+                .find(|m| m.name == *name)
+                .map(|m| linker_made_type(m.name)),
+            _ => None,
+        }) {
+            outsecs[plan.out_sec.index()].sh_type = sh_type;
+        }
+    }
+    for item in &plan.items {
+        if let ScriptItem::Synthetic { name } = item
+            && let Some(input) = linker_made.iter().find(|m| m.name == *name)
+        {
+            let host = &mut outsecs[plan.out_sec.index()];
+            host.align = host.align.max(if relocatable {
+                input.align
+            } else {
+                plan.subalign.unwrap_or(input.align)
+            });
+            host.flags |= input.flags;
+        }
+    }
+    if let Some(command) = outsecs[plan.out_sec.index()].script_command
+        && let bald_script_sections::Command::Output(description) =
+            &sc.commands[command.get() as usize - 1]
+    {
+        bald_layout_script_flags::apply(
+            &mut outsecs[plan.out_sec.index()],
+            description,
+            plan.items
+                .iter()
+                .any(|item| matches!(item, ScriptItem::Data { .. })),
+        );
+    }
 }
 
 #[cfg(test)]
