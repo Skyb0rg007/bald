@@ -82,18 +82,15 @@ pub fn resolve_target(
     // Both spellings are conventional linker-defined symbols for the PE
     // image base. Their RVA is zero; absolute relocations add ImageBase in
     // `apply_reloc`, which produces the loader-visible virtual address.
-    if matches!(
-        original,
-        b"__ImageBase" | b"___ImageBase" | b"__image_base__"
-    ) {
-        return Ok(RelocTarget {
-            absolute: false,
-            rva: 0,
-            out: None,
-        });
-    }
     let mut name = original;
     for _ in 0..=context.alternate_names.len() + context.coff_weak.len() {
+        if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
+            return Ok(RelocTarget {
+                absolute: false,
+                rva: 0,
+                out: None,
+            });
+        }
         if let Some(d) = context.definitions.get(name) {
             return Ok(RelocTarget {
                 absolute: false,

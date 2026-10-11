@@ -177,6 +177,9 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         if let Some(&value) = inputs.absolutes.get(name) {
             return Some(Resolved::Absolute(value));
         }
+        if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
+            return Some(Resolved::Address(0));
+        }
         let text = std::str::from_utf8(name).ok()?;
         match text.strip_prefix("__imp_") {
             Some(import) => inputs

@@ -1,7 +1,8 @@
 //! PE incremental relinks: null links, in-place patches, and their fallbacks.
 use bald_test_support_pe::pe::{
-    P, assert_ok, has, pdb_streams_without_invocation, pe_data_directory, pe_section_bytes,
-    read_at_rva, read_u32, readobj, run_arm64_pe_payload, stderr, tools,
+    P, assert_exit_in_prefix, assert_ok, file_has_u64, has, header_field,
+    pdb_streams_without_invocation, pe_data_directory, pe_section_bytes, read_at_rva, read_u32,
+    readobj, run_arm64_pe_payload, stderr, tools,
 };
 use std::{
     fs,
@@ -2800,4 +2801,37 @@ fn link_maps_null_link_but_never_patch() {
     let edited = link(&t, &o, &[&map]);
     assert_full(&edited, "map requested");
     assert!(stderr(&edited).contains("a link map was requested"));
+}
+
+#[test]
+fn image_base_aliases_survive_replacing_patches() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let aliases = t.cc("aliases.s", ".weak optional\n.set optional, __ImageBase\n.section .drectve,\"yn\"\n.ascii \" /alternatename:chosen=middle /alternatename:middle=optional\"\n");
+    let source = |offset: u32| {
+        t.cc_flags(X64, "entry.c", &format!(
+        "extern unsigned char chosen, __ImageBase; unsigned char *probe = &chosen + {offset};\nint entry(void){{return probe == &__ImageBase + {offset} ? 42 : 1;}}\n"
+    ), &["-O0"])
+    };
+    let entry = source(0);
+    assert_full(&link_nopdb(&t, &[&entry, &aliases]), "initial link");
+    source(7);
+    assert_patched(
+        &link_nopdb(&t, &[&entry, &aliases]),
+        "header alias relocation edit",
+    );
+    let base = u64::from_str_radix(
+        header_field(&t.path("app.exe"), "ImageBase").trim_start_matches("0x"),
+        16,
+    )
+    .unwrap();
+    assert!(file_has_u64(&t.path("app.exe"), base + 7));
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix-base"), 42);
+    assert!(null(&link_nopdb(&t, &[&entry, &aliases])));
+    drop_cache(&t);
+    assert_full(&link_nopdb(&t, &[&entry, &aliases]), "scratch link");
+    assert!(file_has_u64(&t.path("app.exe"), base + 7));
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix-base"), 42);
 }

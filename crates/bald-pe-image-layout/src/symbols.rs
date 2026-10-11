@@ -203,6 +203,7 @@ pub fn resolve<'a>(
         if !definitions.contains_key(name)
             && !absolutes.contains_key(name)
             && !prepared.forced_imports.contains(name)
+            && !is_image_base_alias(name, prepared)
         {
             let message = format!(
                 "undefined symbol `{}` forced by /INCLUDE",
@@ -223,6 +224,25 @@ pub fn resolve<'a>(
             .then(|| duplicates.into_iter().map(|(_, publics)| publics).collect()),
         warnings,
     })
+}
+
+// Header addresses have no output section and therefore no Def entry.
+// Only otherwise unresolved /INCLUDE roots need this bounded alias walk.
+fn is_image_base_alias<'a>(mut name: &'a [u8], prepared: &Prepared<'a>) -> bool {
+    for _ in 0..=prepared.coff_weak_by_source.len() + prepared.alternate_by_source.len() {
+        if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
+            return true;
+        }
+        let Some(&next) = prepared
+            .coff_weak_by_source
+            .get(name)
+            .or_else(|| prepared.alternate_by_source.get(name))
+        else {
+            break;
+        };
+        name = next;
+    }
+    false
 }
 
 fn add_synthetic_definitions<'a>(definitions: &mut NameMap<'a, Def>, prepared: &Prepared<'a>) {

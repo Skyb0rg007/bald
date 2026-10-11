@@ -98,7 +98,7 @@ fn resolve(
     let mut name = object.symbol_name(symbol);
     let mut fallback = object.weak_fallback_index(SymbolId::from_usize_unchecked(index));
     loop {
-        if matches!(name, b"__ImageBase" | b"__image_base__") {
+        if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
             return Ok(Target {
                 absolute: false,
                 rva: 0,

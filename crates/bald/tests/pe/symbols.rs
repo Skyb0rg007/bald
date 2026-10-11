@@ -3,8 +3,8 @@
 mod map;
 
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_ok, bald, file_has_u64, has, lld_link, output_with_timeout,
-    pe_command, pe_section_bytes, readobj, run, run_err, stderr, tools,
+    P, assert_exit_in_prefix, assert_ok, bald, file_has_u64, has, header_field, lld_link,
+    output_with_timeout, pe_command, pe_section_bytes, readobj, run, run_err, stderr, tools,
 };
 use std::{
     path::{Path, PathBuf},
@@ -201,6 +201,86 @@ fn include_accepts_fallback_aliases_to_absolute_symbols() {
                     linker.arg("/alternatename:chosen=fallback");
                 }
                 run(linker.arg(&object));
+            }
+        }
+    }
+}
+
+/// Aliases to the linker-defined header address remain image addresses,
+/// including loader base relocations, rather than becoming absolute constants.
+#[test]
+fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
+    if !tools() || !has("lld-link") {
+        return;
+    }
+    for (target, base_symbol, width, base) in [
+        ("x86_64-pc-windows-msvc", "__ImageBase", 8, 0x180000000u64),
+        ("aarch64-pc-windows-msvc", "__ImageBase", 8, 0x180000000),
+        ("i686-pc-windows-msvc", "___ImageBase", 4, 0x600000),
+    ] {
+        let t = P::new();
+        let entry = t.cc_flags(target, "entry.c", "int entry(void){return 0;}", &[]);
+        let probe = t.cc_flags(
+            target,
+            "probe.s",
+            &format!(
+                ".data\nprobe: {} chosen + 7\n",
+                if width == 8 { ".quad" } else { ".long" }
+            ),
+            &[],
+        );
+        let weak = t.cc_flags(
+            target,
+            "weak.s",
+            &format!(".weak optional\n.set optional, {base_symbol}\n"),
+            &[],
+        );
+        for coff_weak in [false, true] {
+            for reverse in [false, true] {
+                for (tag, mut linker) in [
+                    (
+                        "bald",
+                        bald(
+                            if width == 4 { "_entry" } else { "entry" },
+                            &t.path("base.exe"),
+                        ),
+                    ),
+                    ("lld", lld_link("entry", &t.path("base_lld.exe"))),
+                ] {
+                    let last = if coff_weak { "optional" } else { base_symbol };
+                    linker.args([
+                        "/include:chosen",
+                        &format!("/include:{base_symbol}"),
+                        "/alternatename:chosen=middle",
+                        &format!("/alternatename:middle={last}"),
+                        &format!("/base:0x{base:x}"),
+                    ]);
+                    if width == 4 {
+                        linker.arg("/safeseh:no");
+                    }
+                    let inputs = if reverse {
+                        [&weak, &probe, &entry]
+                    } else {
+                        [&entry, &probe, &weak]
+                    };
+                    run(linker.args(inputs));
+                    let image = t.path(if tag == "bald" {
+                        "base.exe"
+                    } else {
+                        "base_lld.exe"
+                    });
+                    assert_eq!(header_field(&image, "ImageBase"), format!("0x{base:X}"));
+                    assert_eq!(
+                        &pe_section_bytes(&image, b".data")[..width],
+                        &(base + 7).to_le_bytes()[..width],
+                        "{target}/{coff_weak}/{reverse}/{tag}"
+                    );
+                    let relocations = readobj(&["--coff-basereloc"], &image);
+                    assert!(
+                        relocations.contains(if width == 8 { "DIR64" } else { "HIGHLOW" }),
+                        "{relocations}"
+                    );
+                }
             }
         }
     }
