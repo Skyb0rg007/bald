@@ -47,6 +47,7 @@ pub(crate) fn scan(
     oi: ObjectId,
     names: &ObjectNames,
     ids: &[u32],
+    screened: bool,
 ) -> UnwindRecords {
     let mut records = UnwindRecords::default();
     if code.is_empty() {
@@ -111,7 +112,9 @@ pub(crate) fn scan(
                     boundaries.push(boundary);
                 }
             }
-            if code.binary_search(&function.index()).is_err() {
+            if (screened && code.binary_search(&function.index()).is_err())
+                || (!screened && ids[function.index()] == u32::MAX)
+            {
                 continue;
             }
             let lsda = lsda.map(|(id, offset)| {
@@ -152,7 +155,9 @@ pub(crate) fn scan(
                         2
                     }
                 };
-                let order = if bytes.len() == 32 {
+                let order = if section.relocs.len() < 2 {
+                    0
+                } else if bytes.len() == 32 {
                     order_of()
                 } else {
                     if orders.is_empty() {

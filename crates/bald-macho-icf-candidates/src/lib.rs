@@ -231,6 +231,7 @@ pub fn build(
                         ObjectId::from_usize_unchecked(oi),
                         object_names,
                         &ids[oi],
+                        false,
                     );
                 }
                 let code: Vec<_> = per_object[oi]
@@ -244,6 +245,7 @@ pub fn build(
                     ObjectId::from_usize_unchecked(oi),
                     object_names,
                     &ids[oi],
+                    true,
                 )
             })
             .collect();
@@ -254,9 +256,26 @@ pub fn build(
                 let atom = atoms[index];
                 let object = &objects[atom.object().index()];
                 let all = unwind[atom.object().index()].as_slice();
-                let from = all.partition_point(|record| record.function < atom.section().index());
-                let count =
-                    all[from..].partition_point(|record| record.function == atom.section().index());
+                if all.is_empty() {
+                    return;
+                }
+                let local = index - first_id[atom.object().index()];
+                let (from, count) = if all
+                    .get(local)
+                    .is_some_and(|record| record.function == atom.section().index())
+                    && (local == 0 || all[local - 1].function != atom.section().index())
+                    && all
+                        .get(local + 1)
+                        .is_none_or(|record| record.function != atom.section().index())
+                {
+                    (local, 1)
+                } else {
+                    let from =
+                        all.partition_point(|record| record.function < atom.section().index());
+                    let count = all[from..]
+                        .partition_point(|record| record.function == atom.section().index());
+                    (from, count)
+                };
                 let records = &all[from..from + count];
                 let extra: usize = records
                     .iter()
