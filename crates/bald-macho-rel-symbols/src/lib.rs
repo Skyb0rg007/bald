@@ -19,10 +19,9 @@ struct Global {
     name: Vec<u8>,
     def: Option<InputSymbolId>,
     def_weak: bool,
-    /// Whether every weak definition is weak_def_can_be_hidden
-    /// (`N_WEAK_DEF | N_WEAK_REF`): one that is not makes the merged one
-    /// visible, as in ld64.
-    can_be_hidden: bool,
+    /// Whether every weak definition is private extern or automatically
+    /// hidden. A public copy makes the merged weak definition visible.
+    hidden_weak: bool,
     /// Size, alignment and whether every common definition is private.
     common: Option<(u64, u32, bool)>,
     weak_ref: bool,
@@ -63,7 +62,7 @@ pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlo
                         name: name.to_vec(),
                         def: None,
                         def_weak: false,
-                        can_be_hidden: true,
+                        hidden_weak: true,
                         common: None,
                         weak_ref: true,
                     });
@@ -90,7 +89,7 @@ pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlo
             } else {
                 // A definition: N_SECT, N_ABS or N_INDR.
                 let weak = sym.is_weak_def();
-                g.can_be_hidden &= weak && sym.n_desc & N_WEAK_REF != 0;
+                g.hidden_weak &= weak && (sym.is_private_ext() || sym.n_desc & N_WEAK_REF != 0);
                 let definition = InputSymbolId::from_indices_unchecked(oi, si);
                 match g.def {
                     None => {
@@ -273,8 +272,14 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
                 let mut n = *sym;
                 n.n_strx = strx;
                 n.n_desc &= !N_WEAK_REF;
-                if n.n_desc & N_WEAK_DEF != 0 && g.can_be_hidden {
-                    n.n_desc |= N_WEAK_REF;
+                if n.n_desc & N_WEAK_DEF != 0 {
+                    if g.hidden_weak {
+                        // The winner already encodes hiding via N_PEXT or
+                        // N_WEAK_REF; keep its form when every copy is hidden.
+                        n.n_desc |= sym.n_desc & N_WEAK_REF;
+                    } else {
+                        n.n_type &= !N_PEXT;
+                    }
                 }
                 match sym.n_type_field() {
                     N_SECT => match located(oi, si, sym) {

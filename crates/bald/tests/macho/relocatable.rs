@@ -240,6 +240,75 @@ fn r_preserves_common_visibility_and_maxima() {
     }
 }
 
+/// Partial links merge weak visibility just like direct links: a public
+/// copy exposes the winner, while private and automatically hidden copies
+/// together stay hidden. A strong definition keeps its own visibility.
+#[test]
+fn r_merges_weak_visibility_in_both_orders() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let mut definitions = Vec::new();
+    for (index, directive) in [
+        ".weak_definition _value",
+        ".weak_definition _value\n.private_extern _value",
+        ".weak_def_can_be_hidden _value",
+        "",
+        ".private_extern _value",
+    ]
+    .iter()
+    .enumerate()
+    {
+        definitions.push(t.cc(
+            &format!("visibility_{index}.s"),
+            &format!(".text\n.globl _value\n{directive}\n_value:\n  ret\n"),
+        ));
+    }
+    for (a, b, hidden) in [
+        (0, 1, false),
+        (0, 2, false),
+        (1, 2, true),
+        (1, 1, true),
+        (2, 2, true),
+        (1, 3, false),
+        (0, 4, true),
+    ] {
+        for (a, b) in [(a, b), (b, a)] {
+            let direct = t.link_to_ok(
+                "direct.dylib",
+                &[&definitions[a], &definitions[b]],
+                &["-dylib"],
+            );
+            let partial = t.link_to_ok("part.o", &[&definitions[a], &definitions[b]], &["-r"]);
+            let again = t.link_to_ok("again.o", &[&partial], &["-r"]);
+            for object in [&partial, &again] {
+                let symbols = nm_with(&["-m"], object);
+                let value = symbols
+                    .lines()
+                    .find(|l| l.ends_with(" _value") && !l.contains("non-external"))
+                    .unwrap();
+                assert_eq!(
+                    value.contains("private external") || value.contains("automatically hidden"),
+                    hidden,
+                    "{symbols:?}"
+                );
+                let staged = t.link_to_ok("staged.dylib", &[object], &["-dylib"]);
+                for image in [&direct, &staged] {
+                    let exports = exports_text(image);
+                    assert_eq!(
+                        exports
+                            .lines()
+                            .any(|l| l.split_whitespace().any(|word| word == "_value")),
+                        !hidden,
+                        "{exports}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Two strong definitions of one name are an error under -r, as in ld64.
 #[test]
 fn r_rejects_duplicate_definitions() {
