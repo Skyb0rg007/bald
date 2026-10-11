@@ -856,16 +856,18 @@ pub fn mark_metadata_storage(
         }
     }
     for plan in plans {
-        outsecs[plan.out_sec.index()].script_allocated_inputs = plan.memory_eligible
-            && plan.items.iter().any(|item| match item {
+        outsecs[plan.out_sec.index()].script_allocated_inputs =
+            plan.items.iter().any(|item| match item {
                 bald_layout_script_types::ScriptItem::Input { .. }
-                | bald_layout_script_types::ScriptItem::Merged { .. } => true,
+                | bald_layout_script_types::ScriptItem::Merged { .. } => plan.memory_eligible,
                 bald_layout_script_types::ScriptItem::Synthetic { name } => {
-                    name.starts_with(b".note")
+                    let allocated = name.starts_with(b".note")
                         && sections.iter().flatten().any(|id| {
                             outsecs[id.index()].name.as_ref() == *name
                                 && outsecs[id.index()].size != 0
-                        })
+                        });
+                    plan.memory_eligible |= allocated;
+                    allocated
                 }
                 _ => false,
             });

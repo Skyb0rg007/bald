@@ -113,6 +113,7 @@ pub fn assign(
         order.retain(|section| !hidden.contains(section));
     }
     order.sort_by_key(|section| keys[section.index()]);
+    bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
     let anchors = anchors(&keys);
     let dots: FxHashMap<_, _> = bin
         .script_dots

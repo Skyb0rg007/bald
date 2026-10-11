@@ -158,7 +158,9 @@ pub fn drop_absorbed(
     fed: &[bool],
     order: &mut Vec<OutputSectionId>,
 ) {
-    order.retain(|s| absorbed_into(sc, outsecs, fed, s.index()).is_none());
+    order.retain(|s| {
+        absorbed_into(sc, outsecs, fed, s.index()).is_none_or(|host| host == s.index())
+    });
 }
 
 /// Sort keys for the output sections under a replacing script. `fed` says

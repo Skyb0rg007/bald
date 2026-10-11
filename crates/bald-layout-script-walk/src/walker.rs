@@ -595,7 +595,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .copied()
             .unwrap_or(0);
         self.inputs
-            .update_output_size(plan, &mut self.outsecs[section], output.size + tail);
+            .update_output_size(plan, &mut self.outsecs[section], &output, tail);
         self.absorbed.extend(
             output
                 .synthetic

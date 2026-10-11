@@ -123,6 +123,21 @@ pub fn positions(
     fed: &[bool],
 ) -> Vec<Option<(i64, u32)>> {
     let commands = &sc.commands;
+    // Rebuilt inputs supply a type during orphan placement, even when a
+    // leading data command later gives their host a PROGBITS header.
+    let metadata_types: Vec<_> = outsecs
+        .iter()
+        .filter(|input| input.backend_metadata && input.size != 0 && input.name.starts_with(b".note"))
+        .filter_map(|input| {
+            let bald_script_sections::Place::Into { rank, .. } =
+                sc.claim_linker_made(&input.name)?
+            else { return None; };
+            commands.iter().enumerate().find_map(|(index, command)| {
+                matches!(command, Command::Output(output) if output.body.iter().any(|item| matches!(item, SecCommand::Input(spec) if spec.rank == rank)))
+                    .then_some((index, input.sh_type))
+            })
+        })
+        .collect();
     let statement_of = |entry: Entry| -> Option<Statement> {
         let (name, body) = match entry {
             Entry::Orphan(oi) => {
@@ -155,6 +170,16 @@ pub fn positions(
             return Some(unplaced);
         };
         let o = &outsecs[oi];
+        if let Some((_, sh_type)) = metadata_types
+            .iter()
+            .find(|(index, _)| matches!(entry, Entry::Command(command) if command == *index))
+        {
+            return Some(Statement {
+                flags: flags_of(o),
+                sh_type: Some(*sh_type),
+                inputs: true,
+            });
+        }
         if fed.get(oi).copied().unwrap_or(false)
             || (o.size != 0 && !body.iter().any(|c| matches!(c, SecCommand::Data(_))))
         {
@@ -164,10 +189,10 @@ pub fn positions(
                 inputs: true,
             });
         }
-        // Data commands alone make a read-only section of no ELF type yet.
+        // Script data supplies storage, but no input ELF type yet.
         if body.iter().any(|c| matches!(c, SecCommand::Data(_))) {
             return Some(Statement {
-                flags: CONTENTS | ALLOC | LOAD | READONLY,
+                flags: flags_of(o),
                 sh_type: Some(0),
                 inputs: false,
             });

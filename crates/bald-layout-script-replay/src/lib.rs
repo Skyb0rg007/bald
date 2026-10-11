@@ -149,8 +149,13 @@ pub fn replay_script_section(
                     continue;
                 };
                 // ld excludes an empty one: no padding for it.
-                let align = if made.size == 0 { 1 } else { made.align.max(1) };
+                let align = if made.size == 0 {
+                    1
+                } else {
+                    plan.subalign.unwrap_or(made.align).max(1)
+                };
                 let start = aligned(rel, align)?;
+                out.synthetic_padding += start - rel;
                 pad(rel, start, &fill, &mut out);
                 if let Some(id) = made.id {
                     out.synthetic.push((id, start));
@@ -233,15 +238,51 @@ mod tests {
             },
             ScriptItem::Advance(2),
             ScriptItem::Align(16),
+            ScriptItem::Synthetic {
+                name: b".note.mock",
+            },
         ];
+        let made = [LinkerMade {
+            sh_type: 0,
+            name: b".note.mock",
+            id: None,
+            size: 2,
+            align: 1,
+            flags: 0,
+        }];
         for block in blocks {
             for (address, prefix) in [(u64::MAX - 1, 0), (0, u64::MAX - 1)] {
                 let plan = plan(vec![ScriptItem::Advance(prefix), block.clone()]);
-                let error = replay_script_section(&plan, address, &[], &mut [], None)
+                let error = replay_script_section(&plan, address, &made, &mut [], None)
                     .err()
                     .unwrap();
                 assert!(error.to_string().contains("address space"), "{error}");
             }
         }
+    }
+
+    #[test]
+    fn empty_synthetic_inputs_do_not_force_padding_at_the_address_limit() {
+        let mut body = plan(vec![
+            ScriptItem::Data {
+                id: DataCommandId::from_u32(0),
+                size: 1,
+            },
+            ScriptItem::Synthetic {
+                name: b".note.mock",
+            },
+        ]);
+        body.subalign = Some(16);
+        let made = [LinkerMade {
+            sh_type: 0,
+            name: b".note.mock",
+            id: None,
+            size: 0,
+            align: 16,
+            flags: 0,
+        }];
+        let output = replay_script_section(&body, u64::MAX - 1, &made, &mut [], None).unwrap();
+        assert_eq!(output.size, 1);
+        assert_eq!(output.synthetic_padding, 0);
     }
 }

@@ -7648,3 +7648,397 @@ fn attribute_hosts_preserve_ordinary_input_permissions() {
         }
     }
 }
+
+#[test]
+fn rebuilt_notes_honor_subalignment() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        for property in [false, true] {
+            let name = if property {
+                ".note.gnu.property"
+            } else {
+                ".note.gnu.build-id"
+            };
+            let source = if property {
+                format!(
+                    ".text\n.globl _start\n_start: ret\n.section .note.gnu.property,\"a\",@note\n.balign {}\n.long 4,{},5\n.asciz \"GNU\"\n.long 0xc0000002,4,3\n{}",
+                    if elf32 { 4 } else { 8 },
+                    if elf32 { 12 } else { 16 },
+                    if elf32 { "" } else { ".long 0\n" }
+                )
+            } else {
+                ".text\n.globl _start\n_start: ret\n".into()
+            };
+            let object = t.obj(
+                "subalign-notes.s",
+                &source,
+                if elf32 { &["-m32"] } else { &[] },
+            );
+            let args: &[&str] = if property {
+                &[]
+            } else {
+                &["--build-id=0x01020304"]
+            };
+            let reference = t.path("subalign-notes-reference.out");
+            let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+            if elf32 {
+                command.args(["-m", "elf_i386"]);
+            }
+            assert_success(
+                &command
+                    .args(args)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&reference)
+                    .output()
+                    .unwrap(),
+            );
+            let reference = repeated_section_snapshots(&reference, name);
+            let payload = reference[0].5.concat();
+            let length = reference[0].2;
+            for partial in [false, true] {
+                for own in [false, true] {
+                    let host = if own { name } else { ".host" };
+                    for subalign in [1u64, 4, 16] {
+                        for kind in ["", "(INFO)", "(COPY)", "(NOLOAD)"] {
+                            for (prefix, prefix_size, bytes) in [
+                                ("", 0, ""),
+                                ("BYTE(0xee);", 1, "ee"),
+                                (". += 3;", 3, "000000"),
+                            ] {
+                                let script = write_file(
+                                    &t,
+                                    "subalign-notes.ld",
+                                    format!(
+                                        "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9001 {kind} : SUBALIGN({subalign}) {{ {prefix} begin = .; *({name}) end = .; }} .tail : {{ tail = .; BYTE(0x5a); }} }}"
+                                    ),
+                                );
+                                let mut expected = None;
+                                for (candidate, linker) in [
+                                    (false, PathBuf::from(ld)),
+                                    (true, bald_test_support_base::bald_executable()),
+                                ] {
+                                    let output = t.path("subalign-notes.out");
+                                    let mut command = std::process::Command::new(linker);
+                                    if elf32 {
+                                        command.args(["-m", "elf_i386"]);
+                                    }
+                                    if partial {
+                                        command.arg("-r");
+                                    }
+                                    assert_success(
+                                        &command
+                                            .args(args)
+                                            .arg("-T")
+                                            .arg(&script)
+                                            .arg(&object)
+                                            .arg("-o")
+                                            .arg(&output)
+                                            .output()
+                                            .unwrap(),
+                                    );
+                                    let sections = repeated_section_snapshots(&output, host);
+                                    if candidate {
+                                        let start = (0x9001u64 + prefix_size)
+                                            .next_multiple_of(subalign)
+                                            - 0x9001;
+                                        assert_eq!(
+                                            sections[0].2,
+                                            start + length,
+                                            "{elf32} {property} {partial} {own} {subalign} {kind} {prefix}"
+                                        );
+                                        let expected_bytes = if sections[0].0 == "NOBITS" {
+                                            String::new()
+                                        } else if kind == "(NOLOAD)" {
+                                            "00".repeat((start + length) as usize)
+                                        } else {
+                                            format!(
+                                                "{bytes}{}{payload}",
+                                                "00".repeat((start - prefix_size) as usize)
+                                            )
+                                        };
+                                        assert_eq!(sections[0].5.concat(), expected_bytes);
+                                    }
+                                    let mut tail = repeated_section_snapshots(&output, ".tail");
+                                    if candidate {
+                                        assert_eq!(tail[0].5.concat(), "5a");
+                                    }
+                                    // GNU's partial build-id writer can overwrite NOLOAD's successor.
+                                    if partial && !property && kind == "(NOLOAD)" {
+                                        tail[0].5.clear();
+                                    }
+                                    let observed = (
+                                        sections,
+                                        tail,
+                                        ["begin", "end", "tail"].map(|name| sym(&output, name)),
+                                    );
+                                    if let Some(previous) = &expected {
+                                        assert_eq!(
+                                            &observed, previous,
+                                            "{elf32} {property} {partial} {own} {subalign} {kind} {prefix}"
+                                        );
+                                    }
+                                    expected = Some(observed);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rebuilt_attributes_distinguish_subalignment_from_script_storage() {
+    if std::process::Command::new("riscv64-linux-gnu-as")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let t = TestDir::new();
+    for elf32 in [false, true] {
+        let source = write_file(
+            &t,
+            "subalign-attributes.s",
+            ".attribute stack_align,16\n.text\n.globl _start\n_start: ret\n",
+        );
+        let object = t.path("subalign-attributes.o");
+        assert_success(
+            &std::process::Command::new("riscv64-linux-gnu-as")
+                .args(if elf32 {
+                    &["-march=rv32i", "-mabi=ilp32"][..]
+                } else {
+                    &["-march=rv64i", "-mabi=lp64"][..]
+                })
+                .arg(&source)
+                .arg("-o")
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        for partial in [false, true] {
+            let reference = t.path("subalign-attributes-reference.out");
+            let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+            if partial {
+                command.arg("-r");
+            }
+            assert_success(
+                &command
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&reference)
+                    .output()
+                    .unwrap(),
+            );
+            let reference = repeated_section_snapshots(&reference, ".riscv.attributes");
+            let payload = reference[0].5.concat();
+            let length = reference[0].2;
+            for own in [false, true] {
+                let host = if own { ".riscv.attributes" } else { ".host" };
+                for subalign in [1u64, 4, 16] {
+                    for kind in ["", "(INFO)", "(NOLOAD)"] {
+                        for (prefix, prefix_size, bytes) in [
+                            ("", 0, ""),
+                            ("BYTE(0xee);", 1, "ee"),
+                            (". += 3;", 3, "000000"),
+                            (". = ALIGN(16);", 15, "000000000000000000000000000000"),
+                        ] {
+                            let script = write_file(
+                                &t,
+                                "subalign-attributes.ld",
+                                format!(
+                                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9001 {kind} : SUBALIGN({subalign}) {{ {prefix} begin = .; *(.riscv.attributes) end = .; }} .tail : {{ tail = .; BYTE(0x5a); }} }}"
+                                ),
+                            );
+                            let mut expected = None;
+                            for (candidate, linker) in [
+                                (false, PathBuf::from("riscv64-linux-gnu-ld")),
+                                (true, bald_test_support_base::bald_executable()),
+                            ] {
+                                let output = t.path("subalign-attributes.out");
+                                let mut command = std::process::Command::new(linker);
+                                if elf32 && !candidate {
+                                    command.args(["-m", "elf32lriscv"]);
+                                }
+                                if partial {
+                                    command.arg("-r");
+                                }
+                                assert_success(
+                                    &command
+                                        .arg("-T")
+                                        .arg(&script)
+                                        .arg(&object)
+                                        .arg("-o")
+                                        .arg(&output)
+                                        .output()
+                                        .unwrap(),
+                                );
+                                let mut sections = repeated_section_snapshots(&output, host);
+                                let start =
+                                    (0x9001u64 + prefix_size).next_multiple_of(subalign) - 0x9001;
+                                if candidate {
+                                    assert_eq!(
+                                        sections[0].2,
+                                        start + length,
+                                        "{elf32} {partial} {own} {subalign} {kind} {prefix}"
+                                    );
+                                    let bytes = if sections[0].0 == "NOBITS" {
+                                        String::new()
+                                    } else if kind == "(NOLOAD)" {
+                                        "00".repeat((start + length) as usize)
+                                    } else {
+                                        format!(
+                                            "{bytes}{}{payload}",
+                                            "00".repeat((start - prefix_size) as usize)
+                                        )
+                                    };
+                                    assert_eq!(
+                                        sections[0].5.concat(),
+                                        bytes,
+                                        "{elf32} {partial} {own} {subalign} {kind} {prefix}"
+                                    );
+                                }
+                                // GNU rebuilds own-name attributes at zero and truncates padding.
+                                if own && start != 0 {
+                                    sections[0].2 = 0;
+                                    sections[0].5.clear();
+                                }
+                                let observed = (
+                                    sections,
+                                    repeated_section_snapshots(&output, ".tail"),
+                                    ["begin", "end", "tail"].map(|name| sym(&output, name)),
+                                );
+                                if let Some(previous) = &expected {
+                                    assert_eq!(
+                                        &observed, previous,
+                                        "{elf32} {partial} {own} {subalign} {kind} {prefix}"
+                                    );
+                                }
+                                expected = Some(observed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn generated_note_hosts_anchor_note_orphans_before_header_typing() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        for property in [false, true] {
+            let metadata = if property {
+                ".note.gnu.property"
+            } else {
+                ".note.gnu.build-id"
+            };
+            let mut source = ".text\n.globl _start\n_start: ret\n".to_string();
+            if property {
+                source += &format!(
+                    ".section .note.gnu.property,\"a\",@note\n.balign {}\n.long 4,{},5\n.asciz \"GNU\"\n.long 0xc0000002,4,3\n{}",
+                    if elf32 { 4 } else { 8 },
+                    if elf32 { 12 } else { 16 },
+                    if elf32 { "" } else { ".long 0\n" }
+                );
+            }
+            source += ".section .note.sample,\"a\",@note\n.balign 4\n.long 4,4,7\n.asciz \"GNU\"\n.long 0x1234\n";
+            let object = t.obj(
+                "metadata-orphan.s",
+                &source,
+                if elf32 { &["-m32"] } else { &[] },
+            );
+            let args: &[&str] = if property {
+                &[]
+            } else {
+                &["--build-id=0x01020304"]
+            };
+            for partial in [false, true] {
+                for own in [false, true] {
+                    let host = if own { metadata } else { ".host" };
+                    for kind in ["", "(INFO)", "(COPY)", "(NOLOAD)"] {
+                        for (before, after) in [("", ""), ("BYTE(0xee);", ""), ("", "BYTE(0xee);")]
+                        {
+                            let script = write_file(
+                                &t,
+                                "metadata-orphan.ld",
+                                format!(
+                                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9001 {kind} : {{ {before} begin = .; *({metadata}) end = .; {after} }} .tail : {{ tail = .; BYTE(0x5a); }} }}"
+                                ),
+                            );
+                            let mut expected = None;
+                            for (candidate, linker) in [
+                                (false, PathBuf::from(ld)),
+                                (true, bald_test_support_base::bald_executable()),
+                            ] {
+                                let output = t.path("metadata-orphan.out");
+                                let mut command = std::process::Command::new(linker);
+                                if elf32 {
+                                    command.args(["-m", "elf_i386"]);
+                                }
+                                if partial {
+                                    command.arg("-r");
+                                }
+                                assert_success(
+                                    &command
+                                        .args(args)
+                                        .arg("-T")
+                                        .arg(&script)
+                                        .arg(&object)
+                                        .arg("-o")
+                                        .arg(&output)
+                                        .output()
+                                        .unwrap(),
+                                );
+                                let mut orphan =
+                                    repeated_section_snapshots(&output, ".note.sample");
+                                let mut tail = repeated_section_snapshots(&output, ".tail");
+                                if candidate {
+                                    assert_eq!(
+                                        orphan[0].5.concat(),
+                                        "040000000400000007000000474e550034120000"
+                                    );
+                                    assert_eq!(tail[0].5.concat(), "5a");
+                                }
+                                // GNU can overwrite neighboring bytes with a partial NOLOAD build-id.
+                                if partial && !property && kind == "(NOLOAD)" {
+                                    orphan[0].5.clear();
+                                    tail[0].5.clear();
+                                }
+                                let observed = (
+                                    repeated_section_snapshots(&output, host),
+                                    orphan,
+                                    tail,
+                                    ["begin", "end", "tail"].map(|name| sym(&output, name)),
+                                );
+                                if let Some(previous) = &expected {
+                                    assert_eq!(
+                                        &observed, previous,
+                                        "{elf32} {property} {partial} {own} {kind} {before} {after}"
+                                    );
+                                }
+                                expected = Some(observed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

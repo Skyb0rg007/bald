@@ -309,6 +309,8 @@ pub struct ReplayOut {
     pub commons_base: Option<u64>,
     /// (linker-made output section, offset) for each `Synthetic` item.
     pub synthetic: Vec<(OutputSectionId, u64)>,
+    /// Implicit padding inserted to align linker-made inputs.
+    pub synthetic_padding: u64,
     /// (block, offset) for each `Merged` item.
     pub merged: Vec<(u32, u64)>,
     /// The section's size.
@@ -538,6 +540,7 @@ pub fn update_attribute_flags(
     output: &mut OutputSection,
     made: &[LinkerMade],
     script: &bald_script_sections::Sections,
+    synthetic_padding: u64,
 ) -> bool {
     if !plan.items.iter().any(|item| {
         matches!(item, ScriptItem::Synthetic { name }
@@ -583,7 +586,7 @@ pub fn update_attribute_flags(
     let Some(attribute_type) = attribute_type else {
         return false;
     };
-    if output.size > payload {
+    if output.size > payload + synthetic_padding {
         flags |= SHF_ALLOC;
     }
     if description.is_some_and(|description| description.nonalloc) {
@@ -612,6 +615,7 @@ pub fn update_output_size(
     made: &[LinkerMade],
     relocatable: bool,
     script: &bald_script_sections::Sections,
+    synthetic_padding: u64,
 ) {
     output.size = size;
     if output.flags & SHF_ALLOC == 0
@@ -623,7 +627,9 @@ pub fn update_output_size(
     {
         output.sh_type = array_type(&output.name, bald_elf_types::SHT_PROGBITS);
     }
-    if plan.metadata_input_available() && update_attribute_flags(plan, output, made, script) {
+    if plan.metadata_input_available()
+        && update_attribute_flags(plan, output, made, script, synthetic_padding)
+    {
         return;
     }
     if !plan

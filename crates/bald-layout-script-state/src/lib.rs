@@ -890,14 +890,21 @@ impl PassInputs<'_> {
         index.filter(|&index| self.stripped_empty_section(index, &outsecs[index]))
     }
 
-    pub fn update_output_size(&self, plan: &ScriptSecPlan, output: &mut OutputSection, size: u64) {
+    pub fn update_output_size(
+        &self,
+        plan: &ScriptSecPlan,
+        output: &mut OutputSection,
+        replay: &ReplayOut,
+        tail: u64,
+    ) {
         bald_layout_script_types::update_output_size(
             plan,
             output,
-            size,
+            replay.size + tail,
             self.linker_made,
             self.relocatable,
             self.layout.sections,
+            replay.synthetic_padding,
         );
     }
 

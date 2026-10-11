@@ -495,7 +495,7 @@ pub fn keep_empty_common(
     }
 }
 
-/// Resolve note hosts before counting PT_NOTE headers, including data prefixes.
+/// Resolve metadata hosts before orphan placement and PT_NOTE header counting.
 #[cold]
 pub fn prepare_note_types(
     script: Option<&Sections>,
@@ -511,7 +511,19 @@ pub fn prepare_note_types(
             |item| matches!(item, ScriptItem::Synthetic { name } if bald_layout_script_types::metadata_name(name)),
         )
     }) {
+        let section = plan.out_sec.index();
+        let attributes = plan.items.iter().any(|item| matches!(item, ScriptItem::Synthetic { name }
+            if matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")
+                && made.iter().any(|input| input.name == *name)));
+        let saved = (outsecs[section].flags, outsecs[section].sh_type);
         bald_layout_bin_script::apply_backend_inputs(plan, &made, outsecs, script, false);
+        if attributes {
+            outsecs[section].flags = saved.0;
+            if plan.noload() || bald_layout_script_types::output_description(script, &outsecs[section])
+                .is_some_and(|description| description.nonalloc) {
+                outsecs[section].sh_type = saved.1;
+            }
+        }
     }
 }
 
@@ -541,13 +553,26 @@ pub fn initialize_attribute_hosts(
                 ScriptItem::Input { .. } | ScriptItem::Commons { .. } | ScriptItem::Merged { .. }
             )
         }) {
-            bald_layout_script_types::update_attribute_flags(plan, output, &made, script);
+            bald_layout_script_types::update_attribute_flags(plan, output, &made, script, 0);
             continue;
         }
         let saved = output.size;
-        output.size = replay_script_section(plan, 0, &made, &mut [], None)?.size;
-        let attributes =
-            bald_layout_script_types::update_attribute_flags(plan, output, &made, script);
+        let address = bald_layout_script_types::output_description(script, output)
+            .and_then(|description| description.addr.as_ref())
+            .and_then(|address| match address {
+                bald_script_expr::Expr::Num(value) => Some(*value),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let replay = replay_script_section(plan, address, &made, &mut [], None)?;
+        output.size = replay.size;
+        let attributes = bald_layout_script_types::update_attribute_flags(
+            plan,
+            output,
+            &made,
+            script,
+            replay.synthetic_padding,
+        );
         if attributes
             && plan
                 .items
