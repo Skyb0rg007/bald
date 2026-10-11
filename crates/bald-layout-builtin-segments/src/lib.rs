@@ -303,6 +303,13 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                     *relro_end = *vaddr;
                 }
             }
+            // A terminal RELRO run still protects a whole page. Map its
+            // padding even without a following writable section: otherwise
+            // a 4 KiB kernel cannot mprotect a 64 KiB RELRO range whose LOAD
+            // ends in its first page (notably aarch64 shared libraries).
+            if prev_relro {
+                *vaddr = align_up(*vaddr, page);
+            }
             seg.filesz = *off - seg_off;
             seg.memsz = *vaddr - seg_vaddr;
             if detached {

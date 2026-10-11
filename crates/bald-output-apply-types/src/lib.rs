@@ -319,9 +319,13 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 shared: dynamic.metadata.shared,
                 preemptible: &dynamic.metadata.preemptible,
                 plt_map: &dynamic.metadata.plt_map,
-                plt_sec: dynamic.layout.plt.map(|plt| plt.code),
-                plt_header_size: dynamic.layout.plt.map_or(0, |plt| plt.header_size),
-                plt_entry_size: dynamic.layout.plt.map_or(0, |plt| plt.entry_size),
+                plt_sec: dynamic.layout.plt.entries().map(|plt| plt.code),
+                plt_header_size: dynamic
+                    .layout
+                    .plt
+                    .entries()
+                    .map_or(0, |plt| plt.header_size),
+                plt_entry_size: dynamic.layout.plt.entries().map_or(0, |plt| plt.entry_size),
                 loader: dynamic.metadata.shared || dynamic.layout.interp_sec.is_some(),
             }),
             deletions: &layout.relocations.deletions,

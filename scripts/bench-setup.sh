@@ -53,7 +53,13 @@ EOF
 extern int step0(int);
 void _start(void) {
     long code = step0(1) & 63;
+#if defined(__aarch64__)
+    register long status __asm__("x0") = code;
+    register long syscall_number __asm__("x8") = 93;
+    __asm__ volatile("svc 0" : : "r"(status), "r"(syscall_number) : "memory");
+#else
     __asm__ volatile("mov $60, %%rax; mov %0, %%rdi; syscall" :: "r"(code) : "rax", "rdi");
+#endif
     __builtin_unreachable();
 }
 EOF
@@ -83,7 +89,13 @@ for MID in 9 61 201; do
 extern int step0(int);
 void _start(void) {
     long code = step0(1) & 63;
+#if defined(__aarch64__)
+    register long status __asm__("x0") = code;
+    register long syscall_number __asm__("x8") = 93;
+    __asm__ volatile("svc 0" : : "r"(status), "r"(syscall_number) : "memory");
+#else
     __asm__ volatile("mov $60, %%rax; mov %0, %%rdi; syscall" :: "r"(code) : "rax", "rdi");
+#endif
     __builtin_unreachable();
 }
 EOF
@@ -116,7 +128,14 @@ for label, count in (("01", n // 100), ("25", n // 4), ("100", n)):
     lines += ["void _start(void) {", "  int result = 0;"]
     lines += [f"  result += archive_member_{i:04d}();" for i in selected]
     lines += [
-        '  __asm__ volatile("mov $60, %%rax; mov %0, %%rdi; syscall" :: "r"((long)(result & 63)) : "rax", "rdi");',
+        "  long code = result & 63;",
+        '#if defined(__aarch64__)',
+        '    register long status __asm__("x0") = code;',
+        '    register long syscall_number __asm__("x8") = 93;',
+        '    __asm__ volatile("svc 0" : : "r"(status), "r"(syscall_number) : "memory");',
+        '#else',
+        '    __asm__ volatile("mov $60, %%rax; mov %0, %%rdi; syscall" :: "r"(code) : "rax", "rdi");',
+        '#endif',
         "  __builtin_unreachable();",
         "}",
     ]
@@ -144,20 +163,21 @@ if [ ! -f "$CUSTOM_SECTION_DIR/custom-sections.o" ] \
    || [ "$(cat "$CUSTOM_SECTION_DIR/count" 2>/dev/null || true)" != "$CUSTOM_SECTION_COUNT" ]; then
     log "CSEC: generating $CUSTOM_SECTION_COUNT distinct allocated sections"
     uv run --managed-python --no-project python - "$CUSTOM_SECTION_DIR" "$CUSTOM_SECTION_COUNT" <<'PYEOF'
-import os, sys
+import os, platform, sys
 
 directory, count = sys.argv[1], int(sys.argv[2])
 lines = [
     ".global _start",
     ".text",
     "_start:",
-    "    mov $60, %rax",
-    "    mov $23, %rdi",
-    "    syscall",
 ]
+if platform.machine() == "aarch64":
+    lines += ["    mov x8, #93", "    mov x0, #23", "    svc #0"]
+else:
+    lines += ["    mov $60, %rax", "    mov $23, %rdi", "    syscall"]
 for index in range(count):
     lines += [
-        f'.section .bald_custom_{index:05d},"a",@progbits',
+        f'.section .bald_custom_{index:05d},"a"',
         f".quad {index}",
     ]
 with open(os.path.join(directory, "custom-sections.s"), "w") as source:
@@ -238,7 +258,15 @@ start.append("    long r = 7;")
 for k in range(R):
     start.append(f"    r ^= deeply::nested::project::{unit(0)}::{routine(k)}(r | {k + 3}, 500);")
 start.append("    long code = (r ^ (r >> 7)) & 63;")
-start.append('    __asm__ volatile("mov $60, %%rax; mov %0, %%rdi; syscall" :: "r"(code) : "rax", "rdi");')
+start.extend([
+    '#if defined(__aarch64__)',
+    '    register long status __asm__("x0") = code;',
+    '    register long syscall_number __asm__("x8") = 93;',
+    '    __asm__ volatile("svc 0" : : "r"(status), "r"(syscall_number) : "memory");',
+    '#else',
+    '    __asm__ volatile("mov $60, %%rax; mov %0, %%rdi; syscall" :: "r"(code) : "rax", "rdi");',
+    '#endif',
+])
 start.append("    __builtin_unreachable();")
 start.append("}")
 open(f"{d}/start.cpp", "w").write("\n".join(start) + "\n")

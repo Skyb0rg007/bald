@@ -525,3 +525,106 @@ fn common_place<'a>(
         .common_place_for(Some(file))
         .or_else(|| script.common_place())
 }
+
+/// GNU attaches linker-created inputs to the first regular input. Ordinary
+/// selectors can keep matching the empty name when that gives the same answer.
+pub fn bind_linker_file(script: &bald_script_sections::Sections, file: &str) {
+    if script.insert().is_some() {
+        return;
+    }
+    let differs = |spec: &bald_script_sections::InputSpec| {
+        spec.matches_file(file) != spec.matches_file("")
+            && spec.sections.iter().any(|pattern| {
+                bald_script_sections::LINKER_MADE
+                    .iter()
+                    .any(|&(name, _)| pattern.matches(name))
+            })
+    };
+    if script.commands.iter().any(|command| match command {
+        bald_script_sections::Command::Discard(specs) => specs.iter().any(differs),
+        bald_script_sections::Command::Output(output) => output.body.iter().any(
+            |item| matches!(item, bald_script_sections::SecCommand::Input(spec) if differs(spec)),
+        ),
+        _ => false,
+    }) {
+        script.set_linker_file(file);
+    }
+}
+
+/// Backend availability packed into the resolution policy's existing padding.
+#[derive(Clone, Copy)]
+pub struct SyntheticPolicy(u8);
+impl SyntheticPolicy {
+    pub fn new(arch: bald_elf_types::Arch, dynamic: bool, build_id: bool) -> Self {
+        let machine = match arch {
+            bald_elf_types::Arch::X86 => 1,
+            bald_elf_types::Arch::X86_64 => 2,
+            _ => 0,
+        };
+        Self(machine | (u8::from(dynamic) << 2) | (u8::from(build_id) << 3))
+    }
+}
+
+/// GNU's backend inputs exist before deciding ONLY_IF_RO/ONLY_IF_RW, even
+/// when their contents will be empty. Relocatable links have no backend inputs.
+#[cold]
+pub fn synthetic_constraints(
+    script: &bald_script_sections::Sections,
+    policy: SyntheticPolicy,
+    relocatable: bool,
+) -> Vec<(bool, Vec<u32>)> {
+    use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE};
+    let arch = match policy.0 & 3 {
+        1 => Some(bald_elf_types::Arch::X86),
+        2 => Some(bald_elf_types::Arch::X86_64),
+        _ => None,
+    };
+    let dynamic = policy.0 & 4 != 0;
+    let build_id = policy.0 & 8 != 0;
+    let always = if relocatable {
+        &[][..]
+    } else {
+        arch.map_or(&[][..], bald_layout_script_state::EmptySections::made)
+    };
+    let dynamic_names: &[(&[u8], u64)] = if dynamic {
+        &[
+            (b".dynamic", SHF_ALLOC | SHF_WRITE),
+            (b".dynsym", SHF_ALLOC),
+            (b".dynstr", SHF_ALLOC),
+        ]
+    } else {
+        &[]
+    };
+    let plt: &[(&[u8], u64)] = if dynamic
+        && matches!(
+            arch,
+            Some(bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64)
+        ) {
+        &[(b".plt", SHF_ALLOC | SHF_EXECINSTR)]
+    } else {
+        &[]
+    };
+    let note: &[(&[u8], u64)] = if build_id {
+        &[(b".note.gnu.build-id", SHF_ALLOC)]
+    } else {
+        &[]
+    };
+    always
+        .iter()
+        .filter(|&&(name, _)| !dynamic || !matches!(name, b".igot.plt" | b".iplt"))
+        .filter_map(|&(name, _)| {
+            bald_script_sections::LINKER_MADE
+                .iter()
+                .find(|&&(n, _)| n == name)
+                .copied()
+        })
+        .chain(dynamic_names.iter().copied())
+        .chain(plt.iter().copied())
+        .chain(note.iter().copied())
+        .filter_map(|(name, flags)| {
+            script
+                .constrained_matches(script.linker_file(), name, flags)
+                .map(|matches| (flags & SHF_WRITE != 0, matches))
+        })
+        .collect()
+}

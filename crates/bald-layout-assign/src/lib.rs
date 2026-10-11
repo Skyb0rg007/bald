@@ -249,6 +249,37 @@ pub fn assign_addresses<'link>(
         GlobalRecords::General(Vec::new())
     };
     drop(resolve_context);
+    // Preserve the evaluator's section even when the value lies outside it.
+    // Only scripts exporting relative assignments allocate this side table.
+    if layout.synthetic.dyn_info.is_some() && !symbols.script_sym_sections.is_empty() {
+        use bald_script_expr::SectionRef;
+        use bald_script_expr::eval::SymbolSection;
+        let indices: rustc_hash::FxHashMap<_, _> = symbols
+            .script_sym_sections
+            .iter()
+            .filter_map(|(name, section)| {
+                let section = match section {
+                    SymbolSection::Section(section) | SymbolSection::DotIn(section) => section,
+                    _ => return None,
+                };
+                let index = match section {
+                    SectionRef::Output(index) => *index as usize,
+                    SectionRef::Name(name) => symbols.by_name.get(name.as_bytes())?.index(),
+                    SectionRef::Undefined => return None,
+                };
+                let global = resolution.lookup_idx(name)?;
+                (matches!(
+                    resolution.globals[global.index()].def,
+                    bald_resolve_types::Definition::LinkerDefined
+                ))
+                .then_some((global, index as u32))
+            })
+            .collect();
+        if !indices.is_empty() {
+            resolution.script_sections = Some(Box::new(indices));
+        }
+    }
+
     if let Some(copies) = bulk_copies {
         assign_bulk_copies(&mut layout, resolution, copies);
     }

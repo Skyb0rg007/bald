@@ -69,6 +69,15 @@ pub fn assign(
         &mut object_symbols,
     );
     let linker_made = bald_layout_bin_script::linker_made(outsecs);
+    for plan in &bin.script_plans {
+        if plan
+            .items
+            .iter()
+            .any(|item| matches!(item, bald_layout_script_types::ScriptItem::Synthetic { .. }))
+        {
+            bald_layout_bin_script::apply_backend_inputs(plan, &linker_made, outsecs, sc, true);
+        }
+    }
     let mut previous: Option<Symbols> = None;
     let mut snapshot = FxHashMap::default();
     let mut common_block = None;

@@ -13,6 +13,7 @@ use bald_output_plt::{
 #[derive(Clone, Copy)]
 pub struct PltLayout<'a> {
     pub sections: Option<PltSections>,
+    pub reserved_got_plt: Option<OutputSectionId>,
     pub dynamic_sec: OutputSectionId,
     pub symbols: &'a [GlobalId],
     pub dynsym_map: &'a DynsymMap,
@@ -30,6 +31,17 @@ pub fn write(
     pic: bool,
     layout: PltLayout<'_>,
 ) -> Result<()> {
+    if let Some(id) = layout.reserved_got_plt {
+        let got = &outsecs[id.index()];
+        if got.sh_type != bald_elf_types::SHT_NOBITS {
+            write_word(
+                out,
+                arch,
+                got.offset as usize,
+                outsecs[layout.dynamic_sec.index()].addr,
+            );
+        }
+    }
     let Some(sections) = layout.sections else {
         return Ok(());
     };

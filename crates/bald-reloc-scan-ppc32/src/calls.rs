@@ -41,7 +41,7 @@ impl<'a, 'link> Calls<'a, 'link> {
             shared: layout.dynamic.shared,
             preemptible: dynamic.map(|dynamic| &dynamic.metadata.preemptible),
             plt: dynamic.and_then(|dynamic| {
-                let plt = dynamic.layout.plt?;
+                let plt = dynamic.layout.plt.entries()?;
                 let code = &outsecs[plt.code.index()];
                 Some((code.addr + plt.header_size, &dynamic.metadata.plt_map))
             }),

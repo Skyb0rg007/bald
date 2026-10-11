@@ -59,7 +59,9 @@ pub fn replay_script_section(
     // another linker-made section comes first in the description — ld's
     // `-z now` scripts write `.got : { *(.got.plt) *(.igot.plt) *(.got) }`
     // — the rest starts after them rather than on top of them.
-    let own = linker_made.iter().find(|made| made.id == plan.out_sec);
+    let own = linker_made
+        .iter()
+        .find(|made| made.id == Some(plan.out_sec));
     if let Some(own) = own
         && !(plan.items.iter())
             .any(|item| matches!(*item, ScriptItem::Synthetic { name } if name == own.name))
@@ -150,7 +152,9 @@ pub fn replay_script_section(
                 let align = if made.size == 0 { 1 } else { made.align.max(1) };
                 let start = aligned(rel, align)?;
                 pad(rel, start, &fill, &mut out);
-                out.synthetic.push((made.id, start));
+                if let Some(id) = made.id {
+                    out.synthetic.push((id, start));
+                }
                 rel = add(start, made.size)?;
             }
             ScriptItem::Merged { block, align, size } => {

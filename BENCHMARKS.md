@@ -184,6 +184,15 @@ A plain-build run on the same VM after PGO was switched off
 1.380x trained and 1.418x held out, Mold/Bald 2.453x and 2.504x;
 w10-rust-dbg and rust-release against Wild were inconclusive.
 
+The [2026-10-11 ARM run](scripts/results/scorecard-2026-10-11-scaleway-arm/README.md)
+on a Scaleway VM with 32 Neoverse-N1 vCPUs used native ARM inputs and plain
+builds of all three linkers. It won 27 of 28 comparisons: all 14 against Mold,
+13 against Wild, with a 2.9% loss to Wild on `w8-gc`. Wild/Bald geomeans were
+1.226x trained and 1.338x held out; Mold/Bald were 1.154x and 1.271x. The
+run includes an ARM RELRO mapping fix and records its regression and source
+patch; memory uses sampled aggregate RSS because this kernel cannot reset
+the per-link cgroup peak counter.
+
 Moving the outputs from tmpfs to ext4 (same day, same binaries) slowed every
 linker: Bald's medians by 3.6% on the EPYC and 0.5% on the i9, the rivals' by
 2.5-6.2%; the margins moved by between -3% and +5%. The records keep both
@@ -241,6 +250,14 @@ The [2026-09-27 run](scripts/results/captured-qualification-2026-09-27/README.md
 against each, 2.078 and 2.818 non-LTO.
 
 ### Large C++ (Mold README corpus)
+
+A [2026-10-11 native ARM subset](scripts/results/large-cpp-2026-10-11-scaleway-arm/README.md)
+on 32 Neoverse-N1 vCPUs covers Chromium debug/release and Firefox debug,
+with plain Bald and Mold builds. Of its 12 fork/reuse cases, 10 won after
+Holm adjustment, two were inconclusive and none lost. The two inconclusive
+cases are fresh Chromium debug outputs; all three A/A controls gave no
+false win or loss. Wild could not link these pinned ARM inputs. This is one
+session on three workloads, not a qualification of the full 21-workload suite.
 
 Under the current statistics, against Mold 3.0.0 `8de38c35`: the PGO build
 of `2c2b86da` on the EPYC (2026-10-09), of `35949f297` on the i9

@@ -354,6 +354,8 @@ pub struct Resolution<'link> {
     pub dso_name_globals: Vec<Option<GlobalId>>,
     pub rejected_symbols: FxHashMap<GlobalId, RejectedSymbol>,
     pub undefined_assigned: Vec<GlobalId>,
+    /// Explicit output section identities for exported script assignments. Absent on ordinary links.
+    pub script_sections: Option<Box<FxHashMap<GlobalId, u32>>>,
 }
 
 impl<'link> Resolution<'link> {

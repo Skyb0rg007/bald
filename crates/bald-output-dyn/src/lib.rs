@@ -118,7 +118,8 @@ pub fn write_dynamic<'link>(
         layout.outsecs,
         layout.shared || layout.pie,
         plt::PltLayout {
-            sections: sections.plt,
+            sections: sections.plt.entries(),
+            reserved_got_plt: sections.plt.reserved(),
             dynamic_sec: sections.dynamic_sec,
             symbols: &metadata.plt_syms,
             dynsym_map: &metadata.dynsym_map,
@@ -193,8 +194,8 @@ pub fn write_dynamic<'link>(
                 rela_dyn: sections.rela_dyn_sec,
                 relr_dyn: sections.relr_dyn_sec,
                 rela_plt: sections.rela_plt_sec,
-                got_plt: sections.plt.map(|plt| plt.got),
-                plt: sections.plt.map(|plt| plt.code),
+                got_plt: sections.plt.entries().map(|plt| plt.got),
+                plt: sections.plt.entries().map(|plt| plt.code),
                 gnu_version: sections.gnu_version_sec,
                 gnu_version_r: sections.gnu_version_r_sec,
                 gnu_version_d: sections.gnu_version_d_sec,
@@ -226,6 +227,7 @@ pub fn write_dynamic<'link>(
             mark_plt: layout.mark_plt,
             plt_protection: sections
                 .plt
+                .entries()
                 .map_or((false, false), |plt| (plt.ibt, plt.pac)),
         },
     )?;
@@ -268,6 +270,7 @@ fn swap_tables(
     bytes(
         sections
             .plt
+            .entries()
             .filter(|plt| plt.got != plt.code)
             .map(|plt| plt.got),
         &|b| swap_words(b, class.word),

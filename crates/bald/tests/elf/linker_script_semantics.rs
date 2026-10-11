@@ -4570,3 +4570,633 @@ fn rejected_self_aliases_converge_when_gc_collects_the_original_definition() {
         }
     }
 }
+
+fn synthetic_header(path: &Path, name: &str) -> (String, u64, String, u64) {
+    let headers = readelf_ok(&["-SW"], path);
+    let line = headers
+        .lines()
+        .find(|line| line.split_whitespace().any(|word| word == name))
+        .unwrap_or_else(|| panic!("missing {name}: {headers}"));
+    let fields: Vec<_> = line[line.find(']').unwrap() + 1..]
+        .split_whitespace()
+        .collect();
+    let flags = fields[6];
+    (
+        fields[1].into(),
+        u64::from_str_radix(fields[4], 16).unwrap(),
+        if flags.chars().all(|c| c.is_ascii_alphabetic()) {
+            flags.into()
+        } else {
+            String::new()
+        },
+        fields.last().unwrap().parse().unwrap(),
+    )
+}
+
+#[test]
+fn file_selected_linker_storage_belongs_to_the_first_regular_input() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let a = t.obj(
+        "linker-owner-a.s",
+        ".text\n.global _start\n_start: mov foo@GOTPCREL(%rip), %rax\nret\n",
+        &["-Wa,-mrelax-relocations=no"],
+    );
+    let b = t.obj(
+        "linker-owner-b.s",
+        ".data\n.global foo\nfoo: .quad 42\n",
+        &[],
+    );
+    for reversed in [false, true] {
+        for symbolic in [false, true] {
+            for selector in [
+                "*linker-owner-a.o(.got)",
+                "*linker-owner-b.o(.got)",
+                "*(.got)",
+                "*(EXCLUDE_FILE(*linker-owner-a.o) .got)",
+                "*(EXCLUDE_FILE(*linker-owner-b.o) .got)",
+                "KEEP(*linker-owner-a.o(.got))",
+                "EXCLUDE_FILE(*linker-owner-a.o) *(.got)",
+                "*linker-owner-?.o(.got)",
+            ] {
+                let script = write_file(
+                    &t,
+                    "synthetic-owner.ld",
+                    format!(
+                        "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .host : {{ begin = .; {selector} end = .; LONG(0x12345678) tail = .; }} .data : {{ *(.data) }} }}"
+                    ),
+                );
+                let mut expected = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = t.path("synthetic-owner.out");
+                    let mut command = std::process::Command::new(linker);
+                    command.arg("-shared");
+                    if symbolic {
+                        command.arg("-Bsymbolic");
+                    }
+                    let inputs = if reversed { [&b, &a] } else { [&a, &b] };
+                    assert_success(
+                        &command
+                            .arg("-T")
+                            .arg(&script)
+                            .args(inputs)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let observed = (
+                        sym(&output, "end") - sym(&output, "begin"),
+                        sym(&output, "tail") - sym(&output, "end"),
+                        synthetic_header(&output, ".host"),
+                    );
+                    let bytes = contents(&output, ".host");
+                    assert_eq!(&bytes[bytes.len() - 4..], &0x12345678u32.to_le_bytes());
+                    if let Some(previous) = &expected {
+                        assert_eq!(&observed, previous, "{reversed} {symbolic} {selector}");
+                    }
+                    expected = Some(observed);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn synthetic_inputs_participate_in_output_constraints() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "synthetic-constraints.s",
+            ".text\n.global _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for mode in ["static", "shared", "partial"] {
+            for name in [
+                ".got",
+                ".got.plt",
+                ".igot.plt",
+                ".iplt",
+                ".plt",
+                ".dynsym",
+                ".dynstr",
+                ".dynamic",
+                ".note.gnu.build-id",
+            ] {
+                for writable in [false, true] {
+                    let constraint = if writable { "ONLY_IF_RW" } else { "ONLY_IF_RO" };
+                    let script = write_file(
+                        &t,
+                        "synthetic-constraints.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .host : {constraint} {{ *synthetic-constraints.o({name}) LONG(0x12345678) }} }}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("synthetic-constraints.out");
+                        let mut command = std::process::Command::new(linker);
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        if mode == "shared" {
+                            command.arg("-shared");
+                        }
+                        if mode == "partial" {
+                            command.arg("-r");
+                        }
+                        if name == ".note.gnu.build-id" {
+                            command.arg("--build-id=sha1");
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let present = section_table(&output).iter().any(|(n, _, _)| n == ".host");
+                        let observed = present.then(|| synthetic_header(&output, ".host"));
+                        if let Some(previous) = &expected {
+                            assert_eq!(
+                                &observed, previous,
+                                "elf32={elf32} {mode} {name} {constraint}"
+                            );
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_backend_inputs_keep_permissions_alignment_and_do_not_pad_data() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "empty-backend.s",
+            ".text\n.global _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for shared in [false, true] {
+            for name in [".got", ".plt", ".igot.plt", ".iplt"] {
+                for prefix in ["", "BYTE(0x11)"] {
+                    let script = write_file(
+                        &t,
+                        "empty-backend.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .host : {{ {prefix} begin = .; *empty-backend.o({name}) end = .; LONG(0x12345678) }} }}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("empty-backend.out");
+                        let mut command = std::process::Command::new(linker);
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        if shared {
+                            command.arg("-shared");
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let observed = (
+                            synthetic_header(&output, ".host"),
+                            sym(&output, "end") - sym(&output, "begin"),
+                            contents(&output, ".host"),
+                        );
+                        if let Some(previous) = &expected {
+                            assert_eq!(
+                                &observed, previous,
+                                "elf32={elf32} shared={shared} {name} {prefix}"
+                            );
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn build_id_notes_take_the_type_of_the_first_input_or_data_command() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "synthetic-note.s",
+        ".text\n.global _start\n_start: ret\n",
+        &[],
+    );
+    for shared in [false, true] {
+        for prefix in [
+            "",
+            "begin = .;",
+            "LONG(0x11223344)",
+            "begin = .; LONG(0x11223344)",
+        ] {
+            for suffix in ["", "LONG(0x55667788)"] {
+                let script = write_file(
+                    &t,
+                    "synthetic-note.ld",
+                    format!(
+                        "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .host : {{ {prefix} *synthetic-note.o(.note.gnu.build-id) {suffix} }} }}"
+                    ),
+                );
+                let mut expected = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = t.path("synthetic-note.out");
+                    let mut command = std::process::Command::new(linker);
+                    if shared {
+                        command.arg("-shared");
+                    }
+                    assert_success(
+                        &command
+                            .arg("--build-id=sha1")
+                            .arg("-T")
+                            .arg(&script)
+                            .arg(&object)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let observed = synthetic_header(&output, ".host");
+                    if let Some(previous) = &expected {
+                        assert_eq!(&observed, previous, "{shared} {prefix} {suffix}");
+                    }
+                    expected = Some(observed);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn script_selected_got_plt_keeps_reserved_loader_words_without_call_entries() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let a = t.obj(
+            "reserved-got-a.s",
+            if elf32 {
+                ".text\n.global _start\n_start: mov foo@GOT(%ebx), %eax\nret\n"
+            } else {
+                ".text\n.global _start\n_start: mov foo@GOTPCREL(%rip), %rax\nret\n"
+            },
+            if elf32 {
+                &["-m32", "-Wa,-mrelax-relocations=no"]
+            } else {
+                &["-Wa,-mrelax-relocations=no"]
+            },
+        );
+        let b = t.obj(
+            "reserved-got-b.s",
+            ".data\n.global foo\nfoo: .quad 42\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for reversed in [false, true] {
+            for selector in [
+                "*(.got.plt)",
+                "*reserved-got-a.o(.got.plt)",
+                "*reserved-got-b.o(.got.plt)",
+            ] {
+                for prefix in ["", "BYTE(0x11)"] {
+                    let script = write_file(
+                        &t,
+                        "reserved-got.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .host : {{ {prefix} begin = .; {selector} end = .; LONG(0x12345678) }} .data : {{ *(.data) }} table = _GLOBAL_OFFSET_TABLE_; }}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("reserved-got.out");
+                        let mut command = std::process::Command::new(linker);
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        let inputs = if reversed { [&b, &a] } else { [&a, &b] };
+                        assert_success(
+                            &command
+                                .arg("-shared")
+                                .arg("-T")
+                                .arg(&script)
+                                .args(inputs)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let span = sym(&output, "end") - sym(&output, "begin");
+                        let observed = (span, synthetic_header(&output, ".host"));
+                        if let Some(previous) = &expected {
+                            assert_eq!(
+                                &observed, previous,
+                                "elf32={elf32} {reversed} {selector} {prefix}"
+                            );
+                        }
+                        expected = Some(observed);
+                        let bytes = contents(&output, ".host");
+                        assert_eq!(&bytes[bytes.len() - 4..], &0x12345678u32.to_le_bytes());
+                        if span != 0 {
+                            let word = if elf32 { 4 } else { 8 };
+                            let start = bytes.len() - 4 - 3 * word;
+                            if elf32 {
+                                assert_eq!(
+                                    sym(&output, "table"),
+                                    sym(&output, "end") - 3 * word as u64
+                                );
+                            }
+                            let value = if elf32 {
+                                u32::from_le_bytes(bytes[start..start + word].try_into().unwrap())
+                                    as u64
+                            } else {
+                                u64::from_le_bytes(bytes[start..start + word].try_into().unwrap())
+                            };
+                            let dynamic = section_table(&output)
+                                .into_iter()
+                                .find(|(name, _, _)| name == ".dynamic")
+                                .unwrap()
+                                .1;
+                            assert_eq!(value, dynamic);
+                            assert!(
+                                bytes[start + word..start + 3 * word]
+                                    .iter()
+                                    .all(|&byte| byte == 0)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn scripts_read_got_and_dynamic_symbols_as_their_storage_moves() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let a = t.obj(
+            "backend-values-a.s",
+            if elf32 {
+                ".text\n.global _start\n_start: mov foo@GOT(%ebx), %eax\nret\n"
+            } else {
+                ".text\n.global _start\n_start: mov foo@GOTPCREL(%rip), %rax\nret\n"
+            },
+            if elf32 {
+                &["-m32", "-Wa,-mrelax-relocations=no"]
+            } else {
+                &["-Wa,-mrelax-relocations=no"]
+            },
+        );
+        let b = t.obj(
+            "backend-values-b.s",
+            ".data\n.global foo\nfoo: .quad 42\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for reversed in [false, true] {
+            for inside_section in [false, true] {
+                for selector in ["*(.got.plt)", "*backend-values-a.o(.got.plt)"] {
+                    let aliases = "got_alias = _GLOBAL_OFFSET_TABLE_; dynamic_alias = _DYNAMIC;";
+                    let script = write_file(
+                        &t,
+                        "backend-values.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .host : {{ BYTE(0x11) {} begin = .; {selector} end = .; LONG(_DYNAMIC) }} .data : {{ *(.data) }} .dynamic : {{ *(.dynamic) }} {} }}",
+                            if inside_section { aliases } else { "" },
+                            if inside_section { "" } else { aliases }
+                        ),
+                    );
+                    let mut expected_span = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("backend-values.out");
+                        let mut command = std::process::Command::new(linker);
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        let inputs = if reversed { [&b, &a] } else { [&a, &b] };
+                        assert_success(
+                            &command
+                                .arg("-shared")
+                                .arg("-T")
+                                .arg(&script)
+                                .args(inputs)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        assert_eq!(
+                            sym(&output, "got_alias"),
+                            sym(&output, "_GLOBAL_OFFSET_TABLE_")
+                        );
+                        let dynamic = section_table(&output)
+                            .into_iter()
+                            .find(|(name, _, _)| name == ".dynamic")
+                            .unwrap()
+                            .1;
+                        assert_eq!(sym(&output, "dynamic_alias"), dynamic);
+                        if let Some(value) = symbol_value(&output, "_DYNAMIC") {
+                            assert_eq!(value, dynamic);
+                        }
+                        let bytes = contents(&output, ".host");
+                        assert_eq!(
+                            u32::from_le_bytes(bytes[bytes.len() - 4..].try_into().unwrap()) as u64,
+                            dynamic
+                        );
+                        let span = sym(&output, "end") - sym(&output, "begin");
+                        if let Some(previous) = expected_span {
+                            assert_eq!(span, previous);
+                        }
+                        expected_span = Some(span);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_script_aliases_keep_their_declared_section_outside_its_address_range() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "relative-alias.s",
+            ".text\n.global _start\n_start: ret\n.data\n.quad 42\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for symbolic in [false, true] {
+            for stripped in [false, true] {
+                for expression in ["7", "0x10000", ". + 0x10000", ". - 0x1000"] {
+                    let script = write_file(
+                        &t,
+                        "relative-alias.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .host : {{ *(.data) alias = {expression}; }} }}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("relative-alias.so");
+                        let mut command = std::process::Command::new(linker);
+                        command.arg("-shared");
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        if symbolic {
+                            command.arg("-Bsymbolic");
+                        }
+                        if stripped {
+                            command.arg("-s");
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let mut observed = script_symbol_snapshot(&output, "alias");
+                        let host = section_table(&output)
+                            .into_iter()
+                            .find(|(name, _, _)| name == ".host")
+                            .unwrap()
+                            .1;
+                        observed.0 = observed.0.wrapping_sub(host);
+                        if let Some(previous) = &expected {
+                            assert_eq!(
+                                &observed, previous,
+                                "{elf32} {symbolic} {stripped} {expression}"
+                            );
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dlopen_relocates_out_of_range_script_aliases() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "loader-alias.s",
+        ".data\n.global pointer\npointer: .quad alias\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "loader-alias.ld",
+        "SECTIONS { . = SIZEOF_HEADERS; .host : { * (.data) alias = 0x10000; } }\n",
+    );
+    let source = write_file(
+        &t,
+        "loader-alias.c",
+        r#"
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <link.h>
+#include <stdint.h>
+#include <stdlib.h>
+int main(int argc, char **argv) {
+    if (argc != 3) return 1;
+    void *h = dlopen(argv[1], RTLD_NOW);
+    if (!h) return 2;
+    struct link_map *map;
+    if (dlinfo(h, RTLD_DI_LINKMAP, &map)) return 3;
+    uintptr_t expected = map->l_addr + strtoull(argv[2], 0, 16);
+    uintptr_t actual = (uintptr_t)dlsym(h, "alias");
+    uintptr_t *pointer = dlsym(h, "pointer");
+    return actual != expected || !pointer || *pointer != expected;
+}
+"#,
+    );
+    let executable = t.path("loader-alias");
+    assert_success(
+        &std::process::Command::new("cc")
+            .arg(&source)
+            .args(["-ldl", "-o"])
+            .arg(&executable)
+            .output()
+            .unwrap(),
+    );
+    for symbolic in [false, true] {
+        for stripped in [false, true] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let library = t.path("loader-alias.so");
+                let mut command = std::process::Command::new(linker);
+                command.arg("-shared");
+                if symbolic {
+                    command.arg("-Bsymbolic");
+                }
+                if stripped {
+                    command.arg("-s");
+                }
+                assert_success(
+                    &command
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&library)
+                        .output()
+                        .unwrap(),
+                );
+                assert_success(
+                    &std::process::Command::new(&executable)
+                        .arg(&library)
+                        .arg(format!("{:x}", sym(&library, "alias")))
+                        .output()
+                        .unwrap(),
+                );
+            }
+        }
+    }
+}

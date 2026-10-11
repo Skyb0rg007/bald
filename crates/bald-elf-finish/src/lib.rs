@@ -204,8 +204,7 @@ pub fn finish_link_expanded<'link>(
     })?;
     let arch = opts.target.arch;
     let e_flags = opts.target.e_flags;
-    // ld computes `--defsym x=-4` in 64 bits and writes an ELF32 value
-    // truncated, 0xfffffffc, as it does a script's.
+    // ELF32 truncates 64-bit --defsym values, just like script values.
     let defsyms: Vec<(String, u64)> = (args.elf.dynamic.defsyms.iter())
         .map(|(name, value)| {
             let value = if arch.is_32bit() {
@@ -236,6 +235,13 @@ pub fn finish_link_expanded<'link>(
         diagnostics,
         resolution::ResolutionRequest {
             resolve: resolution::ResolveOptions {
+                synthetic: bald_layout_bin_names::SyntheticPolicy::new(
+                    arch,
+                    args.elf.output_kind.is_shared()
+                        || args.elf.output_kind.is_pie()
+                        || !dsos.is_empty(),
+                    args.elf.layout.build_id.is_some(),
+                ),
                 shared: args.elf.output_kind.is_shared() || args.elf.output_kind.is_relocatable(),
                 relocatable: args.elf.output_kind.is_relocatable(),
                 allocate_common: (!args.elf.output_kind.is_relocatable()

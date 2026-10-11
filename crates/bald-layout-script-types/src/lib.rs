@@ -245,9 +245,10 @@ pub struct ScriptSecPlan {
 #[derive(Clone, Copy, Debug)]
 pub struct LinkerMade {
     pub name: &'static [u8],
-    pub id: OutputSectionId,
+    pub id: Option<OutputSectionId>,
     pub size: u64,
     pub align: u64,
+    pub flags: u64,
 }
 
 /// What replaying a section's body produced.

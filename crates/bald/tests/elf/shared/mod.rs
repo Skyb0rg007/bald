@@ -38,6 +38,8 @@ mod parallel_symbols;
 mod plugin_lto;
 mod provider_audit;
 mod relocatable;
+mod relro;
+mod relro_matrix;
 mod script_symbols;
 mod size_got32;
 mod symbol_policy;

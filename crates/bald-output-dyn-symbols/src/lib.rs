@@ -291,7 +291,14 @@ pub fn write_symbols<'link>(
                     // relocates it; only a fixed value is absolute.
                     None if resolution.undefined_assigned.binary_search(&gidx).is_ok() => SHN_UNDEF,
                     None if resolution.absolute_assigned.binary_search(&gidx).is_ok() => SHN_ABS,
-                    None => section_of_value(g.value.resolved_value()).unwrap_or(SHN_ABS),
+                    None => resolution
+                        .script_sections
+                        .as_deref()
+                        .and_then(|indices| indices.get(&gidx))
+                        .and_then(|&index| sec_shndx.get(index as usize).copied())
+                        .filter(|&index| index != 0)
+                        .or_else(|| section_of_value(g.value.resolved_value()))
+                        .unwrap_or(SHN_ABS),
                 },
                 0,
                 g.value.resolved_value(),
