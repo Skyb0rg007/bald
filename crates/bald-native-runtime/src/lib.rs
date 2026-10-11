@@ -346,7 +346,7 @@ fn run(
             let startup_wait = pool::direct_startup_wait(short_search, builder.get_num_threads());
             pool::build_seeded(builder, seed, true, startup_wait).map(Some)
         } else {
-            builder.build().map(Some)
+            pool::build_for_link(builder, one_shot && elf_input).map(Some)
         }
     } else {
         Ok(None)

@@ -237,7 +237,7 @@ fn link_inner<'arg: 'link, 'link>(
             let startup_wait = pool::direct_startup_wait(short_search, builder.get_num_threads());
             pool::build_seeded(builder, seed, true, startup_wait)?
         } else {
-            builder.build()?
+            pool::build_for_link(builder, input_context.storage().is_one_shot())?
         };
         let compact_wide_arena = compact_wide_arena(
             args.common.inputs.len(),

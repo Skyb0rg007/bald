@@ -401,6 +401,17 @@ where
     pool.value().install(operation)
 }
 
+/// A process-lifetime, single-worker link can run on its calling thread.
+/// Embedded links need a removable registry; wider pools retain their workers.
+/// A caller already in Rayon must not replace its existing thread-local state.
+pub fn build_for_link(
+    builder: rayon::ThreadPoolBuilder,
+    one_shot: bool,
+) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+    let use_caller = one_shot && builder.get_num_threads() == 1;
+    build_seeded(builder, None, use_caller, StartupWait::Backoff)
+}
+
 /// Few direct objects cannot feed a wide executor between serial layout phases.
 /// Keep the full requested width, but park its unused workers sooner.
 pub fn short_direct_search(few_direct_files: bool, bytes: Option<u64>, workers: usize) -> bool {
@@ -501,6 +512,72 @@ pub fn build_seeded(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_process_worker_needs_no_spawn_and_drains_parallel_jobs() {
+        std::thread::spawn(|| {
+            use rayon::prelude::*;
+            let caller = std::thread::current().id();
+            let starts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let worker_starts = starts.clone();
+            let builder = rayon::ThreadPoolBuilder::new()
+                .num_threads(1)
+                .start_handler(move |_| {
+                    worker_starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                });
+            let pool = build_for_link(builder, true).unwrap();
+            assert_eq!(pool.current_num_threads(), 1);
+            let values = pool.install(|| {
+                assert_eq!(std::thread::current().id(), caller);
+                assert_eq!(rayon::current_thread_index(), Some(0));
+                (0..1024).into_par_iter().map(|n| n * 2).collect::<Vec<_>>()
+            });
+            assert_eq!(values, (0..1024).map(|n| n * 2).collect::<Vec<_>>());
+            assert_eq!(pool.install(|| rayon::join(|| 19, || 23)), (19, 23));
+            assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn embedded_single_worker_leaves_the_caller_outside_rayon() {
+        let caller = std::thread::current().id();
+        for _ in 0..2 {
+            let pool =
+                build_for_link(rayon::ThreadPoolBuilder::new().num_threads(1), false).unwrap();
+            assert_ne!(pool.install(|| std::thread::current().id()), caller);
+            drop(pool);
+            assert_eq!(rayon::current_thread_index(), None);
+        }
+    }
+
+    #[test]
+    fn wider_process_pool_does_not_recruit_the_caller() {
+        let caller = std::thread::current().id();
+        let pool = build_for_link(rayon::ThreadPoolBuilder::new().num_threads(2), true).unwrap();
+        assert_eq!(pool.current_num_threads(), 2);
+        assert_ne!(pool.install(|| std::thread::current().id()), caller);
+        assert_eq!(rayon::current_thread_index(), None);
+    }
+
+    #[test]
+    fn nested_process_pool_preserves_the_existing_worker_registry() {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap()
+            .install(|| {
+                let caller = std::thread::current().id();
+                let index = rayon::current_thread_index();
+                let pool =
+                    build_for_link(rayon::ThreadPoolBuilder::new().num_threads(1), true).unwrap();
+                assert_ne!(pool.install(|| std::thread::current().id()), caller);
+                drop(pool);
+                assert_eq!(rayon::current_thread_index(), index);
+                assert_eq!(rayon::current_num_threads(), 2);
+            });
+    }
 
     #[test]
     fn only_large_routes_widen_for_a_reused_output() {
