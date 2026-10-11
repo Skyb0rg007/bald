@@ -187,7 +187,7 @@ mod tests {
     fn plan(items: Vec<ScriptItem>) -> ScriptSecPlan {
         ScriptSecPlan {
             address_sensitive: true,
-            noload: false,
+            input_policy: 0,
             memory_eligible: true,
             zero_contents: false,
             out_sec: OutputSectionId::from_u32(0),

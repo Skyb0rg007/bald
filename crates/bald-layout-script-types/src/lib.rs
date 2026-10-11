@@ -193,8 +193,17 @@ pub fn own_contents_first(
 }
 
 impl ScriptItem {
+    pub fn input_like(&self) -> bool {
+        matches!(self, Self::Input { .. } | Self::Synthetic { .. })
+    }
+
     /// Whether this item places nothing: a section of only such items
     /// is not allocated in ld unless they moved the location counter.
+    pub fn assignment_only_or_absent(&self, made: &[LinkerMade]) -> bool {
+        self.assignment_only()
+            || matches!(self, Self::Synthetic { name } if !made.iter().any(|input| input.name == *name))
+    }
+
     pub fn assignment_only(&self) -> bool {
         matches!(
             self,
@@ -224,7 +233,8 @@ pub struct ScriptMergeBlock {
 #[derive(Clone, Debug)]
 pub struct ScriptSecPlan {
     /// A NOLOAD description suppresses input relocation records.
-    pub noload: bool,
+    /// Bit 0: NOLOAD; bit 1: KEEP matched a regular or COMMON input.
+    pub input_policy: u8,
     /// Allocation before an INFO-like type suppresses it; MEMORY still applies.
     pub memory_eligible: bool,
     /// NOLOAD nonallocated sections retain file space containing zeros.
@@ -238,6 +248,17 @@ pub struct ScriptSecPlan {
     /// Unsorted wildcard/orphan runs that profile ordering may permute.
     pub order_groups: Vec<std::ops::Range<usize>>,
 }
+
+impl ScriptSecPlan {
+    pub fn noload(&self) -> bool {
+        self.input_policy & 1 != 0
+    }
+    pub fn kept_inputs(&self) -> bool {
+        self.input_policy & 2 != 0
+    }
+}
+#[cfg(target_pointer_width = "64")]
+const _: [(); 72] = [(); std::mem::size_of::<ScriptSecPlan>()];
 
 /// A linker-made section's size and alignment as they stood before a walk
 /// replays the script sections holding it: the walk rewrites the output
@@ -462,4 +483,18 @@ fn array_type(name: &[u8], sh_type: u32) -> u32 {
         b".preinit_array" => SHT_PREINIT_ARRAY,
         _ => sh_type,
     }
+}
+
+/// What GNU ld consults to give a section without `AT` a load address.
+#[derive(Default)]
+pub struct LoadTracking {
+    /// Per run-time region (slot 0 for none): the address and load address
+    /// of the last section placed there without a load region.
+    pub last: Vec<Option<(u64, u64)>>,
+    /// The previous output section's run-time and load regions.
+    pub previous: Option<(Option<usize>, Option<usize>)>,
+}
+
+pub fn region_slot(region: Option<usize>) -> usize {
+    region.map_or(0, |index| index + 1)
 }

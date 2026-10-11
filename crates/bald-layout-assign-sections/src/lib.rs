@@ -502,7 +502,7 @@ pub fn prepare<'link>(
         common_offsets,
         common_sec,
         link_order_targets,
-        script_plans,
+        mut script_plans,
         script_dots,
         script_data,
         script_fills,
@@ -513,6 +513,13 @@ pub fn prepare<'link>(
         stack_exec,
         link_warnings,
     } = bin;
+    script::keep_empty_common(
+        &mut script_plans,
+        common_sec,
+        !common_offsets.is_empty()
+            && common_sec.is_some_and(|id| outsecs.secs[id.index()].size == 0),
+        opts.script,
+    );
     let OutSecs {
         secs: mut outsecs,
         mut by_name,
@@ -862,7 +869,10 @@ pub fn prepare<'link>(
         .map(|&(first, last)| (order[first], order[last]))
         .collect();
     bald_layout_segments::drop_empty_sections(&outsecs, &mut order, opts.script, || {
-        fed_sections(&outsecs, &placements)
+        (
+            fed_sections(&outsecs, &placements),
+            script::kept_backend_inputs(&outsecs, arch, opts.script, &script_plans),
+        )
     });
     let position = |id| order.iter().position(|&o| o == id);
     let note_groups: Vec<_> = (note_runs.into_iter())

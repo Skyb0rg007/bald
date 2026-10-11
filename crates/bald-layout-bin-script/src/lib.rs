@@ -372,6 +372,13 @@ pub fn apply_script_order(
             contribs.len()
         ))
     })?;
+    let addressed: FxHashSet<_> = if relocatable {
+        bald_layout_script_flags::addressed_outputs(sc)
+            .into_iter()
+            .collect()
+    } else {
+        FxHashSet::default()
+    };
     let insert_mode = sc.insert().is_some();
     let allocated_common = files.last().is_some_and(|file| file.common_storage);
     let common_rank = if allocated_common {
@@ -516,7 +523,7 @@ pub fn apply_script_order(
             None if reserves => {
                 outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS, ci)
             }
-            None if os
+            None if !relocatable && os
                 .body
                 .iter()
                 .any(|c| matches!(c, SecCommand::Input(s) if Some(s.rank) == common_rank)) =>
@@ -533,6 +540,8 @@ pub fn apply_script_order(
             {
                 outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, SHT_PROGBITS, ci)
             }
+            None if relocatable && addressed.contains(os.name.as_str()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, SHT_PROGBITS, ci),
+            None if relocatable && !os.body.iter().any(|command| matches!(command, SecCommand::Input(spec) if linker_made.iter().any(|(name, rank)| *rank == spec.rank && name.starts_with(b".note.")))) => continue,
             // One whose patterns claim sections the linker makes holds
             // them, whether or not an input section came along.
             None => {
@@ -598,6 +607,7 @@ pub fn apply_script_order(
         if let Some(f) = &os.fill {
             items.push(fill_item(&f.bytes));
         }
+        let mut kept_inputs = false;
         for c in &os.body {
             match c {
                 SecCommand::Assign(a) if a.is_dot() => match a.dot_step(&cenv) {
@@ -631,6 +641,7 @@ pub fn apply_script_order(
                 SecCommand::Input(spec) => {
                     let begin = items.len();
                     let run = &contribs[spec_range(spec.rank)];
+                    kept_inputs |= spec.keep && !run.is_empty();
                     for c in run {
                         sec_align = sec_align.max(header_subalign.unwrap_or(c.align).max(1));
                         items.push(ScriptItem::Input {
@@ -678,7 +689,7 @@ pub fn apply_script_order(
             });
         plans.push(ScriptSecPlan {
             address_sensitive,
-            noload: os.noload,
+            input_policy: u8::from(os.noload) | (u8::from(kept_inputs) << 1),
             memory_eligible,
             zero_contents: os.noload && outsecs.secs[idx.index()].flags & SHF_ALLOC == 0,
             out_sec: idx,
@@ -896,6 +907,21 @@ pub fn apply_backend_inputs(
         }
         if let Some(flags) = flags {
             outsecs[plan.out_sec.index()].flags = flags;
+        } else if let Some(description) =
+            bald_layout_script_types::output_description(sc, &outsecs[plan.out_sec.index()])
+        {
+            let output = &mut outsecs[plan.out_sec.index()];
+            output.flags = bald_layout_script_flags::script_only_flags(description);
+            if relocatable
+                && output.size == 0
+                && !plan
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, ScriptItem::Data { .. }))
+            {
+                output.flags = SHF_WRITE;
+                output.sh_type = SHT_PROGBITS;
+            }
         }
         // Data commands type the output only if they precede its first
         // backend input. Assignments and fills do not supply a type.
@@ -915,7 +941,7 @@ pub fn apply_backend_inputs(
             && let Some(input) = linker_made.iter().find(|m| m.name == *name)
         {
             let host = &mut outsecs[plan.out_sec.index()];
-            host.align = host.align.max(if relocatable {
+            host.align = host.align.max(if relocatable || input.size == 0 {
                 input.align
             } else {
                 plan.subalign.unwrap_or(input.align)

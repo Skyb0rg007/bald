@@ -645,7 +645,7 @@ pub fn plan<'link>(
     let noload: FxHashSet<_> = bin
         .script_plans
         .iter()
-        .filter(|p| p.noload)
+        .filter(|p| p.noload())
         .map(|p| p.out_sec)
         .collect();
     let mut tombstones = Vec::new();

@@ -47,6 +47,19 @@ pub fn assign(
         .collect();
     let provided = &provided;
     let outsecs = &mut bin.outsecs.secs;
+    let linker_made: Vec<_> = bald_layout_bin_script::linker_made(outsecs)
+        .into_iter()
+        .filter(|input| input.size != 0)
+        .collect();
+    for plan in &bin.script_plans {
+        if plan
+            .items
+            .iter()
+            .any(|item| matches!(item, bald_layout_script_types::ScriptItem::Synthetic { .. }))
+        {
+            bald_layout_bin_script::apply_backend_inputs(plan, &linker_made, outsecs, sc, true);
+        }
+    }
     let fed = fed_sections(outsecs, &bin.placements);
     let keys = order_keys(sc, outsecs, &fed);
     let mut order: Vec<OutputSectionId> = (0..outsecs.len())
@@ -68,16 +81,6 @@ pub fn assign(
         &bin.common_offsets,
         &mut object_symbols,
     );
-    let linker_made = bald_layout_bin_script::linker_made(outsecs);
-    for plan in &bin.script_plans {
-        if plan
-            .items
-            .iter()
-            .any(|item| matches!(item, bald_layout_script_types::ScriptItem::Synthetic { .. }))
-        {
-            bald_layout_bin_script::apply_backend_inputs(plan, &linker_made, outsecs, sc, true);
-        }
-    }
     let mut previous: Option<Symbols> = None;
     let mut snapshot = FxHashMap::default();
     let mut common_block = None;

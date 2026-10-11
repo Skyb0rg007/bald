@@ -307,6 +307,15 @@ impl Expr {
         pred(self) || self.children().any(|e| e.any(pred))
     }
 
+    pub fn section_address_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
+        if let Expr::Addr(name) | Expr::LoadAddr(name) = self {
+            out.push(name);
+        }
+        for child in self.children() {
+            child.section_address_refs(out);
+        }
+    }
+
     /// Does this expression read `SIZEOF_HEADERS`?
     pub fn reads_headers_size(&self) -> bool {
         self.any(&|e| matches!(e, Expr::SizeOfHeaders))
@@ -447,6 +456,12 @@ pub struct Assign {
 }
 
 impl Assign {
+    /// Explicit empty section markers retained by GNU ld.
+    pub fn is_dot_marker(&self) -> bool {
+        self.is_dot()
+            && !matches!(&self.expr, Expr::Bin(BinOp::Add, left, _) if **left == Expr::Dot)
+    }
+
     pub fn is_dot(&self) -> bool {
         self.name == "."
     }

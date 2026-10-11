@@ -77,3 +77,36 @@ pub fn script_only_flags(description: &bald_script_sections::OutputSection) -> u
             SHF_WRITE
         }
 }
+
+#[cold]
+pub fn addressed_outputs(script: &Sections) -> Vec<&str> {
+    let mut names = Vec::new();
+    for command in &script.commands {
+        match command {
+            Command::Assign(assignment) => assignment.expr.section_address_refs(&mut names),
+            Command::Assert(expr, _) => expr.section_address_refs(&mut names),
+            Command::Output(output) => {
+                for expr in output
+                    .addr
+                    .iter()
+                    .chain(&output.at)
+                    .chain(&output.align)
+                    .chain(&output.subalign)
+                {
+                    expr.section_address_refs(&mut names);
+                }
+                for command in &output.body {
+                    match command {
+                        SecCommand::Assign(assignment) => {
+                            assignment.expr.section_address_refs(&mut names)
+                        }
+                        SecCommand::Data(data) => data.expr.section_address_refs(&mut names),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    names
+}

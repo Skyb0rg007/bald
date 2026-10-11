@@ -8,23 +8,20 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_output::region_fits;
 use bald_layout_script_state::{
-    DotSections, EmptySections, Event, LayoutEnv, LoadTracking, Overlay, PassInputs, PassResult,
-    Region, RelroBounds, Replayed, evaluate_memory_regions, region_index, region_slot,
+    DotSections, EmptySections, Event, LayoutEnv, Overlay, PassInputs, PassResult, Region,
+    RelroBounds, Replayed, evaluate_memory_regions, is_tbss, region_index,
 };
-use bald_layout_script_types::{MemoryRegionUsage, ReplayOut, ScriptItem};
+use bald_layout_script_types::{
+    LoadTracking, MemoryRegionUsage, ReplayOut, ScriptItem, region_slot,
+};
 use bald_script_expr::eval::{SymbolSection, eval_in_section};
-use bald_script_expr::{Assign, AssignId, Expr, SectionRef};
+use bald_script_expr::{AssignId, Expr, SectionRef};
 use bald_script_sections::{Command, SecCommand};
 use rustc_hash::FxHashMap;
 
 use bald_layout_script_order::events::events;
 
 type BodyAssignment<'a> = (Option<Vec<u8>>, &'a Expr);
-
-/// `.tbss` occupies no address space in the image, so it does not advance `.`.
-fn is_tbss(section: &OutputSection) -> bool {
-    section.flags & SHF_TLS != 0 && section.sh_type == SHT_NOBITS
-}
 
 pub struct Walker<'pass, 'script, 'out, 'link> {
     outsecs: &'out mut [OutputSection],
@@ -228,18 +225,17 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         match &self.inputs.layout.sections.commands[index] {
             Command::Assign(assignment) => {
-                if self.unused_provide(assignment) {
+                if self.inputs.unused_provide(assignment) {
                     return Ok(());
                 }
-                if assignment.is_dot() {
-                    self.dot_sections.prefer_next = true;
-                } else if assignment.name.trim_start_matches('_') == "end" {
+                if !assignment.is_dot() && assignment.name.trim_start_matches('_') == "end" {
                     self.dot_sections.found_end = true;
                 }
                 let result = self
                     .eval_in(&assignment.expr, self.dot, None)
                     .with_context(|| format!("the assignment to `{}`", assignment.name))?;
                 if assignment.is_dot() {
+                    self.dot_sections.prefer_next = result.0 != self.dot;
                     self.dot = result.0;
                 } else {
                     self.define(&assignment.name, result, None);
@@ -271,7 +267,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 for command in &output.body {
                     if let SecCommand::Assign(assignment) = command
                         && !assignment.is_dot()
-                        && !self.unused_provide(assignment)
+                        && !self.inputs.unused_provide(assignment)
                     {
                         let result = self.eval_in(
                             &assignment.expr,
@@ -291,16 +287,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             Command::Discard(_) => {}
         }
         Ok(())
-    }
-
-    /// An unused PROVIDE is never evaluated.
-    fn unused_provide(&self, assignment: &Assign) -> bool {
-        assignment.provide
-            && !self
-                .inputs
-                .layout
-                .provided_symbols
-                .contains(assignment.name.as_bytes())
     }
 
     fn read_placed_section(&mut self, section: usize) -> Result<()> {
@@ -334,21 +320,25 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
         self.place_lma(section, command, declared_align, vma_region, padding)?;
-        // ld moves a region's cursor past allocated sections only. A section
-        // holding nothing but assignments that added no bytes is not
-        // allocated, and one holding nothing but empty inputs is dropped:
-        // either way the next section starts where this one began, however
-        // this one was aligned. Empty inputs beside an assignment keep it.
+        // Empty input-only and assignment-only bodies do not advance the cursor.
         let plan = self
             .inputs
             .plans
             .iter()
             .find(|p| p.out_sec.index() == section);
-        let input = |item: &ScriptItem| matches!(item, ScriptItem::Input { .. });
+        if self
+            .inputs
+            .restore_empty_cursor(section, &self.outsecs[section])
+        {
+            self.dot = before;
+        }
         if vma_region.is_none()
             && self.outsecs[section].size == 0
             && plan.is_some_and(|p| {
-                p.items.iter().all(ScriptItem::assignment_only) || p.items.iter().all(input)
+                p.items
+                    .iter()
+                    .all(|item| item.assignment_only_or_absent(self.inputs.linker_made))
+                    || p.items.iter().all(ScriptItem::input_like)
             })
         {
             self.section_resume = Some(before);
@@ -356,8 +346,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok(())
     }
 
-    /// Give the section its address: returns the alignment its description
-    /// declares, its run-time region, and the padding that aligning it added.
+    /// Place the VMA, returning declared alignment, region and padding.
     fn place_vma(
         &mut self,
         section: usize,
@@ -454,9 +443,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok((declared_align, vma_region, self.dot - unaligned))
     }
 
-    /// Whether a section placed in no region is ld's "no memory region
-    /// specified for loadable section" error: MEMORY declared regions, and
-    /// the section is loadable and survives being empty.
+    /// A surviving loadable section needs a region when MEMORY declares regions.
     fn needs_region(&self, section: usize) -> bool {
         let output = &self.outsecs[section];
         let kept = output.size != 0
@@ -469,8 +456,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             && kept
     }
 
-    /// The region an orphan inherits: the one declared by the script's
-    /// section it was placed after (see `order_keys`), if any.
+    /// An orphan inherits its preceding script section's region.
     fn orphan_region(&self, section: usize) -> Result<Option<usize>> {
         let script = self.inputs.layout.sections;
         let Some(&anchor) = self.inputs.anchors.get(section) else {
@@ -608,7 +594,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .get(section)
             .copied()
             .unwrap_or(0);
-        self.outsecs[section].size = output.size + tail;
+        self.inputs
+            .update_output_size(plan, &mut self.outsecs[section], output.size + tail);
         self.absorbed.extend(
             output
                 .synthetic
@@ -634,7 +621,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         for command in &output.body {
             if let SecCommand::Assign(assignment) = command
                 && !assignment.is_dot()
-                && !self.unused_provide(assignment)
+                && !self.inputs.unused_provide(assignment)
             {
                 let offset = self
                     .local_dots
@@ -657,11 +644,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         Ok(())
     }
 
-    /// Give the section its load address, by GNU ld's rules: `AT(...)`;
-    /// else a load region's cursor (`AT>`, or the previous section's when
-    /// this one runs in the same region and names no address); else the
-    /// address-to-load-address difference of the last such section placed in
-    /// its region, rounded up to its alignment; else its address.
+    /// Choose the load address from AT, the load-region cursor, or inherited VMA/LMA bias.
     fn place_lma(
         &mut self,
         section: usize,
@@ -727,6 +710,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             address
         };
         self.outsecs[section].lma = lma;
+        if self
+            .inputs
+            .restore_empty_cursor(section, &self.outsecs[section])
+        {
+            self.dot = address;
+            return Ok(());
+        }
         let tracked = allocated
             && !is_tbss(&self.outsecs[section])
             && (size != 0
@@ -797,7 +787,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.eval_in(expression, dot, None).map(|(value, _)| value)
     }
 
-    /// Evaluate an assignment in this output description, or outside every section.
     fn eval_in(
         &self,
         expression: &Expr,
@@ -828,16 +817,19 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .map_err(|message| anyhow::anyhow!("linker script: {message}"))
     }
 
-    /// Record an assignment and its relocation base.
     fn define(
         &mut self,
         name: &str,
         (value, section): (u64, SymbolSection),
         context: Option<&SectionRef>,
     ) {
-        let section = match section {
-            SymbolSection::Dot => self.dot_section(name, context),
-            section => section,
+        let section = match (
+            self.inputs.stripped_reference(&section, self.outsecs),
+            section,
+        ) {
+            (Some(index), _) => self.dot_section(name, Some(&SectionRef::Output(index as u32))),
+            (None, SymbolSection::Dot) => self.dot_section(name, context),
+            (None, section) => section,
         };
         self.symbols.insert(name.as_bytes().to_vec(), value);
         self.symbol_sections
@@ -857,7 +849,20 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     && o.flags & SHF_TLS == 0
             })
         }) {
-            return self.dot_in(section);
+            if !self
+                .inputs
+                .stripped_empty_section(section, &self.outsecs[section])
+            {
+                return self.dot_in(section);
+            }
+            if let Some(previous) =
+                self.inputs
+                    .empty_predecessor(section, self.outsecs, self.dot_sections.previous)
+            {
+                return self.dot_in(previous);
+            }
+            self.dot_sections.pending.push(name.to_string());
+            return SymbolSection::Dot;
         }
         let dots = &mut self.dot_sections;
         match dots.previous {
@@ -873,18 +878,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         SymbolSection::DotIn(SectionRef::Output(section as u32))
     }
 
-    /// An output section was placed: the symbols waiting for the next one
-    /// belong to it, if it is allocated.
+    /// Bind pending dot symbols to the next allocated section.
     fn note_section(&mut self, section: usize) {
         let output = &self.outsecs[section];
-        let stripped = output.size == 0
-            && bald_layout_script_types::output_description(self.inputs.layout.sections, output)
-                .is_none_or(|description| {
-                    description
-                        .body
-                        .iter()
-                        .all(|c| matches!(c, SecCommand::Input(_)))
-                });
+        let stripped = self.inputs.stripped_output(section, output);
         if output.flags & SHF_ALLOC == 0 || output.flags & SHF_TLS != 0 || stripped {
             return;
         }
