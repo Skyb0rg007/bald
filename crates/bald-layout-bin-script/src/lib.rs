@@ -358,6 +358,7 @@ pub fn apply_script_order(
     page_size: u64,
     files: &[FileRef],
     link_order_inputs: &[InputSectionId],
+    relocatable: bool,
 ) -> Result<Vec<ScriptSecPlan>> {
     use bald_script_sections::{Command, SecCommand};
     let cenv = bald_script_expr::ConstEnv {
@@ -500,6 +501,16 @@ pub fn apply_script_order(
                 .any(|c| matches!(c, SecCommand::Input(s) if Some(s.rank) == common_rank)) =>
             {
                 outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS, ci)
+            }
+            // Partial links retain descriptions initialized by assignments or
+            // FILL, even without inputs or storage; their symbols stay relative.
+            None if relocatable
+                && os
+                    .body
+                    .iter()
+                    .any(|item| !matches!(item, SecCommand::Input(_))) =>
+            {
+                outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, SHT_PROGBITS, ci)
             }
             // One whose patterns claim sections the linker makes holds
             // them, whether or not an input section came along.

@@ -331,6 +331,7 @@ pub(super) fn bin<'link>(
                 opts.page_size,
                 files,
                 &link_order_inputs,
+                opts.relocatable,
             )?
         }
     };

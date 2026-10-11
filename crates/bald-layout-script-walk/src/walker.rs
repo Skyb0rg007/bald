@@ -8,8 +8,8 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_output::region_fits;
 use bald_layout_script_state::{
-    EmptySections, Event, LayoutEnv, PassInputs, PassResult, Region, RelroBounds, Replayed,
-    evaluate_memory_regions, region_index,
+    DotSections, EmptySections, Event, LayoutEnv, LoadTracking, Overlay, PassInputs, PassResult,
+    Region, RelroBounds, Replayed, evaluate_memory_regions, region_index, region_slot,
 };
 use bald_layout_script_types::{MemoryRegionUsage, ReplayOut, ScriptItem};
 use bald_script_expr::eval::{SymbolSection, eval_in_section};
@@ -24,41 +24,6 @@ type BodyAssignment<'a> = (Option<Vec<u8>>, &'a Expr);
 /// `.tbss` occupies no address space in the image, so it does not advance `.`.
 fn is_tbss(section: &OutputSection) -> bool {
     section.flags & SHF_TLS != 0 && section.sh_type == SHT_NOBITS
-}
-
-/// Where ld puts a symbol taken from `.` outside every section (its
-/// `section_for_dot`): in the previous allocated section, or — after an
-/// assignment to `.`, which sets up the next section's address — in the next
-/// one, except past `_end`.
-#[derive(Default)]
-struct DotSections {
-    previous: Option<usize>,
-    prefer_next: bool,
-    found_end: bool,
-    /// Symbols waiting for the next allocated section.
-    pending: Vec<String>,
-}
-
-/// What GNU ld consults to give a section without `AT` a load address.
-#[derive(Default)]
-struct LoadTracking {
-    /// Per run-time region (slot 0 for none): the address and load address
-    /// of the last section placed there without a load region.
-    last: Vec<Option<(u64, u64)>>,
-    /// The previous output section's run-time and load regions.
-    previous: Option<(Option<usize>, Option<usize>)>,
-}
-
-fn region_slot(region: Option<usize>) -> usize {
-    region.map_or(0, |index| index + 1)
-}
-
-#[derive(Default)]
-struct Overlay {
-    group: Option<u32>,
-    vma: u64,
-    lma: u64,
-    end: u64,
 }
 
 pub struct Walker<'pass, 'script, 'out, 'link> {
@@ -80,6 +45,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     regions: Vec<Region>,
     assertion_failures: RefCell<Vec<String>>,
     dot: u64,
+    section_resume: Option<u64>,
     loads: LoadTracking,
     current_region: Option<usize>,
     overlay: Overlay,
@@ -138,6 +104,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             symbols: FxHashMap::default(),
             symbol_sections: FxHashMap::default(),
             dot_sections: DotSections::default(),
+            section_resume: None,
             absorbed: Vec::new(),
             replay: Vec::new(),
             local_dots: FxHashMap::default(),
@@ -181,16 +148,36 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
 
     fn handle_event(&mut self, event: Event) -> Result<()> {
         match event {
-            Event::Command(index) => self.handle_command(index),
-            Event::Section(index, _)
-                if !self.inputs.assign_addresses && self.outsecs[index].flags & SHF_ALLOC != 0 =>
-            {
-                self.read_placed_section(index)?;
-                self.note_section(index);
-                Ok(())
+            Event::Command(index) => {
+                if self.section_resume.is_some() {
+                    match &self.inputs.layout.sections.commands[index] {
+                        // Even an unused PROVIDE commits the counter after a
+                        // nonallocated body. A bare output description resumes
+                        // the counter from before that body instead.
+                        Command::Assign(_) | Command::Assert(_, _) => self.section_resume = None,
+                        Command::Output(_) => {
+                            if let Some(resume) = self.section_resume.take() {
+                                self.dot = resume;
+                            }
+                        }
+                        Command::Discard(_) => {}
+                    }
+                }
+                self.handle_command(index)
             }
             Event::Section(index, command) => {
-                self.place_section(index, command)?;
+                if let Some(resume) = self.section_resume.take() {
+                    self.dot = resume;
+                }
+                let before = self.dot;
+                if !self.inputs.assign_addresses && self.outsecs[index].flags & SHF_ALLOC != 0 {
+                    self.read_placed_section(index)?;
+                } else {
+                    self.place_section(index, command)?;
+                }
+                if self.outsecs[index].flags & SHF_ALLOC == 0 {
+                    self.section_resume = Some(before);
+                }
                 self.note_section(index);
                 Ok(())
             }
@@ -226,8 +213,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
             }
             Command::Output(output) => {
+                let before = self.dot;
                 // Nothing went in it: ld drops it without moving `.`, but
                 // it has the address it would have had.
+                let mut body_dot = self.dot;
                 let address = output
                     .addr
                     .as_ref()
@@ -239,6 +228,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if let (Ok(address), Ok(align)) = (address, align) {
                     let place = (align_up(address, align), align);
                     (self.empty.listed).insert(output.name.clone().into_bytes(), place);
+                    body_dot = place.0;
                 }
                 for command in &output.body {
                     if let SecCommand::Assign(assignment) = command
@@ -247,7 +237,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     {
                         let result = self.eval_in(
                             &assignment.expr,
-                            self.dot,
+                            body_dot,
                             Some(&SectionRef::Name(output.name.clone())),
                         )?;
                         self.define(
@@ -257,6 +247,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                         );
                     }
                 }
+                self.dot = body_dot;
+                self.section_resume = Some(before);
             }
             Command::Discard(_) => {}
         }
@@ -321,7 +313,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 p.items.iter().all(ScriptItem::assignment_only) || p.items.iter().all(input)
             })
         {
-            self.dot = before;
+            self.section_resume = Some(before);
         }
         Ok(())
     }

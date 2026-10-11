@@ -3372,3 +3372,185 @@ fn repeated_array_descriptions_keep_their_runtime_section_type() {
         }
     }
 }
+
+#[test]
+fn adjacent_nonallocated_sections_resume_the_counter_unless_a_command_commits_it() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "nonallocated-cursors.s",
+        ".text\n.global _start\n_start: ret\n.section .debug_info\n.byte 1,2,3\n",
+        &[],
+    );
+    for insert in [false, true] {
+        for partial in [false, true]
+            .into_iter()
+            .filter(|partial| !insert || !partial)
+        {
+            for address in ["", "0x9001"] {
+                for separator in [
+                    "",
+                    "after = ABSOLUTE(.);",
+                    "constant = 5;",
+                    "ASSERT(1, \"okay\")",
+                    ". = .;",
+                    "PROVIDE(unused = .);",
+                    "/DISCARD/ : { *(.none) }",
+                    ".empty : { *(.none) }",
+                ] {
+                    let script = write_file(
+                        &t,
+                        "nonallocated-cursors.ld",
+                        format!(
+                            "SECTIONS {{ {} .metadata {address} (INFO) : {{ begin = .; *(.debug_info) end = .; }} {separator} .tail (INFO) : {{ tail_start = .; BYTE(0xcc); }} finish = ABSOLUTE(.); /DISCARD/ : {{ *(.data .bss) }} }} {}",
+                            if insert {
+                                ""
+                            } else {
+                                ".text 0x401001 : { *(.text) }"
+                            },
+                            if insert { "INSERT AFTER .text;" } else { "" }
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("nonallocated-cursors.out");
+                        let mut command = std::process::Command::new(linker);
+                        if partial {
+                            command.arg("-r");
+                        }
+                        if insert {
+                            command.arg("--section-start=.text=0x401001");
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let observed = (
+                            ["begin", "end", "tail_start", "finish"].map(|name| sym(&output, name)),
+                            script_section_snapshot(&output, ".metadata"),
+                            script_section_snapshot(&output, ".tail"),
+                        );
+                        if let Some(previous) = &expected {
+                            assert_eq!(
+                                &observed, previous,
+                                "{insert} {partial} {address} {separator}"
+                            );
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_descriptions_evaluate_symbols_at_their_declared_address() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "empty-cursors.s",
+        ".text\n.global _start\n_start: ret\n.section .zero,\"aw\"\n.balign 16\n",
+        &[],
+    );
+    for partial in [false, true] {
+        for address in ["", "0x9001", "ALIGN(32)"] {
+            for alignment in ["", "ALIGN(8)"] {
+                for inputs in ["", "*(.zero)"] {
+                    let script = write_file(
+                        &t,
+                        "empty-cursors.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .empty {address} : {alignment} {{ {inputs} a = ABSOLUTE(.); b = ABSOLUTE(ADDR(.empty)); }} after = ABSOLUTE(.); .tail : {{ tail_start = ABSOLUTE(.); BYTE(0xcc); }} /DISCARD/ : {{ *(.data .bss .zero) }} }}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("empty-cursors.out");
+                        let mut command = std::process::Command::new(linker);
+                        if partial {
+                            command.arg("-r");
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let observed =
+                            ["a", "b", "after", "tail_start"].map(|name| sym(&output, name));
+                        if let Some(previous) = &expected {
+                            assert_eq!(
+                                &observed, previous,
+                                "{partial} {address} {alignment} {inputs}"
+                            );
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_empty_descriptions_retain_relative_symbol_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "empty-partial.s",
+        ".text\n.global _start\n_start: ret\n",
+        &[],
+    );
+    for body in ["a = .; b = 5;", "FILL(0x78); a = .; b = 5;"] {
+        let script = write_file(
+            &t,
+            "empty-partial.ld",
+            format!(
+                "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .empty 0x9001 : ALIGN(8) {{ {body} }} after = ABSOLUTE(.); /DISCARD/ : {{ *(.data .bss) }} }}"
+            ),
+        );
+        let mut expected = None;
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("empty-partial.out");
+            assert_success(
+                &std::process::Command::new(linker)
+                    .arg("-r")
+                    .arg("-T")
+                    .arg(&script)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&output)
+                    .output()
+                    .unwrap(),
+            );
+            let observed = (
+                script_section_snapshot(&output, ".empty"),
+                ["a", "b", "after"].map(|name| script_symbol_snapshot(&output, name)),
+            );
+            if let Some(previous) = &expected {
+                assert_eq!(&observed, previous);
+            }
+            expected = Some(observed);
+        }
+    }
+}

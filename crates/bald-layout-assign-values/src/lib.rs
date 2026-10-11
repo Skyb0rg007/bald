@@ -116,12 +116,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .map(|(o, section)| (o.addr, o.addr + o.size, prep.sec_shndx[section.index()]))
             .collect();
         by_addr.sort_unstable();
+        // Only evaluated assignments can need fallback metadata. Unused
+        // PROVIDEs have no value and must not build a names index here.
         let absolute_syms = policy
             .script
+            .filter(|_| !symbols.script_syms.is_empty())
             .map(|script| {
                 script
                     .absolute_symbols()
                     .into_iter()
+                    .filter(|name| symbols.script_syms.contains_key(name.as_bytes()))
                     .map(|name| name.as_bytes().to_vec())
                     .collect()
             })

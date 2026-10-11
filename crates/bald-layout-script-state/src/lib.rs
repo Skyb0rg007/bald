@@ -793,3 +793,38 @@ pub fn region_index(sections: &Sections, regions: &[Region], name: &str) -> Resu
         .position(|region| region.name == resolved)
         .ok_or_else(|| anyhow::anyhow!("linker script: no memory region `{name}`"))
 }
+
+/// Where ld puts a symbol taken from `.` outside every section (its
+/// `section_for_dot`): in the previous allocated section, or — after an
+/// assignment to `.`, which sets up the next section's address — in the next
+/// one, except past `_end`.
+#[derive(Default)]
+pub struct DotSections {
+    pub previous: Option<usize>,
+    pub prefer_next: bool,
+    pub found_end: bool,
+    /// Symbols waiting for the next allocated section.
+    pub pending: Vec<String>,
+}
+
+/// What GNU ld consults to give a section without `AT` a load address.
+#[derive(Default)]
+pub struct LoadTracking {
+    /// Per run-time region (slot 0 for none): the address and load address
+    /// of the last section placed there without a load region.
+    pub last: Vec<Option<(u64, u64)>>,
+    /// The previous output section's run-time and load regions.
+    pub previous: Option<(Option<usize>, Option<usize>)>,
+}
+
+pub fn region_slot(region: Option<usize>) -> usize {
+    region.map_or(0, |index| index + 1)
+}
+
+#[derive(Default)]
+pub struct Overlay {
+    pub group: Option<u32>,
+    pub vma: u64,
+    pub lma: u64,
+    pub end: u64,
+}
