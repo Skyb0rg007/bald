@@ -49,6 +49,10 @@ def main():
         script.write_text(
             "SECTIONS { .many : { *(.bald_custom*) } } INSERT AFTER .text;\n"
         )
+        nonallocated_script = root / "nonallocated.ld"
+        nonallocated_script.write_text(
+            "SECTIONS { .many (INFO) : { begin = .; *(.bald_custom*) end = .; } } INSERT AFTER .text;\n"
+        )
         flags_script = root / "flags.ld"
         flags_script.write_text(
             "SECTIONS { .many : {\n"
@@ -82,6 +86,7 @@ def main():
         workloads = {
             "12288_sections_default": [str(custom)],
             "12288_sections_script": ["-T", str(script), str(custom)],
+            "12288_sections_nonallocated_script": ["-T", str(nonallocated_script), str(custom)],
             "12288_section_flag_specs": ["-T", str(flags_script), str(custom)],
             "12288_unused_provides": ["-T", str(provides_script), str(custom)],
             "20000_commons_script": ["-T", str(common_script), str(common)],

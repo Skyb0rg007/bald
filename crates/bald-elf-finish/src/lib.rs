@@ -128,6 +128,7 @@ pub fn finish_link_expanded<'link>(
         bald_elf_section_edits::discard_sections(
             &files,
             &args.elf.layout.content.discard_sections,
+            args.elf.script.script_sections.as_deref(),
             &mut discarded,
         )?;
     }

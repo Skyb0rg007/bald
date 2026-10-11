@@ -15,10 +15,11 @@ impl Acc {
         self.apply_overwrite(&mut st.spec_flags)?;
         self.keep_secure_plt_descriptions(&mut st.spec_flags);
         // An INSERT script adds sections to a layout it does not own, so it
-        // cannot give one an address, a region or a load address of its own.
+        // allocated sections cannot take an independent address or region.
         if self.insert.is_some() {
             for cmd in &self.commands {
                 if let Command::Output(os) = cmd
+                    && !os.nonalloc
                     && (os.has_fixed_addr()
                         || os.region.is_some()
                         || os.lma_region.is_some()

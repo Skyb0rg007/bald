@@ -2286,6 +2286,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-records",
+ "bald-layout-script-flags",
  "bald-layout-script-merge",
  "bald-layout-script-types",
  "bald-layout-types",
@@ -2517,13 +2518,13 @@ name = "bald-layout-bin-script"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-arithmetic",
  "bald-elf",
  "bald-error",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-flags",
+ "bald-layout-script-replay",
  "bald-layout-script-types",
  "bald-script-expr",
  "bald-script-sections",
@@ -3075,6 +3076,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-order",
  "bald-layout-script-output",
+ "bald-layout-script-replay",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-layout-script-walk",
@@ -3101,6 +3103,20 @@ dependencies = [
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-replay"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-arithmetic",
+ "bald-error",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-flags",
+ "bald-layout-script-types",
+ "bald-script-expr",
 ]
 
 [[package]]
@@ -3157,6 +3173,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-order",
  "bald-layout-script-output",
+ "bald-layout-script-replay",
  "bald-layout-script-segments",
  "bald-layout-script-state",
  "bald-layout-script-types",

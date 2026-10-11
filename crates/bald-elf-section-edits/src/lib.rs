@@ -142,6 +142,7 @@ fn converts(obj: &ObjectFile<'_>, index: usize, shdr: &Shdr) -> Result<bool> {
 pub fn discard_sections(
     files: &[FileRef<'_>],
     names: &[String],
+    script: Option<&Sections>,
     discarded: &mut [Option<Vec<bool>>],
 ) -> Result<()> {
     files
@@ -158,15 +159,29 @@ pub fn discard_sections(
                 }
             }
             match mask {
-                Some(mask) => check_local_references(obj, mask),
+                Some(mask) => check_local_references(obj, mask, script),
                 None => Ok(()),
             }
         })
 }
 
-fn check_local_references(obj: &ObjectFile<'_>, mask: &[bool]) -> Result<()> {
+fn check_local_references(
+    obj: &ObjectFile<'_>,
+    mask: &[bool],
+    script: Option<&Sections>,
+) -> Result<()> {
     for (index, shdr) in obj.sections.iter().enumerate() {
         if mask[index] || shdr.sh_flags & SHF_ALLOC == 0 || name_irrelevant_type(shdr.sh_type) {
+            continue;
+        }
+        if script.is_some_and(|script| {
+            bald_layout_script_flags::input_relocations_discarded(
+                script,
+                obj.name,
+                obj.section_name(shdr),
+                shdr.sh_flags,
+            )
+        }) {
             continue;
         }
         // `.eh_frame` drops the FDE of a discarded function, and a

@@ -13,17 +13,17 @@
 //! its address modulo the page size, which is what the loader requires.
 
 use anyhow::Result;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::SHF_ALLOC;
-use bald_layout_bin_script::replay_script_section;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, ehdr_size, phdr_size};
 use bald_layout_script_order::Plan;
 use bald_layout_script_output::{DeclaredPhdrInputs, declared_phdrs};
+use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_state::{
-    EmptySections, ObjSym, PassInputs, PassResult, ScriptLayoutInputs, ScriptSymbols,
-    SectionSnapshot, refresh_objsyms,
+    EmptySections, ObjSym, PassInputs, PassResult, Replayed, ScriptLayoutInputs, ScriptSymbols,
+    SectionSnapshot, refresh_common_symbols, refresh_objsyms,
 };
 use bald_layout_script_types::{ScriptDot, ScriptItem, ScriptSecPlan};
 use bald_script_expr::AssignId;
@@ -315,6 +315,14 @@ pub fn assign(
 /// A script's symbol values, and the section ld gives each.
 type SymbolMaps = (FxHashMap<Vec<u8>, u64>, FxHashMap<Vec<u8>, SymbolSection>);
 
+pub struct InsertSymbols {
+    pub symbols: SymbolMaps,
+    pub replayed: Replayed,
+    pub replayed_sections: FxHashSet<OutputSectionId>,
+    /// Refreshed input-symbol offsets when nonallocated bodies moved them.
+    pub objects: Option<FxHashMap<Vec<u8>, ObjSym>>,
+}
+
 /// The script's symbols, for an INSERT script whose sections the ordinary
 /// layout has already addressed. Same walk as `assign`, reading the
 /// addresses instead of handing them out.
@@ -323,23 +331,47 @@ pub fn symbols(
     outsecs: &mut [OutputSection],
     placements: &mut [&mut [Placement]],
     headers_size: u64,
-) -> Result<SymbolMaps> {
+    plans: &[ScriptSecPlan],
+) -> Result<InsertSymbols> {
     let dots = dot_offsets(inputs.script_dots);
-    // The walk takes `&mut` for the assigning path; in this mode it reads.
-    // Addresses are already final here, so nothing is forward-referenced.
-    let placed = snapshots(outsecs);
-    // An INSERT script's sections keep the offsets binning gave them: the
-    // ordinary layout placed them, alignment and all.
-    // Nothing moves here, but a name read above its assignment needs a pass
-    // that has seen the assignment: walk until the symbols repeat.
+    // The allocated image is final. Nonallocated bodies can still change
+    // before their file offsets are assigned, so replay them at their VMA.
+    let replay_nonallocated = plans
+        .iter()
+        .any(|plan| outsecs[plan.out_sec.index()].flags & SHF_ALLOC == 0);
+    let replayed_sections: FxHashSet<_> = plans
+        .iter()
+        .filter(|plan| {
+            plan.address_sensitive && outsecs[plan.out_sec.index()].flags & SHF_ALLOC == 0
+        })
+        .map(|plan| plan.out_sec)
+        .collect();
+    let moved_inputs = !replayed_sections.is_empty();
+    let mut objects = std::borrow::Cow::Borrowed(inputs.object_symbols);
+    if moved_inputs {
+        objects.to_mut();
+    }
     let mut previous: Option<PassResult> = None;
+    let mut placed = snapshots(outsecs);
     for _ in 0..8 {
+        if moved_inputs {
+            refresh_objsyms(objects.to_mut(), placements);
+            refresh_common_symbols(
+                objects.to_mut(),
+                previous
+                    .as_ref()
+                    .and_then(|pass| pass.replayed.bases.commons),
+            );
+        }
         let pass = bald_layout_script_walk::one_pass(
             outsecs,
             placements,
             &PassInputs {
-                layout: inputs,
-                plans: &[],
+                layout: ScriptLayoutInputs {
+                    object_symbols: &objects,
+                    ..inputs
+                },
+                plans,
                 anchors: &[],
                 dots: &dots,
                 previous_sections: &placed,
@@ -355,12 +387,23 @@ pub fn symbols(
                 linker_made: &[],
             },
         )?;
+        let next = replay_nonallocated.then(|| snapshots(outsecs));
         let repeated = previous.as_ref().is_some_and(|last| {
-            last.symbols == pass.symbols && last.symbol_sections == pass.symbol_sections
+            last.symbols == pass.symbols
+                && last.symbol_sections == pass.symbol_sections
+                && next.as_ref().is_none_or(|next| *next == placed)
         });
         if repeated {
             check_assertions(&pass.assertion_failures)?;
-            return Ok((pass.symbols, pass.symbol_sections));
+            return Ok(InsertSymbols {
+                symbols: (pass.symbols, pass.symbol_sections),
+                replayed: pass.replayed,
+                replayed_sections,
+                objects: moved_inputs.then(|| objects.into_owned()),
+            });
+        }
+        if let Some(next) = next {
+            placed = next;
         }
         previous = Some(pass);
     }

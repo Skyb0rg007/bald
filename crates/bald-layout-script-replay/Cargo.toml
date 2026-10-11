@@ -1,0 +1,19 @@
+[package]
+name = "bald-layout-script-replay"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-arithmetic = { path = "../bald-arithmetic" }
+bald-error = { path = "../bald-error" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-script-flags = { path = "../bald-layout-script-flags" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-script-expr = { path = "../bald-script-expr" }
+
+[dev-dependencies]
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+
+[lints]
+workspace = true

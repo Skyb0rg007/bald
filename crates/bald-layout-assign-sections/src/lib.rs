@@ -187,6 +187,7 @@ struct AddressInputs<'a, 'opts, 'link> {
     resolution: &'a Resolution<'link>,
     order: &'a [OutputSectionId],
     script_dots: &'a [ScriptDot],
+    script_plans: &'a [bald_layout_script_types::ScriptSecPlan],
     script_objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
     base: u64,
     page: u64,
@@ -232,6 +233,7 @@ fn assign_addresses(
         resolution,
         order,
         script_dots,
+        script_plans,
         script_objsyms,
         base,
         page,
@@ -255,6 +257,7 @@ fn assign_addresses(
     let mut script_regions = Vec::new();
     let mut script_relro = None;
     let mut block_bases = Default::default();
+    let mut replay_objects = None;
 
     let (script_syms, script_sym_sections) = if let Some(plan) = script_plan {
         segments = plan.segments;
@@ -288,23 +291,35 @@ fn assign_addresses(
             relro_end: &mut relro_end,
         })?;
         match script {
-            Some(sc) => script::symbols(
-                ScriptLayoutInputs {
-                    sections: sc,
-                    order,
-                    script_dots,
-                    object_symbols: script_objsyms,
-                    provided_symbols: &provided_syms(sc, resolution),
-                    base,
-                    page,
-                    separate_code: false,
-                    load_headers: false,
-                    always_made: &[],
-                },
-                outsecs,
-                placements,
-                headers_size,
-            )?,
+            Some(sc) => {
+                let settled = script::symbols(
+                    ScriptLayoutInputs {
+                        sections: sc,
+                        order,
+                        script_dots,
+                        object_symbols: script_objsyms,
+                        provided_symbols: &provided_syms(sc, resolution),
+                        base,
+                        page,
+                        separate_code: false,
+                        load_headers: false,
+                        always_made: &[],
+                    },
+                    outsecs,
+                    placements,
+                    headers_size,
+                    script_plans,
+                )?;
+                let replayed = settled.replayed;
+                replay_objects = settled.objects;
+                script_data.retain(|site| !settled.replayed_sections.contains(&site.section));
+                script_fills.retain(|fill| !settled.replayed_sections.contains(&fill.out_sec));
+                script_data.extend(replayed.data);
+                script_fills.extend(replayed.fills);
+                block_bases.commons = replayed.bases.commons;
+                block_bases.merged.extend(replayed.bases.merged);
+                settled.symbols
+            }
             None => Default::default(),
         }
     };
@@ -317,7 +332,7 @@ fn assign_addresses(
                 values: &script_syms,
                 sections: &script_sym_sections,
             },
-            script_objsyms,
+            replay_objects.as_ref().unwrap_or(script_objsyms),
             &script_data,
             page,
             headers_size,
@@ -731,6 +746,7 @@ pub fn prepare<'link>(
                 resolution,
                 order: &order,
                 script_dots: &script_dots,
+                script_plans: &script_plans,
                 script_objsyms: &script_objsyms,
                 base,
                 page,

@@ -1,9 +1,9 @@
 //! ELF allocation and contents implied by output-section descriptions.
 
-use bald_elf::{SHF_ALLOC, SHT_NOBITS, SHT_PROGBITS};
+use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_types::{ReplayOut, ScriptSecPlan, ScriptWrite};
-use bald_script_sections::{Command, Place, Sections};
+use bald_script_sections::{Command, Place, SecCommand, Sections};
 
 /// Data commands make a section allocated unless its declared type forbids
 /// allocation. NOLOAD removes file contents only from allocated sections.
@@ -60,4 +60,19 @@ pub fn input_relocations_discarded(script: &Sections, file: &str, name: &[u8], f
         Some(Place::Discard) => true,
         _ => false,
     }
+}
+
+/// A data command creates read-only storage. An earlier assignment or FILL
+/// initializes the section as writable instead; unmatched input specs do not.
+pub fn script_only_flags(description: &bald_script_sections::OutputSection) -> u64 {
+    let first = description
+        .body
+        .iter()
+        .find(|command| !matches!(command, SecCommand::Input(_)));
+    SHF_ALLOC
+        | if matches!(first, Some(SecCommand::Data(_))) {
+            0
+        } else {
+            SHF_WRITE
+        }
 }

@@ -229,6 +229,8 @@ pub struct ScriptSecPlan {
     pub memory_eligible: bool,
     /// NOLOAD nonallocated sections retain file space containing zeros.
     pub zero_contents: bool,
+    /// Nonallocated INSERT bodies with fixed offsets can keep provisional replay.
+    pub address_sensitive: bool,
     pub out_sec: OutputSectionId,
     /// `SUBALIGN(n)`: the alignment forced on every input section in it.
     pub subalign: Option<u64>,

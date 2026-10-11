@@ -2538,3 +2538,407 @@ fn discarded_input_references_do_not_keep_discarded_common_live() {
         }
     }
 }
+
+#[test]
+fn script_body_overflow_is_a_diagnostic_instead_of_a_panic() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj("overflow.s", ".text\n.globl _start\n_start: ret\n", &[]);
+    for args in [&[][..], &["-r"][..]] {
+        for command in [". += 3;", "QUAD(0);", ". = ALIGN(16);", ". = ALIGN(12);"] {
+            let script = write_file(
+                &t,
+                "overflow.ld",
+                &format!(
+                    "SECTIONS {{ .text : {{ *(.text) . += 0x7fffffffffffffff; . += 0x7fffffffffffffff; {command} }} /DISCARD/ : {{ *(*) }} }}"
+                ),
+            );
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let result = std::process::Command::new(&linker)
+                    .args(args)
+                    .arg("-T")
+                    .arg(&script)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(t.path("overflow.out"))
+                    .output()
+                    .unwrap();
+                assert!(
+                    !result.status.success(),
+                    "{linker:?} accepted overflowing {command}"
+                );
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                assert!(!stderr.contains("panicked"), "{stderr}");
+                if linker == bald_test_support_base::bald_executable() {
+                    assert!(stderr.contains("address space"), "{stderr}");
+                    assert!(!stderr.contains("internal"), "{stderr}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn discarded_local_references_in_noload_and_discarded_inputs_are_ignored() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "discard-local.s",
+        ".text\n.globl _start\n_start: ret\n\
+        .section .drop,\"aw\"\nlocal: .byte 1\n.section .payload,\"aw\"\n.quad local\n",
+        &[],
+    );
+    for args in [&[][..], &["-r"][..], &["--emit-relocs"][..]] {
+        for noload in [true, false] {
+            let body = if noload {
+                ".payload (NOLOAD) : { *(.payload) }"
+            } else {
+                "/DISCARD/ : { *(.payload) }"
+            };
+            let mut expected = None;
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let bald = linker == bald_test_support_base::bald_executable();
+                let discard = if bald { "" } else { "/DISCARD/ : { *(.drop) }" };
+                let script = write_file(
+                    &t,
+                    "discard-local.ld",
+                    &format!("SECTIONS {{ .text 0x400000 : {{ *(.text) }} {body} {discard} }}"),
+                );
+                let output = t.path("discard-local.out");
+                let mut command = std::process::Command::new(linker);
+                if bald {
+                    command.arg("--discard-section=.drop");
+                }
+                assert_success(
+                    &command
+                        .args(args)
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&output)
+                        .output()
+                        .unwrap(),
+                );
+                assert!(!readelf_ok(&["-SW"], &output).contains(".drop"));
+                if noload {
+                    let observed = script_section_snapshot(&output, ".payload");
+                    if let Some(previous) = &expected {
+                        assert_eq!(&observed, previous);
+                    }
+                    expected = Some(observed);
+                    assert!(!readelf_ok(&["-Wr"], &output).contains(".rela.payload"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn discarded_local_references_in_live_inputs_remain_errors() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "discard-live-local.s",
+        ".text\n.globl _start\n_start: ret\n\
+        .section .drop,\"aw\"\nlocal: .byte 1\n.section .payload,\"aw\"\n.quad local\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "discard-live-local.ld",
+        "SECTIONS { .text 0x400000 : { *(.text) } .payload : { *(.payload) } }",
+    );
+    let result = std::process::Command::new(bald_test_support_base::bald_executable())
+        .arg("--discard-section=.drop")
+        .arg("-T")
+        .arg(script)
+        .arg(object)
+        .arg("-o")
+        .arg(t.path("discard-live-local.out"))
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("defined in discarded section"));
+}
+
+#[test]
+fn insert_nonallocated_bodies_replay_at_their_actual_addresses() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "insert-metadata.s",
+        ".text\n.globl _start\n_start: ret\n\
+        .section .debug_info\n.byte 1,2\n.global marker\nmarker: .byte 3\n",
+        &[],
+    );
+    for kind in ["INFO", "COPY", "DSECT", "OVERLAY"] {
+        for address in ["", "0", "0x8001"] {
+            for direction in ["AFTER", "BEFORE"] {
+                if address.is_empty() && direction == "BEFORE" {
+                    continue;
+                }
+                let script = write_file(
+                    &t,
+                    "insert-metadata.ld",
+                    &format!(
+                        "SECTIONS {{ .metadata {address} ({kind}) : {{ begin = .; BYTE(0xaa) . = ALIGN(4); *(.debug_info) \
+                    FILL(0x65) . = ALIGN(8); aligned = .; . += 3; . = aligned + 5; \
+                    LONG(end - begin); LONG(marker - begin); end = .; }} \
+                    after = ABSOLUTE(.); .tail (INFO) : {{ BYTE(0xcc) }} }} INSERT {direction} .text;"
+                    ),
+                );
+                let mut expected = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = t.path("insert-metadata.out");
+                    assert_success(
+                        &std::process::Command::new(&linker)
+                            .arg("--section-start=.text=0x401001")
+                            .arg("-T")
+                            .arg(&script)
+                            .arg(&object)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let observed = (
+                        script_section_snapshot(&output, ".metadata"),
+                        script_section_snapshot(&output, ".tail"),
+                        ["begin", "aligned", "end", "marker", "after"]
+                            .map(|name| sym(&output, name)),
+                    );
+                    if let Some(previous) = &expected {
+                        assert_eq!(
+                            &observed, previous,
+                            "{kind} {address} {direction} {linker:?}"
+                        );
+                    }
+                    expected = Some(observed);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn insert_trailing_commands_run_before_the_following_allocated_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "insert-command-order.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.quad 1\n",
+        &[],
+    );
+    for body in ["", ".metadata (INFO) : { BYTE(1) }"] {
+        let script = write_file(
+            &t,
+            "insert-command-order.ld",
+            &format!(
+                "SECTIONS {{ {body} observed = ABSOLUTE(.); \
+            ASSERT(observed == ADDR(.text) + SIZEOF(.text) + {extra}, \"trailing commands ran too late\") }} INSERT AFTER .text;",
+                extra = usize::from(!body.is_empty()),
+            ),
+        );
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("insert-command-order.out");
+            assert_success(
+                &std::process::Command::new(linker)
+                    .arg("--section-start=.text=0x401001")
+                    .arg("-T")
+                    .arg(&script)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(output)
+                    .output()
+                    .unwrap(),
+            );
+        }
+    }
+}
+
+#[test]
+fn script_only_storage_flags_follow_the_first_initializing_command() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "script-only-flags.s",
+        ".text\n.globl _start\n_start: ret\n",
+        &[],
+    );
+    for args in [&[][..], &["-r"][..]] {
+        for kind in ["", "(INFO)", "(COPY)", "(DSECT)", "(OVERLAY)", "(NOLOAD)"] {
+            for prefix in [
+                "",
+                "*(.absent)",
+                "first = .;",
+                ". += 0;",
+                "FILL(0x65);",
+                "PROVIDE(unused = .);",
+                "ASSERT(1, \"ok\");",
+            ] {
+                let script = write_file(
+                    &t,
+                    "script-only-flags.ld",
+                    &format!(
+                        "SECTIONS {{ .text 0x400000 : {{ *(.text) }} .storage 0x8001 {kind} : {{ {prefix} BYTE(0xaa); last = .; }} /DISCARD/ : {{ *(.data .bss) }} }}"
+                    ),
+                );
+                let mut expected = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = t.path("script-only-flags.out");
+                    assert_success(
+                        &std::process::Command::new(&linker)
+                            .args(args)
+                            .arg("-T")
+                            .arg(&script)
+                            .arg(&object)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let observed = script_section_snapshot(&output, ".storage");
+                    if let Some(previous) = &expected {
+                        assert_eq!(&observed, previous, "{args:?} {kind} {prefix} {linker:?}");
+                    }
+                    expected = Some(observed);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn common_allocation_keeps_nonallocated_types_and_replays_insert_offsets() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "common-info.s",
+        ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n",
+        &[],
+    );
+    for mode in ["final", "partial", "insert"] {
+        for kind in ["INFO", "COPY", "DSECT", "OVERLAY"] {
+            for address in ["0", "0x8001"] {
+                for data in ["", "BYTE(0xaa);"] {
+                    let text = if mode == "insert" {
+                        ""
+                    } else {
+                        ".text 0x400000 : { *(.text) }"
+                    };
+                    let insert = if mode == "insert" {
+                        "INSERT AFTER .text;"
+                    } else {
+                        ""
+                    };
+                    let script = write_file(
+                        &t,
+                        "common-info.ld",
+                        &format!(
+                            "SECTIONS {{ {text} .metadata {address} ({kind}) : {{ begin = .; {data} *(COMMON) end = .; }} \
+                        observed = ABSOLUTE(datum); after = ABSOLUTE(.); \
+                        .tail (INFO) : {{ LONG(datum - begin); }} /DISCARD/ : {{ *(.data .bss) }} }} {insert}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("common-info.out");
+                        let mut command = std::process::Command::new(&linker);
+                        if mode == "partial" {
+                            command.args(["-r", "-d"]);
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let observed = (
+                            script_section_snapshot(&output, ".metadata"),
+                            script_section_snapshot(&output, ".tail"),
+                            ["begin", "end", "datum", "observed", "after"]
+                                .map(|name| sym(&output, name)),
+                        );
+                        if let Some(previous) = &expected {
+                            assert_eq!(
+                                &observed, previous,
+                                "{mode} {kind} {address} {data} {linker:?}"
+                            );
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn insert_nonallocated_fixed_offsets_keep_data_and_fill_sites() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "insert-static-metadata.s",
+        ".text\n.globl _start\n_start: ret\n\
+        .section .debug_info\n.byte 1,2\n.global marker\nmarker: .byte 3\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "insert-static-metadata.ld",
+        "SECTIONS { \
+        .metadata (INFO) : { begin = .; BYTE(0xaa); *(.debug_info) FILL(0x65); . += 3; \
+        LONG(end - begin); LONG(marker - begin); end = .; } after = ABSOLUTE(.); } INSERT AFTER .text;",
+    );
+    let mut expected = None;
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        let output = t.path("insert-static-metadata.out");
+        assert_success(
+            &std::process::Command::new(linker)
+                .arg("--section-start=.text=0x401001")
+                .arg("-T")
+                .arg(&script)
+                .arg(&object)
+                .arg("-o")
+                .arg(&output)
+                .output()
+                .unwrap(),
+        );
+        let observed = (
+            script_section_snapshot(&output, ".metadata"),
+            ["begin", "end", "marker", "after"].map(|name| sym(&output, name)),
+        );
+        if let Some(previous) = &expected {
+            assert_eq!(&observed, previous);
+        }
+        expected = Some(observed);
+    }
+}

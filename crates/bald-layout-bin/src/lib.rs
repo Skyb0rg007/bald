@@ -311,6 +311,9 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         };
         let bss = outsecs.get_sec(cname, SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
         outsecs.secs[bss.index()].flags |= SHF_ALLOC | SHF_WRITE;
+        if let Some(description) = opts.script.and_then(|script| script.output(cname)) {
+            bald_layout_script_flags::apply(&mut outsecs.secs[bss.index()], description, false);
+        }
         common_sec = Some(bss);
         // In a script-planned section the commons are a block the replay
         // reserves: their offsets are relative to it, and rebased once the
@@ -541,12 +544,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         opts.script.filter(|_| !relocatable),
     )?;
     let own = hosted::own_contents(&outsecs, &script_plans);
+    let rebase_commons = opts.script.is_none_or(|sc| sc.insert().is_some())
+        && common_sec.is_none_or(|section| outsecs.secs[section.index()].flags & SHF_ALLOC != 0);
     let replayed = bald_layout_bin_script::replay_all(
         &script_plans,
         &mut outsecs.secs,
         &mut placements,
         &mut common_offsets,
-        opts.script.is_none_or(|sc| sc.insert().is_some()),
+        rebase_commons,
     )?;
     hosted::restore_own(&mut outsecs, own);
     let (mut merge, mut merge_inputs, mut merge_writes) = (merge, merge_inputs, merge_writes);

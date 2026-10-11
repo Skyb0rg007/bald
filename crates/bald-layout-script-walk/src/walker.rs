@@ -182,7 +182,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn handle_event(&mut self, event: Event) -> Result<()> {
         match event {
             Event::Command(index) => self.handle_command(index),
-            Event::Section(index, _) if !self.inputs.assign_addresses => {
+            Event::Section(index, _)
+                if !self.inputs.assign_addresses && self.outsecs[index].flags & SHF_ALLOC != 0 =>
+            {
                 self.read_placed_section(index)?;
                 self.note_section(index);
                 Ok(())
@@ -496,12 +498,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
 
     fn replay_body(&mut self, section: usize) -> Result<()> {
-        let Some(plan) = self
-            .inputs
-            .plans
-            .iter()
-            .find(|plan| plan.out_sec.index() == section)
-        else {
+        let Some(plan) = self.inputs.plans.iter().find(|plan| {
+            plan.out_sec.index() == section
+                && (self.inputs.assign_addresses || plan.address_sensitive)
+        }) else {
             return Ok(());
         };
         let section_address = self.outsecs[section].addr;
@@ -558,7 +558,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     }
                 }
             };
-            output = bald_layout_bin_script::replay_script_section(
+            output = bald_layout_script_replay::replay_script_section(
                 plan,
                 section_address,
                 inputs.linker_made,

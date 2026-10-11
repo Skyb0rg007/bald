@@ -19,6 +19,31 @@ pub fn events(
                 && !sections.dropped(index)
         })
     };
+    // INSERT's trailing commands belong at the insertion point, before the
+    // ordinary sections that follow it, even when every described section
+    // is nonallocated and thus appears at the physical end of the file.
+    let insert_end = sections.insert().and_then(|insert| {
+        order
+            .iter()
+            .rposition(|section| {
+                let output = &outsecs[section.index()];
+                output.flags & SHF_ALLOC != 0 && output_command(&output.name).is_some()
+            })
+            .map(|position| position + 1)
+            .or_else(|| {
+                order
+                    .iter()
+                    .rposition(|section| {
+                        let output = &outsecs[section.index()];
+                        if insert.section.is_empty() {
+                            output.flags & SHF_ALLOC != 0 && output_command(&output.name).is_none()
+                        } else {
+                            output.name.as_ref() == insert.section.as_bytes()
+                        }
+                    })
+                    .map(|position| position + usize::from(insert.after))
+            })
+    });
     let mut events = Vec::new();
     // Walk described non-allocated sections in script order,
     // even though the output's physical order puts them after allocated ones.
@@ -41,7 +66,13 @@ pub fn events(
     // between the image's first `. =` and a second one (see `order_keys`)
     // comes between them, as in ld.
     let mut command_index = 0;
-    for &section in order {
+    for (position, &section) in order.iter().enumerate() {
+        if insert_end == Some(position) {
+            while command_index < commands.len() {
+                events.push(command_event(command_index));
+                command_index += 1;
+            }
+        }
         let section = section.index();
         if outsecs[section].flags & SHF_ALLOC == 0 {
             continue;

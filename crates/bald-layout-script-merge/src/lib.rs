@@ -134,6 +134,7 @@ pub fn plan<'link>(
                 next_map += 1;
             }
             outsecs[plan.out_sec.index()].merged = true;
+            plan.address_sensitive = true;
             plan.items[item] = ScriptItem::Merged {
                 block: u32::try_from(blocks.len())
                     .internal_context("internal error: too many merged blocks")?,
@@ -198,6 +199,7 @@ fn orphan_plans(
             })
             .collect();
         plans.push(ScriptSecPlan {
+            address_sensitive: true,
             noload: false,
             memory_eligible: outsecs[index].flags & bald_elf::SHF_ALLOC != 0,
             zero_contents: false,
