@@ -138,8 +138,7 @@ pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> V
 
 /// Drop the output sections that came out empty from the section table, as
 /// ld does (its `strip_excluded_output_sections`), unless something keeps
-/// one: a script description that does more than collect input sections, or
-/// a `KEEP` that matched an input — ld's own script `KEEP`s the constructor
+/// one: a dot marker or a `KEEP` that matched an input. ld's script keeps the constructor
 /// tables, `.init`/`.fini` and `.eh_frame`. They keep their addresses (they
 /// take no room); only their headers go. `fed` says which output sections
 /// input sections landed in, and is asked only when something is empty.
@@ -147,7 +146,7 @@ pub fn drop_empty_sections(
     outsecs: &[OutputSection],
     order: &mut Vec<OutputSectionId>,
     script: Option<&bald_script_sections::Sections>,
-    fed: impl FnOnce() -> Vec<bool>,
+    fed: impl FnOnce() -> (Vec<bool>, Vec<bool>),
 ) {
     if order.iter().all(|s| outsecs[s.index()].size != 0) {
         return;
@@ -161,11 +160,18 @@ pub fn drop_empty_sections(
     let replacing = script.filter(|sc| sc.insert().is_none());
     let kept = |s: OutputSectionId| {
         let o = &outsecs[s.index()];
-        let inputs = || fed().get(s.index()).copied().unwrap_or(false);
-        match replacing.and_then(|sc| sc.output(&o.name)) {
+        let inputs = || fed().0.get(s.index()).copied().unwrap_or(false);
+        match replacing.and_then(|sc| bald_layout_script_types::output_description(sc, o)) {
             Some(description) => description.body.iter().any(|c| match c {
-                bald_script_sections::SecCommand::Input(spec) => spec.keep && inputs(),
-                _ => true,
+                bald_script_sections::SecCommand::Input(spec) => {
+                    spec.keep && fed().1.get(s.index()).copied().unwrap_or(false)
+                }
+                bald_script_sections::SecCommand::Assign(assignment)
+                    if assignment.is_dot_marker() =>
+                {
+                    true
+                }
+                _ => false,
             }),
             None if replacing.is_some() => false,
             None => {

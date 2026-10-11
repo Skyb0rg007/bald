@@ -419,7 +419,7 @@ fn add_empty_inputs(
 ) {
     let dynamic = outsecs
         .iter()
-        .any(|section| section.sh_type == bald_elf_types::SHT_DYNAMIC);
+        .any(|section| section.sh_type == bald_elf_types::SHT_DYNAMIC && section.size != 0);
     let plt: &[(&[u8], u64)] = if dynamic
         && matches!(
             arch,
@@ -448,5 +448,48 @@ fn add_empty_inputs(
                 flags,
             });
         }
+    }
+}
+
+#[cold]
+pub fn kept_backend_inputs(
+    outsecs: &[OutputSection],
+    arch: bald_elf_types::Arch,
+    script: Option<&Sections>,
+    plans: &[ScriptSecPlan],
+) -> Vec<bool> {
+    let Some(script) = script.filter(|script| script.insert().is_none()) else {
+        return Vec::new();
+    };
+    let mut kept = vec![false; outsecs.len()];
+    for plan in plans {
+        kept[plan.out_sec.index()] = plan.kept_inputs();
+    }
+    let mut made = bald_layout_bin_script::linker_made(outsecs);
+    add_empty_inputs(&mut made, arch, outsecs);
+    for input in made {
+        if let Some(bald_script_sections::Place::Into {
+            rank, keep: true, ..
+        }) = script.place(script.linker_file(), input.name, input.flags)
+            && let Some(index) = outsecs.iter().position(|output| bald_layout_script_types::output_description(script, output).is_some_and(|description| description.body.iter().any(|item| matches!(item, bald_script_sections::SecCommand::Input(spec) if spec.rank == rank)))) { kept[index] = true; }
+    }
+    kept
+}
+
+#[cold]
+pub fn keep_empty_common(
+    plans: &mut [ScriptSecPlan],
+    section: Option<OutputSectionId>,
+    populated: bool,
+    script: Option<&Sections>,
+) {
+    if populated
+        && script.is_some_and(|script| {
+            let Some(bald_script_sections::Place::Into { rank, .. }) = script.common_place() else { return false; };
+            script.commands.iter().any(|command| matches!(command, bald_script_sections::Command::Output(output) if output.body.iter().any(|item| matches!(item, bald_script_sections::SecCommand::Input(spec) if spec.keep && spec.rank == rank))))
+        })
+        && let Some(plan) = plans.iter_mut().find(|plan| Some(plan.out_sec) == section)
+    {
+        plan.input_policy |= 2;
     }
 }

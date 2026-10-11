@@ -25,7 +25,7 @@ pub fn plan_sections(
     let mut counts: FxHashMap<OutputSectionId, usize> = FxHashMap::default();
     let noload: FxHashSet<_> = plans
         .iter()
-        .filter(|p| p.noload)
+        .filter(|p| p.noload())
         .map(|p| p.out_sec)
         .collect();
     for (fi, obj) in files.iter().enumerate() {

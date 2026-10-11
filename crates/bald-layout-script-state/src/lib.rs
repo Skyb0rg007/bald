@@ -869,3 +869,135 @@ pub fn add_backend_symbols(
         }
     }
 }
+
+impl PassInputs<'_> {
+    pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {
+        assignment.provide
+            && !self
+                .layout
+                .provided_symbols
+                .contains(assignment.name.as_bytes())
+    }
+    pub fn stripped_reference(
+        &self,
+        section: &SymbolSection,
+        outsecs: &[OutputSection],
+    ) -> Option<usize> {
+        let reference = match section {
+            SymbolSection::Section(reference) | SymbolSection::DotIn(reference) => reference,
+            _ => return None,
+        };
+        let index = match reference {
+            bald_script_expr::SectionRef::Output(index) => Some(*index as usize),
+            bald_script_expr::SectionRef::Name(name) => outsecs.iter().position(|output| {
+                output.script_name_primary && output.name.as_ref() == name.as_bytes()
+            }),
+            bald_script_expr::SectionRef::Undefined => None,
+        };
+        index.filter(|&index| self.stripped_empty_section(index, &outsecs[index]))
+    }
+
+    pub fn update_output_size(&self, plan: &ScriptSecPlan, output: &mut OutputSection, size: u64) {
+        output.size = size;
+        if !plan
+            .items
+            .iter()
+            .all(|item| item.assignment_only_or_absent(self.linker_made))
+        {
+            return;
+        }
+        let Some(description) =
+            bald_layout_script_types::output_description(self.layout.sections, output)
+        else {
+            return;
+        };
+        if !description.body.iter().any(
+            |item| matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot_marker()),
+        ) {
+            return;
+        }
+        output.flags = bald_elf_types::SHF_WRITE
+            | if size == 0 || description.nonalloc {
+                0
+            } else {
+                bald_elf_types::SHF_ALLOC
+            };
+        output.sh_type = if size == 0 || description.nonalloc {
+            bald_elf_types::SHT_PROGBITS
+        } else {
+            bald_elf_types::SHT_NOBITS
+        };
+    }
+
+    pub fn restore_empty_cursor(&self, section: usize, output: &OutputSection) -> bool {
+        self.stripped_empty_section(section, output)
+            && self
+                .plans
+                .iter()
+                .find(|plan| plan.out_sec.index() == section)
+                .is_some_and(|plan| {
+                    plan.items
+                        .iter()
+                        .all(bald_layout_script_types::ScriptItem::input_like)
+                        || plan
+                            .items
+                            .iter()
+                            .all(|item| item.assignment_only_or_absent(self.linker_made))
+                })
+    }
+
+    pub fn empty_predecessor(
+        &self,
+        section: usize,
+        outsecs: &[OutputSection],
+        previous: Option<usize>,
+    ) -> Option<usize> {
+        use bald_elf_types::{SHF_EXECINSTR, SHF_WRITE};
+        let flags = outsecs[section].flags & (SHF_WRITE | SHF_EXECINSTR);
+        previous.filter(|&index| outsecs[index].flags & (SHF_WRITE | SHF_EXECINSTR) == flags)
+    }
+    pub fn stripped_output(&self, section: usize, output: &OutputSection) -> bool {
+        if self.relocatable {
+            return false;
+        }
+        self.stripped_empty_section(section, output)
+            || output.size == 0
+                && bald_layout_script_types::output_description(self.layout.sections, output)
+                    .is_none_or(|description| {
+                        description
+                            .body
+                            .iter()
+                            .all(|c| matches!(c, bald_script_sections::SecCommand::Input(spec) if !spec.keep))
+                    })
+    }
+    /// Empty inputs lose their headers unless a matching KEEP retains them.
+    pub fn stripped_empty_section(&self, section: usize, output: &OutputSection) -> bool {
+        if self.relocatable || output.size != 0 {
+            return false;
+        }
+        let Some(plan) = self
+            .plans
+            .iter()
+            .find(|plan| plan.out_sec.index() == section)
+        else {
+            return false;
+        };
+        if plan.kept_inputs() {
+            return false;
+        }
+        let Some(description) =
+            bald_layout_script_types::output_description(self.layout.sections, output)
+        else {
+            return false;
+        };
+        if description.body.iter().any(
+            |item| matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot_marker()),
+        ) {
+            return false;
+        }
+        !self.linker_made.iter().any(|input| {
+            let Some(bald_script_sections::Place::Into { rank, .. }) = self.layout.sections.place(self.layout.sections.linker_file(), input.name, input.flags) else { return false; };
+            description.body.iter().any(|command| matches!(command, bald_script_sections::SecCommand::Input(spec) if spec.keep && spec.rank == rank))
+        })
+    }
+}

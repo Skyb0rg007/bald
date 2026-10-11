@@ -5200,3 +5200,578 @@ int main(int argc, char **argv) {
         }
     }
 }
+
+#[test]
+fn empty_backend_headers_cursors_and_boundary_owners_match_gnu() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "backend-empty.s",
+            ".text\n.global _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for args in [&[][..], &["-shared"][..], &["-r"][..]] {
+            for name in [".got", ".got.plt", ".plt", ".igot.plt", ".iplt"] {
+                for keep in [false, true] {
+                    for assignments in [false, true] {
+                        let input = format!("*backend-empty.o({name})");
+                        let input = if keep {
+                            format!("KEEP({input})")
+                        } else {
+                            input
+                        };
+                        let script = write_file(
+                            &t,
+                            "backend-empty.ld",
+                            format!(
+                                "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .dynamic : {{ *(.dynamic) }} .host : {{ {} {input} {} }} before = ABSOLUTE(.); alignment = ALIGNOF(.host); address = ADDR(.host); extent = SIZEOF(.host); .after : {{ LONG(123) }} }}",
+                                if assignments {
+                                    "begin = .; fixed = 123; far = . + 0x10000;"
+                                } else {
+                                    ""
+                                },
+                                if assignments { "end = .;" } else { "" }
+                            ),
+                        );
+                        let mut expected = None;
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
+                        {
+                            let output = t.path("backend-empty.out");
+                            let mut command = std::process::Command::new(linker);
+                            command.args(args);
+                            if elf32 {
+                                command.args(["-m", "elf_i386"]);
+                            }
+                            assert_success(
+                                &command
+                                    .arg("-T")
+                                    .arg(&script)
+                                    .arg(&object)
+                                    .arg("-o")
+                                    .arg(&output)
+                                    .output()
+                                    .unwrap(),
+                            );
+                            let headers = readelf_ok(&["-SW"], &output);
+                            let host = headers
+                                .lines()
+                                .any(|line| line.split_whitespace().any(|field| field == ".host"));
+                            let after = section_table(&output)
+                                .into_iter()
+                                .find(|(name, _, _)| name == ".after")
+                                .unwrap()
+                                .1;
+                            let address = sym(&output, "address");
+                            let observed = (
+                                host.then(|| synthetic_header(&output, ".host")),
+                                sym(&output, "alignment"),
+                                sym(&output, "extent"),
+                                sym(&output, "before").wrapping_sub(address),
+                                after.wrapping_sub(address),
+                                assignments.then(|| {
+                                    ["begin", "end", "fixed", "far", "address"].map(|name| {
+                                        let mut symbol = script_symbol_snapshot(&output, name);
+                                        symbol.0 = symbol.0.wrapping_sub(address);
+                                        symbol
+                                    })
+                                }),
+                            );
+                            if let Some(previous) = &expected {
+                                assert_eq!(
+                                    &observed, previous,
+                                    "{elf32} {args:?} {name} {keep} {assignments}"
+                                );
+                            }
+                            expected = Some(observed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_counter_commands_keep_only_explicit_dot_identity_headers() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "empty-counter.s",
+        ".text\n.global _start\n_start: ret\n",
+        &[],
+    );
+    for start in ["0x8001", "0x8008"] {
+        for body in [
+            ". = .;",
+            ". += 0;",
+            ". = . + 0;",
+            ". = ALIGN(1);",
+            ". = ALIGN(8);",
+            ". = ALIGN(16);",
+            ". = MAX(., .);",
+            ". = MIN(., .);",
+            ". = ABSOLUTE(.);",
+            ". = . - 0;",
+            ". = . * 1;",
+            "FILL(1);",
+            "a = 123;",
+        ] {
+            let script = write_file(
+                &t,
+                "empty-counter.ld",
+                format!(
+                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} . = {start}; .host : {{ {body} }} .after : {{ LONG(123) }} }}"
+                ),
+            );
+            let mut expected = None;
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let output = t.path("empty-counter.out");
+                assert_success(
+                    &std::process::Command::new(linker)
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&output)
+                        .output()
+                        .unwrap(),
+                );
+                let header = readelf_ok(&["-SW"], &output);
+                let observed = header
+                    .lines()
+                    .any(|line| line.split_whitespace().any(|field| field == ".host"))
+                    .then(|| script_section_snapshot(&output, ".host"));
+                if let Some(previous) = &expected {
+                    assert_eq!(&observed, previous, "{body}");
+                }
+                expected = Some(observed);
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_regular_and_common_inputs_require_a_matching_keep_to_retain_headers() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        for flags in ["a", "aw", "ax", "common"] {
+            let input = if flags == "common" {
+                ".comm zero,0,16\n".into()
+            } else {
+                format!(".section .raw,\"{flags}\"\n.balign 16\n")
+            };
+            let object = t.obj(
+                "regular-empty.s",
+                &format!(".text\n.global _start\n_start: ret\n{input}"),
+                if elf32 { &["-m32"] } else { &[] },
+            );
+            for args in [&[][..], &["-shared"][..], &["-r"][..]] {
+                for keeper in [0, 1, 2] {
+                    for assignments in [false, true] {
+                        let name = if flags == "common" { "COMMON" } else { ".raw" };
+                        let selector = format!("*({name})");
+                        let selector = match keeper {
+                            1 => format!("KEEP({selector})"),
+                            2 => format!("KEEP(*(.missing)) {selector}"),
+                            _ => selector,
+                        };
+                        let script = write_file(
+                            &t,
+                            "regular-empty.ld",
+                            format!(
+                                "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .dynamic : {{ *(.dynamic) }} .host : {{ {} {selector} {} }} address = ADDR(.host); alignment = ALIGNOF(.host); .after : {{ LONG(123) }} }}",
+                                if assignments {
+                                    "begin = .; fixed = 123; far = . + 0x10000;"
+                                } else {
+                                    ""
+                                },
+                                if assignments { "end = .;" } else { "" }
+                            ),
+                        );
+                        let mut expected = None;
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
+                        {
+                            let output = t.path("regular-empty.out");
+                            let mut command = std::process::Command::new(linker);
+                            command.args(args);
+                            if elf32 {
+                                command.args(["-m", "elf_i386"]);
+                            }
+                            assert_success(
+                                &command
+                                    .arg("-T")
+                                    .arg(&script)
+                                    .arg(&object)
+                                    .arg("-o")
+                                    .arg(&output)
+                                    .output()
+                                    .unwrap(),
+                            );
+                            let headers = readelf_ok(&["-SW"], &output);
+                            let header = headers
+                                .lines()
+                                .any(|line| line.split_whitespace().any(|field| field == ".host"));
+                            let address = sym(&output, "address");
+                            let observed = (
+                                header,
+                                sym(&output, "alignment"),
+                                assignments.then(|| {
+                                    ["begin", "end", "fixed", "far", "address"].map(|name| {
+                                        let mut symbol = script_symbol_snapshot(&output, name);
+                                        symbol.0 = symbol.0.wrapping_sub(address);
+                                        symbol
+                                    })
+                                }),
+                            );
+                            if let Some(previous) = &expected {
+                                assert_eq!(
+                                    &observed, previous,
+                                    "{elf32} {flags} {args:?} {keeper} {assignments}"
+                                );
+                            }
+                            expected = Some(observed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_empty_descriptions_use_their_own_header_retention_rules() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "empty-repeated.s",
+        ".text\n.global _start\n_start: ret\n.section .one,\"aw\"\n.section .two,\"aw\"\n",
+        &[],
+    );
+    for (first, second) in [
+        (". = .;", "begin2 = .; *(.two) end2 = .;"),
+        ("begin1 = .; *(.one) end1 = .;", ". = .;"),
+        ("KEEP(*(.one))", "*(.two)"),
+        ("*(.one)", "KEEP(*(.two))"),
+    ] {
+        let script = write_file(
+            &t,
+            "empty-repeated.ld",
+            format!(
+                "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .host : {{ {first} }} .host : {{ {second} }} .after : {{ LONG(123) }} }}"
+            ),
+        );
+        let mut expected = None;
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("empty-repeated.out");
+            assert_success(
+                &std::process::Command::new(linker)
+                    .arg("-T")
+                    .arg(&script)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&output)
+                    .output()
+                    .unwrap(),
+            );
+            let observed = repeated_section_snapshots(&output, ".host");
+            if let Some(previous) = &expected {
+                assert_eq!(&observed, previous, "{first} / {second}");
+            }
+            expected = Some(observed);
+        }
+    }
+}
+
+#[test]
+fn subalign_does_not_raise_empty_backend_input_alignment() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "backend-subalign.s",
+            ".text\n.global _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for shared in [false, true] {
+            for name in [".got", ".got.plt", ".plt", ".igot.plt", ".iplt"] {
+                for subalign in [4, 32, 64] {
+                    for bytes in [false, true] {
+                        for keep in [false, true] {
+                            let input = format!("*({name})");
+                            let input = if keep {
+                                format!("KEEP({input})")
+                            } else {
+                                input
+                            };
+                            let script = write_file(
+                                &t,
+                                "backend-subalign.ld",
+                                format!(
+                                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .dynamic : {{ *(.dynamic) }} .host : SUBALIGN({subalign}) {{ {} begin = .; {input} end = .; {} }} alignment = ALIGNOF(.host); address = ADDR(.host); .after : {{ LONG(123) }} }}",
+                                    if bytes { "BYTE(0x11);" } else { "" },
+                                    if bytes { "LONG(0x12345678);" } else { "" }
+                                ),
+                            );
+                            let mut expected = None;
+                            for linker in
+                                [PathBuf::from(ld), bald_test_support_base::bald_executable()]
+                            {
+                                let output = t.path("backend-subalign.out");
+                                let mut command = std::process::Command::new(linker);
+                                if shared {
+                                    command.arg("-shared");
+                                }
+                                if elf32 {
+                                    command.args(["-m", "elf_i386"]);
+                                }
+                                assert_success(
+                                    &command
+                                        .arg("-T")
+                                        .arg(&script)
+                                        .arg(&object)
+                                        .arg("-o")
+                                        .arg(&output)
+                                        .output()
+                                        .unwrap(),
+                                );
+                                let address = sym(&output, "address");
+                                let headers = readelf_ok(&["-SW"], &output);
+                                let header = headers.lines().any(|line| {
+                                    line.split_whitespace().any(|field| field == ".host")
+                                });
+                                let observed = (
+                                    sym(&output, "alignment"),
+                                    sym(&output, "begin").wrapping_sub(address),
+                                    sym(&output, "end").wrapping_sub(address),
+                                    header.then(|| synthetic_header(&output, ".host")),
+                                );
+                                if let Some(previous) = &expected {
+                                    assert_eq!(
+                                        &observed, previous,
+                                        "{elf32} {shared} {name} {subalign} {bytes} {keep}"
+                                    );
+                                }
+                                expected = Some(observed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn discarded_empty_inputs_leave_memory_and_load_region_cursors_unchanged() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "empty-region.s",
+            ".text\n.global _start\n_start: ret\n.section .raw,\"aw\"\n.balign 16\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for name in [".got", ".got.plt", ".raw"] {
+            for keep in [false, true] {
+                for assignments in [false, true] {
+                    for load_region in [false, true] {
+                        let input = format!("*({name})");
+                        let input = if keep {
+                            format!("KEEP({input})")
+                        } else {
+                            input
+                        };
+                        let script = write_file(
+                            &t,
+                            "empty-region.ld",
+                            format!(
+                                "MEMORY {{ ROM (rx) : ORIGIN = 0x8000, LENGTH = 0x1000 RAM (rw) : ORIGIN = 0x9001, LENGTH = 0x1000 LOAD (r) : ORIGIN = 0xa003, LENGTH = 0x1000 }} SECTIONS {{ .text : {{ *(.text) }} >ROM .host : {{ {} {input} {} }} >RAM {} address = ADDR(.host); load = LOADADDR(.host); .after : {{ BYTE(1) }} >RAM {} tail = ADDR(.after); tail_load = LOADADDR(.after); /DISCARD/ : {{ *(.raw) }} }}",
+                                if assignments { "begin = .;" } else { "" },
+                                if assignments { "end = .;" } else { "" },
+                                if load_region { "AT>LOAD" } else { "" },
+                                if load_region { "AT>LOAD" } else { "" }
+                            ),
+                        );
+                        let mut expected = None;
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
+                        {
+                            let output = t.path("empty-region.out");
+                            let mut command = std::process::Command::new(linker);
+                            if elf32 {
+                                command.args(["-m", "elf_i386"]);
+                            }
+                            assert_success(
+                                &command
+                                    .arg("-T")
+                                    .arg(&script)
+                                    .arg(&object)
+                                    .arg("-o")
+                                    .arg(&output)
+                                    .output()
+                                    .unwrap(),
+                            );
+                            let observed = ["address", "load", "tail", "tail_load"]
+                                .map(|name| sym(&output, name));
+                            if let Some(previous) = &expected {
+                                assert_eq!(
+                                    &observed, previous,
+                                    "{elf32} {name} {keep} {assignments} {load_region}"
+                                );
+                            }
+                            expected = Some(observed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn kept_empty_inputs_own_pending_outer_dot_symbols() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "kept-empty-dot.s",
+            ".text\n.global _start\n_start: ret\n.section .raw,\"aw\"\n.balign 16\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for args in [&[][..], &["-shared"][..], &["-r"][..]] {
+            for name in [".got", ".raw", ".plt"] {
+                for keep in [false, true] {
+                    let input = if keep {
+                        format!("KEEP(*({name}))")
+                    } else {
+                        format!("KEEP(*(.missing)) *({name})")
+                    };
+                    let script = write_file(
+                        &t,
+                        "kept-empty-dot.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .dynamic : {{ *(.dynamic) }} . = ALIGN(32); before = .; .host : {{ {input} }} address = ADDR(.host); .after : {{ LONG(123) }} /DISCARD/ : {{ *(.raw) }} }}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("kept-empty-dot.out");
+                        let mut command = std::process::Command::new(linker);
+                        command.args(args);
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let mut observed = script_symbol_snapshot(&output, "before");
+                        observed.0 = observed.0.wrapping_sub(sym(&output, "address"));
+                        if let Some(previous) = &expected {
+                            assert_eq!(&observed, previous, "{elf32} {args:?} {name} {keep}");
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_links_create_unavailable_backend_headers_only_when_addresses_are_read() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "partial-backend.s",
+            ".text\n.global _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for name in [
+            ".got",
+            ".got.plt",
+            ".plt",
+            ".iplt",
+            ".igot.plt",
+            ".dynamic",
+            ".dynsym",
+            ".hash",
+        ] {
+            for query in [
+                "",
+                "address = ADDR(.host);",
+                "address = LOADADDR(.host);",
+                "extent = SIZEOF(.host);",
+                "alignment = ALIGNOF(.host);",
+            ] {
+                let script = write_file(
+                    &t,
+                    "partial-backend.ld",
+                    format!(
+                        "SECTIONS {{ .text : {{ *(.text) }} .host : {{ *({name}) }} {query} .after : {{ BYTE(1) }} }}"
+                    ),
+                );
+                let mut expected = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = t.path("partial-backend.out");
+                    let mut command = std::process::Command::new(linker);
+                    command.arg("-r");
+                    if elf32 {
+                        command.args(["-m", "elf_i386"]);
+                    }
+                    assert_success(
+                        &command
+                            .arg("-T")
+                            .arg(&script)
+                            .arg(&object)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let headers = readelf_ok(&["-SW"], &output);
+                    let header = headers
+                        .lines()
+                        .any(|line| line.split_whitespace().any(|field| field == ".host"));
+                    let observed = header.then(|| synthetic_header(&output, ".host"));
+                    if let Some(previous) = &expected {
+                        assert_eq!(&observed, previous, "{elf32} {name} {query}");
+                    }
+                    expected = Some(observed);
+                }
+            }
+        }
+    }
+}

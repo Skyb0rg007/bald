@@ -200,7 +200,7 @@ fn orphan_plans(
             .collect();
         plans.push(ScriptSecPlan {
             address_sensitive: true,
-            noload: false,
+            input_policy: 0,
             memory_eligible: outsecs[index].flags & bald_elf_types::SHF_ALLOC != 0,
             zero_contents: false,
             out_sec: OutputSectionId::from_usize_unchecked(index),
