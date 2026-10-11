@@ -13,7 +13,11 @@ pub fn pe_command(image: &Path) -> Option<Command> {
     }
     #[cfg(not(windows))]
     {
-        if Command::new("wine").arg("--version").output().is_err() {
+        if !Command::new("wine")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+        {
             return None;
         }
         let mut command = Command::new("wine");

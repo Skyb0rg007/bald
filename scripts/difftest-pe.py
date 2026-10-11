@@ -231,6 +231,7 @@ def make_import_library(d, dll, exports):
 ADDR_RE = re.compile(r"0x([0-9a-f]{6,16})")
 RIP_RE = re.compile(r"-?0x[0-9a-f]+\(%rip\)")
 LEAD_RE = re.compile(r"^\s*([0-9a-f]+):\s*")
+SYMBOL_RE = re.compile(r"\s*<[^>]*>")
 
 
 def normalized_text_addressed(path):
@@ -256,6 +257,8 @@ def normalized_text_addressed(path):
 
     r = subprocess.run(["llvm-objdump", "-d", "--no-show-raw-insn", "--section=.text", path],
                        capture_output=True)
+    if r.returncode != 0:
+        raise ValueError(f"llvm-objdump failed for {path}: {r.stderr.decode('utf8', 'replace')}")
     text_rva = secs.get(".text", (0, 0, b""))[0]
     out = []
     for line in r.stdout.decode("utf8", "replace").splitlines():
@@ -271,6 +274,9 @@ def normalized_text_addressed(path):
         # The displacement itself is layout-dependent; the comment objdump
         # appends resolves it, and that is what gets compared.
         line = RIP_RE.sub("RIP", line)
+        # Bald retains COFF names that LLD strips. Remove objdump's optional
+        # name annotations before inserting our address-based identities.
+        line = SYMBOL_RE.sub("", line)
         line = ADDR_RE.sub(lambda m: sym(int(m.group(1), 16)), line)
         if line.strip():
             out.append((addr, line.strip()))
