@@ -96,9 +96,9 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     state.common.chroot = chroot;
 
     while let Some(arg) = argv.next() {
-        // Neither '-' nor '/' (PE's slash options): only an input file. Take
-        // it before the checks below, which every object would otherwise walk.
-        if !arg.starts_with(['-', '/']) {
+        // Relative files and nested absolute paths cannot be options. Avoid
+        // PE option dispatch and lowercasing for ordinary absolute inputs.
+        if !arg.starts_with(['-', '/']) || slash::is_nested_absolute_path(arg) {
             state.input.push_file(arg);
             continue;
         }

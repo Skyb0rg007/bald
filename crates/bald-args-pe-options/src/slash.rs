@@ -164,6 +164,16 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
     Ok(false)
 }
 
+/// A slash before the first colon rules out a PE option name.
+/// Slashes in option values, such as `/out:/tmp/app.exe`, do not.
+pub fn is_nested_absolute_path(arg: &str) -> bool {
+    arg.strip_prefix('/').is_some_and(|rest| {
+        rest.bytes()
+            .take_while(|byte| *byte != b':')
+            .any(|byte| byte == b'/')
+    })
+}
+
 /// Refuse a `/name` or `/name:value` that is no lld-link option and names
 /// no file: lld-link would report it as a missing input, which hides the
 /// typo. Absolute paths that exist stay inputs.
