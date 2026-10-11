@@ -118,11 +118,36 @@ pub fn run<'link>(
         mut discarded,
         gc_work,
     } = request;
+    let needs_common = !resolve.relocatable
+        && resolve.script.is_some_and(|sc| {
+            sc.commands.iter().any(|c| {
+                matches!(c, Command::Output(os)
+            if os.only_if_write.is_some() && os.body.iter().any(|c|
+                matches!(c, SecCommand::Input(s) if s.common)))
+            })
+        });
+    // Only constrained COMMON scripts need the resolved tentative definitions
+    // before classification; ordinary links retain the resolve/bin overlap.
+    let (early_mid, phase1) = if needs_common {
+        (
+            Some(bald_resolve_shards::resolve_mid(
+                input_context.storage(),
+                files,
+                &discarded,
+                phase1,
+                resolve.allow_multiple_definitions,
+                diagnostics.demangles(),
+            )),
+            None,
+        )
+    } else {
+        (None, Some(phase1))
+    };
     // Every input is known now and nothing has been placed yet: decide the
     // ONLY_IF_RO/ONLY_IF_RW descriptions, which ld does for a description
     // as a whole.
     if let Some(sections) = resolve.script {
-        decide_constraints(sections, files);
+        decide_constraints(sections, files, early_mid.as_ref());
     }
     let empty_deletions = bald_layout_placement::Deletions::default();
     let overlap_gc = gc.enabled
@@ -169,14 +194,16 @@ pub fn run<'link>(
     };
     let (resolve_arm, pre_core) = rayon::join(
         || -> anyhow::Result<ResolveArm<'link>> {
-            let mid = bald_resolve_shards::resolve_mid(
-                input_context.storage(),
-                files,
-                &discarded,
-                phase1,
-                resolve.allow_multiple_definitions,
-                diagnostics.demangles(),
-            );
+            let mid = early_mid.unwrap_or_else(|| {
+                bald_resolve_shards::resolve_mid(
+                    input_context.storage(),
+                    files,
+                    &discarded,
+                    phase1.expect("phase 1 remains when resolution was not needed early"),
+                    resolve.allow_multiple_definitions,
+                    diagnostics.demangles(),
+                )
+            });
             match gc_work {
                 GcWork::Ready(gc_pre) if overlap_gc => {
                     let mut early = bald_gc_mark::gc_early(
@@ -360,8 +387,19 @@ pub fn run<'link>(
 /// `-z start-stop-gc`: a `__start_`/`__stop_` whose sections were all
 /// collected names nothing, as in GNU ld: undefined, so a strong reference
 /// is an error and a weak one is zero.
-fn decide_constraints(sections: &Sections, files: &[FileRef<'_>]) {
-    let met: Vec<(bool, Vec<u32>)> = files
+fn decide_constraints(
+    sections: &Sections,
+    files: &[FileRef<'_>],
+    mid: Option<&bald_resolve_shards::ResolveMid<'_>>,
+) {
+    if !sections
+        .commands
+        .iter()
+        .any(|c| matches!(c, Command::Output(os) if os.only_if_write.is_some()))
+    {
+        return;
+    }
+    let mut met: Vec<(bool, Vec<u32>)> = files
         .par_iter()
         .flat_map_iter(|file| {
             file.sections.iter().filter_map(move |shdr| {
@@ -371,6 +409,29 @@ fn decide_constraints(sections: &Sections, files: &[FileRef<'_>]) {
             })
         })
         .collect();
+    if mid.is_some_and(|mid| {
+        mid.shard_out.iter().any(|s| {
+            s.globals
+                .iter()
+                .any(|g| matches!(g.def, resolve_types::Definition::Common { .. }))
+        })
+    }) {
+        let mut descriptions = Vec::new();
+        for (index, command) in sections.commands.iter().enumerate() {
+            if let Command::Output(os) = command
+                && os
+                    .body
+                    .iter()
+                    .any(|c| matches!(c, SecCommand::Input(s) if s.common))
+            {
+                if os.only_if_write.is_none() {
+                    break;
+                }
+                descriptions.push(index as u32);
+            }
+        }
+        met.push((true, descriptions));
+    }
     sections.decide_constraints(&met);
 }
 

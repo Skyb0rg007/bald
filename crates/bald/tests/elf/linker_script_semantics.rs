@@ -1308,3 +1308,56 @@ fn partial_script_data_commands_read_script_and_object_symbols() {
         expected = Some(bytes);
     }
 }
+
+#[test]
+fn common_symbols_count_as_writable_for_script_constraints() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    for (name, source) in [
+        ("common", ".comm datum,8,8\n"),
+        ("empty", ""),
+        (
+            "overridden",
+            ".comm datum,8,8\n.data\n.globl datum\ndatum: .quad 0\n",
+        ),
+    ] {
+        let mut t = TestDir::new();
+        let object = t.obj(
+            "constraint.s",
+            &format!(".text\n.globl _start\n_start: ret\n{source}"),
+            &[],
+        );
+        for constraint in ["ONLY_IF_RO", "ONLY_IF_RW"] {
+            let script = write_file(
+                &t,
+                "constraint.ld",
+                &format!(
+                    "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }}\n\
+                     .check : {constraint} {{ begin = .; *(COMMON) end = .; }}\n\
+                     .fallback : {{ *(COMMON) }} }}"
+                ),
+            );
+            let mut expected = None;
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let output = t.path("constraint.out");
+                assert_success(
+                    &std::process::Command::new(linker)
+                        .arg("-T")
+                        .arg(&script)
+                        .arg("-o")
+                        .arg(&output)
+                        .arg(&object)
+                        .output()
+                        .unwrap(),
+                );
+                let observed = ["begin", "end"].map(|symbol| symbol_value(&output, symbol));
+                if let Some(previous) = expected {
+                    assert_eq!(observed, previous, "{name} {constraint}");
+                }
+                expected = Some(observed);
+            }
+        }
+    }
+}
