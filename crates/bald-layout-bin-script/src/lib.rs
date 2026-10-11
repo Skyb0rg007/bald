@@ -284,7 +284,7 @@ pub fn replay_script_section(
                     continue;
                 };
                 let to = target.saturating_sub(sec_addr);
-                if to < rel {
+                if target < sec_addr || to < rel {
                     out.moved_back = Some((id, sec_addr + rel, target));
                     continue;
                 }
@@ -334,6 +334,7 @@ pub fn replay_script_section(
         }
     }
     out.size = rel;
+    bald_layout_script_flags::clear_contents(plan, &mut out);
     Ok(out)
 }
 
@@ -630,7 +631,9 @@ pub fn apply_script_order(
             Some(i) => i,
             // A section whose body is nothing but data commands has no input
             // section to have created it, and still exists.
-            None if writes_bytes => outsecs.get_sec(os.name.as_bytes(), SHF_ALLOC, SHT_PROGBITS),
+            None if writes_bytes => {
+                outsecs.get_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_PROGBITS)
+            }
             None if reserves => {
                 outsecs.get_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS)
             }
@@ -664,11 +667,8 @@ pub fn apply_script_order(
                 outsecs.get_sec(os.name.as_bytes(), flags, linker_made_type(first))
             }
         };
-        // `(NOLOAD)`: the section takes address space and no file space,
-        // which in ELF is exactly SHT_NOBITS.
-        if os.noload {
-            outsecs.secs[idx.index()].sh_type = SHT_NOBITS;
-        }
+        let memory_eligible = outsecs.secs[idx.index()].flags & SHF_ALLOC != 0;
+        bald_layout_script_flags::apply(&mut outsecs.secs[idx.index()], os, writes_bytes);
         // SUBALIGN and `: ALIGN(n)` are alignments, which ld rounds up to a
         // power of two: SUBALIGN(12) aligns every input to 16.
         let subalign = match &os.subalign {
@@ -787,6 +787,9 @@ pub fn apply_script_order(
                 p.items.append(&mut items);
             }
             None => plans.push(ScriptSecPlan {
+                noload: os.noload,
+                memory_eligible,
+                zero_contents: os.noload && outsecs.secs[idx.index()].flags & SHF_ALLOC == 0,
                 out_sec: idx,
                 subalign,
                 items,
@@ -794,10 +797,7 @@ pub fn apply_script_order(
             }),
         }
     }
-    // Sections the script never named that landed in one of its output
-    // sections by their ordinary name go at the end of it — their own
-    // bucket, so this is a range per plan rather than a scan of every
-    // contribution against every plan.
+    // Unnamed contributions go at the end using their own bucket's range.
     for plan in &mut plans {
         let osec_i = plan.out_sec;
         let subalign = plan.subalign;

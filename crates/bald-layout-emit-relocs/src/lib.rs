@@ -1,7 +1,7 @@
 //! Plan the output relocation sections requested by `--emit-relocs`.
 
 use anyhow::Result;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::{Arch, SHF_INFO_LINK, SHT_REL, SHT_RELA};
 use bald_input_types::{FileRef, InputSectionId};
@@ -16,12 +16,18 @@ pub fn plan_sections(
     placements: &[&mut [Placement]],
     outsecs: &mut Vec<OutputSection>,
     deletions: &Deletions,
+    plans: &[bald_layout_script_types::ScriptSecPlan],
 ) -> Result<Vec<OutputRelocationPlan>> {
     if !enabled {
         return Ok(Vec::new());
     }
 
     let mut counts: FxHashMap<OutputSectionId, usize> = FxHashMap::default();
+    let noload: FxHashSet<_> = plans
+        .iter()
+        .filter(|p| p.noload)
+        .map(|p| p.out_sec)
+        .collect();
     for (fi, obj) in files.iter().enumerate() {
         for (shndx, placement) in placements[fi].iter().enumerate() {
             // Merged and rebuilt sections have no linear input-to-output
@@ -29,6 +35,9 @@ pub fn plan_sections(
             let Some(output_section) = placement.out_sec.output_section() else {
                 continue;
             };
+            if noload.contains(&output_section) {
+                continue;
+            }
             let relas = obj.relas_for(shndx)?;
             let count = match deletions.section(InputSectionId::from_usize_unchecked(fi, shndx)) {
                 None => relas.len(),

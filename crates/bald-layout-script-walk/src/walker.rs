@@ -107,6 +107,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let SecCommand::Assign(assignment) = command else {
                     continue;
                 };
+                if assignment.provide
+                    && !inputs
+                        .layout
+                        .provided_symbols
+                        .contains(assignment.name.as_bytes())
+                {
+                    continue;
+                }
                 let value = (
                     (!assignment.is_dot()).then(|| assignment.name.clone().into_bytes()),
                     &assignment.expr,
@@ -164,7 +172,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.inputs.layout.order,
             self.outsecs,
             self.inputs.anchors,
-            self.inputs.relocatable,
         );
         for event in events {
             self.handle_event(event)?;
@@ -317,9 +324,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         command: Option<usize>,
     ) -> Result<(u64, Option<usize>, u64)> {
         let script = self.inputs.layout.sections;
-        if self.inputs.relocatable && self.outsecs[section].flags & SHF_ALLOC == 0 {
-            self.dot = 0;
-        }
         let mut align = self.outsecs[section].align.max(1);
         let mut declared_align = 1;
         let vma_region;
@@ -464,12 +468,18 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
 
     fn implicit_region(&self, section: usize) -> Result<Option<usize>> {
         let output = &self.outsecs[section];
-        if output.flags & SHF_ALLOC == 0 {
+        if output.flags & SHF_ALLOC == 0
+            && !self
+                .inputs
+                .plans
+                .iter()
+                .any(|p| p.out_sec.index() == section && p.memory_eligible)
+        {
             return Ok(None);
         }
         let Some(name) = self.inputs.layout.sections.implicit_region(
             output.flags & SHF_WRITE != 0,
-            true,
+            output.flags & SHF_ALLOC != 0,
             output.flags & SHF_EXECINSTR != 0,
             output.sh_type != SHT_NOBITS,
         ) else {
@@ -602,6 +612,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         for command in &output.body {
             if let SecCommand::Assign(assignment) = command
                 && !assignment.is_dot()
+                && !self.unused_provide(assignment)
             {
                 let offset = self
                     .local_dots

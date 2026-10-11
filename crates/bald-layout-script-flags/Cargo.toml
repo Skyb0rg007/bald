@@ -1,0 +1,13 @@
+[package]
+name = "bald-layout-script-flags"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-elf = { path = "../bald-elf" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-script-sections = { path = "../bald-script-sections" }
+
+[lints]
+workspace = true

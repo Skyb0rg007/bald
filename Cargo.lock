@@ -1244,6 +1244,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-names",
+ "bald-layout-script-flags",
  "bald-resolve-types",
  "bald-script-sections",
  "rayon",
@@ -2522,6 +2523,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-flags",
  "bald-layout-script-types",
  "bald-script-expr",
  "bald-script-sections",
@@ -2856,6 +2858,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-types",
  "bald-layout-types",
  "rustc-hash",
 ]
@@ -2994,6 +2997,16 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-dyn",
  "bald-layout-types",
+]
+
+[[package]]
+name = "bald-layout-script-flags"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -7130,11 +7143,13 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-names",
+ "bald-layout-script-flags",
  "bald-parallel-write",
  "bald-resolve-shards",
  "bald-resolve-symver",
  "bald-resolve-tls",
  "bald-resolve-types",
+ "bald-script-sections",
  "bald-version-script",
  "bytemuck",
  "memchr",

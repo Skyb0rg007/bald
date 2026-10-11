@@ -11,7 +11,6 @@ pub fn events(
     order: &[OutputSectionId],
     outsecs: &[OutputSection],
     anchors: &[i64],
-    relocatable: bool,
 ) -> Vec<Event> {
     let commands = &sections.commands;
     let output_command = |name: &[u8]| {
@@ -21,22 +20,22 @@ pub fn events(
         })
     };
     let mut events = Vec::new();
-    // Partial links walk described non-allocated sections in script order,
+    // Walk described non-allocated sections in script order,
     // even though the output's physical order puts them after allocated ones.
-    let mut nonallocated = FxHashMap::default();
-    if relocatable {
-        for &section in order {
+    let mut nonallocated: FxHashMap<_, _> = order
+        .iter()
+        .filter_map(|section| {
             let index = section.index();
-            if outsecs[index].flags & SHF_ALLOC == 0
-                && let Some(command) = output_command(&outsecs[index].name)
-            {
-                nonallocated.insert(command, index);
-            }
-        }
-    }
-    let command_event = |command| match nonallocated.get(&command) {
-        Some(&section) => Event::Section(section, Some(command)),
-        None => Event::Command(command),
+            (outsecs[index].flags & SHF_ALLOC == 0).then_some((outsecs[index].name.as_ref(), index))
+        })
+        .collect();
+    let mut command_event = |command| match &commands[command] {
+        Command::Output(output) => nonallocated
+            .remove(output.name.as_bytes())
+            .map_or(Event::Command(command), |section| {
+                Event::Section(section, Some(command))
+            }),
+        _ => Event::Command(command),
     };
     // Commands run where the sections around them say: an orphan anchored
     // between the image's first `. =` and a second one (see `order_keys`)

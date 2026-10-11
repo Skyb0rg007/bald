@@ -340,6 +340,7 @@ pub fn run<'link>(
         diagnostics,
         &mut resolution,
         resolve_run::UndefinedDiagnosticInputs {
+            script: resolve.script,
             files,
             discarded: &discarded,
             unresolved: resolve.unresolved,

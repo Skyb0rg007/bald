@@ -83,6 +83,7 @@ struct UndefinedBindingInputs<'a, 'link> {
 
 #[derive(Clone, Copy)]
 pub struct UndefinedDiagnosticInputs<'a, 'link> {
+    pub script: Option<&'a bald_script_sections::Sections>,
     pub discarded: &'a [Option<Vec<bool>>],
     pub files: &'a [FileRef<'link>],
     pub unresolved: Unresolved,
@@ -627,6 +628,9 @@ fn diagnose_undefined<'link>(
     // only non-allocated sections (debug information above all) hold most
     // relocations of a debug link. Skip those unless one can matter.
     let need_dead = candidates.iter().any(|&(_, _, visibility)| visibility != 0);
+    let noload = inputs
+        .script
+        .filter(|script| bald_layout_script_flags::has_noload(script));
     let per_file: Vec<(Vec<GlobalId>, Vec<GlobalId>)> = inputs
         .files
         .par_iter()
@@ -641,7 +645,16 @@ fn diagnose_undefined<'link>(
                 return (live, dead_refs);
             }
             for section in 0..object.sections.len() {
-                let unallocated = object.sections[section].sh_flags & SHF_ALLOC == 0;
+                let sh = &object.sections[section];
+                let unallocated = sh.sh_flags & SHF_ALLOC == 0
+                    || noload.is_some_and(|script| {
+                        bald_layout_script_flags::input_relocations_discarded(
+                            script,
+                            object.name,
+                            object.section_name(sh),
+                            sh.sh_flags,
+                        )
+                    });
                 if unallocated && !need_dead {
                     continue;
                 }

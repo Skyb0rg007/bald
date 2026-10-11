@@ -12,7 +12,7 @@ use bald_elf_abi::{Rela, Sym};
 use bald_elf_ppc32::R_PPC_PLTREL24;
 use bald_layout_script_state::ScriptSymbols;
 use bald_script_expr::eval::SymbolSection;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId, SectionId};
@@ -581,6 +581,12 @@ pub fn plan<'link>(
         map.get(name).copied()
     };
     let mut out_relas: Vec<Vec<Rela>> = vec![Vec::new(); n_content];
+    let noload: FxHashSet<_> = bin
+        .script_plans
+        .iter()
+        .filter(|p| p.noload)
+        .map(|p| p.out_sec)
+        .collect();
     let mut tombstones = Vec::new();
     for (fi, obj) in files.iter().enumerate() {
         // A nonzero `R_PPC_PLTREL24` addend is r30's offset into the object's
@@ -598,7 +604,11 @@ pub fn plan<'link>(
             .flatten()
             .unwrap_or(0);
         for (shndx, p) in placements[fi].iter().enumerate() {
-            if p.out_sec == DROPPED {
+            if p.out_sec == DROPPED
+                || p.out_sec
+                    .output_section()
+                    .is_some_and(|s| noload.contains(&s))
+            {
                 continue;
             }
             // The placement table was checked to match the section table.

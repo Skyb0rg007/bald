@@ -58,6 +58,12 @@ def main():
             )
             + "} } INSERT AFTER .text;\n"
         )
+        provides_script = root / "provides.ld"
+        provides_script.write_text(
+            "SECTIONS { .many : {\n"
+            + "".join(f"PROVIDE(unused_{i} = ABSOLUTE({i}));\n" for i in range(12288))
+            + "*(.bald_custom*) } } INSERT AFTER .text;\n"
+        )
         source = root / "common.s"
         source.write_text(
             ".text\n.global _start\n_start: mov $60,%eax\nmov $23,%edi\nsyscall\n"
@@ -77,6 +83,7 @@ def main():
             "12288_sections_default": [str(custom)],
             "12288_sections_script": ["-T", str(script), str(custom)],
             "12288_section_flag_specs": ["-T", str(flags_script), str(custom)],
+            "12288_unused_provides": ["-T", str(provides_script), str(custom)],
             "20000_commons_script": ["-T", str(common_script), str(common)],
             "20000_commons_discard": ["-T", str(discard_script), str(common)],
         }

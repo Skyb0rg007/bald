@@ -1,0 +1,63 @@
+//! ELF allocation and contents implied by output-section descriptions.
+
+use bald_elf::{SHF_ALLOC, SHT_NOBITS, SHT_PROGBITS};
+use bald_layout_merge_types::OutputSection;
+use bald_layout_script_types::{ReplayOut, ScriptSecPlan, ScriptWrite};
+use bald_script_sections::{Command, Place, Sections};
+
+/// Data commands make a section allocated unless its declared type forbids
+/// allocation. NOLOAD removes file contents only from allocated sections.
+pub fn apply(
+    section: &mut OutputSection,
+    description: &bald_script_sections::OutputSection,
+    writes_bytes: bool,
+) {
+    if writes_bytes {
+        section.flags |= SHF_ALLOC;
+        if section.sh_type == SHT_NOBITS {
+            section.sh_type = SHT_PROGBITS;
+        }
+    }
+    if description.nonalloc {
+        section.flags &= !SHF_ALLOC;
+        if section.sh_type == SHT_NOBITS {
+            section.sh_type = SHT_PROGBITS;
+        }
+    }
+    if description.noload && section.flags & SHF_ALLOC != 0 {
+        section.sh_type = SHT_NOBITS;
+    }
+}
+
+/// GNU ld clears NOLOAD inputs even when nonallocation keeps PROGBITS.
+pub fn clear_contents(plan: &ScriptSecPlan, replayed: &mut ReplayOut) {
+    if !plan.zero_contents {
+        return;
+    }
+    replayed.data.clear();
+    replayed.fills.clear();
+    replayed.fills.push(ScriptWrite {
+        out_sec: plan.out_sec,
+        offset: 0,
+        len: replayed.size,
+        pattern: [0; 8],
+        plen: 1,
+    });
+}
+
+/// Avoid per-input script queries when no NOLOAD description exists.
+pub fn has_noload(script: &Sections) -> bool {
+    script
+        .commands
+        .iter()
+        .any(|c| matches!(c, Command::Output(o) if o.noload))
+}
+
+/// Does the script suppress the relocations in this input section?
+pub fn input_relocations_discarded(script: &Sections, file: &str, name: &[u8], flags: u64) -> bool {
+    match script.place(file, name, flags) {
+        Some(Place::Into { name, .. }) => script.output(name).is_some_and(|o| o.noload),
+        Some(Place::Discard) => true,
+        _ => false,
+    }
+}

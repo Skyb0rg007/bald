@@ -507,6 +507,7 @@ impl<'a> TopParser for Parser<'a> {
                     && self.eat(")")
                 {
                     sec.noload = t == "NOLOAD";
+                    sec.nonalloc = t != "NOLOAD";
                     continue;
                 }
                 self.pos = save;

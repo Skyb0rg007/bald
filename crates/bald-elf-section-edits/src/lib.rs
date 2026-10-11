@@ -50,6 +50,10 @@ pub fn discard_common(
             if section.sh_flags & SHF_ALLOC == 0 || discarded[fi].as_ref().is_some_and(|mask| mask[si]) {
                 continue;
             }
+            if script.is_some_and(|script| bald_layout_script_flags::input_relocations_discarded(
+                script, file.name, file.section_name(section), section.sh_flags)) {
+                continue;
+            }
             for relocation in file.relas_for(si)? {
                 let Some(local) = (relocation.sym() as usize).checked_sub(file.first_global) else { continue };
                 let Some(&id) = resolution.file_globals[fi].get(local) else { continue };

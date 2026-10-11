@@ -426,7 +426,10 @@ impl Assign {
             Expr::Align(None, a) => Some(DotStep::Align(eval(a, env).ok()?)),
             Expr::Align(Some(v), a) if **v == Expr::Dot => Some(DotStep::Align(eval(a, env).ok()?)),
             Expr::Bin(BinOp::Add, a, b) if **a == Expr::Dot => {
-                Some(DotStep::Advance(eval(b, env).ok()?))
+                let advance = eval(b, env).ok()?;
+                // Wrapping displacements need the placed address to detect
+                // a backwards counter rather than reserve enormous padding.
+                (advance <= i64::MAX as u64).then_some(DotStep::Advance(advance))
             }
             _ => None,
         }

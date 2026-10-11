@@ -530,6 +530,7 @@ pub fn prepare<'link>(
         &placements,
         &mut outsecs,
         deletions,
+        &script_plans,
     )?;
 
     user_placement::validate(

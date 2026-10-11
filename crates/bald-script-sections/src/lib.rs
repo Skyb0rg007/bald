@@ -315,6 +315,8 @@ pub struct OutputSection {
     pub subalign: Option<Expr>,
     /// `(NOLOAD)`: occupies address space, no file contents.
     pub noload: bool,
+    /// INFO, COPY, DSECT and OVERLAY output sections are not allocated.
+    pub nonalloc: bool,
     /// `> region`: the memory region the section's addresses come from.
     pub region: Option<String>,
     /// `AT > region`: the region its LOAD address comes from.
@@ -343,8 +345,7 @@ pub struct OutputSection {
 }
 
 impl OutputSection {
-    /// The alignment an address expression of the form `.name ALIGN(n) :`
-    /// asks for. That spelling only rounds `.` up, so it is an alignment
+    /// `.name ALIGN(n) :` only rounds `.` up, so it is an alignment
     /// rather than a placement, and a layout that does not own addresses can
     /// still honor it.
     fn addr_align(&self) -> Option<&Expr> {
@@ -360,8 +361,7 @@ impl OutputSection {
         self.addr.is_some() && self.addr_align().is_none()
     }
 
-    /// Every alignment the description asks for: `: ALIGN(n)` and the
-    /// `.name ALIGN(n) :` spelling both.
+    /// Both `: ALIGN(n)` and `.name ALIGN(n) :` alignments.
     pub fn alignments(&self) -> impl Iterator<Item = &Expr> {
         self.align.iter().chain(self.addr_align())
     }

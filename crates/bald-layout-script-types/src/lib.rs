@@ -223,6 +223,12 @@ pub struct ScriptMergeBlock {
 /// The body of one script output section, ready to replay.
 #[derive(Clone, Debug)]
 pub struct ScriptSecPlan {
+    /// A NOLOAD description suppresses input relocation records.
+    pub noload: bool,
+    /// Allocation before an INFO-like type suppresses it; MEMORY still applies.
+    pub memory_eligible: bool,
+    /// NOLOAD nonallocated sections retain file space containing zeros.
+    pub zero_contents: bool,
     pub out_sec: OutputSectionId,
     /// `SUBALIGN(n)`: the alignment forced on every input section in it.
     pub subalign: Option<u64>,

@@ -198,6 +198,9 @@ fn orphan_plans(
             })
             .collect();
         plans.push(ScriptSecPlan {
+            noload: false,
+            memory_eligible: outsecs[index].flags & bald_elf::SHF_ALLOC != 0,
+            zero_contents: false,
             out_sec: OutputSectionId::from_usize_unchecked(index),
             subalign: None,
             items,
