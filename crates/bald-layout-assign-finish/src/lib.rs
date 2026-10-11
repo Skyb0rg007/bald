@@ -83,6 +83,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
     let PreparedLayout {
         sections:
             PreparedSections {
+                common_sec,
                 outsecs,
                 placements,
                 merge,
@@ -250,6 +251,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             script_phdrs,
         },
         sections: SectionLayout {
+            common_sec,
             outsecs,
             order,
             placements,

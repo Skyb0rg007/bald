@@ -22,6 +22,7 @@ use bald_resolve_types::Resolution;
 
 #[derive(Clone, Copy)]
 pub struct DynamicLayout<'a, 'link> {
+    pub common_sec: Option<OutputSectionId>,
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
     pub order: &'a [OutputSectionId],
@@ -71,6 +72,7 @@ pub fn write_dynamic<'link>(
         files,
         resolution,
         SymbolLayout {
+            common_sec: layout.common_sec,
             arch: layout.arch,
             outsecs: layout.outsecs,
             order: layout.order,

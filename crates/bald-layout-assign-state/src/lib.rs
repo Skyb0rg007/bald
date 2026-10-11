@@ -30,6 +30,7 @@ pub struct PreparedLayout<'link> {
 }
 
 pub struct PreparedSections<'link> {
+    pub common_sec: Option<OutputSectionId>,
     pub outsecs: Vec<OutputSection>,
     pub placements: Vec<&'link mut [Placement]>,
     pub merge: Vec<FragMap<'link>>,

@@ -825,6 +825,7 @@ pub fn prepare<'link>(
     Ok(Prepared {
         layout: PreparedLayout {
             sections: PreparedSections {
+                common_sec,
                 outsecs,
                 placements,
                 merge,

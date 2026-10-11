@@ -16,7 +16,7 @@ pub struct GlobalPrep {
     pub emit_symtab: bool,
     pub record_origins: bool,
     pub sec_shndx: Vec<u16>,
-    pub bss_shndx: u16,
+    pub common_shndx: u16,
     pub tls_vaddr: u64,
     /// st_other bits beyond visibility that travel from a definition to its
     /// output symbol: ppc64's local entry point, which a debugger or a later
@@ -167,11 +167,9 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     } else {
         Vec::new()
     };
-    let bss_shndx = if emit_symtab {
-        outsecs
-            .iter()
-            .position(|s| s.name.as_ref() == b".bss")
-            .map(|i| sec_shndx[i])
+    let common_shndx = if emit_symtab {
+        common_sec
+            .map(|section| sec_shndx[section.index()])
             .unwrap_or(SHN_ABS)
     } else {
         SHN_ABS
@@ -187,7 +185,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         emit_symtab,
         record_origins,
         sec_shndx,
-        bss_shndx,
+        common_shndx,
         tls_vaddr,
         other_mask: if arch == Arch::Ppc64 { 0xe0 } else { 0 },
         ifunc_descriptors: arch == Arch::Ppc64V1,

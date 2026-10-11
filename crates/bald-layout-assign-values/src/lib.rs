@@ -367,7 +367,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     st_name: 0,
                     st_info: (STB_GLOBAL << 4) | STT_OBJECT,
                     st_other: global.visibility(),
-                    st_shndx: self.prep.bss_shndx,
+                    st_shndx: self.prep.common_shndx,
                     st_value: global.value.resolved_value(),
                     st_size: size,
                 },

@@ -31,6 +31,7 @@ use rustc_hash::FxHashMap;
 
 /// The finalized layout facts used while emitting dynamic symbols.
 pub struct SymbolLayout<'a, 'link> {
+    pub common_sec: Option<OutputSectionId>,
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
     pub order: &'a [OutputSectionId],
@@ -100,6 +101,10 @@ pub fn write_symbols<'link>(
         .iter()
         .position(|s| s.name.as_ref() == b".bss")
         .map(|i| sec_shndx[i])
+        .unwrap_or(0);
+    let common_shndx = layout
+        .common_sec
+        .map(|sec| sec_shndx[sec.index()])
         .unwrap_or(0);
     // Which allocated output section an address falls in, as ld and lld
     // place a script symbol: inside one first, then the one ending there
@@ -253,7 +258,7 @@ pub fn write_symbols<'link>(
             }
             Definition::Common { size, .. } => (
                 (STB_GLOBAL << 4) | STT_OBJECT,
-                bss_shndx,
+                common_shndx,
                 size,
                 g.value.resolved_value(),
             ),

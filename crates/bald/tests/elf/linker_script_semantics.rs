@@ -1361,3 +1361,55 @@ fn common_symbols_count_as_writable_for_script_constraints() {
         }
     }
 }
+
+#[test]
+fn common_symbols_name_their_actual_output_section() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "common-section.s",
+        ".text\n.globl _start\n_start: ret\n\
+        .comm datum,8,8\n.bss\n.zero 3\n",
+        &[],
+    );
+    for args in [&[][..], &["-shared"][..]] {
+        let output = link_ok(
+            &t,
+            "common-section",
+            "SECTIONS { . = 0x400000; .text : { *(.text) }\n\
+         .storage : { *(COMMON) } .bss : { *(.bss) } }",
+            args,
+        );
+        let headers = readelf_ok(&["-SW"], &output);
+        let section = headers
+            .lines()
+            .find(|l| l.contains(" .storage "))
+            .unwrap()
+            .split_once(']')
+            .unwrap()
+            .0
+            .trim()
+            .trim_start_matches('[')
+            .trim();
+        let symbols = readelf_ok(&["-sW"], &output);
+        let datum = symbols
+            .lines()
+            .find(|l| l.split_whitespace().nth(7) == Some("datum"))
+            .unwrap();
+        assert_eq!(
+            datum.split_whitespace().nth(6),
+            Some(section),
+            "{symbols}\n{headers}"
+        );
+        if !args.is_empty() {
+            let dynamic = readelf_ok(&["--dyn-syms", "-W"], &output);
+            let datum = dynamic
+                .lines()
+                .find(|l| l.split_whitespace().nth(7) == Some("datum"))
+                .unwrap();
+            assert_eq!(datum.split_whitespace().nth(6), Some(section), "{dynamic}");
+        }
+    }
+}

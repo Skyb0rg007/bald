@@ -733,6 +733,7 @@ pub struct LinkWarning<'link> {
 }
 
 pub struct SectionLayout<'link> {
+    pub common_sec: Option<OutputSectionId>,
     pub outsecs: Vec<OutputSection>,
     /// Output sections in address order (indices into `outsecs`).
     pub order: Vec<OutputSectionId>,
