@@ -249,6 +249,20 @@ pub fn assign(
             // vDSO's `vvar_start = . - 4 * PAGE_SIZE` at address 0 is
             // 0xffffc000 there.
             let mut pass = pass;
+            // A script may finish with RELRO and no following .data/.bss.
+            // Its page padding must still be mapped on kernels whose pages
+            // are smaller than DATA_SEGMENT_ALIGN's maximum. Keep it NOBITS
+            // padding, and leave explicitly declared PHDRS under script control.
+            if phdrs.is_none()
+                && let Some(bounds) = pass.relro.filter(|b| b.content_end > b.start)
+                && let Some(segment) = pass
+                    .segments
+                    .iter_mut()
+                    .find(|s| s.vaddr <= bounds.start && bounds.content_end <= s.vaddr + s.memsz)
+            {
+                segment.memsz = segment.memsz.max(bounds.region_end - segment.vaddr);
+                pass.image_end = pass.image_end.max(bounds.region_end);
+            }
             if arch.is_32bit() {
                 pass.symbols
                     .values_mut()

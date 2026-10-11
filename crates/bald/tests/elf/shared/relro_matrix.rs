@@ -144,7 +144,7 @@ fn section(t: &TestDir, name: &str) -> (u64, u64) {
     panic!("missing {name}: {headers}");
 }
 
-fn check_mapping(t: &TestDir, relro: bool) {
+fn check_mapping(t: &TestDir, relro: bool, page: usize) {
     let headers = readelf_stdout(&["-lW"], &t.path("lib.so"));
     let range = |line: &str| {
         let f: Vec<_> = line.split_whitespace().collect();
@@ -169,6 +169,11 @@ fn check_mapping(t: &TestDir, relro: bool) {
     assert_eq!(protected.is_some(), relro, "{headers}");
     if let Some(protected) = protected {
         let (start, end) = range(protected);
+        assert_eq!(
+            end % page as u64,
+            0,
+            "RELRO ends before its maximum-page boundary: {headers}"
+        );
         // LOAD mappings are rounded by the running kernel, independently of
         // ELF p_align. Do not reject valid sub-page tails on a 4 KiB kernel.
         let kernel_page = kernel_page_size();
@@ -248,7 +253,7 @@ fn link_and_probe(t: &TestDir, case: Case<'_>) {
         cmd.args(["-T", "layout.ld"]);
     }
     checked(&mut cmd);
-    check_mapping(t, relro);
+    check_mapping(t, relro, page);
     let (addr, len) = section(t, ".data.rel.ro");
     assert_eq!(addr % page as u64, 0);
     assert_eq!(len, size as u64);
@@ -340,5 +345,68 @@ fn lazy_binding_and_norelro_permissions() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn script_relro_uses_data_segment_maximum_like_gnu_ld() {
+    if !prerequisites() {
+        return;
+    }
+    let t = TestDir::new();
+    fixture(&t, 4096, 4097, "data");
+    default_script(&t, "now");
+    let default = std::fs::read_to_string(t.path("layout.ld")).unwrap();
+    assert_eq!(
+        default
+            .lines()
+            .filter(|line| line.contains("DATA_SEGMENT_ALIGN"))
+            .count(),
+        1
+    );
+    for maximum in [16384, 65536] {
+        let script = default
+            .lines()
+            .map(|line| {
+                if line.contains("DATA_SEGMENT_ALIGN") {
+                    format!("  . = DATA_SEGMENT_ALIGN({maximum}, 4096);")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(t.path("layout.ld"), script).unwrap();
+        let mut ends = Vec::new();
+        for linker in [PathBuf::from("ld"), bald_executable()] {
+            checked(Command::new(linker).current_dir(t.dir.path()).args([
+                "-shared",
+                "-z",
+                "now",
+                "-z",
+                "relro",
+                "-z",
+                "max-page-size=4096",
+                "-T",
+                "layout.ld",
+                "lib.o",
+                "-o",
+                "lib.so",
+            ]));
+            let headers = readelf_stdout(&["-lW"], &t.path("lib.so"));
+            let relro = headers
+                .lines()
+                .find(|line| line.trim_start().starts_with("GNU_RELRO "))
+                .unwrap();
+            let fields: Vec<_> = relro.split_whitespace().collect();
+            let hex =
+                |i: usize| u64::from_str_radix(fields[i].trim_start_matches("0x"), 16).unwrap();
+            ends.push(hex(2) + hex(5));
+        }
+        assert_eq!(
+            ends[0], ends[1],
+            "GNU/Bald RELRO ends differ for DATA_SEGMENT_ALIGN({maximum}, 4096)"
+        );
+        assert_eq!(ends[1] % maximum, 0);
     }
 }

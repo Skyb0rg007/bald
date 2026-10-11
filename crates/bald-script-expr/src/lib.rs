@@ -168,7 +168,10 @@ pub trait Env {
     /// padding the alignment exists to remove.
     fn note_relro_end(&self, _raw: u64, _rounded: u64) {}
     /// Record where `DATA_SEGMENT_ALIGN` started the data segment.
-    fn note_data_segment(&self, _addr: u64) {}
+    fn note_data_segment(&self, _addr: u64, _max_page: u64) {}
+    fn data_segment_page_size(&self) -> u64 {
+        self.max_page_size()
+    }
     /// How long the RELRO region turned out to be on the previous pass,
     /// and the largest alignment of a section in it.
     /// With it, `DATA_SEGMENT_ALIGN` can start the data segment so the
@@ -231,7 +234,7 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
     Ok(match e {
         Expr::DataSegmentAlign(max, common) => {
             let max = eval::eval_absolute(max, env)?.max(1);
-            let common = eval::eval_absolute(common, env)?.max(1);
+            let _common = eval::eval_absolute(common, env)?.max(1);
             let dot = env.dot();
             let base = match env.relro_len() {
                 // The region's length is known from the last pass: start the
@@ -245,20 +248,21 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
                 // pass until it spilled onto the next page, and back.
                 Some((len, align)) => {
                     let start = align_up(dot, max);
-                    let flush =
-                        start + (common - (start.wrapping_add(len) & (common - 1))) % common;
+                    let flush = start + (max - (start.wrapping_add(len) & (max - 1))) % max;
                     start + ((flush - start) & !(align.clamp(1, max) - 1))
                 }
                 // Nothing known yet: ld's plain form keeps the page offset,
                 // so the file offset does not move.
                 None => align_up(dot, max) + (dot & (max - 1)),
             };
-            env.note_data_segment(base);
+            env.note_data_segment(base, max);
             base
         }
         Expr::DataSegmentRelroEnd(off, exp) => {
             let raw = eval::eval_absolute(exp, env)?.wrapping_add(eval::eval_absolute(off, env)?);
-            let end = align_up(raw, env.common_page_size().max(1));
+            // Match GNU ld >= 2.39: protect the final page on every kernel
+            // page size up to DATA_SEGMENT_ALIGN's maximum, not just common.
+            let end = align_up(raw, env.data_segment_page_size().max(1));
             env.note_relro_end(raw, end);
             end
         }
