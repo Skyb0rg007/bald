@@ -205,9 +205,12 @@ pub fn build(
     let unwind = if has_metadata {
         let mut seen = FxHashSet::default();
         let mut shared = FxHashSet::default();
-        for &(seed, _) in &prepared {
-            if !seen.insert(seed) {
-                shared.insert(seed);
+        let uniform = prepared.windows(2).all(|pair| pair[0].0 == pair[1].0);
+        if !uniform {
+            for &(seed, _) in &prepared {
+                if !seen.insert(seed) {
+                    shared.insert(seed);
+                }
             }
         }
         let unwind: Vec<_> = objects
@@ -217,18 +220,31 @@ pub fn build(
                 if !exceptions[oi] {
                     return bald_macho_icf_types::metadata::UnwindRecords::default();
                 }
-                if per_object[oi]
-                    .iter()
-                    .all(|&si| shared.contains(&prepared[ids[oi][si] as usize].0))
+                if uniform
+                    || per_object[oi]
+                        .iter()
+                        .all(|&si| shared.contains(&prepared[ids[oi][si] as usize].0))
                 {
-                    return unwind::scan(object, &per_object[oi]);
+                    return unwind::scan(
+                        object,
+                        &per_object[oi],
+                        ObjectId::from_usize_unchecked(oi),
+                        object_names,
+                        &ids[oi],
+                    );
                 }
                 let code: Vec<_> = per_object[oi]
                     .iter()
                     .copied()
                     .filter(|&si| shared.contains(&prepared[ids[oi][si] as usize].0))
                     .collect();
-                unwind::scan(object, &code)
+                unwind::scan(
+                    object,
+                    &code,
+                    ObjectId::from_usize_unchecked(oi),
+                    object_names,
+                    &ids[oi],
+                )
             })
             .collect();
         prepared

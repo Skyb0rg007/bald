@@ -41,7 +41,13 @@ fn pointer(
     ))
 }
 
-pub(crate) fn scan(object: &MachoObject, code: &[usize]) -> UnwindRecords {
+pub(crate) fn scan(
+    object: &MachoObject,
+    code: &[usize],
+    oi: ObjectId,
+    names: &ObjectNames,
+    ids: &[u32],
+) -> UnwindRecords {
     let mut records = UnwindRecords::default();
     if code.is_empty() {
         return records;
@@ -171,23 +177,55 @@ pub(crate) fn scan(object: &MachoObject, code: &[usize]) -> UnwindRecords {
                 personality: personality.and_then(|r| object.pointer_symbol(bytes, &r)),
                 lsda,
                 inline_lsda: None,
+                inline_targets: None,
             });
         }
     }
     boundaries.sort_unstable();
     boundaries.dedup();
+    let mut next_boundary = 0;
+    let mut previous: Option<MetadataRange> = None;
     for record in records.as_mut_slice() {
         if let Some(range) = &mut record.lsda {
-            let next = boundaries.partition_point(|&(section, offset)| {
-                (section, offset) <= (range.section.index(), u64::from(range.start))
-            });
-            if let Some(&(section, offset)) = boundaries.get(next)
+            let key = (range.section.index(), u64::from(range.start));
+            if previous.is_some_and(|prev| {
+                (prev.section.index(), prev.start) > (range.section.index(), range.start)
+            }) {
+                next_boundary = boundaries.partition_point(|&boundary| boundary <= key);
+            } else {
+                while boundaries
+                    .get(next_boundary)
+                    .is_some_and(|&boundary| boundary <= key)
+                {
+                    next_boundary += 1;
+                }
+            }
+            if let Some(&(section, offset)) = boundaries.get(next_boundary)
                 && section == range.section.index()
             {
                 range.end = range.end.min(u32::try_from(offset).unwrap_or(range.end));
             }
-            range.set_bounds(object);
+            range.set_bounds(object, previous);
+            previous = Some(*range);
             record.inline_lsda = range.inline_signature(object);
+            if record.inline_lsda.is_some()
+                && let Some(symbol) = record.personality
+                && let Some(RefinementTarget::Name(personality)) = table_target(
+                    object,
+                    oi,
+                    names,
+                    ids,
+                    &RelocationInfo {
+                        r_address: 0,
+                        r_info: symbol.get() | (1 << 27),
+                    },
+                )
+                && let Some(r) = range.relocations(object).next()
+                && let Some(RefinementTarget::Name(exception)) =
+                    table_target(object, oi, names, ids, r)
+            {
+                record.inline_targets = Some([personality, exception]);
+            }
         }
     }
     records.as_mut_slice().sort_by_key(|record| record.function);
@@ -195,6 +233,9 @@ pub(crate) fn scan(object: &MachoObject, code: &[usize]) -> UnwindRecords {
 }
 
 pub(crate) fn target_count(object: &MachoObject, record: &UnwindRecord) -> usize {
+    if record.inline_targets.is_some() {
+        return 1;
+    }
     record
         .lsda
         .map_or(2, |range| 2 + range.relocations(object).count())
@@ -210,6 +251,9 @@ pub(crate) fn append(
     targets: &mut Vec<RefinementTarget>,
 ) {
     targets.push(RefinementTarget::Metadata(index));
+    if record.inline_targets.is_some() {
+        return;
+    }
     targets.push(
         record
             .personality

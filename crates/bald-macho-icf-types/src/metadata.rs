@@ -4,6 +4,7 @@ use crate::{hash, hash_bytes};
 use bald_binary_read::{read_u32_le, read_u64_le};
 use bald_macho_ids::{InputSectionId, SymbolId};
 use bald_macho_input::MachoObject;
+use bald_macho_names::NameId;
 use bald_macho_types::{
     ARM64_RELOC_POINTER_TO_GOT, CPU_TYPE_ARM64, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_GOT,
 };
@@ -40,9 +41,33 @@ impl MetadataRange {
 
     /// Cache relocation bounds once, instead of searching the entire LSDA
     /// section during every hash, dependency walk and equality comparison.
-    pub fn set_bounds(&mut self, object: &MachoObject) {
+    pub fn set_bounds(&mut self, object: &MachoObject, previous: Option<Self>) {
         let all = &object.sections[self.section.index()].relocs;
         let (start, end) = (self.start as i32, self.end as i32);
+        if let Some(prev) = previous
+            && prev.section == self.section
+            && prev.order == self.order
+            && prev.end == self.start
+        {
+            if self.order == 0 {
+                self.reloc_from = prev.reloc_to;
+                let mut to = self.reloc_from as usize;
+                while to < all.len() && all[to].r_address < end {
+                    to += 1;
+                }
+                self.reloc_to = to as u32;
+                return;
+            }
+            if self.order == 1 {
+                self.reloc_to = prev.reloc_from;
+                let mut from = self.reloc_to as usize;
+                while from > 0 && all[from - 1].r_address < end {
+                    from -= 1;
+                }
+                self.reloc_from = from as u32;
+                return;
+            }
+        }
         let (from, to) = match self.order {
             0 => (
                 all.partition_point(|r| r.r_address < start),
@@ -179,20 +204,27 @@ pub struct UnwindRecord {
     pub personality: Option<SymbolId>,
     pub lsda: Option<MetadataRange>,
     pub inline_lsda: Option<[u64; 3]>,
+    pub inline_targets: Option<[NameId; 2]>,
 }
 
 impl UnwindRecord {
     pub fn shape(&self, object: &MachoObject) -> u64 {
-        hash(
+        let seed = hash(
             hash(self.offset, self.encoding_length),
             self.inline_lsda.map_or_else(
                 || self.lsda.map_or(0, |range| range.shape(object)),
                 |words| words.into_iter().fold(0x7d37_c013, hash),
             ),
-        )
+        );
+        self.inline_targets.map_or(seed, |names| {
+            names
+                .into_iter()
+                .fold(seed, |h, name| hash(h, name.index() as u64))
+        })
     }
     pub fn equivalent(&self, other: &Self, a: &MachoObject, b: &MachoObject) -> bool {
-        self.offset == other.offset
+        self.inline_targets == other.inline_targets
+            && self.offset == other.offset
             && self.encoding_length == other.encoding_length
             && match (&self.inline_lsda, &other.inline_lsda) {
                 (Some(x), Some(y)) => x == y,
