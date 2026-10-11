@@ -2922,6 +2922,7 @@ dependencies = [
 name = "bald-layout-placement"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-merge-types",

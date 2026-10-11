@@ -132,6 +132,15 @@ impl<'link> JobWriter<'_, 'link> {
                 &self.layout,
                 source,
             )?;
+            let placement = self.layout.placements[job.section.file().index()][section_index];
+            let output = &self.layout.outsecs[placement.out_sec.output_index()];
+            if let Some(array) = bald_layout_placement::legacy::Array::for_section(
+                object,
+                section_index,
+                &output.name,
+            )? {
+                array.reverse(destination);
+            }
             Ok(())
         })();
         if let Err(error) = result {

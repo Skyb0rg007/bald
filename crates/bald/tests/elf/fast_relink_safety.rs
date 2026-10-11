@@ -32,6 +32,43 @@ fn fast_objects() -> TestDir {
 }
 
 #[test]
+fn converted_legacy_arrays_require_full_relinks_after_literal_edits() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = fast_objects();
+    let object = t.compile(
+        "legacy.s",
+        ".section .ctors,\"aw\",@progbits\n\
+        .quad 0x1122334455667788, 0x2233445566778899\n\
+        .section .dtors,\"aw\",@progbits\n\
+        .quad 0x33445566778899aa, 0x445566778899aabb\n",
+        &[],
+    );
+    let (_, output) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&output, "full");
+    for value in [0x1122334455667788u64, 0x33445566778899aa] {
+        let mut bytes = std::fs::read(&object).unwrap();
+        let at = bytes
+            .windows(8)
+            .position(|word| word == value.to_le_bytes())
+            .unwrap();
+        bytes[at] ^= 1;
+        std::fs::write(&object, bytes).unwrap();
+        let (cached, output) = t.link(&["--no-fork", "--stats"]);
+        assert_verdict(&output, "full");
+        let fresh = link_image(&t, "fresh", &[], UNCACHED);
+        assert_eq!(
+            std::fs::read(cached).unwrap(),
+            fresh,
+            "legacy pointer order differs from a fresh link"
+        );
+    }
+    let (_, output) = t.link(&["--no-fork", "--stats"]);
+    assert_verdict(&output, "null");
+}
+
+#[test]
 fn relocatable_relinks_never_patch() {
     if !x86_64_host() {
         return;

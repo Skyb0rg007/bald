@@ -209,6 +209,10 @@ fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8]) -> bool {
         || sh_type >= 0x6000_0000 // OS/processor metadata: profiles, address significance, attributes
         || sh_flags & (SHF_MERGE | SHF_COMPRESSED) != 0
         || name == b".eh_frame"
+        // Converted legacy arrays reverse their pointer entries. The patch
+        // copier assumes linear input/output offsets, so edits need a full link.
+        || matches!(name, b".ctors" | b".dtors")
+        || name.starts_with(b".ctors.") || name.starts_with(b".dtors.")
         // Merged into one table (`bald-sframe`) rather than placed: an edit
         // changes its FDEs or FREs, which only a full link rewrites.
         || name == b".sframe")

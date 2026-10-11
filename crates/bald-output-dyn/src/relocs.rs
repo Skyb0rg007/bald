@@ -13,6 +13,7 @@ use bald_input_types::{
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
+use bald_layout_placement::legacy;
 use bald_layout_types::CopyAlias;
 use bald_layout_types::CopyRelocation;
 use bald_layout_types::DynsymMap;
@@ -442,7 +443,9 @@ fn pie_file_relocations(
         let placement = &layout.placements[file_index][section_index];
         let output_section = &layout.outsecs[placement.out_sec.output_index()];
         let relocation = &object.relas_for(section_index)?[site.relocation().index()];
-        let address = output_section.addr + placement.offset + relocation.r_offset;
+        let name = &output_section.name;
+        let r_offset = legacy::offset(object, section_index, name, relocation.r_offset)?;
+        let address = output_section.addr + placement.offset + r_offset;
         let target = InputSymbolId::new(
             FileId::from_usize_unchecked(file_index),
             SymbolId::from_u32(relocation.sym()),
@@ -651,8 +654,10 @@ fn non_pie_file_symbolic(
         ) {
             continue;
         }
+        let name = &output_section.name;
+        let r_offset = legacy::offset(object, section_index, name, relocation.r_offset)?;
         symbolic.push((
-            output_section.addr + placement.offset + relocation.r_offset,
+            output_section.addr + placement.offset + r_offset,
             global_index.get(),
             symbolic_type(layout.arch, relocation.rtype()),
             relocation.r_addend,

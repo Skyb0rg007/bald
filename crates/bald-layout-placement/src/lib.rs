@@ -2,6 +2,8 @@ use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{MergeMapId, OutputSectionId};
 use rustc_hash::FxHashMap;
 
+pub mod legacy;
+
 pub const BASE_ADDR: u64 = 0x40_0000;
 pub const PAGE: u64 = 0x1000;
 /// aarch64 variant-1 TLS reserves a two-word thread control block between

@@ -152,6 +152,11 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                 // record points at where its instruction ended up, and a
                 // record whose instruction is gone is dropped.
                 let sec_dels = deletions.section(InputSectionId::from_usize_unchecked(fi, shndx));
+                let legacy = bald_layout_placement::legacy::Array::for_section(
+                    obj,
+                    shndx,
+                    &outsecs[output_section.index()].name,
+                )?;
                 for rela in obj.relas_for(shndx)? {
                     if sec_dels.is_some_and(|sd| sd.erased(rela.r_offset)) {
                         continue;
@@ -160,6 +165,9 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         Some(sd) => sd.remap(rela.r_offset),
                         None => rela.r_offset,
                     };
+                    let r_offset = legacy
+                        .as_ref()
+                        .map_or(r_offset, |array| array.offset(r_offset));
                     // A call whose `jalr` relaxation removed is a `jal` now.
                     let rtype = match rela.rtype() {
                         R_RISCV_CALL | R_RISCV_CALL_PLT

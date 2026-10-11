@@ -673,6 +673,150 @@ fn legacy_ctors_entries_run() {
     assert!(row.contains("INIT_ARRAY"), "{row}");
 }
 
+#[test]
+fn legacy_constructor_and_destructor_contributions_reverse_their_entries() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    for section in [".ctors", ".ctors.65335", ".dtors", ".dtors.65335"] {
+        let mut t = TestDir::new();
+        let source = format!(
+            "#include <stdio.h>\n\
+             void legacy_first(void){{ puts(\"first\"); }}\n\
+             void legacy_second(void){{ puts(\"second\"); }}\n\
+             void (*const entries[])(void) __attribute__((section(\"{section}\"), used, aligned(8)))\n\
+               = {{legacy_first, legacy_second}};\n\
+             int main(void){{ puts(\"main\"); return 0; }}\n"
+        );
+        let object = t.compile("legacy.c", &source, &["-O1"]);
+        let partial = t.path("partial.o");
+        bald_relocatable(&partial, std::slice::from_ref(&object));
+        for input in [&object, &partial] {
+            for flags in [
+                vec!["-static"],
+                vec!["-no-pie"],
+                vec!["-pie"],
+                vec!["-pie", "-Wl,--pack-dyn-relocs=relr"],
+                vec!["-pie", "-Wl,--no-apply-dynamic-relocs"],
+                vec!["-pie", "-Wl,--emit-relocs"],
+            ] {
+                let expected = if section.starts_with(".ctors") {
+                    "second\nfirst\nmain\n"
+                } else {
+                    "main\nfirst\nsecond\n"
+                };
+                let reference = t.path("reference");
+                output_ok(
+                    Command::new("gcc")
+                        .arg(input)
+                        .args(&flags[..1])
+                        .arg("-o")
+                        .arg(&reference),
+                    "GNU reference link",
+                );
+                assert_eq!(String::from_utf8_lossy(&run(&reference).stdout), expected);
+                let exe = t.path("legacy");
+                output_ok(
+                    with_bald("gcc", &t)
+                        .arg(input)
+                        .args(&flags)
+                        .arg("-o")
+                        .arg(&exe),
+                    "Bald legacy link",
+                );
+                let output = run(&exe);
+                assert!(output.status.success(), "{section} {flags:?}: {output:?}");
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stdout),
+                    expected,
+                    "{section} {flags:?}"
+                );
+                if flags.contains(&"-Wl,--emit-relocs") {
+                    let relocs = readelf_stdout(&["-rW"], &exe);
+                    let symbol = |name| symbol_value(&exe, name).unwrap();
+                    let first = symbol("legacy_first");
+                    let second = symbol("legacy_second");
+                    let entries = symbol("entries");
+                    for (site, target) in [(entries, second), (entries + 8, first)] {
+                        assert!(
+                            relocs.lines().any(|line| {
+                                let words: Vec<_> = line.split_whitespace().collect();
+                                words.len() >= 5
+                                    && words[2] == "R_X86_64_64"
+                                    && u64::from_str_radix(words[0], 16) == Ok(site)
+                                    && u64::from_str_radix(words[3], 16) == Ok(target)
+                            }),
+                            "missing reversed relocation {site:#x} -> {target:#x}: {relocs}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn legacy_arrays_in_shared_libraries_reverse_symbolic_relocation_sites() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let client = t.compile("loader.c", "#include <dlfcn.h>\n#include <stdio.h>\n\
+        int main(int argc, char **argv){ if(!dlopen(argv[1], RTLD_NOW)) return 1; puts(\"main\"); return 0; }\n", &[]);
+    let loader = t.path("loader");
+    output_ok(
+        Command::new("gcc")
+            .arg(&client)
+            .arg("-ldl")
+            .arg("-o")
+            .arg(&loader),
+        "loader link",
+    );
+    for section in [".ctors", ".dtors"] {
+        let object = t.compile("shared_legacy.c", &format!(
+            "#include <stdio.h>\n\
+             void first(void){{ puts(\"first\"); }}\n\
+             void second(void){{ puts(\"second\"); }}\n\
+             void (*const entries[])(void) __attribute__((section(\"{section}\"), used, aligned(8))) = {{first,second}};\n"
+        ), &["-fPIC", "-O1"]);
+        let expected = if section == ".ctors" {
+            "second\nfirst\nmain\n"
+        } else {
+            "main\nfirst\nsecond\n"
+        };
+        for flags in [
+            vec![],
+            vec!["-Wl,--no-apply-dynamic-relocs"],
+            vec!["-Wl,--emit-relocs"],
+        ] {
+            let library = t.path("libshared_legacy.so");
+            output_ok(
+                with_bald("gcc", &t)
+                    .arg("-shared")
+                    .arg(&object)
+                    .args(&flags)
+                    .arg("-o")
+                    .arg(&library),
+                "shared legacy link",
+            );
+            let relocations = readelf_stdout(&["-rW"], &library);
+            assert!(
+                relocations.contains("R_X86_64_64"),
+                "test must exercise symbolic dynamic relocations: {relocations}"
+            );
+            let output = Command::new(&loader).arg(&library).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                expected,
+                "{section} {flags:?}"
+            );
+        }
+    }
+}
+
 /// `--symbol-ordering-file`: the sections defining the listed symbols go
 /// first, in that order.
 #[test]
