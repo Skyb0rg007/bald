@@ -648,6 +648,51 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                 self.assertIn('value',names)
                 self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]','{value:1024}',memory64=True),[expected,expected])
 
+    def test_many_named_exports_survive_partial_links(self):
+        for count in [8,9,4096]:
+            obj = self.obj(f'named-exports-{count}', ''.join(
+                f'__attribute__((export_name("export{i}"))) int func{i}(void){{return {i};}}'
+                for i in range(count)))
+            # LLVM 18 drops export_name aliases in its own partial output.
+            # Both final consumers can check Bald's preserved names and bodies.
+            partial = self.dir/'named-exports.o'
+            run(BINARY,'-r',obj,'-o',partial)
+            for consumer in [BINARY,LLD]:
+                out = self.link([partial],linker=consumer)
+                self.assertEqual(self.execute(out,'Object.entries(e).filter(([n,v])=>n.startsWith("export")).map(([n,v])=>[n,v()]).sort()'),
+                    sorted([[f'export{i}',i] for i in range(count)]), (count,consumer))
+
+    def test_selected_visibility_survives_partial_links(self):
+        for data in [False, True]:
+            definitions = []
+            for i, (weak, hidden) in enumerate([(True,False),(True,True),(False,False),(False,True)]):
+                attr = ('weak,' if weak else '') + f'visibility("{"hidden" if hidden else "default"}")'
+                body = f'int value={11+i};' if data else f'int value(void){{return {11+i};}}'
+                definitions.append(self.obj(f'visibility-{data}-{i}', f'__attribute__(({attr})) {body}'))
+            declaration = 'extern int value;' if data else 'int value(void);'
+            read = 'value' if data else 'value()'
+            caller = self.obj(f'caller-{data}', f'{declaration} __attribute__((visibility("default"))) int caller(void){{return {read};}}')
+            hidden_decl = self.obj(f'hidden-declaration-{data}',
+                f'__attribute__((visibility("hidden"))) {declaration} int reference(void){{return {read};}}')
+            for a,b in [(0,1),(2,1),(3,0)]:
+                for a,b in [(a,b),(b,a)]:
+                    winner = a if a >= 2 or b < 2 else b
+                    exported = winner % 2 == 0
+                    for producer in [BINARY,LLD]:
+                        inputs = [caller,hidden_decl,definitions[a],definitions[b]]
+                        # LLVM 18's second -r stage writes truncated linking
+                        # metadata, which its own final linker also rejects.
+                        stages = 2 if producer == LLD and LLD_MAJOR < 19 else 3
+                        for stage in range(stages):
+                            for consumer in [BINARY,LLD]:
+                                out = self.link(inputs,'--export-dynamic',linker=consumer)
+                                self.assertEqual(self.execute(out,'[e.caller(), "value" in e]'),[11+winner,exported],
+                                    (data,a,b,producer,consumer,stage))
+                            if stage < stages-1:
+                                partial = self.dir/f'visibility-stage-{stage}.o'
+                                run(producer,'-r',*inputs,'-o',partial)
+                                inputs = [partial]
+
     def test_shared_weak_export_liveness(self):
         obj=self.obj('weak_exports','''
             __attribute__((weak)) int value=42;
@@ -3781,15 +3826,19 @@ delta:
         symbols = (bytes([2, 0, 1, 0]) + blob(b'first_alias') +
                    bytes([0, 0, 0]) + blob(b'result'))
         obj = self.dir/'export_alias.o'
-        obj.write_bytes(b'\0asm\1\0\0\0' +
-                        section(1, bytes([1, 0x60, 0, 1, 0x7f])) +
-                        section(3, bytes([1, 0])) +
-                        section(7, bytes([1]) + blob(b'explicit_alias') + bytes([0, 0])) +
-                        section(10, bytes([1]) + blob(bytes([0, 0x41, 42, 0x0b]))) +
-                        section(0, blob(b'linking') + bytes([2]) + section(8, symbols)))
         provider = self.obj('strong_alias', 'int first_alias(void){return 77;}')
-        out = self.link([obj, provider], '--export=result')
-        self.assertEqual(self.execute(out, '[e.result(),e.explicit_alias()]'), [42,77])
+        for count in [1,9]:
+            exports = uleb(count) + b''.join(blob(f'explicit_alias{i}'.encode()) + bytes([0,0]) for i in range(count))
+            obj.write_bytes(b'\0asm\1\0\0\0' +
+                            section(1, bytes([1, 0x60, 0, 1, 0x7f])) +
+                            section(3, bytes([1, 0])) + section(7, exports) +
+                            section(10, bytes([1]) + blob(bytes([0, 0x41, 42, 0x0b]))) +
+                            section(0, blob(b'linking') + bytes([2]) + section(8, symbols)))
+            partial = self.dir/'export_alias.partial.o'
+            run(BINARY,'-r',obj,provider,'-o',partial)
+            for inputs in [[obj,provider],[partial]]:
+                out = self.link(inputs, '--export=result')
+                self.assertEqual(self.execute(out, f'[e.result(),...Array.from({{length:{count}}},(_,i)=>e["explicit_alias"+i]())]'), [42]+[77]*count)
 
     def test_local_no_strip_retention_policy(self):
         def functions(path):

@@ -86,7 +86,12 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     // wasm-ld 18 has no __wasm_first_page_end to export.
                     || (opts.export_all
                         && !(i == synthetic_object && s.name == "__wasm_first_page_end"))
-                    || (opts.export_dynamic && s.flags & 4 == 0));
+                    || (opts.export_dynamic && {
+                        // Export the chosen definition's visibility, rather
+                        // than a discarded weak copy's input visibility.
+                        let r = resolve((i, si));
+                        objects[r.0].symbols[r.1].flags & 4 == 0
+                    }));
             // Deliberately honor local NO_STRIP as well as global retention.
             let keep = s.flags & 0x80 != 0 || (!opts.gc && s.kind == 5);
             if !export && !keep {

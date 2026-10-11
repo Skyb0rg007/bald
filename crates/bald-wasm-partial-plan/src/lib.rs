@@ -132,7 +132,9 @@ pub fn plan<'view, 'a>(
             };
             ensure!(compatible, "symbol type mismatch for {}", s.name);
             refs.insert(r);
-            *extra_flags.entry(r).or_default() |= s.flags & (0x4 | 0x20 | 0x80);
+            // Visibility belongs to the selected definition. Hidden losing
+            // copies and declarations must not hide a public winner.
+            *extra_flags.entry(r).or_default() |= s.flags & (0x20 | 0x80);
         }
     }
     let refs: Vec<_> = refs

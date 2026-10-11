@@ -172,12 +172,33 @@ pub fn emit(
     }
     let mut exports = BTreeMap::new();
     for &(oi, object) in &live {
-        for (label, index) in &object.exports {
-            let si = object
+        // Small export lists keep the allocation-free scan. Large lists
+        // index the first symbol for each function once instead of scanning
+        // the whole symbol table separately for every export.
+        let export_symbols = (object.exports.len() > 8).then(|| {
+            let mut symbols = vec![None; object.imports.len() + object.functions.len()];
+            for (si, symbol) in object
                 .symbols
                 .iter()
-                .position(|s| s.kind == 0 && s.index == *index)
-                .context("export missing symbol")?;
+                .enumerate()
+                .filter(|(_, s)| s.kind == 0)
+            {
+                if let Some(slot) = symbols.get_mut(symbol.index as usize) {
+                    slot.get_or_insert(si);
+                }
+            }
+            symbols
+        });
+        for (label, index) in &object.exports {
+            let si = if let Some(symbols) = &export_symbols {
+                symbols.get(*index as usize).copied().flatten()
+            } else {
+                object
+                    .symbols
+                    .iter()
+                    .position(|s| s.kind == 0 && s.index == *index)
+            }
+            .context("export missing symbol")?;
             let value = values[&resolve((oi, si))];
             if let Some(old) = exports.insert(label, value) {
                 ensure!(old == value, "conflicting export {label}");
