@@ -7513,3 +7513,138 @@ fn readonly_noload_blocks_do_not_capture_writable_orphans() {
         }
     }
 }
+
+#[test]
+fn attribute_hosts_preserve_ordinary_input_permissions() {
+    if !x86_64_host() {
+        return;
+    }
+    if std::process::Command::new("riscv64-linux-gnu-as")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let t = TestDir::new();
+    for elf32 in [false, true] {
+        let source = write_file(
+            &t,
+            "mixed-attributes.s",
+            ".attribute stack_align,16\n.text\n.globl _start\n_start: ret\n.section .ro_payload,\"a\"\n.byte 1,2,3\n.section .rw_payload,\"aw\"\n.byte 1,2,3\n.section .debug_payload,\"\"\n.byte 1,2,3\n",
+        );
+        let object = t.path("mixed-attributes.o");
+        assert_success(
+            &std::process::Command::new("riscv64-linux-gnu-as")
+                .args(if elf32 {
+                    &["-march=rv32i", "-mabi=ilp32"][..]
+                } else {
+                    &["-march=rv64i", "-mabi=lp64"][..]
+                })
+                .arg(&source)
+                .arg("-o")
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        for partial in [false, true] {
+            let reference = t.path("mixed-attributes-reference.out");
+            let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+            if partial {
+                command.arg("-r");
+            }
+            assert_success(
+                &command
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&reference)
+                    .output()
+                    .unwrap(),
+            );
+            let reference = repeated_section_snapshots(&reference, ".riscv.attributes");
+            let payload = reference[0].5.concat();
+            let length = reference[0].2;
+            for own in [false, true] {
+                let host = if own { ".riscv.attributes" } else { ".attrs" };
+                for input in [".ro_payload", ".rw_payload", ".debug_payload"] {
+                    for kind in ["", "(INFO)", "(COPY)", "(NOLOAD)"] {
+                        for first in [false, true] {
+                            let body = if first {
+                                format!("*({input}) middle = .; *(.riscv.attributes)")
+                            } else {
+                                format!("*(.riscv.attributes) middle = .; *({input})")
+                            };
+                            let script = write_file(
+                                &t,
+                                "mixed-attributes.ld",
+                                format!(
+                                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9001 {kind} : {{ begin = .; {body} end = .; }} .tail : {{ tail = .; BYTE(0x5a); }} /DISCARD/ : {{ *(.ro_payload .rw_payload .debug_payload) }} }}"
+                                ),
+                            );
+                            let mut expected = None;
+                            for (candidate, linker) in [
+                                (false, PathBuf::from("riscv64-linux-gnu-ld")),
+                                (true, bald_test_support_base::bald_executable()),
+                            ] {
+                                let output = t.path("mixed-attributes.out");
+                                let mut command = std::process::Command::new(linker);
+                                if elf32 && !candidate {
+                                    command.args(["-m", "elf32lriscv"]);
+                                }
+                                if partial {
+                                    command.arg("-r");
+                                }
+                                assert_success(
+                                    &command
+                                        .arg("-T")
+                                        .arg(&script)
+                                        .arg(&object)
+                                        .arg("-o")
+                                        .arg(&output)
+                                        .output()
+                                        .unwrap(),
+                                );
+                                let mut sections = repeated_section_snapshots(&output, host);
+                                if candidate {
+                                    assert_eq!(sections[0].2, length + 3);
+                                    let bytes = if sections[0].0 == "NOBITS" {
+                                        String::new()
+                                    } else if kind == "(NOLOAD)" {
+                                        "00".repeat((length + 3) as usize)
+                                    } else if first {
+                                        format!("010203{payload}")
+                                    } else {
+                                        format!("{payload}010203")
+                                    };
+                                    assert_eq!(
+                                        sections[0].5.concat(),
+                                        bytes,
+                                        "{elf32} {partial} {own} {input} {kind} {first}"
+                                    );
+                                }
+                                // GNU overwrites/truncates mixed own-name attribute contents.
+                                if own {
+                                    sections[0].2 = 0;
+                                    sections[0].5.clear();
+                                }
+                                let observed = (
+                                    sections,
+                                    repeated_section_snapshots(&output, ".tail"),
+                                    ["begin", "middle", "end", "tail"]
+                                        .map(|name| sym(&output, name)),
+                                );
+                                if let Some(previous) = &expected {
+                                    assert_eq!(
+                                        &observed, previous,
+                                        "{elf32} {partial} {own} {input} {kind} {first}"
+                                    );
+                                }
+                                expected = Some(observed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

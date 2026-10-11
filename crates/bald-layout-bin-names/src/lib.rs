@@ -871,3 +871,27 @@ pub fn mark_metadata_storage(
             });
     }
 }
+
+/// Ordinary inputs retain their permissions when metadata shares the output.
+#[cold]
+pub fn attribute_flags(
+    plans: &[bald_layout_script_types::ScriptSecPlan],
+    section: bald_layout_merge_types::OutputSectionId,
+    flags: u64,
+) -> u64 {
+    if plans.iter().any(|plan| {
+        plan.out_sec == section
+            && plan.items.iter().any(|item| {
+                matches!(
+                    item,
+                    bald_layout_script_types::ScriptItem::Input { .. }
+                        | bald_layout_script_types::ScriptItem::Commons { size: 1.., .. }
+                        | bald_layout_script_types::ScriptItem::Merged { .. }
+                )
+            })
+    }) {
+        flags
+    } else {
+        0
+    }
+}

@@ -452,7 +452,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         };
         let sec = outsecs.get_sec(name, 0, sh_type);
         let osec = &mut outsecs.secs[sec.index()];
-        osec.flags = 0;
+        osec.flags = bald_layout_bin_names::attribute_flags(&script_plans, sec, osec.flags);
         osec.align = 1;
         osec.size = attributes.len() as u64;
         Some(MetadataSection::new(sec, attributes))

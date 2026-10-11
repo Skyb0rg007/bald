@@ -548,15 +548,34 @@ pub fn update_attribute_flags(
     }
     let mut flags = 0;
     let mut payload = 0;
+    let mut attribute_type = None;
     for item in &plan.items {
         match item {
             ScriptItem::Synthetic { name } => {
                 if let Some(input) = made.iter().find(|input| input.name == *name) {
                     flags |= input.flags;
                     payload += input.size;
+                    if attribute_type.is_none()
+                        && matches!(
+                            *name,
+                            b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes"
+                        )
+                    {
+                        attribute_type = Some(if *name == b".gnu.attributes" {
+                            0x6fff_fff5
+                        } else {
+                            bald_elf_types::SHT_RISCV_ATTRIBUTES
+                        });
+                    }
                 }
             }
             ScriptItem::Input { .. } | ScriptItem::Commons { .. } | ScriptItem::Merged { .. } => {
+                if let Some(sh_type) = attribute_type
+                    && !output_description(script, output)
+                        .is_some_and(|description| description.noload)
+                {
+                    output.sh_type = sh_type;
+                }
                 return false;
             }
             _ => {}

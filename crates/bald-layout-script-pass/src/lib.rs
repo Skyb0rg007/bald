@@ -532,9 +532,18 @@ pub fn initialize_attribute_hosts(
     }
     for plan in plans {
         if !plan.items.iter().any(|item| matches!(item, ScriptItem::Synthetic { name } if matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")))
-            || plan.items.iter().any(|item| matches!(item, ScriptItem::Input { .. } | ScriptItem::Commons { .. } | ScriptItem::Merged { .. })) { continue; }
+            { continue; }
         plan.zero_contents |= plan.noload();
         let output = &mut outsecs[plan.out_sec.index()];
+        if plan.items.iter().any(|item| {
+            matches!(
+                item,
+                ScriptItem::Input { .. } | ScriptItem::Commons { .. } | ScriptItem::Merged { .. }
+            )
+        }) {
+            bald_layout_script_types::update_attribute_flags(plan, output, &made, script);
+            continue;
+        }
         let saved = output.size;
         output.size = replay_script_section(plan, 0, &made, &mut [], None)?.size;
         let attributes =
