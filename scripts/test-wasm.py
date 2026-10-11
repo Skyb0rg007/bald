@@ -1701,6 +1701,42 @@ helper:
                         '--max-memory=80003',*(['-mwasm64'] if wide else []),
                         *(['--import-memory'] if imported else []),linker=linker)
                     self.assertEqual(memory_limits(out,imported),(9+(4 if wide else 0),70001,80003,0))
+            if not wide:
+                out=self.link([obj],'--export=result','--page-size=1',
+                    '--initial-memory=4294967295','--max-memory=4294967295')
+                self.assertEqual(memory_limits(out,False),(9,4294967295,4294967295,0))
+
+    def test_memory_limits_reject_unencodable_and_implicit_maximum_overflows(self):
+        for wide, variants in [
+            (False, [
+                ['--page-size=1','--initial-memory=4294967296'],
+                ['--page-size=1','--max-memory=4294967296'],
+                ['--page-size=1','--initial-memory=4294967296','--no-growable-memory'],
+            ]),
+            (True, [
+                ['--shared-memory','--initial-memory=17179934720'],
+                ['--shared-memory','--initial-heap=17179869184'],
+            ]),
+        ]:
+            obj=self.obj('memory_limits_'+str(wide),'int result(void){return 42;}',
+                '-matomics','-mbulk-memory',*(['--target=wasm64'] if wide else []))
+            for flags in variants:
+                for imported in [False,True]:
+                    with self.subTest(wide=wide,flags=flags,imported=imported):
+                        out=self.dir/'invalid-memory.wasm'
+                        out.write_bytes(b'preserved output')
+                        p=run(BINARY,'--no-entry','--export=result',obj,*flags,
+                            *(['--import-memory'] if imported else []),'-o',out,ok=False)
+                        self.assertNotEqual(p.returncode,0,p.stderr)
+                        self.assertIn('memory',p.stderr)
+                        self.assertNotIn('panicked',p.stderr)
+                        self.assertEqual(out.read_bytes(),b'preserved output')
+
+        # The implicit wasm64 shared maximum itself remains valid. Validate
+        # without instantiating, so this test allocates no 16 GiB memory.
+        out=self.link([obj],'--export=result','--shared-memory','--initial-memory=17179869184')
+        self.assertEqual(run(NODE,*MEMORY64_NODE_FLAGS,'-e',
+            'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',out).stdout.strip(),'true')
 
     def test_build_ids(self):
         import hashlib

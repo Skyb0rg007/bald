@@ -216,7 +216,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
             1u64 << 48
         }
     } else {
-        (1u64 << 32) / opts.page_size
+        ((1u64 << 32) / opts.page_size).min(u64::from(u32::MAX))
     };
     ensure!(
         initial <= max_pages
@@ -236,6 +236,10 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
                 max_pages
             }))
     };
+    ensure!(
+        maximum.is_none_or(|n| n >= initial),
+        "initial memory exceeds maximum memory"
+    );
     Ok(LaidOut {
         active,
         address_limit,
