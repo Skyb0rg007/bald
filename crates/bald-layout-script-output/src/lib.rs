@@ -5,8 +5,8 @@ use std::cell::Cell;
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
-use bald_elf::{PF_R, PT_LOAD, PT_PHDR, SHF_ALLOC};
 use bald_elf_abi::Phdr;
+use bald_elf_types::{PF_R, PT_LOAD, PT_PHDR, SHF_ALLOC};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::ehdr_size;
 use bald_layout_script_state::{
@@ -25,7 +25,7 @@ pub struct DeclaredPhdrInputs<'a> {
     pub object_symbols: &'a FxHashMap<Vec<u8>, ObjSym>,
     pub headers_size: u64,
     pub page_size: u64,
-    pub arch: bald_elf::Arch,
+    pub arch: bald_elf_types::Arch,
 }
 
 /// Build the program header table a `PHDRS` command declared: each segment

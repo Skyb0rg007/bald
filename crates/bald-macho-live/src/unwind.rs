@@ -1,6 +1,6 @@
-use bald_macho::RelocationInfo;
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
+use bald_macho_types::RelocationInfo;
 use bald_ragged_table::RaggedTable;
 use std::borrow::Cow;
 

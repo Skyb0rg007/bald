@@ -1,0 +1,23 @@
+[package]
+name = "bald-native-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-error = { path = "../bald-error" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-env = { path = "../bald-env" }
+bald-elf-estimate = { path = "../bald-elf-estimate" }
+bald-layout-options = { path = "../bald-layout-options" }
+bald-pool-policy = { path = "../bald-pool-policy" }
+bald-input-load = { path = "../bald-input-load" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-output-io = { path = "../bald-output-io" }
+bald-args-types = { path = "../bald-args-types" }
+bald-timing = { path = "../bald-timing" }
+bald-input-format = { path = "../bald-input-format" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+anyhow.workspace = true
+
+[lints]
+workspace = true

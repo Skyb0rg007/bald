@@ -3,7 +3,7 @@ pub mod placement;
 
 use anyhow::{Result, ensure};
 use bald_balanced_order_types::{BalancedOrder, Compression};
-use bald_elf::{SHF_EXECINSTR, STT_SECTION};
+use bald_elf_types::{SHF_EXECINSTR, STT_SECTION};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::Placement;

@@ -21,10 +21,10 @@ pub fn load_just_symbols(
 }
 
 fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<(Vec<u8>, u64)>> {
-    use bald_elf::{
+    use bald_elf_abi::{Ehdr, Shdr, Sym};
+    use bald_elf_types::{
         ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHT_DYNSYM, SHT_SYMTAB, STB_LOCAL,
     };
-    use bald_elf_abi::{Ehdr, Shdr, Sym};
 
     let header_bytes = data
         .get(..std::mem::size_of::<Ehdr>())
@@ -89,39 +89,6 @@ fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<(Vec<u8>, u64)>> {
         }
     }
     Ok(out)
-}
-
-/// Write the `--dependency-file` make rule: the output depends on every
-/// input, and every input depends on nothing — the empty rules are what
-/// keep `make` from failing when a header, object or library is deleted.
-pub fn write_dependency_file(
-    path: &std::path::Path,
-    output: &std::path::Path,
-    dependencies: &[std::path::PathBuf],
-    output_transaction: &bald_output_io::OutputTransaction,
-) -> Result<()> {
-    use std::fmt::Write as _;
-    use std::path::Path;
-    // Make's escaping: a space or a `#` in a path has to be escaped, and a
-    // `$` doubled, or the rule silently means something else.
-    let escape = |p: &Path| -> String {
-        p.to_string_lossy()
-            .replace('\\', "\\\\")
-            .replace('$', "$$")
-            .replace(' ', "\\ ")
-            .replace('#', "\\#")
-    };
-    let mut text = String::with_capacity(64 * (dependencies.len() + 1));
-    let _ = write!(text, "{}:", escape(output));
-    for dep in dependencies {
-        let _ = write!(text, " \\\n  {}", escape(dep));
-    }
-    text.push('\n');
-    for dep in dependencies {
-        let _ = write!(text, "\n{}:\n", escape(dep));
-    }
-    bald_output_io::write_artifact(path, text.as_bytes(), output_transaction)
-        .with_context(|| format!("writing --dependency-file {}", path.display()))
 }
 
 pub struct DsoSearchPaths<'a> {
@@ -430,7 +397,7 @@ fn dependent_library_inputs<'link>(
             _ => continue,
         };
         for (i, shdr) in obj.sections.iter().enumerate() {
-            if shdr.sh_type != bald_elf::SHT_LLVM_DEPENDENT_LIBRARIES {
+            if shdr.sh_type != bald_elf_types::SHT_LLVM_DEPENDENT_LIBRARIES {
                 continue;
             }
             for name in obj.section_bytes(i)?.split(|&b| b == 0) {
@@ -521,10 +488,10 @@ pub fn append_dependent_libraries<'link>(
 #[cfg(test)]
 mod just_symbols_tests {
     use super::parse_just_symbols;
-    use bald_elf::{
+    use bald_elf_abi::{Ehdr, Shdr, Sym};
+    use bald_elf_types::{
         ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHN_ABS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL,
     };
-    use bald_elf_abi::{Ehdr, Shdr, Sym};
     use bytemuck::Zeroable;
 
     fn symbols_elf() -> Vec<u8> {

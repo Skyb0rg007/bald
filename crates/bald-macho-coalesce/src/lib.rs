@@ -1,10 +1,10 @@
 //! Coalescing of weak copies for Mach-O links that do not dead strip.
 
-use bald_macho::{ARM64_RELOC_ADDEND, CPU_TYPE_X86_64};
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_live::LiveSections;
 use bald_macho_names::{NameTable, ObjectNames};
+use bald_macho_types::{ARM64_RELOC_ADDEND, CPU_TYPE_X86_64};
 
 /// Each external name's definition as resolution will choose it, with
 /// whether it is weak: the first strong one, else the first weak one.

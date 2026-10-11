@@ -1,6 +1,6 @@
 use rustc_hash::FxHashMap;
 
-use bald_elf::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHN_ABS};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHN_ABS};
 use bald_input_types::{GlobalId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynInfo, IPLT_ENTRY_SIZE, IpltSlotId, TlsInfo};

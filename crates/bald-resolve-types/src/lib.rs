@@ -15,7 +15,7 @@
 
 use rustc_hash::FxHashMap;
 
-use bald_elf::STT_NOTYPE;
+use bald_elf_types::STT_NOTYPE;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{DsoId, FileId, GlobalId, InputSymbolId, SymbolValue};
 

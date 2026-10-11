@@ -1,8 +1,8 @@
-use bald_macho::{
+use bald_macho_input::{archive::scan_archive_symbols, parse_bytes};
+use bald_macho_types::{
     CPU_TYPE_ARM64, LC_DATA_IN_CODE, LC_SEGMENT_64, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT,
     MachHeader64, N_ABS, N_EXT, Nlist64, SegmentCommand64, SymtabCommand,
 };
-use bald_macho_input::{archive::scan_archive_symbols, parse_bytes};
 
 fn header(ncmds: u32, sizeofcmds: u32) -> Vec<u8> {
     bytemuck::bytes_of(&MachHeader64 {

@@ -8,7 +8,7 @@ bald-section-class = { path = "../bald-section-class" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 

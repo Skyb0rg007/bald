@@ -1,11 +1,11 @@
 //! Thunks: the 12 bytes a moved function leaves at the address other code
 //! reaches it by, and the changed objects' own references sent there.
 
-use bald_macho::{
+use bald_macho_incr_place::place::{Mini, THUNK_SIZE};
+use bald_macho_types::{
     ARM64_RELOC_ADDEND, ARM64_RELOC_PAGE21, ARM64_RELOC_PAGEOFF12, ARM64_RELOC_SUBTRACTOR,
     ARM64_RELOC_UNSIGNED,
 };
-use bald_macho_incr_place::place::{Mini, THUNK_SIZE};
 use rustc_hash::FxHashMap;
 
 /// A branch from `at` to `target`: `b`, or `adrp`, `add` and `br` through

@@ -1,4 +1,4 @@
-//! ELF linker-driver orchestration and shared backend dispatch.
+//! ELF linker-driver orchestration.
 
 use anyhow::Result;
 use bald_args_common::IcfArg;
@@ -6,7 +6,7 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{BuildId, DebugCompress, LinkArgs};
 use bald_elf_driver_inputs::append_dependent_libraries;
 use bald_elf_driver_state::TwoStagePlan;
-use bald_elf_estimate::{InputEstimate, PrimedSizes, input_bytes_estimate};
+use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
 #[cfg(test)]
 use bald_elf_estimate::{archive_rescue_estimate, is_small_dynamic_link};
 use bald_elf_finish::finish_link_expanded;
@@ -21,6 +21,7 @@ use bald_input as input;
 use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
 use bald_input_types::ExpandedInputs;
+use bald_native_types::{LinkExecution, LinkRuntime};
 
 use bald_output_io::OutputTransaction;
 #[cfg(test)]
@@ -53,25 +54,6 @@ fn two_stage_plan(
             write_workers: fresh.map(|(_, write)| write),
         }
     })
-}
-
-/// Invocation-level values used by worker-sizing decisions.
-#[derive(Clone, Copy)]
-pub struct LinkRuntime<'a> {
-    pub workers: bald_env::WorkerConfig,
-    pub riscv64: bool,
-    /// Input sizes the invocation priced up front, if it did.
-    pub primed_sizes: Option<&'a PrimedSizes>,
-}
-
-/// Decisions made before the ELF driver takes ownership of execution.
-#[derive(Clone, Copy)]
-pub struct LinkExecution<'a> {
-    pub runtime: LinkRuntime<'a>,
-    pub layout_tuning: bald_layout_options::Tuning,
-    pub defer_pool: bool,
-    pub input_estimate: Option<InputEstimate>,
-    pub automatic_route: Option<AutomaticRoute>,
 }
 
 pub fn link<'arg: 'link, 'link>(
@@ -246,7 +228,7 @@ fn link_inner<'arg: 'link, 'link>(
             .short_idle_search(short_search)
             .skip_empty_stealers(skip_empty);
         let executor = if runtime.riscv64 {
-            let seed = bald_elf_memory::riscv_arena_seed(
+            let seed = bald_input_arena_seed::riscv_arena_seed(
                 input_context.storage(),
                 &args.common.inputs,
                 input_estimate,

@@ -1,8 +1,8 @@
 use anyhow::{Context, Result, anyhow, bail};
 
 use bald_dynamic::validate_elf_string_table;
-use bald_elf::{SHN_COMMON, SHN_UNDEF, SHT_STRTAB, SHT_SYMTAB, STB_WEAK};
 use bald_elf_abi::Sym;
+use bald_elf_types::{SHN_COMMON, SHN_UNDEF, SHT_STRTAB, SHT_SYMTAB, STB_WEAK};
 use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
@@ -423,7 +423,7 @@ fn scan_member_impl<'link>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_elf::{SHN_XINDEX, SHT_PROGBITS};
+    use bald_elf_types::{SHN_XINDEX, SHT_PROGBITS};
 
     fn error_message(data: &[u8]) -> String {
         let storage = LinkStorage::new();

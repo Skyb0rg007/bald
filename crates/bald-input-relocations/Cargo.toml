@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 bytemuck.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-crel = { path = "../bald-elf-crel" }
 bald-binary-read = { path = "../bald-binary-read" }

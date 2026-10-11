@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-sframe = { path = "../bald-sframe" }
 bald-args-elf = { path = "../bald-args-elf" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-assign = { path = "../bald-layout-assign" }
 bald-layout-assign-finish = { path = "../bald-layout-assign-finish" }
 bald-layout-assign-sections = { path = "../bald-layout-assign-sections" }

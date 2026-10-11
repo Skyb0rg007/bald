@@ -1,4 +1,4 @@
-use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 
 /// Ordering rank. Grouped by segment permission (R < RX < RW), NOBITS last.
 /// Non-alloc sections (debug info) sort after everything loadable — the

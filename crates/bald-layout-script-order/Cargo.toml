@@ -7,7 +7,7 @@ edition.workspace = true
 bald-script-expr = { path = "../bald-script-expr" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }

@@ -8,7 +8,7 @@ bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

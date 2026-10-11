@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-veneer-calls = { path = "../bald-veneer-calls" }

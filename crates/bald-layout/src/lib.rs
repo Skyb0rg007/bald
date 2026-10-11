@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 
 use bald_args_diagnostics::Diagnostics;
-use bald_elf::{Arch, SHF_ALLOC};
+use bald_elf_types::{Arch, SHF_ALLOC};
 use bald_input_cache_state::CacheRecorder;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold};

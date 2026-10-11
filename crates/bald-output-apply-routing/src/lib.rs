@@ -3,7 +3,7 @@
 //! was relaxed, and whether a reference into a discarded section is allowed. Both run only on uncommon paths, so they live apart from the
 //! loop they would otherwise crowd.
 
-use bald_elf::Arch;
+use bald_elf_types::Arch;
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_resolve_types::Resolution;
@@ -22,13 +22,13 @@ pub fn weak_call_plt(
 ) -> Option<i64> {
     let dynamic = layout.dynamic.as_ref()?;
     let call = match layout.arch {
-        Arch::X86_64 => rtype == bald_elf::R_X86_64_PLT32,
-        Arch::X86 => rtype == bald_elf::R_386_PLT32,
+        Arch::X86_64 => rtype == bald_elf_types::R_X86_64_PLT32,
+        Arch::X86 => rtype == bald_elf_types::R_386_PLT32,
         Arch::Sh4 | Arch::Sh4Be => bald_output_apply_sh4::is_call(rtype),
         Arch::M68k => bald_output_apply_m68k::is_call(rtype),
         Arch::S390x => rtype == bald_elf_s390x::R_390_PLT32DBL,
         Arch::Aarch64 | Arch::Aarch64Be => {
-            rtype == bald_elf::R_AARCH64_CALL26 || rtype == bald_elf::R_AARCH64_JUMP26
+            rtype == bald_elf_types::R_AARCH64_CALL26 || rtype == bald_elf_types::R_AARCH64_JUMP26
         }
         _ => false,
     };
@@ -59,7 +59,7 @@ pub fn i386_relaxed_tls(
     src: &[u8],
 ) -> Option<bald_i386_tls::Call> {
     let rela = &relas[index];
-    if rela.rtype() == bald_elf::R_386_TLS_GD {
+    if rela.rtype() == bald_elf_types::R_386_TLS_GD {
         let target = bald_input_types::InputSymbolId::new(
             job.section.file(),
             bald_input_types::SymbolId::from_u32(rela.sym()),
@@ -91,7 +91,7 @@ pub fn discarded_target(
         return Ok(());
     }
     let what = match obj.sym_real_section(sym_idx) {
-        Some(target) if sym.sym_type() == bald_elf::STT_SECTION => {
+        Some(target) if sym.sym_type() == bald_elf_types::STT_SECTION => {
             obj.section_name(&obj.sections[target.index()])
         }
         _ => obj.sym_name(sym),

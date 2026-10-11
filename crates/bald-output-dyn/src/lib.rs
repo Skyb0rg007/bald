@@ -8,7 +8,7 @@ use bald_output_dyn_tables::table;
 
 use anyhow::Result;
 
-use bald_elf::Arch;
+use bald_elf_types::Arch;
 use bald_input_types::{FileRef, SectionRelocationId, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};

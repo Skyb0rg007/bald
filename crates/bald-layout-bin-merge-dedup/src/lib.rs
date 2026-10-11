@@ -7,7 +7,7 @@ use bald_merge_radix::{OrderedRadix, PreparedOffsetMap};
 use hashbrown::HashTable;
 use rayon::prelude::*;
 
-use bald_elf::SHF_ALLOC;
+use bald_elf_types::SHF_ALLOC;
 use bald_input_cache_format::MergeScanSec;
 use bald_input_cache_state::CacheRecorder;
 use bald_input_cache_store::record_mergescan_batch;

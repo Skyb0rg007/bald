@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bald_elf::Arch;
+use bald_elf_types::Arch;
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynsymMap, PltSections};

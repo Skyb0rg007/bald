@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{BuildId, DebugCompress, HashStyle, MemtagMode, OrphanHandling, Unresolved};
 use bald_args_state::{PrintRequest, ZOptions};
-use bald_elf::{
+use bald_elf_types::{
     DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
     DF_1_NODUMP, DF_1_NOOPEN, DF_1_ORIGIN, DF_ORIGIN,
 };
@@ -364,10 +364,12 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         "cet-report=none" => z.flags.cet.report = bald_args_elf::CetReport::None,
         "cet-report=warning" => z.flags.cet.report = bald_args_elf::CetReport::Warning,
         "cet-report=error" => z.flags.cet.report = bald_args_elf::CetReport::Error,
-        "x86-64-baseline" => z.flags.cet.isa_level |= bald_elf::GNU_PROPERTY_X86_ISA_1_BASELINE,
-        "x86-64-v2" => z.flags.cet.isa_level |= bald_elf::GNU_PROPERTY_X86_ISA_1_V2,
-        "x86-64-v3" => z.flags.cet.isa_level |= bald_elf::GNU_PROPERTY_X86_ISA_1_V3,
-        "x86-64-v4" => z.flags.cet.isa_level |= bald_elf::GNU_PROPERTY_X86_ISA_1_V4,
+        "x86-64-baseline" => {
+            z.flags.cet.isa_level |= bald_elf_types::GNU_PROPERTY_X86_ISA_1_BASELINE
+        }
+        "x86-64-v2" => z.flags.cet.isa_level |= bald_elf_types::GNU_PROPERTY_X86_ISA_1_V2,
+        "x86-64-v3" => z.flags.cet.isa_level |= bald_elf_types::GNU_PROPERTY_X86_ISA_1_V3,
+        "x86-64-v4" => z.flags.cet.isa_level |= bald_elf_types::GNU_PROPERTY_X86_ISA_1_V4,
         "force-bti" => z.flags.cet.force_bti = true,
         "pac-plt" => z.flags.cet.pac_plt = true,
         "gcs=always" => z.flags.cet.gcs = Some(true),

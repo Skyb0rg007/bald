@@ -7,7 +7,7 @@
 //! `-z separate-code` or a writable section follows read-only ones.
 
 use anyhow::Result;
-use bald_elf::{PF_R, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
+use bald_elf_types::{PF_R, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_script_output::congruent;

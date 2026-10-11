@@ -24,8 +24,8 @@
 //! may be longer.
 
 use anyhow::Result;
-use bald_elf::{SHF_ALLOC, SHF_EXECINSTR};
 use bald_elf_arm::{EXIDX_CANTUNWIND, SHT_ARM_EXIDX};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::Placement;

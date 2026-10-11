@@ -10,7 +10,7 @@
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 
-use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHN_XINDEX, SHT_NOBITS, SHT_PROGBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_COMPRESSED, SHN_XINDEX, SHT_NOBITS, SHT_PROGBITS};
 
 /// The `ELFCOMPRESS_*` type for a section name, or `None` to keep it raw.
 pub type Scheme<'a> = dyn Fn(&[u8]) -> Option<u32> + Sync + 'a;
@@ -148,7 +148,7 @@ pub fn compress(
                 return Ok(None);
             };
             let data = contents(section)?;
-            let stream = if ch_type == bald_elf::ELFCOMPRESS_ZSTD {
+            let stream = if ch_type == bald_elf_types::ELFCOMPRESS_ZSTD {
                 bald_debug_compress::zstd(data)
             } else {
                 bald_debug_compress::zlib(data, ZLIB_LEVEL)

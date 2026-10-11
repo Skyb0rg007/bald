@@ -1,12 +1,12 @@
 //! The symbols a Mach-O image exports through its dyld export trie.
 
-use bald_macho::{S_THREAD_LOCAL_VARIABLES, SECTION_TYPE};
 use bald_macho_core::{Def, MachoPlacements, OutSec, OutputMode, matches_symbol_pattern};
 use bald_macho_dyld::Export;
 use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_reloc_target::final_addr;
+use bald_macho_types::{S_THREAD_LOCAL_VARIABLES, SECTION_TYPE};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct ExportInputs<'a, 'image> {

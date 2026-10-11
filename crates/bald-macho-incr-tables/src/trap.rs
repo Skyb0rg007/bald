@@ -27,10 +27,10 @@ pub fn fill(
     // runtime reads as arrays.
     let cleared = |address: u64| {
         image.sections.iter().any(|section| {
-            let kind = section.flags & bald_macho::SECTION_TYPE;
-            let code = section.flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS != 0
-                && kind != bald_macho::S_SYMBOL_STUBS;
-            let data = kind == bald_macho::S_REGULAR
+            let kind = section.flags & bald_macho_types::SECTION_TYPE;
+            let code = section.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0
+                && kind != bald_macho_types::S_SYMBOL_STUBS;
+            let data = kind == bald_macho_types::S_REGULAR
                 && section.offset != 0
                 && section.sectname != "__eh_frame"
                 && bald_macho_core::incremental_section(

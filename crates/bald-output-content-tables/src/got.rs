@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
-use bald_elf::Arch;
 use bald_elf_arch_dynamic::dtv_bias;
+use bald_elf_types::Arch;
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};

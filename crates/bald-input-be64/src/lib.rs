@@ -24,16 +24,16 @@ use std::ops::Range;
 
 use anyhow::{Context, Result, bail};
 
-use bald_elf::{
+use bald_elf_abi::Shdr;
+use bald_elf_byteorder::{
+    ELF64, record_size, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
+};
+use bald_elf_types::{
     EI_DATA, EI_TRANSCODED_MSB, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EM_AARCH64,
     EM_PPC64, EM_RISCV, EM_S390, EM_SPARCV9, ET_DYN, ET_REL, SHF_COMPRESSED, SHN_UNDEF, SHN_XINDEX,
     SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
     SHT_GROUP, SHT_HASH, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_PROGBITS, SHT_REL, SHT_RELA,
     SHT_RELR, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
-};
-use bald_elf_abi::Shdr;
-use bald_elf_byteorder::{
-    ELF64, record_size, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
 };
 use bald_input_storage::LinkStorage;
 

@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-binary-read = { path = "../bald-binary-read" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
-bald-macho = { path = "../bald-macho" }
+bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-unwind = { path = "../bald-macho-unwind" }

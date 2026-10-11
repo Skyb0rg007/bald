@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-macho = { path = "../bald-macho" }
+bald-macho-types = { path = "../bald-macho-types" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-ids = { path = "../bald-macho-ids" }

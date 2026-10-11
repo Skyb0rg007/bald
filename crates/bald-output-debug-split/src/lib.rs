@@ -16,7 +16,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_binary_read::{array_end, read_u16_le, read_u32_le, read_u64_le, slice_u64};
-use bald_elf::{
+use bald_elf_types::{
     SHF_ALLOC, SHT_NOBITS, SHT_NOTE, SHT_NULL, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB,
 };
 

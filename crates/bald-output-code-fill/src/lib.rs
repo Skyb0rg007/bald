@@ -1,6 +1,6 @@
 use rayon::prelude::*;
 
-use bald_elf::{Arch, SHF_ALLOC, SHF_EXECINSTR};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;

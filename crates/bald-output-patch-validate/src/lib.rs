@@ -1,11 +1,11 @@
 use std::ops::Range;
 
 use anyhow::{Context, Result};
-use bald_elf::{
+use bald_elf_abi::{Ehdr, Shdr};
+use bald_elf_types::{
     Arch, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHF_EXECINSTR, SHN_XINDEX, SHT_NOBITS,
     SHT_PROGBITS,
 };
-use bald_elf_abi::{Ehdr, Shdr};
 use bald_layout_placement::EHDR_SIZE;
 
 /// The executable file ranges of an already-written output, and the machine

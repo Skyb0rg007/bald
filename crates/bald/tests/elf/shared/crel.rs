@@ -62,7 +62,7 @@ fn compact_relocations(path: &Path) {
         }
         let offset = bytes.len() as u64;
         bytes.extend_from_slice(&encoded);
-        bytes[header + 4..header + 8].copy_from_slice(&bald_elf::SHT_CREL.to_le_bytes());
+        bytes[header + 4..header + 8].copy_from_slice(&bald_elf_types::SHT_CREL.to_le_bytes());
         bytes[header + 24..header + 32].copy_from_slice(&offset.to_le_bytes());
         bytes[header + 32..header + 40].copy_from_slice(&(encoded.len() as u64).to_le_bytes());
         bytes[header + 48..header + 56].copy_from_slice(&1u64.to_le_bytes());

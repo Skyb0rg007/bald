@@ -160,9 +160,11 @@ pub fn finish_link_expanded<'link>(
     // (Link options infer the same target from the first object, later.)
     let target = files
         .iter()
-        .find_map(|f| bald_elf::Arch::from_ident(f.e_machine, f.elf32, f.big_endian));
-    let omit_pubnames =
-        bald_elf_link_options::omit_gnu_pubnames(args, target.unwrap_or(bald_elf::Arch::X86_64));
+        .find_map(|f| bald_elf_types::Arch::from_ident(f.e_machine, f.elf32, f.big_endian));
+    let omit_pubnames = bald_elf_link_options::omit_gnu_pubnames(
+        args,
+        target.unwrap_or(bald_elf_types::Arch::X86_64),
+    );
     let early_live_file_bytes =
         exact_early_liveness.then(|| live_output_bytes(&files, &discarded, omit_pubnames));
     if let (Some(prepared), Some(live)) = (&layout_prepopulate, early_live_file_bytes) {
@@ -214,7 +216,7 @@ pub fn finish_link_expanded<'link>(
         })
         .collect();
     // ELFv1's DT_INIT and DT_FINI name descriptors, not sections.
-    let v1_roots: Vec<String> = if arch == bald_elf::Arch::Ppc64V1 {
+    let v1_roots: Vec<String> = if arch == bald_elf_types::Arch::Ppc64V1 {
         [&args.common.init, &args.elf.linking.fini]
             .into_iter()
             .zip(["_init", "_fini"])
@@ -406,8 +408,8 @@ pub fn finish_link_expanded<'link>(
             }
             match scheme {
                 bald_args_elf::DebugCompress::None => None,
-                bald_args_elf::DebugCompress::Zlib => Some(bald_elf::ELFCOMPRESS_ZLIB),
-                bald_args_elf::DebugCompress::Zstd => Some(bald_elf::ELFCOMPRESS_ZSTD),
+                bald_args_elf::DebugCompress::Zlib => Some(bald_elf_types::ELFCOMPRESS_ZLIB),
+                bald_args_elf::DebugCompress::Zstd => Some(bald_elf_types::ELFCOMPRESS_ZSTD),
             }
         };
         let compress = debug != bald_args_elf::DebugCompress::None || !rules.is_empty();
@@ -612,7 +614,7 @@ pub fn finish_link_expanded<'link>(
                     // is RWX by design; binutils builds its SPARC ld without
                     // the warning, and only an error is asked for there.
                     warn: args.elf.diagnostics.warn_rwx_segments
-                        && (arch != bald_elf::Arch::Sparc64
+                        && (arch != bald_elf_types::Arch::Sparc64
                             || args.elf.diagnostics.error_rwx_segments),
                     error: args.elf.diagnostics.error_rwx_segments,
                     output: &args.common.output,
@@ -712,7 +714,7 @@ pub fn finish_link_expanded<'link>(
                 rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
                 arm_exidx: arch.is_arm(),
                 // Link options allow a big-endian ARM image only as BE8.
-                arm_be8: arch == bald_elf::Arch::ArmBe,
+                arm_be8: arch == bald_elf_types::Arch::ArmBe,
             },
             apply_dynamic_relocs: bald_elf_link_options::apply_dynamic_relocs(args, arch),
             output_transaction,
@@ -898,7 +900,7 @@ fn cmse_import_library(
                 Some(bald_resolve_types::Definition::Section(id)) => {
                     files[id.file.index()].symbols[id.sym.index()].st_info >> 4
                 }
-                _ => bald_elf::STB_GLOBAL,
+                _ => bald_elf_types::STB_GLOBAL,
             };
             bald_arm_cmse::veneers(files[file], value, binding)
         })

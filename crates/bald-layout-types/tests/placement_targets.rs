@@ -77,7 +77,7 @@ fn dynamic_stub_ids_reject_unrepresentable_values() {
 
 #[test]
 fn global_got_offsets_report_niche_encoding_overflow() {
-    let mut got = GotTable::new(bald_elf::Arch::X86_64);
+    let mut got = GotTable::new(bald_elf_types::Arch::X86_64);
     got.entries.push((
         GotEntry::Addr(GotTarget::Global(GlobalId::from_u32(0))),
         u32::MAX as u64,

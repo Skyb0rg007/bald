@@ -1,7 +1,7 @@
-use bald_macho::{CPU_SUBTYPE_ARM64_ALL, CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT};
 use bald_macho_fat::{FAT_MAGIC, fat_slice};
 use bald_macho_input::parse_bytes;
 use bald_macho_read::filetype;
+use bald_macho_types::{CPU_SUBTYPE_ARM64_ALL, CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT};
 
 #[test]
 fn an_odd_universal_slice_reaches_the_object_reader() {

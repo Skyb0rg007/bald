@@ -75,10 +75,10 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             let mut v = sv.wrapping_add(a).wrapping_sub(p);
             // PLT32 denotes an address-insignificant code reference. Preserve
             // PC32 data/address references even when their bytes resemble a jump.
-            if rtype == bald_elf::R_X86_64_PLT32
+            if rtype == bald_elf_types::R_X86_64_PLT32
                 && let Some(routes) = layout.branch_routes
             {
-                let section_symbol = obj.symbols[sym_idx].sym_type() == bald_elf::STT_SECTION;
+                let section_symbol = obj.symbols[sym_idx].sym_type() == bald_elf_types::STT_SECTION;
                 let target = if section_symbol {
                     sv.wrapping_add(a).wrapping_add(4)
                 } else {

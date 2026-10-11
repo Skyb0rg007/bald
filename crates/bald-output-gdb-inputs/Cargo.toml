@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 anyhow.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }

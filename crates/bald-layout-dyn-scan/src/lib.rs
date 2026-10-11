@@ -4,7 +4,7 @@ use anyhow::Result;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_elf::{Arch, STB_WEAK, STT_GNU_IFUNC, STT_OBJECT};
+use bald_elf_types::{Arch, STB_WEAK, STT_GNU_IFUNC, STT_OBJECT};
 use bald_input_name::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileId, FileRef, GlobalId};

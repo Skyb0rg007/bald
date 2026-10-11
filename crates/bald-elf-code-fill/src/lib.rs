@@ -1,7 +1,7 @@
 //! The no-op padding an executable section's gaps are filled with.
 
-use bald_elf::Arch;
 use bald_elf_loongarch as la;
+use bald_elf_types::Arch;
 
 /// Fill padding inside an executable section with no-ops.
 ///
@@ -167,7 +167,7 @@ pub fn fill_gaps(
 #[cfg(test)]
 mod tests {
     use super::{code_fill, fill_gaps};
-    use bald_elf::Arch;
+    use bald_elf_types::Arch;
 
     #[test]
     fn no_ops_start_on_an_instruction_boundary_and_partial_ones_are_zeroed() {

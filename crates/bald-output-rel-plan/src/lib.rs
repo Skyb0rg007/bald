@@ -3,13 +3,13 @@
 mod tombstones;
 
 use anyhow::{Context, Result, bail};
-use bald_elf::{
+use bald_elf_abi::{Rela, Sym};
+use bald_elf_ppc32::R_PPC_PLTREL24;
+use bald_elf_types::{
     EM_PPC, GRP_COMDAT, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF,
     SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_COMMON, STT_FILE, STT_NOTYPE, STT_OBJECT,
     STT_SECTION,
 };
-use bald_elf_abi::{Rela, Sym};
-use bald_elf_ppc32::R_PPC_PLTREL24;
 use bald_layout_script_state::ScriptSymbols;
 use bald_script_expr::eval::SymbolSection;
 use rustc_hash::{FxHashMap, FxHashSet};

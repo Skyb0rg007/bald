@@ -1,0 +1,14 @@
+[package]
+name = "bald-input-arena-seed"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args-common = { path = "../bald-args-common" }
+bald-elf-estimate = { path = "../bald-elf-estimate" }
+bald-pool-policy = { path = "../bald-pool-policy" }
+bald-performance-policy = { path = "../bald-performance-policy" }
+bald-input-storage = { path = "../bald-input-storage" }
+
+[lints]
+workspace = true

@@ -3,12 +3,12 @@
 //! are newly loaded through the GOT, taken from the tables' reserves as the
 //! full link would have made them.
 
-use bald_macho::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12,
-};
 use bald_macho_core::ImportRef;
 use bald_macho_incr_place::place::Mini;
 use bald_macho_names::NameId;
+use bald_macho_types::{
+    ARM64_RELOC_ADDEND, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12,
+};
 use rustc_hash::FxHashSet;
 
 /// The arm64 stub: `adrp`, `ldr`, `br`.

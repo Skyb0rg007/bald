@@ -5,7 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-icf-partition = { path = "../bald-icf-partition" }
 bald-icf-relocations = { path = "../bald-icf-relocations" }
 bald-icf-types = { path = "../bald-icf-types" }

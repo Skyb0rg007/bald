@@ -93,7 +93,7 @@ fuzz_target!(|data: &[u8]| {
     exercise(&object);
 
     let mut mutated = object;
-    for mutation in data.chunks_exact(3) {
+    for mutation in data.as_chunks::<3>().0 {
         let offset = usize::from(u16::from_le_bytes([mutation[0], mutation[1]])) % mutated.len();
         mutated[offset] ^= mutation[2];
     }

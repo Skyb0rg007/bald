@@ -385,7 +385,7 @@ fn decide_constraints(sections: &Sections, files: &[FileRef<'_>]) {
             file.sections.iter().filter_map(move |shdr| {
                 sections
                     .constrained_matches(file.name, file.section_name(shdr), shdr.sh_flags)
-                    .map(|met| (shdr.sh_flags & bald_elf::SHF_WRITE != 0, met))
+                    .map(|met| (shdr.sh_flags & bald_elf_types::SHF_WRITE != 0, met))
             })
         })
         .collect();
@@ -476,7 +476,7 @@ fn unbracket_collected(
         }
         let live = files.iter().enumerate().any(|(fi, obj)| {
             obj.sections.iter().enumerate().any(|(si, shdr)| {
-                shdr.sh_flags & bald_elf::SHF_ALLOC != 0
+                shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0
                     && obj.section_name(shdr) == target
                     && !discarded[fi].as_ref().is_some_and(|mask| mask[si])
             })

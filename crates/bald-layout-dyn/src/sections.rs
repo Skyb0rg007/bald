@@ -1,4 +1,4 @@
-use bald_elf::{
+use bald_elf_types::{
     Arch, DF_TEXTREL, SHF_ALLOC, SHF_WRITE, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM,
     SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_PROGBITS, SHT_REL,
     SHT_RELA, SHT_RELR, SHT_STRTAB,
@@ -153,7 +153,7 @@ pub(super) fn configure_dynamic_sections(
             + plt.sections.map_or(0, |plt| {
                 bald_layout_dyn_got::plt_tags(opts.arch, plt.ibt, plt.pac)
                     // `-z mark-plt`: DT_X86_64_PLT, PLTSZ and PLTENT.
-                    + if opts.mark_plt && opts.arch == bald_elf::Arch::X86_64 { 3 } else { 0 }
+                    + if opts.mark_plt && opts.arch == bald_elf_types::Arch::X86_64 { 3 } else { 0 }
             }),
     );
 

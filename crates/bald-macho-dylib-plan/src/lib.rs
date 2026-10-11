@@ -77,13 +77,15 @@ pub fn plan(
             }
         }
     }
-    let loader = DylibOrdinal::from_raw(i64::from(bald_macho::BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE));
+    let loader = DylibOrdinal::from_raw(i64::from(
+        bald_macho_types::BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE,
+    ));
     for name in loader_exports {
         import_ordinal
             .entry(names.intern_unchecked(name))
             .or_insert(loader);
     }
-    let flat = DylibOrdinal::from_raw(i64::from(bald_macho::BIND_SPECIAL_DYLIB_FLAT_LOOKUP));
+    let flat = DylibOrdinal::from_raw(i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP));
     for name in dynamic_lookup {
         import_ordinal
             .entry(names.intern_unchecked(name.as_bytes()))

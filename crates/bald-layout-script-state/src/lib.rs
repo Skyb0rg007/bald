@@ -3,7 +3,7 @@
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
-use bald_elf::SHN_ABS;
+use bald_elf_types::SHN_ABS;
 use bald_input_types::{FileRef, GlobalId, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, Segment};
@@ -52,16 +52,16 @@ pub struct EmptySections {
 
 impl EmptySections {
     /// The always-made sections of `arch` (GNU ld 2.42's x86 backends).
-    pub fn made(arch: bald_elf::Arch) -> &'static [(&'static [u8], u64)] {
+    pub fn made(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
         match arch {
-            bald_elf::Arch::X86_64 => &[
+            bald_elf_types::Arch::X86_64 => &[
                 (b".got", 8),
                 (b".got.plt", 8),
                 (b".igot.plt", 8),
                 (b".iplt", 1),
                 (b".rela.dyn", 8),
             ],
-            bald_elf::Arch::X86 => &[
+            bald_elf_types::Arch::X86 => &[
                 (b".got", 4),
                 (b".got.plt", 4),
                 (b".igot.plt", 4),

@@ -3,12 +3,12 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_macho::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_DEF, N_WEAK_REF, Nlist64};
 use bald_macho_core::MachoPlacements;
 use bald_macho_ids::{AtomId, GlobalId, InputSymbolId, OutputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::diagnostic_symbol;
 use bald_macho_rel_support::{OutSect, Strtab, append_debug_map, indr_target};
+use bald_macho_types::{N_ABS, N_EXT, N_INDR, N_SECT, N_UNDF, N_WEAK_DEF, N_WEAK_REF, Nlist64};
 use bald_ragged_table::RaggedTable;
 
 const CU_RECORD: u64 = 32;

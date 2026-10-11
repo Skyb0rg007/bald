@@ -1,7 +1,7 @@
 //! Which allocated output section an address lies in, for thunk planning:
 //! a call into its own, unshared section has a known final distance.
 
-use bald_elf::SHF_ALLOC;
+use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 
 /// Count allocated sections containing an address with two binary searches.

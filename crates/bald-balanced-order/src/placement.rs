@@ -1,6 +1,6 @@
 //! Apply optimized order within script constraints or ordinary output sections.
 use anyhow::Result;
-use bald_elf::{SHF_ALLOC, SHF_LINK_ORDER, SHF_MERGE, SHT_PROGBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER, SHF_MERGE, SHT_PROGBITS};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{Deletions, Placement};

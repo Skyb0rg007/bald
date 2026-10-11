@@ -5,7 +5,7 @@ mod arch;
 
 use anyhow::{Result, bail};
 
-use bald_elf::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE, R_X86_64_SIZE32};
+use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE, R_X86_64_SIZE32};
 use bald_input_types::ObjectFile;
 use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_riscv64 as riscv64;
@@ -296,7 +296,7 @@ fn apply_relocations_arch<
         .dynamic
         .as_ref()
         .is_some_and(|dynamic| !dynamic.shared)
-        && obj.sections[shndx].sh_flags & bald_elf::SHF_EXECINSTR != 0;
+        && obj.sections[shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0;
     // DTP (what __tls_get_addr would return for offset 0) is the start of
     // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
     let dtp = layout.tls_vaddr as i64;
@@ -305,11 +305,11 @@ fn apply_relocations_arch<
     let mut merge_state = MergeState::new();
     let section_deletions = layout.deletions.section(job.section);
     let jump_flip = layout.x86_jump_flips.get(&job.section);
-    let arm_debug = ARM && obj.sections[shndx].sh_flags & bald_elf::SHF_ALLOC == 0;
+    let arm_debug = ARM && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
     // ld clears a non-allocated section's references to discarded
     // sections, to 1 in `.debug_ranges` and DWARF 4 `.debug_loc` (as lld
     // does) so a range or location list does not end early at a 0,0 pair.
-    let unallocated = obj.sections[shndx].sh_flags & bald_elf::SHF_ALLOC == 0;
+    let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
     let tombstone = i64::from(
         unallocated
             && matches!(
@@ -390,12 +390,12 @@ fn apply_relocations_arch<
             && !M68K
             && !is_merge
             && !layout.deletions.is_empty()
-            && obj.symbols[sym_idx].sym_type() == bald_elf::STT_SECTION
+            && obj.symbols[sym_idx].sym_type() == bald_elf_types::STT_SECTION
             && let Some(section) = obj.sym_real_section(sym_idx)
         {
-            let branch = rtype == bald_elf::R_X86_64_PLT32
-                || (rtype == bald_elf::R_X86_64_PC32
-                    && obj.sections[shndx].sh_flags & bald_elf::SHF_EXECINSTR != 0
+            let branch = rtype == bald_elf_types::R_X86_64_PLT32
+                || (rtype == bald_elf_types::R_X86_64_PC32
+                    && obj.sections[shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0
                     && off > 0
                     && (matches!(src.get(off - 1), Some(0xe8 | 0xe9))
                         || (off > 1
@@ -564,7 +564,7 @@ fn apply_relocations_arch<
             // A debug section's words are link-time values nothing loads or
             // relocates again: S + A, with none of the branch, GOT and
             // dynamic analysis an allocated word needs.
-            if arm_debug && rtype == bald_elf::R_ARM_ABS32 {
+            if arm_debug && rtype == bald_elf_types::R_ARM_ABS32 {
                 let word = dst
                     .get_mut(off..off + 4)
                     .ok_or_else(|| reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"))?;
@@ -576,7 +576,7 @@ fn apply_relocations_arch<
         }
 
         if X86
-            && (rtype == bald_elf::R_386_TLS_GD || rtype == bald_elf::R_386_TLS_LDM)
+            && (rtype == bald_elf_types::R_386_TLS_GD || rtype == bald_elf_types::R_386_TLS_LDM)
             && !layout.shared
             && let Some(call) = bald_output_apply_routing::i386_relaxed_tls(
                 obj,
@@ -590,7 +590,7 @@ fn apply_relocations_arch<
         {
             // The scan made the same decision and left out the slot and the
             // call's symbol; the call's relocation is consumed here.
-            if rtype == bald_elf::R_386_TLS_GD {
+            if rtype == bald_elf_types::R_386_TLS_GD {
                 bald_i386_tls::gd_to_le(dst, off, call, (s - tp) as i32);
             } else {
                 let block = (tp - layout.tls_vaddr as i64) as u32;

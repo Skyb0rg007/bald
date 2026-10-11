@@ -5,7 +5,7 @@
 //! for a link ld can make the same way, the files are byte for byte ld's.
 
 use anyhow::{Context, Result, bail};
-use bald_elf::SHF_ALLOC;
+use bald_elf_types::SHF_ALLOC;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::Placement;

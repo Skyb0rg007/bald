@@ -1,7 +1,8 @@
 //! i386 relocation demand scan.
 
 use anyhow::Result;
-use bald_elf::{
+use bald_elf_abi::Rela;
+use bald_elf_types::{
     R_386_8, R_386_16, R_386_32, R_386_32PLT, R_386_GOT32, R_386_GOT32X, R_386_GOTOFF, R_386_GOTPC,
     R_386_NONE, R_386_PC8, R_386_PC16, R_386_PC32, R_386_PLT32, R_386_SIZE32, R_386_TLS_GD,
     R_386_TLS_GD_32, R_386_TLS_GD_CALL, R_386_TLS_GD_POP, R_386_TLS_GD_PUSH, R_386_TLS_GOTIE,
@@ -9,7 +10,6 @@ use bald_elf::{
     R_386_TLS_LDM_POP, R_386_TLS_LDM_PUSH, R_386_TLS_LDO_32, R_386_TLS_LE, R_386_TLS_LE_32,
     SHF_WRITE,
 };
-use bald_elf_abi::Rela;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};

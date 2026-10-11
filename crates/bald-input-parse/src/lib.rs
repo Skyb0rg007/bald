@@ -4,14 +4,14 @@ use std::num::NonZeroU32;
 use anyhow::{Context, Result, bail};
 
 use bald_dynamic::validate_elf_string_table;
-use bald_elf::{
+use bald_elf_abi::{Ehdr, Shdr, Sym};
+use bald_elf_types::{
     Arch, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELFCLASS32, ELFDATA2MSB, ELFOSABI_GNU,
     ET_REL, GRP_COMDAT, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX,
     SHT_AARCH64_ATTRIBUTES, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE,
     SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
     SHT_SYMTAB_SHNDX,
 };
-use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf64_view::Elf64View;
 use bald_input_cache_format::Key;
 use bald_input_cache_state::{CacheRead, CacheRecorder};
@@ -385,7 +385,7 @@ fn parse_symbol_tables<'link>(
         // Prove both compact indices in one pass. Name access and placement
         // lookup downstream can then remain branch-free.
         for (i, symbol) in symbols.iter().enumerate() {
-            has_ifunc |= symbol.sym_type() == bald_elf::STT_GNU_IFUNC;
+            has_ifunc |= symbol.sym_type() == bald_elf_types::STT_GNU_IFUNC;
             if symbol.st_name as usize >= strtab.len() {
                 let offset = symbol.st_name;
                 bail!("{name}: symbol {i} name offset {offset} is outside its string table");
@@ -416,7 +416,7 @@ fn parse_symbol_tables<'link>(
             }
             // Merge-fragment GC roots fragments at such symbols; a file
             // with none skips that symbol walk.
-            if !has_merge_symbol && symbol.sym_type() != bald_elf::STT_SECTION {
+            if !has_merge_symbol && symbol.sym_type() != bald_elf_types::STT_SECTION {
                 // The walk reads each symbol's scattered section header.
                 if let Some(ahead) = symbols.get(i + 16)
                     && let Some(shdr) = headers.sections.get(usize::from(ahead.st_shndx))
@@ -447,7 +447,7 @@ fn names_merge_bytes(headers: Headers<'_>, symbol: &Sym, ext: Option<&u32>, strt
         index if index >= SHN_LORESERVE => return false,
         index => index as usize,
     };
-    let merge = bald_elf::SHF_MERGE | bald_elf::SHF_ALLOC;
+    let merge = bald_elf_types::SHF_MERGE | bald_elf_types::SHF_ALLOC;
     if headers
         .sections
         .get(shndx)
@@ -456,7 +456,7 @@ fn names_merge_bytes(headers: Headers<'_>, symbol: &Sym, ext: Option<&u32>, strt
         return false;
     }
     let name = &strtab[symbol.st_name as usize..];
-    let local = symbol.binding() == bald_elf::STB_LOCAL;
+    let local = symbol.binding() == bald_elf_types::STB_LOCAL;
     !(local && (name.first().is_none_or(|&byte| byte == 0) || name.starts_with(b".L")))
 }
 
@@ -821,7 +821,7 @@ fn object_parse_impl<'link>(
     {
         *class = SectionClass::of(shdr);
         if gc_names && class.alloc() {
-            may_have_link_order |= shdr.sh_flags & bald_elf::SHF_LINK_ORDER != 0;
+            may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
             let start = shdr.sh_name as usize;
             let name = length
                 .get()
@@ -831,7 +831,7 @@ fn object_parse_impl<'link>(
         }
         if class.copied() {
             copied_bytes = copied_bytes.saturating_add(shdr.sh_size);
-            if shdr.sh_flags & bald_elf::SHF_MERGE != 0 {
+            if shdr.sh_flags & bald_elf_types::SHF_MERGE != 0 {
                 merge_bytes = merge_bytes.saturating_add(shdr.sh_size);
             }
         }

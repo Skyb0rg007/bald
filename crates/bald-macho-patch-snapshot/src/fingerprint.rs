@@ -3,12 +3,12 @@
 //! fields the linker rewrites; everything else must hash the same.
 
 use bald_input_fingerprint::probe_hash;
-use bald_macho::{
+use bald_macho_input::{MachoObject, MachoSection};
+use bald_macho_types::{
     ARM64_RELOC_ADDEND, CPU_TYPE_ARM64, LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR,
     LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP, LOH_ARM64_ADRP_LDR, LOH_ARM64_ADRP_LDR_GOT,
     LOH_ARM64_ADRP_LDR_GOT_LDR, LOH_ARM64_ADRP_LDR_GOT_STR,
 };
-use bald_macho_input::{MachoObject, MachoSection};
 
 /// Every byte of the object but its sections' contents: the header, load
 /// commands, section headers, relocations, symbols, strings and hints, and

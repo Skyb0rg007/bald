@@ -5,15 +5,15 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_macho::{
+use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
+use bald_macho_names::NameId;
+use bald_macho_types::{
     ARM64_RELOC_BRANCH26, ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12,
     ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12,
     CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_X86_64_ALL, CPU_TYPE_ARM64, CPU_TYPE_X86_64, DylibCommand,
     LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, X86_64_RELOC_BRANCH,
     X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_TLV,
 };
-use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
-use bald_macho_names::NameId;
 
 const PAGEZERO_SIZE: u64 = 0x1_0000_0000;
 pub const SYMTAB_CMD_SIZE: u32 = 24;
@@ -427,7 +427,7 @@ pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
     const THREAD_LOCAL: [u32; 3] = [0x11, 0x12, 0x13];
     // 4-, 8- and 16-byte literal pools.
     const LITERALS: [u32; 3] = [3, 4, 0xe];
-    let kind = flags & bald_macho::SECTION_TYPE;
+    let kind = flags & bald_macho_types::SECTION_TYPE;
     // DWARF unwind: a patch adds its changed objects' frames, which
     // `__unwind_info` then names by offset.
     let frames = segname == "__TEXT" && sectname == "__eh_frame";
@@ -454,7 +454,7 @@ pub fn incremental_atom_slot(
     size: u64,
     frames_slack: u64,
 ) -> u64 {
-    if flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS != 0 {
+    if flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0 {
         return bald_input_types::incremental_slot_of(size);
     }
     // An object's pruned DWARF frames are one atom that grows and shrinks
@@ -467,7 +467,7 @@ pub fn incremental_atom_slot(
             (size + size * frames_slack / 1000 + 32).next_multiple_of(8)
         };
     }
-    let plain = matches!(flags & bald_macho::SECTION_TYPE, 0 | 1);
+    let plain = matches!(flags & bald_macho_types::SECTION_TYPE, 0 | 1);
     if size >= 4096 && plain && incremental_section(segname, sectname, flags) {
         (size + size / 8).next_multiple_of(16)
     } else {
@@ -533,7 +533,7 @@ pub fn incremental_reserve(section: &OutSec) -> u64 {
     if !incremental_section(&section.segname, &section.sectname, section.flags) {
         return 0;
     }
-    match section.flags & bald_macho::SECTION_TYPE {
+    match section.flags & bald_macho_types::SECTION_TYPE {
         0x11 | 0x12 => (section.size / 4).max(1 << 10).next_multiple_of(16),
         0x13 => (section.size / 4 / 24 + 32) * 24,
         // Enough, too, for the largest atom to move once: a C or C++

@@ -74,9 +74,9 @@ pub(crate) fn apply(
     // lld lists a dylib's allowable clients and ignores them elsewhere.
     let clients = (args.allowable_clients.iter())
         .filter(|_| matches!(kind, OutputKind::Dylib))
-        .map(|client| (bald_macho::LC_SUB_CLIENT, client.clone()));
+        .map(|client| (bald_macho_types::LC_SUB_CLIENT, client.clone()));
     let environment =
-        (args.dyld_env.iter()).map(|entry| (bald_macho::LC_DYLD_ENVIRONMENT, entry.clone()));
+        (args.dyld_env.iter()).map(|entry| (bald_macho_types::LC_DYLD_ENVIRONMENT, entry.clone()));
     Ok(Ld64 {
         no_pie,
         string_commands: clients.chain(environment).collect(),

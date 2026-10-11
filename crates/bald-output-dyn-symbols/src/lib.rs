@@ -3,11 +3,11 @@
 use std::ops::Range;
 
 use anyhow::{Context, Result, bail};
-use bald_elf::{
+use bald_elf_abi::{Sym, Sym32};
+use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC,
     STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
-use bald_elf_abi::{Sym, Sym32};
 use bald_error::InternalErrorExt as _;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SymbolSlot;

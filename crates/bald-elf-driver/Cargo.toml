@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-arena-seed = { path = "../bald-input-arena-seed" }
+bald-native-types = { path = "../bald-native-types" }
 bald-output-policy = { path = "../bald-output-policy" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-elf-prepare = { path = "../bald-elf-prepare" }

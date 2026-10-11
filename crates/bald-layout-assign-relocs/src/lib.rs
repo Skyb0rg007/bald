@@ -4,11 +4,11 @@ use anyhow::Result;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use bald_elf::{
+use bald_elf_abi::{Rela, Sym};
+use bald_elf_types::{
     Arch, EM_X86_64, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_JAL, R_X86_64_PC32, R_X86_64_PLT32,
     SHF_ALLOC, SHF_EXECINSTR, SHT_RELA, STB_LOCAL, STT_SECTION,
 };
-use bald_elf_abi::{Rela, Sym};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
@@ -147,7 +147,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     continue;
                 };
                 let sec_addr = outsecs[output_section.index()].addr;
-                let unallocated = obj.sections[shndx].sh_flags & bald_elf::SHF_ALLOC == 0;
+                let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
                 // Relaxation moved this section's bytes about: a surviving
                 // record points at where its instruction ended up, and a
                 // record whose instruction is gone is dropped.

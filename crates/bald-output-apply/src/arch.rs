@@ -2,7 +2,8 @@
 
 use anyhow::Result;
 
-use bald_elf::{
+use bald_elf_abi::Rela;
+use bald_elf_types::{
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_LD64_GOT_LO12_NC,
     R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21,
     R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC,
@@ -10,7 +11,6 @@ use bald_elf::{
     R_AARCH64_TLSGD_MOVW_G1, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
     R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
 };
-use bald_elf_abi::Rela;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::GotEntry;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
@@ -259,10 +259,10 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             )
         });
     let place_symbol =
-        sym_idx < obj.first_global && obj.symbols[sym_idx].sym_type() != bald_elf::STT_FUNC;
+        sym_idx < obj.first_global && obj.symbols[sym_idx].sym_type() != bald_elf_types::STT_FUNC;
     // An import's plain PLT entry (calls only) is no address the word
     // could hold: the loader fills it, as the dynamic writer decided.
-    let symbolic = rtype == bald_elf::R_ARM_ABS32
+    let symbolic = rtype == bald_elf_types::R_ARM_ABS32
         && layout.symbolic_word(
             obj,
             resolution,

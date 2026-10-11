@@ -1,7 +1,7 @@
 //! The GOT and the IFUNC sections (`.iplt`, `.igot`, `.rela.iplt`), and
 //! where a target's loader wants its `IRELATIVE` records.
 
-use bald_elf::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, SHT_REL, SHT_RELA};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, SHT_REL, SHT_RELA};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{GotTable, IPLT_ENTRY_SIZE, IfuncSections, IpltTable};

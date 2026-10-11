@@ -11,7 +11,7 @@
 //! unchanged state, and non-window bytes are the raw input copy.
 
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
-use bald_elf::{
+use bald_elf_types::{
     Arch, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_PREL16,
     R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_NONE,
     R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64,
@@ -127,7 +127,7 @@ fn gap_copies(
 /// relocation windows, whose input bytes the window hash covers. Anything
 /// unprovable counts as a change, which a window patch then rewrites.
 fn matches_output(
-    arch: bald_elf::Arch,
+    arch: bald_elf_types::Arch,
     sec: &SecFp,
     data: &[u8],
     job: Option<&(u64, u64)>,
@@ -171,7 +171,7 @@ fn matches_output(
 /// `matches_output` for a section relaxation shrank: each gap between
 /// windows is compared where the deletions moved it.
 fn matches_relaxed_output(
-    arch: bald_elf::Arch,
+    arch: bald_elf_types::Arch,
     sec: &SecFp,
     data: &[u8],
     job: Option<&(u64, u64)>,

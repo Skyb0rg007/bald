@@ -2,13 +2,13 @@
 
 use bald_aarch64_errata_types::PatchKind;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{
-    Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
-    NT_GNU_PROPERTY_TYPE_0, SHF_ALLOC, SHF_EXECINSTR,
-};
 use bald_elf_abi::{Elf32RangeError, Rel32, Rela, Rela32};
 use bald_elf_arch_dynamic::r_irelative;
 use bald_elf_byteorder::swap_records;
+use bald_elf_types::{
+    Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
+    NT_GNU_PROPERTY_TYPE_0, SHF_ALLOC, SHF_EXECINSTR,
+};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_records::{GnuProperty, Veneer};
 use bald_layout_script_types::ScriptWrite;
@@ -615,7 +615,7 @@ mod tests {
         let section = |name: &[u8], flags, addr, offset, size| OutputSection {
             name: name.into(),
             flags,
-            sh_type: bald_elf::SHT_PROGBITS,
+            sh_type: bald_elf_types::SHT_PROGBITS,
             align: 4,
             size,
             entsize: 0,
@@ -663,7 +663,7 @@ mod tests {
         let sections = [OutputSection {
             name: b".text".as_slice().into(),
             flags: SHF_ALLOC | SHF_EXECINSTR,
-            sh_type: bald_elf::SHT_PROGBITS,
+            sh_type: bald_elf_types::SHT_PROGBITS,
             align: 4,
             size: 256,
             entsize: 0,

@@ -9,7 +9,7 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-order = { path = "../bald-layout-script-order" }
 bald-layout-script-output = { path = "../bald-layout-script-output" }

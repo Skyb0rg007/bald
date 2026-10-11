@@ -1,5 +1,5 @@
-use bald_elf::SHF_STRINGS;
 use bald_elf_abi::Rela;
+use bald_elf_types::SHF_STRINGS;
 use bald_input_types::{InputSectionId, ObjectFile, SectionFold, SectionId};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

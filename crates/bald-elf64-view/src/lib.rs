@@ -11,8 +11,8 @@ use std::fmt;
 use std::ops::Range;
 
 use bald_binary_read::{FixedRecord, FixedRecordTable};
-use bald_elf::{ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, SHN_XINDEX, SHT_STRTAB};
 use bald_elf_abi::{Shdr, Sym};
+use bald_elf_types::{ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, SHN_XINDEX, SHT_STRTAB};
 
 const ELF64_HEADER_SIZE: usize = 64;
 const ELF64_SECTION_HEADER_SIZE: usize = std::mem::size_of::<Shdr>();

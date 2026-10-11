@@ -7,7 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-dynamic = { path = "../bald-dynamic" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }

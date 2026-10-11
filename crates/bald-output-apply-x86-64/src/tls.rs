@@ -155,7 +155,7 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
         && let Some(rewrite) =
             bald_reloc_scan::gottpoff_relaxable(rtype, src, rela.r_offset, addend)
     {
-        let apx = rtype == bald_elf::R_X86_64_CODE_4_GOTTPOFF;
+        let apx = rtype == bald_elf_types::R_X86_64_CODE_4_GOTTPOFF;
         bald_reloc_scan::rewrite_gottpoff(dst, off, src, rela.r_offset as usize, rewrite, apx);
         return put_i32(
             dst,
@@ -339,7 +339,7 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
             "GOT out of range",
         );
     }
-    let apx = rtype == bald_elf::R_X86_64_CODE_4_GOTPC32_TLSDESC;
+    let apx = rtype == bald_elf_types::R_X86_64_CODE_4_GOTPC32_TLSDESC;
     if !tlsdesc_relaxable(src, rela.r_offset, apx) {
         return Err(internal_reloc_err(
             obj,

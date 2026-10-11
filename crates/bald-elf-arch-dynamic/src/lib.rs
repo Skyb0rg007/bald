@@ -2,7 +2,7 @@
 //! types, PLT sizes and the DTV bias, for every target.
 //!
 //! These answers need every architecture's constants crate, so they live
-//! apart from `bald_elf::Arch`: an edit to one architecture's definitions
+//! apart from `bald_elf_types::Arch`: an edit to one architecture's definitions
 //! rebuilds the crates that write dynamic sections, not everything that
 //! reads ELF.
 //!
@@ -10,7 +10,14 @@
 //! one place that matches on the architecture; the accessors below read a
 //! field of the row.
 
-use bald_elf::{
+use bald_elf_loongarch as la;
+use bald_elf_m68k as m68k;
+use bald_elf_ppc32 as ppc32;
+use bald_elf_ppc64 as ppc64;
+use bald_elf_sh4 as sh4;
+use bald_elf_sparc64 as sparc;
+use bald_elf_sparc64_plt as sparc_plt;
+use bald_elf_types::{
     Arch, R_386_32, R_386_COPY, R_386_GLOB_DAT, R_386_IRELATIVE, R_386_JMP_SLOT, R_386_RELATIVE,
     R_386_TLS_DESC, R_386_TLS_DTPMOD32, R_386_TLS_DTPOFF32, R_386_TLS_TPOFF, R_390_64, R_390_COPY,
     R_390_GLOB_DAT, R_390_IRELATIVE, R_390_JMP_SLOT, R_390_RELATIVE, R_390_TLS_DTPMOD,
@@ -25,13 +32,6 @@ use bald_elf::{
     R_X86_64_DTPOFF64, R_X86_64_GLOB_DAT, R_X86_64_IRELATIVE, R_X86_64_JUMP_SLOT,
     R_X86_64_RELATIVE, R_X86_64_TLSDESC, R_X86_64_TPOFF64,
 };
-use bald_elf_loongarch as la;
-use bald_elf_m68k as m68k;
-use bald_elf_ppc32 as ppc32;
-use bald_elf_ppc64 as ppc64;
-use bald_elf_sh4 as sh4;
-use bald_elf_sparc64 as sparc;
-use bald_elf_sparc64_plt as sparc_plt;
 
 /// One target's dynamic-linking numbers.
 #[derive(Clone, Copy, Debug)]

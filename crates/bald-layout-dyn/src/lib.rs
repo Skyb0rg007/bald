@@ -7,9 +7,9 @@ use bald_layout_dyn_inputs::{inputs, relocations};
 
 use anyhow::Result;
 
-use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_PROGBITS};
 #[cfg(test)]
 use bald_elf_hash::{elf_hash, gnu_hash};
+use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_PROGBITS};
 use bald_input_types::{DsoId, FileRef, SectionRelocationId};
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
@@ -42,7 +42,7 @@ pub struct DynamicOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct DynamicOutputOptions<'a> {
-    pub arch: bald_elf::Arch,
+    pub arch: bald_elf_types::Arch,
     pub shared: bool,
     pub pie: bool,
     pub interp: &'a str,
@@ -264,7 +264,7 @@ pub fn build_dynamic_shape(
                 preemptible,
                 selection,
                 relr_provider: relr.provider,
-                mark_plt: opts.output.mark_plt && opts.output.arch == bald_elf::Arch::X86_64,
+                mark_plt: opts.output.mark_plt && opts.output.arch == bald_elf_types::Arch::X86_64,
             })?;
         metadata.ppc64_multi_toc = notoc_plt;
         DynamicMetadataState::Enabled(metadata)
@@ -280,7 +280,7 @@ pub fn build_dynamic_shape(
             preemptible: &info.preemptible,
             shared: info.shared,
             plt_map: match opts.output.arch {
-                bald_elf::Arch::Ppc64 | bald_elf::Arch::Ppc64V1 => &address_plts,
+                bald_elf_types::Arch::Ppc64 | bald_elf_types::Arch::Ppc64V1 => &address_plts,
                 arch if bald_reloc::plain_plts(arch) => &address_plts,
                 _ => &info.plt_map,
             },
@@ -356,7 +356,7 @@ pub fn build_dynamic_shape(
     // SPARC code reaches its GOT with a `sethi`/`add` of the distance from
     // the PC, which `sethi` zero-extends: the GOT must lie above the code,
     // with the writable data, even in a static image.
-    let writable = dyn_info.is_some() || opts.output.arch == bald_elf::Arch::Sparc64;
+    let writable = dyn_info.is_some() || opts.output.arch == bald_elf_types::Arch::Sparc64;
     let got_sec = configure_got_section(outsecs, &got, resolution, writable);
 
     Ok(DynShape {

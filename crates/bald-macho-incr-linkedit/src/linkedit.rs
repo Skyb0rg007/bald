@@ -6,13 +6,13 @@
 //! starts fit their room, the trie and the symbol table keep their offsets, and the overlay writes only the
 //! pages that change.
 
-use bald_macho::{N_STAB, N_TYPE, Nlist64};
 use bald_macho_ids::{ObjectId, OutputSectionId};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::{Overlay, PAGE};
 use bald_macho_incr_place::place::Mini;
 use bald_macho_incr_slots::NewSlots;
 use bald_macho_incr_state::StateView;
+use bald_macho_types::{N_STAB, N_TYPE, Nlist64};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fs::File;
 
@@ -361,7 +361,7 @@ pub fn rebuild(
         ] {
             for (name, mut symbol) in entries {
                 if !options.aliases.is_empty()
-                    && symbol.n_type & (N_STAB | bald_macho::N_EXT) == bald_macho::N_EXT
+                    && symbol.n_type & (N_STAB | bald_macho_types::N_EXT) == bald_macho_types::N_EXT
                 {
                     alias_targets.insert(name.clone(), symbol);
                 }
@@ -425,9 +425,14 @@ pub fn rebuild(
         undefined_index.insert(name.clone(), undefined.len() as u32);
         undefined.push(Nlist64 {
             n_strx: intern(name),
-            n_type: bald_macho::N_EXT,
+            n_type: bald_macho_types::N_EXT,
             n_sect: 0,
-            n_desc: (ordinal << 8) | if weak { bald_macho::N_WEAK_REF } else { 0 },
+            n_desc: (ordinal << 8)
+                | if weak {
+                    bald_macho_types::N_WEAK_REF
+                } else {
+                    0
+                },
             n_value: 0,
         });
     }
@@ -527,7 +532,7 @@ pub fn rebuild(
                 continue;
             };
             let section = &mini.out_secs[placement.out_sec.index()];
-            if section.flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS == 0 {
+            if section.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS == 0 {
                 continue;
             }
             let input = &object.sections[atom.index()];

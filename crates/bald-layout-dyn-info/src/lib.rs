@@ -19,7 +19,7 @@ use bald_resolve_types::Resolution;
 /// becoming an implicit dependency of symbol selection.
 #[derive(Clone, Copy)]
 pub struct DynInfoOptions<'a> {
-    pub arch: bald_elf::Arch,
+    pub arch: bald_elf_types::Arch,
     pub shared: bool,
     pub pie: bool,
     pub export_dynamic: bool,

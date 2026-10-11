@@ -1,13 +1,13 @@
 use std::mem::size_of;
 
-use bald_macho::{
+use bald_macho_dylib::parse_dylib_bytes;
+use bald_macho_input::parse_bytes;
+use bald_macho_types::{
     ARM64_RELOC_BRANCH26, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_SUBTYPE_ARM64_ALL,
     CPU_TYPE_ARM64, LC_SEGMENT_64, LC_SYMTAB, MH_DYLIB, MH_MAGIC_64, MH_OBJECT, MachHeader64,
     N_ABS, N_EXT, N_INDR, N_SECT, Nlist64, RelocationInfo, S_REGULAR, S_ZEROFILL, Section64,
     SegmentCommand64, SymtabCommand,
 };
-use bald_macho_dylib::parse_dylib_bytes;
-use bald_macho_input::parse_bytes;
 
 fn object_with_relocation(address: i32, section_type: u32) -> Vec<u8> {
     const COMMAND_SIZE: u32 = 72 + 80;

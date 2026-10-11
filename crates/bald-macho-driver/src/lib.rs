@@ -95,8 +95,11 @@ fn incremental_fits(objects: &[bald_macho_input::MachoObject<'_>], arm64: bool) 
             .filter(|symbol| !symbol.is_stab() && symbol.is_defined_sect())
             .count() as u64;
         for section in &object.sections {
-            let zerofill = matches!(section.flags & bald_macho::SECTION_TYPE, 0x1 | 0xc | 0x12);
-            if section.flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS != 0 {
+            let zerofill = matches!(
+                section.flags & bald_macho_types::SECTION_TYPE,
+                0x1 | 0xc | 0x12
+            );
+            if section.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0 {
                 code += bald_input_types::incremental_slot_of(section.size);
             } else if !zerofill {
                 image += section.size + section.size / 8;
@@ -383,7 +386,7 @@ fn link_inner(
     // branch islands: code it would spread past an arm64 branch's reach, or
     // an image past the size the writer takes, is laid out as a plain link.
     let incremental = incremental && {
-        let fits = incremental_fits(&objects, target_cputype == bald_macho::CPU_TYPE_ARM64);
+        let fits = incremental_fits(&objects, target_cputype == bald_macho_types::CPU_TYPE_ARM64);
         if !fits && stats {
             eprintln!("bald: the image is too large to keep incremental room; linked without it");
         }
@@ -591,7 +594,7 @@ fn link_inner(
         {
             for symbol in &mut object.symbols {
                 if symbol.is_ext() && symbol.is_defined_sect() {
-                    symbol.n_type |= bald_macho::N_PEXT;
+                    symbol.n_type |= bald_macho_types::N_PEXT;
                 }
             }
         }

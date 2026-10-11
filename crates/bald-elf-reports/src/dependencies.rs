@@ -5,7 +5,7 @@
 use std::io::Write;
 
 use anyhow::Result;
-use bald_elf::{SHF_MERGE, STB_WEAK};
+use bald_elf_types::{SHF_MERGE, STB_WEAK};
 use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;

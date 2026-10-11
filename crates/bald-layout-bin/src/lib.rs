@@ -11,7 +11,7 @@ mod sframe;
 use anyhow::Result;
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_RISCV_ATTRIBUTES};
+use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_RISCV_ATTRIBUTES};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId};
 use bald_layout_bin_attrs::merge_riscv_attributes;
@@ -398,16 +398,16 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     } else {
         let first = riscv_attribute_inputs[0];
         let machine = files[first.file().index()].e_machine;
-        let (attributes, name) = if machine == bald_elf::EM_AARCH64 {
+        let (attributes, name) = if machine == bald_elf_types::EM_AARCH64 {
             // Only the feature bits are understood: they are rebuilt from the
             // merged property, as GNU ld writes its merge of them.
             let big = files[first.file().index()].big_endian;
             let merged = bald_gnu_properties::aarch64_attributes(&gnu_properties, big);
             (merged, b".ARM.attributes".as_slice())
-        } else if machine == bald_elf::EM_ARM {
+        } else if machine == bald_elf_types::EM_ARM {
             let merged = bald_arm_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
             (merged, b".ARM.attributes".as_slice())
-        } else if machine == bald_elf::Arch::Ppc32.e_machine() {
+        } else if machine == bald_elf_types::Arch::Ppc32.e_machine() {
             let merged = bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
             (merged, b".gnu.attributes".as_slice())
         } else {
@@ -514,8 +514,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 )
             } else if opts.x86 {
                 (
-                    bald_elf::GNU_PROPERTY_X86_FEATURE_1_AND,
-                    bald_elf::GNU_PROPERTY_X86_FEATURE_1_IBT,
+                    bald_elf_types::GNU_PROPERTY_X86_FEATURE_1_AND,
+                    bald_elf_types::GNU_PROPERTY_X86_FEATURE_1_IBT,
                 )
             } else {
                 return false;

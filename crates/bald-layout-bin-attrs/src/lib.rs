@@ -9,7 +9,7 @@ use bald_binary_write::write_uleb128 as push_uleb;
 
 use anyhow::{Context, Result, bail};
 
-use bald_elf::{
+use bald_elf_types::{
     GNU_PROPERTY_UINT32_AND_HI, GNU_PROPERTY_UINT32_AND_LO, GNU_PROPERTY_UINT32_OR_HI,
     GNU_PROPERTY_UINT32_OR_LO, GNU_PROPERTY_X86_AND_HI, GNU_PROPERTY_X86_AND_LO,
     GNU_PROPERTY_X86_OR_AND_HI, GNU_PROPERTY_X86_OR_AND_LO, GNU_PROPERTY_X86_OR_HI,

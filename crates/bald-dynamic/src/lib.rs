@@ -8,13 +8,13 @@ use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_AND;
-use bald_elf::{
+use bald_elf_abi::{Dyn, Ehdr, Shdr, Sym, Verdaux, Verdef, valid_section_header_entsize};
+use bald_elf_types::{
     Arch, DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_SONAME, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB,
     EM_AARCH64, ET_DYN, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERSYM, SHT_NOTE,
     SHT_STRTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, VER_NDX_GLOBAL,
     VERSYM_HIDDEN, parse_gnu_properties,
 };
-use bald_elf_abi::{Dyn, Ehdr, Shdr, Sym, Verdaux, Verdef, valid_section_header_entsize};
 use bald_input_storage::LinkStorage;
 
 #[derive(Clone, Copy)]
@@ -40,7 +40,7 @@ pub struct DsoSym<'link> {
 fn unsupported_machine(name: &str, machine: u16) -> anyhow::Error {
     bald_error::unsupported(format!(
         "{name}: shared object has unsupported machine {machine} (bald links {})",
-        bald_elf::Arch::SUPPORTED_MACHINES
+        bald_elf_types::Arch::SUPPORTED_MACHINES
     ))
 }
 
@@ -411,7 +411,7 @@ impl<'link> SharedObject<'link> {
                         .with_context(|| format!("{name}: .dynamic strtab out of range"))?;
                     validate_elf_string_table(&name, strtab, ".dynamic string table")?;
                     for d in dyns {
-                        if d.d_tag == bald_elf::DT_NULL {
+                        if d.d_tag == bald_elf_types::DT_NULL {
                             break;
                         }
                         match d.d_tag {
@@ -475,8 +475,9 @@ impl<'link> SharedObject<'link> {
             soname,
             provides_relr_ver,
             e_machine: ehdr.e_machine,
-            elf32: ehdr.e_ident[bald_elf::EI_WIDENED_ELF32] == bald_elf::ELFCLASS32,
-            big_endian: ehdr.e_ident[bald_elf::EI_TRANSCODED_MSB] == bald_elf::ELFDATA2MSB,
+            elf32: ehdr.e_ident[bald_elf_types::EI_WIDENED_ELF32] == bald_elf_types::ELFCLASS32,
+            big_endian: ehdr.e_ident[bald_elf_types::EI_TRANSCODED_MSB]
+                == bald_elf_types::ELFDATA2MSB,
             e_flags: ehdr.e_flags,
             aarch64_features: aarch64_features(data, sections, ehdr),
             sections,
@@ -497,7 +498,7 @@ fn aarch64_features(data: &[u8], sections: &[Shdr], ehdr: &Ehdr) -> u32 {
     if ehdr.e_machine != EM_AARCH64 {
         return 0;
     }
-    let big = ehdr.e_ident[bald_elf::EI_TRANSCODED_MSB] == bald_elf::ELFDATA2MSB;
+    let big = ehdr.e_ident[bald_elf_types::EI_TRANSCODED_MSB] == bald_elf_types::ELFDATA2MSB;
     sections
         .iter()
         .filter(|shdr| shdr.sh_type == SHT_NOTE)

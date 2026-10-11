@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 
 use anyhow::{Context, Result};
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 use bald_layout_bin_script::power_of_two;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;

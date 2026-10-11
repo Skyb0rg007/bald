@@ -9,7 +9,7 @@ bald-cache-gc-codec = { path = "../bald-cache-gc-codec" }
 bald-gc-edges = { path = "../bald-gc-edges" }
 anyhow.workspace = true
 rayon.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }

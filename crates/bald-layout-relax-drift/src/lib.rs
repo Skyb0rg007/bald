@@ -45,7 +45,7 @@
 //! 4 on LoongArch), and so, by the rounding above, is every drift: whether a
 //! distance is suitably aligned does not change either.
 
-use bald_elf::{SHF_ALLOC, SHF_TLS};
+use bald_elf_types::{SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_types::Layout;
@@ -184,7 +184,7 @@ mod tests {
         OutputSection {
             name: name.as_bytes().into(),
             flags,
-            sh_type: bald_elf::SHT_PROGBITS,
+            sh_type: bald_elf_types::SHT_PROGBITS,
             align,
             size,
             entsize: 0,
@@ -212,8 +212,8 @@ mod tests {
 
     #[test]
     fn margins_follow_the_boundaries_between_the_two_places() {
-        let x = SHF_ALLOC | bald_elf::SHF_EXECINSTR;
-        let w = SHF_ALLOC | bald_elf::SHF_WRITE;
+        let x = SHF_ALLOC | bald_elf_types::SHF_EXECINSTR;
+        let w = SHF_ALLOC | bald_elf_types::SHF_WRITE;
         let outsecs = vec![
             section(".text", 0x1000, 0x800, 4, x),
             section(".plt", 0x1800, 0x40, 16, x),

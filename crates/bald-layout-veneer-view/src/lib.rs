@@ -1,6 +1,6 @@
 //! The view of a finished layout that range-extension thunk planning reads.
 
-use bald_elf::Arch;
+use bald_elf_types::Arch;
 use bald_layout_types::Layout;
 use bald_reloc_scan_ppc32::calls::Calls;
 use bald_resolve_types::Resolution;

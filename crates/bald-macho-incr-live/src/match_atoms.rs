@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 /// Whether a section's atoms are literals another object's may be folded
 /// into, so that a pinned one keeps its bytes.
 pub fn literal(flags: u32) -> bool {
-    matches!(flags & bald_macho::SECTION_TYPE, 2 | 3 | 4 | 0xe)
+    matches!(flags & bald_macho_types::SECTION_TYPE, 2 | 3 | 4 | 0xe)
 }
 
 /// The old atom each changed atom goes back to because a name it defines
@@ -132,7 +132,7 @@ pub fn literal_index(
             .entry(literal.to_vec())
             .or_insert(section.addr + at as u64);
     };
-    match section.flags & bald_macho::SECTION_TYPE {
+    match section.flags & bald_macho_types::SECTION_TYPE {
         2 => {
             let mut at = 0;
             for string in bytes.split_inclusive(|&byte| byte == 0) {

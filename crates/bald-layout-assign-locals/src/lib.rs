@@ -5,8 +5,8 @@ use std::mem::MaybeUninit;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-use bald_elf::{SHN_ABS, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding};
 use bald_elf_abi::Sym;
+use bald_elf_types::{SHN_ABS, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, InputSectionId, InputSymbolId, SymbolId, SymbolValue};
 use bald_layout_assign_state::PreparedLayout;
@@ -59,7 +59,7 @@ fn assembler_local(name_tail: &[u8]) -> bool {
 /// mostly assembler temporaries.
 #[inline]
 fn relaxing_machine(machine: u16) -> bool {
-    machine == bald_elf::EM_RISCV || machine == bald_elf::EM_LOONGARCH
+    machine == bald_elf_types::EM_RISCV || machine == bald_elf_types::EM_LOONGARCH
 }
 
 /// Locals per range when one file's are split across workers. Firefox's

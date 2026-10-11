@@ -1,6 +1,6 @@
 //! Relocation fields for ICF. Preserve opcodes, registers and input addends;
 //! only bits replaced by relocation application may be ignored.
-use bald_elf::{
+use bald_elf_types::{
     Arch, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC,
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
     R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_JUMP26,

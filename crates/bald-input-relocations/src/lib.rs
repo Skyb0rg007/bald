@@ -3,8 +3,8 @@
 pub mod lazy;
 
 use anyhow::{Context, Result, bail};
-use bald_elf::{SHF_ALLOC, SHT_CREL, SHT_REL, SHT_RELA};
 use bald_elf_abi::{Rela, Shdr};
+use bald_elf_types::{SHF_ALLOC, SHT_CREL, SHT_REL, SHT_RELA};
 use bald_input_storage::LinkStorage;
 use lazy::LazyRelocations;
 

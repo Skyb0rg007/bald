@@ -10,7 +10,6 @@
 //! way mold reads its `r_deltas`.
 
 use anyhow::{Result, bail};
-use bald_elf::{STB_WEAK, STT_SECTION, STT_TLS};
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::{
     ADDI_D, B, BL, PCADDI, R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL,
@@ -31,6 +30,7 @@ use bald_elf_loongarch::{
     R_LARCH_TLS_LE_LO12, R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20,
     d5k16, d10k16, hi20, higher20, highest12, is_jirl, j20, k12, k16, rd, rtype_name, with_rj,
 };
+use bald_elf_types::{STB_WEAK, STT_SECTION, STT_TLS};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};

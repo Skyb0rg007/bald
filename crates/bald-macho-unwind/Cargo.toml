@@ -7,7 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
-bald-macho = { path = "../bald-macho" }
+bald-macho-types = { path = "../bald-macho-types" }
 
 [lints]
 workspace = true

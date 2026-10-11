@@ -13,7 +13,7 @@ bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-macho = { path = "../bald-macho" }
+bald-macho-types = { path = "../bald-macho-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-ids = { path = "../bald-macho-ids" }

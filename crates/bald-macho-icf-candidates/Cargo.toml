@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-macho = { path = "../bald-macho" }
+bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-icf-types = { path = "../bald-macho-icf-types" }
 bald-macho-ids = { path = "../bald-macho-ids" }

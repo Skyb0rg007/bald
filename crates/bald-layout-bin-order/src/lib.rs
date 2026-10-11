@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_call_graph_types::NamedCallGraphEdge;
-use bald_elf::{SHT_CREL, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA};
+use bald_elf_types::{SHT_CREL, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};

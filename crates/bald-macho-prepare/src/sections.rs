@@ -107,8 +107,9 @@ pub fn merge(
         });
         let out = &mut output[index];
         out.align_pow2 = out.align_pow2.max(align_pow2);
-        out.flags |=
-            flags & (bald_macho::S_ATTR_PURE_INSTRUCTIONS | bald_macho::S_ATTR_SOME_INSTRUCTIONS);
+        out.flags |= flags
+            & (bald_macho_types::S_ATTR_PURE_INSTRUCTIONS
+                | bald_macho_types::S_ATTR_SOME_INSTRUCTIONS);
         let alignment = 1u64
             .checked_shl(align_pow2)
             .context("Mach-O input-section alignment exponent is too large")?;

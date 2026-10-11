@@ -4,7 +4,7 @@
 //! (`bald-reloc-scan-i386`), from the same predicates.
 
 use anyhow::Result;
-use bald_elf::{
+use bald_elf_types::{
     R_386_32, R_386_GOT32, R_386_GOT32X, R_386_PLT32, R_386_SIZE32, R_386_TLS_GD, R_386_TLS_GD_32,
     R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, SHF_ALLOC,
 };

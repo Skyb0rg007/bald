@@ -5,7 +5,7 @@ use rustc_hash::FxHashSet;
 
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_dynamic::SharedObject;
-use bald_elf::Arch;
+use bald_elf_types::Arch;
 use bald_input_types::FileRef;
 use bald_layout_options::{
     DynamicOptions, ImageOptions, Options, ScriptOptions, SectionOptions, SymbolOptions,

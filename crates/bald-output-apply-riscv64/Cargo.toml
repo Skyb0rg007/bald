@@ -13,7 +13,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }

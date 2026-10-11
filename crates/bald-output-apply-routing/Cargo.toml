@@ -7,7 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 bald-output-apply-m68k = { path = "../bald-output-apply-m68k" }
 bald-elf-s390x = { path = "../bald-elf-s390x" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-i386-tls = { path = "../bald-i386-tls" }
 bald-input-types = { path = "../bald-input-types" }

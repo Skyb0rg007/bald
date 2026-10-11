@@ -69,6 +69,15 @@ process-lifetime retention rather than leaked references.
   `bald-binary-write` provide checked decoding and common encodings.
 - `bald-elf-driver`, `bald-macho-driver`, `bald-pe-driver`, and `bald-wasm`
   coordinate the format-specific pipelines.
+- `bald-elf`, `bald-macho`, and `bald-pe` provide callable frontends and
+  standalone executables; `bald-wasm` provides its library and executable.
+  `bald` dispatches to these same frontends. The standalone packages depend
+  only on their format's linking pipeline, while sharing detection and readers.
+- `bald-native-runtime` owns native invocation setup and output/reporting
+  lifecycle; `bald-native-process` wraps one-shot startup and cleanup.
+  `bald-native-types` defines `Invocation`, `CliFailure`, `Completion`, and
+  backend capabilities; embedders import those types from this crate.
+- `bald-elf-types` and `bald-macho-types` define format constants and types.
 - `bald-pool` and `bald-performance-policy` control scheduling and measured
   phase thresholds. `bald-parallel-write` manages disjoint output ranges.
 - `bald-input-cache-*` and `bald-fast-relink-*` implement cache validation and

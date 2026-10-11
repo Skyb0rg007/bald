@@ -3,7 +3,7 @@
 
 use crate::Site;
 use anyhow::Result;
-use bald_elf::SHF_WRITE;
+use bald_elf_types::SHF_WRITE;
 use bald_input_types::{GlobalId, SectionRelocationId};
 use bald_layout_types::{GotEntry, GotTarget, ImportKind};
 use bald_reloc_scan::{ScanResult, TlsForm, pic_error, tls_form};

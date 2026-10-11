@@ -2,11 +2,11 @@ use anyhow::{Context, Result};
 use bald_script_expr::eval::SymbolSection;
 use rustc_hash::FxHashSet;
 
-use bald_elf::{
+use bald_elf_abi::Sym;
+use bald_elf_types::{
     SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK,
     STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
-use bald_elf_abi::Sym;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolValue};
 use bald_layout_assign_state::{PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::prep::GlobalPrep;

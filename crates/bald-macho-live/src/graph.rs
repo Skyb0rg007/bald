@@ -1,10 +1,10 @@
-use bald_macho::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo,
-    X86_64_RELOC_SUBTRACTOR,
-};
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
+use bald_macho_types::{
+    ARM64_RELOC_ADDEND, ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo,
+    X86_64_RELOC_SUBTRACTOR,
+};
 use bald_ragged_table::RaggedTable;
 
 use crate::unwind;

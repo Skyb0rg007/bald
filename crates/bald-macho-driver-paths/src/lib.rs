@@ -1,7 +1,7 @@
 use bald_input_cache_state as cache;
 use bald_input_load::InputContext;
-use bald_macho as macho;
 use bald_macho_core::Arch;
+use bald_macho_types as macho;
 use std::path::{Path, PathBuf};
 
 /// Where the toolchain's `libLTO.dylib` lives, when the driver did not say.

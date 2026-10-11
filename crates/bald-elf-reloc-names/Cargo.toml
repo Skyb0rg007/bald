@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-i386 = { path = "../bald-elf-i386" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }

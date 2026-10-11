@@ -72,13 +72,30 @@ cargo build --release # binary lands in target/release/bald
 scripts/bench.sh      # synthetic benchmark vs system linkers
 ```
 
+`bald` detects the native input format and also supports `--wasm`. For a
+standalone linker with only one format's linking pipeline, build its package:
+
+```
+cargo build --release -p bald-elf
+cargo build --release -p bald-macho
+cargo build --release -p bald-pe
+cargo build --release -p bald-wasm
+```
+
+Each package produces the executable of the same name. Native standalone
+linkers reject another native input format; their supported CPU architectures
+and host platforms are the same as the corresponding backend in `bald`.
+
 See [scripts/README.md](scripts/README.md) for the developer-tooling catalog
 and [fuzz/corpus/README.md](fuzz/corpus/README.md) for the coverage-guided
 parser corpora and their content-addressed filenames.
 
 The project is a cargo workspace of small crates, so release builds
 parallelize codegen and an edit recompiles only its crate and dependents.
-`crates/bald` is the CLI driver and owns the integration tests. The ELF
+`crates/bald` dispatches to the format frontends and owns the integration tests.
+`bald-native-runtime`, `bald-native-process`, and `bald-native-types` share
+invocation setup, process cleanup, and frontend capabilities. The ELF and
+Mach-O format definitions live in `bald-elf-types` and `bald-macho-types`. The ELF
 pipeline flows through the crate families elf → args/input → resolve → gc →
 layout-{types,bin,dyn} + reloc + eh-frame → layout → output-{apply,dyn} →
 output; the Mach-O and PE backends mirror it under `crates/bald-macho-*` and

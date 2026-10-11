@@ -5,7 +5,12 @@ pub mod eh_frame;
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
-use bald_macho::{
+use bald_macho_core::{
+    Arch, BUILD_VERSION_CMD_SIZE, DYSYMTAB_CMD_SIZE, SYMTAB_CMD_SIZE, checked_align_up,
+};
+use bald_macho_ids::{InputSectionId, OutputSectionId};
+use bald_macho_input::MachoObject;
+use bald_macho_types::{
     ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, BuildVersionCommand, DysymtabCommand,
     LC_BUILD_VERSION, LC_DYSYMTAB, LC_LINKER_OPTION, LC_SEGMENT_64, LC_SYMTAB, MH_MAGIC_64,
     MH_OBJECT, MH_SUBSECTIONS_VIA_SYMBOLS, MachHeader64, N_BNSYM, N_ENSYM, N_FUN, N_GSYM, N_OSO,
@@ -14,11 +19,6 @@ use bald_macho::{
     X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
     X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_UNSIGNED, to_name16,
 };
-use bald_macho_core::{
-    Arch, BUILD_VERSION_CMD_SIZE, DYSYMTAB_CMD_SIZE, SYMTAB_CMD_SIZE, checked_align_up,
-};
-use bald_macho_ids::{InputSectionId, OutputSectionId};
-use bald_macho_input::MachoObject;
 
 /// One merged output section.
 pub struct OutSect {

@@ -11,7 +11,7 @@ bald-args-common = { path = "../bald-args-common" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-dynamic = { path = "../bald-dynamic" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input = { path = "../bald-input" }
 bald-input-elf32 = { path = "../bald-input-elf32" }

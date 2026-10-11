@@ -3,8 +3,8 @@ use rayon::prelude::*;
 use std::cell::Cell;
 
 use bald_dynamic::{DsoRef, DsoRefKind};
-use bald_elf::STB_WEAK;
 use bald_elf_abi::Sym;
+use bald_elf_types::STB_WEAK;
 use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-layout-dyn-got = { path = "../bald-layout-dyn-got" }

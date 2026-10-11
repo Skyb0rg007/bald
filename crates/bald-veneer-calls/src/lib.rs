@@ -1,8 +1,8 @@
 //! The branch relocations of a laid-out image that range-extension thunks
 //! may serve: each one's site and target, found again in another layout.
 
-use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
 use bald_elf_arm::branch::thunk_target;
+use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
 use bald_input_types::{FileRef, GlobalId, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
@@ -183,7 +183,7 @@ pub fn file_calls(
                         value = entry;
                     }
                     let place = obj.symbols.get(sym).is_some_and(|s| {
-                        sym < obj.first_global && s.sym_type() != bald_elf::STT_FUNC
+                        sym < obj.first_global && s.sym_type() != bald_elf_types::STT_FUNC
                     });
                     let Some(target) = thunk_target(arm, rela.rtype(), value, rela.r_addend, place)
                     else {

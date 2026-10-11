@@ -4,12 +4,12 @@
 pub mod match_atoms;
 pub mod weak;
 
-use bald_macho::ARM64_RELOC_ADDEND;
 use bald_macho_core::Def;
 use bald_macho_ids::InputSectionId;
 use bald_macho_incr_state::{StateView, key};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
+use bald_macho_types::ARM64_RELOC_ADDEND;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Each atom's defined symbols, by index, in symbol-table order.
@@ -217,7 +217,7 @@ fn lsda_edges(object: &MachoObject<'static>) -> FxHashMap<usize, Vec<usize>> {
         if section.sectname != "__compact_unwind" {
             continue;
         }
-        let by_field: FxHashMap<i32, &bald_macho::RelocationInfo> = (section.relocs.iter())
+        let by_field: FxHashMap<i32, &bald_macho_types::RelocationInfo> = (section.relocs.iter())
             .rev()
             .map(|relocation| (relocation.r_address, relocation))
             .collect();

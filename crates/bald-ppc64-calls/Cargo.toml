@@ -7,7 +7,7 @@ edition.workspace = true
 bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-input-types = { path = "../bald-input-types" }

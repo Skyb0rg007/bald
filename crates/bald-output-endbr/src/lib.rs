@@ -11,7 +11,7 @@
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 
-use bald_elf::{
+use bald_elf_types::{
     Arch, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_X86_64_PLT32, R_X86_64_PLTOFF64, SHF_ALLOC,
     SHF_EXECINSTR, STB_LOCAL, STT_FUNC, STT_SECTION,
 };

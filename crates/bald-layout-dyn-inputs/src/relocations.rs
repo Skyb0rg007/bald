@@ -1,7 +1,7 @@
 use anyhow::Result;
 use rayon::prelude::*;
 
-use bald_elf::SHF_WRITE;
+use bald_elf_types::SHF_WRITE;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolId};
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
@@ -68,7 +68,7 @@ pub fn count_abs64_dynamic_relocations(
     abs64_sites: &[Vec<SectionRelocationId>],
     pic: bool,
     relr_word: Option<u64>,
-    arch: bald_elf::Arch,
+    arch: bald_elf_types::Arch,
 ) -> Result<DynamicRelocCounts> {
     if !pic && !dynamic_present {
         return Ok(DynamicRelocCounts::default());
@@ -117,7 +117,7 @@ pub fn count_abs64_dynamic_relocations(
                     counts.symbolic += 1;
                     true
                 } else if pic
-                    && arch == bald_elf::Arch::X86
+                    && arch == bald_elf_types::Arch::X86
                     && irelative_site(object, resolution, global_flags, target).is_some()
                 {
                     // An R_386_IRELATIVE record, after the RELATIVE prefix.
@@ -154,7 +154,7 @@ pub fn count_abs64_dynamic_relocations(
 pub fn refuse_textrel(
     files: &[FileRef],
     first_textrel: Option<(usize, SectionRelocationId)>,
-    arch: bald_elf::Arch,
+    arch: bald_elf_types::Arch,
 ) -> Result<()> {
     let Some((file_idx, site)) = first_textrel else {
         return Ok(());
@@ -166,9 +166,9 @@ pub fn refuse_textrel(
             let rela = &relas[site.relocation().index()];
             let symbol = &object.symbols[rela.sym() as usize];
             let name = String::from_utf8_lossy(object.sym_name(symbol)).into_owned();
-            let target = if symbol.binding() != bald_elf::STB_LOCAL {
+            let target = if symbol.binding() != bald_elf_types::STB_LOCAL {
                 format!("symbol `{name}'")
-            } else if symbol.sym_type() == bald_elf::STT_SECTION || name.is_empty() {
+            } else if symbol.sym_type() == bald_elf_types::STT_SECTION || name.is_empty() {
                 "local symbol".to_owned()
             } else {
                 format!("local symbol `{name}'")

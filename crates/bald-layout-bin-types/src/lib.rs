@@ -118,7 +118,7 @@ impl<'link> Bin<'link> {
     /// a binning decides can differ. `false` (and this binning is unusable)
     /// when `core` places a section elsewhere.
     pub fn graft_code(&mut self, core: &BinCore<'link>) -> bool {
-        use bald_elf::SHF_EXECINSTR;
+        use bald_elf_types::SHF_EXECINSTR;
         use rayon::prelude::*;
         let code: Vec<bool> = core
             .outsecs

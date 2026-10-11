@@ -52,7 +52,7 @@ pub fn bin_finish_options<'opts>(
         cet: opts.image.cet,
         x86: matches!(
             opts.target.arch,
-            bald_elf::Arch::X86_64 | bald_elf::Arch::X86
+            bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
         ),
         aarch64: opts.target.arch.is_aarch64(),
         sframe_relocation: bald_sframe::start_relocation(opts.target.arch)
@@ -176,7 +176,7 @@ where
             ibt_plt: opts.image.cet.ibt_plt
                 && matches!(
                     opts.target.arch,
-                    bald_elf::Arch::X86_64 | bald_elf::Arch::X86
+                    bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
                 ),
             pac_plt: opts.image.cet.pac_plt && opts.target.arch.is_aarch64(),
             spare_dynamic_tags: opts.dynamic.spare_dynamic_tags,

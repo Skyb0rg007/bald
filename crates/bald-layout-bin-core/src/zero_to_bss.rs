@@ -1,7 +1,7 @@
 //! `--zero-to-bss`: move converted sections out of their data section.
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::SHT_NOBITS;
+use bald_elf_types::SHT_NOBITS;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_types::BinCore;
 use bald_layout_merge_types::OutputSectionId;

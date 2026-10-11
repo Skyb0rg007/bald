@@ -5,11 +5,6 @@ use bald_binary_read::{read_u32_le, read_u64_le};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use bald_macho::{
-    RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, UNWIND_ARM64_MODE_DWARF,
-    UNWIND_DWARF_OFFSET_MASK, UNWIND_HAS_LSDA, UNWIND_IS_NOT_FUNCTION_START, UNWIND_MODE_MASK,
-    UNWIND_PERSONALITY_MASK, UNWIND_PERSONALITY_SHIFT, UNWIND_X86_64_MODE_DWARF,
-};
 use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec};
 use bald_macho_ids::{
     InputSectionId, InputSymbolId, ObjectId, OutputSectionId, PersonalityId, SymbolId,
@@ -17,6 +12,11 @@ use bald_macho_ids::{
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{final_addr, section_out_addr};
+use bald_macho_types::{
+    RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, UNWIND_ARM64_MODE_DWARF,
+    UNWIND_DWARF_OFFSET_MASK, UNWIND_HAS_LSDA, UNWIND_IS_NOT_FUNCTION_START, UNWIND_MODE_MASK,
+    UNWIND_PERSONALITY_MASK, UNWIND_PERSONALITY_SHIFT, UNWIND_X86_64_MODE_DWARF,
+};
 use bald_macho_unwind::{Fde, UnwindEntry};
 
 struct CuResolver<'a> {

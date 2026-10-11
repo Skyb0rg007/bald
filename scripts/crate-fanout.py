@@ -7,7 +7,7 @@ and build dependencies count; dev-dependencies do not.
 
     crate-fanout.py                     the 20 crates with the largest fan-out
     crate-fanout.py --top 50
-    crate-fanout.py --crate bald-elf-m68k --crate bald-elf
+    crate-fanout.py --crate bald-elf-m68k --crate bald-elf-types
     crate-fanout.py --dependents bald-elf-m68k   who rebuilds, by name
     crate-fanout.py --why bald-layout-types      direct deps and dependents
 """

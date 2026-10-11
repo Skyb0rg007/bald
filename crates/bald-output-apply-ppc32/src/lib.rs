@@ -11,7 +11,6 @@
 //! planned for it.
 
 use anyhow::{Result, bail};
-use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, STB_WEAK, STT_TLS};
 use bald_elf_ppc32::{
     BRANCH_RANGE, DTP_OFFSET, R_PPC_ADDR14, R_PPC_ADDR14_BRNTAKEN, R_PPC_ADDR14_BRTAKEN,
     R_PPC_ADDR16, R_PPC_ADDR16_HA, R_PPC_ADDR16_HI, R_PPC_ADDR16_LO, R_PPC_ADDR24, R_PPC_ADDR30,
@@ -26,6 +25,7 @@ use bald_elf_ppc32::{
     R_PPC_REL32, R_PPC_TLS, R_PPC_TLSGD, R_PPC_TLSLD, R_PPC_TPREL16, R_PPC_TPREL16_HA,
     R_PPC_TPREL16_HI, R_PPC_TPREL16_LO, R_PPC_UADDR16, R_PPC_UADDR32, ha, hi, lo,
 };
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, STB_WEAK, STT_TLS};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};

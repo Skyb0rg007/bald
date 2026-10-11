@@ -15,7 +15,7 @@
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
-use bald_elf::SHF_ALLOC;
+use bald_elf_types::SHF_ALLOC;
 use bald_layout_bin_script::replay_script_section;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, ehdr_size, phdr_size};
@@ -101,7 +101,7 @@ pub fn assign(
     extras: u64,
     // The output's ELF class decides how big the headers a PHDRS command
     // reserves room for are.
-    arch: bald_elf::Arch,
+    arch: bald_elf_types::Arch,
 ) -> Result<Assigned> {
     let AssignInputs {
         sections: sc,
@@ -136,7 +136,9 @@ pub fn assign(
             // the section by its flags — unless its own name says note.
             let host = &mut outsecs[plan.out_sec.index()];
             host.sh_type = match bald_layout_bin_script::linker_made_type(first.name) {
-                bald_elf::SHT_NOTE if !host.name.starts_with(b".note.") => bald_elf::SHT_PROGBITS,
+                bald_elf_types::SHT_NOTE if !host.name.starts_with(b".note.") => {
+                    bald_elf_types::SHT_PROGBITS
+                }
                 sh_type => sh_type,
             };
         }

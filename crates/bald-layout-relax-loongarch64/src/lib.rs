@@ -35,13 +35,13 @@
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 
-use bald_elf::SHF_EXECINSTR;
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::{
     R_LARCH_ALIGN, R_LARCH_CALL36, R_LARCH_GOT_PC_HI20, R_LARCH_PCALA_HI20, R_LARCH_TLS_DESC_LD,
     R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_LE_ADD_R,
     R_LARCH_TLS_LE_HI20_R, rd,
 };
+use bald_elf_types::SHF_EXECINSTR;
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolId, SymbolValue,
 };
@@ -156,7 +156,7 @@ impl Section<'_, '_, '_> {
         }
         // A section symbol's offset into code moves as that code shrinks;
         // gas names code by labels, so leave the rare exception unrelaxed.
-        if s.sym_type() == bald_elf::STT_SECTION
+        if s.sym_type() == bald_elf_types::STT_SECTION
             && self
                 .obj
                 .sym_real_section(sym)

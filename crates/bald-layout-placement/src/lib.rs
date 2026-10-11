@@ -18,16 +18,16 @@ const SHDR_SIZE: u64 = 64;
 /// classes differ. Keeping them as functions of the architecture — rather
 /// than a second set of constants — means a 32-bit link cannot silently use
 /// a 64-bit size somewhere the compiler would not notice.
-pub const fn ehdr_size(arch: bald_elf::Arch) -> u64 {
+pub const fn ehdr_size(arch: bald_elf_types::Arch) -> u64 {
     if arch.is_32bit() { 52 } else { EHDR_SIZE }
 }
-pub const fn phdr_size(arch: bald_elf::Arch) -> u64 {
+pub const fn phdr_size(arch: bald_elf_types::Arch) -> u64 {
     if arch.is_32bit() { 32 } else { PHDR_SIZE }
 }
-pub const fn shdr_size(arch: bald_elf::Arch) -> u64 {
+pub const fn shdr_size(arch: bald_elf_types::Arch) -> u64 {
     if arch.is_32bit() { 40 } else { SHDR_SIZE }
 }
-pub const fn sym_size(arch: bald_elf::Arch) -> u64 {
+pub const fn sym_size(arch: bald_elf_types::Arch) -> u64 {
     if arch.is_32bit() { 16 } else { 24 }
 }
 

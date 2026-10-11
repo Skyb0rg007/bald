@@ -1,8 +1,8 @@
 //! Extern subtractor pairs for the `__eh_frame` pointers of `-r` output.
 
 use anyhow::{Context, Result};
-use bald_macho::{N_SECT, Nlist64, RelocationInfo};
 use bald_macho_core::{Arch, read_field, write_field};
+use bald_macho_types::{N_SECT, Nlist64, RelocationInfo};
 use rustc_hash::FxHashMap;
 
 use crate::{OutSect, Strtab, is_subtractor};

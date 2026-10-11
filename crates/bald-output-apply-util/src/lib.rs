@@ -1,6 +1,6 @@
 //! Low-level stores, range checks, and relocation widths.
 
-use bald_elf::{
+use bald_elf_types::{
     R_X86_64_8, R_X86_64_16, R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64,
     R_X86_64_GOTPC64, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC64, R_X86_64_PLTOFF64,
     R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL, R_X86_64_TPOFF64,
@@ -120,7 +120,7 @@ pub fn check_i32(v: i64) -> std::result::Result<(), I32Overflow> {
 #[cfg(test)]
 mod tests {
     use super::reloc_width;
-    use bald_elf::{
+    use bald_elf_types::{
         R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64, R_X86_64_GOTPC64,
         R_X86_64_PC64, R_X86_64_PLTOFF64, R_X86_64_SIZE64, R_X86_64_TPOFF64,
     };

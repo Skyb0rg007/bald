@@ -1,6 +1,6 @@
 use anyhow::Result;
-use bald_elf::R_X86_64_CODE_4_GOTPCRELX;
-use bald_elf::SHF_EXECINSTR;
+use bald_elf_types::R_X86_64_CODE_4_GOTPCRELX;
+use bald_elf_types::SHF_EXECINSTR;
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
 use bald_reloc_scan::{

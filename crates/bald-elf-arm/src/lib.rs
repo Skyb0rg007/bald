@@ -71,20 +71,20 @@ pub fn rtype_name(rtype: u32) -> String {
     let name = match rtype {
         R_ARM_NONE => "R_ARM_NONE",
         R_ARM_PC24 => "R_ARM_PC24",
-        bald_elf::R_ARM_ABS32 => "R_ARM_ABS32",
+        bald_elf_types::R_ARM_ABS32 => "R_ARM_ABS32",
         R_ARM_REL32 => "R_ARM_REL32",
         R_ARM_ABS16 => "R_ARM_ABS16",
         R_ARM_ABS8 => "R_ARM_ABS8",
         R_ARM_THM_CALL => "R_ARM_THM_CALL",
-        bald_elf::R_ARM_TLS_DESC => "R_ARM_TLS_DESC",
-        bald_elf::R_ARM_TLS_DTPMOD32 => "R_ARM_TLS_DTPMOD32",
-        bald_elf::R_ARM_TLS_DTPOFF32 => "R_ARM_TLS_DTPOFF32",
-        bald_elf::R_ARM_TLS_TPOFF32 => "R_ARM_TLS_TPOFF32",
-        bald_elf::R_ARM_COPY => "R_ARM_COPY",
-        bald_elf::R_ARM_GLOB_DAT => "R_ARM_GLOB_DAT",
-        bald_elf::R_ARM_JUMP_SLOT => "R_ARM_JUMP_SLOT",
-        bald_elf::R_ARM_RELATIVE => "R_ARM_RELATIVE",
-        bald_elf::R_ARM_IRELATIVE => "R_ARM_IRELATIVE",
+        bald_elf_types::R_ARM_TLS_DESC => "R_ARM_TLS_DESC",
+        bald_elf_types::R_ARM_TLS_DTPMOD32 => "R_ARM_TLS_DTPMOD32",
+        bald_elf_types::R_ARM_TLS_DTPOFF32 => "R_ARM_TLS_DTPOFF32",
+        bald_elf_types::R_ARM_TLS_TPOFF32 => "R_ARM_TLS_TPOFF32",
+        bald_elf_types::R_ARM_COPY => "R_ARM_COPY",
+        bald_elf_types::R_ARM_GLOB_DAT => "R_ARM_GLOB_DAT",
+        bald_elf_types::R_ARM_JUMP_SLOT => "R_ARM_JUMP_SLOT",
+        bald_elf_types::R_ARM_RELATIVE => "R_ARM_RELATIVE",
+        bald_elf_types::R_ARM_IRELATIVE => "R_ARM_IRELATIVE",
         R_ARM_GOTOFF32 => "R_ARM_GOTOFF32",
         R_ARM_BASE_PREL => "R_ARM_BASE_PREL",
         R_ARM_GOT_BREL => "R_ARM_GOT_BREL",
@@ -154,7 +154,7 @@ pub enum Field {
 pub fn field(rtype: u32) -> Option<Field> {
     Some(match rtype {
         R_ARM_NONE | R_ARM_V4BX => Field::None,
-        bald_elf::R_ARM_ABS32
+        bald_elf_types::R_ARM_ABS32
         | R_ARM_REL32
         | R_ARM_BASE_PREL
         | R_ARM_GOTOFF32

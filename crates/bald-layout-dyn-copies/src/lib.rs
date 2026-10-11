@@ -5,7 +5,7 @@ use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
 use bald_input_types::GlobalId;
 use bald_layout_dyn_select::EffectiveDynamic;
 use bald_layout_script_types::OutSecs;

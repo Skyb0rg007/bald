@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bald_elf::{Arch, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_X86_64_PLT32, STT_SECTION};
+use bald_elf_types::{Arch, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_X86_64_PLT32, STT_SECTION};
 use bald_input_types::FileRef;
 use bald_layout_types::Layout;
 use bald_output_apply_types::RelocationLayout;
@@ -123,7 +123,7 @@ pub(super) fn rewrite(
                     out.addr == symbol.st_value
                         && destination >= out.addr
                         && destination - out.addr < out.size
-                        && out.flags & bald_elf::SHF_ALLOC != 0
+                        && out.flags & bald_elf_types::SHF_ALLOC != 0
                 })
             });
             let (symbol, base) = anchor.map_or((0, 0), |(index, symbol)| (*index, symbol.st_value));

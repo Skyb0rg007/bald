@@ -3,7 +3,8 @@
 //! refusal, by name, for every type the AArch64 writer does not carry out.
 
 use anyhow::{Result, bail};
-use bald_elf::{
+use bald_elf_abi::Rela;
+use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC,
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
     R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_JUMP26,
@@ -20,7 +21,6 @@ use bald_elf::{
     R_AARCH64_TLSLE_ADD_TPREL_LO12, R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TSTBR14,
     SHF_WRITE,
 };
-use bald_elf_abi::Rela;
 use bald_input_types::{FileId, ObjectFile, SymbolId};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
@@ -52,7 +52,7 @@ pub fn scan_file_aarch64(
 
 /// A relocation's name, for the scan's diagnostics.
 fn rtype_name(rtype: u32) -> String {
-    bald_elf_reloc_names::rtype_name(bald_elf::Arch::Aarch64, rtype)
+    bald_elf_reloc_names::rtype_name(bald_elf_types::Arch::Aarch64, rtype)
 }
 
 /// Non-alloc sections (debug info) resolve to link-time values only; their

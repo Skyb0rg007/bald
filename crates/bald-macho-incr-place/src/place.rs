@@ -109,7 +109,7 @@ pub fn parse(changed: &[Changed]) -> Result<Vec<MachoObject<'static>>, Refusal> 
         .map_err(|error| Refusal::Fail(error.to_string()))?;
     if objects
         .iter()
-        .any(|object| object.cputype != bald_macho::CPU_TYPE_ARM64)
+        .any(|object| object.cputype != bald_macho_types::CPU_TYPE_ARM64)
     {
         return fail("a changed object is not arm64");
     }
@@ -343,7 +343,7 @@ pub fn prepare(
             } else if let Some(&ordinal) = new_imports.get(&spelled) {
                 imports.names.insert(name);
                 import_ordinal.insert(name, DylibOrdinal::from_raw(ordinal));
-                if symbol.n_desc & bald_macho::N_WEAK_REF != 0 {
+                if symbol.n_desc & bald_macho_types::N_WEAK_REF != 0 {
                     weak_imports.insert(name);
                 }
             } else {
@@ -415,7 +415,10 @@ pub fn prepare(
         .map(|index| {
             let section = state.section(index);
             OutSec {
-                zerofill: matches!(section.flags & bald_macho::SECTION_TYPE, 0x1 | 0xc | 0x12),
+                zerofill: matches!(
+                    section.flags & bald_macho_types::SECTION_TYPE,
+                    0x1 | 0xc | 0x12
+                ),
                 segname: section.segname,
                 sectname: section.sectname,
                 flags: section.flags,
@@ -636,7 +639,8 @@ pub fn prepare(
         let code = placements
             .get(AtomId::new(obj, sect))
             .is_some_and(|placement| {
-                out_secs[placement.out_sec.index()].flags & bald_macho::S_ATTR_PURE_INSTRUCTIONS
+                out_secs[placement.out_sec.index()].flags
+                    & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS
                     != 0
             });
         let room = if global.flags & GlobalState::THUNK != 0 {

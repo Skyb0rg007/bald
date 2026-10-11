@@ -4,6 +4,15 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-native-runtime = { path = "../bald-native-runtime" }
+bald-native-types = { path = "../bald-native-types" }
+bald-native-process = { path = "../bald-native-process" }
+bald-input-format = { path = "../bald-input-format" }
+bald-error = { path = "../bald-error" }
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-elf-driver = { path = "../bald-elf-driver" }
+bald-args-elf = { path = "../bald-args-elf" }
+bald-driver-reports = { path = "../bald-driver-reports" }
 
 [lints]
 workspace = true

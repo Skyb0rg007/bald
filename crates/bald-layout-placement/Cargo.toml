@@ -8,7 +8,7 @@ bytemuck.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-parallel-write = { path = "../bald-parallel-write" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 

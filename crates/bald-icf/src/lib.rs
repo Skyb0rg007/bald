@@ -21,7 +21,7 @@
 
 use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
-use bald_elf::Arch;
+use bald_elf_types::Arch;
 use bald_icf_candidates::{
     AddressSignificance, CandidateContext, GlobalTargets, RelocationContext, build_candidate,
     collect_candidates, fde_index,

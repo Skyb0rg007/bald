@@ -8,7 +8,7 @@ use bald_args_elf::{
 };
 use bald_args_types::Args;
 
-use bald_elf::{DF_1_GROUP, DF_1_ORIGIN, DF_ORIGIN};
+use bald_elf_types::{DF_1_GROUP, DF_1_ORIGIN, DF_ORIGIN};
 
 use bald_args::parse;
 

@@ -7,7 +7,7 @@ edition.workspace = true
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 
 [lints]
 workspace = true

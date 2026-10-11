@@ -10,7 +10,7 @@ bytemuck.workspace = true
 hashbrown.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

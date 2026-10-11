@@ -6,7 +6,7 @@
 //! symbol assignments but before an assignment to `.`, which belongs to the
 //! next section.
 
-use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_REL, SHT_RELA};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_REL, SHT_RELA};
 use bald_layout_merge_types::OutputSection;
 use bald_script_sections::{Command, SecCommand, Sections};
 

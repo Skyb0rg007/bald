@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, bail};
 
-use bald_elf::{
+use bald_elf_abi::{Rela, Shdr, Sym};
+use bald_elf_types::{
     Arch, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL, STB_WEAK,
 };
-use bald_elf_abi::{Rela, Shdr, Sym};
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_relocations::lazy::{LazyRelocations, ScratchRelocations};
 use bald_input_storage::LinkStorage;

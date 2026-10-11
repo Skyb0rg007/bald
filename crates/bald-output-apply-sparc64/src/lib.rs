@@ -16,7 +16,6 @@
 //! a `GOTDATA_OP` load keeps its GOT slot.
 
 use anyhow::{Result, bail};
-use bald_elf::{STB_WEAK, STT_TLS};
 use bald_elf_sparc64::{
     NOP, R_SPARC_5, R_SPARC_6, R_SPARC_7, R_SPARC_8, R_SPARC_10, R_SPARC_11, R_SPARC_13,
     R_SPARC_16, R_SPARC_22, R_SPARC_32, R_SPARC_64, R_SPARC_DISP8, R_SPARC_DISP16, R_SPARC_DISP32,
@@ -35,6 +34,7 @@ use bald_elf_sparc64::{
     R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22, R_SPARC_WDISP30, R_SPARC_WPLT30, r_type,
     rtype_name, type_data,
 };
+use bald_elf_types::{STB_WEAK, STT_TLS};
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};

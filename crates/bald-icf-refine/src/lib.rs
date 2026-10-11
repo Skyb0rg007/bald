@@ -1,4 +1,4 @@
-use bald_elf::{Arch, SHF_EXECINSTR};
+use bald_elf_types::{Arch, SHF_EXECINSTR};
 use bald_icf_relocations::{field, preserved};
 use bald_icf_types::{Cand, FdeRef, Target, fde_identity_end, h, merge_fragment};
 use bald_input_types::{FileRef, ObjectFile, SectionId};

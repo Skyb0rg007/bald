@@ -6,8 +6,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE};
 use bald_elf_abi::Phdr;
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE};
 use bald_input_types::FileRef;
 use bald_layout_assign_state::{
     Prepared, PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSymbols,

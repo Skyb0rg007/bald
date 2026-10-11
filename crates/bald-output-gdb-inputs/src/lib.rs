@@ -6,10 +6,10 @@
 //! instead of being written to the output and read back.
 
 use anyhow::{Context, Result, bail};
-use bald_elf::{
+use bald_elf_abi::Rela;
+use bald_elf_types::{
     Arch, R_AARCH64_ABS32, R_AARCH64_ABS64, R_RISCV_32, R_RISCV_64, R_X86_64_32, R_X86_64_64,
 };
-use bald_elf_abi::Rela;
 use bald_input_types::{FileRef, ObjectFile, SymbolId, SymbolValue};
 use bald_layout_bin_names::{
     DebugOutput, SectionDisposition, decompressed_debug_suffix, is_gnu_pubnames_section,

@@ -1,11 +1,11 @@
 //! Mach-O atom splitting and ICF mode types.
 
-use bald_macho::{
+use bald_macho_ids::{AtomId, InputSectionId};
+use bald_macho_input::{MachoObject, MachoSection};
+use bald_macho_types::{
     ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, N_ALT_ENTRY, N_WEAK_REF, RelocationInfo,
     S_ATTR_PURE_INSTRUCTIONS,
 };
-use bald_macho_ids::{AtomId, InputSectionId};
-use bald_macho_input::{MachoObject, MachoSection};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -171,7 +171,7 @@ enum Narrow {
 }
 
 impl Narrow {
-    fn wants(self, obj: &MachoObject, symbol: &bald_macho::Nlist64) -> bool {
+    fn wants(self, obj: &MachoObject, symbol: &bald_macho_types::Nlist64) -> bool {
         let weak = symbol.is_ext() && symbol.is_weak_def();
         match self {
             Self::Weak => weak,
@@ -573,10 +573,10 @@ mod tests {
     #[test]
     fn unsplit_aliases_preserve_relocations_and_allow_later_objects_to_split() {
         use super::*;
-        use bald_macho::{
+        use bald_macho_input::parse_bytes;
+        use bald_macho_types::{
             CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, N_EXT, N_SECT, Nlist64, RelocationInfo,
         };
-        use bald_macho_input::parse_bytes;
 
         let mut data = [0u8; 48];
         data[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());

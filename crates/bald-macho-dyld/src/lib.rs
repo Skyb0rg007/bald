@@ -4,7 +4,9 @@
 //! imports (bind), and answer `dlsym`/two-level lookups (exports).
 
 use bald_binary_write::{write_sleb128 as sleb, write_uleb128 as uleb};
-use bald_macho::{
+use bald_macho_chain_encoding::{Auth, DiagnosticResult, unsupported};
+use bald_macho_ids::{DylibOrdinal, OutputSegmentId};
+use bald_macho_types::{
     BIND_OPCODE_DO_BIND, BIND_OPCODE_DONE, BIND_OPCODE_SET_ADDEND_SLEB,
     BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM,
     BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM,
@@ -13,8 +15,6 @@ use bald_macho::{
     EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
     REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
-use bald_macho_chain_encoding::{Auth, DiagnosticResult, unsupported};
-use bald_macho_ids::{DylibOrdinal, OutputSegmentId};
 use rayon::prelude::*;
 
 /// One pointer-sized location to rebase (slide by the load bias).

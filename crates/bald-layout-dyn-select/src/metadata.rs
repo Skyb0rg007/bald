@@ -1,6 +1,6 @@
 use rustc_hash::FxHashMap;
 
-use bald_elf::STT_NOTYPE;
+use bald_elf_types::STT_NOTYPE;
 use bald_input_types::{DsoId, GlobalId};
 use bald_resolve_types::{Definition, DynamicSource, Global, Resolution};
 

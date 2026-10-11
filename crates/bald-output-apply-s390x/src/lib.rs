@@ -16,7 +16,6 @@ pub mod site;
 
 use anyhow::Result;
 
-use bald_elf::R_390_64;
 use bald_elf_s390x::{
     R_390_8, R_390_12, R_390_16, R_390_20, R_390_32, R_390_GOT12, R_390_GOT16, R_390_GOT20,
     R_390_GOT32, R_390_GOT64, R_390_GOTENT, R_390_GOTOFF16, R_390_GOTOFF32, R_390_GOTOFF64,
@@ -29,6 +28,7 @@ use bald_elf_s390x::{
     R_390_TLS_IEENT, R_390_TLS_LDCALL, R_390_TLS_LDM32, R_390_TLS_LDM64, R_390_TLS_LDO32,
     R_390_TLS_LDO64, R_390_TLS_LE32, R_390_TLS_LE64, R_390_TLS_LOAD,
 };
+use bald_elf_types::R_390_64;
 use bald_reloc_scan::TlsForm;
 
 /// `lg %r2, 0(%r2,%r12)`: a general-dynamic call relaxed to initial-exec.

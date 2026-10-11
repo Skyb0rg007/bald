@@ -6,13 +6,13 @@ use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 use std::path::Path;
 
-use bald_macho::{
+use bald_macho_fat::{fat_slice, is_fat};
+use bald_macho_read::{array_bounds, filetype, load_commands, read_at, validate_string_table};
+use bald_macho_types::{
     DyldInfoCommand, DylibCommand, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, LC_DYLD_EXPORTS_TRIE,
     LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_SYMTAB,
     LinkeditDataCommand, LoadCommand, MH_DYLIB, MH_EXECUTE, MachHeader64, Nlist64, SymtabCommand,
 };
-use bald_macho_fat::{fat_slice, is_fat};
-use bald_macho_read::{array_bounds, filetype, load_commands, read_at, validate_string_table};
 
 /// A shared library on the link line: its install name (recorded as an
 /// `LC_LOAD_DYLIB` dependency) and the set of symbols it exports.

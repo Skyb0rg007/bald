@@ -1,15 +1,15 @@
 //! Final Mach-O relocation, TLS descriptor, and unwind emission.
 
 use anyhow::{Context, Result, bail};
-use bald_macho::{
-    S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_VARIABLES, S_THREAD_LOCAL_ZEROFILL, SECTION_TYPE,
-};
 use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, Placement};
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId, PersonalityId};
 use bald_macho_input::MachoObject;
 use bald_macho_loh::apply_optimization_hints_arm64;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc::{RelocContext, apply_relocs_arm64, apply_relocs_x86_64};
+use bald_macho_types::{
+    S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_VARIABLES, S_THREAD_LOCAL_ZEROFILL, SECTION_TYPE,
+};
 use bald_macho_unwind::Fde;
 use rustc_hash::{FxHashMap, FxHashSet};
 

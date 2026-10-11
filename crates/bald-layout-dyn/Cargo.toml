@@ -10,7 +10,7 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-dyn-inputs = { path = "../bald-layout-dyn-inputs" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-hash = { path = "../bald-elf-hash" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-script-sections = { path = "../bald-script-sections" }
