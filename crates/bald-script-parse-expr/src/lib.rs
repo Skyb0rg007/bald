@@ -663,7 +663,23 @@ impl<'a> ExprParser for Parser<'a> {
                 })
             }
             "DATA_SEGMENT_END" => Ok(Expr::DataSegmentEnd(Box::new(self.paren_expr()?))),
-            _ => Err(format!("unknown function `{name}()` in a script expression").into()),
+            _ => {
+                if self.output_address && self.st.expr_depth == 1 {
+                    let save = self.pos;
+                    self.expect("(")?;
+                    let section_type = self.optional_ident()?.is_some_and(|word| {
+                        matches!(
+                            word.as_str(),
+                            "NOLOAD" | "DSECT" | "COPY" | "INFO" | "OVERLAY"
+                        )
+                    }) && self.eat(")");
+                    self.pos = save;
+                    if section_type {
+                        return Ok(Expr::Sym(name));
+                    }
+                }
+                Err(format!("unknown function `{name}()` in a script expression").into())
+            }
         }
     }
 

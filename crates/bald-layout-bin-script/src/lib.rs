@@ -1,18 +1,17 @@
 //! Linker-script section ordering and replay.
-
 use anyhow::Result;
-use bald_layout_bin_names::{empty_output_type, linker_made_type};
-use rustc_hash::{FxHashMap, FxHashSet};
-use std::num::{NonZeroU32, NonZeroUsize};
-
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
 use bald_input_types::{FileRef, InputSectionId};
+use bald_layout_bin_names::{empty_output_type, linker_made_type};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_replay::replay_script_section;
-use bald_layout_script_types::{LinkerMade, OutSecs, ReplayOut, ScriptItem, ScriptSecPlan};
+use bald_layout_script_types::{
+    LinkerMade, OutSecs, ReplayOut, ScriptItem, ScriptSecPlan, header_align,
+};
 use bald_script_sections::{FileSort, InputSpecId, Sections, SortKind};
-
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::num::{NonZeroU32, NonZeroUsize};
 /// One input section's contribution to a script-placed output section. The
 /// walk records these in input order; `apply_script_order` groups them by
 /// the spec that claimed them.
@@ -29,11 +28,9 @@ pub struct Contrib<'link> {
     /// --incremental growth slot).
     pub advance: u64,
 }
-
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ContribRank(Option<NonZeroU32>);
-
 const _: [(); 4] = [(); std::mem::size_of::<ContribRank>()];
 
 impl ContribRank {
@@ -586,8 +583,6 @@ pub fn apply_script_order(
             )),
             None => None,
         };
-        // Partial links apply SUBALIGN to contents, retaining natural header alignment.
-        let header_subalign = subalign.filter(|_| !relocatable);
         let mut sec_align = outsecs.secs[idx.index()].align;
         // `: ALIGN(n)` raises the output section's own alignment. The
         // `.name ALIGN(n) :` spelling only rounds the address, as in ld,
@@ -651,7 +646,12 @@ pub fn apply_script_order(
                     let run = &contribs[spec_range(spec.rank)];
                     kept_inputs |= spec.keep && !run.is_empty();
                     for c in run {
-                        sec_align = sec_align.max(header_subalign.unwrap_or(c.align).max(1));
+                        sec_align = sec_align.max(header_align(
+                            c.align,
+                            subalign,
+                            relocatable,
+                            os.addr.is_some(),
+                        ));
                         items.push(ScriptItem::Input {
                             section: c.section,
                             align: c.align,
@@ -714,7 +714,9 @@ pub fn apply_script_order(
     // Unnamed contributions go at the end using their own bucket's range.
     for plan in &mut plans {
         let osec_i = plan.out_sec;
-        let subalign = plan.subalign.filter(|_| !relocatable);
+        let addressed =
+            bald_layout_script_types::output_description(sc, &outsecs.secs[osec_i.index()])
+                .is_some_and(|output| output.addr.is_some());
         let begin = plan.items.len();
         for c in &contribs[orphan_range(osec_i)] {
             plan.items.push(ScriptItem::Input {
@@ -723,14 +725,15 @@ pub fn apply_script_order(
                 advance: c.advance,
             });
             let osec = &mut outsecs.secs[osec_i.index()];
-            osec.align = osec.align.max(subalign.unwrap_or(c.align).max(1));
+            osec.align =
+                osec.align
+                    .max(header_align(c.align, plan.subalign, relocatable, addressed));
         }
         plan.order_groups.push(begin..plan.items.len());
     }
     order_link_order_items(files, link_order_inputs, &mut plans)?;
     Ok(plans)
 }
-
 /// An alignment a script asked for, as ld takes it: rounded up to a power
 /// of two, with 0 meaning none.
 pub fn power_of_two(n: u64) -> u64 {
@@ -952,10 +955,12 @@ pub fn apply_backend_inputs(
             && let Some(input) = linker_made.iter().find(|m| m.name == *name)
         {
             let host = &mut outsecs[plan.out_sec.index()];
-            host.align = host.align.max(if relocatable || input.size == 0 {
+            let addressed = bald_layout_script_types::output_description(sc, host)
+                .is_some_and(|output| output.addr.is_some());
+            host.align = host.align.max(if input.size == 0 {
                 input.align
             } else {
-                plan.subalign.unwrap_or(input.align)
+                header_align(input.align, plan.subalign, relocatable, addressed)
             });
             host.flags |= input.flags;
             if input.name == b".note.gnu.property" {

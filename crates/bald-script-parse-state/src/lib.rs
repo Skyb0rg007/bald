@@ -228,6 +228,8 @@ pub struct Parser<'a> {
     /// This parser is an INCLUDE inside a SECTIONS block: its commands end
     /// with the file, not with a closing brace.
     pub include_eof: bool,
+    /// An output address may be followed by `(INFO)` or another section type.
+    pub output_address: bool,
 }
 
 #[derive(Default)]

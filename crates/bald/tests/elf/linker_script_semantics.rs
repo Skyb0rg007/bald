@@ -8042,3 +8042,190 @@ fn generated_note_hosts_anchor_note_orphans_before_header_typing() {
         }
     }
 }
+
+#[test]
+fn attribute_alignment_at_symbolic_addresses_preserves_section_order() {
+    if std::process::Command::new("riscv64-linux-gnu-as")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let t = TestDir::new();
+    for elf32 in [false, true] {
+        let source = write_file(
+            &t,
+            "symbolic-attributes.s",
+            ".attribute stack_align,16\n.text\n.globl _start\n_start: ret\n",
+        );
+        let object = t.path("symbolic-attributes.o");
+        assert_success(
+            &std::process::Command::new("riscv64-linux-gnu-as")
+                .args(if elf32 {
+                    &["-march=rv32i", "-mabi=ilp32"][..]
+                } else {
+                    &["-march=rv64i", "-mabi=lp64"][..]
+                })
+                .arg(&source)
+                .arg("-o")
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        let reference = t.path("symbolic-attributes-reference.out");
+        assert_success(
+            &std::process::Command::new(bald_test_support_base::bald_executable())
+                .arg(&object)
+                .arg("-o")
+                .arg(&reference)
+                .output()
+                .unwrap(),
+        );
+        let reference = repeated_section_snapshots(&reference, ".riscv.attributes");
+        let payload = reference[0].5.concat();
+        let length = reference[0].2;
+        for partial in [false, true] {
+            for own in [false, true] {
+                let host = if own { ".riscv.attributes" } else { ".host" };
+                for kind in ["", "(INFO)", "(NOLOAD)"] {
+                    for address in [0x9000u64, 0x9001] {
+                        for subalign in [1, 16] {
+                            for declared in ["attraddr", "ALIGN(attraddr)", ". + attraddr - 0x8004"]
+                            {
+                                let script = write_file(
+                                    &t,
+                                    "symbolic-attributes.ld",
+                                    format!(
+                                        "SECTIONS {{ attraddr = {address}; .text 0x8000 : {{ *(.text) }} {host} {declared} {kind} : SUBALIGN({subalign}) {{ begin = .; . = ALIGN(16); aligned = .; *(.riscv.attributes) end = .; }} .tail : {{ tail = .; BYTE(0x5a); }} /DISCARD/ : {{ *(.data .bss) }} }}"
+                                    ),
+                                );
+                                let mut expected = None;
+                                for (candidate, linker) in [
+                                    (false, PathBuf::from("riscv64-linux-gnu-ld")),
+                                    (true, bald_test_support_base::bald_executable()),
+                                ] {
+                                    let output = t.path("symbolic-attributes.out");
+                                    let mut command = std::process::Command::new(linker);
+                                    if elf32 && !candidate {
+                                        command.args(["-m", "elf32lriscv"]);
+                                    }
+                                    if partial {
+                                        command.arg("-r");
+                                    }
+                                    assert_success(
+                                        &command
+                                            .arg("-T")
+                                            .arg(&script)
+                                            .arg(&object)
+                                            .arg("-o")
+                                            .arg(&output)
+                                            .output()
+                                            .unwrap(),
+                                    );
+                                    let mut sections = repeated_section_snapshots(&output, host);
+                                    let prefix = address.next_multiple_of(16) - address;
+                                    if candidate {
+                                        assert_eq!(sections[0].2, prefix + length);
+                                        let bytes = if sections[0].0 == "NOBITS" {
+                                            String::new()
+                                        } else if kind == "(NOLOAD)" {
+                                            "00".repeat((prefix + length) as usize)
+                                        } else {
+                                            format!("{}{payload}", "00".repeat(prefix as usize))
+                                        };
+                                        assert_eq!(sections[0].5.concat(), bytes);
+                                    }
+                                    // GNU truncates own-name attributes when alignment adds storage.
+                                    if own && prefix != 0 {
+                                        sections[0].2 = 0;
+                                        sections[0].5.clear();
+                                    }
+                                    let observed = (
+                                        sections,
+                                        repeated_section_snapshots(&output, ".tail"),
+                                        ["attraddr", "begin", "aligned", "end", "tail"]
+                                            .map(|name| sym(&output, name)),
+                                    );
+                                    if let Some(previous) = &expected {
+                                        assert_eq!(
+                                            &observed, previous,
+                                            "{elf32} {partial} {own} {kind} {address:#x} {subalign}"
+                                        );
+                                    }
+                                    expected = Some(observed);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_script_addresses_keep_compatible_header_alignment() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        for natural in [8, 32] {
+            let object = t.obj("address-alignment.s", &format!(".text\n.globl _start\n_start: ret\n.section .payload,\"a\",@progbits\n.balign {natural}\n.byte 1,2,3\n"), if elf32 {&["-m32"]} else {&[]});
+            for partial in [false, true] {
+                for subalign in [1, 16, 64] {
+                    for address in ["0x9000", "0x9001", "base", "ALIGN(base)"] {
+                        for kind in ["", "(NOLOAD)"] {
+                            let script = write_file(
+                                &t,
+                                "address-alignment.ld",
+                                format!(
+                                    "SECTIONS {{ base = 0x9000; .text 0x8000 : {{ *(.text) }} .host {address} {kind} : SUBALIGN({subalign}) {{ begin = .; *(.payload) end = .; }} .tail : {{ tail = .; BYTE(0x5a); }} /DISCARD/ : {{ *(.data .bss) }} }}"
+                                ),
+                            );
+                            let mut expected = None;
+                            for linker in
+                                [PathBuf::from(ld), bald_test_support_base::bald_executable()]
+                            {
+                                let output = t.path("address-alignment.out");
+                                let mut command = std::process::Command::new(linker);
+                                if elf32 {
+                                    command.args(["-m", "elf_i386"]);
+                                }
+                                if partial {
+                                    command.arg("-r");
+                                }
+                                assert_success(
+                                    &command
+                                        .arg("-T")
+                                        .arg(&script)
+                                        .arg(&object)
+                                        .arg("-o")
+                                        .arg(&output)
+                                        .output()
+                                        .unwrap(),
+                                );
+                                let observed = (
+                                    repeated_section_snapshots(&output, ".host"),
+                                    repeated_section_snapshots(&output, ".tail"),
+                                    ["begin", "end", "tail"].map(|name| sym(&output, name)),
+                                );
+                                if let Some(previous) = &expected {
+                                    assert_eq!(
+                                        &observed, previous,
+                                        "{elf32} {natural} {partial} {subalign} {address} {kind}"
+                                    );
+                                }
+                                expected = Some(observed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

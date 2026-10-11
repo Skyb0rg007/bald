@@ -86,6 +86,7 @@ mod tests {
             st: &mut st,
             load: None,
             include_eof: false,
+            output_address: false,
         };
         p.expr().unwrap_or_else(|e| panic!("{src}: {e}"))
     }
@@ -160,6 +161,7 @@ mod tests {
                         st: &mut st,
                         load: None,
                         include_eof: false,
+                        output_address: false,
                     };
                     let error = p.expr().unwrap_err().to_string();
                     assert!(error.contains("nested more than"), "{error}");

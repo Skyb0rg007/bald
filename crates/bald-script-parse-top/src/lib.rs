@@ -170,6 +170,7 @@ impl<'a> TopParser for Parser<'a> {
             st: self.st,
             load: self.load,
             include_eof: false,
+            output_address: false,
         };
         let result = parse(&mut sub, acc)
             .and_then(|()| match sub.st.lex_error.take() {
@@ -520,7 +521,11 @@ impl<'a> TopParser for Parser<'a> {
                 )
                 .into());
             }
-            sec.addr = Some(self.expr()?);
+            let previous = self.output_address;
+            self.output_address = true;
+            let address = self.expr();
+            self.output_address = previous;
+            sec.addr = Some(address?);
         }
         // Between the `:` and the `{`: AT(...), ALIGN(...), SUBALIGN(...).
         loop {

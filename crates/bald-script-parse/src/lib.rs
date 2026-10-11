@@ -33,6 +33,7 @@ pub fn parse_expression(text: &str) -> bald_error::Result<bald_script_expr::Expr
         st: &mut state,
         load: None,
         include_eof: false,
+        output_address: false,
     };
     let expr = parser.expr().and_then(|expr| match parser.eof() {
         true => match parser.st.lex_error.take() {
@@ -63,6 +64,7 @@ fn parse_with_inner(
             st: &mut state,
             load,
             include_eof: false,
+            output_address: false,
         };
         if let Err(error) = parser.script_into(&mut acc) {
             return Err(error.at_if_missing(parser.pos));

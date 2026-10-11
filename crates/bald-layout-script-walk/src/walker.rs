@@ -431,7 +431,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         {
             align = match &output.align {
                 Some(expression) => power_of_two(self.eval(expression, self.dot)?),
-                None => 1,
+                None => align.min(1u64 << self.dot.trailing_zeros().min(63)),
             };
         } else if start.is_some() {
             align = 1;

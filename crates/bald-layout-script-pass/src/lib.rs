@@ -557,13 +557,18 @@ pub fn initialize_attribute_hosts(
             continue;
         }
         let saved = output.size;
-        let address = bald_layout_script_types::output_description(script, output)
+        let description = bald_layout_script_types::output_description(script, output);
+        let address = description
             .and_then(|description| description.addr.as_ref())
             .and_then(|address| match address {
                 bald_script_expr::Expr::Num(value) => Some(*value),
                 _ => None,
             })
             .unwrap_or(0);
+        let deferred_address = description.is_some_and(|description| {
+            description.has_fixed_addr()
+                && !matches!(description.addr, Some(bald_script_expr::Expr::Num(_)))
+        });
         let replay = replay_script_section(plan, address, &made, &mut [], None)?;
         output.size = replay.size;
         let attributes = bald_layout_script_types::update_attribute_flags(
@@ -574,10 +579,10 @@ pub fn initialize_attribute_hosts(
             replay.synthetic_padding,
         );
         if attributes
-            && plan
-                .items
-                .iter()
-                .any(|item| matches!(item, ScriptItem::SetDot { .. }))
+            && plan.items.iter().any(|item| {
+                matches!(item, ScriptItem::SetDot { .. })
+                    || deferred_address && matches!(item, ScriptItem::Align(n) if *n > 1)
+            })
             && !bald_layout_script_types::output_description(script, output)
                 .is_some_and(|description| description.nonalloc)
         {
