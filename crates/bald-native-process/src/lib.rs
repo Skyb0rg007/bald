@@ -71,9 +71,9 @@ fn run(
     // mold's `bald -run COMMAND...`: does not return when it runs.
     bald_run_wrapper::exec_if_requested(argv.first().copied())
         .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
-    let wasm_program_name = std::env::args_os().next().is_some_and(|program| {
+    let wasm_program_name = arguments.program().is_some_and(|program| {
         matches!(
-            std::path::Path::new(&program)
+            std::path::Path::new(program)
                 .file_stem()
                 .and_then(|name| name.to_str()),
             Some("wasm-ld" | "bald-wasm")
@@ -103,5 +103,8 @@ fn run(
     // Unlink this process's working files if it is interrupted. Installed
     // before the link forks: its child inherits it.
     bald_output_stage::cleanup::remove_working_files_on_interrupt();
-    link(&argv, Invocation::one_shot_process(timing_start))
+    link(
+        &argv,
+        Invocation::one_shot_process(timing_start).with_program(arguments.program()),
+    )
 }

@@ -13,6 +13,7 @@ use crate::pe;
 /// What the slash options have seen so far.
 #[derive(Default)]
 pub struct Flags {
+    program_is_lld_link: bool,
     native_subsystem: bool,
     explicit_os_version: bool,
     explicit_ref: bool,
@@ -23,6 +24,20 @@ pub struct Flags {
 }
 
 impl Flags {
+    /// Decide executable-name defaults from the original, already-loaded argv[0].
+    pub fn for_program(program: Option<&std::ffi::OsStr>) -> Self {
+        let program_is_lld_link = program
+            .and_then(|program| std::path::Path::new(program).file_stem())
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| {
+                stem.eq_ignore_ascii_case("lld-link") || stem.eq_ignore_ascii_case("link")
+            });
+        Self {
+            program_is_lld_link,
+            ..Self::default()
+        }
+    }
+
     /// Note the GNU spellings that also decide lld-link's late defaults.
     pub fn gnu_option(&mut self, arg: &str) {
         // Bald's own process controls say nothing about the driver.
@@ -40,22 +55,6 @@ impl Flags {
     }
 }
 
-/// Whether Bald runs as `lld-link` (or `link`), the names MSVC-style build
-/// systems and compiler drivers invoke.
-pub fn program_is_lld_link() -> bool {
-    static LLD_LINK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *LLD_LINK.get_or_init(|| {
-        std::env::args_os().next().is_some_and(|program| {
-            std::path::Path::new(&program)
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .is_some_and(|stem| {
-                    stem.eq_ignore_ascii_case("lld-link") || stem.eq_ignore_ascii_case("link")
-                })
-        })
-    })
-}
-
 /// Take an lld-link option. A recognised `/option` marks the command line
 /// as an lld-link invocation.
 pub fn handle<'arg>(
@@ -69,13 +68,19 @@ pub fn handle<'arg>(
     if !arg.starts_with(['/', '-']) {
         return Ok(false);
     }
-    let taken = if pe::handle(arg, state, diagnostics)? {
+    let taken = if pe::handle(arg, state, diagnostics, flags.program_is_lld_link)? {
         let key = arg[1..].split(':').next().unwrap_or("");
         flags.native_subsystem |= key.eq_ignore_ascii_case("subsystem");
         flags.explicit_os_version |= key.eq_ignore_ascii_case("osversion");
         true
     } else {
-        lld::handle(arg, state, diagnostics, &mut flags.pending)? || other(arg, state, flags)?
+        lld::handle(
+            arg,
+            state,
+            diagnostics,
+            &mut flags.pending,
+            flags.program_is_lld_link,
+        )? || other(arg, state, flags)?
     };
     if taken && arg.starts_with('/') {
         state.pe.lld_link = true;
@@ -185,7 +190,7 @@ pub fn check_input(arg: &str) -> Result<()> {
 /// (MinGW) drivers never pass `/options`; a command line mixing the two keeps
 /// the GNU defaults.
 pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
-    state.pe.lld_link = program_is_lld_link() || (state.pe.lld_link && !flags.gnu);
+    state.pe.lld_link = flags.program_is_lld_link || (state.pe.lld_link && !flags.gnu);
     if state.pe.lld_link {
         bald_args_pe_defaults::apply(state);
     }

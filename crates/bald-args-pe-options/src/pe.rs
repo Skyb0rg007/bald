@@ -4,7 +4,12 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_pe_values::{boolean, number, version_pair};
 use bald_args_state::ParseState;
 
-pub fn handle(arg: &str, state: &mut ParseState<'_>, diagnostics: &Diagnostics) -> Result<bool> {
+pub fn handle(
+    arg: &str,
+    state: &mut ParseState<'_>,
+    diagnostics: &Diagnostics,
+    program_is_lld_link: bool,
+) -> Result<bool> {
     if matches!(arg, "--rsp-quoting=windows" | "--rsp-quoting=posix") {
         return Ok(true);
     }
@@ -19,7 +24,7 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>, diagnostics: &Diagnostics) 
     // a dash takes them only with an lld-link `:value`.
     if arg.starts_with('-')
         && value.is_none()
-        && !crate::slash::program_is_lld_link()
+        && !program_is_lld_link
         && SHARED_NAMES.contains(&key.to_ascii_lowercase().as_str())
     {
         return Ok(false);

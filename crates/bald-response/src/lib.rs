@@ -54,6 +54,12 @@ impl Span {
     }
 }
 
+enum Program {
+    #[cfg(target_os = "linux")]
+    Buffer(Span),
+    Environment(std::ffi::OsString),
+}
+
 /// Owned command-line and response-file storage.
 ///
 /// Arguments are represented as ranges into a handful of whole-file buffers,
@@ -62,6 +68,7 @@ impl Span {
 /// copied, and all such tokens share one decoded buffer.
 #[derive(Default)]
 pub struct Arguments {
+    program: Option<Program>,
     buffers: Vec<String>,
     decoded: Vec<u8>,
     expanded: Vec<Span>,
@@ -118,6 +125,15 @@ impl Arguments {
         self.expanded.iter().map(|&span| self.text(span))
     }
 
+    /// Original argv[0], retained without copying the process command line again.
+    pub fn program(&self) -> Option<&std::ffi::OsStr> {
+        self.program.as_ref().map(|program| match program {
+            #[cfg(target_os = "linux")]
+            Program::Buffer(span) => std::ffi::OsStr::new(self.text(*span)),
+            Program::Environment(program) => program.as_os_str(),
+        })
+    }
+
     /// Exercise response-token decoding without filesystem I/O.
     ///
     /// This is compiled only for the external cargo-fuzz package; ordinary
@@ -140,15 +156,16 @@ impl Arguments {
         let buffer = self.buffers.len();
         let mut spans = nul_separated_spans(buffer, text.as_bytes());
         if !spans.is_empty() {
-            spans.remove(0);
+            self.program = Some(Program::Buffer(spans.remove(0)));
         }
         self.buffers.push(text);
         Ok(spans)
     }
 
     fn push_environment_args(&mut self) -> Result<Vec<Span>> {
-        let arguments = std::env::args_os()
-            .skip(1)
+        let mut arguments = std::env::args_os();
+        self.program = arguments.next().map(Program::Environment);
+        let arguments = arguments
             .map(|argument| {
                 argument
                     .into_string()
@@ -615,6 +632,31 @@ mod tests {
             .push_proc_cmdline(b"bald\0first\0\0last\0".to_vec())
             .unwrap();
         arguments.expand_all(spans, 0).unwrap();
+        assert_eq!(arguments.program(), Some(std::ffi::OsStr::new("bald")));
         assert_eq!(arguments.iter().collect::<Vec<_>>(), ["first", "", "last"]);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn response_expansion_does_not_replace_program_name() {
+        let path = response_file("first second");
+        let command = format!("/tools/wasm-ld\0@{}\0", path.display());
+        let mut arguments = Arguments::default();
+        let spans = arguments.push_proc_cmdline(command.into_bytes()).unwrap();
+        arguments.expand_all(spans, 0).unwrap();
+        assert_eq!(
+            arguments.program(),
+            Some(std::ffi::OsStr::new("/tools/wasm-ld"))
+        );
+        assert_eq!(arguments.iter().collect::<Vec<_>>(), ["first", "second"]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn environment_fallback_retains_original_program_name() {
+        let expected = std::env::args_os().next();
+        let mut arguments = Arguments::default();
+        arguments.push_environment_args().unwrap();
+        assert_eq!(arguments.program(), expected.as_deref());
     }
 }

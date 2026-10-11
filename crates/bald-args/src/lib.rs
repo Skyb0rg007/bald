@@ -42,22 +42,33 @@ pub fn parse_with_diagnostics<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     argv: I,
 ) -> bald_error::Result<ParseOutcome<'arg>> {
-    parse_with_diagnostics_inner(diagnostics, argv).with_kind(ErrorKind::InvalidInvocation)
+    let program = std::env::args_os().next();
+    parse_with_diagnostics_and_program(diagnostics, argv, program.as_deref())
+}
+
+/// Parse with the already-loaded original argv[0], preserving MinGW defaults.
+pub fn parse_with_diagnostics_and_program<'arg, I: Iterator<Item = &'arg str>>(
+    diagnostics: &Diagnostics,
+    argv: I,
+    program: Option<&std::ffi::OsStr>,
+) -> bald_error::Result<ParseOutcome<'arg>> {
+    parse_with_diagnostics_inner(diagnostics, argv, program).with_kind(ErrorKind::InvalidInvocation)
 }
 
 fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     argv: I,
+    program: Option<&std::ffi::OsStr>,
 ) -> Result<ParseOutcome<'arg>> {
     // `--chroot` applies to every file the parser reads, however late it
     // appears on the command line.
     let argv: Vec<&'arg str> = argv.collect();
     let chroot = bald_chroot::prescan(argv.iter().copied());
-    let pe_gnu = bald_args_pe_gnu::emulation(std::env::args_os().next().as_deref(), &argv);
+    let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
     let mut argv = argv.into_iter();
     match parse_options(
         diagnostics,
-        (chroot, pe_gnu),
+        (chroot, pe_gnu, slash::Flags::for_program(program)),
         &mut joined::JoinedValues::new(&mut argv),
     )? {
         ControlFlow::Continue(state) => {
@@ -78,12 +89,11 @@ type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
 
 fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
-    (chroot, pe_gnu): (Option<PathBuf>, bool),
+    (chroot, pe_gnu, mut pe_flags): (Option<PathBuf>, bool, slash::Flags),
     argv: &mut joined::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
     state.common.chroot = chroot;
-    let mut pe_flags = slash::Flags::default();
 
     while let Some(arg) = argv.next() {
         // Neither '-' nor '/' (PE's slash options): only an input file. Take

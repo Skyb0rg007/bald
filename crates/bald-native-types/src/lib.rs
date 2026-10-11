@@ -54,12 +54,22 @@ impl From<bald_error::Error> for CliFailure {
 
 /// The process a link runs in.
 #[derive(Clone, Copy)]
-pub struct Invocation {
+pub struct Invocation<'program> {
     one_shot: bool,
     start: std::time::Instant,
+    program: Option<&'program std::ffi::OsStr>,
 }
 
-impl Invocation {
+impl<'program> Invocation<'program> {
+    /// Supply the original executable name retained by the argument loader.
+    pub fn with_program(self, program: Option<&'program std::ffi::OsStr>) -> Self {
+        Self { program, ..self }
+    }
+
+    pub fn program(self) -> Option<&'program std::ffi::OsStr> {
+        self.program
+    }
+
     pub fn is_one_shot(self) -> bool {
         self.one_shot
     }
@@ -76,6 +86,7 @@ impl Invocation {
         Self {
             one_shot: true,
             start,
+            program: None,
         }
     }
 
@@ -86,6 +97,7 @@ impl Invocation {
         Self {
             one_shot: false,
             start: std::time::Instant::now(),
+            program: None,
         }
     }
 }
