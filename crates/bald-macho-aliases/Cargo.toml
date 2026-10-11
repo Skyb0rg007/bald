@@ -1,0 +1,11 @@
+[package]
+name = "bald-macho-aliases"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho-types = { path = "../bald-macho-types" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

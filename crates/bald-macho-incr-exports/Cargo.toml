@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-aliases = { path = "../bald-macho-aliases" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-dyld = { path = "../bald-macho-dyld" }
 bald-macho-exports = { path = "../bald-macho-exports" }

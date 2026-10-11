@@ -3481,6 +3481,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-aliases"
+version = "0.1.0"
+dependencies = [
+ "bald-macho-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-atoms"
 version = "0.1.0"
 dependencies = [
@@ -3980,6 +3988,7 @@ dependencies = [
 name = "bald-macho-incr-exports"
 version = "0.1.0"
 dependencies = [
+ "bald-macho-aliases",
  "bald-macho-core",
  "bald-macho-dyld",
  "bald-macho-exports",
@@ -4002,6 +4011,8 @@ dependencies = [
 name = "bald-macho-incr-linkedit"
 version = "0.1.0"
 dependencies = [
+ "bald-macho-aliases",
+ "bald-macho-core",
  "bald-macho-debug",
  "bald-macho-dyld",
  "bald-macho-finish-emit",
@@ -4551,6 +4562,7 @@ name = "bald-macho-write"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-macho-aliases",
  "bald-macho-commands",
  "bald-macho-core",
  "bald-macho-debug",

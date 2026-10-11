@@ -35,26 +35,6 @@ type Terminal = (u64, u64);
 /// already as the full link would write it.
 pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
     let mini = request.mini;
-    // The patch's symbol-table writer has no alias visibility/chain proof.
-    // Rebuild changed targets in full rather than regenerating partial metadata.
-    for (real, _) in request.aliases {
-        let old_target = mini.old.iter().chain(&mini.removed).any(|&object| {
-            request
-                .state
-                .defines(object)
-                .any(|index| request.state.global_at(index).name.as_bytes() == real.as_bytes())
-        });
-        let new_target = mini.objects.iter().any(|object| {
-            object.symbols.iter().any(|symbol| {
-                symbol.is_ext()
-                    && (symbol.is_defined_sect() || symbol.is_absolute())
-                    && object.sym_name(symbol) == real.as_bytes()
-            })
-        });
-        if old_target || new_target {
-            return Err(format!("changed alias target {real} requires a full link"));
-        }
-    }
     let no_weak = FxHashSet::default();
     let collected = bald_macho_exports::collect(&ExportInputs {
         objects: &mini.objects,
@@ -85,11 +65,7 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
         .map(|index| state.global_at(index).name.as_bytes())
         .collect();
     touched.extend(wanted.keys().copied());
-    for (real, alias) in request.aliases {
-        if touched.contains(real.as_bytes()) {
-            touched.insert(alias.as_bytes());
-        }
-    }
+    bald_macho_aliases::expand_names(&mut touched, request.aliases);
     let mut same = true;
     for &name in &touched {
         let old = lookup(request.trie, name).ok_or("the export trie cannot be read")?;

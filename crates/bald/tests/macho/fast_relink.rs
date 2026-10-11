@@ -1828,3 +1828,182 @@ fn changed_alias_targets_relink_with_complete_metadata() {
         }
     }
 }
+
+/// Growing an aliased function must keep the native patch path, including when
+/// only a chained alias is exported or the original definition is private.
+#[test]
+fn native_alias_edits_keep_patching() {
+    if !have_tools() {
+        return;
+    }
+    for (attribute, exported, private) in [
+        ("", false, false),
+        ("", true, false),
+        ("__attribute__((weak))", false, false),
+        ("__attribute__((weak))", true, false),
+        ("__attribute__((visibility(\"hidden\")))", false, true),
+        ("__attribute__((visibility(\"hidden\"),weak))", false, true),
+    ] {
+        for reverse in [false, true] {
+            let t = Md::new();
+            let flags = &mut vec![
+                "--incremental",
+                "--no-fork",
+                "--stats",
+                "-dylib",
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "14.0",
+                "14.0",
+            ];
+            if reverse {
+                flags.extend(["-alias", "_alias", "_chain", "-alias", "_value", "_alias"]);
+            } else {
+                flags.extend(["-alias", "_value", "_alias", "-alias", "_alias", "_chain"]);
+            }
+            if exported {
+                flags.extend(["-exported_symbol", "_chain"]);
+            }
+            let compile = |grow: bool| {
+                let body = if grow {
+                    "volatile int y = x; y += 1; y *= 3; return y;"
+                } else {
+                    "return x + 1;"
+                };
+                t.cc_with(
+                    "definition.c",
+                    &format!("{attribute} int value(int x) {{ {body} }}"),
+                    &["-O1"],
+                )
+            };
+            let link = |object: &Path| {
+                let (out, result) = t.link_to("attributes.dylib", &[object], flags);
+                assert_success(&result, "incremental alias link");
+                (out, String::from_utf8_lossy(&result.stderr).into_owned())
+            };
+            link(&compile(false));
+            let (out, stats) = link(&compile(true));
+            assert!(patched(&stats), "{attribute}/{exported}/{reverse}: {stats}");
+            let exports = exports_text(&out);
+            let symbols = nm_with(&["-m"], &out);
+            for name in ["_alias", "_chain"] {
+                let symbol = symbols
+                    .lines()
+                    .find(|line| line.ends_with(&format!(" {name}")))
+                    .unwrap();
+                let hidden = private || (exported && name != "_chain");
+                assert_eq!(symbol.contains("non-external"), hidden, "{symbol}");
+                assert_eq!(
+                    symbol.contains(" weak "),
+                    !hidden && attribute.contains("weak"),
+                    "{symbol}"
+                );
+                let export = exports
+                    .lines()
+                    .find(|line| line.split_whitespace().any(|word| word == name));
+                assert_eq!(export.is_none(), hidden, "{exports}");
+                if let Some(export) = export {
+                    assert_eq!(
+                        export.contains("weak_def"),
+                        attribute.contains("weak"),
+                        "{export}"
+                    );
+                }
+            }
+            if !private && !exported && !attribute.contains("weak") {
+                let hidden = t.cc_with("definition.c", "__attribute__((visibility(\"hidden\"))) int value(int x) { volatile int y = x; y += 1; y *= 3; return y; }", &["-O1"]);
+                let (out, stats) = link(&hidden);
+                assert!(patched(&stats), "{stats}");
+                let exports = exports_text(&out);
+                for name in ["_alias", "_chain"] {
+                    assert!(
+                        !exports
+                            .lines()
+                            .any(|line| line.split_whitespace().any(|word| word == name)),
+                        "{exports}"
+                    );
+                    assert!(
+                        nm_with(&["-m"], &out)
+                            .lines()
+                            .any(|line| line.ends_with(&format!(" {name}"))
+                                && line.contains("non-external"))
+                    );
+                }
+            }
+            let (_, stats) = link(&compile(true));
+            assert!(stats.contains("null-link") || patched(&stats), "{stats}");
+        }
+    }
+}
+
+/// Absolute aliases must replace old symbols by name, including local aliases
+/// hidden by export lists, since their values do not belong to section ranges.
+#[test]
+fn native_absolute_alias_edits_replace_symbols() {
+    if !have_tools() {
+        return;
+    }
+    for exported in [false, true] {
+        let t = Md::new();
+        let flags = &mut vec![
+            "--incremental",
+            "--no-fork",
+            "--stats",
+            "-dylib",
+            "-arch",
+            "arm64",
+            "-platform_version",
+            "macos",
+            "14.0",
+            "14.0",
+            "-alias",
+            "_alias",
+            "_chain",
+            "-alias",
+            "_value",
+            "_alias",
+        ];
+        if exported {
+            flags.extend(["-exported_symbol", "_chain"]);
+        }
+        let compile = |value| {
+            t.cc("absolute.s", &format!(
+            ".text\n.globl _f\n_f: ret\n.globl _value\n_value = {value}\n.subsections_via_symbols\n"
+        ))
+        };
+        let link = |object: &Path| {
+            let (out, result) = t.link_to("absolute.dylib", &[object], flags);
+            assert_success(&result, "incremental absolute alias link");
+            (out, String::from_utf8_lossy(&result.stderr).into_owned())
+        };
+        link(&compile(16));
+        for value in [32, 64] {
+            let (out, stats) = link(&compile(value));
+            assert!(patched(&stats), "{stats}");
+            let symbols = nm_with(&[], &out);
+            for name in ["_alias", "_chain"] {
+                let entries: Vec<_> = symbols
+                    .lines()
+                    .filter(|line| line.ends_with(&format!(" {name}")))
+                    .collect();
+                assert_eq!(entries.len(), 1, "{symbols}");
+                assert_eq!(
+                    u64::from_str_radix(entries[0].split_whitespace().next().unwrap(), 16).unwrap(),
+                    value
+                );
+            }
+            let exports = exports_text(&out);
+            for name in ["_alias", "_chain"] {
+                assert_eq!(
+                    exports
+                        .lines()
+                        .any(|line| line.split_whitespace().any(|word| word == name)),
+                    !exported || name == "_chain",
+                    "{exports}"
+                );
+            }
+        }
+    }
+}

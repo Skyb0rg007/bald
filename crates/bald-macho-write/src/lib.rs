@@ -10,9 +10,7 @@ use bald_macho_ids::{
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
-use bald_macho_types::{
-    N_EXT, N_PEXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64, REFERENCED_DYNAMICALLY,
-};
+use bald_macho_types::{N_EXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64, REFERENCED_DYNAMICALLY};
 
 mod records;
 
@@ -354,43 +352,20 @@ impl<'data> SymtabBuilder<'data> {
     }
 
     fn write_aliases(&mut self, input: &SymtabInputs<'data>, nlocal: &mut u32) -> Result<()> {
-        let mut pending: Vec<(&str, &str)> = input
-            .aliases
-            .iter()
-            .map(|(real, alias)| (real.as_str(), alias.as_str()))
-            .collect();
-        while !pending.is_empty() {
-            let mut next = Vec::new();
-            let mut progressed = false;
-            for (real, alias) in pending {
-                if let Some(mut definition) = self.defined_at.get(real.as_bytes()).copied() {
-                    let hidden =
-                        definition.n_type & N_PEXT != 0 || !is_exported(input, alias.as_bytes());
-                    // Lists filter each alias independently; retain intrinsic visibility for chains.
-                    self.defined_at.insert(alias.as_bytes(), definition);
-                    progressed = true;
-                    if hidden && input.discard_locals {
-                        continue;
-                    }
-                    definition.n_strx =
-                        intern(&mut self.strtab, &mut self.interned, alias.as_bytes())?;
-                    if hidden {
-                        definition.n_type = (definition.n_type & !N_EXT) | N_PEXT;
-                        definition.n_desc = 0;
-                    }
-                    self.nlists.push(definition);
-                    if hidden {
-                        self.nlists[*nlocal as usize..].rotate_right(1);
-                        *nlocal += 1;
-                    }
-                } else {
-                    next.push((real, alias));
-                }
+        let aliases = bald_macho_aliases::collect(
+            input.aliases,
+            |name| self.defined_at.get(name).copied(),
+            |name| is_exported(input, name),
+            input.discard_locals,
+        );
+        for (name, mut symbol) in aliases {
+            symbol.n_strx = intern(&mut self.strtab, &mut self.interned, name)?;
+            let local = symbol.n_type & N_EXT == 0;
+            self.nlists.push(symbol);
+            if local {
+                self.nlists[*nlocal as usize..].rotate_right(1);
+                *nlocal += 1;
             }
-            if !progressed {
-                break;
-            }
-            pending = next;
         }
         Ok(())
     }
@@ -513,6 +488,8 @@ pub struct ObjectSymbols {
     pub debug_map: Vec<(Vec<u8>, Nlist64)>,
     pub locals: Vec<(Vec<u8>, Nlist64)>,
     pub defined: Vec<(Vec<u8>, Nlist64)>,
+    /// Chosen definitions before export-list filtering, for alias reconstruction.
+    pub alias_targets: Vec<(Vec<u8>, Nlist64)>,
 }
 
 pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<ObjectSymbols> {
@@ -555,10 +532,23 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
     } else {
         entries(records::local_symbols(input, object_id, object)?)
     };
+    let definitions = records::defined_symbols(input, object_id, object)?;
+    let alias_targets = if input.aliases.is_empty() {
+        Vec::new()
+    } else {
+        definitions
+            .iter()
+            .filter_map(|event| match event {
+                records::Event::Defined(name, symbol) => Some((name.to_vec(), *symbol)),
+                _ => None,
+            })
+            .collect()
+    };
     Ok(ObjectSymbols {
+        alias_targets,
         debug_map,
         locals,
-        defined: entries(records::defined_symbols(input, object_id, object)?),
+        defined: entries(definitions),
     })
 }
 

@@ -224,6 +224,25 @@ pub fn rebuild(
             })
             .collect::<Result<_, String>>()?
     };
+    // An absolute name the changed objects defined, which no address
+    // places, goes by name: they write it again if they still define it.
+    let mut absolute: FxHashSet<&[u8]> = (mini.old.iter().chain(&mini.removed))
+        .flat_map(|&object| state.defines(object))
+        .map(|index| state.global_at(index))
+        .filter(|global| global.flags & bald_macho_incr_state::GlobalState::ABSOLUTE != 0)
+        .map(|global| global.name.as_bytes())
+        .collect();
+    bald_macho_aliases::expand_names(&mut absolute, options.aliases);
+    let stale = |symbol: &Nlist64, overlay: &mut Overlay<'_>| -> Result<bool, String> {
+        Ok(match symbol.n_type & N_TYPE {
+            N_SECT => in_old(symbol.n_value),
+            N_ABS if !absolute.is_empty() => {
+                let name = string(overlay, symbol.n_strx).ok_or("a name cannot be read")?;
+                absolute.contains(name.as_slice())
+            }
+            _ => false,
+        })
+    };
     let mut locals = Vec::with_capacity(nlocal);
     let mut dropping = false;
     for index in 0..nlocal {
@@ -262,33 +281,13 @@ pub fn rebuild(
                 )?;
             }
         }
-        if !dropping
-            && !(symbol.n_type & N_STAB == 0
-                && symbol.n_type & N_TYPE == N_SECT
-                && in_old(symbol.n_value))
-        {
+        if !dropping && !(symbol.n_type & N_STAB == 0 && stale(&symbol, overlay)?) {
             locals.push(symbol);
         }
     }
-    // An absolute name the changed objects defined, which no address
-    // places, goes by name: they write it again if they still define it.
-    let absolute: FxHashSet<&[u8]> = (mini.old.iter().chain(&mini.removed))
-        .flat_map(|&object| state.defines(object))
-        .map(|index| state.global_at(index))
-        .filter(|global| global.flags & bald_macho_incr_state::GlobalState::ABSOLUTE != 0)
-        .map(|global| global.name.as_bytes())
-        .collect();
     let mut defined = Vec::with_capacity(ndef);
     for symbol in &symbols[nlocal..nlocal + ndef] {
-        let stale = match symbol.n_type & N_TYPE {
-            N_SECT => in_old(symbol.n_value),
-            N_ABS if !absolute.is_empty() => {
-                let name = string(overlay, symbol.n_strx).ok_or("a name cannot be read")?;
-                absolute.contains(name.as_slice())
-            }
-            _ => false,
-        };
-        if !stale {
+        if !stale(symbol, overlay)? {
             defined.push(*symbol);
         }
     }
@@ -323,7 +322,7 @@ pub fn rebuild(
         ast_paths: &[],
         exported: options.exported,
         unexported: options.unexported,
-        aliases: &[],
+        aliases: options.aliases,
         oso_prefix: None,
         local_symbols: None,
     };
@@ -354,29 +353,36 @@ pub fn rebuild(
             .map_err(|error| error.to_string())?
     };
     for built in built {
+        alias_targets.extend(built.alias_targets);
         for (target, entries) in [
             (&mut new_maps, built.debug_map),
             (&mut new_locals, built.locals),
             (&mut defined, built.defined),
         ] {
             for (name, mut symbol) in entries {
-                if !options.aliases.is_empty()
-                    && symbol.n_type & (N_STAB | bald_macho_types::N_EXT) == bald_macho_types::N_EXT
-                {
-                    alias_targets.insert(name.clone(), symbol);
-                }
                 symbol.n_strx = intern(name);
                 target.push(symbol);
             }
         }
     }
-    for (real, alias) in options.aliases {
-        if let Some(&symbol) = alias_targets.get(real.as_bytes()) {
-            defined.push(Nlist64 {
-                n_strx: intern(alias.as_bytes().to_vec()),
-                n_desc: 0,
-                ..symbol
-            });
+    for (name, mut symbol) in bald_macho_aliases::collect(
+        options.aliases,
+        |name| alias_targets.get(name).copied(),
+        |name| {
+            options
+                .exported
+                .is_none_or(|p| bald_macho_core::matches_symbol_pattern(name, p))
+                && !options
+                    .unexported
+                    .is_some_and(|p| bald_macho_core::matches_symbol_pattern(name, p))
+        },
+        options.discard_locals,
+    ) {
+        symbol.n_strx = intern(name.to_vec());
+        if symbol.n_type & bald_macho_types::N_EXT == 0 {
+            new_locals.push(symbol);
+        } else {
+            defined.push(symbol);
         }
     }
     // New imports join the undefined symbols, at the end so that the
