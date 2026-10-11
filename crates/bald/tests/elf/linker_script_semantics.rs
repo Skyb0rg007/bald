@@ -1171,7 +1171,7 @@ fn common_blocks_follow_script_command_order() {
         let script = write_file(
             &t,
             "common-order.ld",
-            &format!(
+            format!(
                 "SECTIONS {{ {prefix} .text : {{ *(.text) }}\n\
                  .storage ALIGN(32) : {{ BYTE(0x11); . = ALIGN(16); begin = .;\n\
                  *(COMMON) end = .; . += 3; after = .; BYTE(0x5a);\n\
@@ -1332,7 +1332,7 @@ fn common_symbols_count_as_writable_for_script_constraints() {
             let script = write_file(
                 &t,
                 "constraint.ld",
-                &format!(
+                format!(
                     "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }}\n\
                      .check : {constraint} {{ begin = .; *(COMMON) end = .; }}\n\
                      .fallback : {{ *(COMMON) }} }}"
@@ -1450,7 +1450,7 @@ fn input_section_flags_prefix_filters_ordinary_sections() {
         let script = write_file(
             &t,
             "filtered.ld",
-            &format!(
+            format!(
                 "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }}\n\
                  .picked : {{ {spec} }} .rest : {{ *(.one .two) }} }}"
             ),
@@ -1675,7 +1675,7 @@ fn discarded_common_does_not_satisfy_later_script_constraints() {
             let script = write_file(
                 &t,
                 "constraint-discard.ld",
-                &format!(
+                format!(
                     "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} {prefix} /DISCARD/ : {{ *(COMMON) }} .after : {constraint} {{ begin = .; *(COMMON) end = .; }} }}"
                 ),
             );
@@ -1721,7 +1721,7 @@ fn common_discard_ignores_flag_filters_and_keeps_strong_overrides() {
             let script = write_file(
                 &t,
                 "discard-flags.ld",
-                &format!(
+                format!(
                     "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} /DISCARD/ : {{ INPUT_SECTION_FLAGS({flags}) *(COMMON) }} .storage : {{ *(COMMON) }} }}"
                 ),
             );
@@ -1842,7 +1842,7 @@ fn common_placement_honors_input_section_flags() {
             let script = write_file(
                 &t,
                 "filtered-common.ld",
-                &format!(
+                format!(
                     "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }}\n\
                      .filtered : {{ BYTE(1); INPUT_SECTION_FLAGS({flags}) *(COMMON) }}\n\
                      .fallback : {{ BYTE(2); *(COMMON) }} }}"
@@ -1891,7 +1891,7 @@ fn common_blocks_follow_script_subalign() {
         let script = write_file(
             &t,
             "subalign-common.ld",
-            &format!(
+            format!(
                 "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }}\n\
              .storage : SUBALIGN({alignment}) {{ BYTE(1); begin = .;\n\
              *(COMMON) end = .; BYTE(2); }} }}"
@@ -2004,7 +2004,7 @@ fn partial_scripts_replay_nonallocated_symbols_and_alignment_in_order() {
         let script = write_file(
             &t,
             "debug-order.ld",
-            &format!(
+            format!(
                 "SECTIONS {{ .text 0x1000 : {{ *(.text) }} \
                  .debug_info {address} {kind} : {{ begin = .; start = ABSOLUTE(.); \
                  {body} end = .; finish = ABSOLUTE(.); }} \
@@ -2118,7 +2118,7 @@ fn output_section_types_and_script_data_match_gnu() {
                     let script = write_file(
                         &t,
                         "section-types.ld",
-                        &format!(
+                        format!(
                             "SECTIONS {{ .text 0x400000 : {{ *(.text) }} .storage 0x8001 {kind} : {{\
                          begin = .; start = ABSOLUTE(.); {body} end = .; finish = ABSOLUTE(.); }}\
                          after = ABSOLUTE(.); /DISCARD/ : {{ *(.payload .debug_info .zero .data .bss) }} }}"
@@ -2171,7 +2171,7 @@ fn unused_section_provides_do_not_evaluate_their_expressions() {
             let script = write_file(
                 &t,
                 "unused-provide.ld",
-                &format!(
+                format!(
                     "SECTIONS {{ {section} {} : {{ PROVIDE(unused = missing_symbol);\
                  PROVIDE_HIDDEN(unused_hidden = missing_hidden_symbol); *({section})\
                  PROVIDE(overridden = another_missing_symbol);\
@@ -2269,7 +2269,7 @@ fn section_dot_cannot_move_before_its_start() {
             let script = write_file(
                 &t,
                 "backwards-section.ld",
-                &format!(
+                format!(
                     "SECTIONS {{ .text 0x400000 : {{ *(.text) }} .storage 0x8000 : {{ {prefix} {movement} BYTE(170); }} }}"
                 ),
             );
@@ -2313,7 +2313,7 @@ fn final_nonallocated_sections_replay_data_symbols_and_dynamic_padding() {
             let script = write_file(
                 &t,
                 "nonalloc-final.ld",
-                &format!(
+                format!(
                     "SECTIONS {{ .text 0x400000 : {{ *(.text) }} .metadata {address} (INFO) : {{\
                  begin = .; BYTE(170); *(.debug_info) FILL(0x65); . = ALIGN(8); aligned = .;\
                  . += 3; . = aligned + 5; BYTE(187); LONG(end - begin); end = .; }}\
@@ -2371,7 +2371,7 @@ fn nonallocated_section_types_keep_memory_region_selection() {
                         let script = write_file(
                             &t,
                             "info-memory.ld",
-                            &format!(
+                            format!(
                                 "MEMORY {{ ROM ({attributes}) : ORIGIN = 0x400000, LENGTH = 64K \
                              RAM (rw) : ORIGIN = 0x500000, LENGTH = 64K }}\
                              SECTIONS {{ .text 0x600000 : {{ *(.text) }}\
@@ -2439,7 +2439,7 @@ fn noload_sections_suppress_input_relocations_and_undefined_references() {
             let script = write_file(
                 &t,
                 "noload-relocs.ld",
-                &format!(
+                format!(
                     "SECTIONS {{ .text 0x400000 : {{ *(.text) }} .metadata 0x8000 (NOLOAD) : {{ *({input}) }}\
                  /DISCARD/ : {{ *(COMMON .payload .debug_info .data .bss) }} }}"
                 ),
