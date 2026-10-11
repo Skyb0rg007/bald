@@ -872,6 +872,7 @@ pub fn write<'link>(
     let (script, compress) = (output.script, output.compress);
     let (mut file, mut output) = create_output(&output, layout.tables.total)?;
     copy_section_contents(files, bin, &layout, arch, &mut output)?;
+    plan.write_tombstones(arch, &bin.outsecs.secs, &layout.sections, &mut output)?;
     if let Some(sc) = script {
         let mut objects =
             bald_layout_script_state::object_symbols(Some(sc), resolution, files, &bin.placements);

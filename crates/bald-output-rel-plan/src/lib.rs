@@ -1,5 +1,7 @@
 //! Symbol, COMDAT-group, and relocation planning for ELF -r output.
 
+mod tombstones;
+
 use anyhow::{Context, Result, bail};
 use bald_elf::{
     EM_PPC, GRP_COMDAT, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF,
@@ -44,6 +46,7 @@ pub struct RelPlan {
     pub groups: Vec<GroupPlan>,
     pub out_relas: Vec<Vec<Rela>>,
     pub sym_xindex: Option<Vec<u32>>,
+    tombstones: Vec<(usize, u64, u32, u64)>,
 }
 
 fn add_u64(left: u64, right: u64, what: &str) -> Result<u64> {
@@ -578,6 +581,7 @@ pub fn plan<'link>(
         map.get(name).copied()
     };
     let mut out_relas: Vec<Vec<Rela>> = vec![Vec::new(); n_content];
+    let mut tombstones = Vec::new();
     for (fi, obj) in files.iter().enumerate() {
         // A nonzero `R_PPC_PLTREL24` addend is r30's offset into the object's
         // `.got2`, which moves to where that `.got2` lands in the output's,
@@ -712,11 +716,25 @@ pub fn plan<'link>(
                             .checked_add(extra_addend + got2)
                             .context("relocation addend overflows i64")?,
                     },
-                    None => Rela {
-                        r_offset,
-                        r_info: R_X86_64_NONE as u64,
-                        r_addend: 0,
-                    },
+                    None => {
+                        if input_section.sh_flags & SHF_ALLOC == 0 {
+                            let value = u64::from(matches!(
+                                obj.section_name(input_section),
+                                b".debug_ranges" | b".debug_loc"
+                            ));
+                            tombstones.push((
+                                p.out_sec.output_index(),
+                                r_offset,
+                                rela.rtype(),
+                                value,
+                            ));
+                        }
+                        Rela {
+                            r_offset,
+                            r_info: R_X86_64_NONE as u64,
+                            r_addend: 0,
+                        }
+                    }
                 };
                 out_relas[p.out_sec.output_index()].push(relocation);
             }
@@ -742,5 +760,6 @@ pub fn plan<'link>(
         groups,
         out_relas,
         sym_xindex,
+        tombstones,
     })
 }

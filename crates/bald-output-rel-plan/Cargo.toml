@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-icf-relocations = { path = "../bald-icf-relocations" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-layout-placement = { path = "../bald-layout-placement" }

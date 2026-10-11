@@ -1746,6 +1746,46 @@ fn common_discard_ignores_flag_filters_and_keeps_strong_overrides() {
 }
 
 #[test]
+fn partial_common_discards_write_debug_range_tombstones() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj("ranges-common.s", ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n.section .debug_ranges,\"\"\n.quad datum+3\n", &[]);
+    let script = write_file(
+        &t,
+        "ranges-common.ld",
+        "SECTIONS { .text : { *(.text) } /DISCARD/ : { *(COMMON) } .debug_ranges : { BYTE(0x7f); *(.debug_ranges) BYTE(0x6e); } }",
+    );
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        let output = t.path("ranges-common.out");
+        assert_success(
+            &std::process::Command::new(linker)
+                .args(["-r", "-d", "-T"])
+                .arg(&script)
+                .arg("-o")
+                .arg(&output)
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        let bytes = readelf_ok(&["-x", ".debug_ranges"], &output);
+        let hex: String = bytes
+            .lines()
+            .find(|line| line.trim_start().starts_with("0x"))
+            .unwrap()
+            .split_whitespace()
+            .skip(1)
+            .take(3)
+            .collect();
+        assert_eq!(&hex[2..18], "0100000000000000", "{bytes}");
+        let relas = readelf_ok(&["-Wr"], &output);
+        assert!(relas.contains("R_X86_64_NONE"), "{relas}");
+    }
+}
+
+#[test]
 fn common_placement_honors_input_section_flags() {
     if !x86_64_host() {
         return;
