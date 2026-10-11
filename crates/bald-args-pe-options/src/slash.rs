@@ -65,7 +65,7 @@ pub fn handle<'arg>(
 ) -> Result<bool> {
     // Every form below starts with one of these; an input path does not,
     // and links name thousands.
-    if !arg.starts_with(['/', '-']) {
+    if !arg.starts_with(['/', '-']) || is_nested_absolute_path(arg) {
         return Ok(false);
     }
     let taken = if pe::handle(arg, state, diagnostics, flags.program_is_lld_link)? {
