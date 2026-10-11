@@ -6145,6 +6145,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-pe-driver-lto",
  "bald-pe-extract-types",
+ "bald-pe-write-types",
  "rayon",
  "rustc-hash",
 ]

@@ -29,6 +29,7 @@ pub fn prepare<'a>(
         archives,
         objects: cached_objects,
         missing_definers,
+        pending_export_mangles,
         completed,
         ..
     } = cache;
@@ -36,7 +37,7 @@ pub fn prepare<'a>(
     // Only a previously failed lookup can change the old traversal. Include
     // misses later satisfied by another member, not just final undefineds:
     // a new provider for an early miss can change which later member is pulled.
-    let mut unchanged = !ar_index.is_empty();
+    let mut unchanged = !ar_index.is_empty() && !*pending_export_mangles;
     // Archive symbol index: name → (data index, member header offset). First
     // definer wins. Member vectors remain in file order, so selected offsets
     // can be found without building another hash table for every member.

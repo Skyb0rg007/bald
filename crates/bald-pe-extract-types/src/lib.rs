@@ -13,6 +13,14 @@ use names::ArchiveNames;
 
 pub type ParsedCoff<'a> = Arc<coff::CoffObject<'a>>;
 
+#[derive(Clone, Copy)]
+pub struct ExportRoots<'a> {
+    pub requests: &'a [String],
+    pub i386: bool,
+    pub msvc: bool,
+    pub fixup: bool,
+}
+
 pub const COMPACT_INPUT_ARENA_MIN_FILES: usize = 64;
 pub const COMPACT_INPUT_ARENA_BLOCK: usize = 512 * 1024;
 
@@ -99,6 +107,8 @@ pub struct ExtractionCache<'a> {
     pub symbols: SymbolCache<'a>,
     pub objects: rustc_hash::FxHashMap<(usize, u64), ParsedCoff<'a>>,
     pub missing_definers: rustc_hash::FxHashSet<usize>,
+    /// A later library can introduce a decorated spelling not yet indexed.
+    pub pending_export_mangles: bool,
     pub completed: Option<CompletedExtraction<'a>>,
 }
 

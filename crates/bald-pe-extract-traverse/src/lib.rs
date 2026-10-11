@@ -7,13 +7,14 @@ use std::sync::Arc;
 
 use bald_pe_driver_lto::lto;
 use bald_pe_extract_types::{
-    ArchiveSymbols, ExtractionCache, ParsedCoff, PlannedSymbols, cached_archive_symbols,
-    cached_archive_symbols_all, coff_local_export_target,
+    ArchiveSymbols, ExportRoots, ExtractionCache, ParsedCoff, PlannedSymbols,
+    cached_archive_symbols, cached_archive_symbols_all, coff_local_export_target,
 };
+mod export_roots;
 pub struct Input<'ctx, 'lto, 'a> {
     pub paths: &'ctx [std::path::PathBuf],
     pub entry: &'ctx str,
-    pub explicit_exports: &'ctx [String],
+    pub exports: ExportRoots<'ctx>,
     pub objects: Vec<ParsedCoff<'a>>,
     pub cache: &'ctx mut ExtractionCache<'a>,
     pub lto: &'ctx mut lto::Lto<'lto, 'a>,
@@ -25,7 +26,7 @@ pub fn extract<'a>(
     let Input {
         paths,
         entry,
-        explicit_exports,
+        exports,
         mut objects,
         cache,
         lto,
@@ -39,6 +40,7 @@ pub fn extract<'a>(
         symbols: symbol_cache,
         objects: cached_objects,
         missing_definers,
+        pending_export_mangles,
         ..
     } = cache;
     let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
@@ -56,10 +58,12 @@ pub fn extract<'a>(
     // A command-line local export is the same liveness root as an embedded
     // `.drectve` export. Forwarders name another DLL and therefore pull no
     // local member.
-    let export_roots: Vec<usize> = explicit_exports
+    *pending_export_mangles = false;
+    let export_roots: Vec<(usize, &[u8])> = exports
+        .requests
         .iter()
         .filter_map(|spec| coff_local_export_target(spec.as_bytes()))
-        .map(|name| names.intern(name))
+        .map(|name| (names.intern(name), name))
         .collect();
     // `/ALTERNATENAME:from=to` is a weak fallback, not an eager reference to
     // `to`: first give `from` every chance to resolve normally. Only after the
@@ -67,6 +71,7 @@ pub fn extract<'a>(
     // alternate targets. A pulled target can bring in more directives, and
     // aliases can chain, so alternate roots themselves form an outer fixpoint.
     let mut alternate_roots: rustc_hash::FxHashSet<usize> = Default::default();
+    let mut decorated_roots: rustc_hash::FxHashSet<usize> = Default::default();
     // The archive index is untrusted metadata: a corrupt index can claim that
     // a member defines a name its payload does not. Remember both the selected
     // location and the triggering claim across outer fixpoint rounds, or the
@@ -90,7 +95,10 @@ pub fn extract<'a>(
         eager.undefined.push(names.intern(b"_load_config_used"));
         // i386's C name for it has one more underscore.
         eager.undefined.push(names.intern(b"__load_config_used"));
-        eager.undefined.extend(export_roots.iter().cloned());
+        eager
+            .undefined
+            .extend(export_roots.iter().map(|&(id, _)| id));
+        eager.undefined.extend(decorated_roots.iter().copied());
         eager.undefined.extend(alternate_roots.iter().cloned());
 
         // Snapshot shared summaries so the loader can append newly selected
@@ -253,7 +261,7 @@ pub fn extract<'a>(
         )?;
         // Both public and IAT spellings of a selected short import enter the
         // queue's definition set immediately, just like ordinary COFF symbols.
-        // Only directive aliases can require another reachability pass.
+        // Decorated exports and directive aliases can require another pass.
 
         let alternate_names = coff::alternate_names(
             objects
@@ -262,9 +270,12 @@ pub fn extract<'a>(
                 .filter(|(_, symbols)| symbols.alternate_names)
                 .map(|(object, _)| object.as_ref()),
         )?;
-        if alternate_names.is_empty() {
-            // Ordinary references and COFF weak fallbacks have already
-            // participated in extraction; only directive aliases remain.
+        let pending_exports = (exports.i386 || exports.msvc)
+            && export_roots.iter().any(|&(id, _)| {
+                live_state.referenced_undefined(id) && !archive_claims.contains(&id)
+            });
+        if alternate_names.is_empty() && !pending_exports {
+            // Ordinary references and COFF weak fallbacks are complete.
             break;
         }
 
@@ -280,7 +291,25 @@ pub fn extract<'a>(
                     .collect()
             }));
         }
-        let mut added = false;
+        let mut added = if pending_exports {
+            export_roots::activate(
+                &export_roots,
+                exports,
+                export_roots::Candidates {
+                    names,
+                    index: ar_index,
+                    state: &live_state,
+                    claims: &archive_claims,
+                    weak: &coff_weak,
+                    aliases: &alternate_names,
+                },
+                missing_definers,
+                &mut decorated_roots,
+                pending_export_mangles,
+            )
+        } else {
+            false
+        };
         for (from, to) in alternate_names {
             let from = names.intern(from);
             let to = names.intern(to);

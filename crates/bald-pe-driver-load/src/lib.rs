@@ -18,7 +18,8 @@ use std::sync::Arc;
 
 use bald_pe_driver_extract::extract_coff_inputs;
 use bald_pe_extract_types::{
-    COMPACT_INPUT_ARENA_BLOCK, COMPACT_INPUT_ARENA_MIN_FILES, CompletedExtraction, ExtractionCache,
+    COMPACT_INPUT_ARENA_BLOCK, COMPACT_INPUT_ARENA_MIN_FILES, CompletedExtraction, ExportRoots,
+    ExtractionCache,
 };
 
 use bald_pe_driver_paths::inputs::{self, InputMode};
@@ -384,7 +385,12 @@ pub fn load<'link>(
             &paths,
             &datas,
             &entry,
-            &explicit_exports,
+            ExportRoots {
+                requests: &explicit_exports,
+                i386,
+                msvc: pe_args.lld_link,
+                fixup: pe_args.stdcall.fixup,
+            },
             &lazy,
             &mut extraction_cache,
             &mut lto,

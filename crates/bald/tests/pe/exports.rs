@@ -857,3 +857,244 @@ fn i386_command_line_exports_are_gc_roots_and_safe_icf_constraints() {
         }
     }
 }
+
+#[test]
+fn decorated_exports_pull_static_library_members() {
+    if !tools() || !has("llvm-lib") || !has("lld-link") {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    for (target, machine, stem, source) in [
+        (
+            "i686-pc-windows-msvc",
+            "X86",
+            "cdecl.c",
+            "int chosen(void){ return 42; }",
+        ),
+        (
+            "i686-pc-windows-msvc",
+            "X86",
+            "weak.c",
+            "__attribute__((weak)) int chosen(void){ return 42; }",
+        ),
+        (
+            "i686-pc-windows-msvc",
+            "X86",
+            "stdcall.c",
+            "int __stdcall chosen(int x){ return x + 42; }",
+        ),
+        (
+            "i686-pc-windows-msvc",
+            "X86",
+            "fastcall.c",
+            "int __fastcall chosen(int x){ return x + 42; }",
+        ),
+        (
+            "i686-pc-windows-msvc",
+            "X86",
+            "cpp32.cpp",
+            "int chosen(void){ return 42; }",
+        ),
+        (
+            "x86_64-pc-windows-msvc",
+            "X64",
+            "cpp64.cpp",
+            "int chosen(void){ return 42; }",
+        ),
+    ] {
+        let member = t.cc_flags(target, stem, source, &["-ffunction-sections"]);
+        let library = t.llvm_lib(&format!("{stem}.lib"), &[&member]);
+        for definition in [false, true] {
+            let dll = t.path("member.dll");
+            let reference = t.path("reference.dll");
+            let def = t.path("member.def");
+            std::fs::write(
+                &def,
+                "EXPORTS\npublic_answer=chosen @9\nprocess_id=KERNEL32.GetCurrentProcessId\n",
+            )
+            .unwrap();
+            let mut bald = Command::new(bald_executable());
+            bald.args(["--no-fork", "/DLL", "/NOENTRY", "/OPT:REF"])
+                .arg(format!("/MACHINE:{machine}"))
+                .arg(format!("/OUT:{}", dll.display()));
+            let mut lld = lld_dll(&reference);
+            lld.arg(format!("/MACHINE:{machine}")).arg("/OPT:REF");
+            for command in [&mut bald, &mut lld] {
+                if definition {
+                    command.arg(format!("/DEF:{}", def.display()));
+                } else {
+                    command.args([
+                        "/EXPORT:public_answer=chosen,@9",
+                        "/EXPORT:process_id=KERNEL32.GetCurrentProcessId",
+                    ]);
+                }
+                run(command.arg(&library));
+            }
+            for image in [&dll, &reference] {
+                let exports = readobj(&["--coff-exports"], image);
+                assert!(
+                    exports.contains("Ordinal: 9") && exports.contains("Name: public_answer"),
+                    "{exports}"
+                );
+                assert!(exports.contains("Name: process_id"), "{exports}");
+                assert!(!exports.contains("RVA: 0x0"), "{exports}");
+            }
+            // Installed LLD decorates the DLL name in i386 .def forwarders;
+            // the local export above is the archive-extraction comparison.
+            assert_answer_and_forwarder_exports(&dll);
+        }
+    }
+}
+
+#[test]
+fn a_default_library_can_supply_a_decorated_export() {
+    if !tools() || !has("llvm-lib") || !has("lld-link") {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    for function in [
+        "int chosen(void){ return 42; }",
+        "int __stdcall chosen(int x){ return x + 42; }",
+    ] {
+        let member = t.cc_flags(
+            "i686-pc-windows-msvc",
+            "late.c",
+            function,
+            &["-ffunction-sections"],
+        );
+        t.llvm_lib("late.lib", &[&member]);
+        let root = t.cc_target(
+            "i686-pc-windows-msvc",
+            "root.c",
+            "#pragma comment(lib, \"late.lib\")\nint root_marker = 1;",
+        );
+        let unused = t.cc_target(
+            "i686-pc-windows-msvc",
+            "unused.c",
+            "int unused(void){ return 0; }",
+        );
+        let library = t.llvm_lib("initial.lib", &[&unused]);
+        let dll = t.path("late.dll");
+        let reference = t.path("reference.dll");
+        let mut bald = Command::new(bald_executable());
+        bald.args([
+            "--no-fork",
+            "/DLL",
+            "/NOENTRY",
+            "/MACHINE:X86",
+            "/EXPORT:chosen",
+        ])
+        .arg(format!("/OUT:{}", dll.display()));
+        let mut lld = Command::new("lld-link");
+        lld.args(["/DLL", "/NOENTRY", "/MACHINE:X86", "/EXPORT:chosen"])
+            .arg(format!("/OUT:{}", reference.display()));
+        for command in [&mut bald, &mut lld] {
+            run(command
+                .arg(format!("/LIBPATH:{}", t.path("").display()))
+                .args([&root, &library]));
+        }
+        for image in [&dll, &reference] {
+            let exports = readobj(&["--coff-exports"], image);
+            assert!(exports.contains("Name: chosen"), "{exports}");
+            assert!(!exports.contains("RVA: 0x0"), "{exports}");
+        }
+    }
+}
+
+#[test]
+fn decorated_archive_candidates_do_not_replace_existing_exports() {
+    if !tools() || !has("llvm-lib") || !has("lld-link") {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let member = t.cc_target(
+        "i686-pc-windows-msvc",
+        "member.c",
+        "int missing(void); int chosen(void){ return missing(); }",
+    );
+    let library = t.llvm_lib("unused.lib", &[&member]);
+    let source = "int chosen(void){ return 42; }";
+    {
+        let object = t.cc_target("i686-pc-windows-msvc", "existing.c", source);
+        let dll = t.path("existing.dll");
+        let reference = t.path("reference.dll");
+        run(Command::new(bald_executable())
+            .args([
+                "--no-fork",
+                "/DLL",
+                "/NOENTRY",
+                "/MACHINE:X86",
+                "/EXPORT:chosen",
+            ])
+            .arg(format!("/OUT:{}", dll.display()))
+            .args([&object, &library]));
+        run(lld_dll(&reference)
+            .args(["/MACHINE:X86", "/EXPORT:chosen"])
+            .args([&object, &library]));
+        for image in [&dll, &reference] {
+            let exports = readobj(&["--coff-exports"], image);
+            assert!(exports.contains("Name: chosen"), "{exports}");
+            assert!(!exports.contains("RVA: 0x0"), "{exports}");
+        }
+    }
+}
+
+#[test]
+fn a_weak_export_does_not_pull_an_unreferenced_strong_archive_definition() {
+    if !tools() || !has("llvm-lib") || !has("lld-link") {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let weak = t.cc_target(
+        "i686-pc-windows-msvc",
+        "weak.c",
+        "__attribute__((weak)) int chosen(void){ return 42; }",
+    );
+    let strong = t.cc_target(
+        "i686-pc-windows-msvc",
+        "strong.c",
+        "int chosen(void){ return 43; }",
+    );
+    let library = t.llvm_lib("strong.lib", &[&strong]);
+    let client = t.cc_target(
+        "i686-pc-windows-msvc",
+        "client.c",
+        "__declspec(dllimport) int chosen(void);\n\
+         __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
+         void mainCRTStartup(void){ ExitProcess(chosen()); }",
+    );
+    let dll = t.path("weak.dll");
+    let implib = t.path("weak-exports.lib");
+    run(Command::new(bald_executable())
+        .args([
+            "--no-fork",
+            "/DLL",
+            "/NOENTRY",
+            "/MACHINE:X86",
+            "/EXPORT:chosen",
+        ])
+        .arg(format!("/OUT:{}", dll.display()))
+        .arg(format!("/IMPLIB:{}", implib.display()))
+        .args([&weak, &library]));
+    let reference = t.path("reference.dll");
+    run(lld_dll(&reference)
+        .args(["/MACHINE:X86", "/EXPORT:chosen"])
+        .args([&weak, &library]));
+    let kernel32 = Path::new("/usr/i686-w64-mingw32/lib/libkernel32.a");
+    if kernel32.exists() {
+        // Installed LLD offers the weak fallback's spelling in its import
+        // library. Bald's import library can consume either DLL by public name.
+        let exe = t.link_bald(
+            "client.exe",
+            "_mainCRTStartup",
+            &[&client, &implib, kernel32],
+        );
+        assert_runs_42(&exe);
+        std::fs::copy(&reference, &dll).unwrap();
+        assert_runs_42(&exe);
+    }
+}

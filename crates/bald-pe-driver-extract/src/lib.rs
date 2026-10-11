@@ -1,7 +1,7 @@
 use anyhow::Result;
 use bald_coff_archive as coff_archive;
 use bald_pe_driver_lto::lto;
-use bald_pe_extract_types::{ExtractionCache, ParsedCoff};
+use bald_pe_extract_types::{ExportRoots, ExtractionCache, ParsedCoff};
 pub mod auto_import;
 pub mod stdcall;
 
@@ -17,7 +17,7 @@ pub fn extract_coff_inputs<'a>(
     paths: &[std::path::PathBuf],
     datas: &[&'a [u8]],
     entry: &str,
-    explicit_exports: &[String],
+    mut exports: ExportRoots<'_>,
     lazy: &[bool],
     cache: &mut ExtractionCache<'a>,
     lto: &mut lto::Lto<'_, 'a>,
@@ -26,10 +26,13 @@ pub fn extract_coff_inputs<'a>(
     match bald_pe_extract_load::prepare(paths, datas, entry, lazy, cache, lto, phase)? {
         bald_pe_extract_load::Prepared::Complete(objects, imports) => Ok((objects, imports)),
         bald_pe_extract_load::Prepared::Eager(objects) => {
+            exports.i386 |= objects
+                .iter()
+                .any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
             bald_pe_extract_traverse::extract(bald_pe_extract_traverse::Input {
                 paths,
                 entry,
-                explicit_exports,
+                exports,
                 objects,
                 cache,
                 lto,
