@@ -77,6 +77,8 @@ pub struct ObjectState {
     pub atoms: Vec<AtomState>,
     /// The globals and imports it refers to and does not define, by name.
     pub refs: Vec<String>,
+    /// Sorted names this object declares as weak undefined references.
+    pub weak_refs: Vec<String>,
     /// The weak names it holds a copy of, winning or not, by name, and
     /// whether its copy is hidden: which copy wins, and whether the name
     /// stays visible, depends on them all.
@@ -101,10 +103,10 @@ pub struct AtomState {
     pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC09";
+const MAGIC: &[u8; 8] = b"BMOINC10";
 /// The XXH3-128 of everything before it ends the file.
 const CHECKSUM: usize = 16;
-const HEADER: usize = 8 + 16 + 16 + 16 * (TABLES + 1);
+const HEADER: usize = 8 + 16 + 24 + 16 * (TABLES + 1);
 const SECTION: usize = 72;
 const GLOBAL: usize = 40;
 const IMPORT: usize = 64;
@@ -113,7 +115,7 @@ const OBJECT: usize = 48;
 const ATOM: usize = 40;
 const REF: usize = 4;
 const DEF: usize = 4;
-const IMPORT_REF: usize = 4;
+const IMPORT_REF: usize = 8;
 const WEAK_COPY: usize = 4;
 const TABLES: usize = 10;
 /// A weak copy's entry: its global's index, with this bit if it is hidden.
@@ -190,11 +192,13 @@ impl IncrState {
         let import_of: rustc_hash::FxHashMap<&str, u32> = (imports_sorted.iter().enumerate())
             .map(|(index, import)| (import.name.as_str(), index as u32))
             .collect();
-        let mut import_users = vec![0u32; imports_sorted.len()];
+        let mut import_users = vec![(0u32, 0u32); imports_sorted.len()];
         for object in &self.objects {
             for name in &object.refs {
                 if let Some(&index) = import_of.get(name.as_str()) {
-                    import_users[index as usize] += 1;
+                    let counts = &mut import_users[index as usize];
+                    counts.0 += 1;
+                    counts.1 += u32::from(object.weak_refs.binary_search(name).is_err());
                 }
             }
         }
@@ -206,7 +210,9 @@ impl IncrState {
             for value in [import.stub, import.got, import.tlv, import.objc_stub] {
                 imports.extend_from_slice(&value.to_le_bytes());
             }
-            imports.extend_from_slice(&u64::from(users).to_le_bytes());
+            imports.extend_from_slice(
+                &(u64::from(users.0) | (u64::from(users.1) << 32)).to_le_bytes(),
+            );
         }
         let mut local_got = Vec::with_capacity(self.local_got.len() * LOCAL_GOT);
         for (local, slot) in &self.local_got {
@@ -218,6 +224,7 @@ impl IncrState {
         let mut refs = Vec::new();
         let mut defs = Vec::new();
         let mut import_refs = Vec::new();
+        let mut has_weak_import_refs = false;
         let mut weak_copies = Vec::new();
         for ((object, defined), held) in self.objects.iter().zip(&defines).zip(&held) {
             objects.extend_from_slice(&name(&object.name));
@@ -236,8 +243,13 @@ impl IncrState {
             for index in defined {
                 defs.extend_from_slice(&index.to_le_bytes());
             }
-            let used: Vec<u32> = (object.refs.iter())
-                .filter_map(|name| import_of.get(name.as_str()).copied())
+            let used: Vec<u64> = (object.refs.iter())
+                .filter_map(|name| {
+                    let index = *import_of.get(name.as_str())?;
+                    let weak = object.weak_refs.binary_search(name).is_ok();
+                    has_weak_import_refs |= weak;
+                    Some(u64::from(index) | (u64::from(weak) << 32))
+                })
                 .collect();
             objects.extend_from_slice(&((import_refs.len() / IMPORT_REF) as u32).to_le_bytes());
             objects.extend_from_slice(&(used.len() as u32).to_le_bytes());
@@ -274,6 +286,7 @@ impl IncrState {
         out.extend_from_slice(&self.uuid);
         out.extend_from_slice(&self.strings_used.to_le_bytes());
         out.extend_from_slice(&self.object_bytes.to_le_bytes());
+        out.extend_from_slice(&u64::from(has_weak_import_refs).to_le_bytes());
         let mut at = HEADER as u64;
         for (table, count) in tables {
             out.extend_from_slice(&at.to_le_bytes());
@@ -325,6 +338,7 @@ pub struct StateView<'a> {
     pub uuid: [u8; 16],
     pub strings_used: u64,
     pub object_bytes: u64,
+    pub has_weak_import_refs: bool,
     tables: [(&'a [u8], usize); TABLES],
     names: &'a [u8],
 }
@@ -365,18 +379,19 @@ impl<'a> StateView<'a> {
             SECTION, GLOBAL, IMPORT, LOCAL_GOT, OBJECT, ATOM, REF, DEF, IMPORT_REF, WEAK_COPY,
         ];
         for (index, width) in widths.into_iter().enumerate() {
-            let at = usize::try_from(u64_at(bytes, 40 + index * 16)).ok()?;
-            let count = usize::try_from(u64_at(bytes, 48 + index * 16)).ok()?;
+            let at = usize::try_from(u64_at(bytes, 48 + index * 16)).ok()?;
+            let count = usize::try_from(u64_at(bytes, 56 + index * 16)).ok()?;
             let end = at.checked_add(count.checked_mul(width)?)?;
             tables[index] = (bytes.get(at..end)?, count);
         }
-        let at = usize::try_from(u64_at(bytes, 40 + TABLES * 16)).ok()?;
-        let len = usize::try_from(u64_at(bytes, 48 + TABLES * 16)).ok()?;
+        let at = usize::try_from(u64_at(bytes, 48 + TABLES * 16)).ok()?;
+        let len = usize::try_from(u64_at(bytes, 56 + TABLES * 16)).ok()?;
         let names = bytes.get(at..at.checked_add(len)?)?;
         let view = (at + len == bytes.len()).then_some(Self {
             uuid,
             strings_used: u64_at(bytes, 24),
             object_bytes: u64_at(bytes, 32),
+            has_weak_import_refs: u64_at(bytes, 40) != 0,
             tables,
             names,
         })?;
@@ -525,6 +540,19 @@ impl<'a> StateView<'a> {
         (start..start + count).map(|at| u32_at(self.record(8, IMPORT_REF, at), 0) as usize)
     }
 
+    /// Each import declaration, with its object-specific weak flag.
+    pub fn import_ref_strengths(&self, index: usize) -> impl Iterator<Item = (usize, bool)> + '_ {
+        let (start, count) = self.object_run(index, 32);
+        (start..start + count).map(|at| {
+            let entry = self.record(8, IMPORT_REF, at);
+            (u32_at(entry, 0) as usize, u32_at(entry, 4) != 0)
+        })
+    }
+
+    pub fn strong_import_users(&self, index: usize) -> u32 {
+        (u64_at(self.record(2, IMPORT, index), 56) >> 32) as u32
+    }
+
     /// How many objects refer to import `index`.
     pub fn import_users(&self, index: usize) -> u32 {
         u64_at(self.record(2, IMPORT, index), 56) as u32
@@ -640,7 +668,7 @@ mod tests {
 
     #[test]
     fn states_round_trip_and_reject_truncation() {
-        let state = IncrState {
+        let mut state = IncrState {
             uuid: [3; 16],
             strings_used: 0,
             object_bytes: 0,
@@ -671,6 +699,7 @@ mod tests {
             local_got: vec![("_local".into(), 0x1_0001_0000)],
             objects: vec![ObjectState {
                 name: "main.o".into(),
+                weak_refs: Vec::new(),
                 refs: vec!["_main".into(), "_absent".into(), "_printf".into()],
                 weak_copies: vec![("_main".into(), true), ("_absent".into(), false)],
                 atoms: vec![AtomState {
@@ -705,6 +734,22 @@ mod tests {
         );
         assert_eq!(view.import_refs(0).collect::<Vec<_>>(), [0]);
         assert_eq!(view.import_users(0), 1);
+        assert_eq!(view.strong_import_users(0), 1);
+        assert!(!view.has_weak_import_refs);
+        assert_eq!(
+            view.import_ref_strengths(0).collect::<Vec<_>>(),
+            [(0, false)]
+        );
+        state.objects[0].weak_refs.push("_printf".into());
+        let weak_bytes = state.encode();
+        let weak_view = StateView::parse(&weak_bytes).unwrap();
+        assert!(weak_view.has_weak_import_refs);
+        assert_eq!(weak_view.import_users(0), 1);
+        assert_eq!(weak_view.strong_import_users(0), 0);
+        assert_eq!(
+            weak_view.import_ref_strengths(0).collect::<Vec<_>>(),
+            [(0, true)]
+        );
         assert_eq!(view.weak_copies(0).collect::<Vec<_>>(), [(0, true)]);
         assert_eq!(view.weak_copy_counts(0), (1, 0));
         for cut in 0..bytes.len() {

@@ -2022,3 +2022,152 @@ fn native_absolute_alias_edits_replace_symbols() {
         }
     }
 }
+
+/// Declaration edits must update dyld's optional-import policy, even when
+/// only the nlist flags changed and a code patch otherwise fits.
+#[test]
+fn incremental_import_strength_changes_link_in_full() {
+    for chained in [false, true] {
+        let Some(p) = Project::new() else { return };
+        let provider = p.object("optional.c", "int optional(void){return 42;}");
+        let lib = p.t.path("liboptional.dylib");
+        p.t.link_to_ok(
+            "liboptional.dylib",
+            &[&provider],
+            &[
+                "-arch",
+                "arm64",
+                "-dylib",
+                "-install_name",
+                lib.to_str().unwrap(),
+            ],
+        );
+        let link = |cached: bool, inputs: &[&Path]| {
+            let directory = p.t.path(if cached { "cached" } else { "scratch" });
+            std::fs::create_dir_all(&directory).unwrap();
+            let output = directory.join("app");
+            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            command.args(["--incremental", "--no-fork", "--stats", "-arch", "arm64"]);
+            if chained {
+                command.args(["-platform_version", "macos", "14", "14"]);
+            }
+            let result = command
+                .arg("-syslibroot")
+                .arg(&p.sdk.path)
+                .args(["-lSystem", "-o"])
+                .arg(&output)
+                .args(inputs)
+                .env(
+                    "BALD_CACHE",
+                    if cached {
+                        p.t.path("cache")
+                    } else {
+                        PathBuf::from("0")
+                    },
+                )
+                .output()
+                .unwrap();
+            assert_success(&result, "import-strength relink");
+            (output, String::from_utf8_lossy(&result.stderr).into_owned())
+        };
+        for (index, weak) in [true, false, true, false].into_iter().enumerate() {
+            p.settle();
+            let object = p.object("main.c", &format!(
+                "extern int optional(void) {}; int main(void){{return optional ? optional() : 0;}}",
+                if weak { "__attribute__((weak_import))" } else { "" }
+            ));
+            let inputs = [object.as_path(), lib.as_path()];
+            let (output, stats) = link(true, &inputs);
+            assert!(!patched(&stats), "{chained}/{index}: {stats}");
+            if index > 0 {
+                assert!(stats.contains("import"), "{stats}");
+            }
+            let (scratch, _) = link(false, &inputs);
+            assert!(
+                std::fs::read(&output).unwrap() == std::fs::read(scratch).unwrap(),
+                "{stats}"
+            );
+            let symbols = nm_with(&["-m"], &output);
+            let optional = symbols
+                .lines()
+                .find(|line| line.contains("_optional (from"))
+                .unwrap();
+            assert_eq!(optional.contains("weak external"), weak, "{symbols}");
+            let headers = objdump(&["--macho", "--private-headers"], &output);
+            let weak_load = headers
+                .split("cmd LC_LOAD_WEAK_DYLIB")
+                .skip(1)
+                .any(|command| {
+                    command
+                        .split("Load command")
+                        .next()
+                        .unwrap()
+                        .contains("liboptional.dylib")
+                });
+            assert_eq!(weak_load, weak, "{headers}");
+            let (_, stats) = link(true, &inputs);
+            assert!(stats.contains("null-link"), "{stats}");
+            if can_execute_macho() {
+                assert_eq!(run(&output).status.code(), Some(42));
+                if weak {
+                    let hidden = p.t.path("temporarily-hidden.dylib");
+                    std::fs::rename(&lib, &hidden).unwrap();
+                    let result = run(&output);
+                    std::fs::rename(&hidden, &lib).unwrap();
+                    assert_eq!(result.status.code(), Some(0), "{result:?}");
+                }
+            }
+        }
+    }
+}
+
+/// A remaining strong reference keeps the combined import strong. Removing
+/// its declaration exposes the unchanged weak reference and requires a full link.
+#[test]
+fn incremental_mixed_imports_keep_patching_until_the_last_strong_reference_goes() {
+    let Some(p) = Project::new() else { return };
+    let provider = p.object("optional.c", "int optional(void){return 42;}");
+    let lib = p.t.dylib_ok("liboptional.dylib", &[&provider]);
+    let main = p.object("main.c", "extern int optional(void) __attribute__((weak_import)); int main(void){return optional ? optional() : 0;}");
+    let strong = |value| {
+        p.object(
+            "strong.c",
+            &format!("extern int optional(void); int helper(void){{return optional()+{value};}}"),
+        )
+    };
+    let object = strong(1);
+    let (_, stats) = link_incremental(&p, &[&main, &object, &lib], true);
+    assert!(!patched(&stats), "{stats}");
+    p.settle();
+    strong(2);
+    let (output, stats) = link_incremental(&p, &[&main, &object, &lib], true);
+    assert!(patched(&stats), "{stats}");
+    let symbols = nm_with(&["-m"], &output);
+    assert!(
+        !symbols
+            .lines()
+            .find(|line| line.contains("_optional (from"))
+            .unwrap()
+            .contains("weak external"),
+        "{symbols}"
+    );
+    p.settle();
+    p.object("strong.c", "int helper(void){return 3;}");
+    let (output, stats) = link_incremental(&p, &[&main, &object, &lib], true);
+    assert!(!patched(&stats), "{stats}");
+    assert!(stats.contains("import strength"), "{stats}");
+    let symbols = nm_with(&["-m"], &output);
+    assert!(
+        symbols
+            .lines()
+            .find(|line| line.contains("_optional (from"))
+            .unwrap()
+            .contains("weak external"),
+        "{symbols}"
+    );
+    p.settle();
+    strong(3);
+    let (_, stats) = link_incremental(&p, &[&main, &object, &lib], true);
+    assert!(!patched(&stats), "{stats}");
+    assert!(stats.contains("import strength"), "{stats}");
+}

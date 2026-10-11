@@ -1,0 +1,47 @@
+//! Preserve the aggregate strength of imported symbols across object edits.
+use bald_macho_input::MachoObject;
+use bald_macho_types::N_WEAK_REF;
+use rustc_hash::FxHashSet;
+
+/// Collect names in one symbol pass; only weak declarations need a second list.
+pub fn references(
+    object: &MachoObject,
+    mut name: impl FnMut(usize) -> Option<String>,
+    sort: bool,
+) -> (Vec<String>, Vec<String>) {
+    let strong_names = std::cell::OnceCell::new();
+    let mut refs = Vec::new();
+    let mut weak_refs = Vec::new();
+    for (index, symbol) in object.symbols.iter().enumerate() {
+        if symbol.is_stab() || !symbol.is_ext() || symbol.is_defined_sect() {
+            continue;
+        }
+        if let Some(name) = name(index) {
+            if symbol.is_undef() && symbol.n_desc & N_WEAK_REF != 0 {
+                // Duplicate undefined nlists may disagree: any strong
+                // declaration wins, just as in the full resolver.
+                let strong = strong_names.get_or_init(|| {
+                    object
+                        .symbols
+                        .iter()
+                        .filter(|s| {
+                            !s.is_stab() && s.is_ext() && s.is_undef() && s.n_desc & N_WEAK_REF == 0
+                        })
+                        .map(|s| object.sym_name(s))
+                        .collect::<FxHashSet<_>>()
+                });
+                if !strong.contains(object.sym_name(symbol)) {
+                    weak_refs.push(name.clone());
+                }
+            }
+            refs.push(name);
+        }
+    }
+    if sort {
+        refs.sort_unstable();
+        refs.dedup();
+    }
+    weak_refs.sort_unstable();
+    weak_refs.dedup();
+    (refs, weak_refs)
+}

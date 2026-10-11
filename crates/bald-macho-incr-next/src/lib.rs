@@ -38,30 +38,43 @@ pub fn next_state(
         .count();
     let objects = (0..state.object_count() + added)
         .map(|index| match changed_index.get(&index) {
-            Some(&mini_index) => ObjectState {
-                name: changed[mini_index].name.clone(),
-                atoms: std::mem::take(&mut placed[mini_index]),
-                refs: mini_refs(mini, mini_index),
-                weak_copies: mini_weak_copies(mini, mini_index),
-            },
+            Some(&mini_index) => {
+                let (refs, weak_refs) = mini_refs(mini, mini_index);
+                ObjectState {
+                    name: changed[mini_index].name.clone(),
+                    atoms: std::mem::take(&mut placed[mini_index]),
+                    refs,
+                    weak_refs,
+                    weak_copies: mini_weak_copies(mini, mini_index),
+                }
+            }
             None if gone.contains(&index) => ObjectState {
                 name: state.object_name(index).to_owned(),
                 atoms: Vec::new(),
                 refs: Vec::new(),
+                weak_refs: Vec::new(),
                 weak_copies: Vec::new(),
             },
             None => {
                 let name = state.object_name(index);
+                let mut weak_refs = Vec::new();
+                let refs = state
+                    .refs(index)
+                    .map(|global| state.global_at(global).name.to_owned())
+                    .chain(state.import_ref_strengths(index).map(|(import, weak)| {
+                        let name = state.import_at(import).name.to_owned();
+                        if weak {
+                            weak_refs.push(name.clone());
+                        }
+                        name
+                    }))
+                    .collect();
+                weak_refs.sort_unstable();
                 ObjectState {
                     name: renames.get(name).map_or(name, |new| new).to_owned(),
                     atoms: state.atoms(index).collect(),
-                    refs: (state.refs(index))
-                        .map(|global| state.global_at(global).name.to_owned())
-                        .chain(
-                            (state.import_refs(index))
-                                .map(|import| state.import_at(import).name.to_owned()),
-                        )
-                        .collect(),
+                    weak_refs,
+                    refs,
                     weak_copies: (state.weak_copies(index))
                         .map(|(global, hidden)| (state.global_at(global).name.to_owned(), hidden))
                         .collect(),
@@ -259,20 +272,17 @@ pub fn mini_weak_copies(mini: &Mini, object: usize) -> Vec<(String, bool)> {
 }
 
 /// The names a changed object refers to without defining them.
-pub fn mini_refs(mini: &Mini, object: usize) -> Vec<String> {
-    let symbols = &mini.objects[object].symbols;
-    let mut names: Vec<String> = (symbols.iter().enumerate())
-        .filter(|(_, symbol)| !symbol.is_stab() && symbol.is_ext() && !symbol.is_defined_sect())
-        .map(|(index, _)| {
+pub fn mini_refs(mini: &Mini, object: usize) -> (Vec<String>, Vec<String>) {
+    bald_macho_incr_live::imports::references(
+        &mini.objects[object],
+        |index| {
             let name =
                 mini.object_names
                     .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
                         object, index,
                     ));
-            String::from_utf8_lossy(mini.names.get(name)).into_owned()
-        })
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    names
+            Some(String::from_utf8_lossy(mini.names.get(name)).into_owned())
+        },
+        true,
+    )
 }

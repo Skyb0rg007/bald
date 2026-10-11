@@ -242,26 +242,44 @@ pub fn patch(
     }
     // A full link drops an import nothing uses any more; a patch does not
     // unbind one.
-    let mut uses: rustc_hash::FxHashMap<usize, i64> = rustc_hash::FxHashMap::default();
+    let mut uses: rustc_hash::FxHashMap<usize, (i64, i64)> = rustc_hash::FxHashMap::default();
     for &object in mini.old.iter().chain(&mini.removed) {
-        for import in state.import_refs(object) {
-            *uses.entry(import).or_default() -= 1;
+        for (import, weak) in state.import_ref_strengths(object) {
+            let delta = uses.entry(import).or_default();
+            delta.0 -= 1;
+            delta.1 -= i64::from(!weak);
         }
     }
     for object in 0..mini.objects.len() {
-        for name in bald_macho_incr_next::mini_refs(&mini, object) {
+        let (refs, weak_refs) = bald_macho_incr_next::mini_refs(&mini, object);
+        for name in refs {
             if let Some(import) = state.import_index(&name) {
-                *uses.entry(import).or_default() += 1;
+                let delta = uses.entry(import).or_default();
+                delta.0 += 1;
+                let weak = weak_refs.binary_search(&name).is_ok();
+                delta.1 += i64::from(!weak);
+                if weak && !state.has_weak_import_refs {
+                    return Err(format!("{name} adds a weak import declaration"));
+                }
             }
         }
     }
-    if let Some((&import, _)) = (uses.iter())
-        .find(|&(&import, &delta)| delta < 0 && i64::from(state.import_users(import)) + delta <= 0)
-    {
-        return Err(format!(
-            "nothing uses {} any more, which the image imports",
-            state.import_at(import).name
-        ));
+    for (&import, &(delta, strong_delta)) in &uses {
+        if state.has_weak_import_refs {
+            let before = i64::from(state.strong_import_users(import));
+            if (before == 0) != (before + strong_delta == 0) {
+                return Err(format!(
+                    "{} changes import strength",
+                    state.import_at(import).name
+                ));
+            }
+        }
+        if delta < 0 && i64::from(state.import_users(import)) + delta <= 0 {
+            return Err(format!(
+                "nothing uses {} any more, which the image imports",
+                state.import_at(import).name
+            ));
+        }
     }
     let slots = bald_macho_incr_slots::allocate(&mut mini, &|name| {
         std::str::from_utf8(name).is_ok_and(|name| state.import(name).is_some())
