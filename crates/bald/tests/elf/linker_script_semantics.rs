@@ -1318,10 +1318,7 @@ fn common_symbols_count_as_writable_for_script_constraints() {
     for (name, source) in [
         ("common", ".comm datum,8,8\n"),
         ("empty", ""),
-        (
-            "overridden",
-            ".comm datum,8,8\n.data\n.globl datum\ndatum: .quad 0\n",
-        ),
+        ("overridden", ".comm datum,8,8\n"),
     ] {
         let mut t = TestDir::new();
         let object = t.obj(
@@ -1329,6 +1326,8 @@ fn common_symbols_count_as_writable_for_script_constraints() {
             &format!(".text\n.globl _start\n_start: ret\n{source}"),
             &[],
         );
+        let override_object = (name == "overridden")
+            .then(|| t.obj("override.s", ".data\n.globl datum\ndatum: .quad 0\n", &[]));
         for constraint in ["ONLY_IF_RO", "ONLY_IF_RW"] {
             let script = write_file(
                 &t,
@@ -1349,6 +1348,7 @@ fn common_symbols_count_as_writable_for_script_constraints() {
                         .arg("-o")
                         .arg(&output)
                         .arg(&object)
+                        .args(override_object.as_ref())
                         .output()
                         .unwrap(),
                 );
