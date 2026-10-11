@@ -380,6 +380,7 @@ pub fn apply_script_order(
     } else {
         FxHashSet::default()
     };
+    let property_input_policy = u8::from(notes.contains(b".note.gnu.property")) << 3;
     let insert_mode = sc.insert().is_some();
     let allocated_common = files.last().is_some_and(|file| file.common_storage);
     let common_rank = if allocated_common {
@@ -694,7 +695,7 @@ pub fn apply_script_order(
             address_sensitive,
             input_policy: u8::from(os.noload)
                 | (u8::from(kept_inputs) << 1)
-                | (u8::from(notes.contains(b".note.gnu.property")) << 3),
+                | property_input_policy,
             memory_eligible,
             zero_contents: os.noload && outsecs.secs[idx.index()].flags & SHF_ALLOC == 0,
             out_sec: idx,
