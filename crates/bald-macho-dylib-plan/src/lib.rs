@@ -22,15 +22,24 @@ pub fn plan(
     names: &mut NameTable,
 ) -> Plan {
     let mut uses = Vec::with_capacity(dylibs.len());
-    let mut seen = FxHashSet::default();
+    let mut seen = FxHashMap::default();
     let mut input_index = 0;
     dylibs.retain(|dylib| {
-        let keep = seen.insert(dylib.install_name.clone());
-        if keep {
-            uses.push(input_uses.get(input_index).copied().unwrap_or_default());
-        }
+        let input_use = input_uses.get(input_index).copied().unwrap_or_default();
         input_index += 1;
-        keep
+        match seen.entry(dylib.install_name.clone()) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(uses.len());
+                uses.push(input_use);
+                true
+            }
+            std::collections::hash_map::Entry::Occupied(slot) => {
+                // Distinct paths can name the same installed library. Any
+                // explicit needed occurrence must protect the retained copy.
+                uses[*slot.get()].needed |= input_use.needed;
+                false
+            }
+        }
     });
 
     // Every dylib's own exports first, then what each re-exports: a

@@ -292,6 +292,40 @@ fn dead_strip_dylibs_keeps_needed_ones() {
     assert!(private_headers(&exe).contains("/x/libunused.dylib"));
 }
 
+/// Needed occurrences at different paths still protect the one load command
+/// for their shared install name, regardless of occurrence order.
+#[test]
+fn needed_duplicate_install_name_survives_dead_strip() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let lib = t.cc("dep.c", "int dep(void) { return 1; }");
+    let dep = t.dylib_ok("dep.dylib", &[&lib]);
+    let copies = [t.path("copy1.dylib"), t.path("copy2.dylib")];
+    for copy in &copies {
+        std::fs::copy(&dep, copy).unwrap();
+    }
+    let paths = [&dep, &copies[0], &copies[1]];
+    let object = t.cc("main.c", "int answer(void) { return 42; }");
+    for needed in [None, Some(0), Some(1), Some(2)] {
+        let mut flags = vec!["-arch", "arm64", "-dylib", "-dead_strip_dylibs"];
+        for (i, path) in paths.iter().enumerate() {
+            if needed == Some(i) {
+                flags.push("-needed_library");
+            }
+            flags.push(path.to_str().unwrap());
+        }
+        let out = t.link_to_ok("out.dylib", &[&object], &flags);
+        let headers = private_headers(&out);
+        assert_eq!(
+            headers.matches("/usr/lib/dep.dylib").count(),
+            usize::from(needed.is_some()),
+            "needed occurrence {needed:?}: {headers}"
+        );
+    }
+}
+
 /// `-reexport_library` loads the dylib with LC_REEXPORT_DYLIB, and the
 /// output no longer claims to have none.
 #[test]
