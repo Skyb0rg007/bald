@@ -48,6 +48,8 @@ CONTROL=$1
 BENCH=${BALD_BENCH_ROOT:-/home/user/reference/bench}
 MOLD_BUILD=${BALD_MOLD_BUILD:-/home/user/reference/mold/build}
 W10_RSP=${BALD_W10_RSP:-$BENCH/rgd/link.rsp}
+# Fair scheduling prevents the caller and its single Rayon worker from
+# charging unbounded idle-search instructions while the other thread is ready.
 TOL_BP=150 # basis points: fail only above +1.50%
 
 if ! command -v valgrind >/dev/null; then
@@ -184,7 +186,7 @@ measure() { # side binary name workdir args...
     local out="$T/$side/out" cg="$T/$side/$name.cg" err="$T/$side/$name.stderr"
     rm -f "$out" "$out.bald-cache" "$cg" "$err"
     if ! (cd "$wd" && controlled env RAYON_NUM_THREADS=1 BALD_CACHE=0 \
-        valgrind --tool=callgrind --callgrind-out-file="$cg" \
+        valgrind --tool=callgrind --fair-sched=yes --callgrind-out-file="$cg" \
         "$bin" --no-fork "$@" -o "$out" >/dev/null 2>"$err"); then
         echo "perf-gate: $side $name link FAILED" >&2
         tail -20 "$err" >&2
@@ -209,7 +211,7 @@ measure_null() { # side binary
     fi
     verify_output w6null "$out" || return 1
     if ! (cd "$MOLD_BUILD" && controlled env RAYON_NUM_THREADS=1 \
-        valgrind --tool=callgrind --callgrind-out-file="$cg" \
+        valgrind --tool=callgrind --fair-sched=yes --callgrind-out-file="$cg" \
         "$bin" --no-fork "@$BENCH/mold-link.rsp" -o "$out" \
         >/dev/null 2>"$err"); then
         echo "perf-gate: $side w6null measurement FAILED" >&2
