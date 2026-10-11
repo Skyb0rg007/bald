@@ -1429,3 +1429,49 @@ fn common_storage_makes_data_command_sections_writable() {
         false,
     );
 }
+
+#[test]
+fn common_blocks_follow_script_subalign() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "subalign-common.s",
+        ".text\n.globl _start\n_start: ret\n.comm datum,8,16\n.comm other,3,8\n",
+        &[],
+    );
+    for alignment in [1, 2, 4, 8, 12, 32] {
+        let script = write_file(
+            &t,
+            "subalign-common.ld",
+            &format!(
+                "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }}\n\
+             .storage : SUBALIGN({alignment}) {{ BYTE(1); begin = .;\n\
+             *(COMMON) end = .; BYTE(2); }} }}"
+            ),
+        );
+        let mut expected = None;
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("subalign-common.out");
+            assert_success(
+                &std::process::Command::new(linker)
+                    .arg("--sort-common=descending")
+                    .arg("-T")
+                    .arg(&script)
+                    .arg("-o")
+                    .arg(&output)
+                    .arg(&object)
+                    .output()
+                    .unwrap(),
+            );
+            let values = ["begin", "datum", "other", "end"].map(|name| sym(&output, name));
+            let observed = (values, contents(&output, ".storage"));
+            if let Some(previous) = &expected {
+                assert_eq!(&observed, previous, "SUBALIGN({alignment})");
+            }
+            expected = Some(observed);
+        }
+    }
+}

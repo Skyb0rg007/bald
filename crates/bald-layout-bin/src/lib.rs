@@ -344,7 +344,10 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 common_offsets.push((gidx, size));
                 size += csize;
             }
-            outsecs.secs[bss.index()].align = outsecs.secs[bss.index()].align.max(align);
+            outsecs.secs[bss.index()].align = outsecs.secs[bss.index()]
+                .align
+                .max(align)
+                .max(plan.subalign.unwrap_or(1));
             // Script ordering reserved the first matching COMMON command's
             // position before allocation knew the block's size and alignment.
             if let Some(item) = plan

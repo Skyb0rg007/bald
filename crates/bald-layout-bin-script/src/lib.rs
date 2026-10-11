@@ -325,7 +325,8 @@ pub fn replay_script_section(
                 rel = start + size;
             }
             ScriptItem::Commons { align, size } => {
-                let start = align_up(sec_addr + rel, align.max(1)) - sec_addr;
+                let start =
+                    align_up(sec_addr + rel, plan.subalign.unwrap_or(align).max(1)) - sec_addr;
                 pad(rel, start, &fill, &mut out);
                 out.commons_base = Some(start);
                 rel = start + size;
