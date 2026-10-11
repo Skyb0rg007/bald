@@ -542,10 +542,7 @@ pub fn apply_script_order(
         at[i + 1] += at[i];
     }
     let ends = at.clone();
-    let Some(&first) = contribs.first() else {
-        return Ok(Vec::new());
-    };
-    let mut sorted = vec![first; contribs.len()];
+    let mut sorted = contribs.to_vec();
     // Input order within a bucket: the walk visited files in command-line
     // order and sections in index order, and the scatter preserves it.
     for c in contribs {

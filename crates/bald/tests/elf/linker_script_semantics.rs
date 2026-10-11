@@ -1475,3 +1475,43 @@ fn common_blocks_follow_script_subalign() {
         }
     }
 }
+
+#[test]
+fn script_data_survives_discarding_every_input_section() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj("discard-input.s", ".text\n.byte 0\n", &[]);
+    let script = write_file(
+        &t,
+        "discard-input.ld",
+        "SECTIONS { /DISCARD/ : { *(.text .data .bss) }\n\
+         .storage 0x400000 : { begin = .; BYTE(0x11); . += 3; LONG(0x12345678); end = .; } }",
+    );
+    for args in [&[][..], &["-r"][..]] {
+        let mut expected = None;
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("discard-input.out");
+            assert_success(
+                &std::process::Command::new(linker)
+                    .args(args)
+                    .arg("-T")
+                    .arg(&script)
+                    .arg("-o")
+                    .arg(&output)
+                    .arg(&object)
+                    .output()
+                    .unwrap(),
+            );
+            assert_eq!(sym(&output, "end") - sym(&output, "begin"), 8);
+            let observed = contents(&output, ".storage");
+            assert_eq!(observed, [0x11, 0, 0, 0, 0x78, 0x56, 0x34, 0x12]);
+            if let Some(previous) = &expected {
+                assert_eq!(&observed, previous);
+            }
+            expected = Some(observed);
+        }
+    }
+}
