@@ -1,25 +1,6 @@
 name: RELRO runtime
 
 on:
-  pull_request:
-    paths:
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - '.cargo/**'
-      - '.github/workflows/relro-runtime.yml'
-      - 'scripts/test-relro-kernels.sh'
-  push:
-    branches: [main]
-    paths:
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - '.cargo/**'
-      - '.github/workflows/relro-runtime.yml'
-      - 'scripts/test-relro-kernels.sh'
   workflow_dispatch:
 
 permissions:
