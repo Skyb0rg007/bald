@@ -295,6 +295,10 @@ impl<'a> ExprParser for Parser<'a> {
                 _ => spec.sections.push(Pattern::parse(&w)),
             }
         }
+        spec.common |= spec
+            .sections
+            .iter()
+            .any(|pattern| pattern.matches(b"COMMON"));
         Ok(spec)
     }
 

@@ -1515,3 +1515,18 @@ fn script_data_survives_discarding_every_input_section() {
         }
     }
 }
+
+#[test]
+fn wildcard_script_patterns_claim_common_storage() {
+    for pattern in ["COM*", "C?MMON", "[C]OMMON", "SORT_BY_NAME(COM*)"] {
+        check_common_script(
+            &format!(
+                "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }}\n\
+                .storage : {{ begin = .; *({pattern}) end = .; }}\n\
+                ASSERT(end - begin == 8, \"COMMON wildcard\") result = datum; }}"
+            ),
+            true,
+            false,
+        );
+    }
+}
