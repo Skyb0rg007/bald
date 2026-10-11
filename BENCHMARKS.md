@@ -251,6 +251,17 @@ against each, 2.078 and 2.818 non-LTO.
 
 ### Large C++ (Mold README corpus)
 
+An [ARM AES follow-up on the same host](scripts/results/arm-aes-2026-10-11/README.md)
+completed all 84 cases: **81 wins, 0 losses, 3 not established**, at a
+Mold/Bald geometric mean of **1.325** after Holm adjustment. All three
+previous losses and 23 previous inconclusive cases became wins; all 55
+previous wins remained wins. The change adds runtime-detected ARM hardware
+AES for build-ID hashing while preserving digest bytes and the x86 path.
+Both linkers remain plain builds. All structural/stability and poisoned-reuse
+checks passed, and all three A/A controls gave no false win or loss. The
+remaining inconclusive cases are fresh LibreOffice release (both fork modes)
+and fresh TensorFlow debug without fork. Application execution is not claimed.
+
 A [full 2026-10-11 session on the Scaleway ARM host](scripts/results/mold-readme-2026-10-11-scaleway-arm/README.md)
 completed all 21 workloads and 84 cases: 55 wins, 3 losses and 26 not
 established after Holm adjustment, at a Mold/Bald geometric mean of 1.203.
