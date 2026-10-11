@@ -47,10 +47,9 @@ pub fn clear_contents(plan: &ScriptSecPlan, replayed: &mut ReplayOut) {
 
 /// Avoid per-input script queries when no NOLOAD description exists.
 pub fn has_noload(script: &Sections) -> bool {
-    script
-        .commands
-        .iter()
-        .any(|c| matches!(c, Command::Output(o) if o.noload))
+    script.commands.iter().enumerate().any(|(index, command)| {
+        !script.dropped(index) && matches!(command, Command::Output(o) if o.noload)
+    })
 }
 
 /// Does the script suppress the relocations in this input section?

@@ -3554,3 +3554,156 @@ fn partial_empty_descriptions_retain_relative_symbol_sections() {
         }
     }
 }
+
+#[test]
+fn noload_dynamic_sources_do_not_initialize_discarded_words() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let provider = t.obj("noload-provider.s", ".text\n.global external_function\n.type external_function,@function\nexternal_function: ret\n.data\n.global external_data,external_got\n.type external_data,@object\n.size external_data,8\nexternal_data: .quad 1\n.type external_got,@object\n.size external_got,8\nexternal_got: .quad 2\n", &[]);
+    let library = t.path("noload-provider.so");
+    assert_success(
+        &std::process::Command::new(ld)
+            .arg("-shared")
+            .arg(&provider)
+            .arg("-o")
+            .arg(&library)
+            .output()
+            .unwrap(),
+    );
+    for scripted in [false, true] {
+        for keep_absolute in [false, true] {
+            for args in [
+                &["-shared"][..],
+                &["-shared", "-Bsymbolic"][..],
+                &["-pie"][..],
+                &["-pie", "-z", "pack-relative-relocs"][..],
+            ] {
+                let object = t.obj("noload-dynamic.s", &format!(".text\n.global _start,live\n_start:\nlive: ret\n.section .payload,\"awx\"\n.quad external_data,live\ncall external_function@PLT\nmov external_got@GOTPCREL(%rip),%rax\n.section .bss,\"aw\",@nobits\nbss_word: .zero 8\n.reloc bss_word,R_X86_64_64,external_data\nbss_relative: .zero 8\n.reloc bss_relative,R_X86_64_64,live\n.section .kept,\"aw\"\n{}\n", if keep_absolute { ".quad external_data,live" } else { "" }), &[]);
+
+                let script = write_file(
+                    &t,
+                    "noload-dynamic.ld",
+                    "SECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } .storage : { *(.kept) } .storage (NOLOAD) : { *(.payload) } }",
+                );
+                let mut expected = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = t.path("noload-dynamic.out");
+                    let mut command = std::process::Command::new(linker);
+                    command.args(args);
+                    if scripted {
+                        command.arg("-T").arg(&script);
+                    }
+                    assert_success(
+                        &command
+                            .arg(&object)
+                            .arg(&library)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let relocations = readelf_ok(&["-rW"], &output);
+                    let mut active: Vec<_> = relocations
+                        .lines()
+                        .filter_map(|line| {
+                            let fields: Vec<_> = line.split_whitespace().collect();
+                            let kind = *fields.get(2)?;
+                            (kind.starts_with("R_") && !kind.ends_with("_NONE")).then(|| {
+                                (
+                                    kind.to_owned(),
+                                    if fields.len() >= 6 {
+                                        fields[4].to_owned()
+                                    } else {
+                                        String::new()
+                                    },
+                                )
+                            })
+                        })
+                        .collect();
+                    active.sort();
+                    let dynamic_symbols = readelf_ok(&["--dyn-syms", "-W"], &output);
+                    let mut imports: Vec<_> = dynamic_symbols
+                        .lines()
+                        .filter_map(|line| {
+                            let fields: Vec<_> = line.split_whitespace().collect();
+                            (fields.get(6) == Some(&"UND") && fields.len() == 8)
+                                .then(|| fields[7].to_owned())
+                        })
+                        .collect();
+                    imports.sort();
+                    let observed = (active, imports);
+                    if let Some(previous) = &expected {
+                        assert_eq!(
+                            &observed, previous,
+                            "{scripted} {keep_absolute} {args:?}\n{relocations}"
+                        );
+                    }
+                    expected = Some(observed);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn insert_addresses_are_validated_after_input_allocation_is_known() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "insert-natural-metadata.s",
+        ".text\n.global _start\n_start: ret\n.section .debug_info\n.byte 1,2,3\n",
+        &[],
+    );
+    for address in ["0x9001", "0xa003"] {
+        let script = write_file(
+            &t,
+            "insert-natural-metadata.ld",
+            format!(
+                "SECTIONS {{ .metadata {address} : {{ begin = .; *(.debug_info) end = .; }} after = ABSOLUTE(.); }} INSERT AFTER .text;"
+            ),
+        );
+        let mut expected = None;
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("insert-natural-metadata.out");
+            assert_success(
+                &std::process::Command::new(linker)
+                    .arg("-T")
+                    .arg(&script)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&output)
+                    .output()
+                    .unwrap(),
+            );
+            let observed = (
+                script_section_snapshot(&output, ".metadata"),
+                ["begin", "end", "after"].map(|name| sym(&output, name)),
+            );
+            if let Some(previous) = &expected {
+                assert_eq!(&observed, previous);
+            }
+            expected = Some(observed);
+        }
+    }
+    let script = write_file(
+        &t,
+        "insert-allocated-address.ld",
+        "SECTIONS { .payload 0x9001 : { *(.text) } } INSERT AFTER .data;",
+    );
+    let result = std::process::Command::new(bald_test_support_base::bald_executable())
+        .arg("-T")
+        .arg(&script)
+        .arg(&object)
+        .arg("-o")
+        .arg(t.path("insert-allocated.out"))
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("INSERT script cannot give"));
+}

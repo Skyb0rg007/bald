@@ -37,5 +37,7 @@ bald-version-script = { path = "../bald-version-script" }
 rayon.workspace = true
 rustc-hash.workspace = true
 
+bald-layout-script-flags = { path = "../bald-layout-script-flags" }
+
 [lints]
 workspace = true

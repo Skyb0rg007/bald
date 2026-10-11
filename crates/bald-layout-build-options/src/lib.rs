@@ -203,6 +203,7 @@ where
     let scan = bald_layout_dyn_scan::ScanOptions {
         arch: opts.target.arch,
         pie: opts.image.pie,
+        pack_relative_relocs: opts.dynamic.pack_relative_relocs,
         arm: opts.target.arm,
         x86_no_reloc_overflow: opts.target.x86_no_reloc_overflow,
         x86_relax: opts.target.relax,

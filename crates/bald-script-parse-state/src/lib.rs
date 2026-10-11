@@ -14,26 +14,8 @@ impl Acc {
         self.script.no_cross_refs.append(&mut st.no_cross_refs);
         self.apply_overwrite(&mut st.spec_flags)?;
         self.keep_secure_plt_descriptions(&mut st.spec_flags);
-        // An INSERT script adds sections to a layout it does not own, so it
-        // allocated sections cannot take an independent address or region.
-        if self.insert.is_some() {
-            for cmd in &self.commands {
-                if let Command::Output(os) = cmd
-                    && !os.nonalloc
-                    && (os.has_fixed_addr()
-                        || os.region.is_some()
-                        || os.lma_region.is_some()
-                        || os.at.is_some())
-                {
-                    return Err(format!(
-                        "{}: an INSERT script cannot place a section itself — the \
-                         sections around it are placed by the linker",
-                        os.name
-                    )
-                    .into());
-                }
-            }
-        }
+        // INSERT address constraints depend on the actual output allocation
+        // flags. Layout validates them once inputs have been binned.
         // A `:name` on a section is only meaningful against a PHDRS command,
         // and only for a segment that command declares. Both are cheap to
         // check here, and silently ignoring either would leave a section out

@@ -618,13 +618,8 @@ mod tests {
             ),
             // Misplaced rather than unsupported, and the message says which.
             ("OVERLAY 0x10 : { .a { *(.a) } }", "SECTIONS"),
-            // A `:phdr` with no PHDRS command to name, and an INSERT script
-            // trying to place a section itself.
+            // A :phdr with no PHDRS command to name.
             ("SECTIONS { .t : { *(.text) } :nodecl }", "PHDRS"),
-            (
-                "SECTIONS { .t 0x100 : { *(.text) } } INSERT AFTER .data;",
-                "INSERT",
-            ),
             ("MEMORY { ram : ORIGIN = 0 }", "LENGTH"),
             (
                 "MEMORY { ram (rz) : ORIGIN = 0, LENGTH = 1K }",

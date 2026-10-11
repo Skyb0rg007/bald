@@ -746,7 +746,7 @@ fn linker_script_layout_errors_name_the_script_construct() {
         ),
         ("SECTIONS { .t : { *(.text) } :nosuchphdr }", "nosuchphdr"),
         (
-            "SECTIONS { .extra 0x50000 : { *(.rodata) } } INSERT AFTER .data;",
+            "SECTIONS { .extra 0x50000 : { *(.text) } } INSERT AFTER .data;",
             "INSERT",
         ),
     ] {

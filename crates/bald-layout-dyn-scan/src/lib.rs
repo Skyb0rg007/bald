@@ -1,10 +1,11 @@
 mod dispatch;
+mod noload;
 
 use anyhow::Result;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_elf_types::{Arch, STB_WEAK, STT_GNU_IFUNC, STT_OBJECT};
+use bald_elf_types::{Arch, SHT_NOBITS, STB_WEAK, STT_GNU_IFUNC, STT_OBJECT};
 use bald_input_name::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileId, FileRef, GlobalId};
@@ -67,6 +68,7 @@ pub struct ScanPrepareOptions<'a> {
 pub struct ScanOptions<'a> {
     pub arch: Arch,
     pub pie: bool,
+    pub pack_relative_relocs: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub x86_no_reloc_overflow: bool,
     /// x86-64 GOT-load relaxation (off under `--no-relax`).
@@ -557,9 +559,15 @@ pub fn scan_pre(
         },
         arm: opts.arm,
     };
+    // Preserve GNU ld's GOT/PLT demands and imports from NOLOAD inputs,
+    // while suppressing their ordinary source-word relocations.
+    let noload = opts
+        .prepare
+        .script
+        .filter(|script| bald_layout_script_flags::has_noload(script));
     let per_file_got: Vec<ScanResult> =
         par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {
-            scan_file(
+            let mut result = scan_file(
                 &scan_context,
                 FileId::from_usize_unchecked(file_idx),
                 obj,
@@ -570,7 +578,24 @@ pub fn scan_pre(
                     // the `offset` field (the scan reads only `out_sec`).
                     unsafe { std::slice::from_raw_parts(addr as *const Placement, len) }
                 },
-            )
+            )?;
+            if !result.absolute_sites.is_empty()
+                && (noload.is_some()
+                    || obj.sections.iter().enumerate().any(|(index, section)| {
+                        section.sh_type == SHT_NOBITS && !obj.relas.get(index).is_empty()
+                    }))
+            {
+                noload::filter_sites(
+                    &mut result,
+                    noload,
+                    obj,
+                    resolution,
+                    &gflags,
+                    FileId::from_usize_unchecked(file_idx),
+                    opts,
+                )?;
+            }
+            Ok(result)
         }))?;
 
     Ok(ScanPre {

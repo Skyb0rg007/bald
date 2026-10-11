@@ -2787,6 +2787,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-placement",
+ "bald-layout-script-flags",
  "bald-layout-types",
  "bald-performance-policy",
  "bald-reloc",
