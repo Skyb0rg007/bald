@@ -379,6 +379,20 @@ impl<'a> Parser<'a> {
         self.token(ident_char, "a symbol name")
     }
 
+    /// Probe assignment/trailer syntax without formatting errors for patterns.
+    pub fn optional_ident(&mut self) -> Result<Option<String>> {
+        self.skip_ws();
+        if self
+            .src
+            .get(self.pos)
+            .is_some_and(|&b| b == b'"' || ident_char(b))
+        {
+            self.ident().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     /// The section or region name `SIZEOF(...)` and its kin take. GNU ld
     /// reads it as a script-mode name, so `-`, `+`, `,` and `:` belong to
     /// it: `SIZEOF(.note.gnu.build-id)`.

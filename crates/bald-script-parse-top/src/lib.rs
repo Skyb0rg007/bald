@@ -327,7 +327,7 @@ impl<'a> TopParser for Parser<'a> {
                 _ => {
                     // Either `symbol = expr;` or an output section.
                     self.pos = save;
-                    let name = self.ident().unwrap_or_else(|_| w.clone());
+                    let name = self.optional_ident()?.unwrap_or_else(|| w.clone());
                     if let Some(a) = self.assign_rest(name, false, false)? {
                         out.push(Command::Assign(a));
                         continue;
@@ -568,8 +568,8 @@ impl<'a> TopParser for Parser<'a> {
                 continue;
             }
             let save = self.pos;
-            match self.ident() {
-                Ok(w) if w == "AT" && self.eat(">") => {
+            match self.optional_ident()? {
+                Some(w) if w == "AT" && self.eat(">") => {
                     sec.lma_region = Some(self.word()?);
                     continue;
                 }
