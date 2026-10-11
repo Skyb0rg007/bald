@@ -1,9 +1,9 @@
 //! Replays Windows command-line and PDB options through the public driver.
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, assert_windows_exit, contains_bytes, has, header_field, pe_data_directory,
-    pe_section_bytes, read_at_rva, read_u32, readobj, run, run_arm64_pe_payload_on_macos, run_err,
-    tools,
+    P, assert_runs_42, assert_windows_exit, contains_bytes, has, header_field, pe_command,
+    pe_data_directory, pe_section_bytes, read_at_rva, read_u32, readobj, run,
+    run_arm64_pe_payload_on_macos, run_err, tools,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -405,15 +405,13 @@ int mainCRTStartup(void) {
     let dir = pe_data_directory(&output, 13);
     assert_ne!(dir.0, 0);
     assert_eq!(dir.1, 64);
-    if cfg!(windows) {
+    if let Some(mut command) = pe_command(&output) {
         assert_eq!(
-            Command::new(&output)
-                .current_dir(t.dir.path())
-                .status()
-                .unwrap()
-                .code(),
+            command.current_dir(t.dir.path()).status().unwrap().code(),
             Some(42)
         );
+    }
+    if cfg!(windows) {
         let cdb = PathBuf::from(std::env::var_os("ProgramFiles(x86)").unwrap())
             .join("Windows Kits/10/Debuggers/x64/cdb.exe");
         if cdb.exists() {

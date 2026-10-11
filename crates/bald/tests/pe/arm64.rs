@@ -214,6 +214,40 @@ fn clang_tls_section_relative_relocations_match_lld() {
     }
 }
 
+/// The high SECREL addend is already in 4 KiB units, unlike the symbol's
+/// byte offset. Verify both the encoded instruction and its executed result.
+#[test]
+fn arm64_high_section_relative_addends_use_page_units() {
+    if !tools() || !has("lld-link") {
+        return;
+    }
+    let t = P::new();
+    for (offset, addend) in [(0x5120, 1), (0x5fff, 2), (0x6000, 3)] {
+        let expected = (offset >> 12) + addend;
+        let object = t.cc_target(
+            "aarch64-pc-windows-msvc",
+            &format!("high_{offset:x}_{addend}.s"),
+            &format!(
+                ".text\n.globl entry\nentry:\n mov x0,#0\n\
+                 add x0,x0,:secrel_hi12:target+{addend}\n\
+                 lsr x0,x0,#12\n ret\n\
+                 .section .tls,\"dw\"\n.space {offset}\n\
+                 .globl target\ntarget:\n.long 42\n"
+            ),
+        );
+        let at = coff_relocation_offset(&object, "IMAGE_REL_ARM64_SECREL_HIGH12A", "target");
+        let bald = t.link_bald("high.exe", "entry", &[&object]);
+        let lld = link_lld_machine(&t, "high_lld.exe", "arm64", &[&object]);
+        for image in [&bald, &lld] {
+            let word = read_u32(&pe_section_bytes(image, b".text"), at);
+            assert_eq!((word >> 10) & 0xfff, expected, "{}", image.display());
+            if let Some(status) = run_arm64_pe_payload(&t, image, false) {
+                assert_eq!(status, expected as i32, "{}", image.display());
+            }
+        }
+    }
+}
+
 /// ARM64 instruction relocations carry implicit addends in their immediate
 /// fields. This case deliberately makes a 16-byte vector member cross a page:
 /// ADRP must use its encoded +16 addend, while LDR Q must add its scaled +1 and

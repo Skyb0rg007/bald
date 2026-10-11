@@ -648,7 +648,7 @@ fn apply_reloc_arm64(
             let mut output = output_field::<4>(file, field)?;
             let orig = output.read_le();
             let addend = ((orig >> 10) & 0xfff) as u64;
-            let imm = (offset + addend) >> 12;
+            let imm = (offset >> 12) + addend;
             if imm > 0xfff {
                 bail!("ARM64 SECREL_HIGH12A target exceeds 24-bit section offset");
             }
