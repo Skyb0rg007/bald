@@ -1,0 +1,7 @@
+[package]
+name = "bald-x86-features"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true

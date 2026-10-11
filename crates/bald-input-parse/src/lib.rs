@@ -894,7 +894,7 @@ fn object_parse_impl<'link>(
             has_ifunc: symbols.has_ifunc,
             has_merge_symbol: symbols.has_merge_symbol,
             may_have_link_order,
-            versioned_globals: memchr::memchr(b'@', symbols.strtab).is_some(),
+            versioned_globals: bald_byte_search::find(b'@', symbols.strtab).is_some(),
             decompressed,
         })
     })))

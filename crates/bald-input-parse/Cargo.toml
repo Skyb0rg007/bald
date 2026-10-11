@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-byte-search = { path = "../bald-byte-search" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-section-class = { path = "../bald-section-class" }
 bald-input-relocations = { path = "../bald-input-relocations" }
@@ -13,7 +14,6 @@ anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-binary-read = { path = "../bald-binary-read" }
 bytemuck.workspace = true
-memchr.workspace = true
 rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }

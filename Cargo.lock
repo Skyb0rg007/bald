@@ -547,6 +547,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-byte-search"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "memchr",
+]
+
+[[package]]
 name = "bald-cache-codec"
 version = "0.1.0"
 dependencies = [
@@ -1395,6 +1403,7 @@ dependencies = [
  "bald-input-types",
  "bald-script-sections",
  "bald-section-class",
+ "bald-x86-features",
  "rayon",
 ]
 
@@ -1854,6 +1863,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-byte-search",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",
@@ -1874,7 +1884,6 @@ dependencies = [
  "bald-parallel-write",
  "bald-section-class",
  "bytemuck",
- "memchr",
  "rustc-hash",
 ]
 
@@ -1923,6 +1932,7 @@ name = "bald-input-scan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-byte-search",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",
@@ -1934,7 +1944,6 @@ dependencies = [
  "bald-input-types",
  "bald-llvm-irsymtab",
  "bald-parallel-write",
- "memchr",
 ]
 
 [[package]]
@@ -5398,6 +5407,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-io",
  "bald-output-patch-validate",
+ "bald-x86-features",
  "bytemuck",
  "memmap2",
  "rayon",
@@ -7254,6 +7264,7 @@ dependencies = [
 name = "bald-resolve-lazy-table"
 version = "0.1.0"
 dependencies = [
+ "bald-byte-search",
  "bald-input-name",
  "bald-input-types",
  "bald-parallel-write",
@@ -7261,7 +7272,6 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-types",
  "hashbrown 0.15.5",
- "memchr",
  "rayon",
 ]
 
@@ -7272,6 +7282,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-byte-search",
  "bald-dynamic",
  "bald-elf-types",
  "bald-input-name",
@@ -7287,7 +7298,6 @@ dependencies = [
  "bald-script-sections",
  "bald-version-script",
  "bytemuck",
- "memchr",
  "rayon",
  "rustc-hash",
 ]
@@ -7315,11 +7325,11 @@ dependencies = [
 name = "bald-resolve-symver"
 version = "0.1.0"
 dependencies = [
+ "bald-byte-search",
  "bald-input-name",
  "bald-input-types",
  "bald-resolve-types",
  "bald-version-script",
- "memchr",
  "rayon",
  "rustc-hash",
 ]
@@ -7666,10 +7676,10 @@ dependencies = [
 name = "bald-version-script"
 version = "0.1.0"
 dependencies = [
+ "bald-byte-search",
  "bald-error",
  "bald-itanium-demangle",
  "bald-symbol-pattern",
- "memchr",
  "rustc-hash",
 ]
 
@@ -8724,6 +8734,10 @@ dependencies = [
  "bald-wasm-resolution",
  "hashbrown 0.15.5",
 ]
+
+[[package]]
+name = "bald-x86-features"
+version = "0.1.0"
 
 [[package]]
 name = "bald-x86-got-reach"

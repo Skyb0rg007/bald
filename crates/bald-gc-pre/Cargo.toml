@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-x86-features = { path = "../bald-x86-features" }
 bald-section-class = { path = "../bald-section-class" }
 bald-cache-gc-codec = { path = "../bald-cache-gc-codec" }
 bald-gc-edges = { path = "../bald-gc-edges" }
