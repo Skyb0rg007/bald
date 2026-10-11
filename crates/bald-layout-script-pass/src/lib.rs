@@ -508,7 +508,7 @@ pub fn prepare_note_types(
     let made = bald_layout_bin_script::linker_made(outsecs);
     for plan in plans.iter().filter(|plan| {
         plan.items.iter().any(
-            |item| matches!(item, ScriptItem::Synthetic { name } if name.starts_with(b".note")),
+            |item| matches!(item, ScriptItem::Synthetic { name } if bald_layout_script_types::metadata_name(name)),
         )
     }) {
         bald_layout_bin_script::apply_backend_inputs(plan, &made, outsecs, script, false);

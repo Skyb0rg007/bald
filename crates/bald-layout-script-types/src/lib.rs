@@ -237,6 +237,8 @@ pub struct ScriptSecPlan {
     /// Bit 0: NOLOAD; bit 1: KEEP matched a regular or COMMON input.
     /// Bit 2: partial-link header removed after property merging.
     /// Bit 3: a property input was available during core binning.
+    /// Bit 4: generated notes or attributes can be present.
+    /// Bit 5: the output name selects NOTE without a typed input.
     pub input_policy: u8,
     /// Allocation before an INFO-like type suppresses it; MEMORY still applies.
     pub memory_eligible: bool,
@@ -258,6 +260,12 @@ impl ScriptSecPlan {
     }
     pub fn property_input_available(&self) -> bool {
         self.input_policy & 8 != 0
+    }
+    pub fn name_derived_note(&self) -> bool {
+        self.input_policy & 32 != 0
+    }
+    pub fn metadata_input_available(&self) -> bool {
+        self.input_policy & 16 != 0
     }
     pub fn hidden_header(&self) -> bool {
         self.input_policy & 4 != 0
@@ -399,6 +407,7 @@ fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
         merged: false,
         script_command: None,
         script_name_primary: true,
+        backend_metadata: false,
     }
 }
 
@@ -510,4 +519,117 @@ pub struct LoadTracking {
 
 pub fn region_slot(region: Option<usize>) -> usize {
     region.map_or(0, |index| index + 1)
+}
+
+/// Metadata writers can emit their rebuilt payload at a script-selected offset.
+pub fn metadata_name(name: &[u8]) -> bool {
+    name.starts_with(b".note")
+        || matches!(
+            name,
+            b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes"
+        )
+}
+
+/// Attributes become allocated when script commands add actual storage.
+#[cold]
+pub fn update_attribute_flags(
+    plan: &ScriptSecPlan,
+    output: &mut OutputSection,
+    made: &[LinkerMade],
+    script: &bald_script_sections::Sections,
+) -> bool {
+    if !plan.items.iter().any(|item| {
+        matches!(item, ScriptItem::Synthetic { name }
+            if matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")
+                && made.iter().any(|input| input.name == *name))
+    }) {
+        return false;
+    }
+    let mut flags = 0;
+    let mut payload = 0;
+    for item in &plan.items {
+        match item {
+            ScriptItem::Synthetic { name } => {
+                if let Some(input) = made.iter().find(|input| input.name == *name) {
+                    flags |= input.flags;
+                    payload += input.size;
+                }
+            }
+            ScriptItem::Input { .. } | ScriptItem::Commons { .. } | ScriptItem::Merged { .. } => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    if output.size > payload {
+        flags |= SHF_ALLOC;
+    }
+    if output_description(script, output).is_some_and(|description| description.nonalloc) {
+        flags &= !SHF_ALLOC;
+    }
+    output.flags = flags;
+    true
+}
+
+/// Set replayed storage and section type after the counter has settled.
+pub fn update_output_size(
+    plan: &ScriptSecPlan,
+    output: &mut OutputSection,
+    size: u64,
+    made: &[LinkerMade],
+    relocatable: bool,
+    script: &bald_script_sections::Sections,
+) {
+    output.size = size;
+    if plan.metadata_input_available() && update_attribute_flags(plan, output, made, script) {
+        return;
+    }
+    if !plan
+        .items
+        .iter()
+        .all(|item| item.assignment_only_or_absent(made))
+    {
+        return;
+    }
+    let Some(description) = output_description(script, output) else {
+        return;
+    };
+    if !description
+        .body
+        .iter()
+        .any(|item| matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot()))
+    {
+        return;
+    }
+    output.flags = bald_elf_types::SHF_WRITE
+        | if size == 0 || description.nonalloc {
+            0
+        } else {
+            bald_elf_types::SHF_ALLOC
+        };
+    output.sh_type = if (relocatable || size == 0) && output.name.starts_with(b".note") {
+        bald_elf_types::SHT_NOTE
+    } else if size == 0 || description.nonalloc {
+        bald_elf_types::SHT_PROGBITS
+    } else {
+        bald_elf_types::SHT_NOBITS
+    };
+}
+
+/// Partial script-only notes keep their name-derived type, including NOLOAD.
+#[cold]
+pub fn restore_script_only_note_type(
+    plan: &ScriptSecPlan,
+    output: &mut OutputSection,
+    made: &[LinkerMade],
+) -> bool {
+    if plan
+        .items
+        .iter()
+        .all(|item| item.assignment_only_or_absent(made) || matches!(item, ScriptItem::Data { .. }))
+    {
+        output.sh_type = bald_elf_types::SHT_NOTE;
+        return true;
+    }
+    false
 }

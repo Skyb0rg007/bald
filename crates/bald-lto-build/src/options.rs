@@ -6,6 +6,8 @@ pub struct Options {
     pub cxx: Option<OsString>,
     pub output: Option<PathBuf>,
     pub install_dir: Option<PathBuf>,
+    /// Cargo supplies its current checkout, rather than a cached build path.
+    pub sources: Option<PathBuf>,
 }
 
 pub enum Action {
@@ -20,6 +22,7 @@ impl Options {
             cxx: None,
             output: None,
             install_dir: None,
+            sources: None,
         };
         let mut args = args.into_iter();
         while let Some(argument) = args.next() {

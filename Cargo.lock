@@ -2171,6 +2171,7 @@ dependencies = [
  "bald-error",
  "bald-input-types",
  "bald-layout-assign-state",
+ "bald-layout-bin-names",
  "bald-layout-bin-types",
  "bald-layout-builtin-segments",
  "bald-layout-control",
@@ -2466,7 +2467,10 @@ dependencies = [
  "bald-elf-types",
  "bald-input-storage",
  "bald-input-types",
+ "bald-layout-merge-types",
  "bald-layout-script-state",
+ "bald-layout-script-types",
+ "bald-layout-types",
  "bald-script-sections",
 ]
 
@@ -2529,6 +2533,7 @@ dependencies = [
  "bald-layout-script-flags",
  "bald-layout-script-replay",
  "bald-layout-script-types",
+ "bald-script-dot",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -3121,6 +3126,7 @@ dependencies = [
  "bald-layout-bin-script",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
+ "bald-layout-placement",
  "bald-layout-script-flags",
  "bald-layout-script-order",
  "bald-layout-script-state",
@@ -7459,6 +7465,13 @@ name = "bald-script-decls"
 version = "0.1.0"
 dependencies = [
  "bald-error",
+ "bald-script-expr",
+]
+
+[[package]]
+name = "bald-script-dot"
+version = "0.1.0"
+dependencies = [
  "bald-script-expr",
 ]
 

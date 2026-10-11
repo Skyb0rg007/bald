@@ -107,6 +107,8 @@ pub struct OutputSection {
     pub merged: bool,
     /// The first live description of this name, used by named script expressions.
     pub script_name_primary: bool,
+    /// This section stores a rebuilt metadata payload, rather than script data alone.
+    pub backend_metadata: bool,
 }
 
 impl OutputSection {
@@ -876,3 +878,6 @@ fn advance_fragment(frags: &[MergeFrag], mut fi: usize, bucket: usize) -> usize 
 fn no_frag(in_off: u64) -> anyhow::Error {
     anyhow::anyhow!("reference to offset {in_off} does not fall inside any merge fragment")
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: [(); 88] = [(); std::mem::size_of::<OutputSection>()];

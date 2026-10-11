@@ -961,7 +961,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             };
             let noload = self.outsecs[within].is_nobits();
             let synthetic = &mut self.outsecs[id.index()];
-            if noload && synthetic.name.starts_with(b".note") {
+            if noload && bald_layout_script_types::metadata_name(&synthetic.name) {
                 synthetic.sh_type = SHT_NOBITS;
             }
             synthetic.addr = addr + offset;

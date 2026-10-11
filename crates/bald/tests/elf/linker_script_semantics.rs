@@ -6664,3 +6664,511 @@ fn empty_partial_note_descriptions_have_name_derived_types() {
         }
     }
 }
+
+#[test]
+fn absent_property_padding_preserves_following_section_addresses() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let flags = if elf32 { &["-m32"][..] } else { &[][..] };
+        let property = t.obj("absent-padding-property.s", &format!(".text\n.globl _start\n_start: ret\n.section .note.gnu.property,\"a\",@note\n.p2align {}\n.long 4, {}, 5\n.asciz \"GNU\"\n.long 0xc0000002,4,1{}\n", if elf32 { 2 } else { 3 }, if elf32 { 12 } else { 16 }, if elf32 { "" } else { ",0" }), flags);
+        let plain = t.obj(
+            "absent-padding-plain.s",
+            ".text\n.globl extra\nextra: ret\n",
+            flags,
+        );
+        for own in [false, true] {
+            let host = if own { ".note.gnu.property" } else { ".host" };
+            for mode in ["-r", ""] {
+                for padding in [
+                    ". += 7;",
+                    ". = ALIGN(8);",
+                    ". += SIZEOF(.text);",
+                    ". = . + late;",
+                    ". += 0;",
+                    ". = ALIGN(1);",
+                    "FILL(0x1234); . += 7;",
+                    "begin = .; . += 7; end = .;",
+                    ". = MAX(., ADDR(.text) + 0x1040);",
+                    ". += 7; BYTE(0xee);",
+                    "BYTE(0xee); . += 7;",
+                    "LONG(0x12345678);",
+                ] {
+                    let script = write_file(
+                        &t,
+                        "absent-padding.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9001 : {{ *(.note.gnu.property) {padding} }} .tail : {{ here = .; BYTE(0x5a); }} probe = ALIGNOF({host}); late = 7; }}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("absent-padding.out");
+                        let mut command = std::process::Command::new(linker);
+                        if !mode.is_empty() {
+                            command.arg(mode);
+                        }
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&property)
+                                .arg(&plain)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let mut host_snapshot = repeated_section_snapshots(&output, host);
+                        if own && mode == "-r" && padding.starts_with("FILL") {
+                            if expected.is_some() {
+                                assert_eq!(host_snapshot[0].5.concat(), "12341234123412");
+                            }
+                            host_snapshot[0].5.clear();
+                        }
+                        let observed = (
+                            host_snapshot,
+                            repeated_section_snapshots(&output, ".tail"),
+                            sym(&output, "here"),
+                            sym(&output, "probe"),
+                        );
+                        if let Some(previous) = &expected {
+                            assert_eq!(&observed, previous, "{elf32} {own} {mode} {padding}");
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rebuilt_riscv_attributes_follow_script_patterns() {
+    if !x86_64_host() {
+        return;
+    }
+    if std::process::Command::new("riscv64-linux-gnu-as")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let t = TestDir::new();
+    for elf32 in [false, true] {
+        let source = write_file(
+            &t,
+            "placed-attributes.s",
+            ".attribute stack_align, 16\n.text\n.globl _start\n_start: ret\n",
+        );
+        let object = t.path("placed-attributes.o");
+        assert_success(
+            &std::process::Command::new("riscv64-linux-gnu-as")
+                .args(if elf32 {
+                    &["-march=rv32i", "-mabi=ilp32"][..]
+                } else {
+                    &["-march=rv64i", "-mabi=lp64"][..]
+                })
+                .arg(&source)
+                .arg("-o")
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        for partial in [false, true] {
+            let reference = t.path("attributes-reference.out");
+            let mut reference_command =
+                std::process::Command::new(bald_test_support_base::bald_executable());
+            if partial {
+                reference_command.arg("-r");
+            }
+            assert_success(
+                &reference_command
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&reference)
+                    .output()
+                    .unwrap(),
+            );
+            let reference = repeated_section_snapshots(&reference, ".riscv.attributes");
+            let payload = reference[0].5.concat();
+            let length = reference[0].2;
+            for own in [false, true] {
+                let host = if own { ".riscv.attributes" } else { ".attrs" };
+                for (before, after) in [
+                    ("", ""),
+                    ("BYTE(0xee);", ""),
+                    (". += 3;", ""),
+                    ("", "LONG(0x12345678);"),
+                    ("BYTE(0xee);", "LONG(0x12345678);"),
+                ] {
+                    let script = write_file(
+                        &t,
+                        "placed-attributes.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9000 : {{ {before} begin = .; *(.riscv.attributes) end = .; {after} }} .tail : {{ BYTE(0x5a); }} }}"
+                        ),
+                    );
+                    let output = t.path("placed-attributes.out");
+                    let mut command =
+                        std::process::Command::new(bald_test_support_base::bald_executable());
+                    if partial {
+                        command.arg("-r");
+                    }
+                    assert_success(
+                        &command
+                            .arg("-T")
+                            .arg(&script)
+                            .arg(&object)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let snapshots = repeated_section_snapshots(&output, host);
+                    assert_eq!(
+                        snapshots.len(),
+                        1,
+                        "{elf32} {partial} {own} {before} {after}"
+                    );
+                    let prefix = match before {
+                        "BYTE(0xee);" => "ee",
+                        ". += 3;" => "000000",
+                        _ => "",
+                    };
+                    let suffix = if after.is_empty() { "" } else { "78563412" };
+                    assert_eq!(
+                        snapshots[0].5.concat(),
+                        format!("{prefix}{payload}{suffix}"),
+                        "{elf32} {partial} {own} {before} {after}"
+                    );
+                    assert_eq!(
+                        snapshots[0].2,
+                        length + (prefix.len() + suffix.len()) as u64 / 2
+                    );
+                    assert_eq!(sym(&output, "end") - sym(&output, "begin"), length);
+                    if !own {
+                        assert!(
+                            repeated_section_snapshots(&output, ".riscv.attributes").is_empty()
+                        );
+                    }
+                    // GNU overwrites script data in own-name attribute descriptions.
+                    // Renamed descriptions and unadorned own-name descriptions are valid oracles.
+                    if !own || (before.is_empty() && after.is_empty()) {
+                        let oracle = t.path("placed-attributes-gnu.out");
+                        let mut command = std::process::Command::new("riscv64-linux-gnu-ld");
+                        if elf32 {
+                            command.args(["-m", "elf32lriscv"]);
+                        }
+                        if partial {
+                            command.arg("-r");
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&oracle)
+                                .output()
+                                .unwrap(),
+                        );
+                        assert_eq!(
+                            snapshots,
+                            repeated_section_snapshots(&oracle, host),
+                            "{elf32} {partial} {own} {before} {after}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn counter_operands_wait_for_section_and_symbol_values() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "counter-operands.s",
+            ".text\n.p2align 3\n.globl _start\n_start: .byte 0xc3,0x90\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for partial in [false, true] {
+            for operand in [
+                "SIZEOF(.text)",
+                "ALIGNOF(.text)",
+                "DEFINED(_start)",
+                "SIZEOF_HEADERS",
+                "ADDR(.text)",
+                "LOADADDR(.text)",
+                "ALIGN(4)",
+                "(1 ? SIZEOF(.text) : 0)",
+                "(1 + 2) * 3",
+                "CONSTANT(COMMONPAGESIZE)",
+            ] {
+                let script = write_file(
+                    &t,
+                    "counter-operands.ld",
+                    format!(
+                        "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .pad 0x9001 : {{ before = .; . += {operand}; after = .; }} .tail 0x20000 : {{ BYTE(0x5a); }} }}"
+                    ),
+                );
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = t.path("counter-operands.out");
+                    let mut command = std::process::Command::new(linker);
+                    if partial {
+                        command.arg("-r");
+                    }
+                    if elf32 {
+                        command.args(["-m", "elf_i386"]);
+                    }
+                    assert_success(
+                        &command
+                            .arg("-T")
+                            .arg(&script)
+                            .arg(&object)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let size = match operand {
+                        "SIZEOF(.text)" | "(1 ? SIZEOF(.text) : 0)" => 2,
+                        "ALIGNOF(.text)" => 8,
+                        "DEFINED(_start)" => 1,
+                        "ADDR(.text)" => 0x11001,
+                        "LOADADDR(.text)" => 0x11001,
+                        "ALIGN(4)" => 3,
+                        "(1 + 2) * 3" => 9,
+                        "CONSTANT(COMMONPAGESIZE)" => 0x1000,
+                        "SIZEOF_HEADERS" => {
+                            let bytes = std::fs::read(&output).unwrap();
+                            let (header, phdr, field) =
+                                if elf32 { (52, 32, 44) } else { (64, 56, 56) };
+                            header
+                                + phdr * u16::from_le_bytes([bytes[field], bytes[field + 1]]) as u64
+                        }
+                        _ => unreachable!(),
+                    };
+                    let observed = repeated_section_snapshots(&output, ".pad");
+                    assert_eq!(observed[0].2, size, "{elf32} {partial} {operand}");
+                    assert_eq!(
+                        sym(&output, "after") - sym(&output, "before"),
+                        size,
+                        "{elf32} {partial} {operand}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn script_only_note_storage_uses_name_derived_types() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "script-only-note.s",
+            ".text\n.globl _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for partial in [false, true] {
+            for name in [
+                ".note",
+                ".notefoo",
+                ".note.foo",
+                ".note.gnu.build-id",
+                ".note.package",
+                "note.foo",
+            ] {
+                for (kind, body) in [
+                    ("", "BYTE(0xee); LONG(0x12345678);"),
+                    ("", ". += 7;"),
+                    ("", ". += 0;"),
+                    ("(INFO)", "BYTE(0xee); LONG(0x12345678);"),
+                    ("(NOLOAD)", "BYTE(0xee); LONG(0x12345678);"),
+                ] {
+                    let script = write_file(
+                        &t,
+                        "script-only-note.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {name} 0x9001 {kind} : {{ begin = .; {body} end = .; }} .tail 0xa000 : {{ BYTE(0x5a); }} }}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("script-only-note.out");
+                        let mut command = std::process::Command::new(linker);
+                        if partial {
+                            command.arg("-r");
+                        }
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let observed = (
+                            repeated_section_snapshots(&output, name),
+                            sym(&output, "begin"),
+                            sym(&output, "end"),
+                        );
+                        if let Some(previous) = &expected {
+                            assert_eq!(
+                                &observed, previous,
+                                "{elf32} {partial} {name} {kind} {body}"
+                            );
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn nonallocated_notes_preserve_script_data_and_metadata() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "nonallocated-note.s",
+            ".text\n.globl _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for partial in [false, true] {
+            for (name, args, align) in [
+                (".note.gnu.build-id", &["--build-id=0x112233"][..], 4u64),
+                (".note.package", &["--package-metadata={}"][..], 4),
+                (
+                    ".note.gnu.property",
+                    &["-z", "ibt"][..],
+                    if elf32 { 4 } else { 8 },
+                ),
+                (
+                    ".note.android.memtag",
+                    &["--android-memtag-mode=sync"][..],
+                    4,
+                ),
+            ] {
+                let reference = t.path("nonallocated-note-reference.out");
+                let mut command =
+                    std::process::Command::new(bald_test_support_base::bald_executable());
+                if partial {
+                    command.arg("-r");
+                }
+                if elf32 {
+                    command.args(["-m", "elf_i386"]);
+                }
+                assert_success(
+                    &command
+                        .args(args)
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&reference)
+                        .output()
+                        .unwrap(),
+                );
+                let reference = repeated_section_snapshots(&reference, name);
+                let payload = reference[0].5.concat();
+                let length = reference[0].2;
+                for own in [false, true] {
+                    let host = if own { name } else { ".host" };
+                    for kind in ["INFO", "COPY", "DSECT"] {
+                        for prefix in [false, true] {
+                            let before = if prefix { "LONG(0x12345678);" } else { "" };
+                            let script = write_file(
+                                &t,
+                                "nonallocated-note.ld",
+                                format!(
+                                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9001 ({kind}) : {{ {before} begin = .; *({name}) end = .; LONG(0x87654321); }} .tail 0xa000 : {{ BYTE(0x5a); }} }}"
+                                ),
+                            );
+                            let output = t.path("nonallocated-note.out");
+                            let mut command = std::process::Command::new(
+                                bald_test_support_base::bald_executable(),
+                            );
+                            if partial {
+                                command.arg("-r");
+                            }
+                            if elf32 {
+                                command.args(["-m", "elf_i386"]);
+                            }
+                            assert_success(
+                                &command
+                                    .args(args)
+                                    .arg("-T")
+                                    .arg(&script)
+                                    .arg(&object)
+                                    .arg("-o")
+                                    .arg(&output)
+                                    .output()
+                                    .unwrap(),
+                            );
+                            let observed = repeated_section_snapshots(&output, host);
+                            let prefix_size = if prefix { 4 } else { 0 };
+                            let start =
+                                ((0x9001 + prefix_size + align - 1) & !(align - 1)) - 0x9001;
+                            let expected = format!(
+                                "{}{}{}21436587",
+                                if prefix { "78563412" } else { "" },
+                                "00".repeat((start - prefix_size) as usize),
+                                payload
+                            );
+                            assert_eq!(
+                                observed[0].5.concat(),
+                                expected,
+                                "{elf32} {partial} {name} {own} {kind} {prefix}"
+                            );
+                            assert_eq!(observed[0].2, start + length + 4);
+                            assert!(!observed[0].3.contains('A'));
+                            assert_eq!(
+                                sym(&output, "end") - sym(&output, "begin"),
+                                start - prefix_size + length
+                            );
+                            if !own {
+                                assert!(repeated_section_snapshots(&output, name).is_empty());
+                            }
+                            if !partial {
+                                let headers = readelf_ok(&["-lW"], &output);
+                                assert!(
+                                    !headers
+                                        .lines()
+                                        .any(|line| line.trim_start().starts_with("GNU_PROPERTY")
+                                            || line.trim_start().starts_with("NOTE ")),
+                                    "{headers}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

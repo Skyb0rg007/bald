@@ -668,10 +668,33 @@ impl SyntheticNotes {
                 | (u8::from(property) << 3),
         )
     }
+    pub fn any(self) -> bool {
+        self.0 != 0
+    }
     pub fn with_properties(self, present: bool) -> Self {
         Self(self.0 | (u8::from(present) << 3))
     }
+    pub fn with_attributes(
+        self,
+        files: &[bald_input_types::FileRef<'_>],
+        inputs: &[bald_input_types::InputSectionId],
+    ) -> Self {
+        let kind = inputs
+            .first()
+            .map_or(0, |id| match files[id.file().index()].e_machine {
+                bald_elf_types::EM_RISCV => 16,
+                bald_elf_types::EM_ARM | bald_elf_types::EM_AARCH64 => 32,
+                _ => 48,
+            });
+        Self(self.0 | kind)
+    }
     pub fn contains(self, name: &[u8]) -> bool {
+        match name {
+            b".riscv.attributes" => return self.0 & 48 == 16,
+            b".ARM.attributes" => return self.0 & 48 == 32,
+            b".gnu.attributes" => return self.0 & 48 == 48,
+            _ => {}
+        }
         let bit = match name {
             b".note.gnu.build-id" => 1,
             b".note.package" => 2,
@@ -715,6 +738,8 @@ pub fn linker_made_type(name: &[u8]) -> u32 {
         SHT_HASH, SHT_NOTE, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
     };
     match name {
+        b".riscv.attributes" | b".ARM.attributes" => bald_elf_types::SHT_RISCV_ATTRIBUTES,
+        b".gnu.attributes" => 0x6fff_fff5,
         b".dynsym" => SHT_DYNSYM,
         b".dynstr" => SHT_STRTAB,
         b".hash" => SHT_HASH,
@@ -752,5 +777,84 @@ pub fn empty_output_type(name: &[u8]) -> u32 {
         bald_elf_types::SHT_NOTE
     } else {
         bald_elf_types::SHT_PROGBITS
+    }
+}
+
+/// A removed property input cannot supply provisional storage for orphan placement.
+#[cold]
+pub fn clear_absent_property_storage(
+    plans: &[bald_layout_script_types::ScriptSecPlan],
+    outsecs: &mut [bald_layout_merge_types::OutputSection],
+) {
+    for plan in plans {
+        if plan.items.iter().any(|item| {
+            matches!(
+                item,
+                bald_layout_script_types::ScriptItem::Synthetic {
+                    name: b".note.gnu.property"
+                }
+            )
+        }) && plan.items.iter().all(|item| {
+            item.assignment_only()
+                || matches!(
+                    item,
+                    bald_layout_script_types::ScriptItem::Data { .. }
+                        | bald_layout_script_types::ScriptItem::Synthetic {
+                            name: b".note.gnu.property"
+                        }
+                )
+        }) {
+            outsecs[plan.out_sec.index()].size = 0;
+        }
+    }
+}
+
+/// Absorbed nonallocated metadata follows the host's final file placement.
+#[cold]
+pub fn refresh_metadata_offsets(
+    plans: &[bald_layout_script_types::ScriptSecPlan],
+    outsecs: &mut [bald_layout_merge_types::OutputSection],
+) {
+    for plan in plans {
+        let host = plan.out_sec.index();
+        if outsecs[host].flags & bald_elf_types::SHF_ALLOC != 0 {
+            continue;
+        }
+        for item in &plan.items {
+            if let bald_layout_script_types::ScriptItem::Synthetic { name } = item
+                && bald_layout_script_types::metadata_name(name)
+                && let Some(source) = outsecs
+                    .iter()
+                    .position(|section| section.name.as_ref() == *name)
+                && source != host
+            {
+                outsecs[source].offset =
+                    outsecs[host].offset + outsecs[source].addr - outsecs[host].addr;
+            }
+        }
+    }
+}
+
+/// Keep script-only descriptions distinct from actual rebuilt metadata storage.
+#[cold]
+pub fn mark_metadata_storage(
+    metadata: &bald_layout_types::MetadataLayout,
+    plans: &mut [bald_layout_script_types::ScriptSecPlan],
+    outsecs: &mut [bald_layout_merge_types::OutputSection],
+) {
+    for section in [
+        metadata.build_id.as_ref().map(|note| note.section),
+        metadata.package.as_ref().map(|note| note.section),
+        metadata.memtag.as_ref().map(|note| note.section),
+        metadata.gnu_property.as_ref().map(|note| note.section),
+        metadata.riscv_attributes.as_ref().map(|note| note.section),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        outsecs[section.index()].backend_metadata = true;
+        for plan in plans.iter_mut() {
+            plan.input_policy |= 16;
+        }
     }
 }

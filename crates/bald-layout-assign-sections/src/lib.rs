@@ -356,6 +356,13 @@ fn assign_addresses(
         .unwrap_or(relro_addr.saturating_sub(base));
 
     layout_non_allocated_sections(outsecs, order, &mut off);
+    if script_plans
+        .first()
+        .is_some_and(|plan| plan.metadata_input_available())
+    {
+        bald_layout_bin_names::refresh_metadata_offsets(script_plans, outsecs);
+    }
+
     Ok(AssignedAddresses {
         headers_addr: (base != inputs_base).then_some(base),
         segments,
@@ -604,6 +611,7 @@ pub fn prepare<'link>(
         || metadata.package.is_some()
         || metadata.memtag.is_some()
         || metadata.gnu_property.is_some()
+        || metadata.riscv_attributes.is_some()
     {
         script::prepare_note_types(opts.script, &script_plans, &mut outsecs);
     }
@@ -624,7 +632,7 @@ pub fn prepare<'link>(
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
         // ld writes PT_GNU_PROPERTY only for a section of that name.
-        + metadata.gnu_property.as_ref().is_some_and(|m| order.contains(&m.section)) as u64
+        + metadata.gnu_property.as_ref().is_some_and(|m| order.contains(&m.section) && outsecs[m.section.index()].flags & SHF_ALLOC != 0) as u64
         + metadata.sframe.is_some() as u64
         + relro_phdr as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64

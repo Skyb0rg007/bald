@@ -683,7 +683,7 @@ pub fn digest_chunk_partial(ci: usize, chunk: &[u8]) -> DigestPartial {
         return unsafe { digest_chunk_aes(ci, chunk) };
     }
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    if std::arch::is_aarch64_feature_detected!("aes") {
+    if chunk.len() >= 128 && std::arch::is_aarch64_feature_detected!("aes") {
         // SAFETY: guarded by the runtime AES feature test.
         return unsafe { digest_arm::digest_chunk_aes(ci, chunk) };
     }
