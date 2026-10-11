@@ -251,6 +251,16 @@ against each, 2.078 and 2.818 non-LTO.
 
 ### Large C++ (Mold README corpus)
 
+A [full 2026-10-11 session on the Scaleway ARM host](scripts/results/mold-readme-2026-10-11-scaleway-arm/README.md)
+completed all 21 workloads and 84 cases: 55 wins, 3 losses and 26 not
+established after Holm adjustment, at a Mold/Bald geometric mean of 1.203.
+The established losses are fresh Clang debug without fork and fresh Godot
+debug with and without fork. Both linkers use plain release builds; the
+suite includes 18 x86 output workloads cross-linked on ARM and three native
+ARM output workloads. All qualification checks passed, with no false A/A
+win or loss. Outputs received structural checks rather than application
+execution. The EPYC/i9 figures below use PGO Bald builds.
+
 A [2026-10-11 native ARM subset](scripts/results/large-cpp-2026-10-11-scaleway-arm/README.md)
 on 32 Neoverse-N1 vCPUs covers Chromium debug/release and Firefox debug,
 with plain Bald and Mold builds. Of its 12 fork/reuse cases, 10 won after
