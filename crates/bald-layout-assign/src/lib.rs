@@ -122,12 +122,39 @@ pub fn assign_addresses<'link>(
     // scatters across cores. On large links (100k+ globals) it is a serial
     // hotspot otherwise. The optional output record is a by-product of the
     // same pass, replacing collect_symtab's second walk.
+    if !resolution.rejected_symbols.is_empty() {
+        resolution.undefined_assigned = symbols
+            .script_sym_sections
+            .iter()
+            .filter_map(|(name, section)| {
+                matches!(
+                    section,
+                    bald_script_expr::eval::SymbolSection::Section(
+                        bald_script_expr::SectionRef::Undefined
+                    )
+                )
+                .then(|| resolution.lookup_idx(name))
+                .flatten()
+            })
+            .collect();
+        resolution.undefined_assigned.sort_unstable();
+    }
+    let relocation_needed = if options.emit_relocs
+        && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some())
+    {
+        relocation_globals(files, &layout.sections.placements, resolution)?
+    } else {
+        Vec::new()
+    };
     let resolve_context = GlobalResolveContext::new(
         files,
         &layout,
         &symbols,
         &prep,
         GlobalResolvePolicy {
+            rejected: &resolution.rejected_symbols,
+            shared: options.sections.shared,
+            relocation_needed: &relocation_needed,
             script: options.sections.script,
             gnu_unique: options.finish.gnu_unique,
             emit_relocs: options.emit_relocs,
@@ -236,12 +263,7 @@ pub fn assign_addresses<'link>(
         // relocations need for the same reason. Locals need no rescue — a
         // dropped local's relocation is described by its section and an
         // offset within it, exactly as a compiler temporary's already is.
-        let needed = if options.emit_relocs {
-            relocation_globals(files, &layout.sections.placements, resolution)?
-        } else {
-            Vec::new()
-        };
-        filter_global_records(&mut global_records, retain, &needed);
+        filter_global_records(&mut global_records, retain, &relocation_needed);
     }
     // Script-localized definitions are local in `.symtab`, as hidden ones
     // are (`is_local_record`).

@@ -20,5 +20,7 @@ bald-layout-types = { path = "../bald-layout-types" }
 rayon.workspace = true
 rustc-hash.workspace = true
 
+bald-script-rejected = { path = "../bald-script-rejected" }
+
 [lints]
 workspace = true

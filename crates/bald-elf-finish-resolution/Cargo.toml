@@ -41,5 +41,7 @@ bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 rustc-hash.workspace = true
 
+bald-script-rejected = { path = "../bald-script-rejected" }
+
 [lints]
 workspace = true

@@ -30,5 +30,7 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-version-script = { path = "../bald-version-script" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 
+bald-script-expr = { path = "../bald-script-expr" }
+
 [lints]
 workspace = true

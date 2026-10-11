@@ -91,6 +91,8 @@ pub enum BinOp {
 /// Live output descriptions can share a name without sharing a relocation base.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SectionRef {
+    /// Rejected output descriptions have the undefined section as their base.
+    Undefined,
     Name(String),
     Output(u32),
 }
@@ -137,6 +139,7 @@ pub trait Env {
         match section {
             SectionRef::Name(name) => self.section(name),
             SectionRef::Output(_) => None,
+            SectionRef::Undefined => Some((0, 0)),
         }
     }
     /// Whether an output section of this name exists at all. A walk that

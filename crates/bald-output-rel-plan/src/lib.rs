@@ -275,7 +275,7 @@ pub fn plan<'link>(
         }
         local_map.push(map);
     }
-    let first_global = symbol_index(syms.len())?;
+    let mut first_global = symbol_index(syms.len())?;
 
     // Globals: one entry per merged global. Undefined stays undefined;
     // Commons stay SHN_COMMON unless -d allocated them in this partial link;
@@ -415,6 +415,7 @@ pub fn plan<'link>(
                     .and_then(|section| match section {
                         SymbolSection::Section(section) | SymbolSection::DotIn(section) => {
                             match section {
+                                bald_script_expr::SectionRef::Undefined => None,
                                 bald_script_expr::SectionRef::Name(name) => outsecs
                                     .iter()
                                     .position(|o| o.name.as_ref() == name.as_bytes()),
@@ -425,18 +426,41 @@ pub fn plan<'link>(
                         }
                         SymbolSection::Absolute | SymbolSection::Dot => None,
                     });
+                let undefined = script_symbols
+                    .and_then(|s| s.sections.get(g.name))
+                    .is_some_and(|s| {
+                        matches!(
+                            s,
+                            SymbolSection::Section(bald_script_expr::SectionRef::Undefined)
+                        )
+                    });
+                let binding = resolution
+                    .rejected_symbols
+                    .get(&bald_input_types::GlobalId::from_usize_unchecked(index))
+                    .map_or(STB_GLOBAL, |o| {
+                        bald_script_rejected::binding(
+                            o,
+                            files,
+                            g.strong_reference().is_some() || !undefined,
+                        )
+                    });
+                let visibility = if binding == bald_elf_types::STB_LOCAL {
+                    0
+                } else {
+                    g.visibility()
+                };
                 match section {
                     Some(index) => (
-                        (STB_GLOBAL << 4) | STT_NOTYPE,
-                        g.visibility(),
+                        (binding << 4) | STT_NOTYPE,
+                        visibility,
                         SecIdx::Real(*shndx_of.get(index).context("missing output section")?),
                         value.wrapping_sub(outsecs[index].addr),
                         0,
                     ),
                     None => (
-                        (STB_GLOBAL << 4) | STT_NOTYPE,
-                        g.visibility(),
-                        SecIdx::Reserved(SHN_ABS),
+                        (binding << 4) | STT_NOTYPE,
+                        visibility,
+                        SecIdx::Reserved(if undefined { SHN_UNDEF } else { SHN_ABS }),
                         value,
                         0,
                     ),
@@ -460,6 +484,36 @@ pub fn plan<'link>(
             st_value: value,
             st_size: size,
         });
+    }
+
+    if !resolution.rejected_symbols.is_empty() {
+        let start = first_global as usize;
+        let locals: Vec<_> = (start..syms.len())
+            .filter(|&i| syms[i].binding() == bald_elf_types::STB_LOCAL)
+            .collect();
+        if !locals.is_empty() {
+            let order: Vec<_> = locals
+                .iter()
+                .copied()
+                .chain(
+                    (start..syms.len()).filter(|&i| syms[i].binding() != bald_elf_types::STB_LOCAL),
+                )
+                .collect();
+            let old_syms = syms[start..].to_vec();
+            let old_sections = sym_sec[start..].to_vec();
+            let mut remap = vec![0; syms.len()];
+            for (offset, old) in order.into_iter().enumerate() {
+                syms[start + offset] = old_syms[old - start];
+                sym_sec[start + offset] = old_sections[old - start];
+                remap[old] = symbol_index(start + offset)?;
+            }
+            for id in &mut global_map {
+                if *id as usize >= start {
+                    *id = remap[*id as usize];
+                }
+            }
+            first_global = symbol_index(start + locals.len())?;
+        }
     }
 
     // Every symbol exists, so the encoding is decidable. A real index at or

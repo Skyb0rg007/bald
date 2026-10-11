@@ -911,6 +911,8 @@ pub fn resolve_finish<'link>(
     }
 
     Ok(Resolution {
+        rejected_symbols: FxHashMap::default(),
+        undefined_assigned: Vec::new(),
         name_hash_keys,
         file_globals,
         shards,

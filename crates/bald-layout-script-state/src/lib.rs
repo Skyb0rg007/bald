@@ -136,6 +136,7 @@ pub struct ScriptSymbols<'a> {
 pub enum ObjSym {
     /// Absolute value.
     Abs(u64),
+    Undefined(u64),
     /// Allocated COMMON, whose block can move during script replay.
     Common {
         sec: OutputSectionId,
@@ -160,7 +161,7 @@ pub enum ObjSym {
 impl ObjSym {
     fn value(&self, outsecs: &[OutputSection]) -> u64 {
         match *self {
-            ObjSym::Abs(v) => v,
+            ObjSym::Abs(v) | ObjSym::Undefined(v) => v,
             ObjSym::Sec { sec, off, .. } | ObjSym::Common { sec, off, .. } => {
                 outsecs[sec.index()].addr.wrapping_add(off)
             }
@@ -365,13 +366,13 @@ impl Env for LayoutEnv<'_> {
         }
         self.syms
             .get(name.as_bytes())
-            .or_else(|| self.previous?.values.get(name.as_bytes()))
             .copied()
             .or_else(|| {
                 self.objsyms
                     .get(name.as_bytes())
                     .map(|s| s.value(self.outsecs))
             })
+            .or_else(|| self.previous?.values.get(name.as_bytes()).copied())
     }
     fn defined(&self, name: &str) -> bool {
         let name = name.as_bytes();
@@ -390,17 +391,19 @@ impl Env for LayoutEnv<'_> {
         if self.syms.contains_key(name.as_bytes()) {
             return self.sym_sections.get(name.as_bytes()).and_then(relative);
         }
-        if let Some(previous) = self.previous
-            && previous.values.contains_key(name.as_bytes())
-        {
-            return previous.sections.get(name.as_bytes()).and_then(relative);
+        if let Some(object) = self.objsyms.get(name.as_bytes()) {
+            return match object {
+                ObjSym::Abs(_) => None,
+                ObjSym::Undefined(_) => Some(bald_script_expr::SectionRef::Undefined),
+                ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } => {
+                    Some(bald_script_expr::SectionRef::Output(sec.index() as u32))
+                }
+            };
         }
-        match self.objsyms.get(name.as_bytes())? {
-            ObjSym::Abs(_) => None,
-            ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } => {
-                Some(bald_script_expr::SectionRef::Output(sec.index() as u32))
-            }
-        }
+        self.previous?
+            .sections
+            .get(name.as_bytes())
+            .and_then(relative)
     }
     fn sane_expr(&self) -> bool {
         self.sc.sane_expr()
@@ -418,6 +421,7 @@ impl Env for LayoutEnv<'_> {
     }
     fn section_ref(&self, section: &bald_script_expr::SectionRef) -> Option<(u64, u64)> {
         match section {
+            bald_script_expr::SectionRef::Undefined => Some((0, 0)),
             bald_script_expr::SectionRef::Name(name) => self.section(name),
             bald_script_expr::SectionRef::Output(index) => {
                 self.outsecs.get(*index as usize).map(|output| {
@@ -759,7 +763,12 @@ pub fn object_symbols(
         .into_iter()
         .filter_map(|name| {
             let g = resolution.lookup(name.as_bytes())?;
-            let value = match g.def {
+            let definition = resolution
+                .lookup_idx(name.as_bytes())
+                .and_then(|id| resolution.rejected_symbols.get(&id))
+                .and_then(|original| original.original)
+                .unwrap_or(g.def);
+            let value = match definition {
                 Definition::Absolute(value) => ObjSym::Abs(value),
                 Definition::DiscardedCommon { .. } => ObjSym::Abs(0),
                 Definition::Section(reference) => {
@@ -770,7 +779,11 @@ pub fn object_symbols(
                     } else {
                         let section = object.sym_real_section(reference.sym.index())?;
                         let placement = placements[reference.file.index()].get(section.index())?;
-                        let sec = placement.out_sec.output_section()?;
+                        let Some(sec) = placement.out_sec.output_section() else {
+                            return matches!(g.def, Definition::LinkerDefined).then(|| {
+                                (name.as_bytes().to_vec(), ObjSym::Undefined(symbol.st_value))
+                            });
+                        };
                         ObjSym::Sec {
                             sec,
                             off: placement.offset + symbol.st_value,

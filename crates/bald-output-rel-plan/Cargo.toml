@@ -21,5 +21,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 
+bald-script-rejected = { path = "../bald-script-rejected" }
+
 [lints]
 workspace = true

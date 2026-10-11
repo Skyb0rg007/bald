@@ -1038,6 +1038,7 @@ dependencies = [
  "bald-resolve-shards",
  "bald-resolve-types",
  "bald-script-expr",
+ "bald-script-rejected",
  "bald-script-sections",
  "bald-timing",
  "bald-version-script",
@@ -2090,6 +2091,7 @@ dependencies = [
  "bald-layout-types",
  "bald-performance-policy",
  "bald-resolve-types",
+ "bald-script-expr",
  "bald-version-script",
  "rayon",
  "rustc-hash",
@@ -2243,6 +2245,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-resolve-types",
  "bald-script-expr",
+ "bald-script-rejected",
  "bald-script-sections",
  "bald-version-script",
  "rayon",
@@ -3197,6 +3200,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-script-expr",
+ "bald-script-rejected",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -5280,6 +5284,7 @@ dependencies = [
  "bald-layout-segments",
  "bald-layout-types",
  "bald-resolve-types",
+ "bald-script-rejected",
  "bytemuck",
  "rayon",
  "rustc-hash",
@@ -5608,6 +5613,7 @@ dependencies = [
  "bald-layout-types",
  "bald-resolve-types",
  "bald-script-expr",
+ "bald-script-rejected",
  "bytemuck",
  "rustc-hash",
 ]
@@ -7477,6 +7483,20 @@ dependencies = [
  "bald-script-parse-state",
  "bald-script-sections",
  "bald-script-types",
+]
+
+[[package]]
+name = "bald-script-rejected"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-resolve-shards",
+ "bald-resolve-types",
+ "bald-script-expr",
+ "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]

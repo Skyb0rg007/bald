@@ -42,6 +42,11 @@ pub fn absolute_assignments(
             assigned.insert(&assign.name, &assign.expr);
         }
     }
+    let rejected = if resolution.rejected_symbols.is_empty() {
+        rustc_hash::FxHashSet::default()
+    } else {
+        bald_script_rejected::extend_absolute(script, resolution, &mut assigned)
+    };
     let probe = |base| Probe {
         script,
         files,
@@ -52,6 +57,17 @@ pub fn absolute_assignments(
     };
     let (low, high) = (probe(PROBE), probe(PROBE + SHIFT));
     let mut absolute: Vec<_> = (assigned.keys())
+        .filter(|name| {
+            !rejected.contains(**name)
+                || matches!(
+                    bald_script_expr::eval::eval_in_section(
+                        assigned[*name],
+                        &low,
+                        Some(&bald_script_expr::SectionRef::Undefined)
+                    ),
+                    Ok((_, bald_script_expr::eval::SymbolSection::Absolute))
+                )
+        })
         .filter(|name| low.value(name).is_some_and(|v| Some(v) == high.value(name)))
         .filter_map(|name| resolution.lookup_idx(name.as_bytes()))
         .filter(|g| matches!(resolution.globals[g.index()].def, Definition::LinkerDefined))

@@ -304,6 +304,13 @@ pub fn visibility_name(visibility: u8) -> &'static str {
     }
 }
 
+/// Original binding and visibility of a symbol assigned in a rejected body.
+#[derive(Clone, Copy)]
+pub struct RejectedSymbol {
+    pub original: Option<Definition>,
+    pub hidden: bool,
+}
+
 pub struct Resolution<'link> {
     /// Key material shared with parse-time metadata and this link's cache.
     pub name_hash_keys: &'link NameHashKeys,
@@ -345,6 +352,8 @@ pub struct Resolution<'link> {
     /// to, when `--gc-sections` has already looked them all up; empty
     /// otherwise. The dynamic export scan reuses it.
     pub dso_name_globals: Vec<Option<GlobalId>>,
+    pub rejected_symbols: FxHashMap<GlobalId, RejectedSymbol>,
+    pub undefined_assigned: Vec<GlobalId>,
 }
 
 impl<'link> Resolution<'link> {

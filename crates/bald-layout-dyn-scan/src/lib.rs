@@ -118,7 +118,7 @@ pub fn scan_prepare(
     // A script's assignments define symbols as an object would, and ld
     // exports them alike: `g = 5;` in a shared library's script is in
     // its .dynsym. (HIDDEN ones are hidden by now.)
-    let script_defined: FxHashSet<&[u8]> = script
+    let mut script_defined: FxHashSet<&[u8]> = script
         .map(|sc| {
             sc.symbols()
                 .iter()
@@ -126,6 +126,11 @@ pub fn scan_prepare(
                 .collect()
         })
         .unwrap_or_default();
+    for (&id, original) in &resolution.rejected_symbols {
+        if original.original.is_none() {
+            script_defined.remove(resolution.globals[id.index()].name);
+        }
+    }
     // An executable given only a dynamic list exports exactly the symbols the
     // list names: a selective --export-dynamic.
     let list_only_exports = !shared && !export_dynamic && dynamic_list.is_some();

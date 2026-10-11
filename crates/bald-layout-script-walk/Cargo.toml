@@ -21,5 +21,7 @@ bald-script-expr = { path = "../bald-script-expr" }
 bald-layout-script-segments = { path = "../bald-layout-script-segments" }
 bald-layout-script-order = { path = "../bald-layout-script-order" }
 
+bald-script-rejected = { path = "../bald-script-rejected" }
+
 [lints]
 workspace = true

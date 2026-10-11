@@ -80,10 +80,16 @@ pub struct GlobalResolveContext<'a, 'link> {
     deletions: &'a Deletions,
     by_addr: Vec<(u64, u64, u16)>,
     absolute_syms: FxHashSet<Vec<u8>>,
+    rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
+    shared: bool,
+    relocation_needed: &'a [bool],
 }
 
 #[derive(Clone, Copy)]
 pub struct GlobalResolvePolicy<'a> {
+    pub rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
+    pub shared: bool,
+    pub relocation_needed: &'a [bool],
     pub script: Option<&'a bald_script_sections::Sections>,
     pub gnu_unique: bool,
     pub emit_relocs: bool,
@@ -95,7 +101,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         layout: &'a PreparedLayout<'link>,
         symbols: &'a PreparedSymbols,
         prep: &'a GlobalPrep,
-        policy: GlobalResolvePolicy<'_>,
+        policy: GlobalResolvePolicy<'a>,
         deletions: &'a Deletions,
     ) -> Self {
         // Which output section an address falls in, as a section-header index:
@@ -131,6 +137,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             })
             .unwrap_or_default();
         Self {
+            rejected: policy.rejected,
+            shared: policy.shared,
+            relocation_needed: policy.relocation_needed,
             files,
             layout,
             symbols,
@@ -204,6 +213,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     /// or the script says so.
     fn section_index(&self, section: &bald_script_expr::SectionRef) -> Option<usize> {
         match section {
+            bald_script_expr::SectionRef::Undefined => None,
             bald_script_expr::SectionRef::Name(name) => self
                 .symbols
                 .by_name
@@ -216,6 +226,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     fn script_symbol_shndx(&self, name: &[u8], value: u64) -> u16 {
         let by_value = || self.section_of_value(value).unwrap_or(SHN_ABS);
         match self.symbols.script_sym_sections.get(name) {
+            Some(SymbolSection::Section(bald_script_expr::SectionRef::Undefined)) => SHN_UNDEF,
             Some(SymbolSection::Absolute) => SHN_ABS,
             Some(SymbolSection::Section(section) | SymbolSection::DotIn(section)) => self
                 .section_index(section)
@@ -515,15 +526,39 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 };
                 reserved_check(global.name, value)?;
                 global.value = SymbolValue::resolved(value);
-                self.prep.emit_symtab.then(|| GlobalOut {
+                let original = self
+                    .rejected
+                    .get(&GlobalId::from_usize_unchecked(global_index));
+                let shndx = self.script_symbol_shndx(global.name, value);
+                let emit = shndx != SHN_UNDEF
+                    || original.is_some_and(|o| {
+                        (!o.hidden && o.original.is_some() && self.shared)
+                            || self
+                                .relocation_needed
+                                .get(global_index)
+                                .copied()
+                                .unwrap_or(false)
+                    });
+                (self.prep.emit_symtab && emit).then(|| GlobalOut {
                     symbol: Sym {
                         st_name: 0,
-                        st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-                        st_other: global.visibility(),
+                        st_info: (original.map_or(STB_GLOBAL, |o| {
+                            bald_script_rejected::binding(
+                                o,
+                                self.files,
+                                global.strong_reference().is_some() || shndx != SHN_UNDEF,
+                            )
+                        }) << 4)
+                            | STT_NOTYPE,
+                        st_other: if original.is_some_and(|o| o.hidden) {
+                            0
+                        } else {
+                            global.visibility()
+                        },
                         // A linker-defined symbol belongs to the section
                         // its value falls in. It is absolute only when
                         // nothing contains it or the script says so.
-                        st_shndx: self.script_symbol_shndx(global.name, value),
+                        st_shndx: shndx,
                         st_value: value,
                         st_size: 0,
                     },

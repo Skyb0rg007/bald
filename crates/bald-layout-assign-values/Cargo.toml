@@ -21,5 +21,7 @@ bald-version-script = { path = "../bald-version-script" }
 rayon.workspace = true
 bald-script-sections = { path = "../bald-script-sections" }
 
+bald-script-rejected = { path = "../bald-script-rejected" }
+
 [lints]
 workspace = true

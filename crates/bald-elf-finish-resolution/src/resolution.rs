@@ -144,30 +144,38 @@ pub fn run<'link>(
             .map(|name| (name, false, false)),
     );
     let script_reads = resolve.script.map(script_reads).unwrap_or_default();
-    let finish = |mid: bald_resolve_shards::ResolveMid<'link>| {
-        resolve_run::resolve_finish(
-            diagnostics,
-            mid,
-            resolve_run::ResolveInputs {
-                storage: input_context.storage(),
-                files,
-                dsos,
-                shared: resolve.shared,
-                relocatable: resolve.relocatable,
-                defsyms: resolve.defsyms,
-                defsym_aliases: resolve.defsym_aliases,
-                undefined,
-                no_undefined: resolve.no_undefined,
-                unresolved: resolve.unresolved,
-                symbols: resolve.symbols,
-                just_symbols: &just_symbols,
-                script_symbols: &script_symbols,
-                script_reads: &script_reads,
-                phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
-                version_script: gc.version_script,
-            },
-        )
-    };
+    let finish =
+        |mid: bald_resolve_shards::ResolveMid<'link>| -> Result<resolve_types::Resolution<'link>> {
+            let rejected = resolve
+                .script
+                .filter(|script| script.has_dropped())
+                .map(|script| bald_script_rejected::capture(script, &mid))
+                .unwrap_or_default();
+            let mut result = resolve_run::resolve_finish(
+                diagnostics,
+                mid,
+                resolve_run::ResolveInputs {
+                    storage: input_context.storage(),
+                    files,
+                    dsos,
+                    shared: resolve.shared,
+                    relocatable: resolve.relocatable,
+                    defsyms: resolve.defsyms,
+                    defsym_aliases: resolve.defsym_aliases,
+                    undefined,
+                    no_undefined: resolve.no_undefined,
+                    unresolved: resolve.unresolved,
+                    symbols: resolve.symbols,
+                    just_symbols: &just_symbols,
+                    script_symbols: &script_symbols,
+                    script_reads: &script_reads,
+                    phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
+                    version_script: gc.version_script,
+                },
+            )?;
+            bald_script_rejected::install(rejected, &mut result);
+            Ok(result)
+        };
     let (resolve_arm, pre_core) = rayon::join(
         || -> anyhow::Result<ResolveArm<'link>> {
             let mid = bald_resolve_shards::resolve_mid(

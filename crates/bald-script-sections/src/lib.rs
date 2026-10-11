@@ -468,20 +468,16 @@ pub struct Sections {
     discard_orphans: bool,
     /// `LD_FEATURE("SANE_EXPR")`.
     sane_expr: bool,
-    /// `-z common-page-size`: what `CONSTANT(COMMONPAGESIZE)` and
-    /// `DATA_SEGMENT_ALIGN` read.
+    /// `-z common-page-size` for constants and data-segment expressions.
     common_page_size: u64,
-    /// What any spec in the script could match, so `place` can reject a
-    /// section against the whole script with one AND.
+    /// Whole-script section-name bloom filter.
     bloom: u64,
     /// Section name -> the specs that could claim it.
     index: SpecIndex,
-    /// Whether any description is `ONLY_IF_RO` or `ONLY_IF_RW`.
     constrained: bool,
     /// `-Ttext=`, `-Ttext-segment=` and the like.
     overrides: AddressOverrides,
-    /// Per command, whether the link dropped it for its constraint; unset
-    /// until [`Sections::decide_constraints`] has seen every input.
+    /// Constraint decisions after every input is known.
     dropped: std::sync::OnceLock<Vec<bool>>,
 }
 
@@ -802,15 +798,20 @@ impl Sections {
         })
     }
 
+    pub fn has_dropped(&self) -> bool {
+        self.dropped
+            .get()
+            .is_some_and(|commands| commands.iter().any(|&dropped| dropped))
+    }
+
     /// Nondot assignments at every level in document order.
     fn symbol_assignments(&self) -> impl Iterator<Item = &Assign> {
         self.commands
             .iter()
-            .enumerate()
-            .flat_map(|(ci, cmd)| {
+            .flat_map(|cmd| {
                 let (top, body): (Option<&Assign>, &[SecCommand]) = match cmd {
                     Command::Assign(a) => (Some(a), &[]),
-                    Command::Output(os) if !self.dropped(ci) => (None, &os.body),
+                    Command::Output(os) => (None, &os.body),
                     _ => (None, &[]),
                 };
                 top.into_iter().chain(body.iter().filter_map(|c| match c {

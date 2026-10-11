@@ -46,6 +46,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     assertion_failures: RefCell<Vec<String>>,
     dot: u64,
     section_resume: Option<u64>,
+    rejected_resume: Option<u64>,
     loads: LoadTracking,
     current_region: Option<usize>,
     overlay: Overlay,
@@ -105,6 +106,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             symbol_sections: FxHashMap::default(),
             dot_sections: DotSections::default(),
             section_resume: None,
+            rejected_resume: None,
             absorbed: Vec::new(),
             replay: Vec::new(),
             local_dots: FxHashMap::default(),
@@ -149,6 +151,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn handle_event(&mut self, event: Event) -> Result<()> {
         match event {
             Event::Command(index) => {
+                if let Some(dot) = self.rejected_resume
+                    && (matches!(
+                        &self.inputs.layout.sections.commands[index],
+                        Command::Output(_)
+                    ) || matches!(&self.inputs.layout.sections.commands[index], Command::Assign(a) if a.is_dot()))
+                {
+                    self.dot = dot;
+                    self.rejected_resume = None;
+                }
                 if self.section_resume.is_some() {
                     match &self.inputs.layout.sections.commands[index] {
                         // Even an unused PROVIDE commits the counter after a
@@ -166,6 +177,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.handle_command(index)
             }
             Event::Section(index, command) => {
+                if let Some(dot) = self.rejected_resume.take() {
+                    self.dot = dot;
+                }
                 if let Some(resume) = self.section_resume.take() {
                     self.dot = resume;
                 }
@@ -186,6 +200,30 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
 
     fn handle_command(&mut self, index: usize) -> Result<()> {
         if self.inputs.layout.sections.dropped(index) {
+            let inputs = self.inputs;
+            if let Command::Output(output) = &inputs.layout.sections.commands[index] {
+                let before = self.dot;
+                self.dot = bald_script_rejected::walk(
+                    &output.body,
+                    self.dot,
+                    inputs.layout.provided_symbols,
+                    |command, dot| {
+                        match command {
+                            SecCommand::Assign(a) => {
+                                let value =
+                                    self.eval_in(&a.expr, dot, Some(&SectionRef::Undefined))?;
+                                self.define(&a.name, value, Some(&SectionRef::Undefined));
+                            }
+                            SecCommand::Data(d) => {
+                                self.eval(&d.expr, dot)?;
+                            }
+                            _ => unreachable!(),
+                        }
+                        Ok(())
+                    },
+                )?;
+                self.rejected_resume = Some(before);
+            }
             return Ok(());
         }
         match &self.inputs.layout.sections.commands[index] {
@@ -348,9 +386,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             } else {
                 None
             };
-            // ld gives a section with no region of its own the default one
-            // (unless region attributes match it), and that is an error once
-            // MEMORY declared any.
             if explicit_region.is_none()
                 && implicit_region.is_none()
                 && !fixed_address
@@ -374,13 +409,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             } else {
                 vma_region = None;
             }
-            // `.name ALIGN(n) :` is an alignment relative to the selected
-            // region's cursor, not a fixed address that bypasses MEMORY.
             if !fixed_address && let Some(address) = &output.addr {
                 self.dot = self.eval(address, self.dot)?;
             }
-            // ld's section alignment is the `: ALIGN(n)` after the colon; a
-            // `.name ALIGN(n) :` is an address, evaluated above.
             if let Some(expression) = &output.align {
                 declared_align = power_of_two(self.eval(expression, self.dot)?);
             }
@@ -394,8 +425,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.dot = 0;
             vma_region = None;
         } else {
-            // An orphan takes the region the section it follows declared, as
-            // in ld; with none (or none to follow), the attributes choose.
             let region = match self.orphan_region(section)? {
                 Some(region) => Some(region),
                 None => self.implicit_region(section)?,
@@ -408,9 +437,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.dot = self.regions[index].cursor;
             }
         }
-        // ld does not align a section whose address an expression gives —
-        // `.data 0x3001 :` or `.data ALIGN(4) :` — beyond a `: ALIGN(n)`
-        // after the colon; its contents align against the address instead.
         if let Some(Command::Output(output)) = command.and_then(|index| script.commands.get(index))
             && (output.addr.is_some() || start.is_some())
         {
@@ -576,9 +602,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 String::from_utf8_lossy(&self.outsecs[section].name)
             )));
         }
-        // A linker-injected tail (a thunk group after the last contribution)
-        // has no placement for the replay to see; it was measured before the
-        // walk and goes back on after the body.
         let tail = self
             .inputs
             .injected_tails
@@ -655,8 +678,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 _ => None,
             });
         let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
-        // ld cannot move the location counter past the top of the address
-        // space either: it would wrap to the bottom, which is backwards.
         if !is_tbss(&self.outsecs[section]) && address.checked_add(size).is_none() {
             return Err(bald_error::invalid_invocation(format!(
                 "linker script: cannot move location counter backwards: section `{}' at \
@@ -679,8 +700,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             None => None,
         };
         let last = self.loads.last[region_slot(vma_region)];
-        // ld aligns neither the address nor the load address of a section
-        // that names its address, so there is no padding to carry over.
         let named_address = output.is_some_and(|output| output.addr.is_some());
         let (padding, align) = if named_address {
             (0, 1)
@@ -700,7 +719,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
         } else if let Some((last_vma, last_lma)) = last.filter(|_| allocated) {
             if address < last_vma && size != 0 && address + size <= last_vma {
-                // `.` moved backwards: ld leaves the load address alone.
                 address
             } else {
                 align_up(address.wrapping_add(last_lma.wrapping_sub(last_vma)), align)
@@ -727,9 +745,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.current_region = vma_region;
         if let Some(index) = vma_region {
             let region = &self.regions[index];
-            // As ld checks it, by distance from the origin: a region may end
-            // at the very top of the address space, where origin + length
-            // does not fit in 64 bits.
             if address < region.origin || address - region.origin > region.length {
                 return Err(bald_error::invalid_invocation(format!(
                     "linker script: address {address:#x} of section `{}' is not within region `{}'",
@@ -737,7 +752,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     region.name
                 )));
             }
-            // `.tbss` takes no address space, in its region as anywhere.
             if !is_tbss(&self.outsecs[section]) {
                 let end = address.saturating_add(size);
                 self.regions[index].cursor = self.regions[index].cursor.max(end);
@@ -863,8 +877,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     /// belong to it, if it is allocated.
     fn note_section(&mut self, section: usize) {
         let output = &self.outsecs[section];
-        // ld strips an output section with nothing in it, unless the script
-        // gives it something other than input patterns.
         let stripped = output.size == 0
             && bald_layout_script_types::output_description(self.inputs.layout.sections, output)
                 .is_none_or(|description| {
@@ -886,7 +898,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
 
     fn finish(mut self) -> Result<PassResult> {
-        // No allocated section came after them: ld falls back to the last.
         if let Some(previous) = self.dot_sections.previous {
             let owner = self.dot_in(previous);
             for name in std::mem::take(&mut self.dot_sections.pending) {
@@ -943,7 +954,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             } else {
                 (Vec::new(), 0, 0, None)
             };
-        // The linker-made sections inside others take their place there.
         for (id, within, offset) in absorbed
             .into_iter()
             .filter(|&(id, within, _)| id.index() != within)

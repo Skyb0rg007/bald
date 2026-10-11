@@ -4249,3 +4249,324 @@ fn bare_file_specs_route_their_common_symbols() {
         }
     }
 }
+
+fn rejected_symbol_view(
+    image: &Path,
+    name: &str,
+    dynamic: bool,
+) -> Option<(u64, String, String, String)> {
+    let table = readelf_ok(
+        if dynamic {
+            &["--dyn-syms", "-W"]
+        } else {
+            &["-sW"]
+        },
+        image,
+    );
+    let fields: Vec<_> = table
+        .lines()
+        .find(|line| line.split_whitespace().last() == Some(name))?
+        .split_whitespace()
+        .collect();
+    Some((
+        u64::from_str_radix(fields[1], 16).unwrap(),
+        fields[4].into(),
+        fields[5].into(),
+        match fields[6] {
+            "UND" | "ABS" => fields[6].into(),
+            _ => "section".into(),
+        },
+    ))
+}
+
+#[test]
+fn rejected_constraints_evaluate_body_assignments_and_temporary_counters() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let object = t.obj("rejected-symbols.s", ".text\n.global _start\n_start: ret\n.data\n.global existing\nexisting: .byte 2\n.quad supplied\n.weak weak_symbol\n.quad weak_symbol\n.section .rodata,\"a\"\n.byte 1\n", &[]);
+    for (constraint, input) in [("ONLY_IF_RO", ".data"), ("ONLY_IF_RW", ".rodata")] {
+        for body in [
+            "a = .; b = 7; c = ABSOLUTE(.); HIDDEN(h = 9); PROVIDE(unused = missing); PROVIDE(supplied = 17); weak_symbol = 18;",
+            "supplied = 17; weak_symbol = 18; existing = ABSOLUTE(23); a = existing;",
+            "supplied = 17; weak_symbol = 18; existing = 7; a = existing; c = ABSOLUTE(existing);",
+            "supplied = 17; weak_symbol = 18; existing = existing; a = existing;",
+            "supplied = 17; weak_symbol = 18; existing = ADDR(.text); a = existing;",
+            "HIDDEN(supplied = 17); weak_symbol = 18; HIDDEN(h = ABSOLUTE(9));",
+            "supplied = 17; weak_symbol = 18; BYTE(1); QUAD(0); a = .; c = ABSOLUTE(.);",
+            "PROVIDE(supplied = ABSOLUTE(17)); PROVIDE(weak_symbol = 18);",
+        ] {
+            for args in [&[][..], &["-r"][..], &["--emit-relocs"][..]] {
+                let script = write_file(
+                    &t,
+                    "rejected-symbols.ld",
+                    format!(
+                        "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .rejected 0x9000 : {constraint} {{ *({input}) {body} }} after = ABSOLUTE(.); .rodata : {{ *(.rodata) }} .data : {{ *(.data) }} }}"
+                    ),
+                );
+                let mut previous = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let out = t.path("rejected-symbols.out");
+                    assert_success(
+                        &std::process::Command::new(linker)
+                            .args(args)
+                            .arg("-T")
+                            .arg(&script)
+                            .arg(&object)
+                            .arg("-o")
+                            .arg(&out)
+                            .output()
+                            .unwrap(),
+                    );
+                    let symbols = [
+                        "a",
+                        "b",
+                        "c",
+                        "h",
+                        "unused",
+                        "supplied",
+                        "weak_symbol",
+                        "existing",
+                        "after",
+                    ]
+                    .map(|n| rejected_symbol_view(&out, n, false));
+                    assert!(!section_table(&out).iter().any(|s| s.0 == ".rejected"));
+                    let bytes = (!args.contains(&"-r")).then(|| contents(&out, ".data"));
+                    if let Some(expected) = &previous {
+                        assert_eq!(
+                            &(symbols.clone(), bytes.clone()),
+                            expected,
+                            "{constraint} {body} {args:?}"
+                        );
+                    }
+                    previous = Some((symbols, bytes));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rejected_constraints_reject_dot_assignments_and_evaluate_data_expressions() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let object = t.obj("rejected-errors.s", OBJECT, &[]);
+    for (constraint, input) in [("ONLY_IF_RO", ".data"), ("ONLY_IF_RW", ".rodata")] {
+        for body in [
+            ". = .;",
+            ". += 0;",
+            ". += 5;",
+            ". = ABSOLUTE(.);",
+            "BYTE(missing);",
+        ] {
+            for args in [&[][..], &["-r"][..], &["-shared"][..]] {
+                let script = write_file(
+                    &t,
+                    "rejected-errors.ld",
+                    format!(
+                        "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .rejected : {constraint} {{ *({input}) {body} }} .rodata : {{ *(.rodata) }} .data : {{ *(.data) }} }}"
+                    ),
+                );
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = std::process::Command::new(linker)
+                        .args(args)
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(t.path("rejected-errors.out"))
+                        .output()
+                        .unwrap();
+                    assert!(!output.status.success(), "{constraint} {body} {args:?}");
+                    let diagnostic = String::from_utf8_lossy(&output.stderr);
+                    assert!(
+                        diagnostic.contains(if body.contains("missing") {
+                            "undefined symbol"
+                        } else {
+                            "invalid assignment to location counter"
+                        }),
+                        "{diagnostic}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rejected_constraints_keep_existing_dynamic_exports_and_bindings() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let object = t.obj("rejected-dynamic.s", ".text\n.global _start\n_start: ret\n.data\n.global existing\nexisting: .byte 2\n.quad supplied\n.weak weak_symbol\n.quad weak_symbol\n", &[]);
+    for body in [
+        "a = 7; supplied = 17; weak_symbol = 18; existing = 23;",
+        "a = ABSOLUTE(7); supplied = ABSOLUTE(17); weak_symbol = ABSOLUTE(18); existing = ABSOLUTE(23);",
+        "a = ADDR(.text); supplied = ADDR(.text); weak_symbol = ADDR(.text); existing = ADDR(.text);",
+        "HIDDEN(a = ABSOLUTE(7)); HIDDEN(supplied = 17); weak_symbol = 18; existing = 23;",
+        "a = 7; supplied = 1 ? 17 : ABSOLUTE(4); weak_symbol = 18; existing = 23;",
+        "a = 7; supplied = 0 ? 17 : ABSOLUTE(4); weak_symbol = ABSOLUTE(18); existing = 23;",
+    ] {
+        for opts in [&["-shared"][..], &["-shared", "-Bsymbolic"][..]] {
+            let script = write_file(
+                &t,
+                "rejected-dynamic.ld",
+                format!(
+                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .rejected : ONLY_IF_RO {{ *(.data) {body} }} .data : {{ *(.data) }} }}"
+                ),
+            );
+            let mut expected = None;
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let out = t.path("rejected-dynamic.out");
+                assert_success(
+                    &std::process::Command::new(linker)
+                        .args(opts)
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&out)
+                        .output()
+                        .unwrap(),
+                );
+                let observed = ["a", "supplied", "weak_symbol", "existing"].map(|n| {
+                    (
+                        rejected_symbol_view(&out, n, true),
+                        rejected_symbol_view(&out, n, false),
+                    )
+                });
+                let mut relocations: Vec<_> = readelf_ok(&["-rW"], &out)
+                    .lines()
+                    .filter_map(|line| {
+                        let fields: Vec<_> = line.split_whitespace().collect();
+                        if fields.get(2) == Some(&"R_X86_64_64") {
+                            Some((fields[2].to_owned(), fields[4].to_owned()))
+                        } else if fields.get(2) == Some(&"R_X86_64_RELATIVE") {
+                            Some((fields[2].to_owned(), fields.last().unwrap().to_string()))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                relocations.sort();
+                let observed = (observed, relocations);
+                if let Some(previous) = &expected {
+                    assert_eq!(&observed, previous, "{body} {opts:?}");
+                }
+                expected = Some(observed);
+            }
+        }
+    }
+}
+
+#[test]
+fn rejected_temporary_counters_resume_before_outputs_and_outer_dot_assignments() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let object = t.obj("rejected-counters.s", OBJECT, &[]);
+    for data in ["BYTE(1);", "SHORT(2);", "QUAD(3);"] {
+        for between in [
+            "",
+            "after = ABSOLUTE(.);",
+            ". += 5;",
+            "after = ABSOLUTE(.); . += 5;",
+        ] {
+            for opts in [&[][..], &["-r"][..]] {
+                let script = write_file(
+                    &t,
+                    "rejected-counters.ld",
+                    format!(
+                        "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .rejected 0x9000 : ONLY_IF_RO {{ *(.data) {data} a = .; }} {between} .data : {{ start = ABSOLUTE(.); *(.data) }} .rodata : {{ *(.rodata) }} }}"
+                    ),
+                );
+                let mut expected = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let out = t.path("rejected-counters.out");
+                    assert_success(
+                        &std::process::Command::new(linker)
+                            .args(opts)
+                            .arg("-T")
+                            .arg(&script)
+                            .arg(&object)
+                            .arg("-o")
+                            .arg(&out)
+                            .output()
+                            .unwrap(),
+                    );
+                    let observed =
+                        ["a", "after", "start"].map(|n| rejected_symbol_view(&out, n, false));
+                    if let Some(previous) = &expected {
+                        assert_eq!(&observed, previous, "{data} {between} {opts:?}");
+                    }
+                    expected = Some(observed);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rejected_self_aliases_converge_when_gc_collects_the_original_definition() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "rejected-self.s",
+        ".text\n.global _start\n_start: ret\n.data\n.global existing\nexisting: .byte 2\n",
+        &[],
+    );
+    for expression in ["existing", "existing + 4"] {
+        for opts in [&[][..], &["--gc-sections"][..]] {
+            let script = write_file(
+                &t,
+                "rejected-self.ld",
+                format!(
+                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .rejected : ONLY_IF_RO {{ *(.data) existing = {expression}; a = existing; }} .data : {{ *(.data) }} }}"
+                ),
+            );
+            let mut expected = None;
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let out = t.path("rejected-self.out");
+                assert_success(
+                    &std::process::Command::new(linker)
+                        .args(opts)
+                        .args(["-e", "_start"])
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&out)
+                        .output()
+                        .unwrap(),
+                );
+                let observed = ["a", "existing"].map(|n| rejected_symbol_view(&out, n, false));
+                if let Some(previous) = &expected {
+                    assert_eq!(&observed, previous, "{expression} {opts:?}");
+                }
+                expected = Some(observed);
+            }
+        }
+    }
+}

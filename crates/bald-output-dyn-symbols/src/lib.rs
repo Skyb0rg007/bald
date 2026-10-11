@@ -263,7 +263,19 @@ pub fn write_symbols<'link>(
                 g.value.resolved_value(),
             ),
             Definition::LinkerDefined => (
-                (STB_GLOBAL << 4) | STT_NOTYPE,
+                (resolution
+                    .rejected_symbols
+                    .get(&gidx)
+                    .map_or(STB_GLOBAL, |o| {
+                        bald_script_rejected::binding(
+                            o,
+                            files,
+                            g.strong_reference().is_some()
+                                || resolution.undefined_assigned.binary_search(&gidx).is_err(),
+                        )
+                    })
+                    << 4)
+                    | STT_NOTYPE,
                 match bald_resolve_types::start_stop_suffix(g.name) {
                     Some(suffix) => {
                         let name = resolution.start_stop_section(suffix);
@@ -277,6 +289,7 @@ pub fn write_symbols<'link>(
                     // assigned in an output section, or from an address)
                     // belongs to the section it falls in, so the loader
                     // relocates it; only a fixed value is absolute.
+                    None if resolution.undefined_assigned.binary_search(&gidx).is_ok() => SHN_UNDEF,
                     None if resolution.absolute_assigned.binary_search(&gidx).is_ok() => SHN_ABS,
                     None => section_of_value(g.value.resolved_value()).unwrap_or(SHN_ABS),
                 },
