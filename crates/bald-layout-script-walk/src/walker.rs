@@ -959,7 +959,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let o = &self.outsecs[within];
                 (o.addr, o.lma, o.offset)
             };
+            let noload = self.outsecs[within].is_nobits();
             let synthetic = &mut self.outsecs[id.index()];
+            if noload && synthetic.name.starts_with(b".note") {
+                synthetic.sh_type = SHT_NOBITS;
+            }
             synthetic.addr = addr + offset;
             synthetic.lma = lma + offset;
             synthetic.offset = file + offset;

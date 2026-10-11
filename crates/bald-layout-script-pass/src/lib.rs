@@ -443,6 +443,7 @@ fn add_empty_inputs(
             made.push(bald_layout_script_types::LinkerMade {
                 name,
                 id: None,
+                sh_type: bald_elf_types::SHT_PROGBITS,
                 size: 0,
                 align,
                 flags,
@@ -491,5 +492,25 @@ pub fn keep_empty_common(
         && let Some(plan) = plans.iter_mut().find(|plan| Some(plan.out_sec) == section)
     {
         plan.input_policy |= 2;
+    }
+}
+
+/// Resolve note hosts before counting PT_NOTE headers, including data prefixes.
+#[cold]
+pub fn prepare_note_types(
+    script: Option<&Sections>,
+    plans: &[ScriptSecPlan],
+    outsecs: &mut [OutputSection],
+) {
+    let Some(script) = script else {
+        return;
+    };
+    let made = bald_layout_bin_script::linker_made(outsecs);
+    for plan in plans.iter().filter(|plan| {
+        plan.items.iter().any(
+            |item| matches!(item, ScriptItem::Synthetic { name } if name.starts_with(b".note")),
+        )
+    }) {
+        bald_layout_bin_script::apply_backend_inputs(plan, &made, outsecs, script, false);
     }
 }

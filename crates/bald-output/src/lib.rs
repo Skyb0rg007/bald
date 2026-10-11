@@ -236,11 +236,10 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     let (content, tail) = out.split_at_mut(symtab_off as usize);
     let boundary_chunk = symtab_off as usize / DIGEST_CHUNK;
     let hash_id = boundary_chunk > 1
-        && layout
-            .metadata
-            .build_id
-            .as_ref()
-            .is_some_and(|metadata| matches!(&metadata.value, bald_args_elf::BuildId::Hash(_)))
+        && layout.metadata.build_id.as_ref().is_some_and(|metadata| {
+            matches!(&metadata.value, bald_args_elf::BuildId::Hash(_))
+                && !layout.sections.outsecs[metadata.section.index()].is_nobits()
+        })
         && rayon::current_num_threads() >= 8
         && !layout.target.arch.big_endian();
     let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
@@ -824,12 +823,21 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     write_build_id(BuildIdRequest {
         cache,
         out,
-        build_id: layout.metadata.build_id.as_ref().map(|metadata| {
-            (
-                layout.sections.outsecs[metadata.section.index()].offset as usize + 16,
-                &metadata.value,
-            )
-        }),
+        build_id: layout
+            .metadata
+            .build_id
+            .as_ref()
+            .filter(|metadata| !layout.sections.outsecs[metadata.section.index()].is_nobits())
+            .map(|metadata| {
+                (
+                    bald_output_synthetic::note_offset(
+                        &layout.sections.outsecs,
+                        &layout.sections.linker_contents,
+                        metadata.section,
+                    ) + 16,
+                    &metadata.value,
+                )
+            }),
         content_partials: &content_partials,
         tail_partials: &tail_partials,
         boundary_chunk,

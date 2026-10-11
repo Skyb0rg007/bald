@@ -70,11 +70,24 @@ pub fn assign(
             bald_layout_bin_script::apply_backend_inputs(plan, &linker_made, outsecs, sc, true);
         }
     }
+    let hidden = if bin.metadata.gnu_property.is_none()
+        && bin
+            .script_plans
+            .first()
+            .is_some_and(|plan| plan.property_input_available())
+    {
+        hide_absent_property_plans(sc, &mut bin.script_plans, outsecs)
+    } else {
+        FxHashSet::default()
+    };
     let fed = fed_sections(outsecs, &bin.placements);
     let keys = order_keys(sc, outsecs, &fed);
     let mut order: Vec<OutputSectionId> = (0..outsecs.len())
         .map(OutputSectionId::from_usize_unchecked)
         .collect();
+    if !hidden.is_empty() {
+        order.retain(|section| !hidden.contains(section));
+    }
     order.sort_by_key(|section| keys[section.index()]);
     let anchors = anchors(&keys);
     let dots: FxHashMap<_, _> = bin
@@ -176,4 +189,46 @@ pub fn assign(
         "the script's layout does not settle: an expression and the addresses \
          it produces keep changing each other",
     ))
+}
+
+/// An AND merge can remove a note that looked available during core binning.
+fn hide_absent_property_plans(
+    sc: &Sections,
+    plans: &mut [bald_layout_script_types::ScriptSecPlan],
+    outsecs: &mut [bald_layout_merge_types::OutputSection],
+) -> FxHashSet<OutputSectionId> {
+    let absent: Vec<_> = plans
+        .iter()
+        .enumerate()
+        .filter(|(_, plan)| {
+            outsecs[plan.out_sec.index()].size == 0
+                && !plan.items.is_empty()
+                && plan.items.iter().all(|item| {
+                    matches!(
+                        item,
+                        bald_layout_script_types::ScriptItem::Synthetic {
+                            name: b".note.gnu.property"
+                        }
+                    )
+                })
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if absent.is_empty() {
+        return FxHashSet::default();
+    }
+    let addressed: FxHashSet<_> = bald_layout_script_flags::addressed_outputs(sc)
+        .into_iter()
+        .collect();
+    let mut hidden = FxHashSet::default();
+    for index in absent {
+        let plan = &mut plans[index];
+        let output = &mut outsecs[plan.out_sec.index()];
+        if !std::str::from_utf8(&output.name).is_ok_and(|name| addressed.contains(name)) {
+            plan.input_policy |= 4;
+            output.align = 0;
+            hidden.insert(plan.out_sec);
+        }
+    }
+    hidden
 }

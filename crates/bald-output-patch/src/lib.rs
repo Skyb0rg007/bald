@@ -226,7 +226,7 @@ pub fn write_elf_headers(
             gp,
             "GNU property",
             PT_GNU_PROPERTY,
-            8,
+            if arch.is_32bit() { 4 } else { 8 },
         )?);
     }
     for segment in layout.note_segments {

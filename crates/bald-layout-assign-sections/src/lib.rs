@@ -600,6 +600,13 @@ pub fn prepare<'link>(
     // Allocated notes are only reachable through a PT_NOTE: that is how a
     // crash handler finds `.note.package`, how the loader reads the ABI tag,
     // and how anything reads a note without a section header table.
+    if metadata.build_id.is_some()
+        || metadata.package.is_some()
+        || metadata.memtag.is_some()
+        || metadata.gnu_property.is_some()
+    {
+        script::prepare_note_types(opts.script, &script_plans, &mut outsecs);
+    }
     let note_groups = note_groups(&outsecs, &order);
     // The built-in layout has a RELRO region only if a section belongs in
     // it: `-z rodynamic` leaves `.dynamic` read-only, and without `-z now`

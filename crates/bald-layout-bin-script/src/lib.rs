@@ -1,6 +1,7 @@
 //! Linker-script section ordering and replay.
 
 use anyhow::Result;
+use bald_layout_bin_names::{empty_output_type, linker_made_type};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::num::{NonZeroU32, NonZeroUsize};
 
@@ -379,6 +380,7 @@ pub fn apply_script_order(
     } else {
         FxHashSet::default()
     };
+    let property_input_policy = u8::from(notes.contains(b".note.gnu.property")) << 3;
     let insert_mode = sc.insert().is_some();
     let allocated_common = files.last().is_some_and(|file| file.common_storage);
     let common_rank = if allocated_common {
@@ -538,9 +540,9 @@ pub fn apply_script_order(
                     .iter()
                     .any(|item| !matches!(item, SecCommand::Input(_))) =>
             {
-                outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, SHT_PROGBITS, ci)
+                outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, empty_output_type(os.name.as_bytes()), ci)
             }
-            None if relocatable && addressed.contains(os.name.as_str()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, SHT_PROGBITS, ci),
+            None if relocatable && addressed.contains(os.name.as_str()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, empty_output_type(os.name.as_bytes()), ci),
             None if relocatable && !os.body.iter().any(|command| matches!(command, SecCommand::Input(spec) if linker_made.iter().any(|(name, rank)| *rank == spec.rank && notes.contains(name)))) => continue,
             // One whose patterns claim sections the linker makes holds
             // them, whether or not an input section came along.
@@ -674,7 +676,7 @@ pub fn apply_script_order(
             }
         }
         if let Some(&(own, _)) = linker_made.iter().find(|(n, _)| *n == os.name.as_bytes())
-            && !(relocatable && own.starts_with(b".note"))
+            && !own.starts_with(b".note")
         {
             bald_layout_script_types::own_contents_first(&mut items, &mut order_groups, own);
         }
@@ -691,7 +693,9 @@ pub fn apply_script_order(
             });
         plans.push(ScriptSecPlan {
             address_sensitive,
-            input_policy: u8::from(os.noload) | (u8::from(kept_inputs) << 1),
+            input_policy: u8::from(os.noload)
+                | (u8::from(kept_inputs) << 1)
+                | property_input_policy,
             memory_eligible,
             zero_contents: os.noload && outsecs.secs[idx.index()].flags & SHF_ALLOC == 0,
             out_sec: idx,
@@ -815,32 +819,6 @@ fn fill_item(bytes: &[u8]) -> ScriptItem {
     }
 }
 
-/// The ELF type of a section the linker makes, by its name.
-pub fn linker_made_type(name: &[u8]) -> u32 {
-    use bald_elf_types::{
-        SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
-        SHT_HASH, SHT_NOTE, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
-    };
-    match name {
-        b".dynsym" => SHT_DYNSYM,
-        b".dynstr" => SHT_STRTAB,
-        b".hash" => SHT_HASH,
-        b".gnu.hash" => SHT_GNU_HASH,
-        b".gnu.version" => SHT_GNU_VERSYM,
-        b".gnu.version_d" => SHT_GNU_VERDEF,
-        b".gnu.version_r" => SHT_GNU_VERNEED,
-        b".dynamic" => SHT_DYNAMIC,
-        b".rela.dyn" | b".rela.plt" | b".rela.iplt" => SHT_RELA,
-        b".rel.dyn" | b".rel.plt" | b".rel.iplt" => SHT_REL,
-        b".relr.dyn" => SHT_RELR,
-        // ld's merged property note is not typed when it reaches the output
-        // section, which then takes PROGBITS from its flags.
-        b".note.gnu.property" => SHT_PROGBITS,
-        n if n.starts_with(b".note") => SHT_NOTE,
-        _ => SHT_PROGBITS,
-    }
-}
-
 /// The linker-made sections that exist, with their sizes and alignments as
 /// they stand now: what `Synthetic` items in a replay stand for.
 pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
@@ -851,6 +829,7 @@ pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
             Some(LinkerMade {
                 name,
                 id: Some(OutputSectionId::from_usize_unchecked(id)),
+                sh_type: outsecs[id].sh_type,
                 size: outsecs[id].size,
                 align: outsecs[id].align,
                 flags: if name.starts_with(b".note.") {
@@ -926,7 +905,7 @@ pub fn apply_backend_inputs(
                     .any(|item| matches!(item, ScriptItem::Data { .. }))
             {
                 output.flags = SHF_WRITE;
-                output.sh_type = SHT_PROGBITS;
+                output.sh_type = empty_output_type(&output.name);
             }
         }
         // Data commands type the output only if they precede its first
@@ -935,8 +914,8 @@ pub fn apply_backend_inputs(
             ScriptItem::Data { .. } => Some(bald_elf_types::SHT_PROGBITS),
             ScriptItem::Synthetic { name } => {
                 linker_made.iter().find(|m| m.name == *name).map(|m| {
-                    if relocatable && m.name == b".note.gnu.property" {
-                        bald_elf_types::SHT_NOTE
+                    if m.name == b".note.gnu.property" {
+                        m.sh_type
                     } else {
                         linker_made_type(m.name)
                     }
@@ -958,8 +937,8 @@ pub fn apply_backend_inputs(
                 plan.subalign.unwrap_or(input.align)
             });
             host.flags |= input.flags;
-            if relocatable && input.name == b".note.gnu.property" {
-                host.sh_type = bald_elf_types::SHT_NOTE;
+            if input.name == b".note.gnu.property" {
+                host.sh_type = input.sh_type;
             }
         }
     }
