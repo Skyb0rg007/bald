@@ -7,10 +7,12 @@ use rayon::prelude::*;
 
 use bald_macho_icf_types::{Candidates, RefinementTarget, hash, hash_bytes};
 
+mod unwind;
+
 /// What `r` points at. An undefined external is identified by name, since
 /// two objects naming it resolve to the same definition; anything else is a
 /// (section, offset) of this object, a candidate's if `ids` numbers it.
-fn target_of(
+pub(crate) fn target_of(
     obj: &MachoObject,
     oi: ObjectId,
     object_names: &ObjectNames,
@@ -114,6 +116,22 @@ pub fn build(
                 .collect()
         })
         .collect();
+    if per_object.iter().map(Vec::len).sum::<usize>() < 2 {
+        return None;
+    }
+    let unwind: Vec<_> = objects
+        .par_iter()
+        .zip(&per_object)
+        .map(|(object, code)| unwind::scan(object, code))
+        .collect();
+    let per_object: Vec<Vec<usize>> = per_object
+        .into_iter()
+        .zip(&unwind)
+        .map(|(mut sections, info)| {
+            sections.extend(&info.tables);
+            sections
+        })
+        .collect();
     // Each candidate's dense id, by object and atom: a table per object
     // instead of a map probed for every relocation.
     let mut first_id = Vec::with_capacity(objects.len());
@@ -149,34 +167,51 @@ pub fn build(
         .map(|&atom| {
             let object = &objects[atom.object().index()];
             let section = &object.sections[atom.section().index()];
-            let targets: Vec<_> = section
+            let mut targets: Vec<_> = section
                 .relocs
                 .iter()
                 .map(|relocation| {
                     let ids = &ids[atom.object().index()];
-                    target_of(object, atom.object(), object_names, ids, relocation)
-                        .unwrap_or(RefinementTarget::Missing)
+                    let target = if section.sectname == "__gcc_except_tab" {
+                        unwind::table_target(object, atom.object(), object_names, ids, relocation)
+                    } else {
+                        target_of(object, atom.object(), object_names, ids, relocation)
+                    };
+                    target.unwrap_or(RefinementTarget::Missing)
                 })
                 .collect();
-            let seed = targets
-                .iter()
-                .fold(shape(object, section, &targets), |h, t| {
-                    hash(
-                        h,
-                        match *t {
-                            RefinementTarget::Candidate(_, offset) => hash(1, offset),
-                            RefinementTarget::Local(section, offset) => hash(
-                                hash(
-                                    hash(2, atom.object().index() as u64),
-                                    section.index() as u64,
-                                ),
-                                offset,
+            let shape = shape(object, section, &targets);
+            if let Some(records) = unwind[atom.object().index()]
+                .records
+                .get(&atom.section().index())
+            {
+                for record in records {
+                    targets.extend(unwind::targets(
+                        atom.object(),
+                        object_names,
+                        &ids[atom.object().index()],
+                        record,
+                    ));
+                }
+            }
+            let seed = targets.iter().fold(shape, |h, t| {
+                hash(
+                    h,
+                    match *t {
+                        RefinementTarget::Candidate(_, offset) => hash(1, offset),
+                        RefinementTarget::Local(section, offset) => hash(
+                            hash(
+                                hash(2, atom.object().index() as u64),
+                                section.index() as u64,
                             ),
-                            RefinementTarget::Name(name) => hash(3, name.index() as u64),
-                            RefinementTarget::Missing => 4,
-                        },
-                    )
-                });
+                            offset,
+                        ),
+                        RefinementTarget::Name(name) => hash(3, name.index() as u64),
+                        RefinementTarget::Constant(value) => hash(5, value),
+                        RefinementTarget::Missing => 4,
+                    },
+                )
+            });
             (seed, targets)
         })
         .collect();

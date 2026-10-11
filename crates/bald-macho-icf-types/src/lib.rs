@@ -24,6 +24,8 @@ pub enum RefinementTarget {
     Candidate(usize, u64),
     Local(InputSectionId, u64),
     Name(NameId),
+    /// Exact scalar metadata, such as a compact-unwind encoding and length.
+    Constant(u64),
     Missing,
 }
 

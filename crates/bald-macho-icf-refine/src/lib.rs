@@ -1,4 +1,4 @@
-use bald_macho_atoms::Folds;
+use bald_macho_atoms::{Folds, splittable};
 use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 
@@ -29,6 +29,7 @@ fn equivalent(
         || asec.segname != bsec.segname
         || ao.section_bytes(asec) != bo.section_bytes(bsec)
         || asec.relocs.len() != bsec.relocs.len()
+        || left_targets.len() != right_targets.len()
     {
         return false;
     }
@@ -49,6 +50,7 @@ fn equivalent(
             (RefinementTarget::Local(x, ox), RefinementTarget::Local(y, oy))
                 if a.object() == b.object() && x == y && ox == oy => {}
             (RefinementTarget::Name(x), RefinementTarget::Name(y)) if x == y => {}
+            (RefinementTarget::Constant(x), RefinementTarget::Constant(y)) if x == y => {}
             _ => return false,
         }
     }
@@ -103,7 +105,11 @@ pub fn fold(objects: &[MachoObject], candidates: Candidates) -> Folds {
         },
     );
     for (i, &representative) in classes.iter().enumerate() {
-        if i != representative as usize {
+        // LSDA nodes participate in refinement so their dependencies can
+        // distinguish handlers; only code gets a physical fold here.
+        if i != representative as usize
+            && splittable(&objects[atoms[i].object().index()].sections[atoms[i].section().index()])
+        {
             folds.insert(atoms[i], atoms[representative as usize]);
         }
     }

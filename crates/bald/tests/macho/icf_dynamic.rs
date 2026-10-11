@@ -14,6 +14,99 @@ use std::{path::Path, process::Command};
 const FOLDABLE_BODY: &str =
     "(int x){ int a = x*7+3; for(int i=0;i<4;i++) a = a*31 ^ (a>>3); return a; }";
 
+/// The instructions of two catch clauses can match while their type tables
+/// differ. Only handlers whose code and exception metadata match may fold.
+#[test]
+fn icf_distinguishes_exception_types_and_folds_matching_handlers() {
+    use bald_test_support_macho::macho::sym_addr;
+
+    if !have_tools() || !have_clangxx() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        let t = Md::new();
+        let objects: Vec<_> = [("a", "A"), ("b", "B"), ("c", "A"), ("d", "A"), ("e", "A")]
+            .into_iter()
+            .map(|(name, tag)| {
+                let declaration = if matches!(name, "d" | "e") {
+                    format!("namespace {{ struct {tag} {{ int value; }}; }}")
+                } else {
+                    format!("struct {tag} {{ int value; }};")
+                };
+                t.compile(
+                    &["clang++", "-target", &format!("{arch}-apple-macos11")],
+                    &format!("{name}.cpp"),
+                    &format!(
+                        "{declaration} void may_throw(int);\n\
+                         __attribute__((visibility(\"hidden\"))) int {name}(int x) {{\n\
+                         try {{ may_throw(x); }} catch(const {tag} &v) {{return v.value;}} return 0; }}\n"
+                    ),
+                    &["-O2"],
+                )
+            })
+            .collect();
+        let refs: Vec<_> = objects.iter().map(|object| object.as_path()).collect();
+        for mode in ["--icf=all", "-O1"] {
+            let image = t.link_to_ok(
+                &format!("{mode}.dylib"),
+                &refs,
+                &[
+                    "-arch",
+                    arch,
+                    "-dylib",
+                    "-platform_version",
+                    "macos",
+                    "11",
+                    "11",
+                    "-undefined",
+                    "dynamic_lookup",
+                    mode,
+                ],
+            );
+            let a = sym_addr(&image, "__Z1ai");
+            assert_ne!(
+                a,
+                sym_addr(&image, "__Z1bi"),
+                "{arch}/{mode}: distinct catch types folded"
+            );
+            assert_eq!(
+                a,
+                sym_addr(&image, "__Z1ci"),
+                "{arch}/{mode}: identical handlers did not fold"
+            );
+            // Anonymous-namespace types have the same symbol spelling in
+            // separate objects, but distinct identities at runtime.
+            let d = sym_addr(&image, "__Z1di");
+            assert_ne!(
+                d,
+                sym_addr(&image, "__Z1ei"),
+                "local type identities folded"
+            );
+            assert_ne!(a, d, "external and local type identities folded");
+        }
+        if arch == "arm64" && can_execute_macho() {
+            let Some(sdk) = Sdk::find() else { continue };
+            let main = t.cxx_with(
+                "main.cpp",
+                "struct A { int value; }; struct B { int value; };\n\
+                 int a(int); int b(int); int c(int);\n\
+                 void may_throw(int x) { if (x == 1) throw A{42}; throw B{43}; }\n\
+                 int check(int (*f)(int), int x) { try { return f(x); } catch (...) { return -1; } }\n\
+                 int main() { return check(a,1)==42 && check(b,1)==-1 && check(c,1)==42\n\
+                   && check(a,2)==-1 && check(b,2)==43 && check(c,2)==-1 ? 42 : 1; }\n",
+                &["-O2"],
+            );
+            let inputs = [&refs[..], &[main.as_path()]].concat();
+            let image = t.link_to_ok("handlers", &inputs, &sdk.with(&["--icf=all", "-lc++"]));
+            assert_eq!(
+                exit_code(&image),
+                Some(42),
+                "wrong catch clause after folding"
+            );
+        }
+    }
+}
+
 /// --icf=all folds two identical functions onto one address, and the program
 /// still works. clang puts a whole TU in one `__text`, so this checks the
 /// addresses, not just a smaller output.
