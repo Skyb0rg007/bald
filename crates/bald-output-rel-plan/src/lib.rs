@@ -175,22 +175,38 @@ pub fn plan<'link>(
 
     // Real section indices are not u16: an ET_REL output with one section
     // per function can pass 65535 sections.
-    let mut shndx_of: Vec<u32> = Vec::with_capacity(n_content);
+    let first_section = n_groups
+        .checked_add(1)
+        .and_then(|index| u32::try_from(index).ok())
+        .context("relocatable output section index exceeds u32")?;
+    let _last_section = n_groups
+        .checked_add(n_content)
+        .and_then(|index| u32::try_from(index).ok())
+        .context("relocatable output section index exceeds u32")?;
     let hidden = bald_output_rel_metadata::hidden_sections(bin);
-    let mut n_headers = 0usize;
-    for index in 0..n_content {
-        if hidden.get(index).copied().unwrap_or(false) {
-            shndx_of.push(0);
-            continue;
-        }
-        let section_index = n_groups
-            .checked_add(n_headers)
-            .and_then(|index| index.checked_add(1))
-            .and_then(|index| u32::try_from(index).ok())
-            .context("relocatable output section index exceeds u32")?;
-        shndx_of.push(section_index);
-        n_headers += 1;
-    }
+    let shndx_of: Vec<u32> = if hidden.is_empty() {
+        (0..n_content)
+            .map(|index| first_section + index as u32)
+            .collect()
+    } else {
+        let mut next = first_section;
+        (0..n_content)
+            .map(|index| {
+                if hidden.get(index).copied().unwrap_or(false) {
+                    0
+                } else {
+                    let section = next;
+                    next = next.saturating_add(1);
+                    section
+                }
+            })
+            .collect()
+    };
+    let n_headers = if hidden.is_empty() {
+        n_content
+    } else {
+        shndx_of.iter().filter(|index| **index != 0).count()
+    };
 
     let section_symbol = |output_section: u32| -> Result<u32> {
         if hidden.is_empty() {
@@ -207,10 +223,12 @@ pub fn plan<'link>(
 
     // --- Symbol table. Order: null, one STT_SECTION per output section,
     // named locals, then globals (sh_info = first global).
-    let mut syms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
+    let mut syms: Vec<Sym> = Vec::with_capacity(n_headers + 1);
+    syms.push(bytemuck::Zeroable::zeroed());
     // Parallel to `syms`: what each symbol's section really is, resolved to
     // st_shndx (and an extended table when needed) once the count is known.
-    let mut sym_sec: Vec<SecIdx> = vec![SecIdx::Reserved(SHN_UNDEF)];
+    let mut sym_sec: Vec<SecIdx> = Vec::with_capacity(n_headers + 1);
+    sym_sec.push(SecIdx::Reserved(SHN_UNDEF));
     let mut strtab: Vec<u8> = vec![0];
     // Section symbols follow emitted headers, skipping backend-only storage.
     for &shndx in shndx_of.iter().filter(|index| **index != 0) {

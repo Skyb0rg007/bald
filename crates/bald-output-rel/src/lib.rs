@@ -605,7 +605,7 @@ fn primary_section_headers(
         });
     }
     for (index, section) in outsecs.iter().enumerate() {
-        if plan.shndx_of[index] == 0 {
+        if plan.n_hidden != 0 && plan.shndx_of[index] == 0 {
             continue;
         }
         let name = *layout
