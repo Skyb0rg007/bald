@@ -95,8 +95,8 @@ Cargo release builds, including `cargo install bald`, automatically build
 runtime probes succeed. This reduces process startup work while preserving
 address randomization. Cargo installs `bald` and `bald-dynamic` together in
 one command. For manual distribution, install `bald-dynamic` beside `bald`:
-shared plugins are handed to that companion
-with the original arguments, because static glibc cannot safely load LLVM's
+GNU linker plugins (including GCC and LLVMgold) and LLVM libraries are handed
+to that companion with the original arguments, because static glibc cannot safely load LLVM's
 dynamic thread-local storage. Normal object links stay in the static process.
 Other hosts, debug builds and installations without a working static SDK
 retain their dynamic runtime defaults. Set `BALD_DYNAMIC_RUNTIME=1` during

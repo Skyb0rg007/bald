@@ -35,12 +35,20 @@ with tempfile.TemporaryDirectory(prefix="bald-release-runtime-") as temporary:
     c.write_text('void _start(void) { __asm__ volatile("syscall" :: "a"(60), "D"(42)); __builtin_unreachable(); }\n')
     obj = directory / "start.o"
     run(["gcc", "-flto", "-c", "-O2", "-ffreestanding", "-fno-pie", c, "-o", obj])
+    gold = args.llvm_library.parent / "LLVMgold.so"
+    assert gold.is_file(), gold
+    llvm_obj = directory / "start-llvm.o"
+    run(["clang", "-flto", "-c", "-O2", "-ffreestanding", "-fno-pie", c, "-o", llvm_obj])
     ir = directory / "answer.ll"
     ir.write_text('target triple = "x86_64-pc-windows-msvc"\ndefine i32 @answer() { ret i32 42 }\n')
     for flags in (["--no-fork"], []):
         output = directory / "gcc-lto"
         run([binary, *flags, "--threads=1", "-e", "_start", obj, "-o", output])
         run([output], expected=42)
+        output = directory / "llvm-gold"
+        run([binary, *flags, "--threads=1", "--plugin", gold, "-e", "_start", llvm_obj, "-o", output])
+        run([output], expected=42)
+        print("Passed LLVMgold fork=" + str(not flags), flush=True)
         for mode in ("full", "thin"):
             bitcode = directory / f"answer-{mode}.bc"
             run(["clang", "--target=x86_64-pc-windows-msvc", "-O2", "-c", f"-flto={mode}", ir, "-o", bitcode])
@@ -73,4 +81,9 @@ with tempfile.TemporaryDirectory(prefix="bald-release-runtime-") as temporary:
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 1, result.stderr
     assert "install it beside bald" in result.stderr, result.stderr
-print("Static PIE, dynamic companion, GCC LTO, LLVM full/thin LTO, fork completion and missing-host checks passed")
+    result = subprocess.run(list(map(str, [copy, "--no-fork", "--threads=1", "--plugin", gold,
+                                          "-e", "_start", llvm_obj, "-o", directory / "missing-gold"])),
+                            env=environment, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 1, result.stderr
+    assert "install it beside bald" in result.stderr, result.stderr
+print("Static PIE, dynamic companion, GCC LTO, LLVMgold, LLVM full/thin LTO, fork completion and missing-host checks passed")

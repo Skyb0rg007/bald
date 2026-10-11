@@ -3400,6 +3400,7 @@ name = "bald-lto"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic-library",
  "bald-lto-abi",
  "bald-lto-input-fd",
  "libc",
