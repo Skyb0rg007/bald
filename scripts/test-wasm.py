@@ -3491,6 +3491,41 @@ x:
         # LLVM 18 mishandles single-thread TLS; LLVM 22 and bald return 42.
         self.assertEqual(self.execute(self.link([a], '--export=result'), 'e.result()'), 42)
 
+    def test_many_common_symbols_keep_maxima_and_allocation_order(self):
+        # Independently varying size/alignment and reversed input order
+        # exercise losing declarations as well as both allocation paths.
+        for count in [8, 9, 64]:
+            names = [f'common{i:03d}' for i in range(count)]
+            orders = [names[3:]+names[:3], list(reversed(names))]
+            specs = [{name: (1+i%5, i%3) for i,name in enumerate(names)},
+                     {name: (16+i%7, (i+1)%6) for i,name in enumerate(names)}]
+            objects = []
+            for index,order in enumerate(orders):
+                symbols = uleb(count)
+                for name in order:
+                    size,alignment = specs[index][name]
+                    encoded = name.encode()
+                    symbols += bytes([1,3])+uleb(len(encoded))+encoded+uleb(size)+uleb(alignment)
+                linking = bytes([7])+b'linking'+bytes([2,8])+uleb(len(symbols))+symbols
+                obj = self.dir/f'commons-{count}-{index}.o'
+                obj.write_bytes(b'\0asm\1\0\0\0'+bytes([0])+uleb(len(linking))+linking)
+                objects.append(obj)
+            for first in [0,1]:
+                inputs = [objects[first],objects[1-first]]
+                expected = {}
+                end = 1024
+                for name in orders[first]:
+                    size = max(specs[0][name][0],specs[1][name][0])
+                    alignment = 1 << max(specs[0][name][1],specs[1][name][1])
+                    end = (end+alignment-1)//alignment*alignment
+                    expected[name] = end
+                    end += size
+                expression = '['+','.join(f'e.{name}.value' for name in names)+',e.__data_end.value]'
+                for stage in [inputs,[self.partial(inputs)]]:
+                    out = self.link(stage,'--export-all')
+                    self.assertEqual(self.execute(out,expression),[expected[name] for name in names]+[end])
+                    self.assertTrue(self.execute(out,'new Uint8Array(e.memory.buffer,1024,e.__data_end.value-1024).every(x=>x===0)'))
+
     def test_common_and_absolute_symbols(self):
         def symbol_object(filename, flags, payload):
             symbol = bytes([1])+uleb(flags)+bytes([6])+b'shared'+payload

@@ -139,30 +139,57 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
         }
     }
     let tls_size = tls_end - tls_base;
+    // Reachable symbols arrive in input-coordinate order. Collect their
+    // common allocations in that same order, temporarily storing alignment
+    // where their final address will go.
     let mut commons = BTreeMap::new();
     for &r in &symbols {
         let symbol = &objects[r.0].symbols[r.1];
-        if !symbol.common() {
-            continue;
+        if symbol.common() {
+            commons.insert(r, (u64::from(symbol.alignment), symbol.size));
         }
-        let mut size = symbol.size;
-        let mut alignment = symbol.alignment;
-        for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-            for s in &object.symbols {
-                if s.common() && s.name == symbol.name {
-                    size = size.max(s.size);
-                    alignment = alignment.max(s.alignment);
+    }
+    if commons.len() <= 8 {
+        // A bounded number of direct scans avoids indexing overhead for
+        // small links, including a few live commons among many dead ones.
+        for (&r, (alignment, size)) in &mut commons {
+            let name = objects[r.0].symbols[r.1].name;
+            for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+                for s in &object.symbols {
+                    if s.common() && s.name == name {
+                        *size = (*size).max(s.size);
+                        *alignment = (*alignment).max(u64::from(s.alignment));
+                    }
                 }
             }
         }
+    } else if !commons.is_empty() {
+        // Scan inputs once rather than once per live common. Index only
+        // retained names so dead commons do not grow temporary storage.
+        let mut by_name: HashMap<_, _> = commons
+            .iter_mut()
+            .map(|(&r, allocation)| (objects[r.0].symbols[r.1].name, allocation))
+            .collect();
+        for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+            for s in &object.symbols {
+                if s.common()
+                    && let Some((alignment, size)) = by_name.get_mut(s.name)
+                {
+                    *size = (*size).max(s.size);
+                    *alignment = (*alignment).max(u64::from(s.alignment));
+                }
+            }
+        }
+    }
+    for (address, size) in commons.values_mut() {
         ensure!(
-            size <= u64::from(u32::MAX),
+            *size <= u64::from(u32::MAX),
             "common data exceeds section size limit"
         );
-        memory_end = align(memory_end, alignment)?;
-        commons.insert(r, (memory_end, size));
+        memory_end = align(memory_end, *address as u32)?;
+        *address = memory_end;
         memory_end = memory_end
-            .checked_add(size)
+            .checked_add(*size)
             .context("common allocation overflow")?;
     }
     let init_flag = if opts.shared_memory {
