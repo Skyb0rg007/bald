@@ -9,6 +9,7 @@ on:
       - 'rust-toolchain.toml'
       - '.cargo/**'
       - '.github/workflows/relro-runtime.yml'
+      - 'scripts/test-relro-kernels.sh'
   push:
     branches: [main]
     paths:
@@ -18,6 +19,7 @@ on:
       - 'rust-toolchain.toml'
       - '.cargo/**'
       - '.github/workflows/relro-runtime.yml'
+      - 'scripts/test-relro-kernels.sh'
   workflow_dispatch:
 
 permissions:
@@ -34,10 +36,11 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_BUILD_JOBS: '2'
+      KERNEL_BUILD_JOBS: '2'
     steps:
       - uses: actions/checkout@v7
       - name: Loader test prerequisites
@@ -59,7 +62,8 @@ jobs:
           for test in \
             relro::terminal_relro_with_large_pages_can_be_loaded \
             relro_matrix::relro_boundaries_and_permissions \
-            relro_matrix::lazy_binding_and_norelro_permissions
+            relro_matrix::lazy_binding_and_norelro_permissions \
+            relro_matrix::script_relro_uses_data_segment_maximum_like_gnu_ld
           do
             grep -F "test $test ... " relro-tests.log
           done
@@ -67,3 +71,37 @@ jobs:
             echo 'A required native loader test skipped' >&2
             exit 1
           fi
+      - name: Linker-script semantic regressions
+        if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          cargo test --profile ci-test --locked -p bald-script -p bald-script-expr -p bald-layout-script-state
+          cargo test --profile ci-test --locked -p bald --test elf_linker_scripts --test elf_linker_script_semantics
+      - name: System VM prerequisites
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        run: |
+          sudo apt-get install --no-install-recommends -y qemu-system-arm busybox-static flex bison bc libelf-dev cpio
+      - name: Real 16 KiB and 64 KiB Linux kernels
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        run: scripts/test-relro-kernels.sh target/ci-test "$RUNNER_TEMP/relro-kernels"
+      - name: Kernel failure diagnostics
+        if: failure() && matrix.runner == 'ubuntu-24.04-arm'
+        run: |
+          for log in "$RUNNER_TEMP"/relro-kernels/build-*.log "$RUNNER_TEMP"/relro-kernels/runtime-*.log; do
+            if test -f "$log"; then
+              echo "$log"
+              tail -100 "$log"
+            fi
+          done
+      - name: Preserve runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: relro-runtime-${{ matrix.runner }}
+          path: |
+            relro-tests.log
+            ${{ runner.temp }}/relro-kernels/runtime-*.log
+            ${{ runner.temp }}/relro-kernels/build-*/.config
+            ${{ runner.temp }}/relro-kernels/kernel.sha256
+            ${{ runner.temp }}/relro-kernels/binaries.sha256
+          retention-days: 14
+          include-hidden-files: true
