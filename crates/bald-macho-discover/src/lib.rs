@@ -3,7 +3,6 @@
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_macho::{ARM64_RELOC_BRANCH26, BIND_SPECIAL_DYLIB_FLAT_LOOKUP};
 use bald_macho_core::{Arch, Def, ImportRef, import_ref_kind, is_tlvp_reloc};
 use bald_macho_ids::{
     AtomId, DylibOrdinal, InputSectionId, InputSymbolId, LocalGotSlotId, ObjectId, PersonalityId,
@@ -11,6 +10,7 @@ use bald_macho_ids::{
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
+use bald_macho_types::{ARM64_RELOC_BRANCH26, BIND_SPECIAL_DYLIB_FLAT_LOOKUP};
 
 pub struct DiscoveryInputs<'a> {
     pub arch: Arch,
@@ -588,14 +588,14 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_macho::{
+    use bald_macho_input::{MachoSection, parse_bytes};
+    use bald_macho_types::{
         CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, RelocationInfo, S_ATTR_NO_DEAD_STRIP,
     };
-    use bald_macho_input::{MachoSection, parse_bytes};
 
     #[test]
     fn indirection_slots_take_a_late_definition_once() {
-        use bald_macho::{
+        use bald_macho_types::{
             ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGE21, N_EXT, N_SECT, N_UNDF,
             Nlist64,
         };
@@ -691,7 +691,7 @@ mod tests {
 
     #[test]
     fn repeated_names_preserve_each_relocations_import_kind() {
-        use bald_macho::{ARM64_RELOC_GOT_LOAD_PAGE21, N_EXT, N_UNDF, Nlist64};
+        use bald_macho_types::{ARM64_RELOC_GOT_LOAD_PAGE21, N_EXT, N_UNDF, Nlist64};
 
         let mut header = [0u8; 32];
         header[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());

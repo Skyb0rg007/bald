@@ -8,7 +8,9 @@
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 
-use bald_macho::{
+use bald_macho_ids::{InputSectionId, SymbolId};
+use bald_macho_read::{array_bounds, is_macho, load_commands, read_at, validate_string_table};
+use bald_macho_types::{
     ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26,
     ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12, ARM64_RELOC_PAGE21,
     ARM64_RELOC_PAGEOFF12, ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_SUBTRACTOR,
@@ -22,11 +24,9 @@ use bald_macho::{
     X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1,
     X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV, name16,
 };
-use bald_macho_ids::{InputSectionId, SymbolId};
-use bald_macho_read::{array_bounds, is_macho, load_commands, read_at, validate_string_table};
 
 #[cfg(test)]
-use bald_macho::MH_MAGIC_64;
+use bald_macho_types::MH_MAGIC_64;
 
 pub mod archive;
 
@@ -92,7 +92,7 @@ fn validate_relocation_pair(
     let subtractor = if is_arm64 {
         relocation.r_type() == ARM64_RELOC_SUBTRACTOR
     } else {
-        relocation.r_type() == bald_macho::X86_64_RELOC_SUBTRACTOR
+        relocation.r_type() == bald_macho_types::X86_64_RELOC_SUBTRACTOR
     };
     if !addend && !subtractor {
         return Ok(());
@@ -105,7 +105,7 @@ fn validate_relocation_pair(
     } else if is_arm64 {
         next.r_type() == ARM64_RELOC_UNSIGNED
     } else {
-        next.r_type() == bald_macho::X86_64_RELOC_UNSIGNED
+        next.r_type() == bald_macho_types::X86_64_RELOC_UNSIGNED
     };
     if !valid_type
         || next.r_address != relocation.r_address
@@ -503,7 +503,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                     }
                 }
             }
-            bald_macho::LC_DATA_IN_CODE => {
+            bald_macho_types::LC_DATA_IN_CODE => {
                 let start = read_at::<u32>(command, 8, "LC_DATA_IN_CODE offset")? as usize;
                 let size = read_at::<u32>(command, 12, "LC_DATA_IN_CODE size")? as usize;
                 if !size.is_multiple_of(8) {

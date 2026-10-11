@@ -1,6 +1,6 @@
-use bald_macho::{CPU_TYPE_ARM64, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT, N_EXT};
 use bald_macho_input::parse_bytes;
 use bald_macho_names::NameTable;
+use bald_macho_types::{CPU_TYPE_ARM64, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT, N_EXT};
 use bald_name_table::hash_bytes as name_hash;
 
 #[test]

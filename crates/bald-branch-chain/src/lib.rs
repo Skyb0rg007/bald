@@ -2,8 +2,8 @@
 mod retained;
 
 use anyhow::Result;
-use bald_elf::{Arch, SHF_WRITE, STT_SECTION};
 use bald_elf_abi::Rela;
+use bald_elf_types::{Arch, SHF_WRITE, STT_SECTION};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SectionRelocationId};
 use bald_output_apply_types::RelocationLayout;
 use bald_resolve_types::Resolution;

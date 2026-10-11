@@ -7,7 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 bald-debug-compress = { path = "../bald-debug-compress" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 
 [lints]
 workspace = true

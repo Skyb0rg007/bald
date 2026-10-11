@@ -2,10 +2,10 @@
 
 use anyhow::{Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
-use bald_macho::{
+use bald_macho_read::{array_bounds, is_macho, load_commands, read_at, validate_string_table};
+use bald_macho_types::{
     LC_LINKER_OPTION, LC_SYMTAB, LoadCommand, MH_OBJECT, MachHeader64, Nlist64, SymtabCommand,
 };
-use bald_macho_read::{array_bounds, is_macho, load_commands, read_at, validate_string_table};
 
 pub struct ArchiveSymbols<'data> {
     pub defined: Vec<&'data [u8]>,
@@ -110,7 +110,7 @@ fn scan<'data>(name: &str, data: &'data [u8]) -> Result<Option<ArchiveSymbols<'d
 mod tests {
     use super::*;
     use crate::parse_bytes;
-    use bald_macho::{CPU_TYPE_ARM64, MH_MAGIC_64, N_ABS, N_EXT, N_UNDF, N_WEAK_REF};
+    use bald_macho_types::{CPU_TYPE_ARM64, MH_MAGIC_64, N_ABS, N_EXT, N_UNDF, N_WEAK_REF};
 
     fn object() -> Vec<u8> {
         let header = MachHeader64 {

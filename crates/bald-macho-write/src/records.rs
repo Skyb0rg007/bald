@@ -8,13 +8,13 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 
-use bald_macho::{
-    N_ABS, N_EXT, N_FUN, N_GSYM, N_OSO, N_PEXT, N_SECT, N_SO, N_WEAK_DEF, S_ATTR_PURE_INSTRUCTIONS,
-};
 use bald_macho_core::Def;
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
+use bald_macho_types::{
+    N_ABS, N_EXT, N_FUN, N_GSYM, N_OSO, N_PEXT, N_SECT, N_SO, N_WEAK_DEF, S_ATTR_PURE_INSTRUCTIONS,
+};
 
 use crate::{
     SymtabInputs, is_exported, is_temporary_name, output_section_number, translate_input_address,
@@ -110,7 +110,7 @@ fn forward_debug_map<'data>(
         );
         let mut output = *symbol;
         match symbol.n_type {
-            N_SO | N_OSO | bald_macho::N_AST => {}
+            N_SO | N_OSO | bald_macho_types::N_AST => {}
             N_FUN if name.is_empty() => {}
             _ => {
                 let Some((section, address)) =

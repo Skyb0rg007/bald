@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 use bald_cardinality::Cardinality;
 
-use bald_elf::{SHF_TLS, STB_WEAK, STT_NOTYPE, STT_TLS};
+use bald_elf_types::{SHF_TLS, STB_WEAK, STT_NOTYPE, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId};

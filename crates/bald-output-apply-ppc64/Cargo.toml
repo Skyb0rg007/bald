@@ -8,7 +8,7 @@ bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
 bald-ppc64-calls = { path = "../bald-ppc64-calls" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-input-types = { path = "../bald-input-types" }

@@ -66,7 +66,7 @@ pub(crate) fn input_file<'link>(
 ) -> Option<InputFile<'link>> {
     let data = bald_input_load::mmap_input(context, path).ok()?;
     let name = path.to_str()?;
-    if data.starts_with(&bald_macho::MH_MAGIC_64.to_le_bytes()) {
+    if data.starts_with(&bald_macho_types::MH_MAGIC_64.to_le_bytes()) {
         return Some(InputFile {
             path: name.to_owned(),
             data,

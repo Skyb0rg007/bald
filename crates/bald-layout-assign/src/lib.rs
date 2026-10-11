@@ -3,8 +3,8 @@ use bald_args_diagnostics::Diagnostics;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-use bald_elf::STB_LOCAL;
 use bald_elf_abi::Sym;
+use bald_elf_types::STB_LOCAL;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};

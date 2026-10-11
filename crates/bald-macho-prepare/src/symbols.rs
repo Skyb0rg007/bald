@@ -1,9 +1,9 @@
 use anyhow::{Result, bail};
-use bald_macho::N_WEAK_REF;
 use bald_macho_core::Def;
 use bald_macho_ids::{DylibOrdinal, InputSymbolId, ObjectId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames, diagnostic_symbol};
+use bald_macho_types::N_WEAK_REF;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 

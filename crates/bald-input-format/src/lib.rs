@@ -7,7 +7,7 @@ use bald_input_archive as archive;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use bald_elf::Arch as ElfArch;
+use bald_elf_types::Arch as ElfArch;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputFormat {
@@ -61,7 +61,7 @@ fn header_evidence(data: &[u8]) -> HeaderEvidence {
         HeaderEvidence::Recognized(InputFormat::Macho)
     } else if coff::is_coff(data) || coff::is_resource(data) {
         HeaderEvidence::Recognized(InputFormat::Coff)
-    } else if data.starts_with(&bald_elf::ELF_MAGIC) {
+    } else if data.starts_with(&bald_elf_types::ELF_MAGIC) {
         HeaderEvidence::Recognized(InputFormat::Elf)
     } else if bald_llvm_lto::is_bitcode(data) {
         // Raw LLVM bitcode is format-neutral. The command normally carries a
@@ -74,7 +74,7 @@ fn header_evidence(data: &[u8]) -> HeaderEvidence {
 }
 
 fn elf_header_arch(data: &[u8]) -> Option<ElfArch> {
-    if !data.starts_with(&bald_elf::ELF_MAGIC) {
+    if !data.starts_with(&bald_elf_types::ELF_MAGIC) {
         return None;
     }
     let machine: [u8; 2] = data.get(18..20)?.try_into().ok()?;
@@ -83,7 +83,7 @@ fn elf_header_arch(data: &[u8]) -> Option<ElfArch> {
         2 => u16::from_be_bytes(machine),
         _ => return None,
     };
-    ElfArch::from_machine_class(machine, data[4] == bald_elf::ELFCLASS32)
+    ElfArch::from_machine_class(machine, data[4] == bald_elf_types::ELFCLASS32)
 }
 
 /// An ar envelope is format-neutral. Inspect members only when every concrete
@@ -302,19 +302,19 @@ fn read_headers(
 #[cfg(test)]
 mod input_format_tests {
     use super::*;
-    use bald_macho as macho;
+    use bald_macho_types as macho;
 
     #[test]
     fn elf_arch_hint_respects_byte_order_and_truncated_headers() {
         let mut header = [0u8; 20];
-        header[..4].copy_from_slice(&bald_elf::ELF_MAGIC);
+        header[..4].copy_from_slice(&bald_elf_types::ELF_MAGIC);
         header[4] = 2;
         for endian in [1, 2] {
             header[5] = endian;
             let machine = if endian == 1 {
-                bald_elf::EM_RISCV.to_le_bytes()
+                bald_elf_types::EM_RISCV.to_le_bytes()
             } else {
-                bald_elf::EM_RISCV.to_be_bytes()
+                bald_elf_types::EM_RISCV.to_be_bytes()
             };
             header[18..20].copy_from_slice(&machine);
             assert_eq!(elf_header_arch(&header), Some(ElfArch::Riscv64));
@@ -330,10 +330,10 @@ mod input_format_tests {
     fn retains_elf_arch_for_direct_objects_and_archive_only_links() {
         let dir = tempfile::tempdir().unwrap();
         let mut header = [0u8; 20];
-        header[..4].copy_from_slice(&bald_elf::ELF_MAGIC);
+        header[..4].copy_from_slice(&bald_elf_types::ELF_MAGIC);
         header[4] = 2;
         header[5] = 1;
-        header[18..20].copy_from_slice(&bald_elf::EM_RISCV.to_le_bytes());
+        header[18..20].copy_from_slice(&bald_elf_types::EM_RISCV.to_le_bytes());
         for archived in [false, true] {
             let path = dir.path().join(if archived { "only.a" } else { "input.o" });
             let data = if archived {
@@ -383,7 +383,7 @@ mod input_format_tests {
         let mut coff_header = [0u8; 20];
         coff_header[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         assert_eq!(
-            header_evidence(&bald_elf::ELF_MAGIC),
+            header_evidence(&bald_elf_types::ELF_MAGIC),
             HeaderEvidence::Recognized(InputFormat::Elf)
         );
         assert_eq!(
@@ -402,7 +402,10 @@ mod input_format_tests {
     fn archive_only_links_use_their_members_format() {
         let mut coff_header = [0u8; 20];
         coff_header[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
-        assert_eq!(archived_format(&bald_elf::ELF_MAGIC), InputFormat::Elf);
+        assert_eq!(
+            archived_format(&bald_elf_types::ELF_MAGIC),
+            InputFormat::Elf
+        );
         assert_eq!(
             archived_format(&macho::MH_MAGIC_64.to_le_bytes()),
             InputFormat::Macho

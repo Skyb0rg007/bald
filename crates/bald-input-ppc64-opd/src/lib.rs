@@ -27,12 +27,12 @@
 //!   `RELATIVE` record in a position-independent output, by the same code.
 
 use anyhow::{Context, Result};
-use bald_elf::{
+use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
+use bald_elf_ppc64_abi::{EF_PPC64_ABI, R_PPC64_ADDR64, R_PPC64_TOC};
+use bald_elf_types::{
     ET_REL, SHF_GROUP, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_PROGBITS, SHT_RELA, SHT_STRTAB,
     SHT_SYMTAB, SHT_SYMTAB_SHNDX, STB_GLOBAL, STT_NOTYPE, STT_SECTION,
 };
-use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
-use bald_elf_ppc64_abi::{EF_PPC64_ABI, R_PPC64_ADDR64, R_PPC64_TOC};
 use bytemuck::Pod;
 
 fn read<T: Pod>(data: &[u8], at: usize) -> Option<T> {
@@ -458,7 +458,7 @@ impl Object {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_elf::{EM_S390, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, STB_LOCAL, STT_FUNC};
+    use bald_elf_types::{EM_S390, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, STB_LOCAL, STT_FUNC};
 
     fn rela(offset: u64, sym: u64, rtype: u32, addend: i64) -> Rela {
         Rela {
@@ -564,7 +564,7 @@ mod tests {
         let ehdr = Ehdr {
             e_ident: *b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\x02\0",
             e_type: ET_REL,
-            e_machine: bald_elf::EM_PPC64,
+            e_machine: bald_elf_types::EM_PPC64,
             e_version: 1,
             e_entry: 0,
             e_phoff: 0,

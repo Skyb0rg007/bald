@@ -1,8 +1,8 @@
 //! Architecture-specific PLT and dynamic relocation emission.
 
-use bald_elf::{Arch, SHF_ALLOC};
 use bald_elf_abi::{Elf32RangeError, Rel32, Rela};
 use bald_elf_arch_dynamic::{plt_entry_size, plt0_size, r_jump_slot};
+use bald_elf_types::{Arch, SHF_ALLOC};
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::DynsymMap;

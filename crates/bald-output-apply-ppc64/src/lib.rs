@@ -18,7 +18,6 @@
 mod tls;
 
 use anyhow::{Result, bail};
-use bald_elf::Arch;
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::field::{patch, read32, write_ds, write16, write32, write64};
 use bald_elf_ppc64::{
@@ -50,6 +49,7 @@ use bald_elf_ppc64::{
     highera, highest, highesta, lo, patch34, reloc_width, rtype_name, toc_relative16,
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
+use bald_elf_types::Arch;
 use bald_input_types::{InputSymbolId, ObjectFile, SectionId, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};

@@ -2,7 +2,7 @@
 
 pub mod site;
 
-use bald_elf::Arch;
+use bald_elf_types::Arch;
 use bald_input_types::{
     FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolValue,
 };
@@ -378,7 +378,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         global: Option<GlobalId>,
         symbol: i64,
     ) -> bool {
-        obj.sections[job.section.section().index()].sh_flags & bald_elf::SHF_ALLOC != 0
+        obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC != 0
             && global
                 .zip(self.dynamic.as_ref())
                 .is_some_and(|(global, dynamic)| {
@@ -412,7 +412,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         section: usize,
         symbol: InputSymbolId,
     ) -> Option<u64> {
-        let alloc = obj.sections[section].sh_flags & bald_elf::SHF_ALLOC != 0;
+        let alloc = obj.sections[section].sh_flags & bald_elf_types::SHF_ALLOC != 0;
         let preemptible = self.dynamic.as_ref().map(|dynamic| dynamic.preemptible);
         bald_reloc::size_in_place(self.files, obj, resolution, preemptible, alloc, symbol)
     }

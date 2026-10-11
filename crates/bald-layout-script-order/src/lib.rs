@@ -1,7 +1,7 @@
 //! Script output-section ordering and orphan placement.
 
-use bald_elf::{PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
 use bald_elf_abi::Phdr;
+use bald_elf_types::{PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId, segment_perm};
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_state::Replayed;

@@ -15,7 +15,7 @@
 use anyhow::Result;
 use bald_aarch64_errata::{mapping_symbol, scan_835769, scan_843419};
 use bald_aarch64_errata_types::{Errata, Patch, PatchKind, Stm32l4xxFix, Vfp11Fix};
-use bald_elf::{SHF_EXECINSTR, SHT_PROGBITS};
+use bald_elf_types::{SHF_EXECINSTR, SHT_PROGBITS};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -684,8 +684,8 @@ pub fn requested(
 /// The errata a layout of `arch` keeps the binning for. 32-bit ARM's
 /// Cortex-A8 fix may depend on the merged attributes, known only once laid
 /// out, so it counts unless it is off.
-pub fn selected(arch: bald_elf::Arch, errata: Errata, cortex_a8: Option<bool>) -> Errata {
-    use bald_elf::Arch;
+pub fn selected(arch: bald_elf_types::Arch, errata: Errata, cortex_a8: Option<bool>) -> Errata {
+    use bald_elf_types::Arch;
     match arch {
         Arch::Aarch64 | Arch::Aarch64Be => errata,
         Arch::Arm | Arch::ArmBe => Errata {

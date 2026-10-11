@@ -9,8 +9,8 @@ use rayon::prelude::*;
 use rustc_hash::FxHasher;
 
 use bald_binary_read::nul_strings::NulStrings as MergeStringData;
-use bald_elf::{SHF_MERGE, SHF_STRINGS, SHF_TLS, SHF_WRITE};
 use bald_elf_abi::Shdr;
+use bald_elf_types::{SHF_MERGE, SHF_STRINGS, SHF_TLS, SHF_WRITE};
 use bald_input_cache_state::CacheRead;
 use bald_input_cache_store::{MERGE_SCAN_HASHED2, mergescan};
 use bald_input_storage::{LinkStorage, par_collect_ok};

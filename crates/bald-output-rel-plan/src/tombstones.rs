@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use bald_elf::Arch;
+use bald_elf_types::Arch;
 use bald_layout_merge_types::OutputSection;
 
 use crate::RelPlan;

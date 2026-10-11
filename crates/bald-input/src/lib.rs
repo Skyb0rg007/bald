@@ -27,11 +27,11 @@ use bald_input_name::NoteTime;
 use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
 
 use bald_args_common::{Input, InputKind};
-use bald_elf::{
+use bald_elf_abi::{Ehdr, Shdr, Sym};
+use bald_elf_types::{
     ELF_MAGIC, ET_DYN, ET_REL, EV_CURRENT, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHT_PROGBITS, SHT_STRTAB,
     SHT_SYMTAB, STB_GLOBAL, STT_NOTYPE,
 };
-use bald_elf_abi::{Ehdr, Shdr, Sym};
 
 /// Expand `-l` names and archives into a flat list of raw input units,
 /// preserving command-line order. Splitting this from the parse lets the
@@ -754,7 +754,7 @@ fn detect_kind(data: &[u8]) -> Kind {
         && let Some(e_type) = bald_binary_read::read_u16_le(data, 16)
             // e_type in a big-endian file's own order.
             .map(|e_type| {
-                if data[5] == bald_elf::ELFDATA2MSB {
+                if data[5] == bald_elf_types::ELFDATA2MSB {
                     e_type.swap_bytes()
                 } else {
                     e_type

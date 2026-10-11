@@ -4,7 +4,6 @@ use bald_args_common::InputKind;
 use bald_input_load::{InputContext, mmap_input_meta};
 use bald_input_storage::par_collect_ok;
 use bald_llvm_lto::native::NativeInput;
-use bald_macho as macho;
 use bald_macho_driver_archive::{extract_archive_members, load_archive};
 use bald_macho_driver_lto::run_lto;
 use bald_macho_driver_paths::{Search, find_framework, find_lib, macho_target_cputype};
@@ -13,6 +12,7 @@ use bald_macho_input as macho_input;
 use bald_macho_load_types::{
     ArchiveMember, DylibKind, LoadRequest, LoadedInput, LoadedInputs, LoadedState,
 };
+use bald_macho_types as macho;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use std::path::{Path, PathBuf};

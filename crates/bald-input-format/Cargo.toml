@@ -11,7 +11,7 @@ bald-macho-read = { path = "../bald-macho-read" }
 bald-args-common = { path = "../bald-args-common" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-archive = { path = "../bald-coff-archive" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-storage = { path = "../bald-input-storage" }
@@ -20,7 +20,7 @@ bald-llvm-lto = { path = "../bald-llvm-lto" }
 
 [dev-dependencies]
 bald-args = { path = "../bald-args" }
-bald-macho = { path = "../bald-macho" }
+bald-macho-types = { path = "../bald-macho-types" }
 tempfile.workspace = true
 
 [lints]

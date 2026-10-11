@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::unix::fs::FileExt as _;
 
-const PAGE: usize = 1 << bald_macho::CS_PAGE_SIZE_LOG2;
+const PAGE: usize = 1 << bald_macho_types::CS_PAGE_SIZE_LOG2;
 
 /// File writes, by offset.
 pub(crate) type Writes = Vec<(usize, Vec<u8>)>;
@@ -39,7 +39,7 @@ impl OutputImage {
         const LC_CODE_SIGNATURE: usize = 0x1d;
         let mut head = vec![0; 32];
         file.read_exact_at(&mut head, 0).ok()?;
-        if u32_le(&head, 0)? != bald_macho::MH_MAGIC_64 as usize {
+        if u32_le(&head, 0)? != bald_macho_types::MH_MAGIC_64 as usize {
             return None;
         }
         let commands_size = u32_le(&head, 20)?;

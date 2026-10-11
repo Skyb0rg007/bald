@@ -13,7 +13,7 @@ bald-arm-a8 = { path = "../bald-arm-a8" }
 bald-veneer-routes = { path = "../bald-veneer-routes" }
 bald-veneer-calls = { path = "../bald-veneer-calls" }
 bald-error = { path = "../bald-error" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-storage = { path = "../bald-input-storage" }

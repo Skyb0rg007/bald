@@ -6,11 +6,11 @@
 use anyhow::Result;
 use rayon::prelude::*;
 
-use bald_elf::{
+use bald_elf_abi::Shdr;
+use bald_elf_types::{
     SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE,
     SHT_NOBITS, SHT_PROGBITS,
 };
-use bald_elf_abi::Shdr;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_bin_names::{is_eh_frame_section, name_irrelevant_type, output_name};

@@ -1,12 +1,12 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_macho::SECTION_TYPE;
 use bald_macho_atoms::Folds;
 use bald_macho_core::{MachoPlacements, Placement, checked_align_up};
 use bald_macho_ids::{AtomId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::OutSect;
+use bald_macho_types::SECTION_TYPE;
 
 use crate::reachability::Reachability;
 

@@ -145,7 +145,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         }
         if reused {
             let output = &job_layout.outsecs[span.output_section.index()];
-            let pieces_to = if output.flags & bald_elf::SHF_EXECINSTR != 0 {
+            let pieces_to = if output.flags & bald_elf_types::SHF_EXECINSTR != 0 {
                 &mut upfront_code
             } else {
                 &mut upfront
@@ -159,7 +159,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                 .context("output-section end exceeds address space")?;
             let slotted = slots
                 && nested.is_empty()
-                && output.flags & bald_elf::SHF_EXECINSTR != 0
+                && output.flags & bald_elf_types::SHF_EXECINSTR != 0
                 && output.name.starts_with(b".text");
             // Where the previous job's slot ends, if inside the gap after it.
             let mut slot_end = None;
@@ -267,7 +267,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             .iter()
             .filter_map(|group| {
                 let section = &job_layout.outsecs[group.outsec.index()];
-                if section.flags & bald_elf::SHF_COMPRESSED != 0 {
+                if section.flags & bald_elf_types::SHF_COMPRESSED != 0 {
                     return None;
                 }
                 let (start, end) = group.contiguous_range()?;
@@ -294,7 +294,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
 fn nested_ranges(outsecs: &[bald_layout_merge_types::OutputSection]) -> Vec<(u64, u64)> {
     let mut ranges: Vec<(u64, u64)> = outsecs
         .iter()
-        .filter(|o| o.flags & bald_elf::SHF_ALLOC != 0 && !o.is_nobits() && o.size != 0)
+        .filter(|o| o.flags & bald_elf_types::SHF_ALLOC != 0 && !o.is_nobits() && o.size != 0)
         .map(|o| (o.offset, o.offset + o.size))
         .collect();
     ranges.sort_unstable_by_key(|&(start, end)| (start, std::cmp::Reverse(end)));
@@ -399,7 +399,7 @@ pub struct MapRequest<'a> {
     pub reused: bool,
     pub streaming_write: bool,
     pub upfront: &'a [(u64, u64)],
-    pub upfront_code: (&'a [(u64, u64)], bald_elf::Arch),
+    pub upfront_code: (&'a [(u64, u64)], bald_elf_types::Arch),
 }
 
 pub struct Population {
@@ -647,7 +647,7 @@ mod tests {
             reused: false,
             streaming_write: true,
             upfront: &[],
-            upfront_code: (&[], bald_elf::Arch::X86_64),
+            upfront_code: (&[], bald_elf_types::Arch::X86_64),
         })
         .unwrap();
         assert_eq!(map[8191], 42);
@@ -672,7 +672,7 @@ mod tests {
             reused: false,
             streaming_write: true,
             upfront: &[],
-            upfront_code: (&[], bald_elf::Arch::X86_64),
+            upfront_code: (&[], bald_elf_types::Arch::X86_64),
         });
         assert!(result.is_err());
     }

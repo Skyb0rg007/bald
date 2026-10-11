@@ -11,7 +11,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bytemuck.workspace = true
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }

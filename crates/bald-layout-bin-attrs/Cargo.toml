@@ -8,7 +8,7 @@ bald-binary-write = { path = "../bald-binary-write" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-binary-read = { path = "../bald-binary-read" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 
 [lints]

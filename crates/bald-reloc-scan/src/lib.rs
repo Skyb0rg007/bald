@@ -1,7 +1,7 @@
 //! Architecture-specific relocation classification and demand scanning.
 
 use anyhow::Result;
-use bald_elf::{
+use bald_elf_types::{
     Arch, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF, R_X86_64_GOTPCREL,
     R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, STT_GNU_IFUNC,
 };

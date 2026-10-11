@@ -14,7 +14,7 @@ rayon.workspace = true
 bald-input-archive = { path = "../bald-input-archive" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-performance-policy = { path = "../bald-performance-policy" }
-bald-macho = { path = "../bald-macho" }
+bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-driver-dylibs = { path = "../bald-macho-driver-dylibs" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }
 memmap2.workspace = true

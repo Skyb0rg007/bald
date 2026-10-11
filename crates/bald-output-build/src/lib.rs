@@ -4,8 +4,8 @@ use anyhow::{Context, Result, bail};
 use bald_error::InternalErrorExt as _;
 use rayon::prelude::*;
 
-use bald_elf::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
 use bald_elf_abi::Chdr;
+use bald_elf_types::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
 use bald_input_cache_state as cache;
 use bald_input_cache_types::{SectionCopyRecord, SectionDeletion};
 use bald_input_storage::LinkStorage;

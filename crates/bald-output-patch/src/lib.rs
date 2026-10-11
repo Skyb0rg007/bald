@@ -4,12 +4,12 @@ use anyhow::{Context, Result};
 use bald_error::InternalErrorExt as _;
 use rayon::prelude::*;
 
-use bald_elf::{
+use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32};
+use bald_elf_types::{
     Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_EXEC, EV_CURRENT, PF_R,
     PF_W, PF_X, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_GNU_PROPERTY, PT_GNU_RELRO, PT_GNU_SFRAME,
     PT_GNU_STACK, PT_INTERP, PT_LOAD, PT_NOTE, PT_NULL, PT_PHDR, PT_TLS, SHN_LORESERVE, SHN_XINDEX,
 };
-use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_placement::ehdr_size;
@@ -207,7 +207,7 @@ pub fn write_elf_headers(
             // glibc relocates the table in place unless PT_DYNAMIC says it
             // is read-only, which `-z rodynamic` needs it to say.
             p_flags: PF_R
-                | if dynsec.flags & bald_elf::SHF_WRITE != 0 {
+                | if dynsec.flags & bald_elf_types::SHF_WRITE != 0 {
                     PF_W
                 } else {
                     0
@@ -427,7 +427,7 @@ fn write_headers(
     phdr_out.copy_from_slice(phdr_bytes);
     if arch.big_endian() {
         let class = bald_elf_byteorder::Class::of(arch.is_32bit());
-        ehdr_out[bald_elf::EI_DATA] = bald_elf::ELFDATA2MSB;
+        ehdr_out[bald_elf_types::EI_DATA] = bald_elf_types::ELFDATA2MSB;
         bald_elf_byteorder::swap_records(ehdr_out, class.ehdr);
         bald_elf_byteorder::swap_records(phdr_out, class.phdr);
     }
@@ -793,8 +793,8 @@ pub fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
 #[cfg(test)]
 mod patched_exec_range_tests {
     use super::*;
-    use bald_elf::SHF_EXECINSTR;
     use bald_elf_abi::Shdr;
+    use bald_elf_types::SHF_EXECINSTR;
     use bald_layout_placement::EHDR_SIZE;
     use bytemuck::Zeroable;
 

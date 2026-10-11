@@ -1,0 +1,9 @@
+[package]
+name = "bald-elf-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

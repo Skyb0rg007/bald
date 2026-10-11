@@ -11,7 +11,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 libc.workspace = true
 rayon.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

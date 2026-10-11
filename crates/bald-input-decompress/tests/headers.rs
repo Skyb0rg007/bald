@@ -1,5 +1,5 @@
-use bald_elf::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_COMPRESSED, SHT_NOBITS};
 use bald_elf_abi::Shdr;
+use bald_elf_types::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_COMPRESSED, SHT_NOBITS};
 use bald_input_decompress::{decompress_section, inflate};
 use bald_input_storage::LinkStorage;
 

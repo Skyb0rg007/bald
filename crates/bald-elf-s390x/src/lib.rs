@@ -1,13 +1,13 @@
 //! s390x (IBM z/Architecture, 64-bit) ELF definitions: relocation numbers
 //! and their names, from the psABI (<https://github.com/IBM/s390x-abi>).
 //! The dynamic relocations the target-neutral machinery names are in
-//! `bald-elf`.
+//! `bald-elf-types`.
 //!
 //! A `DBL` relocation stores its PC-relative value halved: s390x
 //! instructions are halfword-aligned, so branch and `larl` offsets count
 //! halfwords.
 
-use bald_elf::{
+use bald_elf_types::{
     R_390_64, R_390_COPY, R_390_GLOB_DAT, R_390_IRELATIVE, R_390_JMP_SLOT, R_390_RELATIVE,
     R_390_TLS_DTPMOD, R_390_TLS_DTPOFF, R_390_TLS_TPOFF,
 };
@@ -149,7 +149,7 @@ pub fn rtype_name(rtype: u32) -> String {
 }
 
 // The table above is indexed by number; pin the entries shared with
-// bald-elf so a renumbering there cannot silently misname them.
+// bald-elf-types so a renumbering there cannot silently misname them.
 const _: () = {
     assert!(R_390_COPY == 9 && R_390_GLOB_DAT == 10 && R_390_JMP_SLOT == 11);
     assert!(R_390_RELATIVE == 12 && R_390_64 == 22 && R_390_IRELATIVE == 61);

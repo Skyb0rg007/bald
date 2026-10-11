@@ -1,10 +1,10 @@
 //! Input-section naming, filtering, and warning policy.
 
-use bald_elf::{
+use bald_elf_abi::Shdr;
+use bald_elf_types::{
     SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NULL,
     SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
-use bald_elf_abi::Shdr;
 use bald_input_types::{ObjectFile, incremental_slot_of};
 
 /// Suffix of a legacy `.zdebug_*` name whose contents were decompressed while
@@ -38,8 +38,8 @@ pub fn is_gnu_property_section(name: &[u8]) -> bool {
 pub fn is_riscv_attributes_section(name: &[u8], machine: u16) -> bool {
     name == b".riscv.attributes"
         || (name == b".ARM.attributes"
-            && (machine == bald_elf::EM_ARM || machine == bald_elf::EM_AARCH64))
-        || (name == b".gnu.attributes" && machine == bald_elf::Arch::Ppc32.e_machine())
+            && (machine == bald_elf_types::EM_ARM || machine == bald_elf_types::EM_AARCH64))
+        || (name == b".gnu.attributes" && machine == bald_elf_types::Arch::Ppc32.e_machine())
 }
 
 #[inline(always)]
@@ -248,8 +248,8 @@ pub fn scripted_orphan_name<'link>(
         return orphan_output_name(obj_name, name, naming.keep_text_prefix);
     }
     match shdr.sh_type {
-        bald_elf::SHT_RELA if shdr.sh_flags & bald_elf::SHF_ALLOC != 0 => b".rela.dyn",
-        bald_elf::SHT_REL if shdr.sh_flags & bald_elf::SHF_ALLOC != 0 => b".rel.dyn",
+        bald_elf_types::SHT_RELA if shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0 => b".rela.dyn",
+        bald_elf_types::SHT_REL if shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0 => b".rel.dyn",
         _ => name,
     }
 }

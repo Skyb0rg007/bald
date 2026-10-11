@@ -111,7 +111,7 @@ impl OutputImage {
     pub fn read(file: &File) -> Option<Self> {
         let mut head = vec![0; 32];
         read_exact_at(file, &mut head, 0).ok()?;
-        if read_u32_le(&head, 0)? != bald_macho::MH_MAGIC_64 {
+        if read_u32_le(&head, 0)? != bald_macho_types::MH_MAGIC_64 {
             return None;
         }
         let commands = read_u32_le(&head, 16)? as usize;

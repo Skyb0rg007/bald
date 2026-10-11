@@ -431,7 +431,7 @@ pub fn gather(pieces: &[(usize, &[u8])], range: std::ops::Range<usize>) -> Vec<u
 #[cfg(any(unix, test))]
 fn page_hashes(pieces: &[(usize, &[u8])], range: std::ops::Range<usize>) -> Vec<[u8; 32]> {
     use rayon::prelude::*;
-    let page = 1usize << bald_macho::CS_PAGE_SIZE_LOG2;
+    let page = 1usize << bald_macho_types::CS_PAGE_SIZE_LOG2;
     let pages = range.len().div_ceil(page);
     (0..pages)
         .into_par_iter()
@@ -518,7 +518,7 @@ mod tests {
     /// Pages straddling pieces and gaps hash as the gathered bytes do.
     #[test]
     fn page_hashes_match_the_gathered_file() {
-        let page = 1usize << bald_macho::CS_PAGE_SIZE_LOG2;
+        let page = 1usize << bald_macho_types::CS_PAGE_SIZE_LOG2;
         let a: Vec<u8> = (0..page + 100).map(|i| i as u8).collect();
         let b: Vec<u8> = (0..3 * page).map(|i| (i * 7) as u8).collect();
         let pieces = [(page, &a[..]), (2 * page + 116, &b[..])];

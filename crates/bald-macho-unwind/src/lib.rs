@@ -7,7 +7,7 @@
 //! and LSDAs are carried through so exception frames resolve their handlers.
 
 use anyhow::{Context, Result, bail};
-use bald_macho::UNWIND_SECOND_LEVEL_REGULAR;
+use bald_macho_types::UNWIND_SECOND_LEVEL_REGULAR;
 
 /// One resolved compact-unwind record, addresses image-relative.
 pub struct UnwindEntry {

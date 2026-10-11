@@ -4,7 +4,14 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bytemuck.workspace = true
+bald-native-runtime = { path = "../bald-native-runtime" }
+bald-native-types = { path = "../bald-native-types" }
+bald-native-process = { path = "../bald-native-process" }
+bald-input-format = { path = "../bald-input-format" }
+bald-error = { path = "../bald-error" }
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-macho-driver = { path = "../bald-macho-driver" }
+bald-pool = { path = "../bald-pool" }
 
 [lints]
 workspace = true

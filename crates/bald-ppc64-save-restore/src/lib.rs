@@ -13,11 +13,11 @@
 //! form every big-endian input takes.
 
 use anyhow::Result;
-use bald_elf::{
+use bald_elf_abi::{Ehdr, Shdr, Sym};
+use bald_elf_types::{
     EI_TRANSCODED_MSB, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, ET_REL, EV_CURRENT,
     SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL, STT_FUNC,
 };
-use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{MemberUnit, RawInput};
 
@@ -286,7 +286,7 @@ fn object(big_endian: bool) -> Vec<u8> {
     let ehdr = Ehdr {
         e_ident: ident,
         e_type: ET_REL,
-        e_machine: bald_elf::EM_PPC64,
+        e_machine: bald_elf_types::EM_PPC64,
         e_version: 1,
         e_entry: 0,
         e_phoff: 0,
@@ -336,7 +336,7 @@ pub fn append_member<'link>(
         RawInput::Dso(dso) => Some((dso.e_machine, dso.big_endian)),
         RawInput::Lto(_) => None,
     });
-    let Some((bald_elf::EM_PPC64, big_endian)) = first else {
+    let Some((bald_elf_types::EM_PPC64, big_endian)) = first else {
         return Ok(());
     };
     let data: &'link [u8] = storage.retain(object(big_endian));
@@ -372,14 +372,20 @@ mod tests {
     #[test]
     fn the_object_parses_as_ppc64_elfv2() {
         let data = super::object(false);
-        assert_eq!(super::machine(&data), Some((bald_elf::EM_PPC64, false)));
+        assert_eq!(
+            super::machine(&data),
+            Some((bald_elf_types::EM_PPC64, false))
+        );
         assert_eq!(&data[..4], b"\x7fELF");
     }
 
     #[test]
     fn the_big_endian_object_is_transcoded_elfv1_with_big_endian_code() {
         let data = super::object(true);
-        assert_eq!(data[bald_elf::EI_TRANSCODED_MSB], bald_elf::ELFDATA2MSB);
+        assert_eq!(
+            data[bald_elf_types::EI_TRANSCODED_MSB],
+            bald_elf_types::ELFDATA2MSB
+        );
         assert_eq!(u32::from_le_bytes(data[48..52].try_into().unwrap()), 1);
         // `.text` starts right after the header: `std r14,-144(r1)`.
         assert_eq!(&data[64..68], &0xf9c1_ff70u32.to_be_bytes());

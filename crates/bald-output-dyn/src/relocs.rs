@@ -5,8 +5,8 @@ use bald_elf_arch_dynamic::{
 use bald_error::InternalErrorExt as _;
 use rayon::prelude::*;
 
-use bald_elf::{Arch, STT_SECTION};
 use bald_elf_abi::Rela;
+use bald_elf_types::{Arch, STT_SECTION};
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolId, SymbolValue,
 };
@@ -273,7 +273,7 @@ fn write_tls(
                 // the block's offset where it subtracts it for the other.
                 let negated = matches!(entry, GotEntry::NegTpOff(_));
                 let relocation_type = if negated {
-                    u64::from(bald_elf::R_386_TLS_TPOFF32)
+                    u64::from(bald_elf_types::R_386_TLS_TPOFF32)
                 } else {
                     r_tpoff64(layout.arch) as u64
                 };

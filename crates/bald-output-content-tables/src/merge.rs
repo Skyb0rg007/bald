@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use bald_elf::SHF_COMPRESSED;
+use bald_elf_types::SHF_COMPRESSED;
 use bald_error::InternalErrorExt as _;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{FragMap, MergeFrag, OutputSection};

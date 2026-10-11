@@ -7,7 +7,7 @@ edition.workspace = true
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-reloc-scan-loop = { path = "../bald-reloc-scan-loop" }
 anyhow.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-s390x = { path = "../bald-elf-s390x" }
 bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }

@@ -1,9 +1,9 @@
 use bald_eh_frame_read::{Entry, Format, records_in};
-use bald_elf::{
+use bald_elf_abi::Rela;
+use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_SYMTAB,
     SHT_X86_64_UNWIND, STT_SECTION,
 };
-use bald_elf_abi::Rela;
 use bald_icf_relocations::{field, preserved};
 use bald_icf_types::{
     Cand, CandidateId, FdeRef, IcfMode, Target, fde_identity_end, h, merge_fragment,

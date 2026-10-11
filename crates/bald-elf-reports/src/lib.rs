@@ -256,7 +256,9 @@ pub fn write_symbol_counts(
     for (fi, obj) in files.iter().enumerate() {
         let defined = obj.symbols[obj.first_global..]
             .iter()
-            .filter(|sym| sym.st_shndx != bald_elf::SHN_UNDEF && !obj.sym_name(sym).is_empty())
+            .filter(|sym| {
+                sym.st_shndx != bald_elf_types::SHN_UNDEF && !obj.sym_name(sym).is_empty()
+            })
             .count();
         writeln!(out, "symbols {} {defined} {}", obj.name, won_by_file[fi])?;
     }
@@ -293,7 +295,7 @@ pub fn report_symbol_uses(files: &[input::FileRef], trace: &[String], cref: bool
             if name.is_empty() {
                 continue;
             }
-            let defines = sym.st_shndx != bald_elf::SHN_UNDEF;
+            let defines = sym.st_shndx != bald_elf_types::SHN_UNDEF;
             if traced.contains(name) {
                 let what = if defines {
                     "definition of"

@@ -6,7 +6,7 @@
 pub mod order;
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{PF_R, PF_X, SHF_ALLOC};
+use bald_elf_types::{PF_R, PF_X, SHF_ALLOC};
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;

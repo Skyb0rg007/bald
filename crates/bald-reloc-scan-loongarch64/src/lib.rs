@@ -4,7 +4,6 @@
 //! predicates the relaxation planner and the relocation writer must agree on.
 
 use anyhow::Result;
-use bald_elf::{SHN_ABS, STT_GNU_IFUNC};
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::{
     R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL, R_LARCH_ABS_HI20, R_LARCH_ABS_LO12,
@@ -25,6 +24,7 @@ use bald_elf_loongarch::{
     R_LARCH_TLS_LE_LO12, R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20,
     is_addi_d, is_ld_d, rd, rj,
 };
+use bald_elf_types::{SHN_ABS, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GlobalSet, ImportKind};

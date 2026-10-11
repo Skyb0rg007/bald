@@ -15,7 +15,7 @@ bald-binary-read = { path = "../bald-binary-read" }
 bytemuck.workspace = true
 memchr.workspace = true
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }

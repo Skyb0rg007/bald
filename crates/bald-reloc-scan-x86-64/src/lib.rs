@@ -1,7 +1,8 @@
 //! x86-64 relocation demand scanning.
 
 use anyhow::{Result, bail};
-use bald_elf::{
+use bald_elf_abi::Rela;
+use bald_elf_types::{
     R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
     R_X86_64_CODE_4_GOTPC32_TLSDESC, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF,
     R_X86_64_CODE_5_GOTPC32_TLSDESC, R_X86_64_CODE_5_GOTPCRELX, R_X86_64_CODE_5_GOTTPOFF,
@@ -13,7 +14,6 @@ use bald_elf::{
     R_X86_64_SIZE32, R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL, R_X86_64_TLSGD, R_X86_64_TLSLD,
     R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_EXECINSTR, SHF_WRITE,
 };
-use bald_elf_abi::Rela;
 use bald_elf_x86_64::rtype_name;
 use bald_input_types::{
     FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,

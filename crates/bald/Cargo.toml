@@ -4,19 +4,21 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-output-stage = { path = "../bald-output-stage" }
-bald-arena-counter = { path = "../bald-arena-counter" }
-bald-special-output = { path = "../bald-special-output" }
-bald-driver-reports = { path = "../bald-driver-reports" }
-bald-output-unmap = { path = "../bald-output-unmap" }
-bald-pe-driver-types = { path = "../bald-pe-driver-types" }
-bald-pool-policy = { path = "../bald-pool-policy" }
 bald-elf = { path = "../bald-elf" }
-bald-elf-prepare = { path = "../bald-elf-prepare" }
+bald-macho = { path = "../bald-macho" }
+bald-pe = { path = "../bald-pe" }
+bald-wasm = { path = "../bald-wasm" }
+bald-native-types = { path = "../bald-native-types" }
+bald-native-runtime = { path = "../bald-native-runtime" }
+bald-native-process = { path = "../bald-native-process" }
+bald-input-format = { path = "../bald-input-format" }
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-error = { path = "../bald-error" }
+
+[dev-dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
 bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
-bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-test-support-base = { path = "../bald-test-support-base" }
 bald-test-support-dynamic = { path = "../bald-test-support-dynamic" }
 bald-test-support-elf = { path = "../bald-test-support-elf" }
@@ -24,47 +26,10 @@ bald-test-support-macho = { path = "../bald-test-support-macho" }
 bald-test-support-pe = { path = "../bald-test-support-pe" }
 bald-test-support-lto = { path = "../bald-test-support-lto" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
-bald-wasm = { path = "../bald-wasm" }
-bald-args-common = { path = "../bald-args-common" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-bumpalloc = { path = "../bald-bumpalloc" }
-bald-dynamic-library = { path = "../bald-dynamic-library" }
-bald-memory-advice = { path = "../bald-memory-advice" }
-bald-elf-driver = { path = "../bald-elf-driver" }
-bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
-bald-elf-estimate = { path = "../bald-elf-estimate" }
-bald-elf-memory = { path = "../bald-elf-memory" }
-bald-env = { path = "../bald-env" }
-bald-run-wrapper = { path = "../bald-run-wrapper" }
-bald-error = { path = "../bald-error" }
-bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
-bald-pool = { path = "../bald-pool" }
-bald-process-lifetime = { path = "../bald-process-lifetime" }
 bald-args = { path = "../bald-args" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-types = { path = "../bald-args-types" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-store = { path = "../bald-input-cache-store" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-name = { path = "../bald-input-name" }
-bald-relink-args = { path = "../bald-relink-args" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-format = { path = "../bald-input-format" }
-bald-layout-options = { path = "../bald-layout-options" }
-bald-output-io = { path = "../bald-output-io" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
-bald-macho-driver = { path = "../bald-macho-driver" }
-bald-pe-driver = { path = "../bald-pe-driver" }
-bald-response = { path = "../bald-response" }
-bald-reproduce = { path = "../bald-reproduce" }
-bald-timing = { path = "../bald-timing" }
-bald-subprocess = { path = "../bald-subprocess" }
 anyhow.workspace = true
 libc.workspace = true
 rayon.workspace = true
-
-[dev-dependencies]
 bald-test-support-relink = { path = "../bald-test-support-relink" }
 bald-test-support-relink-program = { path = "../bald-test-support-relink-program" }
 memmap2.workspace = true

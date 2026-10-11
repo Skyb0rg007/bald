@@ -15,7 +15,7 @@ bald-veneer-pads = { path = "../bald-veneer-pads" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
 use bald_binary_read::FixedRecord;
-use bald_elf::SHF_COMPRESSED;
+use bald_elf_types::SHF_COMPRESSED;
 use bald_output_debug_split as debug_split;
 use bald_output_gdb_index as gdb_index;
 use bald_output_gdb_inputs::InputPubs;

@@ -7,7 +7,7 @@
 
 use anyhow::Result;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{SHF_MERGE, SHF_STRINGS};
+use bald_elf_types::{SHF_MERGE, SHF_STRINGS};
 use bald_error::InternalErrorExt as _;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
@@ -201,7 +201,7 @@ fn orphan_plans(
         plans.push(ScriptSecPlan {
             address_sensitive: true,
             noload: false,
-            memory_eligible: outsecs[index].flags & bald_elf::SHF_ALLOC != 0,
+            memory_eligible: outsecs[index].flags & bald_elf_types::SHF_ALLOC != 0,
             zero_contents: false,
             out_sec: OutputSectionId::from_usize_unchecked(index),
             subalign: None,

@@ -11,7 +11,8 @@
 
 use anyhow::{Error, Result};
 use bald_aarch64_encoding::{patch_adr, patch_field as patch};
-use bald_elf::{
+use bald_elf_byteorder::{put16, put32, put64};
+use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC,
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
     R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_JUMP26,
@@ -25,7 +26,6 @@ use bald_elf::{
     R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, R_AARCH64_TLSLE_ADD_TPREL_HI12,
     R_AARCH64_TLSLE_ADD_TPREL_LO12, R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TSTBR14,
 };
-use bald_elf_byteorder::{put16, put32, put64};
 use bald_output_apply_util::{read32, write32};
 
 pub mod tlsgd;

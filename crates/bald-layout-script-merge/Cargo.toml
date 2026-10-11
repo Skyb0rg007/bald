@@ -11,7 +11,7 @@ hashbrown.workspace = true
 memchr.workspace = true
 rayon.workspace = true
 bald-arithmetic = { path = "../bald-arithmetic" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-error = { path = "../bald-error" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }

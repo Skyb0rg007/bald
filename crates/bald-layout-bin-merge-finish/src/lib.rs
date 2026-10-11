@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
+use bald_elf_types::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_bin_merge_core::{

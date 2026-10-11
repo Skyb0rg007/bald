@@ -13,7 +13,7 @@
 
 use anyhow::Result;
 use bald_aarch64_encoding::is_landing_pad;
-use bald_elf::{SHF_ALLOC, SHF_EXECINSTR};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSectionId;
 use bald_veneer_calls::VeneerLayout;

@@ -5,7 +5,7 @@
 //! and output crates so the counting and apply passes agree exactly.
 
 use anyhow::{Result, bail};
-use bald_elf::{
+use bald_elf_types::{
     Arch, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, R_X86_64_SIZE32,
     R_X86_64_SIZE64, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC, STT_SECTION,
 };

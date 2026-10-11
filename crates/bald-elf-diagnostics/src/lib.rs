@@ -110,7 +110,7 @@ pub fn check<'link>(
     if post_layout.warn_textrel
         && layout
             .dynamic
-            .is_some_and(|info| info.layout.dt_flags & bald_elf::DF_TEXTREL != 0)
+            .is_some_and(|info| info.layout.dt_flags & bald_elf_types::DF_TEXTREL != 0)
     {
         diagnostics.warn(format_args!("creating a DT_TEXTREL in an output file"));
     }
@@ -191,7 +191,7 @@ fn check_exec_stack(
         .iter()
         .filter(|obj| {
             obj.sections.iter().any(|section| {
-                section.sh_flags & bald_elf::SHF_EXECINSTR != 0
+                section.sh_flags & bald_elf_types::SHF_EXECINSTR != 0
                     && obj.section_name(section) == b".note.GNU-stack"
             })
         })
@@ -221,7 +221,9 @@ fn check_rwx_segments(
         return Ok(());
     }
     for segment in segments {
-        if segment.flags & (bald_elf::PF_W | bald_elf::PF_X) != bald_elf::PF_W | bald_elf::PF_X {
+        if segment.flags & (bald_elf_types::PF_W | bald_elf_types::PF_X)
+            != bald_elf_types::PF_W | bald_elf_types::PF_X
+        {
             continue;
         }
         let what = format!(

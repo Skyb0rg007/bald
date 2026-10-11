@@ -1,0 +1,41 @@
+[package]
+name = "bald-native-runtime"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-native-types = { path = "../bald-native-types" }
+bald-output-stage = { path = "../bald-output-stage" }
+bald-arena-counter = { path = "../bald-arena-counter" }
+bald-special-output = { path = "../bald-special-output" }
+bald-driver-reports = { path = "../bald-driver-reports" }
+bald-pool-policy = { path = "../bald-pool-policy" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-pool = { path = "../bald-pool" }
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-memory-advice = { path = "../bald-memory-advice" }
+bald-elf-estimate = { path = "../bald-elf-estimate" }
+bald-input-arena-seed = { path = "../bald-input-arena-seed" }
+bald-env = { path = "../bald-env" }
+bald-error = { path = "../bald-error" }
+bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
+bald-process-lifetime = { path = "../bald-process-lifetime" }
+bald-args = { path = "../bald-args" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-types = { path = "../bald-args-types" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-cache-store = { path = "../bald-input-cache-store" }
+bald-input-load = { path = "../bald-input-load" }
+bald-relink-args = { path = "../bald-relink-args" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-format = { path = "../bald-input-format" }
+bald-layout-options = { path = "../bald-layout-options" }
+bald-output-io = { path = "../bald-output-io" }
+bald-performance-policy = { path = "../bald-performance-policy" }
+bald-timing = { path = "../bald-timing" }
+bald-subprocess = { path = "../bald-subprocess" }
+anyhow.workspace = true
+rayon.workspace = true
+
+[lints]
+workspace = true

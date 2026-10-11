@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 rustc-hash.workspace = true
 bald-id = { path = "../bald-id" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-expr = { path = "../bald-script-expr" }

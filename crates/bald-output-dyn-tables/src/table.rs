@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 
-use bald_elf::{
+use bald_elf_abi::{Dyn, Dyn32};
+use bald_elf_ppc32::DT_PPC_GOT;
+use bald_elf_types::{
     Arch, DF_TEXTREL, DT_ANDROID_RELR, DT_ANDROID_RELRENT, DT_ANDROID_RELRSZ, DT_AUDIT,
     DT_AUXILIARY, DT_DEBUG, DT_DEPAUDIT, DT_FILTER, DT_FINI, DT_FINI_ARRAY, DT_FINI_ARRAYSZ,
     DT_FLAGS, DT_FLAGS_1, DT_GNU_HASH, DT_HASH, DT_INIT, DT_INIT_ARRAY, DT_INIT_ARRAYSZ, DT_JMPREL,
@@ -9,8 +11,6 @@ use bald_elf::{
     DT_RELRENT, DT_RELRSZ, DT_RELSZ, DT_RUNPATH, DT_SONAME, DT_STRSZ, DT_STRTAB, DT_SYMENT,
     DT_SYMTAB, DT_TEXTREL, DT_VERDEF, DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM,
 };
-use bald_elf_abi::{Dyn, Dyn32};
-use bald_elf_ppc32::DT_PPC_GOT;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::DynStringOffset;
 use bald_resolve_types::Resolution;
@@ -109,7 +109,7 @@ pub fn write(
         push(
             &mut entries,
             if layout.names.legacy_rpath {
-                bald_elf::DT_RPATH
+                bald_elf_types::DT_RPATH
             } else {
                 DT_RUNPATH
             },
@@ -153,7 +153,7 @@ pub fn write(
     }
     // `-z rodynamic` leaves `.dynamic` read-only, and a debugger cannot fill
     // in a slot it cannot write.
-    if !shared && section(layout.sections.dynamic).flags & bald_elf::SHF_WRITE != 0 {
+    if !shared && section(layout.sections.dynamic).flags & bald_elf_types::SHF_WRITE != 0 {
         push(&mut entries, DT_DEBUG, 0);
     }
     if layout.relacount > 0 {

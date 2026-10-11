@@ -9,8 +9,8 @@
 //! references whose target has no slot.
 #![forbid(unsafe_code)]
 
-use bald_elf::{R_AARCH64_ADR_GOT_PAGE, R_AARCH64_LD64_GOT_LO12_NC, STT_GNU_IFUNC};
 use bald_elf_abi::{Rela, Sym};
+use bald_elf_types::{R_AARCH64_ADR_GOT_PAGE, R_AARCH64_LD64_GOT_LO12_NC, STT_GNU_IFUNC};
 
 /// Whether the GOT load at relocation `index` needs no slot. `global` says
 /// whether a global target is defined in the image at a link-time distance

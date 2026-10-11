@@ -4,15 +4,15 @@
 use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_macho::{
-    LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP,
-    LOH_ARM64_ADRP_LDR, LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR,
-    LOH_ARM64_ADRP_LDR_GOT_STR, RelocationInfo,
-};
 use bald_macho_core::{MachoPlacements, OutSec, read_field, read32, write32};
 use bald_macho_ids::{DylibOrdinal, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
+use bald_macho_types::{
+    LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP,
+    LOH_ARM64_ADRP_LDR, LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR,
+    LOH_ARM64_ADRP_LDR_GOT_STR, RelocationInfo,
+};
 use bald_output_field::{Field, LeField};
 
 pub fn relocation_field<'a>(

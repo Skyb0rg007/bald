@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 
-use bald_macho::{LoadCommand, MH_MAGIC_64, MachHeader64};
+use bald_macho_types::{LoadCommand, MH_MAGIC_64, MachHeader64};
 
 /// Validate the complete declared command table before reading any command
 /// payload. The returned prefix includes the header and ends at sizeofcmds.

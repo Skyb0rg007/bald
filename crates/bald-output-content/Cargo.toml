@@ -15,7 +15,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-error = { path = "../bald-error" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-types = { path = "../bald-input-cache-types" }

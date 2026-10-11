@@ -11,7 +11,7 @@ bald-error = { path = "../bald-error" }
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }

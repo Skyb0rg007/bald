@@ -1,7 +1,7 @@
-//! x86-64 relocation names for diagnostics, kept out of `bald-elf`, whose
+//! x86-64 relocation names for diagnostics, kept out of `bald-elf-types`, whose
 //! size the targets share.
 
-use bald_elf::{
+use bald_elf_types::{
     R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
     R_X86_64_CODE_4_GOTPC32_TLSDESC, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF,
     R_X86_64_CODE_5_GOTPC32_TLSDESC, R_X86_64_CODE_5_GOTPCRELX, R_X86_64_CODE_5_GOTTPOFF,

@@ -9,7 +9,7 @@ bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-output-policy = { path = "../bald-output-policy" }
 bald-args-common = { path = "../bald-args-common" }
 anyhow.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }
 bald-output-populate = { path = "../bald-output-populate" }
 bald-input-types = { path = "../bald-input-types" }
@@ -22,3 +22,6 @@ rayon.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-input-arena-seed = { path = "../bald-input-arena-seed" }

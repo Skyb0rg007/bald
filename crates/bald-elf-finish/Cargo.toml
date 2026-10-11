@@ -28,7 +28,7 @@ bald-script-sections = { path = "../bald-script-sections" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-arm-cmse = { path = "../bald-arm-cmse" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-diagnostics = { path = "../bald-elf-diagnostics" }
 bald-elf-driver-state = { path = "../bald-elf-driver-state" }
 bald-elf-memory = { path = "../bald-elf-memory" }

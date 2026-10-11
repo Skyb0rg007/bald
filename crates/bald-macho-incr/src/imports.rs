@@ -42,7 +42,7 @@ fn exports(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) 
             bald_macho_dylib::parse_dylib_bytes(
                 &path.display().to_string(),
                 data,
-                bald_macho::CPU_TYPE_ARM64,
+                bald_macho_types::CPU_TYPE_ARM64,
             )
             .ok()
         }

@@ -618,7 +618,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
                 slots: layout.image.incremental
                     && matches!(
                         layout.target.arch,
-                        bald_elf::Arch::X86_64 | bald_elf::Arch::X86
+                        bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
                     ),
                 merge_writes: &layout.sections.merge_writes,
                 prepared_output,

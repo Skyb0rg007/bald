@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_args_elf::{UndefAction, Unresolved};
-use bald_elf::{SHF_ALLOC, STT_TLS};
+use bald_elf_types::{SHF_ALLOC, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};

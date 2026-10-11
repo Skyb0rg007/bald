@@ -10,7 +10,7 @@ use rustc_hash::FxHashMap;
 
 use bald_args_diagnostics::symbol_name;
 use bald_dynamic::SharedObject;
-use bald_elf::{SHF_TLS, SHN_ABS, STT_NOTYPE, STT_TLS};
+use bald_elf_types::{SHF_TLS, SHN_ABS, STT_NOTYPE, STT_TLS};
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Global, tls_mismatch};
 

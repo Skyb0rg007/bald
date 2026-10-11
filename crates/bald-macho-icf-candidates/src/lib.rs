@@ -1,8 +1,8 @@
-use bald_macho::{MH_SUBSECTIONS_VIA_SYMBOLS, N_WEAK_REF, RelocationInfo};
 use bald_macho_atoms::splittable;
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
+use bald_macho_types::{MH_SUBSECTIONS_VIA_SYMBOLS, N_WEAK_REF, RelocationInfo};
 use rayon::prelude::*;
 
 use bald_macho_icf_types::{Candidates, RefinementTarget, hash, hash_bytes};

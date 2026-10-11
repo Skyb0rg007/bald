@@ -13,7 +13,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 bald-veneer-routes = { path = "../bald-veneer-routes" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-sparc64-plt = { path = "../bald-elf-sparc64-plt" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

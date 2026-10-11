@@ -2,7 +2,6 @@
 
 use anyhow::{Context, Result};
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_macho::{INDIRECT_SYMBOL_LOCAL, N_EXT, N_WEAK_DEF};
 use bald_macho_commands::{
     CommandHeader, CommandInputs, CommandLinkedit, CommandSegments, write_header_and_commands,
 };
@@ -15,6 +14,7 @@ use bald_macho_link_util::find_uuid_field;
 use bald_macho_linkedit::{LinkeditLayout, LinkeditPayload};
 use bald_macho_map::{MapInputs, render_map};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
+use bald_macho_types::{INDIRECT_SYMBOL_LOCAL, N_EXT, N_WEAK_DEF};
 use bald_macho_write::{BuiltSymtab, SymtabInputs, build_symtab};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
@@ -147,7 +147,7 @@ impl PendingSignature {
     /// The bytes `complete_signature` writes: whole hashing pages holding the
     /// UUID field, and the signature. Every other byte is final already.
     pub fn deferred(&self, image: &[u8]) -> [std::ops::Range<usize>; 2] {
-        let page = 1usize << bald_macho::CS_PAGE_SIZE_LOG2;
+        let page = 1usize << bald_macho_types::CS_PAGE_SIZE_LOG2;
         let uuid = find_uuid_field(image).map_or(0..0, |field| {
             let start = field / page * page;
             start
@@ -238,7 +238,7 @@ pub fn emit(
     phase: &mut dyn FnMut(&str),
 ) -> Result<EmitOutput> {
     let mut image = std::mem::take(&mut input.image.output);
-    let page = 1usize << bald_macho::CS_PAGE_SIZE_LOG2;
+    let page = 1usize << bald_macho_types::CS_PAGE_SIZE_LOG2;
     let split = (32 + input.config.sizeofcmds as usize)
         .next_multiple_of(page)
         .min(image.len());
@@ -390,7 +390,7 @@ fn emit_parts(
     // Given the output, the link-edit data before the symbol table is
     // written, and its pages hashed, while the table is built: it is final,
     // and on a debug Rust link the export trie alone is 30 MB.
-    let page_size = 1usize << bald_macho::CS_PAGE_SIZE_LOG2;
+    let page_size = 1usize << bald_macho_types::CS_PAGE_SIZE_LOG2;
     // An incremental image orders its link-edit data differently (see
     // `LinkeditLayout::new`), which the early write does not handle.
     let incremental = options.commands.header.incremental;

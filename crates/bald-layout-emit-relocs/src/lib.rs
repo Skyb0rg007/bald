@@ -3,7 +3,7 @@
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_elf::{Arch, SHF_INFO_LINK, SHT_REL, SHT_RELA};
+use bald_elf_types::{Arch, SHF_INFO_LINK, SHT_REL, SHT_RELA};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};

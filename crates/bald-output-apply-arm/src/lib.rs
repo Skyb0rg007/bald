@@ -12,7 +12,6 @@
 
 use anyhow::Result;
 
-use bald_elf::R_ARM_ABS32;
 use bald_elf_arm::encode::write as encode;
 use bald_elf_arm::{
     Field, R_ARM_BASE_PREL, R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_GOTOFF32,
@@ -23,6 +22,7 @@ use bald_elf_arm::{
     R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32,
     R_ARM_TLS_LDM32, R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX, load, store,
 };
+use bald_elf_types::R_ARM_ABS32;
 
 const ARM_NOP: u32 = 0xe320_f000;
 /// `nop.w`, as the word its two halfwords make.

@@ -12,7 +12,7 @@ anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-input-storage = { path = "../bald-input-storage" }

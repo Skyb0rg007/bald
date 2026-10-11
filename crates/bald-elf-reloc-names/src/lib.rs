@@ -1,6 +1,6 @@
 //! Relocation names for diagnostics on every ELF target.
 
-use bald_elf::Arch;
+use bald_elf_types::Arch;
 
 /// `rtype`'s name on `arch`. Targets reuse the same numbers for unrelated
 /// relocations, so naming one with another target's table misleads.
@@ -25,8 +25,8 @@ pub fn rtype_name(arch: Arch, rtype: u32) -> String {
             aarch64_name(rtype).map_or_else(|| format!("R_AARCH64_<{rtype}>"), str::to_owned)
         }
         Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => match rtype {
-            bald_elf::R_RISCV_32 => "R_RISCV_32".to_owned(),
-            bald_elf::R_RISCV_64 => "R_RISCV_64".to_owned(),
+            bald_elf_types::R_RISCV_32 => "R_RISCV_32".to_owned(),
+            bald_elf_types::R_RISCV_64 => "R_RISCV_64".to_owned(),
             _ => format!("R_RISCV_<{rtype}>"),
         },
     }
@@ -37,7 +37,7 @@ fn aarch64_name(rtype: u32) -> Option<&'static str> {
     macro_rules! names {
         ($($name:ident),* $(,)?) => {
             match rtype {
-                $(bald_elf::$name => Some(stringify!($name)),)*
+                $(bald_elf_types::$name => Some(stringify!($name)),)*
                 _ => None,
             }
         };

@@ -40,8 +40,25 @@ def run(*args, ok=True):
 
 
 MEMORY64_NODE_FLAGS = ['--experimental-wasm-memory64'] if '--experimental-wasm-memory64' in run(NODE, '--v8-options').stdout else []
-MEMORY64_INITIAL = '4n' if run(NODE, *MEMORY64_NODE_FLAGS, '-e',
-    "new WebAssembly.Memory({initial:4n,address:'i64'})", ok=False).returncode == 0 else '4'
+# Older V8 uses `index`, while newer engines use `address`. Unknown
+# descriptor fields are silently ignored, so construction alone does not
+# prove that we got a memory64. Instantiate a tiny memory64 import instead.
+MEMORY64_PROPERTY, MEMORY64_INITIAL = json.loads(run(NODE, *MEMORY64_NODE_FLAGS, '-e', '''
+const module = new WebAssembly.Module(Uint8Array.from([
+    0,97,115,109,1,0,0,0,2,15,1,3,101,110,118,6,109,101,109,111,114,121,2,4,1]));
+for (const property of ['address', 'index']) {
+    for (const initial of [4n, 4]) {
+        try {
+            const memory = new WebAssembly.Memory({initial, [property]:'i64'});
+            new WebAssembly.Instance(module, {env:{memory}});
+            console.log(JSON.stringify([property, typeof initial === 'bigint' ? '4n' : '4']));
+            process.exit(0);
+        } catch (_) {}
+    }
+}
+throw Error('Node cannot instantiate imported wasm64 memory');
+''').stdout)
+MEMORY64_DESCRIPTOR = MEMORY64_PROPERTY + ":'i64'"
 
 
 def llvm_major(tool):
@@ -387,7 +404,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('IMPORTS', imports).replace(
 const host = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[2]))).exports;
 const module = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
 const wide=MEMORY64, ptr=n=>wide?BigInt(n):n, type=wide?'i64':'i32';
-const memory = new WebAssembly.Memory({initial:wide?MEMORY64_INITIAL:4,...(wide?{address:'i64'}:{})});
+const memory = new WebAssembly.Memory({initial:wide?MEMORY64_INITIAL:4,...(wide?{MEMORY64_DESCRIPTOR}:{})});
 new Uint8Array(memory.buffer).fill(INITIAL_FILL);
 const table = new WebAssembly.Table({initial:128, element:'anyfunc'});
 table.set(1,host.callback);
@@ -414,7 +431,7 @@ function load(base,tableBase) {
  return e;
 }
 const a=load(4096,16),b=load(8192,32);
-console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).replace('OVERRIDES',overrides).replace('MEMORY64_INITIAL',MEMORY64_INITIAL).replace('MEMORY64',str(memory64).lower()).replace('INITIAL_FILL',str(initial_fill))
+console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).replace('OVERRIDES',overrides).replace('MEMORY64_INITIAL',MEMORY64_INITIAL).replace('MEMORY64_DESCRIPTOR',MEMORY64_DESCRIPTOR).replace('MEMORY64',str(memory64).lower()).replace('INITIAL_FILL',str(initial_fill))
         return json.loads(run(NODE, *(MEMORY64_NODE_FLAGS if memory64 else []), '-e', js, path, host).stdout)
 
     def test_pie_entry_and_local_binding(self):
@@ -537,11 +554,11 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             ''','-fPIC','-mbulk-memory',*(['--target=wasm64'] if wide else []))
             imports='''(()=>{
                 const wide=WIDE, ptr=n=>wide?BigInt(n):n;
-                const memory=new WebAssembly.Memory({initial:wide?MEMORY64_INITIAL:4,...(wide?{address:'i64'}:{})});
+                const memory=new WebAssembly.Memory({initial:wide?MEMORY64_INITIAL:4,...(wide?{MEMORY64_DESCRIPTOR}:{})});
                 new Uint8Array(memory.buffer).fill(0x55);
                 return {env:{memory,__memory_base:ptr(4096),__table_base:ptr(1),__table_base32:1,
                     __stack_pointer:new WebAssembly.Global({value:wide?'i64':'i32',mutable:true},ptr(65536))}};
-            })()'''.replace('WIDE',str(wide).lower()).replace('MEMORY64_INITIAL',MEMORY64_INITIAL)
+            })()'''.replace('WIDE',str(wide).lower()).replace('MEMORY64_INITIAL',MEMORY64_INITIAL).replace('MEMORY64_DESCRIPTOR',MEMORY64_DESCRIPTOR)
             for partial in [False,True]:
                 inputs=[self.partial([obj])] if partial else [obj]
                 for linker in [BINARY,LLD]:
@@ -1444,7 +1461,7 @@ helper:
                     *(['--target=wasm64'] if wide else []),'-mbulk-memory' if bulk else '-mno-bulk-memory')
                 for linker in [BINARY,LLD]:
                     out=self.link([obj],'--export=result','--import-memory',*(['-mwasm64'] if wide else []),linker=linker)
-                    imports='(()=>{const memory=new WebAssembly.Memory({initial:'+(MEMORY64_INITIAL+",address:'i64'" if wide else '4')+'});new Uint8Array(memory.buffer).fill(0x55);return {env:{memory}}})()'
+                    imports='(()=>{const memory=new WebAssembly.Memory({initial:'+(MEMORY64_INITIAL+','+MEMORY64_DESCRIPTOR if wide else '4')+'});new Uint8Array(memory.buffer).fill(0x55);return {env:{memory}}})()'
                     self.assertEqual(self.execute(out,'e.result()',imports),42)
                     if bulk:self.assertLess(out.stat().st_size,2000)
                     else:self.assertGreater(out.stat().st_size,65536)
@@ -1701,6 +1718,42 @@ helper:
                         '--max-memory=80003',*(['-mwasm64'] if wide else []),
                         *(['--import-memory'] if imported else []),linker=linker)
                     self.assertEqual(memory_limits(out,imported),(9+(4 if wide else 0),70001,80003,0))
+            if not wide:
+                out=self.link([obj],'--export=result','--page-size=1',
+                    '--initial-memory=4294967295','--max-memory=4294967295')
+                self.assertEqual(memory_limits(out,False),(9,4294967295,4294967295,0))
+
+    def test_memory_limits_reject_unencodable_and_implicit_maximum_overflows(self):
+        for wide, variants in [
+            (False, [
+                ['--page-size=1','--initial-memory=4294967296'],
+                ['--page-size=1','--max-memory=4294967296'],
+                ['--page-size=1','--initial-memory=4294967296','--no-growable-memory'],
+            ]),
+            (True, [
+                ['--shared-memory','--initial-memory=17179934720'],
+                ['--shared-memory','--initial-heap=17179869184'],
+            ]),
+        ]:
+            obj=self.obj('memory_limits_'+str(wide),'int result(void){return 42;}',
+                '-matomics','-mbulk-memory',*(['--target=wasm64'] if wide else []))
+            for flags in variants:
+                for imported in [False,True]:
+                    with self.subTest(wide=wide,flags=flags,imported=imported):
+                        out=self.dir/'invalid-memory.wasm'
+                        out.write_bytes(b'preserved output')
+                        p=run(BINARY,'--no-entry','--export=result',obj,*flags,
+                            *(['--import-memory'] if imported else []),'-o',out,ok=False)
+                        self.assertNotEqual(p.returncode,0,p.stderr)
+                        self.assertIn('memory',p.stderr)
+                        self.assertNotIn('panicked',p.stderr)
+                        self.assertEqual(out.read_bytes(),b'preserved output')
+
+        # The implicit wasm64 shared maximum itself remains valid. Validate
+        # without instantiating, so this test allocates no 16 GiB memory.
+        out=self.link([obj],'--export=result','--shared-memory','--initial-memory=17179869184')
+        self.assertEqual(run(NODE,*MEMORY64_NODE_FLAGS,'-e',
+            'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',out).stdout.strip(),'true')
 
     def test_build_ids(self):
         import hashlib

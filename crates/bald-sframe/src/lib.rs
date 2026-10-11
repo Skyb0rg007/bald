@@ -14,7 +14,7 @@
 //! addresses are.
 
 use anyhow::{Context, Result, bail};
-use bald_elf::{Arch, R_AARCH64_PREL32, R_X86_64_PC32};
+use bald_elf_types::{Arch, R_AARCH64_PREL32, R_X86_64_PC32};
 use bald_input_types::{FileRef, InputSectionId, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, Placement};

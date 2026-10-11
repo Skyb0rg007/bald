@@ -21,7 +21,7 @@
 //! are planned before the scan, so it sees their final sizes, and shrink
 //! with the thunk groups.
 
-use bald_elf::SHF_ALLOC;
+use bald_elf_types::SHF_ALLOC;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};

@@ -42,7 +42,7 @@ pub struct PostResolutionRequest<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub archive_counts: &'a [(String, usize, usize)],
-    pub arch: bald_elf::Arch,
+    pub arch: bald_elf_types::Arch,
     pub resolution: &'a mut resolve::Resolution<'link>,
     pub discarded: &'a mut [Option<Vec<bool>>],
 }
@@ -67,7 +67,7 @@ pub fn apply(
             if matches!(global.def, resolve::Definition::Common { .. }) {
                 global.def = resolve::Definition::Dynamic {
                     source: resolve::DynamicSource::UNRESOLVED,
-                    sym_type: bald_elf::STT_OBJECT,
+                    sym_type: bald_elf_types::STT_OBJECT,
                     size: 0,
                     weak: false,
                 };
@@ -138,7 +138,7 @@ fn compute_icf(
     dsos: &[bald_dynamic::SharedObject<'_>],
     resolution: &resolve::Resolution<'_>,
     discarded: &mut [Option<Vec<bool>>],
-    arch: bald_elf::Arch,
+    arch: bald_elf_types::Arch,
 ) -> Result<Vec<SectionFold>> {
     if options.mode == IcfArg::None || options.relocatable {
         return Ok(Vec::new());
@@ -217,7 +217,7 @@ fn exported_sections(
     if let Some(list) = options.dynamic_list {
         exported.extend(resolution.globals.iter().filter_map(|global| {
             let (section, sym_type) = section_of(global)?;
-            list.matches(global.name, sym_type == bald_elf::STT_OBJECT)
+            list.matches(global.name, sym_type == bald_elf_types::STT_OBJECT)
                 .then_some(section)
         }));
     }

@@ -1,9 +1,9 @@
 use rustc_hash::FxHashMap;
 
-use bald_macho::{ARM64_RELOC_ADDEND, RelocationInfo, S_ATTR_NO_DEAD_STRIP};
 use bald_macho_core::Arch;
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, SymbolId};
 use bald_macho_input::MachoObject;
+use bald_macho_types::{ARM64_RELOC_ADDEND, RelocationInfo, S_ATTR_NO_DEAD_STRIP};
 use bald_ragged_table::RaggedTable;
 
 const CU_RECORD: u64 = 32;

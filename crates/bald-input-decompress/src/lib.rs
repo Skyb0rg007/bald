@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, anyhow, bail};
-use bald_elf::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_COMPRESSED, SHT_NOBITS};
 use bald_elf_abi::Shdr;
+use bald_elf_types::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_COMPRESSED, SHT_NOBITS};
 use bald_input_storage::LinkStorage;
 
 /// Decompress one section's raw file contents. Modern form: an Elf64_Chdr

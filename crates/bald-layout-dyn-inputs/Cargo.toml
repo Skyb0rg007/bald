@@ -20,7 +20,7 @@ bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
 bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
 bald-reloc = { path = "../bald-reloc" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
 
 [lints]

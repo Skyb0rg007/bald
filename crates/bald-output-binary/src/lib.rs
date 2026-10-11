@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use bald_elf::SHF_ALLOC;
+use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::OutputSection;
 use std::path::Path;
 /// `path` is where the ELF image is now: its working file while staged.

@@ -1,14 +1,14 @@
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
-use bald_macho::{
+use bald_macho_core::{OutSec, checked_align_up};
+use bald_macho_ids::OutputSectionId;
+use bald_macho_names::{NameId, NameTable};
+use bald_macho_types::{
     S_ATTR_NO_DEAD_STRIP, S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, S_CSTRING_LITERALS,
     S_INIT_FUNC_OFFSETS, S_LITERAL_POINTERS, S_NON_LAZY_SYMBOL_POINTERS, S_REGULAR, S_SYMBOL_STUBS,
     S_THREAD_LOCAL_VARIABLE_POINTERS, S_ZEROFILL,
 };
-use bald_macho_core::{OutSec, checked_align_up};
-use bald_macho_ids::OutputSectionId;
-use bald_macho_names::{NameId, NameTable};
 
 pub mod boundaries;
 

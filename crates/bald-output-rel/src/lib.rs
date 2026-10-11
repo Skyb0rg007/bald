@@ -9,13 +9,13 @@
 //! the surviving copy is emitted without its SHT_GROUP wrapper.
 
 use anyhow::{Context, Result, bail};
-use bald_elf::{
+use bald_elf_abi::{Ehdr, Ehdr32, Rela, Shdr, Shdr32, Sym32, put_reloc32};
+use bald_elf_types::{
     Arch, EI_OSABI, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_REL,
     EV_CURRENT, GRP_COMDAT, NT_GNU_PROPERTY_TYPE_0, SHF_EXECINSTR, SHF_GROUP, SHF_INFO_LINK,
     SHF_LINK_ORDER, SHN_LORESERVE, SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA,
     SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
-use bald_elf_abi::{Ehdr, Ehdr32, Rela, Shdr, Shdr32, Sym32, put_reloc32};
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
@@ -961,7 +961,7 @@ fn swap_tables(bin: &Bin<'_>, plan: &RelPlan, layout: &OutputLayout, out: &mut [
     }
     // No big-endian target has program properties to merge into a note.
     debug_assert!(bin.metadata.gnu_property.is_none());
-    out[bald_elf::EI_DATA] = bald_elf::ELFDATA2MSB;
+    out[bald_elf_types::EI_DATA] = bald_elf_types::ELFDATA2MSB;
     Ok(())
 }
 

@@ -8,8 +8,10 @@
 //! no GOT entry and leaves the call's symbol alone) and the applier decide
 //! with the same function, so they cannot disagree.
 
-use bald_elf::{R_386_GOT32, R_386_GOT32X, R_386_PC32, R_386_PLT32, R_386_TLS_GD, R_386_TLS_LDM};
 use bald_elf_abi::Rela;
+use bald_elf_types::{
+    R_386_GOT32, R_386_GOT32X, R_386_PC32, R_386_PLT32, R_386_TLS_GD, R_386_TLS_LDM,
+};
 
 /// How the sequence calls `___tls_get_addr`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 
 /// The code-signing page size, which the overlay's pages match.
-pub const PAGE: u64 = 1 << bald_macho::CS_PAGE_SIZE_LOG2;
+pub const PAGE: u64 = 1 << bald_macho_types::CS_PAGE_SIZE_LOG2;
 
 pub struct Overlay<'a> {
     file: &'a File,

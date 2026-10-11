@@ -8,7 +8,7 @@ memchr.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-dynamic = { path = "../bald-dynamic" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-input-elf32 = { path = "../bald-input-elf32" }

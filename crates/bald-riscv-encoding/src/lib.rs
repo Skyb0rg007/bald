@@ -4,7 +4,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use bald_elf::{R_RISCV_GOT_HI20, R_RISCV_PCREL_HI20, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20};
+use bald_elf_types::{
+    R_RISCV_GOT_HI20, R_RISCV_PCREL_HI20, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20,
+};
 
 /// Set a U-type immediate, including the carry for a signed low 12-bit part.
 #[inline(always)]

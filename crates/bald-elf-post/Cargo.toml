@@ -7,7 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-binary-read = { path = "../bald-binary-read" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-input-decompress = { path = "../bald-input-decompress" }
 bald-output-debug-split = { path = "../bald-output-debug-split" }
 bald-output-gdb-index = { path = "../bald-output-gdb-index" }

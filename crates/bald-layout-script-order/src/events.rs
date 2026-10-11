@@ -1,4 +1,4 @@
-use bald_elf::SHF_ALLOC;
+use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::Event;
 use bald_script_sections::{Command, Sections};

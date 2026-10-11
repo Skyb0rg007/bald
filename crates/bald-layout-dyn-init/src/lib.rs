@@ -1,7 +1,7 @@
 //! The lifecycle and flag entries of `.dynamic`: DT_INIT, DT_FINI and
 //! their arrays, and DT_FLAGS/DT_FLAGS_1.
 
-use bald_elf::{Arch, DF_1_NOW, DF_1_PIE, DF_BIND_NOW, DF_STATIC_TLS, DF_SYMBOLIC};
+use bald_elf_types::{Arch, DF_1_NOW, DF_1_PIE, DF_BIND_NOW, DF_STATIC_TLS, DF_SYMBOLIC};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{GotEntry, GotTable};

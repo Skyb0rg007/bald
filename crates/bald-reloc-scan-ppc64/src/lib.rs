@@ -14,7 +14,6 @@
 pub mod calls;
 
 use anyhow::Result;
-use bald_elf::{STT_FUNC, STT_GNU_IFUNC};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::{
     Abi, R_PPC64_ADDR14, R_PPC64_ADDR14_BRNTAKEN, R_PPC64_ADDR14_BRTAKEN, R_PPC64_ADDR16,
@@ -44,6 +43,7 @@ use bald_elf_ppc64::{
     R_PPC64_TPREL34, STO_PPC64_LOCAL_MASK, rtype_name,
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
+use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};

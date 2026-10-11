@@ -27,7 +27,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         // -Bgroup: the loader resolves this object's references inside
         // its own dependency group first.
-        "-Bgroup" => state.elf_link.z.flags.dt_flags_1 |= bald_elf::DF_1_GROUP,
+        "-Bgroup" => state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP,
         // A linker optimization level. Only branch-to-branch follows it, as
         // lld's does (from -O2); everything else is always at its best.
         "-O" => state.optimization.opt_level = Some(opt_level(next("-O")?)?),

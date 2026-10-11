@@ -11,7 +11,7 @@ anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
 bald-input-types = { path = "../bald-input-types" }
-bald-macho = { path = "../bald-macho" }
+bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-names = { path = "../bald-macho-names" }

@@ -1,0 +1,704 @@
+//! Shared native invocation setup, reporting, and output lifecycle.
+
+use bald_args as args;
+use bald_args_diagnostics::Diagnostics;
+use bald_args_types::Args;
+use bald_elf_types::Arch as ElfArch;
+use bald_error::ErrorKind;
+use bald_fast_relink_probe::direct_input_paths;
+use bald_input_format::{Detection, InputFormat, detect_with_elf_arch};
+use bald_output_io::OutputTransaction;
+use bald_pool as pool;
+use bald_process_lifetime::LinkLifetime;
+use bald_subprocess as subprocess;
+use bald_timing::Timer;
+
+use bald_native_types::{
+    CliFailure, Completion, Invocation, LinkExecution, LinkRequest, LinkRuntime, NativeBackend,
+};
+
+/// Run one link with the expanded command line `argv` (no program name).
+pub fn link(
+    argv: &[&str],
+    invocation: Invocation,
+    target: Option<InputFormat>,
+    backend: &impl NativeBackend,
+) -> Result<Completion, CliFailure> {
+    // The last of these colours this link's errors.
+    let color = argv
+        .iter()
+        .rev()
+        .find_map(|arg| match *arg {
+            "--color-diagnostics" => Some(true),
+            "--no-color-diagnostics" => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false);
+    run(argv, invocation, color, target, backend).map_err(|failure| failure.with_color(color))
+}
+
+fn run(
+    argv: &[&str],
+    invocation: Invocation,
+    color: bool,
+    target: Option<InputFormat>,
+    backend: &impl NativeBackend,
+) -> Result<Completion, CliFailure> {
+    let one_shot = invocation.is_one_shot();
+    let timing_start = invocation.start();
+    let diagnostics = Diagnostics::default();
+    let mut parsed = match args::parse_with_diagnostics(&diagnostics, argv.iter().copied()) {
+        Ok(std::ops::ControlFlow::Continue(args)) => args,
+        Ok(std::ops::ControlFlow::Break(text)) => {
+            use std::io::Write as _;
+            if let Err(error) = std::io::stdout().lock().write_all(text.as_bytes()) {
+                return Err(CliFailure::categorized(
+                    ErrorKind::Environment,
+                    anyhow::Error::new(error).context("cannot write command output"),
+                    1,
+                ));
+            }
+            return Ok(Completion::default());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if !one_shot {
+        // Only a one-shot process may fork or leave through a quick exit.
+        parsed.common.fork = false;
+        parsed.common.quick_exit = false;
+    }
+    let redirect = bald_special_output::redirect(&mut parsed.common.output);
+    let worker_environment = bald_env::workers();
+    if worker_environment.invalid() {
+        return Err(invalid_worker_count());
+    }
+    // --verbose: the banner first, then every open the link attempts.
+    if parsed.elf.linking.verbose {
+        eprintln!("bald {}", env!("CARGO_PKG_VERSION"));
+    }
+    // --dependency-file: the linker is the only one who knows which archive
+    // a -l resolved to, so the recording starts before any input is opened.
+    // --reproduce needs the same list, for the same reason.
+    let record_dependencies =
+        parsed.common.dependency_file.is_some() || parsed.common.reproduce.is_some();
+    // --remap-inputs: installed before the first open, since that is what it
+    // rewrites.
+    let input_remap = parsed.elf.optimization.input_remap();
+    // The argument hashes key only the relink cache, and hashing a large
+    // command line costs milliseconds (Chrome: 1.9 MB), so skip it when the
+    // cache is off.
+    let cache_mode = bald_env::cache(parsed.common.chroot.is_some() || redirect.is_some());
+    let hash_arguments = !matches!(cache_mode, bald_env::CacheMode::Disabled);
+    let exe_arg_identity = hash_arguments
+        .then(bald_relink_args::exe_identity)
+        .flatten();
+    // RUSAGE_SELF resets in a forked child while the phase wall clock starts
+    // at process entry, so capture pre-fork usage for the first phase.
+    let capture_resources = parsed.common.stats || parsed.common.time_trace.is_some();
+    #[cfg(unix)]
+    let pre_fork_usage = (parsed.common.fork && capture_resources).then(bald_timing::own_usage);
+    #[cfg(windows)]
+    let pre_fork_usage: Option<bald_timing::Usage> = None;
+
+    let arena_counter =
+        capture_resources.then(|| std::sync::Arc::new(bald_arena_counter::ArenaCounter::new()));
+
+    // Fork before any threads exist: the parent returns to the build system
+    // the moment the output is written; teardown happens in the child.
+    let done_fd = if parsed.common.fork {
+        subprocess::fork_early_exit(&parsed.common.output)
+    } else {
+        None
+    };
+    let pre_fork_usage = done_fd.is_some().then_some(pre_fork_usage).flatten();
+    let mut timer = Timer::new(
+        parsed.common.stats,
+        parsed.common.time_trace.is_some(),
+        timing_start,
+        pre_fork_usage,
+        arena_counter.clone(),
+    );
+    // Pools are built after the fork (threads do not survive it). Building
+    // one costs more than a small project's whole null link, so below the
+    // cutoff the pool waits until the fast-relink check has run. The cutoff
+    // sits under the cache proof's own parallel threshold, so the serial check
+    // cannot start Rayon's lazy global pool first.
+    let defer_pool = bald_performance_policy::fast_relink::PRODUCTION
+        .defer_pool_before_check(parsed.common.inputs.len());
+    // /MACHINE is an explicit PE target whose library inputs may need
+    // /LIBPATH lookup before any object is available to inspect.
+    let (detection, elf_arch) = if parsed.pe.machine.is_some()
+        || parsed.pe.lto_library.is_some()
+        || parsed.pe.lto_cache.is_some()
+    {
+        (Detection::Recognized(InputFormat::Coff), None)
+    } else {
+        detect_with_elf_arch(
+            parsed.common.chroot.as_deref(),
+            &parsed.common.inputs,
+            &parsed.pe.definitions,
+        )
+    };
+    // RISC-V relaxation alternates serial planning with short parallel
+    // assignment bursts. Skip epoch pinning for empty queues between those bursts.
+    let riscv64_input = elf_arch.is_some_and(ElfArch::is_riscv);
+    let input_format = match detection {
+        Detection::Recognized(format) => format,
+        // Plain text may be a GNU linker script, which the ELF input layer
+        // recognizes.
+        Detection::Unknown { .. } => target.unwrap_or(InputFormat::Elf),
+        Detection::Unreadable(error) => {
+            // PE-only options are diagnosed ahead of the I/O error.
+            if bald_driver_reports::uses_pe_only_options(&parsed) {
+                return Err(CliFailure::categorized(
+                    ErrorKind::UnsupportedFeature,
+                    bald_driver_reports::pe_only_options_error(&parsed),
+                    1,
+                ));
+            }
+            let (path, source) = error.into_parts();
+            let source = anyhow::Error::new(source).context(format!(
+                "cannot read input {} while detecting its format",
+                path.display()
+            ));
+            return Err(CliFailure::categorized(ErrorKind::Environment, source, 1));
+        }
+        Detection::AmbiguousBitcode { path } => {
+            if let Some(target) = target {
+                target
+            } else if parsed.macho.lto_library.is_some() || parsed.macho.arch.is_some() {
+                InputFormat::Macho
+            } else if !parsed.pe.definitions.is_empty() {
+                InputFormat::Coff
+            } else if parsed.elf.linking.plugin.is_some() {
+                InputFormat::Elf
+            } else {
+                return Err(CliFailure::categorized(
+                    ErrorKind::InvalidInvocation,
+                    anyhow::anyhow!(
+                        "cannot infer the target object format of raw LLVM bitcode {}; pass the target backend's plugin or architecture option",
+                        path.display()
+                    ),
+                    1,
+                ));
+            }
+        }
+    };
+    if let Some(target) = target
+        && target != input_format
+    {
+        return Err(CliFailure::categorized(
+            ErrorKind::InvalidInvocation,
+            anyhow::anyhow!("this executable links {target:?} inputs; detected {input_format:?}"),
+            1,
+        ));
+    }
+    let elf_input = input_format == InputFormat::Elf;
+    let pe_route = (cfg!(windows) && input_format == InputFormat::Coff)
+        .then(|| {
+            pool::pe_route(
+                worker_environment,
+                parsed.common.threads,
+                parsed.common.inputs.len(),
+            )
+        })
+        .flatten();
+    let defer_pool = defer_pool && pe_route.is_none();
+    let layout_tuning = if elf_input {
+        let environment = bald_env::layout();
+        bald_layout_options::Tuning {
+            aarch64_branch_range: environment.aarch64_branch_range,
+        }
+    } else {
+        bald_layout_options::Tuning::default()
+    };
+    // Mach-O uses the estimate only to size the initial pool; when the width
+    // is fixed, skip the up to 64 stats it costs.
+    let fixed_macho_pool = input_format == InputFormat::Macho
+        && (!pool::allows_automatic_route(worker_environment, parsed.common.threads)
+            || pool::threads(worker_environment, parsed.common.threads) <= 4);
+    let allow_automatic_route =
+        elf_input && pool::allows_automatic_route(worker_environment, parsed.common.threads);
+    let input_estimate = if defer_pool || fixed_macho_pool || pe_route.is_some() {
+        None
+    } else {
+        Some(bald_elf_estimate::input_bytes_estimate(
+            &parsed.common.inputs,
+            allow_automatic_route,
+        ))
+    };
+    // Large links retain enough metadata to repay huge-page backing; small
+    // links stay on ordinary magazines.
+    let mut full_input_bytes = None;
+    let mut primed_sizes = None;
+    if elf_input
+        && parsed.common.inputs.len() >= 64
+        && input_estimate
+            .and_then(|estimate| estimate.bytes)
+            .is_some_and(|bytes| bytes >= 16 << 20)
+    {
+        // The sampled estimate above stats at most 64 inputs; price them all.
+        primed_sizes = bald_elf_estimate::prime_input_sizes(&parsed.common.inputs);
+        let input_bytes = parsed
+            .common
+            .inputs
+            .iter()
+            .map(|input| bald_elf_estimate::input_size_estimate(primed_sizes.as_ref(), input))
+            .fold(0u64, u64::saturating_add);
+        full_input_bytes = Some(input_bytes);
+        // CPU placement, memory advice and the allocator are the process's:
+        // only a one-shot link sets their policy.
+        if allow_automatic_route && one_shot {
+            pool::prefer_output_placement(
+                input_bytes,
+                parsed.common.inputs.len(),
+                &parsed.common.output,
+            );
+        }
+        if one_shot {
+            bald_memory_advice::configure(input_bytes);
+            bald_bumpalloc::prefer_huge_pages();
+        }
+    }
+    let sized_threads = parsed.common.threads.or_else(|| {
+        pool::full_input_single_workers(
+            worker_environment,
+            None,
+            full_input_bytes,
+            parsed.common.inputs.len(),
+        )
+    });
+    let automatic_route = input_estimate.and_then(|estimate| {
+        elf_input
+            .then(|| {
+                (allow_automatic_route && !estimate.small_dynamic_link)
+                    .then(|| {
+                        pool::automatic_route(
+                            worker_environment,
+                            sized_threads,
+                            parsed.common.inputs.len(),
+                            estimate.bytes,
+                            &parsed.common.output,
+                        )
+                    })
+                    .flatten()
+                    .or_else(|| {
+                        pool::explicit_wide_route(
+                            worker_environment,
+                            sized_threads,
+                            parsed.common.inputs.len(),
+                            estimate.bytes,
+                        )
+                    })
+            })
+            .flatten()
+    });
+    let storage = if one_shot {
+        bald_input_storage::LinkStorage::new_one_shot()
+    } else {
+        bald_input_storage::LinkStorage::new()
+    };
+    let link_storage = LinkLifetime::new(
+        match arena_counter {
+            Some(counter) => storage.with_arena_counter(counter),
+            None => storage,
+        },
+        one_shot,
+    );
+    let link_storage = link_storage.value();
+    let initial_pool = if let Some(route) = pe_route {
+        pool::build(worker_environment, Some(route.bootstrap_workers)).map(Some)
+    } else if fixed_macho_pool && !defer_pool {
+        pool::build(worker_environment, parsed.common.threads).map(Some)
+    } else if let Some(estimate) = input_estimate.filter(|_| automatic_route.is_none()) {
+        let builder = pool::sized_builder(
+            worker_environment,
+            sized_threads,
+            parsed.common.inputs.len(),
+            estimate.bytes,
+            estimate.two_direct_files,
+            estimate.small_dynamic_link,
+        );
+        let short_search = riscv64_input
+            && pool::short_direct_search(
+                estimate.two_direct_files,
+                estimate.bytes,
+                builder.get_num_threads(),
+            );
+        let builder = builder
+            .short_idle_search(short_search)
+            .skip_empty_stealers(riscv64_input);
+        if riscv64_input {
+            let seed = bald_input_arena_seed::riscv_arena_seed(
+                link_storage,
+                &parsed.common.inputs,
+                estimate,
+                builder.get_num_threads(),
+            );
+            let startup_wait = pool::direct_startup_wait(short_search, builder.get_num_threads());
+            pool::build_seeded(builder, seed, true, startup_wait).map(Some)
+        } else {
+            builder.build().map(Some)
+        }
+    } else {
+        Ok(None)
+    };
+    let initial_pool = initial_pool.map_err(|error| {
+        CliFailure::categorized(
+            ErrorKind::Environment,
+            anyhow::Error::new(error).context("cannot create worker pool"),
+            1,
+        )
+    })?;
+    let pe_or_macho = matches!(input_format, InputFormat::Coff | InputFormat::Macho);
+    let hashes = if hash_arguments {
+        bald_relink_args::argument_hashes(
+            argv,
+            direct_input_paths(&parsed.common.inputs),
+            exe_arg_identity,
+            parsed.elf.dynamic.aux_hash,
+            pe_or_macho,
+        )
+    } else {
+        bald_relink_args::ArgumentHashes::default()
+    };
+    let [args_hash, rename_args_hash, churn_args_hash] = if pe_or_macho {
+        let coff = input_format == InputFormat::Coff;
+        bald_relink_args::native_relink_hashes(hashes, coff, !parsed.pe.ignore_env)
+    } else if bald_fast_relink_probe::elf_input_names_matter(
+        parsed.elf.script.script_sections.as_deref(),
+        &parsed.elf.dynamic.exclude_libs,
+        &parsed.elf.optimization.remap_inputs,
+        &parsed.common.inputs,
+    ) {
+        [hashes.strict, hashes.strict, 0]
+    } else {
+        [hashes.strict, hashes.rename, 0]
+    };
+    let cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
+        bald_input_cache_state::open_for_output(
+            link_storage,
+            &cache_mode,
+            &parsed.common.output,
+            args_hash,
+            rename_args_hash,
+            churn_args_hash,
+            input_format == InputFormat::Elf
+                && parsed.elf.linking.incremental
+                && !parsed.common.relocatable
+                && parsed.common.icf == Default::default(),
+        )
+    } else {
+        None
+    };
+    let cache_handles = bald_input_cache_state::CacheHandles::new(cache_session.as_ref());
+    if bald_driver_reports::reports_reading_inputs(&parsed) {
+        bald_input_cache_state::veto_null(cache_handles.recorder());
+    }
+    let input_context = bald_input_load::InputContext::new(
+        link_storage,
+        cache_handles.recorder(),
+        record_dependencies,
+        parsed.elf.linking.verbose,
+        input_remap,
+    )
+    .with_sysroot(parsed.elf.linking.sysroot.as_deref())
+    .with_chroot(parsed.common.chroot.as_deref())
+    .with_read_cutoff(
+        full_input_bytes,
+        initial_pool
+            .as_ref()
+            .map(rayon::ThreadPool::current_num_threads),
+    );
+    let output_transaction = OutputTransaction::default();
+    let execution = LinkExecution {
+        runtime: LinkRuntime {
+            workers: worker_environment,
+            riscv64: riscv64_input,
+            primed_sizes: primed_sizes.as_ref(),
+        },
+        layout_tuning,
+        defer_pool,
+        input_estimate,
+        automatic_route,
+    };
+    let link_result = match initial_pool {
+        Some(pool) => input_context.retain_executor(pool).install(|| {
+            dispatch(
+                backend,
+                LinkRequest {
+                    input_context: &input_context,
+                    diagnostics: &diagnostics,
+                    output_transaction: &output_transaction,
+                    args: &parsed,
+                    timer: &mut timer,
+                    input_format,
+                    pe_route,
+                    execution,
+                    cache_commit: cache_handles.commit(),
+                },
+            )
+        }),
+        None => dispatch(
+            backend,
+            LinkRequest {
+                input_context: &input_context,
+                diagnostics: &diagnostics,
+                output_transaction: &output_transaction,
+                args: &parsed,
+                timer: &mut timer,
+                input_format,
+                pe_route,
+                execution,
+                cache_commit: cache_handles.commit(),
+            },
+        ),
+    };
+    #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
+    let mut handoff = Completion::default();
+    match link_result {
+        Ok(()) => {
+            // A null link or patch read none of the inputs it depends on.
+            if bald_input_cache_state::fast_relink_committed(input_context.cache_read()) {
+                input_context.record_cached_dependencies();
+            }
+            let dependencies = input_context.dependencies();
+            let completion = complete_link(
+                cache_handles.commit(),
+                &diagnostics,
+                &output_transaction,
+                &parsed,
+                argv,
+                &dependencies,
+                timer.samples(),
+                done_fd,
+                redirect.as_ref(),
+            );
+            if let Err(error) = completion {
+                rollback_output_reporting(color, &output_transaction, redirect.as_ref());
+                return Err(error.into());
+            }
+            let outputs = output_transaction.paths();
+            if let Err(error) = output_transaction.commit() {
+                report_boundary_error(color, ErrorKind::Environment, error);
+            }
+            // Working files of earlier links of these outputs killed outright.
+            // Off the caller's path in the forked child; Windows asks the file
+            // system for matching names only.
+            if done_fd.is_some() || cfg!(windows) {
+                bald_output_stage::cleanup::sweep_leftovers(&outputs);
+            }
+            // Delete the renamed-aside previous output only after the parent
+            // is released: freeing its pages is expensive on kernels with
+            // init_on_free, and here it runs in the lingering child.
+            for p in output_transaction.take_superseded() {
+                remove_file_after_success(&p);
+            }
+            let cache_commit = cache_handles.commit();
+            let direct_inputs = if bald_input_cache_state::needs_direct_inputs(cache_commit) {
+                direct_input_paths(&parsed.common.inputs).collect()
+            } else {
+                Vec::new()
+            };
+            // Refresh the relink cache, also off the critical path.
+            // Persistence is best-effort.
+            match bald_input_cache_state::finish_recording(cache_commit, direct_inputs) {
+                Ok(finalized) => {
+                    bald_input_cache_store::persist_best_effort(finalized, done_fd.is_none());
+                }
+                Err(error) => report_boundary_error(color, ErrorKind::InternalInvariant, error),
+            }
+            bald_input_cache_store::finalize_output_best_effort(cache_commit);
+            input_context.run_deferred();
+            if elf_input {
+                let workers = pool::threads(worker_environment, parsed.common.threads);
+                // A quick exit discards the inputs' pages together with its
+                // arenas: one parallel pass instead of two in a row.
+                #[cfg(target_os = "linux")]
+                if parsed.common.quick_exit {
+                    handoff.quick_exit = Some((
+                        link_storage.clone(),
+                        workers,
+                        input_context.exit_input_chunks(),
+                    ));
+                }
+                #[cfg(target_os = "linux")]
+                let handed_off = handoff.quick_exit.is_some();
+                #[cfg(not(target_os = "linux"))]
+                let handed_off = false;
+                if !handed_off {
+                    input_context.discard_input_pages(workers);
+                }
+            }
+        }
+        Err(error) => {
+            rollback_output_reporting(color, &output_transaction, redirect.as_ref());
+            // A failed link is the one worth reproducing, so side reports
+            // are still written.
+            let dependencies = input_context.dependencies();
+            let report_transaction = OutputTransaction::default();
+            if let Err(side) = bald_driver_reports::write_side_reports(
+                &diagnostics,
+                &report_transaction,
+                &parsed,
+                argv,
+                &dependencies,
+                timer.samples(),
+            ) {
+                report_boundary_error(color, ErrorKind::Environment, side);
+                rollback_output_reporting(color, &report_transaction, None);
+            } else if let Err(error) = report_transaction.commit() {
+                report_boundary_error(color, ErrorKind::Environment, error);
+            } else {
+                for path in report_transaction.take_superseded() {
+                    remove_file_after_success(&path);
+                }
+            }
+            return Err(error.into());
+        }
+    }
+    Ok(handoff)
+}
+
+#[cold]
+#[inline(never)]
+fn invalid_worker_count() -> CliFailure {
+    CliFailure::new(bald_error::message(
+        ErrorKind::InvalidInvocation,
+        "invalid RAYON_NUM_THREADS: expected a positive integer",
+    ))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "completion consumes independent reporting and transaction capabilities"
+)]
+fn complete_link(
+    cache_commit: bald_input_cache_state::CacheCommit<'_>,
+    diagnostics: &Diagnostics,
+    output_transaction: &OutputTransaction,
+    args: &Args<'_>,
+    argv: &[&str],
+    dependencies: &[std::path::PathBuf],
+    phases: &[bald_timing::PhaseSample],
+    done_fd: Option<i32>,
+    redirect: Option<&bald_special_output::Redirect>,
+) -> bald_error::Result<()> {
+    use bald_error::ResultExt as _;
+
+    bald_input_cache_state::validate_recording(cache_commit)
+        .with_kind(ErrorKind::InternalInvariant)?;
+    bald_driver_reports::write_side_reports(
+        diagnostics,
+        output_transaction,
+        args,
+        argv,
+        dependencies,
+        phases,
+    )
+    .with_kind(ErrorKind::Environment)?;
+    // Written before the caller is released so the build sees it on completion.
+    if let Some(path) = &args.common.dependency_file {
+        bald_driver_reports::write_dependency_file(
+            path,
+            &args.common.output,
+            dependencies,
+            output_transaction,
+        )
+        .with_kind(ErrorKind::Environment)?;
+    }
+    if args.common.fatal_warnings && diagnostics.warnings() > 0 {
+        let warnings = diagnostics.warnings();
+        return Err(bald_error::message(
+            ErrorKind::MalformedInput,
+            format!("{warnings} warning(s) treated as errors (--fatal-warnings)"),
+        ));
+    }
+    // Rename the finished outputs into place before anything reads them by
+    // name, and before the build system is told the link is done.
+    output_transaction
+        .publish()
+        .with_kind(ErrorKind::Environment)?;
+    if let Some(redirect) = redirect {
+        redirect.finish().with_kind(ErrorKind::Environment)?;
+    }
+    bald_input_cache_store::settle_output_before_release(cache_commit);
+    if let Some(fd) = done_fd {
+        subprocess::notify_parent(fd)
+            .map_err(|error| anyhow::Error::new(error).context("cannot signal completed link"))
+            .with_kind(ErrorKind::Environment)?;
+    }
+    if let Some(redirect) = redirect {
+        redirect.discard();
+    }
+    Ok(())
+}
+
+fn rollback_output_reporting(
+    color: bool,
+    transaction: &OutputTransaction,
+    redirect: Option<&bald_special_output::Redirect>,
+) {
+    if let Some(redirect) = redirect {
+        redirect.discard();
+    }
+    if let Err(error) = transaction.rollback() {
+        report_boundary_error(
+            color,
+            ErrorKind::Environment,
+            error.context("cannot clean up failed output"),
+        );
+    }
+}
+
+fn report_boundary_error(color: bool, default_kind: ErrorKind, error: impl Into<anyhow::Error>) {
+    CliFailure::categorized(default_kind, error, 1)
+        .with_color(color)
+        .report();
+}
+
+/// Successful forked links reach this point after stdout/stderr and the
+/// parent-completion pipe have been closed. Cleanup must remain off the
+/// caller-visible path, and there is deliberately no channel left to report it.
+fn remove_file_after_success(path: &std::path::Path) {
+    let _cleanup_result = std::fs::remove_file(path);
+}
+
+fn dispatch<'arg: 'link, 'link>(
+    backend: &impl NativeBackend,
+    request: LinkRequest<'arg, 'link, '_>,
+) -> bald_error::Result<()> {
+    validate_format_options(request.args, request.input_format)?;
+    backend.link(request)
+}
+
+fn validate_format_options(args: &Args<'_>, input_format: InputFormat) -> bald_error::Result<()> {
+    if !args.elf.script.script_targets.is_empty() && input_format != InputFormat::Elf {
+        return Err(bald_error::message(
+            ErrorKind::UnsupportedFeature,
+            format!(
+                "OUTPUT_FORMAT/OUTPUT_ARCH in a linker script constrains an ELF target; this link is {input_format:?}"
+            ),
+        ));
+    }
+    let script = &args.elf.script;
+    if script.script_sections.is_some() && !script.defsyms_only && input_format != InputFormat::Elf
+    {
+        return Err(bald_error::message(
+            ErrorKind::UnsupportedFeature,
+            "a linker script's SECTIONS command is an ELF feature; this link is not ELF",
+        ));
+    }
+    if let Some(be8) = args.elf.optimization.arm_be8
+        && input_format != InputFormat::Elf
+    {
+        return Err(bald_error::message(
+            ErrorKind::InvalidInvocation,
+            format!(
+                "--be{} applies to big-endian ARM ELF only; this link is {input_format:?}",
+                if be8 { 8 } else { 32 }
+            ),
+        ));
+    }
+    Ok(())
+}

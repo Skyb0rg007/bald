@@ -4,7 +4,7 @@ use anyhow::Result;
 use rayon::prelude::*;
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::SHT_NOBITS;
+use bald_elf_types::SHT_NOBITS;
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId};
 use bald_layout_bin_chunks::SecClass;

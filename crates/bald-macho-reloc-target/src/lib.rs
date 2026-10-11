@@ -1,11 +1,11 @@
 //! Mach-O relocation target address resolution.
 
 use anyhow::{Result, bail};
-use bald_macho::RelocationInfo;
 use bald_macho_core::{Def, MachoPlacements, OutSec};
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames, diagnostic_symbol};
+use bald_macho_types::RelocationInfo;
 use rustc_hash::FxHashMap;
 
 pub fn final_addr(

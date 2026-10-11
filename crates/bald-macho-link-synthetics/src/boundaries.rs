@@ -7,10 +7,10 @@
 //! header included in __TEXT's, as lld gives them: an empty segment where no
 //! input provides one.
 
-use bald_macho::S_REGULAR;
 use bald_macho_core::{Def, OutSec};
 use bald_macho_ids::OutputSectionId;
 use bald_macho_names::NameId;
+use bald_macho_types::S_REGULAR;
 use rustc_hash::FxHashMap;
 
 /// A referenced section bound, defined once layout has placed the section.

@@ -81,7 +81,11 @@ echo "== production release build =="
 # Build the shipping ThinLTO configuration once. Tests use the ci-test profile
 # below so Cargo does not repeat whole-program optimization for every crate's
 # independently linked test harness.
-cargo build --release --locked -p bald || exit 1
+cargo build --release --locked -p bald -p bald-elf -p bald-macho -p bald-pe -p bald-wasm || exit 1
+echo
+
+echo "== standalone format binaries =="
+uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
 echo
 
 echo "== required native LTO helper =="

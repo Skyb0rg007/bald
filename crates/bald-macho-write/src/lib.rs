@@ -3,7 +3,6 @@
 use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_macho::{N_ABS, N_EXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64, REFERENCED_DYNAMICALLY};
 use bald_macho_commands::out_sec_number;
 use bald_macho_core::{Def, MachoPlacements, OutSec, matches_symbol_pattern};
 use bald_macho_ids::{
@@ -11,6 +10,7 @@ use bald_macho_ids::{
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
+use bald_macho_types::{N_ABS, N_EXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64, REFERENCED_DYNAMICALLY};
 
 mod records;
 
@@ -229,7 +229,7 @@ impl<'data> SymtabBuilder<'data> {
             return Ok(());
         };
         for path in input.ast_paths {
-            self.push_symbol(path.as_bytes(), bald_macho::N_AST, 0, 0)?;
+            self.push_symbol(path.as_bytes(), bald_macho_types::N_AST, 0, 0)?;
         }
         self.emit(input.names, events)
     }
@@ -547,7 +547,7 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_macho::N_FUN;
+    use bald_macho_types::N_FUN;
 
     #[test]
     fn cached_and_raw_names_share_string_offsets_in_either_order() {

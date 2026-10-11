@@ -1,14 +1,14 @@
 //! Rebuild and relocate ELF exception-frame sections.
 
 use anyhow::{Context, Result, bail};
-use bald_elf::{
+use bald_elf_abi::Rela;
+use bald_elf_types::{
     Arch, R_386_32, R_386_PC32, R_386_PLT32, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_PREL32,
     R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16,
     R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32,
     R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_X86_64_32,
     R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
-use bald_elf_abi::Rela;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::FdeOutputSlot;
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SymbolValue};
@@ -125,7 +125,7 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             _ => return None,
         },
         Arch::Arm | Arch::ArmBe => match rt {
-            bald_elf::R_ARM_ABS32 => EhReloc::Wrap32,
+            bald_elf_types::R_ARM_ABS32 => EhReloc::Wrap32,
             bald_elf_arm::R_ARM_REL32 => EhReloc::Pc32,
             _ => return None,
         },
@@ -137,7 +137,7 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             _ => return None,
         },
         Arch::S390x => match rt {
-            bald_elf::R_390_64 => EhReloc::Abs64,
+            bald_elf_types::R_390_64 => EhReloc::Abs64,
             bald_elf_s390x::R_390_PC64 => EhReloc::Pc64,
             bald_elf_s390x::R_390_PC32 => EhReloc::Pc32,
             bald_elf_s390x::R_390_32 => EhReloc::Unsigned32,

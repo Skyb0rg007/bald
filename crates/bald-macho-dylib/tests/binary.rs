@@ -1,8 +1,8 @@
-use bald_macho::{
+use bald_macho_dylib::parse_dylib_bytes;
+use bald_macho_types::{
     CPU_TYPE_ARM64, CPU_TYPE_X86_64, LC_DYLD_EXPORTS_TRIE, LC_ID_DYLIB, LC_SYMTAB, MH_DYLIB,
     MH_MAGIC_64, MachHeader64, N_ABS, N_EXT, Nlist64, SymtabCommand,
 };
-use bald_macho_dylib::parse_dylib_bytes;
 
 fn header(size: u32) -> Vec<u8> {
     bytemuck::bytes_of(&MachHeader64 {

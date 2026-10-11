@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-macho-incr-slots = { path = "../bald-macho-incr-slots" }
 rayon.workspace = true
-bald-macho = { path = "../bald-macho" }
+bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-linkedit = { path = "../bald-macho-linkedit" }
 bald-macho-debug = { path = "../bald-macho-debug" }
 bald-macho-dyld = { path = "../bald-macho-dyld" }

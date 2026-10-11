@@ -13,7 +13,7 @@
 
 use rayon::prelude::*;
 
-use bald_elf::{SHF_EXECINSTR, STB_LOCAL};
+use bald_elf_types::{SHF_EXECINSTR, STB_LOCAL};
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::Placement;

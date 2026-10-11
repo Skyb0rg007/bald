@@ -1,0 +1,22 @@
+[package]
+name = "bald-pe"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-native-runtime = { path = "../bald-native-runtime" }
+bald-native-types = { path = "../bald-native-types" }
+bald-native-process = { path = "../bald-native-process" }
+bald-input-format = { path = "../bald-input-format" }
+bald-error = { path = "../bald-error" }
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-pe-driver = { path = "../bald-pe-driver" }
+bald-pe-driver-types = { path = "../bald-pe-driver-types" }
+bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-args-common = { path = "../bald-args-common" }
+bald-elf-estimate = { path = "../bald-elf-estimate" }
+bald-pool = { path = "../bald-pool" }
+
+[lints]
+workspace = true

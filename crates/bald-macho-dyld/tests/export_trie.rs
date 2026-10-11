@@ -1,5 +1,5 @@
-use bald_macho::{EXPORT_SYMBOL_FLAGS_KIND_REGULAR, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION};
 use bald_macho_dyld::{Export, encode_exports};
+use bald_macho_types::{EXPORT_SYMBOL_FLAGS_KIND_REGULAR, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION};
 use std::collections::BTreeMap;
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u64 {

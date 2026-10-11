@@ -5,7 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }
 

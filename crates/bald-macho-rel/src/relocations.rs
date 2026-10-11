@@ -1,10 +1,10 @@
 use anyhow::{Result, bail};
 
-use bald_macho::{ARM64_RELOC_ADDEND, RelocationInfo};
 use bald_macho_core::{Arch, MachoPlacements};
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId, OutputSymbolId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_rel_support::{OutSect, field_is_plain_integer, is_subtractor};
+use bald_macho_types::{ARM64_RELOC_ADDEND, RelocationInfo};
 use bald_ragged_table::RaggedTable;
 
 use crate::reachability::Reachability;

@@ -36,8 +36,8 @@ pub struct Outside {
 }
 
 /// Whether a weak copy is hidden: private extern, or auto-hidden.
-pub fn hidden_copy(symbol: &bald_macho::Nlist64) -> bool {
-    symbol.is_private_ext() || symbol.n_desc & bald_macho::N_WEAK_REF != 0
+pub fn hidden_copy(symbol: &bald_macho_types::Nlist64) -> bool {
+    symbol.is_private_ext() || symbol.n_desc & bald_macho_types::N_WEAK_REF != 0
 }
 
 /// The weak copies `object` holds, as the full link resolves them: by

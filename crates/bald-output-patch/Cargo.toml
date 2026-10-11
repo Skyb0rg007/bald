@@ -14,7 +14,7 @@ anyhow.workspace = true
 bytemuck.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-error = { path = "../bald-error" }
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }

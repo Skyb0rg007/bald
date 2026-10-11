@@ -1,7 +1,7 @@
 //! Driver helpers that describe a link rather than perform it: the side
 //! reports written after it and the check for options only a PE link takes.
 
-use anyhow::Result as AnyResult;
+use anyhow::{Context as _, Result as AnyResult};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
 use bald_error::ErrorKind;
@@ -89,4 +89,37 @@ pub fn write_side_reports(
         )?;
     }
     Ok(())
+}
+
+/// Write the `--dependency-file` make rule: the output depends on every
+/// input, and every input depends on nothing — the empty rules are what
+/// keep `make` from failing when a header, object or library is deleted.
+pub fn write_dependency_file(
+    path: &std::path::Path,
+    output: &std::path::Path,
+    dependencies: &[std::path::PathBuf],
+    output_transaction: &bald_output_io::OutputTransaction,
+) -> AnyResult<()> {
+    use std::fmt::Write as _;
+    use std::path::Path;
+    // Make's escaping: a space or a `#` in a path has to be escaped, and a
+    // `$` doubled, or the rule silently means something else.
+    let escape = |p: &Path| -> String {
+        p.to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('$', "$$")
+            .replace(' ', "\\ ")
+            .replace('#', "\\#")
+    };
+    let mut text = String::with_capacity(64 * (dependencies.len() + 1));
+    let _ = write!(text, "{}:", escape(output));
+    for dep in dependencies {
+        let _ = write!(text, " \\\n  {}", escape(dep));
+    }
+    text.push('\n');
+    for dep in dependencies {
+        let _ = write!(text, "\n{}:\n", escape(dep));
+    }
+    bald_output_io::write_artifact(path, text.as_bytes(), output_transaction)
+        .with_context(|| format!("writing --dependency-file {}", path.display()))
 }

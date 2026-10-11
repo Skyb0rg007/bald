@@ -20,7 +20,7 @@ bytemuck.workspace = true
 libc.workspace = true
 rayon.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-types = { path = "../bald-input-cache-types" }

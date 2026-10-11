@@ -9,7 +9,7 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
 bald-resolve-types = { path = "../bald-resolve-types" }
 bytemuck.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-error = { path = "../bald-error" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

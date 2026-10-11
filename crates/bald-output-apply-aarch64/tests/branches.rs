@@ -1,4 +1,4 @@
-use bald_elf::{R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_JUMP26, R_AARCH64_TSTBR14};
+use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_JUMP26, R_AARCH64_TSTBR14};
 use bald_output_apply_aarch64::{ApplyInput, apply};
 
 #[test]

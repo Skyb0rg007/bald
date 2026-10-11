@@ -10,7 +10,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 bald-script-sections = { path = "../bald-script-sections" }
 anyhow.workspace = true
 rayon.workspace = true
-bald-elf = { path = "../bald-elf" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-error = { path = "../bald-error" }
 bald-input-storage = { path = "../bald-input-storage" }

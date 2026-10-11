@@ -4,7 +4,7 @@
 use anyhow::{Result, bail};
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{
+use bald_elf_types::{
     GRP_COMDAT, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_STRINGS, SHF_WRITE,
     SHT_GROUP, SHT_NOBITS, SHT_PROGBITS,
 };
@@ -257,7 +257,7 @@ pub(super) fn bin<'link>(
                 // Everything else a contributor declared travels too, so the
                 // final link can still merge, e.g., SHF_MERGE|SHF_STRINGS
                 // sections with their entsize (not SHF_COMPRESSED: decompressed).
-                osec.flags |= shdr.sh_flags & !bald_elf::SHF_COMPRESSED;
+                osec.flags |= shdr.sh_flags & !bald_elf_types::SHF_COMPRESSED;
                 osec.entsize = osec.entsize.max(shdr.sh_entsize);
             }
             if osec.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {

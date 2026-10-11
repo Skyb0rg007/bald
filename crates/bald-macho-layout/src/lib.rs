@@ -1,8 +1,4 @@
 use anyhow::{Context, Result};
-use bald_macho::{
-    CPU_SUBTYPE_ARM64E, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_ZEROFILL,
-    SECTION_TYPE, SG_READ_ONLY, UUID_CMD_SIZE, VM_PROT_READ, VM_PROT_WRITE,
-};
 use bald_macho_core::{
     ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE, DYSYMTAB_CMD_SIZE,
     LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode, SYMTAB_CMD_SIZE, SegOut,
@@ -11,6 +7,10 @@ use bald_macho_core::{
 use bald_macho_dylib::MachoDylib;
 use bald_macho_ids::OutputSectionId;
 use bald_macho_input::MachoObject;
+use bald_macho_types::{
+    CPU_SUBTYPE_ARM64E, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_ZEROFILL,
+    SECTION_TYPE, SG_READ_ONLY, UUID_CMD_SIZE, VM_PROT_READ, VM_PROT_WRITE,
+};
 use std::path::Path;
 
 pub struct ImageLayout {

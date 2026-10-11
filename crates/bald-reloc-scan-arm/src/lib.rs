@@ -4,7 +4,6 @@
 //! mold's `arch-arm32.cc`.
 
 use anyhow::Result;
-use bald_elf::R_ARM_ABS32;
 use bald_elf_abi::Rela;
 use bald_elf_arm::{
     R_ARM_BASE_PREL, R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_GOTOFF32, R_ARM_JUMP24,
@@ -15,6 +14,7 @@ use bald_elf_arm::{
     R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32, R_ARM_TLS_LDM32,
     R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX, rtype_name,
 };
+use bald_elf_types::R_ARM_ABS32;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::GotEntry;

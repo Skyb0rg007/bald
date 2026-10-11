@@ -17,8 +17,8 @@
 pub mod demands;
 
 use anyhow::Result;
-use bald_elf::SHF_ALLOC;
 use bald_elf_abi::Rela;
+use bald_elf_types::SHF_ALLOC;
 use bald_input_types::{
     FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };

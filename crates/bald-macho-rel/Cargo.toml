@@ -9,7 +9,7 @@ bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
-bald-macho = { path = "../bald-macho" }
+bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-eh-prune = { path = "../bald-macho-eh-prune" }
 bald-macho-ids = { path = "../bald-macho-ids" }

@@ -1,7 +1,14 @@
 //! Mach-O header, load-command, and segment emission.
 
 use anyhow::{Context, Result};
-use bald_macho::{
+use bald_macho_core::{
+    ARM_THREAD_STATE64, ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE,
+    DYSYMTAB_CMD_SIZE, LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode,
+    SOURCE_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, SegOut, X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT,
+    command_string_size, put, put_load_dylib_kind, put_rpath,
+};
+use bald_macho_ids::OutputSectionId;
+use bald_macho_types::{
     BuildVersionCommand, DyldInfoCommand, DylibCommand, DylinkerCommand, DysymtabCommand,
     EntryPointCommand, LC_BUILD_VERSION, LC_CODE_SIGNATURE, LC_DATA_IN_CODE,
     LC_DYLD_CHAINED_FIXUPS, LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO_ONLY, LC_DYSYMTAB,
@@ -13,13 +20,6 @@ use bald_macho::{
     SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, UUID_CMD_SIZE, VM_PROT_EXECUTE,
     VM_PROT_READ, to_name16,
 };
-use bald_macho_core::{
-    ARM_THREAD_STATE64, ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE,
-    DYSYMTAB_CMD_SIZE, LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode,
-    SOURCE_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, SegOut, X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT,
-    command_string_size, put, put_load_dylib_kind, put_rpath,
-};
-use bald_macho_ids::OutputSectionId;
 
 /// 1-based output section number, given the section indices in the order the
 /// segments emit them (`text_out` then `data_out`).

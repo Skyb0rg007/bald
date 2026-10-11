@@ -1,4 +1,4 @@
-use bald_elf::Arch;
+use bald_elf_types::Arch;
 
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};

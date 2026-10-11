@@ -1,0 +1,10 @@
+[package]
+name = "bald-macho-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+
+[lints]
+workspace = true

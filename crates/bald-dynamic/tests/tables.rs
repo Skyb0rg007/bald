@@ -1,9 +1,9 @@
 use bald_dynamic::SharedObject;
-use bald_elf::{
+use bald_elf_abi::{Ehdr, Shdr, Sym};
+use bald_elf_types::{
     DT_NEEDED, DT_NULL, DT_SONAME, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERSYM,
     SHT_STRTAB,
 };
-use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_input_storage::LinkStorage;
 use bytemuck::Zeroable;
 

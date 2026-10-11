@@ -1,0 +1,20 @@
+[package]
+name = "bald-native-process"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-native-types = { path = "../bald-native-types" }
+bald-error = { path = "../bald-error" }
+bald-output-unmap = { path = "../bald-output-unmap" }
+bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-dynamic-library = { path = "../bald-dynamic-library" }
+bald-output-stage = { path = "../bald-output-stage" }
+bald-memory-advice = { path = "../bald-memory-advice" }
+bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
+bald-response = { path = "../bald-response" }
+bald-run-wrapper = { path = "../bald-run-wrapper" }
+anyhow.workspace = true
+
+[lints]
+workspace = true

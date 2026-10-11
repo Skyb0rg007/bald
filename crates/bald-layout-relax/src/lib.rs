@@ -37,13 +37,13 @@
 
 use rayon::prelude::*;
 
-use bald_elf::{
+use bald_elf_abi::{Rela, Sym};
+use bald_elf_types::{
     R_RISCV_ALIGN, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_HI20, R_RISCV_LO12_I, R_RISCV_LO12_S,
     R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX,
     R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC,
     SHF_EXECINSTR,
 };
-use bald_elf_abi::{Rela, Sym};
 use bald_input_types::{FileRef, InputSectionId, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, SectionDels};
@@ -736,7 +736,7 @@ impl Section<'_, '_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_elf::{R_RISCV_GOT_HI20, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20};
+    use bald_elf_types::{R_RISCV_GOT_HI20, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20};
 
     #[test]
     fn pcrel_index_preserves_aliases_multiple_lows_and_section_boundaries() {

@@ -4,8 +4,8 @@
 
 use std::collections::hash_map::Entry;
 
-use bald_elf::Arch;
 use bald_elf_abi::{Phdr, Rela, Sym};
+use bald_elf_types::Arch;
 use bald_input_types::{
     DynamicSymbolId, FileId, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId,
     SymbolId, SymbolValue,

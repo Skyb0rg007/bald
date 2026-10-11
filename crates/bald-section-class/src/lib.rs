@@ -21,7 +21,7 @@ impl SectionClass {
 
     #[inline]
     pub fn of(shdr: &Shdr) -> Self {
-        use bald_elf::{
+        use bald_elf_types::{
             SHF_ALLOC, SHF_MERGE, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NOBITS, SHT_NULL,
             SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
         };
@@ -129,14 +129,14 @@ mod tests {
 
     fn shdr(flags: u64) -> Shdr {
         let mut shdr: Shdr = bytemuck::Zeroable::zeroed();
-        shdr.sh_type = bald_elf::SHT_PROGBITS;
+        shdr.sh_type = bald_elf_types::SHT_PROGBITS;
         shdr.sh_flags = flags;
         shdr
     }
 
     #[test]
     fn classes_record_merge_and_pinning() {
-        use bald_elf::{SHF_ALLOC, SHF_MERGE};
+        use bald_elf_types::{SHF_ALLOC, SHF_MERGE};
         assert!(SectionClass::of(&shdr(SHF_ALLOC | SHF_MERGE)).merge());
         assert!(SectionClass::of(&shdr(SHF_MERGE)).merge());
         assert!(!SectionClass::of(&shdr(SHF_ALLOC)).merge());

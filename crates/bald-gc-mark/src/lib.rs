@@ -3,7 +3,7 @@
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bald_elf::{SHF_ALLOC, SHF_LINK_ORDER};
+use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER};
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_input_storage::LinkStorage;
@@ -739,7 +739,7 @@ fn link_order_edges(files: &[FileRef]) -> Vec<ArmedFdeGroup> {
         .enumerate()
         // The parse noted which files have any; old ARM objects may leave
         // `.ARM.exidx` without the flag.
-        .filter(|(_, obj)| obj.may_have_link_order || obj.e_machine == bald_elf::EM_ARM)
+        .filter(|(_, obj)| obj.may_have_link_order || obj.e_machine == bald_elf_types::EM_ARM)
         .filter_map(|(fi, obj)| {
             let file = FileId::from_usize_unchecked(fi);
             let mut group = ArmedFdeGroup {

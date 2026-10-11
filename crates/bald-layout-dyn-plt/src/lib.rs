@@ -1,8 +1,8 @@
 //! The PLT's sections in a dynamic image: `.rel[a].plt`, the entries'
 //! code, and the slots the loader fills, sized for the target's PLT forms.
 
-use bald_elf::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, SHT_REL, SHT_RELA};
 use bald_elf_arch_dynamic::{plt_entry_size, plt0_size};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, SHT_REL, SHT_RELA};
 use bald_layout_dyn_got::IfuncRouting;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;

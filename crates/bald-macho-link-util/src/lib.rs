@@ -1,10 +1,6 @@
 use anyhow::{Result, bail};
 use bald_binary_read::{FixedRecord, read_u32_le};
 use bald_error::InternalErrorExt as _;
-use bald_macho::{
-    ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED,
-    CPU_TYPE_X86_64, LC_UUID, RelocationInfo, S_THREAD_LOCAL_VARIABLES, X86_64_RELOC_SUBTRACTOR,
-};
 use bald_macho_chain_encoding::Auth;
 use bald_macho_core::{Def, MachoPlacements, OutSec, SegOut};
 use bald_macho_dyld::{Bind, Rebase, WeakBind};
@@ -12,6 +8,10 @@ use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, ObjectId, OutputSegmen
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_loh::import_ord;
 use bald_macho_names::{NameId, ObjectNames};
+use bald_macho_types::{
+    ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED,
+    CPU_TYPE_X86_64, LC_UUID, RelocationInfo, S_THREAD_LOCAL_VARIABLES, X86_64_RELOC_SUBTRACTOR,
+};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 

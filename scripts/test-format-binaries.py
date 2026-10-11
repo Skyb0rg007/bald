@@ -1,0 +1,142 @@
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
+"""Check standalone format binaries against the universal linker."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parent.parent
+PIPELINES = {
+    "bald-elf": "bald-elf-driver",
+    "bald-macho": "bald-macho-driver",
+    "bald-pe": "bald-pe-driver",
+    "bald-wasm": "bald-wasm",
+}
+ENVIRONMENT = {
+    **os.environ,
+    "BALD_CACHE": "0",
+    "RAYON_NUM_THREADS": "2",
+    "DEBUGINFOD_URLS": "",
+}
+
+
+def binary(directory, name):
+    return directory / (name + (".exe" if os.name == "nt" else ""))
+
+
+def run(command, *, success=True):
+    result = subprocess.run(
+        list(map(str, command)),
+        cwd=ROOT,
+        env=ENVIRONMENT,
+        text=True,
+        capture_output=True,
+        timeout=120,
+    )
+    if (result.returncode == 0) != success:
+        raise AssertionError(
+            f"{command}: exit {result.returncode}\n{result.stdout}{result.stderr}"
+        )
+    return result
+
+
+def check_dependencies():
+    for name, pipeline in PIPELINES.items():
+        tree = run([
+            "cargo", "tree", "--locked", "-p", name, "-e", "normal",
+            "--prefix", "none", "--format", "{p}",
+        ]).stdout
+        names = {line.split()[0] for line in tree.splitlines()}
+        linked = names.intersection(PIPELINES.values())
+        assert linked == {pipeline}, f"{name} links unexpected pipelines: {linked}"
+        assert "bald" not in names, f"{name} depends on universal bald"
+        print(f"PASS: {name} dependency isolation", flush=True)
+
+
+def check_equivalence(directory, package, objects, flags, output, *, universal_flags=()):
+    arguments = [*flags, *objects, "-o", output]
+    run([binary(directory, "bald"), *universal_flags, *arguments])
+    expected = output.read_bytes()
+    output.unlink()
+    run([binary(directory, package), *arguments])
+    actual = output.read_bytes()
+    assert actual == expected, f"{package}: output differs from universal bald"
+    # Response files must follow the same path as direct arguments.
+    output.unlink()
+    response = output.with_suffix(".rsp")
+    response.write_text("\n".join(json.dumps(str(argument)) for argument in arguments) + "\n")
+    run([binary(directory, package), "@" + str(response)])
+    assert output.read_bytes() == expected, f"{package}: response-file output differs"
+    print(f"PASS: {package} direct and response-file output", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path, help="directory containing all five binaries")
+    arguments = parser.parse_args()
+    directory = arguments.directory.resolve()
+    clang = shutil.which("clang")
+    if clang is None:
+        raise SystemExit("clang is required for the format-binary gate")
+    for name in ["bald", *PIPELINES]:
+        assert binary(directory, name).is_file(), f"missing binary: {binary(directory, name)}"
+        for option in ["--help", "--version"]:
+            run([binary(directory, name), option])
+    check_dependencies()
+    with tempfile.TemporaryDirectory(prefix="bald-format-binaries-") as temporary:
+        root = Path(temporary)
+        source = root / "entry.c"
+        source.write_text("int value=42; int entry(void){return value;}\n")
+        cases = [
+            ("bald-elf", "x86_64-unknown-linux-gnu", ["--no-fork", "-e", "entry"]),
+            ("bald-macho", "x86_64-apple-darwin", ["--no-fork", "-static", "-e", "_entry"]),
+            ("bald-pe", "x86_64-pc-windows-msvc", ["--no-fork", "-e", "entry"]),
+            ("bald-wasm", "wasm32-unknown-unknown", ["--no-entry", "--export=entry"]),
+        ]
+        objects = {}
+        for package, target, flags in cases:
+            obj = root / f"{package}.o"
+            run([clang, "--target=" + target, "-c", "-O1", "-fno-stack-protector", source, "-o", obj])
+            objects[package] = obj
+            output = root / package
+            check_equivalence(
+                directory, package, [obj], flags, output,
+                universal_flags=["--wasm"] if package == "bald-wasm" else [],
+            )
+            if package != "bald-wasm":
+                dependency_file = root / f"{package}.d"
+                run([binary(directory, package), *flags, obj, "--dependency-file", dependency_file, "-o", output])
+                assert str(obj) in dependency_file.read_text(), f"{package}: missing dependency"
+        for package in ["bald-elf", "bald-macho", "bald-pe"]:
+            for other, obj in objects.items():
+                if other in [package, "bald-wasm"]:
+                    continue
+                output = root / "preserve-existing-output"
+                output.write_bytes(b"previous output")
+                failure = run([binary(directory, package), "--no-fork", obj, "-o", output], success=False)
+                assert "this executable links" in failure.stderr, failure.stderr
+                assert output.read_bytes() == b"previous output", f"{package}: damaged previous output"
+            failure = run([binary(directory, package), "--wasm", "--no-entry"], success=False)
+            assert "use bald-wasm" in failure.stderr, failure.stderr
+            print(f"PASS: {package} rejects other formats and preserves outputs", flush=True)
+        # A real Linux executable also exercises process startup and quick exit.
+        assembly = root / "start.s"
+        assembly.write_text(".text\n.globl _start\n_start:\n mov $42, %edi\n mov $60, %eax\n syscall\n")
+        obj = root / "start.o"
+        run([clang, "--target=x86_64-unknown-linux-gnu", "-c", assembly, "-o", obj])
+        output = root / "program"
+        check_equivalence(directory, "bald-elf", [obj], ["--no-fork", "--quick-exit"], output)
+        if platform.system() == "Linux" and platform.machine() == "x86_64":
+            result = subprocess.run([output], env=ENVIRONMENT, timeout=10)
+            assert result.returncode == 42, f"ELF executable returned {result.returncode}"
+            print("PASS: standalone ELF executable returns 42", flush=True)
+
+
+if __name__ == "__main__":
+    main()
