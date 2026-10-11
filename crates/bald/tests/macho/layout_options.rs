@@ -1,11 +1,12 @@
 //! Mach-O backend tests: layout options.
 
 use bald_test_support_macho::image::{
-    LC_ID_DYLIB, Segment, dylib_commands, le32, macho_sections, section, section_size, segments,
+    LC_ID_DYLIB, Segment, dylib_commands, le32, macho_sections, read_at_vmaddr, section,
+    section_size, segments,
 };
 use bald_test_support_macho::macho::{
-    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, have_clangxx, have_tools,
-    native_sdk, nm, nm_has, objdump_d, sym_addr,
+    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, have_clangxx,
+    have_ld64, have_tools, ld64, native_sdk, nm, nm_has, objdump_d, sym_addr,
 };
 use std::{
     path::{Path, PathBuf},
@@ -750,6 +751,105 @@ fn dead_strip_keeps_only_the_chosen_weak_copy() {
         !text.contains("#0x5678"),
         "the unchosen weak copy survived dead stripping:\n{text}"
     );
+}
+
+/// A public weak copy makes the chosen definition an export root, even when
+/// the chosen copy started hidden. Losing copies must not become roots.
+#[test]
+fn dead_strip_dylib_roots_follow_weak_resolution() {
+    if !have_tools() {
+        return;
+    }
+    for (arch, target, first_body, second_body, first_bytes, second_bytes) in [
+        (
+            "arm64",
+            ARM64,
+            "mov w0, #11\nret",
+            "mov w0, #22\nret",
+            vec![0x60, 0x01, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6],
+            vec![0xc0, 0x02, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6],
+        ),
+        (
+            "x86_64",
+            "x86_64-apple-macos11",
+            "movl $11, %eax\nretq",
+            "movl $22, %eax\nretq",
+            vec![0xb8, 11, 0, 0, 0, 0xc3],
+            vec![0xb8, 22, 0, 0, 0, 0xc3],
+        ),
+    ] {
+        let t = Md::new();
+        for (kind, visibility) in [
+            (
+                "private",
+                ".weak_definition _answer\n.private_extern _answer",
+            ),
+            ("auto-hidden", ".weak_def_can_be_hidden _answer"),
+            ("public", ".weak_definition _answer"),
+        ] {
+            let first = t.cc_for(target, "first.S", &format!(
+                ".text\n.globl _answer\n{visibility}\n_answer:\n{first_body}\n.subsections_via_symbols\n"
+            ));
+            let second = t.cc_for(target, "second.S", &format!(
+                ".text\n.globl _answer\n.weak_definition _answer\n_answer:\n{second_body}\n.subsections_via_symbols\n"
+            ));
+            for reverse in [false, true] {
+                let (objects, expected) = if reverse {
+                    ([second.as_path(), first.as_path()], &second_bytes)
+                } else {
+                    ([first.as_path(), second.as_path()], &first_bytes)
+                };
+                let flags = [
+                    "-arch",
+                    arch,
+                    "-dylib",
+                    "-dead_strip",
+                    "-platform_version",
+                    "macos",
+                    "11.0",
+                    "11.0",
+                ];
+                let image = t.link_to_ok("weak-roots.dylib", &objects, &flags);
+                let exports = exports_text(&image);
+                assert!(
+                    exports.contains("_answer [weak_def]"),
+                    "{kind}, {reverse}: {exports}"
+                );
+                let data = std::fs::read(&image).unwrap();
+                assert_eq!(
+                    read_at_vmaddr(&data, sym_addr(&image, "_answer"), expected.len()).as_ref(),
+                    Some(expected)
+                );
+                assert_eq!(
+                    section_size(&image, "__text"),
+                    expected.len() as u64,
+                    "losing copy survived: {kind}, {reverse}"
+                );
+                if have_ld64() {
+                    let reference = t.path("reference.dylib");
+                    let result = Command::new(ld64())
+                        .args(flags)
+                        .args(objects)
+                        .arg("-o")
+                        .arg(&reference)
+                        .output()
+                        .unwrap();
+                    assert_success(&result, "ld64 weak roots");
+                    assert!(exports_text(&reference).contains("_answer [weak_def]"));
+                    let reference_data = std::fs::read(&reference).unwrap();
+                    assert_eq!(
+                        read_at_vmaddr(
+                            &reference_data,
+                            sym_addr(&reference, "_answer"),
+                            expected.len()
+                        )
+                        .as_ref(),
+                        Some(expected)
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// ARM64_RELOC_ADDEND carries the next relocation's addend where a

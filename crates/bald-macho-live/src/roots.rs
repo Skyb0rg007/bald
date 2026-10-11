@@ -1,7 +1,7 @@
 use crate::graph::Definitions;
-use bald_macho_ids::AtomId;
+use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
-use bald_macho_names::NameTable;
+use bald_macho_names::{NameTable, ObjectNames};
 use bald_macho_types::{N_NO_DEAD_STRIP, S_ATTR_NO_DEAD_STRIP};
 
 pub fn collect(
@@ -10,6 +10,7 @@ pub fn collect(
     keep_all_globals: bool,
     definitions: &Definitions,
     names: &NameTable,
+    object_names: &ObjectNames,
 ) -> Vec<AtomId> {
     use rayon::prelude::*;
     // Each object's roots depend on it alone; keep object order.
@@ -31,7 +32,20 @@ pub fn collect(
                 let pinned = symbol.n_desc & N_NO_DEAD_STRIP != 0;
                 let exported = keep_all_globals && symbol.is_ext() && !symbol.is_private_ext();
                 let section = object.sym_sect[symbol_index];
-                if (pinned || exported) && section.index() < object.sections.len() {
+                if exported && symbol.is_weak_def() {
+                    // A public losing copy makes the chosen copy public too.
+                    // Root that definition, even if it was private in its input.
+                    let name = object_names.get(InputSymbolId::from_indices_unchecked(
+                        object_index,
+                        symbol_index,
+                    ));
+                    if let Some(atoms) = definitions.get(name.index()) {
+                        roots.extend_from_slice(atoms);
+                    }
+                }
+                if (pinned || (exported && !symbol.is_weak_def()))
+                    && section.index() < object.sections.len()
+                {
                     roots.push(AtomId::from_indices_unchecked(
                         object_index,
                         section.index(),
