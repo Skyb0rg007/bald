@@ -1,0 +1,227 @@
+//! Notes and attributes in partial links, including script-selected payloads.
+use anyhow::{Context, Result};
+use bald_elf_types::{
+    Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
+    NT_GNU_PROPERTY_TYPE_0,
+};
+use bald_layout_bin_types::Bin;
+use bald_layout_merge_types::OutputSectionId;
+use bald_layout_script_types::ScriptItem;
+
+fn host(bin: &Bin<'_>, section: OutputSectionId) -> Option<OutputSectionId> {
+    let name = &bin.outsecs.secs[section.index()].name;
+    bin.script_plans
+        .iter()
+        .find(|plan| {
+            plan.items.iter().any(
+                |item| matches!(item, ScriptItem::Synthetic { name: n } if *n == name.as_ref()),
+            )
+        })
+        .map(|plan| plan.out_sec)
+}
+
+/// Backend storage still needs a payload offset, but a renamed note has one header.
+pub fn hidden_sections(bin: &Bin<'_>) -> Vec<bool> {
+    if bin.metadata.build_id.is_none()
+        && bin.metadata.package.is_none()
+        && bin.metadata.memtag.is_none()
+        && bin.metadata.gnu_property.is_none()
+    {
+        return Vec::new();
+    }
+    let mut hidden = Vec::new();
+    for plan in &bin.script_plans {
+        for item in &plan.items {
+            if let ScriptItem::Synthetic { name } = item
+                && let Some(&source) = bin.outsecs.by_name.get(*name)
+                && source != plan.out_sec
+            {
+                if hidden.is_empty() {
+                    hidden.resize(bin.outsecs.secs.len(), false);
+                }
+                hidden[source.index()] = true;
+            }
+        }
+    }
+    hidden
+}
+
+fn suppressed(bin: &Bin<'_>, section: OutputSectionId) -> bool {
+    let output = host(bin, section).unwrap_or(section);
+    bin.outsecs.secs[output.index()].is_nobits()
+        || bin
+            .script_plans
+            .iter()
+            .any(|plan| plan.out_sec == output && plan.noload())
+}
+
+fn offset(
+    bin: &Bin<'_>,
+    offsets: &[u64],
+    own: &[(OutputSectionId, u64, u64)],
+    section: OutputSectionId,
+) -> Result<usize> {
+    let (section, relative) = match host(bin, section).filter(|host| *host != section) {
+        Some(host) => (
+            host,
+            bin.outsecs.secs[section.index()]
+                .addr
+                .checked_sub(bin.outsecs.secs[host.index()].addr)
+                .context("script note lies before its output section")?,
+        ),
+        None => (
+            section,
+            own.iter()
+                .find(|(id, _, _)| *id == section)
+                .map_or(0, |(_, start, _)| *start),
+        ),
+    };
+    offsets
+        .get(section.index())
+        .and_then(|offset| offset.checked_add(relative))
+        .and_then(|offset| usize::try_from(offset).ok())
+        .context("relocatable metadata offset exceeds output bounds")
+}
+
+fn copy(out: &mut [u8], at: usize, bytes: &[u8]) -> Result<()> {
+    let end = at
+        .checked_add(bytes.len())
+        .context("relocatable metadata size overflows")?;
+    out.get_mut(at..end)
+        .context("relocatable metadata exceeds output bounds")?
+        .copy_from_slice(bytes);
+    Ok(())
+}
+fn word(out: &mut [u8], at: usize, value: u32, big: bool) -> Result<()> {
+    copy(
+        out,
+        at,
+        &if big {
+            value.to_be_bytes()
+        } else {
+            value.to_le_bytes()
+        },
+    )
+}
+fn note(
+    out: &mut [u8],
+    at: usize,
+    owner: &[u8],
+    descriptor: u32,
+    kind: u32,
+    big: bool,
+) -> Result<()> {
+    let length = 12usize
+        .checked_add(owner.len().next_multiple_of(4))
+        .and_then(|length| length.checked_add(descriptor as usize))
+        .and_then(|length| at.checked_add(length))
+        .context("note size overflows")?;
+    out.get_mut(at..length)
+        .context("note exceeds output bounds")?
+        .fill(0);
+    word(out, at, owner.len() as u32, big)?;
+    word(out, at + 4, descriptor, big)?;
+    word(out, at + 8, kind, big)?;
+    copy(out, at + 12, owner)
+}
+
+pub fn write(
+    bin: &Bin<'_>,
+    offsets: &[u64],
+    own: &[(OutputSectionId, u64, u64)],
+    arch: Arch,
+    out: &mut [u8],
+) -> Result<()> {
+    let big = arch.big_endian();
+    if let Some(metadata) = &bin.metadata.build_id
+        && !suppressed(bin, metadata.section)
+    {
+        let at = offset(bin, offsets, own, metadata.section)?;
+        note(
+            out,
+            at,
+            b"GNU\0",
+            metadata.value.len() as u32,
+            NT_GNU_BUILD_ID,
+            big,
+        )?;
+        if let Some(bytes) = metadata.value.verbatim() {
+            copy(out, at + 16, bytes)?;
+        }
+    }
+    if let Some(metadata) = &bin.metadata.package
+        && !suppressed(bin, metadata.section)
+    {
+        let at = offset(bin, offsets, own, metadata.section)?;
+        let length = (metadata.value.len() + 1).next_multiple_of(4);
+        note(
+            out,
+            at,
+            b"FDO\0",
+            u32::try_from(length).context("package metadata exceeds u32")?,
+            NT_FDO_PACKAGING_METADATA,
+            big,
+        )?;
+        copy(out, at + 16, metadata.value.as_bytes())?;
+    }
+    if let Some(metadata) = &bin.metadata.memtag
+        && !suppressed(bin, metadata.section)
+    {
+        let at = offset(bin, offsets, own, metadata.section)?;
+        note(out, at, b"Android\0", 4, NT_ANDROID_TYPE_MEMTAG, big)?;
+        word(out, at + 20, metadata.value, big)?;
+    }
+    if let Some(metadata) = &bin.metadata.gnu_property
+        && !suppressed(bin, metadata.section)
+    {
+        let at = offset(bin, offsets, own, metadata.section)?;
+        let stride = if arch.is_32bit() { 12 } else { 16 };
+        let size = metadata
+            .value
+            .len()
+            .checked_mul(stride)
+            .and_then(|size| u32::try_from(size).ok())
+            .context("GNU properties exceed u32")?;
+        note(out, at, b"GNU\0", size, NT_GNU_PROPERTY_TYPE_0, big)?;
+        for (index, property) in metadata.value.iter().enumerate() {
+            let entry = at + 16 + index * stride;
+            word(out, entry, property.kind, big)?;
+            word(out, entry + 4, 4, big)?;
+            word(out, entry + 8, property.value, big)?;
+        }
+    }
+    if let Some(metadata) = &bin.metadata.riscv_attributes
+        && !suppressed(bin, metadata.section)
+    {
+        copy(
+            out,
+            offset(bin, offsets, own, metadata.section)?,
+            &metadata.value,
+        )?;
+    }
+    Ok(())
+}
+
+/// Hash only after the headers, target byte order and script bytes are final.
+pub fn finish_build_id(
+    bin: &Bin<'_>,
+    offsets: &[u64],
+    own: &[(OutputSectionId, u64, u64)],
+    out: &mut [u8],
+) -> Result<()> {
+    if let Some(metadata) = &bin.metadata.build_id
+        && metadata.value.verbatim().is_none()
+        && !suppressed(bin, metadata.section)
+    {
+        let at = offset(bin, offsets, own, metadata.section)? + 16;
+        let digest = bald_output_patch::build_id_digest(out);
+        copy(
+            out,
+            at,
+            digest
+                .get(..metadata.value.len())
+                .context("build ID digest size exceeds hash width")?,
+        )?;
+    }
+    Ok(())
+}

@@ -16,7 +16,7 @@ use bald_layout_placement::Deletions;
 #[derive(Clone, Copy)]
 pub struct BinOptions<'a> {
     pub debug: bald_layout_bin_names::DebugOutput,
-    pub execstack: Option<bool>,
+    pub notes: bald_layout_bin_names::NotePolicy,
     pub relocatable: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub unique: Option<&'a bald_symbol_pattern::Pattern>,
@@ -31,6 +31,9 @@ pub struct BinOptions<'a> {
     /// output sections of their own.
     pub keep_text_section_prefix: bool,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: [(); 32] = [(); std::mem::size_of::<BinOptions<'static>>()];
 
 /// Merge work already prepared before binary layout. Pipeline scans remain
 /// distinct from completed deduplication so the ordinary scan/fold overlap

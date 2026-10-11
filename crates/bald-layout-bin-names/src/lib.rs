@@ -628,3 +628,81 @@ pub fn synthetic_constraints(
         })
         .collect()
 }
+
+/// mold's name for a mergeable `.rodata.*` input under
+/// `--relocatable-merge-sections`: `.rodata.str<entsize>.<align>` for
+/// strings and `.rodata.cst<entsize>` for constants, so a compiler's
+/// per-symbol `.rodata.str1.1.<name>` joins its class and nothing else.
+pub fn merge_class_name<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    name: &'link [u8],
+    flags: u64,
+    entsize: u64,
+    align: u64,
+) -> &'link [u8] {
+    if !name.starts_with(b".rodata.") {
+        return name;
+    }
+    let align = align.max(1);
+    let class = if flags & bald_elf_types::SHF_STRINGS != 0 {
+        format!(".rodata.str{}.{align}", entsize.max(1))
+    } else {
+        format!(".rodata.cst{}", if entsize == 0 { align } else { entsize })
+    };
+    if class.as_bytes() == name {
+        name
+    } else {
+        storage.retain(class.into_bytes()).as_slice()
+    }
+}
+
+/// Notes whose contents are created after core binning.
+#[derive(Clone, Copy, Default)]
+pub struct SyntheticNotes(u8);
+impl SyntheticNotes {
+    pub fn new(build_id: bool, package: bool, memtag: bool, property: bool) -> Self {
+        Self(
+            u8::from(build_id)
+                | (u8::from(package) << 1)
+                | (u8::from(memtag) << 2)
+                | (u8::from(property) << 3),
+        )
+    }
+    pub fn with_properties(self, present: bool) -> Self {
+        Self(self.0 | (u8::from(present) << 3))
+    }
+    pub fn contains(self, name: &[u8]) -> bool {
+        let bit = match name {
+            b".note.gnu.build-id" => 1,
+            b".note.package" => 2,
+            b".note.android.memtag" => 4,
+            b".note.gnu.property" => 8,
+            _ => 0,
+        };
+        self.0 & bit != 0
+    }
+}
+
+/// GNU-stack and generated-note policy share one byte in core binning options.
+#[derive(Clone, Copy)]
+pub struct NotePolicy(u8);
+impl NotePolicy {
+    pub fn new(execstack: Option<bool>, notes: SyntheticNotes) -> Self {
+        let stack = match execstack {
+            Some(false) => 0,
+            Some(true) => 1,
+            None => 2,
+        };
+        Self(stack | (notes.0 << 2))
+    }
+    pub fn execstack(self) -> Option<bool> {
+        match self.0 & 3 {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+    pub fn generated(self) -> SyntheticNotes {
+        SyntheticNotes(self.0 >> 2)
+    }
+}

@@ -471,12 +471,12 @@ pub fn finish_link_expanded<'link>(
                     common_type: args.elf.linking.z_flags.common_type,
                     unique_locals: args.elf.linking.z_flags.unique_locals,
                 },
-                script_symbols: script_symbols.as_ref().map(|symbols| {
-                    bald_layout_script_state::ScriptSymbols {
-                        values: &symbols.values,
-                        sections: &symbols.sections,
-                    }
-                }),
+                script_symbols: script_symbols
+                    .as_ref()
+                    .map(bald_layout_script_relocatable::Symbols::view),
+                note_offsets: script_symbols
+                    .as_ref()
+                    .map_or(&[][..], |symbols| symbols.note_offsets.as_slice()),
             },
             &files,
             &resolution,

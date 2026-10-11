@@ -501,8 +501,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         let osec = &mut outsecs.secs[s.index()];
         osec.align = 4;
         // namesz(4) descsz(4) type(4) + "GNU\0"(4) + the descriptor, whose
-        // reserved space is 4-byte aligned per the ELF note format.
-        osec.size = 16 + align_up(bid.len() as u64, 4);
+        // descriptor uses its exact size, including an odd-length literal ID.
+        osec.size = 16 + bid.len() as u64;
         Some(MetadataSection::new(s, bid.clone()))
     } else {
         None
@@ -510,27 +510,33 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
 
     // --- Package metadata: the distribution's JSON, verbatim, in the note
     // a crash handler reads out of the core dump.
-    let package = opts.package_metadata.map(|json| {
-        let s = outsecs.get_sec(b".note.package", SHF_ALLOC, SHT_NOTE);
-        let osec = &mut outsecs.secs[s.index()];
-        osec.align = 4;
-        // namesz/descsz/type + "FDO\0" + the JSON with its terminator.
-        osec.size = 16 + align_up(json.len() as u64 + 1, 4);
-        MetadataSection::new(s, json.to_owned())
-    });
+    let package = opts
+        .package_metadata
+        .filter(|_| !discarded(b".note.package"))
+        .map(|json| {
+            let s = outsecs.get_sec(b".note.package", SHF_ALLOC, SHT_NOTE);
+            let osec = &mut outsecs.secs[s.index()];
+            osec.align = 4;
+            // namesz/descsz/type + "FDO\0" + the JSON with its terminator.
+            osec.size = 16 + align_up(json.len() as u64 + 1, 4);
+            MetadataSection::new(s, json.to_owned())
+        });
 
     // --- Android's memory-tagging note: four bytes telling the loader which
     // mode to run this program in, and whether to tag the heap and stack.
-    let memtag = opts.memtag_mode.map(|mode| {
-        let s = outsecs.get_sec(b".note.android.memtag", SHF_ALLOC, SHT_NOTE);
-        let osec = &mut outsecs.secs[s.index()];
-        osec.align = 4;
-        // namesz/descsz/type + "Android\0" + the four-byte descriptor.
-        osec.size = 12 + 8 + 4;
-        let bits =
-            mode.bits() | u32::from(opts.memtag_heap) << 2 | u32::from(opts.memtag_stack) << 3;
-        MetadataSection::new(s, bits)
-    });
+    let memtag = opts
+        .memtag_mode
+        .filter(|_| !discarded(b".note.android.memtag"))
+        .map(|mode| {
+            let s = outsecs.get_sec(b".note.android.memtag", SHF_ALLOC, SHT_NOTE);
+            let osec = &mut outsecs.secs[s.index()];
+            osec.align = 4;
+            // namesz/descsz/type + "Android\0" + the four-byte descriptor.
+            osec.size = 12 + 8 + 4;
+            let bits =
+                mode.bits() | u32::from(opts.memtag_heap) << 2 | u32::from(opts.memtag_stack) << 3;
+            MetadataSection::new(s, bits)
+        });
 
     let metadata = MetadataLayout {
         build_id,

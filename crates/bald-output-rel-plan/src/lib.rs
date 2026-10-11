@@ -39,6 +39,7 @@ pub struct GroupPlan {
 pub struct RelPlan {
     pub n_groups: usize,
     pub n_content: usize,
+    pub n_hidden: u32,
     pub shndx_of: Vec<u32>,
     pub syms: Vec<Sym>,
     pub strtab: Vec<u8>,
@@ -48,6 +49,14 @@ pub struct RelPlan {
     pub sym_xindex: Option<Vec<u32>>,
     tombstones: Vec<(usize, u64, u32, u64)>,
 }
+
+impl RelPlan {
+    pub fn n_headers(&self) -> usize {
+        self.n_content - self.n_hidden as usize
+    }
+}
+#[cfg(target_pointer_width = "64")]
+const _: [(); 192] = [(); std::mem::size_of::<RelPlan>()];
 
 fn add_u64(left: u64, right: u64, what: &str) -> Result<u64> {
     left.checked_add(right)
@@ -64,12 +73,6 @@ fn push_name(strtab: &mut Vec<u8>, name: &[u8]) -> Result<u32> {
 
 fn symbol_index(len: usize) -> Result<u32> {
     u32::try_from(len).context("relocatable symbol-table index exceeds u32")
-}
-
-fn section_symbol(output_section: u32) -> Result<u32> {
-    output_section
-        .checked_add(1)
-        .context("relocatable section-symbol index exceeds u32")
 }
 
 pub fn plan<'link>(
@@ -173,14 +176,34 @@ pub fn plan<'link>(
     // Real section indices are not u16: an ET_REL output with one section
     // per function can pass 65535 sections.
     let mut shndx_of: Vec<u32> = Vec::with_capacity(n_content);
-    for i in 0..n_content {
+    let hidden = bald_output_rel_metadata::hidden_sections(bin);
+    let mut n_headers = 0usize;
+    for index in 0..n_content {
+        if hidden.get(index).copied().unwrap_or(false) {
+            shndx_of.push(0);
+            continue;
+        }
         let section_index = n_groups
-            .checked_add(i)
+            .checked_add(n_headers)
             .and_then(|index| index.checked_add(1))
             .and_then(|index| u32::try_from(index).ok())
             .context("relocatable output section index exceeds u32")?;
         shndx_of.push(section_index);
+        n_headers += 1;
     }
+
+    let section_symbol = |output_section: u32| -> Result<u32> {
+        if hidden.is_empty() {
+            return output_section
+                .checked_add(1)
+                .context("relocatable section-symbol index exceeds u32");
+        }
+        shndx_of
+            .get(output_section as usize)
+            .and_then(|index| index.checked_sub(n_groups as u32))
+            .filter(|index| *index != 0)
+            .context("relocation refers to a hidden output section")
+    };
 
     // --- Symbol table. Order: null, one STT_SECTION per output section,
     // named locals, then globals (sh_info = first global).
@@ -189,8 +212,8 @@ pub fn plan<'link>(
     // st_shndx (and an extended table when needed) once the count is known.
     let mut sym_sec: Vec<SecIdx> = vec![SecIdx::Reserved(SHN_UNDEF)];
     let mut strtab: Vec<u8> = vec![0];
-    // Section symbols (symtab index = 1 + outsec index).
-    for &shndx in &shndx_of {
+    // Section symbols follow emitted headers, skipping backend-only storage.
+    for &shndx in shndx_of.iter().filter(|index| **index != 0) {
         sym_sec.push(SecIdx::Real(shndx));
         syms.push(Sym {
             st_name: 0,
@@ -824,6 +847,8 @@ pub fn plan<'link>(
     Ok(RelPlan {
         n_groups,
         n_content,
+        n_hidden: u32::try_from(n_content - n_headers)
+            .context("hidden section count exceeds u32")?,
         shndx_of,
         syms,
         strtab,

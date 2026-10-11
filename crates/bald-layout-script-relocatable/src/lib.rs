@@ -19,6 +19,16 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct Symbols {
     pub values: FxHashMap<Vec<u8>, u64>,
     pub sections: FxHashMap<Vec<u8>, SymbolSection>,
+    pub note_offsets: Vec<(OutputSectionId, u64, u64)>,
+}
+
+impl Symbols {
+    pub fn view(&self) -> ScriptSymbols<'_> {
+        ScriptSymbols {
+            values: &self.values,
+            sections: &self.sections,
+        }
+    }
 }
 
 /// Address the output sections of `bin` as ld's `-r` walk does, replay the
@@ -153,11 +163,13 @@ pub fn assign(
             return Ok(Symbols {
                 values,
                 sections: pass.symbol_sections,
+                note_offsets: pass.replayed.bases.linker_contents,
             });
         }
         previous = Some(Symbols {
             values: pass.symbols,
             sections: pass.symbol_sections,
+            note_offsets: Vec::new(),
         });
     }
     Err(bald_error::invalid_invocation(

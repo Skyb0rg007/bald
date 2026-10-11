@@ -5,8 +5,8 @@ use anyhow::{Result, bail};
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{
-    GRP_COMDAT, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_STRINGS, SHF_WRITE,
-    SHT_GROUP, SHT_NOBITS, SHT_PROGBITS,
+    GRP_COMDAT, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_GROUP,
+    SHT_NOBITS, SHT_PROGBITS,
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
@@ -14,8 +14,8 @@ use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
     OrphanNaming, SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible,
     incremental_slot, is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
-    is_riscv_attributes_section, name_irrelevant_type, named_by_default_script, output_name_from,
-    scripted_orphan_name, section_disposition,
+    is_riscv_attributes_section, merge_class_name, name_irrelevant_type, named_by_default_script,
+    output_name_from, scripted_orphan_name, section_disposition,
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
@@ -33,7 +33,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
     deletions: &Deletions,
 ) -> Result<BinCore<'link>> {
     let strip_debug = opts.debug;
-    let execstack = opts.execstack;
+    let execstack = opts.notes.execstack();
     let relocatable = opts.relocatable;
     let script = opts.script;
     let naming = OrphanNaming::of(opts.keep_text_section_prefix, script);
@@ -307,7 +307,12 @@ pub(super) fn bin<'link, const COMMON: bool>(
             opts.page_size,
             files,
             &link_order_inputs,
-            opts.relocatable,
+            (
+                opts.relocatable,
+                opts.notes
+                    .generated()
+                    .with_properties(!property_inputs.is_empty()),
+            ),
         )?,
         None => Vec::new(),
     };
@@ -326,31 +331,4 @@ pub(super) fn bin<'link, const COMMON: bool>(
         prescanned: None,
         merge_gc: None,
     })
-}
-
-/// mold's name for a mergeable `.rodata.*` input under
-/// `--relocatable-merge-sections`: `.rodata.str<entsize>.<align>` for
-/// strings and `.rodata.cst<entsize>` for constants, so a compiler's
-/// per-symbol `.rodata.str1.1.<name>` joins its class and nothing else.
-fn merge_class_name<'link>(
-    storage: &'link LinkStorage,
-    name: &'link [u8],
-    flags: u64,
-    entsize: u64,
-    align: u64,
-) -> &'link [u8] {
-    if !name.starts_with(b".rodata.") {
-        return name;
-    }
-    let align = align.max(1);
-    let class = if flags & SHF_STRINGS != 0 {
-        format!(".rodata.str{}.{align}", entsize.max(1))
-    } else {
-        format!(".rodata.cst{}", if entsize == 0 { align } else { entsize })
-    };
-    if class.as_bytes() == name {
-        name
-    } else {
-        storage.retain(class.into_bytes()).as_slice()
-    }
 }

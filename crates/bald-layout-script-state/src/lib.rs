@@ -616,14 +616,16 @@ impl Replayed {
                 continue;
             }
             let name = &outsecs[within].name;
-            if **name != *b".eh_frame" {
+            if **name != *b".eh_frame" && !name.starts_with(b".note") {
                 return Err(bald_error::unsupported(format!(
                     "linker script: {}: the linker's own {0} contents must come first in it, \
                      before any input section or data",
                     String::from_utf8_lossy(name)
                 )));
             }
-            combined.bases.eh_frame = offset;
+            if **name == *b".eh_frame" {
+                combined.bases.eh_frame = offset;
+            }
         }
         for mut section in replay {
             combined.dots.append(&mut section.dots);
