@@ -443,9 +443,9 @@ fn page_hashes(pieces: &[(usize, &[u8])], range: std::ops::Range<usize>) -> Vec<
             let within = pieces.partition_point(|&(offset, _)| offset <= start);
             match within.checked_sub(1).map(|at| pieces[at]) {
                 Some((offset, piece)) if end <= offset + piece.len() => {
-                    bald_sha256::sha256(&piece[start - offset..end - offset])
+                    bald_macho_sign::code_page_hash(&piece[start - offset..end - offset])
                 }
-                _ => bald_sha256::sha256(&gather(pieces, start..end)),
+                _ => bald_macho_sign::code_page_hash(&gather(pieces, start..end)),
             }
         })
         .collect()

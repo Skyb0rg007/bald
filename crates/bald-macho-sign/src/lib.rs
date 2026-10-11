@@ -49,11 +49,35 @@ pub fn signature_size(ident: &str, n_slots: usize) -> Result<usize> {
     Ok(total)
 }
 
+// SHA-256 of a complete 4 KiB zero page. Alignment padding can fill many
+// identical code-signature slots; verify this constant with the general hash.
+const ZERO_PAGE_HASH: [u8; 32] = [
+    0xad, 0x7f, 0xac, 0xb2, 0x58, 0x6f, 0xc6, 0xe9, 0x66, 0xc0, 0x04, 0xd7, 0xd1, 0xd1, 0x6b, 0x02,
+    0x4f, 0x58, 0x05, 0xff, 0x7c, 0xb4, 0x7c, 0x7a, 0x85, 0xda, 0xbd, 0x8b, 0x48, 0x89, 0x2c, 0xa7,
+];
+
+/// Hash a code-signature page, reusing the digest of full zero padding pages.
+/// Partial pages still hash exactly their actual length.
+pub fn code_page_hash(bytes: &[u8]) -> [u8; 32] {
+    if bytes.len() == 4096 {
+        let words = bytes.as_chunks::<8>().0;
+        // Reject ordinary data pages before scanning padding.
+        if words[0] == [0; 8]
+            && words[256] == [0; 8]
+            && words[511] == [0; 8]
+            && words.iter().all(|word| *word == [0; 8])
+        {
+            return ZERO_PAGE_HASH;
+        }
+    }
+    sha256(bytes)
+}
+
 /// SHA-256 of each code-signature page of `file`, in slot order. The pages
 /// are independent, so they are hashed in parallel.
 pub fn page_hashes(file: &[u8]) -> Vec<[u8; 32]> {
     let page = 1usize << CS_PAGE_SIZE_LOG2;
-    file.par_chunks(page).map(sha256).collect()
+    file.par_chunks(page).map(code_page_hash).collect()
 }
 
 /// Rehash the pages overlapping `range` after an in-place edit of `file`.
@@ -61,7 +85,7 @@ pub fn rehash_pages(file: &[u8], hashes: &mut [[u8; 32]], range: std::ops::Range
     let page = 1usize << CS_PAGE_SIZE_LOG2;
     for index in range.start / page..range.end.div_ceil(page) {
         let end = ((index + 1) * page).min(file.len());
-        hashes[index] = sha256(&file[index * page..end]);
+        hashes[index] = code_page_hash(&file[index * page..end]);
     }
 }
 
@@ -186,6 +210,21 @@ pub fn build_with_hashes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padding_page_hash_matches_sha256_and_checks_every_byte() {
+        let mut page = vec![0; 4096];
+        assert_eq!(code_page_hash(&page), sha256(&page));
+        for index in [0, 7, 8, 1023, 2048, 3000, 4088, 4095] {
+            page[index] = 1;
+            assert_eq!(code_page_hash(&page), sha256(&page), "byte {index}");
+            page[index] = 0;
+        }
+        for size in [0, 1, 4095, 4097, 8192] {
+            let bytes = vec![0; size];
+            assert_eq!(code_page_hash(&bytes), sha256(&bytes), "length {size}");
+        }
+    }
 
     #[test]
     fn rejects_code_limit_beyond_image() {
