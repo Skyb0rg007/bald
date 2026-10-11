@@ -706,3 +706,51 @@ impl NotePolicy {
         SyntheticNotes(self.0 >> 2)
     }
 }
+
+/// The ELF type of a section the linker makes, by its name.
+pub fn linker_made_type(name: &[u8]) -> u32 {
+    use bald_elf_types::SHT_PROGBITS;
+    use bald_elf_types::{
+        SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
+        SHT_HASH, SHT_NOTE, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
+    };
+    match name {
+        b".dynsym" => SHT_DYNSYM,
+        b".dynstr" => SHT_STRTAB,
+        b".hash" => SHT_HASH,
+        b".gnu.hash" => SHT_GNU_HASH,
+        b".gnu.version" => SHT_GNU_VERSYM,
+        b".gnu.version_d" => SHT_GNU_VERDEF,
+        b".gnu.version_r" => SHT_GNU_VERNEED,
+        b".dynamic" => SHT_DYNAMIC,
+        b".rela.dyn" | b".rela.plt" | b".rela.iplt" => SHT_RELA,
+        b".rel.dyn" | b".rel.plt" | b".rel.iplt" => SHT_REL,
+        b".relr.dyn" => SHT_RELR,
+        n if n.starts_with(b".note") => SHT_NOTE,
+        _ => SHT_PROGBITS,
+    }
+}
+
+/// Whether a script's `/DISCARD/` claims a note the linker makes.
+pub fn discarded_note(script: Option<&bald_script_sections::Sections>, name: &[u8]) -> bool {
+    script.and_then(|sc| sc.claim_linker_made(name)) == Some(bald_script_sections::Place::Discard)
+}
+
+/// A generated property note keeps the type of the input being rebuilt.
+pub fn property_type(
+    files: &[bald_input_types::FileRef<'_>],
+    inputs: &[bald_input_types::InputSectionId],
+) -> u32 {
+    inputs.first().map_or(bald_elf_types::SHT_NOTE, |input| {
+        files[input.file().index()].sections[input.section().index()].sh_type
+    })
+}
+
+/// An empty partial-link description has its name-derived ELF type.
+pub fn empty_output_type(name: &[u8]) -> u32 {
+    if name.starts_with(b".note") {
+        bald_elf_types::SHT_NOTE
+    } else {
+        bald_elf_types::SHT_PROGBITS
+    }
+}

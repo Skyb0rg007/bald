@@ -133,13 +133,14 @@ pub fn write(
     iplt: Option<IpltLayout<'_>>,
     veneers: VeneerLayout<'_>,
     notes: NoteLayout<'_>,
+    linker_contents: &[(OutputSectionId, u64, u64)],
 ) -> anyhow::Result<()> {
     write_debug_blobs(out, outsecs, debug_blobs);
     if let Some(iplt) = iplt {
         write_iplt(out, iplt)?;
     }
     write_veneers(out, veneers)?;
-    write_notes(out, notes);
+    write_notes(out, notes, linker_contents);
     Ok(())
 }
 
@@ -468,15 +469,29 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
     Ok(())
 }
 
-fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
+pub fn note_offset(
+    outsecs: &[OutputSection],
+    own: &[(OutputSectionId, u64, u64)],
+    section: OutputSectionId,
+) -> usize {
+    let relative = own
+        .iter()
+        .find(|(id, _, _)| *id == section)
+        .map_or(0, |(_, start, _)| *start);
+    (outsecs[section.index()].offset + relative) as usize
+}
+
+fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, u64, u64)]) {
     // Every word of a note is in the target's byte order.
     let big = layout.arch.big_endian();
     let write32 = |out: &mut [u8], at: usize, value: u32| {
         write32(out, at, if big { value.swap_bytes() } else { value });
     };
     // --- Merged .note.gnu.property contents.
-    if let Some(properties) = layout.gnu_property {
-        let o = layout.outsecs[properties.section.index()].offset as usize;
+    if let Some(properties) = layout.gnu_property
+        && !layout.outsecs[properties.section.index()].is_nobits()
+    {
+        let o = note_offset(layout.outsecs, own, properties.section);
         write32(out, o, 4); // namesz "GNU\0"
         // Each property is padded to the class's word: 12 bytes in ELF32,
         // 16 in ELF64.
@@ -491,15 +506,19 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
             write32(out, p + 8, property.value);
         }
     }
-    if let Some(attributes) = layout.riscv_attributes {
-        let offset = layout.outsecs[attributes.section.index()].offset as usize;
+    if let Some(attributes) = layout.riscv_attributes
+        && !layout.outsecs[attributes.section.index()].is_nobits()
+    {
+        let offset = note_offset(layout.outsecs, own, attributes.section);
         out[offset..offset + attributes.value.len()].copy_from_slice(attributes.value);
     }
 
     // --- Package metadata note: "FDO" plus the distribution's JSON,
     // NUL-terminated, which is the whole of what the note is.
-    if let Some(package) = layout.package {
-        let o = layout.outsecs[package.section.index()].offset as usize;
+    if let Some(package) = layout.package
+        && !layout.outsecs[package.section.index()].is_nobits()
+    {
+        let o = note_offset(layout.outsecs, own, package.section);
         let json = package.value;
         write32(out, o, 4); // namesz "FDO\0"
         // ld rounds the descriptor size up to the note's 4-byte padding
@@ -513,8 +532,10 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
 
     // --- Android memory-tagging note: "Android\0" and four bytes
     // saying which mode the loader should run this program in.
-    if let Some(memtag) = layout.memtag {
-        let o = layout.outsecs[memtag.section.index()].offset as usize;
+    if let Some(memtag) = layout.memtag
+        && !layout.outsecs[memtag.section.index()].is_nobits()
+    {
+        let o = note_offset(layout.outsecs, own, memtag.section);
         write32(out, o, 8); // namesz "Android\0"
         write32(out, o + 4, 4); // descsz
         write32(out, o + 8, NT_ANDROID_TYPE_MEMTAG);
@@ -523,8 +544,10 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
     }
 
     // --- Build-ID note header (descriptor filled after the file is complete).
-    if let Some(build_id) = layout.build_id {
-        let o = layout.outsecs[build_id.section.index()].offset as usize;
+    if let Some(build_id) = layout.build_id
+        && !layout.outsecs[build_id.section.index()].is_nobits()
+    {
+        let o = note_offset(layout.outsecs, own, build_id.section);
         write32(out, o, 4); // namesz "GNU\0"
         write32(out, o + 4, build_id.value as u32); // descsz
         write32(out, o + 8, NT_GNU_BUILD_ID); // type

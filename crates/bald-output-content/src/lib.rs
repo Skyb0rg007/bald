@@ -256,6 +256,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 layout.iplt,
                 layout.stubs,
                 layout.notes,
+                layout.linker_contents,
             )?;
             if let Some(sframe) = layout.sframe {
                 let section = &layout.relocation.outsecs[sframe.section.index()];

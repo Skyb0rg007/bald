@@ -26,11 +26,22 @@ pub fn hidden_sections(bin: &Bin<'_>) -> Vec<bool> {
         && bin.metadata.package.is_none()
         && bin.metadata.memtag.is_none()
         && bin.metadata.gnu_property.is_none()
+        && !bin
+            .script_plans
+            .first()
+            .is_some_and(|plan| plan.property_input_available())
     {
         return Vec::new();
     }
     let mut hidden = Vec::new();
     for plan in &bin.script_plans {
+        if plan.hidden_header() {
+            if hidden.is_empty() {
+                hidden.resize(bin.outsecs.secs.len(), false);
+            }
+            hidden[plan.out_sec.index()] = true;
+            continue;
+        }
         for item in &plan.items {
             if let ScriptItem::Synthetic { name } = item
                 && let Some(&source) = bin.outsecs.by_name.get(*name)

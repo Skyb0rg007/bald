@@ -588,9 +588,8 @@ pub struct Replayed {
 impl Replayed {
     /// What the pass's replays produced. `absorbed` is (linker-made section,
     /// section holding it, offset there): a linker-made section described under
-    /// its own name sits at that offset in itself. Only `.eh_frame`'s writer
-    /// takes its contents anywhere but at the start; ld puts the others where
-    /// their patterns stand too, which bald does not.
+    /// its own name sits at that offset in itself. Notes and `.eh_frame`'s
+    /// writers honor their pattern positions; slot-table writers require zero.
     pub fn collect(
         replay: Vec<ReplayOut>,
         outsecs: &[OutputSection],

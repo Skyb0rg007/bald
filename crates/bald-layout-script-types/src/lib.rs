@@ -152,8 +152,9 @@ pub struct BlockBases {
 
 /// Move the contents the linker makes for output section `name` ahead of
 /// whatever else its body places, behind only its leading symbols and fill
-/// commands: every linker-made section's writer but `.eh_frame`'s fills its
-/// section from the start. ld would put them where their pattern stands —
+/// commands: slot-table writers fill their
+/// section from the start. Notes and `.eh_frame` retain their pattern positions.
+/// ld would put the slot tables where their pattern stands —
 /// `.got : { *(.got.plt) *(.igot.plt) *(.got) *(.igot) }`, its `-z now`
 /// script, leads with the PLT's slots — and bald keeps the slot tables
 /// apart instead. `order_groups` index `items` and are kept pointing at the
@@ -234,6 +235,8 @@ pub struct ScriptMergeBlock {
 pub struct ScriptSecPlan {
     /// A NOLOAD description suppresses input relocation records.
     /// Bit 0: NOLOAD; bit 1: KEEP matched a regular or COMMON input.
+    /// Bit 2: partial-link header removed after property merging.
+    /// Bit 3: a property input was available during core binning.
     pub input_policy: u8,
     /// Allocation before an INFO-like type suppresses it; MEMORY still applies.
     pub memory_eligible: bool,
@@ -253,6 +256,12 @@ impl ScriptSecPlan {
     pub fn noload(&self) -> bool {
         self.input_policy & 1 != 0
     }
+    pub fn property_input_available(&self) -> bool {
+        self.input_policy & 8 != 0
+    }
+    pub fn hidden_header(&self) -> bool {
+        self.input_policy & 4 != 0
+    }
     pub fn kept_inputs(&self) -> bool {
         self.input_policy & 2 != 0
     }
@@ -265,12 +274,16 @@ const _: [(); 72] = [(); std::mem::size_of::<ScriptSecPlan>()];
 /// section sizes, and one of them may be the very section holding it.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkerMade {
+    pub sh_type: u32,
     pub name: &'static [u8],
     pub id: Option<OutputSectionId>,
     pub size: u64,
     pub align: u64,
     pub flags: u64,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: [(); 56] = [(); std::mem::size_of::<LinkerMade>()];
 
 /// What replaying a section's body produced.
 #[derive(Default)]

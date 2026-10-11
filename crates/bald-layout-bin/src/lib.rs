@@ -9,6 +9,7 @@ pub mod rebin;
 mod sframe;
 
 use anyhow::Result;
+use bald_layout_bin_names::discarded_note;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_RISCV_ATTRIBUTES};
@@ -461,8 +462,10 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         if gnu_properties.is_empty() || discarded_note(opts.script, b".note.gnu.property") {
             None
         } else {
-            let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, SHT_NOTE);
+            let note_type = bald_layout_bin_names::property_type(files, &property_inputs);
+            let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, note_type);
             let osec = &mut outsecs.secs[s.index()];
+            osec.sh_type = note_type;
             // namesz/descsz/type + "GNU\0" + each 4-byte property padded to the
             // class's word: 16 bytes in ELF64, 12 in ELF32.
             let (align, stride) = if opts.elf32 { (4, 12) } else { (8, 16) };
@@ -619,11 +622,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         has_eh_frame,
         hosted,
     })
-}
-
-/// Whether a script's `/DISCARD/` claims a note the linker makes.
-fn discarded_note(script: Option<&bald_script_sections::Sections>, name: &[u8]) -> bool {
-    script.and_then(|sc| sc.claim_linker_made(name)) == Some(bald_script_sections::Place::Discard)
 }
 
 #[cfg(test)]

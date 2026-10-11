@@ -365,13 +365,9 @@ fn inputs_named_like_linker_sections_follow_its_contents() {
     }
 }
 
-/// bald writes the linker's own contents of a section at its start, so in
-/// a description of the section's own name they go ahead of the inputs
-/// its other patterns claim, which follow them rather than being laid over
-/// them. (ld keeps the script's order; GNU's own scripts never put an
-/// input first.)
+/// Notes retain the script's input order even in a description of their own name.
 #[test]
-fn a_script_section_of_a_linker_sections_name_holds_its_contents_first() {
+fn a_note_section_of_its_own_name_preserves_the_script_input_order() {
     if !x86_64_host() {
         return;
     }
@@ -392,11 +388,11 @@ fn a_script_section_of_a_linker_sections_name_holds_its_contents_first() {
     assert_success(&out);
     let (offset, size) = section(&exe, ".note.gnu.build-id");
     let bytes = std::fs::read(&exe).unwrap();
-    // The note (namesz 4, descsz 20, NT_GNU_BUILD_ID, "GNU"), then .foo.
-    assert_eq!(size, 16 + 20 + 1);
+    // .foo, alignment padding, then the build-ID note.
+    assert_eq!(size, 4 + 16 + 20);
+    assert_eq!(&bytes[offset..offset + 4], &[0x5a, 0, 0, 0]);
     assert_eq!(
-        &bytes[offset..offset + 16],
+        &bytes[offset + 4..offset + 20],
         b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0"
     );
-    assert_eq!(bytes[offset + 36], 0x5a);
 }

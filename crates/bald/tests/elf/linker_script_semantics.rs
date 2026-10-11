@@ -6258,3 +6258,409 @@ fn literal_build_id_payload_sizes_match_gnu_without_padding() {
         }
     }
 }
+
+#[test]
+fn final_note_payloads_follow_their_own_patterns_and_keep_types() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "final-note-body.s",
+            ".text\n.globl _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for mode in [&[][..], &["-shared"][..]] {
+            for (name, args) in [
+                (".note.gnu.build-id", &["--build-id=0x112233"][..]),
+                (".note.package", &["--package-metadata={}"][..]),
+                (".note.gnu.property", &["-z", "ibt"][..]),
+            ] {
+                for own in [false, true] {
+                    for (before, after) in [
+                        ("BYTE(0xee);", ""),
+                        ("FILL(0xdeadbeef); BYTE(0xaa);", ""),
+                        (". += 3;", ""),
+                        (". = MAX(., ADDR(.text) + 0x1040);", ""),
+                        ("", "BYTE(0xdd);"),
+                        ("", ""),
+                    ] {
+                        let host = if own { name } else { ".host" };
+                        let script = write_file(
+                            &t,
+                            "final-note-body.ld",
+                            format!(
+                                "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9001 : {{ begin = .; {before} *({name}) {after} end = .; }} }}"
+                            ),
+                        );
+                        let mut expected = None;
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
+                        {
+                            let output = t.path("final-note-body.out");
+                            let mut command = std::process::Command::new(linker);
+                            command.args(mode).args(args);
+                            if elf32 {
+                                command.args(["-m", "elf_i386"]);
+                            }
+                            assert_success(
+                                &command
+                                    .arg("-T")
+                                    .arg(&script)
+                                    .arg(&object)
+                                    .arg("-o")
+                                    .arg(&output)
+                                    .output()
+                                    .unwrap(),
+                            );
+                            let headers = readelf_ok(&["-lW"], &output);
+                            let mut notes: Vec<_> = headers
+                                .lines()
+                                .filter_map(|line| {
+                                    let fields: Vec<_> = line.split_whitespace().collect();
+                                    matches!(fields.first().copied(), Some("NOTE" | "GNU_PROPERTY"))
+                                        .then(|| {
+                                            fields
+                                                .iter()
+                                                .enumerate()
+                                                .filter(|(index, _)| *index != 1)
+                                                .map(|(_, field)| (*field).to_owned())
+                                                .collect::<Vec<_>>()
+                                        })
+                                })
+                                .collect();
+                            notes.sort();
+                            let observed = (
+                                repeated_section_snapshots(&output, host),
+                                ["begin", "end"].map(|name| sym(&output, name)),
+                                notes,
+                            );
+                            if let Some(previous) = &expected {
+                                assert_eq!(
+                                    &observed, previous,
+                                    "{elf32} {mode:?} {name} {own} {before} / {after}"
+                                );
+                            }
+                            expected = Some(observed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rebuilt_property_notes_preserve_the_input_section_type() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        for input_type in ["note", "progbits"] {
+            let object = t.obj("typed-property.s", &format!(".text\n.globl _start\n_start: ret\n.section .note.gnu.property,\"a\",@{input_type}\n.p2align {}\n.long 4, {}, 5\n.asciz \"GNU\"\n.long 0xc0000002, 4, 1{}\n", if elf32 { 2 } else { 3 }, if elf32 { 12 } else { 16 }, if elf32 { "" } else { ",0" }), if elf32 { &["-m32"] } else { &[] });
+            for mode in [&[][..], &["-shared"][..], &["-r"][..]] {
+                for own in [false, true] {
+                    for before in ["", "BYTE(0xee);"] {
+                        let host = if own { ".note.gnu.property" } else { ".host" };
+                        let script = write_file(
+                            &t,
+                            "typed-property.ld",
+                            format!(
+                                "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9000 : {{ {before} *(.note.gnu.property) }} }}"
+                            ),
+                        );
+                        let mut expected = None;
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
+                        {
+                            let output = t.path("typed-property.out");
+                            let mut command = std::process::Command::new(linker);
+                            command.args(mode);
+                            if elf32 {
+                                command.args(["-m", "elf_i386"]);
+                            }
+                            assert_success(
+                                &command
+                                    .arg("-T")
+                                    .arg(&script)
+                                    .arg(&object)
+                                    .arg("-o")
+                                    .arg(&output)
+                                    .output()
+                                    .unwrap(),
+                            );
+                            let observed = repeated_section_snapshots(&output, host);
+                            if let Some(previous) = &expected {
+                                assert_eq!(
+                                    &observed, previous,
+                                    "{elf32} {input_type} {mode:?} {own} {before}"
+                                );
+                            }
+                            expected = Some(observed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn final_noload_notes_do_not_write_past_the_file_contents() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "noload-note.s",
+            ".text\n.globl _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for mode in [&[][..], &["-shared"][..]] {
+            for (name, args) in [
+                (".note.gnu.build-id", &["--build-id=0x112233"][..]),
+                (".note.gnu.build-id", &["--build-id=sha1"][..]),
+                (".note.package", &["--package-metadata={}"][..]),
+                (".note.gnu.property", &["-z", "ibt"][..]),
+                (".note.android.memtag", &["--android-memtag-mode=sync"][..]),
+            ] {
+                for own in [false, true] {
+                    for tail in ["", ".tail 0x9100 : { LONG(0x12345678) }"] {
+                        let host = if own { name } else { ".host" };
+                        let script = write_file(
+                            &t,
+                            "noload-note.ld",
+                            format!(
+                                "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9000 (NOLOAD) : {{ begin = .; *({name}) end = .; }} {tail} }}"
+                            ),
+                        );
+                        let mut command =
+                            std::process::Command::new(bald_test_support_base::bald_executable());
+                        command.args(mode).args(args);
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        let exe = t.path("noload-note.out");
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&exe)
+                                .output()
+                                .unwrap(),
+                        );
+                        let section = repeated_section_snapshots(&exe, host);
+                        assert_eq!(section.len(), 1);
+                        assert_eq!(section[0].0, "NOBITS");
+                        assert_eq!(sym(&exe, "end") - sym(&exe, "begin"), section[0].2);
+                        assert_eq!(
+                            repeated_section_snapshots(&exe, ".text")[0].5,
+                            vec!["c3".to_owned()]
+                        );
+                        if !tail.is_empty() {
+                            assert_eq!(
+                                repeated_section_snapshots(&exe, ".tail")[0].5,
+                                vec!["78563412".to_owned()]
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn final_build_id_hashes_preserve_script_prefixes() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "prefixed-hash.s",
+            ".text\n.globl _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for own in [false, true] {
+            let host = if own { ".note.gnu.build-id" } else { ".host" };
+            let mut previous = None;
+            for data in [17, 17, 23] {
+                let script = write_file(
+                    &t,
+                    "prefixed-hash.ld",
+                    format!(
+                        "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9000 : {{ BYTE(0xee); *(.note.gnu.build-id) LONG({data}); }} }}"
+                    ),
+                );
+                let exe = t.path("prefixed-hash.out");
+                let mut command =
+                    std::process::Command::new(bald_test_support_base::bald_executable());
+                command.arg("--build-id=sha1");
+                if elf32 {
+                    command.args(["-m", "elf_i386"]);
+                }
+                assert_success(
+                    &command
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&exe)
+                        .output()
+                        .unwrap(),
+                );
+                let section = repeated_section_snapshots(&exe, host);
+                let payload = section[0].5.concat();
+                assert_eq!(section[0].2, 44);
+                assert!(
+                    payload.starts_with("ee000000040000001400000003000000474e5500"),
+                    "{payload}"
+                );
+                let hash = &payload[40..80];
+                assert_ne!(hash, "0".repeat(40));
+                if let Some(old) = &previous {
+                    if data == 17 {
+                        assert_eq!(hash, old);
+                    } else {
+                        assert_ne!(hash, old);
+                    }
+                }
+                previous = Some(hash.to_owned());
+            }
+        }
+    }
+}
+
+#[test]
+fn cancelled_property_notes_drop_partial_headers_unless_addresses_are_read() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let flags = if elf32 { &["-m32"][..] } else { &[][..] };
+        let property = t.obj("cancel-property.s", &format!(".text\n.globl _start\n_start: ret\n.section .note.gnu.property,\"a\",@note\n.p2align {}\n.long 4, {}, 5\n.asciz \"GNU\"\n.long 0xc0000002,4,1{}\n", if elf32 { 2 } else { 3 }, if elf32 { 12 } else { 16 }, if elf32 { "" } else { ",0" }), flags);
+        let plain = t.obj("cancel-plain.s", ".text\n.globl extra\nextra: ret\n", flags);
+        for own in [false, true] {
+            for query in ["", "ADDR", "LOADADDR", "SIZEOF", "ALIGNOF"] {
+                for keep in [false, true] {
+                    let host = if own { ".note.gnu.property" } else { ".host" };
+                    let selector = if keep {
+                        "KEEP(*(.note.gnu.property))"
+                    } else {
+                        "*(.note.gnu.property)"
+                    };
+                    let read = if query.is_empty() {
+                        String::new()
+                    } else {
+                        format!("probe = {query}({host});")
+                    };
+                    let script = write_file(
+                        &t,
+                        "cancelled-property.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9000 : {{ {selector} }} .tail : {{ here = .; BYTE(0xee); }} {read} }}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("cancelled-property.out");
+                        let mut command = std::process::Command::new(linker);
+                        command.arg("-r");
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&property)
+                                .arg(&plain)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let observed = (
+                            repeated_section_snapshots(&output, host),
+                            repeated_section_snapshots(&output, ".tail"),
+                            sym(&output, "here"),
+                            if query.is_empty() {
+                                None
+                            } else {
+                                Some(sym(&output, "probe"))
+                            },
+                        );
+                        if let Some(previous) = &expected {
+                            assert_eq!(&observed, previous, "{elf32} {own} {query} {keep}");
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_partial_note_descriptions_have_name_derived_types() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "empty-note-type.s",
+        ".text\n.globl _start\n_start: ret\n",
+        &[],
+    );
+    for name in [
+        ".note.gnu.build-id",
+        ".note.package",
+        ".note.foo",
+        ".notefoo",
+        ".note",
+        "note.foo",
+    ] {
+        for query in ["ADDR", "LOADADDR"] {
+            for body in [
+                "*(missing)",
+                "boundary = .; *(missing)",
+                "FILL(0x11); *(missing)",
+            ] {
+                let script = write_file(
+                    &t,
+                    "empty-note-type.ld",
+                    format!("SECTIONS {{ {name} : {{ {body} }} probe = {query}({name}); }}"),
+                );
+                let mut expected = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = t.path("empty-note-type.out");
+                    assert_success(
+                        &std::process::Command::new(linker)
+                            .arg("-r")
+                            .arg("-T")
+                            .arg(&script)
+                            .arg(&object)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let observed = repeated_section_snapshots(&output, name);
+                    if let Some(previous) = &expected {
+                        assert_eq!(&observed, previous, "{name} {query} {body}");
+                    }
+                    expected = Some(observed);
+                }
+            }
+        }
+    }
+}
