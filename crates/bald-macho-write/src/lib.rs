@@ -358,15 +358,19 @@ impl<'data> SymtabBuilder<'data> {
             |name| is_exported(input, name),
             input.discard_locals,
         );
+        let mut locals = Vec::new();
         for (name, mut symbol) in aliases {
             symbol.n_strx = intern(&mut self.strtab, &mut self.interned, name)?;
-            let local = symbol.n_type & N_EXT == 0;
-            self.nlists.push(symbol);
-            if local {
-                self.nlists[*nlocal as usize..].rotate_right(1);
-                *nlocal += 1;
+            if symbol.n_type & N_EXT == 0 {
+                locals.push(symbol);
+            } else {
+                self.nlists.push(symbol);
             }
         }
+        let added = locals.len();
+        self.nlists.extend(locals);
+        self.nlists[*nlocal as usize..].rotate_right(added);
+        *nlocal += added as u32;
         Ok(())
     }
 

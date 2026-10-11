@@ -12,8 +12,9 @@ pub fn collect(
     exported: impl Fn(&[u8]) -> bool,
     discard_locals: bool,
 ) -> Vec<(&[u8], Nlist64)> {
-    let mut result = Vec::new();
-    let mut generated: FxHashMap<&[u8], Nlist64> = FxHashMap::default();
+    let mut result = Vec::with_capacity(aliases.len());
+    let mut generated: FxHashMap<&[u8], Nlist64> =
+        FxHashMap::with_capacity_and_hasher(aliases.len(), Default::default());
     let mut pending: Vec<_> = aliases
         .iter()
         .map(|(real, alias)| (real.as_str(), alias.as_str()))
