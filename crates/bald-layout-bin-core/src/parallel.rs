@@ -40,7 +40,7 @@ pub(super) fn bin<'link>(
     prescanned_in: Option<MergePreparation<'_, 'link>>,
 ) -> Result<BinCore<'link>> {
     let strip_debug = opts.debug;
-    let execstack = opts.execstack;
+    let execstack = opts.notes.execstack();
     let script = opts.script;
     let mut outsecs = OutSecs::default();
     let bindings = bald_layout_script_types::ScriptBindings::new(opts.script);
@@ -330,7 +330,12 @@ pub(super) fn bin<'link>(
                 opts.page_size,
                 files,
                 &link_order_inputs,
-                opts.relocatable,
+                (
+                    opts.relocatable,
+                    opts.notes
+                        .generated()
+                        .with_properties(!property_inputs.is_empty()),
+                ),
             )?
         }
     };

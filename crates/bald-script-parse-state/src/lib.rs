@@ -270,7 +270,19 @@ pub struct Acc {
 }
 
 impl<'a> Parser<'a> {
+    #[inline]
     pub fn skip_ws(&mut self) {
+        if self
+            .src
+            .get(self.pos)
+            .is_some_and(|byte| !byte.is_ascii_whitespace() && !matches!(*byte, b'/' | b'#'))
+        {
+            return;
+        }
+        self.skip_ws_and_comments();
+    }
+
+    fn skip_ws_and_comments(&mut self) {
         loop {
             while self.pos < self.src.len() && self.src[self.pos].is_ascii_whitespace() {
                 self.pos += 1;
@@ -378,7 +390,7 @@ impl<'a> Parser<'a> {
     }
 
     /// A quoted string, or a run of bytes `accept` allows.
-    fn token(&mut self, accept: fn(u8) -> bool, what: &str) -> Result<String> {
+    fn token(&mut self, accept: impl Fn(u8) -> bool, what: &str) -> Result<String> {
         if self.peek() == Some(b'"') {
             return self.string();
         }

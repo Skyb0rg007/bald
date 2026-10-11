@@ -2464,6 +2464,7 @@ version = "0.1.0"
 dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-script-state",
  "bald-script-sections",
@@ -2522,6 +2523,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
+ "bald-layout-bin-names",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-flags",
@@ -5579,6 +5581,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-rel-addends",
  "bald-output-rel-compress",
+ "bald-output-rel-metadata",
  "bald-output-rel-plan",
  "bald-resolve-types",
  "bald-script-sections",
@@ -5611,6 +5614,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-rel-metadata"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-layout-bin-types",
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
+ "bald-output-patch",
+]
+
+[[package]]
 name = "bald-output-rel-plan"
 version = "0.1.0"
 dependencies = [
@@ -5626,6 +5641,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-state",
  "bald-layout-types",
+ "bald-output-rel-metadata",
  "bald-resolve-types",
  "bald-script-expr",
  "bald-script-rejected",

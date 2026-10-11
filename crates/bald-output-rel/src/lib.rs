@@ -12,9 +12,9 @@ use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Ehdr, Ehdr32, Rela, Shdr, Shdr32, Sym32, put_reloc32};
 use bald_elf_types::{
     Arch, EI_OSABI, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_REL,
-    EV_CURRENT, GRP_COMDAT, NT_GNU_PROPERTY_TYPE_0, SHF_EXECINSTR, SHF_GROUP, SHF_INFO_LINK,
-    SHF_LINK_ORDER, SHN_LORESERVE, SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA,
-    SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+    EV_CURRENT, GRP_COMDAT, SHF_EXECINSTR, SHF_GROUP, SHF_INFO_LINK, SHF_LINK_ORDER, SHN_LORESERVE,
+    SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
+    SHT_SYMTAB_SHNDX,
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
@@ -218,7 +218,7 @@ fn layout_payload(
 
     let first_relocation_index = 1usize
         .checked_add(plan.n_groups)
-        .and_then(|index| index.checked_add(plan.n_content))
+        .and_then(|index| index.checked_add(plan.n_headers()))
         .and_then(|index| index.checked_add(1))
         .and_then(|index| u32::try_from(index).ok())
         .context("first relocation-section index exceeds u32")?;
@@ -311,7 +311,7 @@ fn layout_output(
         .count();
     let section_count = 1usize
         .checked_add(plan.n_groups)
-        .and_then(|count| count.checked_add(plan.n_content))
+        .and_then(|count| count.checked_add(plan.n_headers()))
         .and_then(|count| count.checked_add(1))
         .and_then(|count| count.checked_add(relocation_section_count))
         .and_then(|count| count.checked_add(3))
@@ -369,6 +369,7 @@ pub struct RelocatableOutput<'a> {
     pub transaction: &'a bald_output_io::OutputTransaction,
     pub script: Option<&'a Sections>,
     pub script_symbols: Option<ScriptSymbols<'a>>,
+    pub note_offsets: &'a [(bald_layout_merge_types::OutputSectionId, u64, u64)],
     pub symbols: bald_output_rel_plan::SymbolOptions,
 }
 
@@ -457,55 +458,6 @@ fn copy_section_contents(
     }
     bald_elf_code_fill::fill_gaps(arch, out, code, &layout.sections)
         .context("executable alignment fill exceeds the relocatable output")
-}
-
-fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]) -> Result<()> {
-    if let Some(metadata) = &bin.metadata.gnu_property {
-        let section = metadata.section.index();
-        let properties = &metadata.value;
-        let offset = *layout
-            .sections
-            .get(section)
-            .context("GNU property note references a missing output section")?;
-        // The layout sized each entry for the output class: 12 bytes in
-        // ELF32, 16 in ELF64.
-        let stride = if properties.is_empty() {
-            16
-        } else {
-            bin.outsecs.secs[section].size.saturating_sub(16) / properties.len() as u64
-        };
-        let property_size = byte_size(properties.len(), stride, "GNU property payload")?;
-        let descriptor_size = u32::try_from(property_size)
-            .context("GNU property payload exceeds the ELF note size field")?;
-        let total_size = add(16, property_size, "GNU property note size")?;
-        let range = output_range(
-            out.len(),
-            offset,
-            usize::try_from(total_size).context("GNU property note size exceeds usize")?,
-            "GNU property note",
-        )?;
-        let note = &mut out[range];
-        note[..4].copy_from_slice(&4u32.to_le_bytes());
-        note[4..8].copy_from_slice(&descriptor_size.to_le_bytes());
-        note[8..12].copy_from_slice(&NT_GNU_PROPERTY_TYPE_0.to_le_bytes());
-        note[12..16].copy_from_slice(b"GNU\0");
-        for (index, property) in properties.iter().enumerate() {
-            let at = 16 + index * stride as usize;
-            note[at..at + 4].copy_from_slice(&property.kind.to_le_bytes());
-            note[at + 4..at + 8].copy_from_slice(&4u32.to_le_bytes());
-            note[at + 8..at + 12].copy_from_slice(&property.value.to_le_bytes());
-        }
-    }
-    if let Some(metadata) = &bin.metadata.riscv_attributes {
-        let section = metadata.section;
-        let attributes = &metadata.value;
-        let offset = *layout
-            .sections
-            .get(section.index())
-            .context("RISC-V attributes reference a missing output section")?;
-        copy_output(out, offset, attributes, "RISC-V attributes")?;
-    }
-    Ok(())
 }
 
 fn write_payload_tables(plan: &RelPlan, layout: &OutputLayout, out: &mut [u8]) -> Result<()> {
@@ -625,10 +577,15 @@ fn write_elf_header(
     }
 }
 
-fn primary_section_headers(bin: &Bin<'_>, layout: &OutputLayout) -> Result<Vec<Shdr>> {
+fn primary_section_headers(
+    plan: &RelPlan,
+    bin: &Bin<'_>,
+    layout: &OutputLayout,
+) -> Result<Vec<Shdr>> {
     let outsecs = &bin.outsecs.secs;
     let symbol_table_index = layout.symbol_table_index;
-    let mut headers = vec![bytemuck::Zeroable::zeroed()];
+    let mut headers = Vec::with_capacity(layout.section_count);
+    headers.push(bytemuck::Zeroable::zeroed());
     for ((signature, members), &offset) in layout.groups.iter().zip(&layout.group_offsets) {
         let group_size = add(
             4,
@@ -649,6 +606,9 @@ fn primary_section_headers(bin: &Bin<'_>, layout: &OutputLayout) -> Result<Vec<S
         });
     }
     for (index, section) in outsecs.iter().enumerate() {
+        if plan.n_hidden != 0 && plan.shndx_of[index] == 0 {
+            continue;
+        }
         let name = *layout
             .names
             .contents
@@ -667,7 +627,7 @@ fn primary_section_headers(bin: &Bin<'_>, layout: &OutputLayout) -> Result<Vec<S
             sh_size: section.size,
             sh_link: 0,
             sh_info: 0,
-            sh_addralign: section.align,
+            sh_addralign: (section.align.max(1) | section.addr).isolate_lowest_one(),
             sh_entsize: section.entsize,
         });
     }
@@ -806,10 +766,9 @@ fn write_section_headers(
     arch: Arch,
     out: &mut [u8],
 ) -> Result<()> {
-    let mut headers = primary_section_headers(bin, layout)?;
+    let mut headers = primary_section_headers(plan, bin, layout)?;
     // SHF_LINK_ORDER (ARM's `.ARM.exidx`, `__patchable_function_entries`)
     // names the section it describes, which is now an output section.
-    let first = 1 + layout.groups.len();
     for (fi, obj) in files.iter().enumerate() {
         for (si, section) in obj.sections.iter().enumerate() {
             let placement = |index: usize| bin.placements[fi].get(index)?.out_sec.output_section();
@@ -817,7 +776,8 @@ fn write_section_headers(
                 && let Some(out) = placement(si)
                 && let Some(target) = placement(section.sh_link as usize)
             {
-                headers[first + out.index()].sh_link = (first + target.index()) as u32;
+                headers[plan.shndx_of[out.index()] as usize].sh_link =
+                    plan.shndx_of[target.index()];
             }
         }
     }
@@ -869,7 +829,7 @@ pub fn write<'link>(
     let (symbols, options) = (output.script_symbols, output.symbols);
     let mut plan = plan_relocatable(storage, files, resolution, bin, symbols, options)?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
-    let (script, compress) = (output.script, output.compress);
+    let (script, compress, note_offsets) = (output.script, output.compress, output.note_offsets);
     let (mut file, mut output) = create_output(&output, layout.tables.total)?;
     copy_section_contents(files, bin, &layout, arch, &mut output)?;
     plan.write_tombstones(arch, &bin.outsecs.secs, &layout.sections, &mut output)?;
@@ -911,13 +871,14 @@ pub fn write<'link>(
             .flatten()
             .for_each(|r| r.r_addend = 0);
     }
-    write_synthetic_sections(bin, &layout, &mut output)?;
+    bald_output_rel_metadata::write(bin, &layout.sections, note_offsets, arch, &mut output)?;
     write_payload_tables(&plan, &layout, &mut output)?;
     write_elf_header(files, &layout, arch, e_flags, &mut output)?;
     write_section_headers(files, bin, &plan, &layout, arch, &mut output)?;
     if arch.big_endian() {
         swap_tables(bin, &plan, &layout, &mut output)?;
     }
+    bald_output_rel_metadata::finish_build_id(bin, &layout.sections, note_offsets, &mut output)?;
     if let Some(image) = compress
         .map(|scheme| bald_output_rel_compress::compress(&output, scheme))
         .transpose()?

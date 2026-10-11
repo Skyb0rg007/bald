@@ -358,7 +358,7 @@ pub fn apply_script_order(
     page_size: u64,
     files: &[FileRef],
     link_order_inputs: &[InputSectionId],
-    relocatable: bool,
+    (relocatable, notes): (bool, bald_layout_bin_names::SyntheticNotes),
 ) -> Result<Vec<ScriptSecPlan>> {
     use bald_script_sections::{Command, SecCommand};
     let cenv = bald_script_expr::ConstEnv {
@@ -541,7 +541,7 @@ pub fn apply_script_order(
                 outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, SHT_PROGBITS, ci)
             }
             None if relocatable && addressed.contains(os.name.as_str()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_WRITE, SHT_PROGBITS, ci),
-            None if relocatable && !os.body.iter().any(|command| matches!(command, SecCommand::Input(spec) if linker_made.iter().any(|(name, rank)| *rank == spec.rank && name.starts_with(b".note.")))) => continue,
+            None if relocatable && !os.body.iter().any(|command| matches!(command, SecCommand::Input(spec) if linker_made.iter().any(|(name, rank)| *rank == spec.rank && notes.contains(name)))) => continue,
             // One whose patterns claim sections the linker makes holds
             // them, whether or not an input section came along.
             None => {
@@ -562,7 +562,7 @@ pub fn apply_script_order(
                     continue;
                 };
                 let flags = claimed.iter().fold(0, |acc, (_, f)| acc | f);
-                outsecs.get_script_sec(os.name.as_bytes(), flags, linker_made_type(first), ci)
+                outsecs.get_script_sec(os.name.as_bytes(), flags, if relocatable && first == b".note.gnu.property" { bald_elf_types::SHT_NOTE } else { linker_made_type(first) }, ci)
             }
         };
         outsecs.secs[idx.index()].script_command = NonZeroU32::new(ci as u32 + 1);
@@ -673,7 +673,9 @@ pub fn apply_script_order(
                 }
             }
         }
-        if let Some(&(own, _)) = linker_made.iter().find(|(n, _)| *n == os.name.as_bytes()) {
+        if let Some(&(own, _)) = linker_made.iter().find(|(n, _)| *n == os.name.as_bytes())
+            && !(relocatable && own.starts_with(b".note"))
+        {
             bald_layout_script_types::own_contents_first(&mut items, &mut order_groups, own);
         }
         outsecs.secs[idx.index()].align = sec_align;
@@ -851,7 +853,11 @@ pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
                 id: Some(OutputSectionId::from_usize_unchecked(id)),
                 size: outsecs[id].size,
                 align: outsecs[id].align,
-                flags: outsecs[id].flags,
+                flags: if name.starts_with(b".note.") {
+                    SHF_ALLOC
+                } else {
+                    outsecs[id].flags
+                },
             })
         })
         .collect()
@@ -927,10 +933,15 @@ pub fn apply_backend_inputs(
         // backend input. Assignments and fills do not supply a type.
         if let Some(sh_type) = plan.items.iter().find_map(|item| match item {
             ScriptItem::Data { .. } => Some(bald_elf_types::SHT_PROGBITS),
-            ScriptItem::Synthetic { name } => linker_made
-                .iter()
-                .find(|m| m.name == *name)
-                .map(|m| linker_made_type(m.name)),
+            ScriptItem::Synthetic { name } => {
+                linker_made.iter().find(|m| m.name == *name).map(|m| {
+                    if relocatable && m.name == b".note.gnu.property" {
+                        bald_elf_types::SHT_NOTE
+                    } else {
+                        linker_made_type(m.name)
+                    }
+                })
+            }
             _ => None,
         }) {
             outsecs[plan.out_sec.index()].sh_type = sh_type;
@@ -947,6 +958,9 @@ pub fn apply_backend_inputs(
                 plan.subalign.unwrap_or(input.align)
             });
             host.flags |= input.flags;
+            if relocatable && input.name == b".note.gnu.property" {
+                host.sh_type = bald_elf_types::SHT_NOTE;
+            }
         }
     }
     if let Some(command) = outsecs[plan.out_sec.index()].script_command

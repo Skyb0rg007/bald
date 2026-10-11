@@ -5775,3 +5775,486 @@ fn partial_links_create_unavailable_backend_headers_only_when_addresses_are_read
         }
     }
 }
+
+#[test]
+fn partial_link_note_headers_require_actual_requested_notes() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "partial-notes.s",
+            ".text\n.globl _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for input in [
+            "*(.note.gnu.build-id)",
+            "*(.note.package)",
+            "*(.note.gnu.property)",
+            "*(.note.android.memtag)",
+            "*(.note.*)",
+            "missing*.o(.note.*)",
+        ] {
+            for args in [
+                &[][..],
+                &["--build-id=0x11223344"][..],
+                &["--package-metadata={}"][..],
+                &["-z", "ibt"][..],
+            ] {
+                for query in [
+                    "",
+                    "address = ADDR(.host);",
+                    "address = LOADADDR(.host);",
+                    "extent = SIZEOF(.host);",
+                    "alignment = ALIGNOF(.host);",
+                ] {
+                    let script = write_file(
+                        &t,
+                        "partial-notes.ld",
+                        format!(
+                            "SECTIONS {{ .text : {{ *(.text) }} .host : {{ {input} }} {query} .tail : {{ BYTE(1) }} }}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("partial-notes.out");
+                        let mut command = std::process::Command::new(linker);
+                        command.arg("-r").args(args);
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let observed = [
+                            ".host",
+                            ".note.gnu.build-id",
+                            ".note.package",
+                            ".note.gnu.property",
+                            ".note.android.memtag",
+                        ]
+                        .map(|name| repeated_section_snapshots(&output, name));
+                        if let Some(previous) = &expected {
+                            assert_eq!(&observed, previous, "{elf32} {input} {args:?} {query}");
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn requested_build_id_and_package_notes_obey_script_discard_order() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "discard-notes.s",
+            ".text\n.globl _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for args in [&[][..], &["-r"][..], &["-shared"][..]] {
+            for name in [".note.gnu.build-id", ".note.package"] {
+                for selector in [
+                    format!("*({name})"),
+                    format!("missing*.o({name})"),
+                    format!("*discard-notes.o({name})"),
+                ] {
+                    for discard_first in [false, true] {
+                        let discard = format!("/DISCARD/ : {{ {selector} }}");
+                        let script = write_file(
+                            &t,
+                            "discard-notes.ld",
+                            format!(
+                                "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {} .host : {{ *({name}) }} {} .tail : {{ BYTE(1) }} }}",
+                                if discard_first { &discard } else { "" },
+                                if discard_first { "" } else { &discard }
+                            ),
+                        );
+                        let mut expected = None;
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
+                        {
+                            let output = t.path("discard-notes.out");
+                            let mut command = std::process::Command::new(linker);
+                            command
+                                .args(args)
+                                .args(["--build-id=0x11223344", "--package-metadata={}"]);
+                            if elf32 {
+                                command.args(["-m", "elf_i386"]);
+                            }
+                            assert_success(
+                                &command
+                                    .arg("-T")
+                                    .arg(&script)
+                                    .arg(&object)
+                                    .arg("-o")
+                                    .arg(&output)
+                                    .output()
+                                    .unwrap(),
+                            );
+                            let observed = [".host", name].map(|name| {
+                                repeated_section_snapshots(&output, name)
+                                    .into_iter()
+                                    .map(|(kind, _, size, flags, align, bytes)| {
+                                        (kind, size, flags, align, bytes)
+                                    })
+                                    .collect::<Vec<_>>()
+                            });
+                            if let Some(previous) = &expected {
+                                assert_eq!(
+                                    &observed, previous,
+                                    "{elf32} {args:?} {name} {selector} {discard_first}"
+                                );
+                            }
+                            expected = Some(observed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_note_payloads_follow_body_commands_and_noload() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "note-bodies.s",
+            ".text\n.globl _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for (name, args) in [
+            (".note.gnu.build-id", &["--build-id=0x11"][..]),
+            (".note.package", &["--package-metadata={}"][..]),
+            (".note.gnu.property", &["-z", "ibt"][..]),
+        ] {
+            for own_name in [false, true] {
+                for noload in [false, true] {
+                    for (before, after) in [
+                        ("BYTE(0xee);", ""),
+                        ("FILL(0xdeadbeef); BYTE(0xaa);", ""),
+                        (". += 3;", ""),
+                        (". = MAX(., ADDR(.text) + 0x40);", ""),
+                        ("", "BYTE(0xdd);"),
+                    ] {
+                        let output_name = if own_name { name } else { ".host" };
+                        let script = write_file(
+                            &t,
+                            "note-bodies.ld",
+                            format!(
+                                "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {output_name} 0x8001 {} : {{ begin = .; {before} *({name}) {after} end = .; }} .tail : {{ LONG(0x12345678) }} }}",
+                                if noload { "(NOLOAD)" } else { "" }
+                            ),
+                        );
+                        let mut expected = None;
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
+                        {
+                            let output = t.path("note-bodies.out");
+                            let linker_is_bald =
+                                linker == bald_test_support_base::bald_executable();
+                            let mut command = std::process::Command::new(linker);
+                            command.arg("-r").args(args);
+                            if elf32 {
+                                command.args(["-m", "elf_i386"]);
+                            }
+                            assert_success(
+                                &command
+                                    .arg("-T")
+                                    .arg(&script)
+                                    .arg(&object)
+                                    .arg("-o")
+                                    .arg(&output)
+                                    .output()
+                                    .unwrap(),
+                            );
+                            let header = repeated_section_snapshots(&output, output_name);
+                            let tail = repeated_section_snapshots(&output, ".tail");
+                            let dots =
+                                ["begin", "end"].map(|name| script_symbol_snapshot(&output, name));
+                            // GNU 2.42 corrupts following data/symbols when writing NOLOAD
+                            // notes. Compare headers, and independently check Bald's intact data.
+                            let observed = if noload {
+                                if linker_is_bald {
+                                    assert_eq!(tail[0].5, vec!["78563412".to_owned()]);
+                                    assert_eq!(dots[1].0, header[0].2);
+                                    assert_eq!(dots[1].1, "GLOBAL");
+                                }
+                                (header, Vec::new(), None)
+                            } else {
+                                (header, tail, Some(dots))
+                            };
+                            if let Some(previous) = &expected {
+                                assert_eq!(
+                                    &observed, previous,
+                                    "{elf32} {name} {own_name} {noload} {before} / {after}"
+                                );
+                            }
+                            expected = Some(observed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_build_id_hashes_are_written_after_complete_output() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "hash-notes.s",
+            ".text\n.globl _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for (style, length) in [("sha1", 40), ("md5", 32)] {
+            for name in [".note.gnu.build-id", ".host"] {
+                let mut ids = Vec::new();
+                for byte in [17, 17, 23] {
+                    let script = write_file(
+                        &t,
+                        "hash-notes.ld",
+                        format!(
+                            "SECTIONS {{ .text : {{ *(.text) }} {name} : {{ *(.note.gnu.build-id) }} .changed : {{ BYTE({byte}) }} }}"
+                        ),
+                    );
+                    let output = t.path("hash-notes.out");
+                    let mut command =
+                        std::process::Command::new(bald_test_support_base::bald_executable());
+                    command.arg("-r").arg(format!("--build-id={style}"));
+                    if elf32 {
+                        command.args(["-m", "elf_i386"]);
+                    }
+                    assert_success(
+                        &command
+                            .arg("-T")
+                            .arg(&script)
+                            .arg(&object)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let notes = readelf_ok(&["-n"], &output);
+                    let id = notes
+                        .lines()
+                        .find_map(|line| line.trim().strip_prefix("Build ID: "))
+                        .unwrap_or_else(|| panic!("missing build ID: {notes}"));
+                    assert_eq!(id.len(), length);
+                    assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+                    assert!(id.bytes().any(|b| b != b'0'));
+                    ids.push(id.to_owned());
+                    assert_eq!(repeated_section_snapshots(&output, name).len(), 1);
+                }
+                assert_eq!(ids[0], ids[1], "same contents must produce the same ID");
+                assert_ne!(ids[1], ids[2], "late script data must affect the ID");
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_section_headers_describe_the_actual_address_alignment() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "header-alignment.s",
+            ".text\n.globl _start\n_start: ret\n.section .payload,\"aw\"\n.p2align 5\n.byte 7\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for args in [&[][..], &["-r"][..], &["-shared"][..]] {
+            for address in [0x8001, 0x8002, 0x8004, 0x8008, 0x8010, 0x8020] {
+                for body in ["*(.payload)", "BYTE(0x11); *(.payload)"] {
+                    let script = write_file(
+                        &t,
+                        "header-alignment.ld",
+                        format!(
+                            "SECTIONS {{ .text 0x7000 : {{ *(.text) }} .host {address} : {{ {body} }} measured = ALIGNOF(.host); }}"
+                        ),
+                    );
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("header-alignment.out");
+                        let mut command = std::process::Command::new(linker);
+                        command.args(args);
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let observed = (
+                            repeated_section_snapshots(&output, ".host"),
+                            script_symbol_snapshot(&output, "measured"),
+                        );
+                        if let Some(previous) = &expected {
+                            assert_eq!(&observed, previous, "{elf32} {args:?} {address} {body}");
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn requested_android_notes_obey_discard_and_have_valid_partial_payloads() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "android-notes.s",
+        ".text\n.globl _start\n_start: ret\n",
+        &[],
+    );
+    for args in [&[][..], &["-r"][..], &["-shared"][..]] {
+        for mode in ["none", "sync", "async"] {
+            for discard in [false, true] {
+                let script = write_file(
+                    &t,
+                    "android-notes.ld",
+                    format!(
+                        "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {} .host : {{ *(.note.android.memtag) }} }}",
+                        if discard {
+                            "/DISCARD/ : { *(.note.android.memtag) }"
+                        } else {
+                            ""
+                        }
+                    ),
+                );
+                let output = t.path("android-notes.out");
+                assert_success(
+                    &std::process::Command::new(bald_test_support_base::bald_executable())
+                        .args(args)
+                        .args(["--android-memtag-heap", "--android-memtag-stack"])
+                        .arg(format!("--android-memtag-mode={mode}"))
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&output)
+                        .output()
+                        .unwrap(),
+                );
+                let headers = readelf_ok(&["-SW"], &output);
+                assert!(
+                    !headers.contains(".note.android.memtag"),
+                    "backend note must not keep a duplicate header: {headers}"
+                );
+                let host = repeated_section_snapshots(&output, ".host");
+                if discard {
+                    assert!(host.is_empty());
+                } else {
+                    assert_eq!(host.len(), 1);
+                    assert_eq!(host[0].0, "NOTE");
+                    assert_eq!(host[0].2, 24);
+                    let notes = readelf_ok(&["-n"], &output);
+                    assert!(
+                        notes.contains("Android"),
+                        "invalid Android payload: {notes}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn literal_build_id_payload_sizes_match_gnu_without_padding() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj(
+            "literal-note.s",
+            ".text\n.globl _start\n_start: ret\n",
+            if elf32 { &["-m32"] } else { &[] },
+        );
+        for args in [&[][..], &["-r"][..], &["-shared"][..]] {
+            for id in ["11", "112233", "1122334455", "11223344556677"] {
+                for renamed in [false, true] {
+                    let script = write_file(
+                        &t,
+                        "literal-note.ld",
+                        if renamed {
+                            "SECTIONS { .text 0x8000 : { *(.text) } .host : { *(.note.gnu.build-id) } }"
+                        } else {
+                            "SECTIONS { .text 0x8000 : { *(.text) } }"
+                        },
+                    );
+                    let name = if renamed {
+                        ".host"
+                    } else {
+                        ".note.gnu.build-id"
+                    };
+                    let mut expected = None;
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        let output = t.path("literal-note.out");
+                        let mut command = std::process::Command::new(linker);
+                        command.args(args).arg(format!("--build-id=0x{id}"));
+                        if elf32 {
+                            command.args(["-m", "elf_i386"]);
+                        }
+                        assert_success(
+                            &command
+                                .arg("-T")
+                                .arg(&script)
+                                .arg(&object)
+                                .arg("-o")
+                                .arg(&output)
+                                .output()
+                                .unwrap(),
+                        );
+                        let observed: Vec<_> = repeated_section_snapshots(&output, name)
+                            .into_iter()
+                            .map(|(kind, _, size, flags, align, bytes)| {
+                                (kind, size, flags, align, bytes)
+                            })
+                            .collect();
+                        if let Some(previous) = &expected {
+                            assert_eq!(&observed, previous, "{elf32} {args:?} {id} {renamed}");
+                        }
+                        expected = Some(observed);
+                    }
+                }
+            }
+        }
+    }
+}

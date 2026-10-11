@@ -15,8 +15,28 @@ where
             opts.sections.strip_debug,
             opts.sections.omit_gnu_pubnames,
         ),
-        execstack: opts.image.execstack,
         relocatable: opts.image.relocatable,
+        notes: bald_layout_bin_names::NotePolicy::new(
+            opts.image.execstack,
+            if opts.image.relocatable && opts.script.sections.is_some() {
+                bald_layout_bin_names::SyntheticNotes::new(
+                    opts.image.build_id.is_some(),
+                    opts.image.package_metadata.is_some(),
+                    opts.image.memtag_mode.is_some(),
+                    opts.image.cet.ibt
+                        || opts.image.cet.shstk
+                        || opts.image.cet.lam_u48
+                        || opts.image.cet.lam_u57
+                        || opts.image.cet.isa_level != 0
+                        || opts.image.cet.indirect_extern_access == Some(true)
+                        || opts.image.cet.force_bti
+                        || opts.image.cet.pac_plt
+                        || opts.image.cet.gcs == Some(true),
+                )
+            } else {
+                bald_layout_bin_names::SyntheticNotes::default()
+            },
+        ),
         script: opts.script.sections,
         unique: opts.sections.unique.as_ref(),
         unique_orphans: opts.sections.unique_orphans,
