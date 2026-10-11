@@ -310,6 +310,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             _ => b".bss",
         };
         let bss = outsecs.get_sec(cname, SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
+        outsecs.secs[bss.index()].flags |= SHF_ALLOC | SHF_WRITE;
         common_sec = Some(bss);
         // In a script-planned section the commons are a block the replay
         // reserves: their offsets are relative to it, and rebased once the

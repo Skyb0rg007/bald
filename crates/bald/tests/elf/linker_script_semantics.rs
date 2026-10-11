@@ -1413,3 +1413,19 @@ fn common_symbols_name_their_actual_output_section() {
         }
     }
 }
+
+#[test]
+fn common_storage_makes_data_command_sections_writable() {
+    check_common_script(
+        "SECTIONS { . = 0x400000; .text : { *(.text) }\n\
+         . = ALIGN(4096); .storage : { BYTE(0); *(COMMON) } result = datum; }",
+        true,
+        false,
+    );
+    check_common_script(
+        "SECTIONS { . = 0x400000; .text : { *(.text) }\n\
+         . = ALIGN(4096); .storage (NOLOAD) : { BYTE(0); *(COMMON) } result = datum; }",
+        true,
+        false,
+    );
+}
