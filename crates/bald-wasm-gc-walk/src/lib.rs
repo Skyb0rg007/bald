@@ -75,6 +75,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             if s.kind == 3 || o.discarded(s) {
                 continue;
             }
+            let mut dynamic_definition = None;
             // PIC output defines only __dso_handle of the linker's data
             // symbols, and a PIE __data_end too.
             let export = !(opts.pic()
@@ -90,6 +91,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                         // Export the chosen definition's visibility, rather
                         // than a discarded weak copy's input visibility.
                         let r = resolve((i, si));
+                        dynamic_definition = Some(r);
                         objects[r.0].symbols[r.1].flags & 4 == 0
                     }));
             // Deliberately honor local NO_STRIP as well as global retention.
@@ -97,7 +99,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             if !export && !keep {
                 continue;
             }
-            let r = resolve((i, si));
+            let r = dynamic_definition.unwrap_or_else(|| resolve((i, si)));
             if export {
                 add_export(
                     &mut exports,
