@@ -1,3 +1,4 @@
+use bald_macho_link_synthetics::common::Definition as CommonDefinition;
 mod atoms;
 mod sections;
 mod symbols;
@@ -29,7 +30,7 @@ pub struct Prepared<'link> {
     pub globals: FxHashMap<NameId, Def>,
     /// Referenced `section$start$`/`section$end$` symbols, placed after layout.
     pub section_boundaries: bald_macho_link_synthetics::boundaries::Boundaries,
-    pub commons: FxHashMap<NameId, (u64, u32)>,
+    pub commons: FxHashMap<NameId, CommonDefinition>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub weak_imports: FxHashSet<NameId>,
     pub hidden_weak: FxHashSet<NameId>,

@@ -13,6 +13,7 @@ use bald_macho_finish_emit::{
 use bald_macho_finish_relocate::{RelocateInput, UnwindInput, relocate, write_unwind};
 use bald_macho_ids::{DylibOrdinal, OutputSectionId, PersonalityId, TlvpSlotId};
 use bald_macho_input::MachoObject;
+use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
@@ -76,7 +77,7 @@ pub struct FinishConfig {
 
 pub struct FinishFixups {
     pub imports: Imports,
-    pub common_syms: Vec<(NameId, u64, u8)>,
+    pub common_syms: Vec<CommonSymbol>,
     pub local_got_rebases: Vec<u64>,
     pub tlvp_rebases: Vec<(u64, u64)>,
     pub tlvp_imports: Vec<(TlvpSlotId, NameId)>,

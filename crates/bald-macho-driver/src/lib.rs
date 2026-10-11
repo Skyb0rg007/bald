@@ -593,7 +593,9 @@ fn link_inner(
             .filter(|object| object.name.starts_with(&prefix))
         {
             for symbol in &mut object.symbols {
-                if symbol.is_ext() && symbol.is_defined_sect() {
+                if symbol.is_ext()
+                    && (symbol.is_defined_sect() || symbol.is_common() || symbol.is_absolute())
+                {
                     symbol.n_type |= bald_macho_types::N_PEXT;
                 }
             }

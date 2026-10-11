@@ -1012,3 +1012,265 @@ fn weak_import_symbols_carry_weak_ref() {
         assert!(!line("_strong").contains("weak external"), "{symbols}");
     }
 }
+
+#[test]
+fn common_visibility_and_export_lists_match_ld64() {
+    if !have_tools() || !have_ld64() {
+        return;
+    }
+    let t = Md::new();
+    for (target, arch) in [
+        ("arm64-apple-macos11", "arm64"),
+        ("x86_64-apple-macos11", "x86_64"),
+    ] {
+        let object = t.compile(
+            &["clang", "-target", target],
+            &format!("common-{arch}.c"),
+            "int visible; __attribute__((visibility(\"hidden\"))) int hidden;\n\
+             int answer(void){ return visible + hidden; }",
+            &["-fcommon", "-O1"],
+        );
+        // LLD 18 does not apply export lists to commons. For list cases,
+        // compare its policy on equivalent zero-initialized definitions.
+        let regular = t.compile(
+            &["clang", "-target", target],
+            &format!("regular-{arch}.c"),
+            "int visible; __attribute__((visibility(\"hidden\"))) int hidden;\n\
+             int answer(void){ return visible + hidden; }",
+            &["-fno-common", "-O1"],
+        );
+        for (flags, visible) in [
+            (vec![], true),
+            (vec!["-exported_symbol", "_answer"], false),
+            (vec!["-unexported_symbol", "_visible"], false),
+        ] {
+            let mut options = vec![
+                "-dylib",
+                "-arch",
+                arch,
+                "-platform_version",
+                "macos",
+                "11.0",
+                "11.0",
+            ];
+            options.extend(flags);
+            let bald = t.link_to_ok("common.dylib", &[&object], &options);
+            let reference = t.path("reference.dylib");
+            let status = Command::new(ld64())
+                .args(&options)
+                .arg("-o")
+                .arg(&reference)
+                .arg(if visible { &object } else { &regular })
+                .output()
+                .unwrap();
+            assert!(
+                status.status.success(),
+                "{}",
+                String::from_utf8_lossy(&status.stderr)
+            );
+            for image in [&bald, &reference] {
+                let exports = exports_text(image);
+                assert!(!exports.contains("_hidden"), "{exports}");
+                assert_eq!(exports.contains("_visible"), visible, "{exports}");
+                let symbols = bald_test_support_macho::macho::nm_with(&["-m"], image);
+                for (name, external) in [("_hidden", false), ("_visible", visible)] {
+                    let line = symbols
+                        .lines()
+                        .find(|line| line.ends_with(&format!(" {name}")))
+                        .unwrap();
+                    assert_eq!(!line.contains("non-external"), external, "{symbols}");
+                }
+                let data = std::fs::read(image).unwrap();
+                let command = load_commands(&data)
+                    .into_iter()
+                    .find(|command| command.cmd == 0xb)
+                    .unwrap();
+                let table = load_commands(&data)
+                    .into_iter()
+                    .find(|command| command.cmd == 2)
+                    .unwrap();
+                let offset = le32(&data, table.offset + 8) as usize;
+                let locals = le32(&data, command.offset + 12) as usize;
+                let external_start = le32(&data, command.offset + 16) as usize;
+                let external_count = le32(&data, command.offset + 20) as usize;
+                assert_eq!(external_start, locals);
+                for index in 0..locals + external_count {
+                    assert_eq!(data[offset + 16 * index + 4] & 1 != 0, index >= locals);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn merged_commons_keep_public_visibility_in_either_order() {
+    if !have_tools() || !have_ld64() {
+        return;
+    }
+    let t = Md::new();
+    let private = t.cc("private.s", ".comm _value,4,2\n.private_extern _value\n");
+    let public = t.cc("public.s", ".comm _value,8,3\n");
+    for objects in [
+        [private.as_path(), public.as_path()],
+        [public.as_path(), private.as_path()],
+    ] {
+        let bald = t.dylib_ok("merged.dylib", &objects);
+        let reference = t.path("reference.dylib");
+        let output = Command::new(ld64())
+            .args([
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "11.0",
+                "11.0",
+                "-dylib",
+                "-o",
+            ])
+            .arg(&reference)
+            .args(objects)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for image in [&bald, &reference] {
+            assert!(exports_text(image).contains("_value"));
+            let symbols = bald_test_support_macho::macho::nm_with(&["-m"], image);
+            let line = symbols
+                .lines()
+                .find(|line| line.ends_with(" _value"))
+                .unwrap();
+            assert!(!line.contains("non-external"), "{symbols}");
+            assert_eq!(sym_addr(image, "_value") & 7, 0);
+        }
+    }
+}
+
+#[test]
+fn common_aliases_keep_visibility_before_export_filtering() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc_with(
+        "aliases.c",
+        "int visible; __attribute__((visibility(\"hidden\"))) int hidden;",
+        &["-fcommon"],
+    );
+    for flags in [
+        vec![],
+        vec!["-exported_symbol", "_visible_alias"],
+        vec!["-exported_symbol", "_visible_alias", "-x"],
+    ] {
+        let mut options = vec![
+            "-dylib",
+            "-alias",
+            "_visible_mid",
+            "_visible_alias",
+            "-alias",
+            "_visible",
+            "_visible_mid",
+            "-alias",
+            "_hidden_mid",
+            "_hidden_alias",
+            "-alias",
+            "_hidden",
+            "_hidden_mid",
+        ];
+        options.extend(&flags);
+        let image = t.link_to_ok("aliases.dylib", &[&object], &options);
+        let exports = exports_text(&image);
+        assert!(exports.contains("_visible_alias"), "{exports}");
+        assert!(!exports.contains("_hidden"), "{exports}");
+        let symbols = bald_test_support_macho::macho::nm_with(&["-m"], &image);
+        for name in ["_hidden", "_hidden_mid", "_hidden_alias"] {
+            if flags.contains(&"-x") {
+                assert!(
+                    !symbols
+                        .lines()
+                        .any(|line| line.ends_with(&format!(" {name}"))),
+                    "{symbols}"
+                );
+            } else {
+                let line = symbols
+                    .lines()
+                    .find(|line| line.ends_with(&format!(" {name}")))
+                    .unwrap();
+                assert!(line.contains("non-external"), "{symbols}");
+            }
+        }
+        let line = symbols
+            .lines()
+            .find(|line| line.ends_with(" _visible_alias"))
+            .unwrap();
+        assert!(!line.contains("non-external"), "{symbols}");
+    }
+}
+
+#[test]
+fn hidden_archives_hide_common_and_absolute_definitions() {
+    if !have_tools() || !have_ld64() {
+        return;
+    }
+    let t = Md::new();
+    let member = t.cc_with("member.c", "int archive_common;\nasm(\".globl _archive_absolute\\n_archive_absolute = 23\");\nint archive_function(void){ return archive_common; }", &["-fcommon"]);
+    let library = t.archive("libhidden.a", &[&member]);
+    if !cfg!(target_os = "macos") {
+        let output = bald_test_support_macho::macho::llvm_tool("llvm-ranlib")
+            .arg(&library)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let caller = t.cc(
+        "caller.c",
+        "int archive_function(void); int answer(void){ return archive_function(); }",
+    );
+    let dir = t.path("");
+    let options = [
+        "-dylib",
+        "-arch",
+        "arm64",
+        "-platform_version",
+        "macos",
+        "11.0",
+        "11.0",
+        "-L",
+        dir.to_str().unwrap(),
+        "-hidden-lhidden",
+    ];
+    let bald = t.link_to_ok("hidden.dylib", &[&caller], &options);
+    let reference = t.path("reference.dylib");
+    let output = Command::new(ld64())
+        .args(options)
+        .arg("-o")
+        .arg(&reference)
+        .arg(&caller)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for image in [&bald, &reference] {
+        let exports = exports_text(image);
+        assert!(exports.contains("_answer"), "{exports}");
+        assert!(!exports.contains("_archive_"), "{exports}");
+        let symbols = bald_test_support_macho::macho::nm_with(&["-m"], image);
+        for name in ["_archive_common", "_archive_absolute", "_archive_function"] {
+            let line = symbols
+                .lines()
+                .find(|line| line.ends_with(&format!(" {name}")))
+                .unwrap();
+            assert!(line.contains("non-external"), "{symbols}");
+        }
+    }
+}

@@ -2,6 +2,7 @@ use anyhow::Result;
 use bald_macho_commands::out_sec_number;
 use bald_macho_core::{Def, Imports, OutSec};
 use bald_macho_input::MachoObject;
+use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
 use bald_macho_reloc_target::final_addr;
 use rustc_hash::FxHashMap;
 
@@ -54,7 +55,7 @@ pub struct AddressSymbols<'a> {
 
 pub struct ResolvedAddresses {
     pub imports: Imports,
-    pub common_symbols: Vec<(NameId, u64, u8)>,
+    pub common_symbols: Vec<CommonSymbol>,
     pub section_order: Vec<OutputSectionId>,
     pub entry: u64,
     pub stubs: u64,
@@ -149,10 +150,15 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
     if let Some(section) = synthetic.common {
         let base = out_secs[section.index()].addr;
         let section_number = out_sec_number(&section_order, section) as u8;
-        for &(name, offset) in &synthetic.common_layout {
+        for &(name, offset, private) in &synthetic.common_layout {
             let address = base + offset;
             globals.insert(name, Def::Common { addr: address });
-            common_symbols.push((name, address, section_number));
+            common_symbols.push(CommonSymbol {
+                name,
+                address,
+                section: section_number,
+                private,
+            });
         }
     }
     for (alias, target) in alias_common_targets {

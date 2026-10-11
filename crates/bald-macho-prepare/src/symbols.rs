@@ -2,6 +2,7 @@ use anyhow::{Result, bail};
 use bald_macho_core::Def;
 use bald_macho_ids::{DylibOrdinal, InputSymbolId, ObjectId};
 use bald_macho_input::MachoObject;
+use bald_macho_link_synthetics::common::Definition as CommonDefinition;
 use bald_macho_names::{NameId, NameTable, ObjectNames, diagnostic_symbol};
 use bald_macho_types::N_WEAK_REF;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -9,7 +10,7 @@ use std::collections::hash_map::Entry;
 
 pub struct Plan {
     pub globals: FxHashMap<NameId, Def>,
-    pub commons: FxHashMap<NameId, (u64, u32)>,
+    pub commons: FxHashMap<NameId, CommonDefinition>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub weak_imports: FxHashSet<NameId>,
     /// Weak names whose merged visibility is hidden: every copy is private
@@ -155,11 +156,13 @@ fn common_symbols(
     objects: &[MachoObject],
     globals: &FxHashMap<NameId, Def>,
     object_names: &ObjectNames,
-) -> FxHashMap<NameId, (u64, u32)> {
+) -> FxHashMap<NameId, CommonDefinition> {
     use rayon::prelude::*;
     // Each name keeps its largest size and alignment, whatever the order,
     // so objects are scanned in parallel.
-    let found: Vec<Vec<(NameId, u64, u32)>> = objects
+    // Mach-O common alignment has four bits; keep the gathered records as
+    // compact as before adding visibility rather than nesting padded structs.
+    let found: Vec<Vec<(NameId, u64, u8, bool)>> = objects
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
@@ -170,24 +173,36 @@ fn common_symbols(
                         object_index,
                         symbol_index,
                     ));
-                    (!globals.contains_key(&name))
-                        .then(|| (name, symbol.n_value, symbol.comm_align()))
+                    (!globals.contains_key(&name)).then(|| {
+                        (
+                            name,
+                            symbol.n_value,
+                            symbol.comm_align() as u8,
+                            symbol.is_private_ext(),
+                        )
+                    })
                 })
                 .collect()
         })
         .collect();
-    let mut commons: FxHashMap<NameId, (u64, u32)> = FxHashMap::default();
-    for (name, size, align) in found.into_iter().flatten() {
-        let entry = commons.entry(name).or_insert((0, 0));
-        entry.0 = entry.0.max(size);
-        entry.1 = entry.1.max(align);
+    let mut commons: FxHashMap<NameId, CommonDefinition> = FxHashMap::default();
+    for (name, size, align, private) in found.into_iter().flatten() {
+        let definition = CommonDefinition {
+            size,
+            align: u32::from(align),
+            private,
+        };
+        let entry = commons.entry(name).or_insert(definition);
+        entry.size = entry.size.max(definition.size);
+        entry.align = entry.align.max(definition.align);
+        entry.private &= definition.private;
     }
     commons
 }
 
 fn resolve_aliases(
     aliases: &[(String, String)],
-    commons: &FxHashMap<NameId, (u64, u32)>,
+    commons: &FxHashMap<NameId, CommonDefinition>,
     globals: &mut FxHashMap<NameId, Def>,
     names: &mut NameTable,
     demangle: bool,

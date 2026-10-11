@@ -4,6 +4,7 @@ use bald_macho_core::{Def, MachoPlacements, OutSec, OutputMode, matches_symbol_p
 use bald_macho_dyld::Export;
 use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_input::MachoObject;
+use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_types::{S_THREAD_LOCAL_VARIABLES, SECTION_TYPE};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -16,7 +17,7 @@ pub struct ExportInputs<'a, 'image> {
     /// Weak names resolution found hidden.
     pub hidden_weak: &'a FxHashSet<NameId>,
     pub object_names: &'a ObjectNames,
-    pub common_symbols: &'a [(NameId, u64, u8)],
+    pub common_symbols: &'a [CommonSymbol],
     pub names: &'a NameTable<'a>,
     pub aliases: &'a [(String, String)],
     pub exported: Option<&'a [String]>,
@@ -155,16 +156,20 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
             })
         })
         .collect();
-    exports.extend(common_symbols.iter().map(|(name, address, _)| Export {
-        name: &names[*name],
-        addr: address - base,
-        weak: false,
-        thread_local: false,
-        absolute: false,
-    }));
+    exports.extend(common_symbols.iter().filter(|symbol| !symbol.private).map(
+        |CommonSymbol { name, address, .. }| Export {
+            name: &names[*name],
+            addr: address - base,
+            weak: false,
+            thread_local: false,
+            absolute: false,
+        },
+    ));
     // Aliases inherit the chosen target's kind, weakness and visibility,
     // before export lists filter either name. Resolve chains in either order.
     if !aliases.is_empty() {
+        let hidden =
+            bald_macho_link_synthetics::common::hidden_aliases(common_symbols, names, aliases);
         let capacity = if aliases.len() == 1 {
             2
         } else {
@@ -185,7 +190,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
         loop {
             let before = exports.len();
             for (real, alias) in aliases {
-                if by_name.contains_key(alias.as_bytes()) {
+                if hidden.contains(alias.as_bytes()) || by_name.contains_key(alias.as_bytes()) {
                     continue;
                 }
                 let export = if let Some(&index) = by_name.get(real.as_bytes()) {

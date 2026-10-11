@@ -1,16 +1,19 @@
 //! The Mach-O output symbol table and its string table.
 
 use anyhow::{Context, Result};
+use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_commands::out_sec_number;
-use bald_macho_core::{Def, MachoPlacements, OutSec, matches_symbol_pattern};
+use bald_macho_core::{Def, MachoPlacements, OutSec};
 use bald_macho_ids::{
     AtomId, DylibOrdinal, InputSectionId, ObjectId, OutputSectionId, OutputSymbolId,
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
-use bald_macho_types::{N_EXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64, REFERENCED_DYNAMICALLY};
+use bald_macho_types::{
+    N_EXT, N_PEXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64, REFERENCED_DYNAMICALLY,
+};
 
 mod records;
 
@@ -25,11 +28,10 @@ pub struct SymtabInputs<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub names: &'a NameTable<'a>,
     pub object_names: &'a ObjectNames,
-    pub common_syms: &'a [(NameId, u64, u8)],
+    pub common_syms: &'a [CommonSymbol],
     pub import_syms: &'a [NameId],
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
-    /// Imports every reference to is weak: their undefined symbols carry
-    /// N_WEAK_REF, as ld64 sets it.
+    /// Imports whose references are all weak carry N_WEAK_REF, as in ld64.
     pub weak_imports: &'a FxHashSet<NameId>,
     pub globals: &'a FxHashMap<NameId, Def>,
     /// Weak names resolution found hidden; see `symbols::Plan::hidden_weak`.
@@ -114,11 +116,12 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
     if header_is_local {
         builder.write_header_symbol(header_name, text_section, input.base, false)?;
     }
+    builder.write_common_symbols(input, true)?;
     let mut nlocal =
         u32::try_from(builder.nlists.len()).context("too many local Mach-O symbols")?;
 
     builder.emit(input.names, defined_events)?;
-    builder.write_common_symbols(input)?;
+    builder.write_common_symbols(input, false)?;
     if !header_is_local {
         builder.write_header_symbol(header_name, text_section, input.base, true)?;
     }
@@ -200,25 +203,6 @@ impl<'data> SymtabBuilder<'data> {
         }
         self.named[name.index()] = offset;
         Ok(offset)
-    }
-
-    fn push_named(
-        &mut self,
-        names: &NameTable,
-        name: NameId,
-        n_type: u8,
-        n_sect: u8,
-        n_value: u64,
-    ) -> Result<()> {
-        let n_strx = self.intern_named(names, name)?;
-        self.nlists.push(Nlist64 {
-            n_strx,
-            n_type,
-            n_sect,
-            n_desc: 0,
-            n_value,
-        });
-        Ok(())
     }
 
     fn write_debug_map(
@@ -323,12 +307,25 @@ impl<'data> SymtabBuilder<'data> {
         intern_deferred(&self.strtab, &mut self.interned, pending, bytes, hash, true)
     }
 
-    fn write_common_symbols(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
-        for (name, address, section) in input.common_syms {
-            self.push_named(input.names, *name, N_SECT | N_EXT, *section, *address)?;
+    fn write_common_symbols(&mut self, input: &SymtabInputs<'data>, local: bool) -> Result<()> {
+        use bald_macho_link_synthetics::common::{Visibility, records};
+        let options = Visibility {
+            local,
+            discard_locals: input.discard_locals,
+            local_symbols: input.local_symbols,
+            exported: input.exported,
+            unexported: input.unexported,
+        };
+        for (symbol, emit) in records(input.common_syms, input.names, options) {
             if !input.aliases.is_empty() {
                 self.defined_at
-                    .insert(&input.names[*name], *self.nlists.last().unwrap());
+                    .insert(&input.names[symbol.name], symbol.record());
+            }
+            if emit {
+                let mut record = symbol.record();
+                record.n_type = N_SECT | if local { N_PEXT } else { N_EXT };
+                record.n_strx = self.intern_named(input.names, symbol.name)?;
+                self.nlists.push(record);
             }
         }
         Ok(())
@@ -437,15 +434,7 @@ fn is_temporary_name(name: &[u8]) -> bool {
 }
 
 fn is_exported(input: &SymtabInputs<'_>, name: &[u8]) -> bool {
-    if input
-        .unexported
-        .is_some_and(|patterns| matches_symbol_pattern(name, patterns))
-    {
-        return false;
-    }
-    input
-        .exported
-        .is_none_or(|patterns| matches_symbol_pattern(name, patterns))
+    bald_macho_link_synthetics::common::is_exported(name, input.exported, input.unexported)
 }
 
 fn translate_input_address(
@@ -559,7 +548,6 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_macho_types::N_FUN;
 
     #[test]
     fn cached_and_raw_names_share_string_offsets_in_either_order() {
@@ -569,11 +557,17 @@ mod tests {
         let empty = names.intern_unchecked(b"");
         let mut builder = SymtabBuilder::new();
         builder.push_symbol(b"_first", N_SECT, 1, 0).unwrap();
-        builder.push_named(&names, first, N_SECT, 1, 0).unwrap();
-        builder.push_named(&names, second, N_SECT, 1, 0).unwrap();
+        let first_cached = builder.intern_named(&names, first).unwrap();
+        let second_cached = builder.intern_named(&names, second).unwrap();
         builder.push_symbol(b"_second", N_SECT, 1, 0).unwrap();
-        builder.push_named(&names, empty, N_FUN, 0, 0).unwrap();
-        let offsets: Vec<_> = builder.nlists.iter().map(|symbol| symbol.n_strx).collect();
+        let empty_cached = builder.intern_named(&names, empty).unwrap();
+        let offsets = [
+            builder.nlists[0].n_strx,
+            first_cached,
+            second_cached,
+            builder.nlists[1].n_strx,
+            empty_cached,
+        ];
         assert_eq!(offsets, [1, 1, 8, 8, 0]);
         assert_eq!(builder.strtab, b"\0_first\0_second\0");
     }

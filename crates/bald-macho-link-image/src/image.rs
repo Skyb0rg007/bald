@@ -2,6 +2,7 @@ use anyhow::Result;
 use anyhow::{Context, bail};
 use bald_macho_core::{Arch, Def, Imports, OutSec, write_objc_stub, write_stub, write32};
 use bald_macho_input::MachoObject;
+use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
 use bald_macho_reloc_target::final_addr;
 use rustc_hash::FxHashMap;
 
@@ -61,7 +62,7 @@ pub struct BuiltImage {
     pub output: Vec<u8>,
     pub out_secs: Vec<OutSec>,
     pub imports: Imports,
-    pub common_symbols: Vec<(NameId, u64, u8)>,
+    pub common_symbols: Vec<CommonSymbol>,
     pub section_order: Vec<OutputSectionId>,
     pub entry: u64,
     pub local_got_rebases: Vec<u64>,

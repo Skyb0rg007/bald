@@ -2,7 +2,8 @@ use bald_macho_core::{Arch, MachoPlacements, OutSec};
 use bald_macho_dylib::MachoDylib;
 use bald_macho_ids::{AtomId, OutputSectionId};
 use bald_macho_input::MachoObject;
-use bald_macho_names::{NameId, NameTable};
+use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
+use bald_macho_names::NameTable;
 use std::path::Path;
 
 pub struct MapInputs<'a> {
@@ -14,7 +15,7 @@ pub struct MapInputs<'a> {
     pub sec_order: &'a [OutputSectionId],
     pub placements: &'a MachoPlacements,
     pub names: &'a NameTable<'a>,
-    pub common_syms: &'a [(NameId, u64, u8)],
+    pub common_syms: &'a [CommonSymbol],
 }
 
 /// Render a link map in ld64's format: which inputs took part, where each
@@ -98,7 +99,12 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
     }
     if let Some(si) = out_secs.iter().position(|s| s.sectname == "__common") {
         let common = OutputSectionId::from_usize_unchecked(si);
-        for (name, addr, _) in common_syms {
+        for CommonSymbol {
+            name,
+            address: addr,
+            ..
+        } in common_syms
+        {
             syms.push((*addr, common, 0, &names[*name]));
         }
     }

@@ -10,6 +10,7 @@ use bald_macho_dylib::MachoDylib;
 use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_ids::{OutputSectionId, OutputSymbolId, TlvpSlotId};
 use bald_macho_input::MachoObject;
+use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
 use bald_macho_link_util::find_uuid_field;
 use bald_macho_linkedit::{LinkeditLayout, LinkeditPayload};
 use bald_macho_map::{MapInputs, render_map};
@@ -66,7 +67,7 @@ pub struct EmitSymbols<'a> {
     pub export: Vec<u8>,
     /// MH_WEAK_DEFINES; see `bald_macho_exports::Exports::weak_defines`.
     pub weak_defines: bool,
-    pub common: &'a [(NameId, u64, u8)],
+    pub common: &'a [CommonSymbol],
     pub local_got_names: &'a [NameId],
     pub tlvp_names: &'a [NameId],
     pub tlvp_imports: &'a [(TlvpSlotId, NameId)],

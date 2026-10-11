@@ -1,5 +1,6 @@
 //! Discovery of Mach-O imports and synthetic indirection slots.
 
+use bald_macho_link_synthetics::common::Definition as CommonDefinition;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -20,7 +21,7 @@ pub struct DiscoveryInputs<'a> {
     pub names: &'a NameTable<'a>,
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
-    pub commons: &'a FxHashMap<NameId, (u64, u32)>,
+    pub commons: &'a FxHashMap<NameId, CommonDefinition>,
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     pub flat_ok: bool,
     /// Exported weak definitions dyld may coalesce with another image's
@@ -744,7 +745,16 @@ mod tests {
             rewritten: None,
         });
         let globals = [(defined, Def::Common { addr: 0 })].into_iter().collect();
-        let commons = [(common, (8, 3))].into_iter().collect();
+        let commons = [(
+            common,
+            CommonDefinition {
+                size: 8,
+                align: 3,
+                private: false,
+            },
+        )]
+        .into_iter()
+        .collect();
         // Definitions must take precedence even when a dylib exports a name.
         let import_ordinal = [foreign, defined, common, msg_send]
             .map(|name| (name, DylibOrdinal::from_raw(1)))
