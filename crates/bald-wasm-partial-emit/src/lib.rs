@@ -8,6 +8,8 @@ use bald_wasm_wrap::wrap::{export_name, output_name};
 use hashbrown::HashMap;
 use std::collections::BTreeMap;
 
+mod common;
+
 struct Output {
     bytes: Vec<u8>,
     sections: u32,
@@ -400,6 +402,9 @@ pub fn emit(
     // reachability. Adding a table symbol would incorrectly select the new ABI.
     p.clear();
     uint(&mut p, refs.len() as u32);
+    // Ordinary objects never need a common-size index. Build it lazily
+    // once, instead of rescanning all live symbols for each output symbol.
+    let common_sizes = std::cell::OnceCell::new();
     for &r in &refs {
         let s = &objects[r.0].symbols[r.1];
         let mut flags = s.flags | extra_flags[&r];
@@ -430,11 +435,17 @@ pub fn emit(
                     let mut size = s.size;
                     let mut alignment = s.alignment;
                     if s.common() {
-                        for &(_, object) in &live {
-                            for other in &object.symbols {
-                                if other.common() && other.name == s.name {
-                                    size = size.max(other.size);
-                                    alignment = alignment.max(other.alignment);
+                        if let Some(sizes) =
+                            common_sizes.get_or_init(|| common::sizes(objects, &live, &refs))
+                        {
+                            (size, alignment) = sizes[s.name];
+                        } else {
+                            for &(_, object) in &live {
+                                for other in &object.symbols {
+                                    if other.common() && other.name == s.name {
+                                        size = size.max(other.size);
+                                        alignment = alignment.max(other.alignment);
+                                    }
                                 }
                             }
                         }
