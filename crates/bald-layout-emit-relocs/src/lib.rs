@@ -85,6 +85,7 @@ pub fn plan_sections(
                 script_command: None,
                 script_name_primary: true,
                 backend_metadata: false,
+                script_allocated_inputs: false,
             });
             OutputRelocationPlan {
                 section,

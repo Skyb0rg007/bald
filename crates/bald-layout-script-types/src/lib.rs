@@ -408,6 +408,7 @@ fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
         script_command: None,
         script_name_primary: true,
         backend_metadata: false,
+        script_allocated_inputs: false,
     }
 }
 
@@ -568,6 +569,31 @@ pub fn update_attribute_flags(
         flags &= !SHF_ALLOC;
     }
     output.flags = flags;
+    if let Some(description) = output_description(script, output) {
+        if description.noload {
+            output.sh_type = if flags & SHF_ALLOC == 0 {
+                bald_elf_types::SHT_PROGBITS
+            } else {
+                bald_elf_types::SHT_NOBITS
+            };
+        } else if description.nonalloc {
+            output.sh_type = made
+                .iter()
+                .find(|input| {
+                    matches!(
+                        input.name,
+                        b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes"
+                    )
+                })
+                .map_or(output.sh_type, |input| {
+                    if input.name == b".gnu.attributes" {
+                        0x6fff_fff5
+                    } else {
+                        bald_elf_types::SHT_RISCV_ATTRIBUTES
+                    }
+                });
+        }
+    }
     true
 }
 
@@ -581,6 +607,15 @@ pub fn update_output_size(
     script: &bald_script_sections::Sections,
 ) {
     output.size = size;
+    if output.flags & SHF_ALLOC == 0
+        && output_description(script, output).is_some_and(|description| description.nonalloc)
+        && plan
+            .items
+            .iter()
+            .any(|item| item.input_like() && !item.assignment_only_or_absent(made))
+    {
+        output.sh_type = array_type(&output.name, bald_elf_types::SHT_PROGBITS);
+    }
     if plan.metadata_input_available() && update_attribute_flags(plan, output, made, script) {
         return;
     }
@@ -632,4 +667,38 @@ pub fn restore_script_only_note_type(
         return true;
     }
     false
+}
+
+/// INFO-like descriptions use the default type implied by the output name.
+pub fn nonallocated_output_type(name: &[u8]) -> u32 {
+    array_type(
+        name,
+        if name.starts_with(b".note") {
+            bald_elf_types::SHT_NOTE
+        } else {
+            bald_elf_types::SHT_PROGBITS
+        },
+    )
+}
+
+/// Rebuilt attributes have no allocation flags of their own; scripts add storage.
+pub fn backend_flags(name: &[u8], flags: u64) -> u64 {
+    if matches!(
+        name,
+        b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes"
+    ) {
+        0
+    } else {
+        flags
+    }
+}
+
+/// GNU partial links retain named array types and clear their NOLOAD bytes.
+#[cold]
+pub fn partial_noload_array(plan: &mut ScriptSecPlan, output: &mut OutputSection) {
+    let sh_type = array_type(&output.name, 0);
+    if plan.noload() && sh_type != 0 {
+        output.sh_type = sh_type;
+        plan.zero_contents = true;
+    }
 }

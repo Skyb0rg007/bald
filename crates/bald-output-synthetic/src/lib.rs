@@ -650,6 +650,7 @@ mod tests {
             script_command: None,
             script_name_primary: true,
             backend_metadata: false,
+            script_allocated_inputs: false,
         };
         // As in Chrome ARM64, the debug range precedes a later executable
         // section in the internal table and numerically covers its address.
@@ -701,6 +702,7 @@ mod tests {
             script_command: None,
             script_name_primary: true,
             backend_metadata: false,
+            script_allocated_inputs: false,
         }];
         // The highest byte at or after the stub (offset 64) that `write`
         // touches, whatever was there before.

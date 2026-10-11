@@ -401,7 +401,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             }
         }
     }
-
     // Before the linker's own notes take their sizes.
     let hosted = if relocatable {
         Vec::new()
@@ -458,7 +457,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         osec.size = attributes.len() as u64;
         Some(MetadataSection::new(sec, attributes))
     };
-
     let gnu_property =
         if gnu_properties.is_empty() || discarded_note(opts.script, b".note.gnu.property") {
             None
@@ -474,7 +472,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             osec.size = 16 + gnu_properties.len() as u64 * stride;
             Some(MetadataSection::new(s, gnu_properties))
         };
-
     let sframe = sframe::merge(
         diagnostics,
         files,
@@ -482,7 +479,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut outsecs,
         opts.sframe_relocation,
     )?;
-
     // --- Build-ID note: fixed-size synthetic note whose descriptor is
     // filled with a content hash after the output is written.
     // A script's `/DISCARD/` takes the linker's notes too; ld then warns
@@ -511,7 +507,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     } else {
         None
     };
-
     // --- Package metadata: the distribution's JSON, verbatim, in the note
     // a crash handler reads out of the core dump.
     let package = opts
@@ -571,8 +566,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
 
     bald_layout_bin_names::mark_metadata_storage(&metadata, &mut script_plans, &mut outsecs.secs);
 
-    // Script sections merge their mergeable inputs where they placed them,
-    // as ld does, and are then replayed once at offset zero.
+    // Merge script inputs in place, then provisionally replay at offset zero.
     let pending = script_merge::plan(
         storage,
         files,
@@ -592,6 +586,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut common_offsets,
         rebase_commons,
     )?;
+    if metadata.riscv_attributes.is_some() {
+        bald_layout_script_pass::initialize_attribute_hosts(
+            &mut script_plans,
+            &mut outsecs.secs,
+            &own,
+            opts.script,
+        )?;
+    }
     hosted::restore_own(&mut outsecs, own);
     let (mut merge, mut merge_inputs, mut merge_writes) = (merge, merge_inputs, merge_writes);
     let script_merge = script_merge::finish(

@@ -186,7 +186,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 } else {
                     self.place_section(index, command)?;
                 }
-                if self.outsecs[index].flags & SHF_ALLOC == 0 {
+                if self.inputs.resumes_counter(index, self.outsecs) {
                     self.section_resume = Some(before);
                 }
                 self.note_section(index);

@@ -256,7 +256,11 @@ fn find_by_flags(
     let candidates = || {
         list.iter().filter_map(move |&entry| {
             let statement = statement_of(entry)?;
-            if typed && statement.sh_type.is_some_and(|t| t != sh_type) {
+            if typed
+                && (statement.sh_type.is_some_and(|t| t != sh_type)
+                    || flags & (CONTENTS | LOAD | TLS) == 0
+                        && (statement.flags ^ flags) & READONLY != 0)
+            {
                 return None;
             }
             Some((entry, statement.flags))

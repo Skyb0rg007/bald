@@ -845,7 +845,7 @@ pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
                 flags: if name.starts_with(b".note.") {
                     SHF_ALLOC
                 } else {
-                    outsecs[id].flags
+                    bald_layout_script_types::backend_flags(name, outsecs[id].flags)
                 },
             })
         })

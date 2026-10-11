@@ -514,3 +514,45 @@ pub fn prepare_note_types(
         bald_layout_bin_script::apply_backend_inputs(plan, &made, outsecs, script, false);
     }
 }
+
+/// Restore attribute-host allocation before orphan placement sees the section.
+#[cold]
+pub fn initialize_attribute_hosts(
+    plans: &mut [ScriptSecPlan],
+    outsecs: &mut [OutputSection],
+    own: &[(OutputSectionId, u64)],
+    script: Option<&Sections>,
+) -> Result<()> {
+    let Some(script) = script else { return Ok(()) };
+    let mut made = bald_layout_bin_script::linker_made(outsecs);
+    for input in &mut made {
+        if let Some((_, size)) = own.iter().find(|(id, _)| Some(*id) == input.id) {
+            input.size = *size;
+        }
+    }
+    for plan in plans {
+        if !plan.items.iter().any(|item| matches!(item, ScriptItem::Synthetic { name } if matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")))
+            || plan.items.iter().any(|item| matches!(item, ScriptItem::Input { .. } | ScriptItem::Commons { .. } | ScriptItem::Merged { .. })) { continue; }
+        plan.zero_contents |= plan.noload();
+        let output = &mut outsecs[plan.out_sec.index()];
+        let saved = output.size;
+        output.size = replay_script_section(plan, 0, &made, &mut [], None)?.size;
+        let attributes =
+            bald_layout_script_types::update_attribute_flags(plan, output, &made, script);
+        if attributes
+            && plan
+                .items
+                .iter()
+                .any(|item| matches!(item, ScriptItem::SetDot { .. }))
+            && !bald_layout_script_types::output_description(script, output)
+                .is_some_and(|description| description.nonalloc)
+        {
+            output.flags |= bald_elf_types::SHF_ALLOC;
+            if plan.noload() {
+                output.sh_type = bald_elf_types::SHT_NOBITS;
+            }
+        }
+        output.size = saved;
+    }
+    Ok(())
+}

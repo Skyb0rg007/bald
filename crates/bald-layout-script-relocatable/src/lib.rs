@@ -67,6 +67,7 @@ pub fn assign(
         .filter(|input| input.size != 0)
         .collect();
     for plan in &mut bin.script_plans {
+        bald_layout_script_types::partial_noload_array(plan, &mut outsecs[plan.out_sec.index()]);
         if plan
             .items
             .iter()
@@ -84,6 +85,14 @@ pub fn assign(
         {
             plan.zero_contents = true;
         }
+    }
+    if bin.metadata.riscv_attributes.is_some() {
+        bald_layout_script_pass::initialize_attribute_hosts(
+            &mut bin.script_plans,
+            outsecs,
+            &[],
+            Some(sc),
+        )?;
     }
     let hidden = if bin.metadata.gnu_property.is_none()
         && bin

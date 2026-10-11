@@ -842,19 +842,32 @@ pub fn mark_metadata_storage(
     plans: &mut [bald_layout_script_types::ScriptSecPlan],
     outsecs: &mut [bald_layout_merge_types::OutputSection],
 ) {
-    for section in [
+    let sections = [
         metadata.build_id.as_ref().map(|note| note.section),
         metadata.package.as_ref().map(|note| note.section),
         metadata.memtag.as_ref().map(|note| note.section),
         metadata.gnu_property.as_ref().map(|note| note.section),
         metadata.riscv_attributes.as_ref().map(|note| note.section),
-    ]
-    .into_iter()
-    .flatten()
-    {
+    ];
+    for section in sections.into_iter().flatten() {
         outsecs[section.index()].backend_metadata = true;
         for plan in plans.iter_mut() {
             plan.input_policy |= 16;
         }
+    }
+    for plan in plans {
+        outsecs[plan.out_sec.index()].script_allocated_inputs = plan.memory_eligible
+            && plan.items.iter().any(|item| match item {
+                bald_layout_script_types::ScriptItem::Input { .. }
+                | bald_layout_script_types::ScriptItem::Merged { .. } => true,
+                bald_layout_script_types::ScriptItem::Synthetic { name } => {
+                    name.starts_with(b".note")
+                        && sections.iter().flatten().any(|id| {
+                            outsecs[id.index()].name.as_ref() == *name
+                                && outsecs[id.index()].size != 0
+                        })
+                }
+                _ => false,
+            });
     }
 }

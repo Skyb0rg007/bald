@@ -109,6 +109,8 @@ pub struct OutputSection {
     pub script_name_primary: bool,
     /// This section stores a rebuilt metadata payload, rather than script data alone.
     pub backend_metadata: bool,
+    /// Allocated script inputs consume dot even when INFO suppresses allocation.
+    pub script_allocated_inputs: bool,
 }
 
 impl OutputSection {

@@ -20,9 +20,7 @@ pub fn apply(
     }
     if description.nonalloc {
         section.flags &= !SHF_ALLOC;
-        if section.sh_type == SHT_NOBITS {
-            section.sh_type = SHT_PROGBITS;
-        }
+        section.sh_type = bald_layout_script_types::nonallocated_output_type(&section.name);
     }
     if description.noload && section.flags & SHF_ALLOC != 0 {
         section.sh_type = SHT_NOBITS;

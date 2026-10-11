@@ -7172,3 +7172,344 @@ fn nonallocated_notes_preserve_script_data_and_metadata() {
         }
     }
 }
+
+#[test]
+fn nonallocated_allocated_inputs_advance_following_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj("typed-counter.s", ".text\n.globl _start\n_start: ret\n.section .payload,\"a\"\n.byte 1,2,3\n.section .note.sample,\"a\",@note\n.long 4,4,1\n.asciz \"GNU\"\n.long 1234\n.section .init_array,\"aw\",@init_array\n.long 0\n.comm shared_common,8,8\n.section .debug_info,\"\"\n.byte 4,5,6\n", if elf32 { &["-m32"] } else { &[] });
+        for partial in [false, true] {
+            for kind in ["INFO", "COPY", "DSECT", "OVERLAY"] {
+                for input in [
+                    ".payload",
+                    ".note.sample",
+                    ".init_array",
+                    ".debug_info",
+                    "COMMON",
+                ] {
+                    for (before, after) in [("", ""), ("BYTE(0xee);", ""), ("", "BYTE(0xee);")] {
+                        for commit in [false, true] {
+                            let script = write_file(
+                                &t,
+                                "typed-counter.ld",
+                                format!(
+                                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .host 0x9001 ({kind}) : {{ {before} begin = .; *({input}) end = .; {after} }} {} .tail : {{ tail = .; BYTE(0x5a); }} /DISCARD/ : {{ *(.payload .note.sample .init_array .debug_info COMMON) }} }}",
+                                    if commit {
+                                        "observed = ABSOLUTE(.);"
+                                    } else {
+                                        ""
+                                    }
+                                ),
+                            );
+                            let mut expected = None;
+                            for linker in
+                                [PathBuf::from(ld), bald_test_support_base::bald_executable()]
+                            {
+                                let output = t.path("typed-counter.out");
+                                let mut command = std::process::Command::new(linker);
+                                if partial {
+                                    command.arg("-r");
+                                }
+                                if partial && input == "COMMON" {
+                                    command.arg("-d");
+                                }
+                                if elf32 {
+                                    command.args(["-m", "elf_i386"]);
+                                }
+                                assert_success(
+                                    &command
+                                        .arg("-T")
+                                        .arg(&script)
+                                        .arg(&object)
+                                        .arg("-o")
+                                        .arg(&output)
+                                        .output()
+                                        .unwrap(),
+                                );
+                                let observed = (
+                                    repeated_section_snapshots(&output, ".host"),
+                                    repeated_section_snapshots(&output, ".tail"),
+                                    ["begin", "end", "tail"].map(|name| sym(&output, name)),
+                                );
+                                if let Some(previous) = &expected {
+                                    assert_eq!(
+                                        &observed, previous,
+                                        "{elf32} {partial} {kind} {input} {before} {after} {commit}"
+                                    );
+                                }
+                                expected = Some(observed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ordinary_typed_inputs_obey_script_section_kinds() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj("data-types.s", ".text\n.globl _start\n_start: ret\n.section .note.sample,\"a\",@note\n.long 4,4,1\n.asciz \"GNU\"\n.long 1234\n.section .init_array,\"aw\",@init_array\n.long 0\n.section .fini_array,\"aw\",@fini_array\n.long 0\n.section .preinit_array,\"aw\",@preinit_array\n.long 0\n", if elf32 { &["-m32"] } else { &[] });
+        for partial in [false, true] {
+            for input in [
+                ".note.sample",
+                ".init_array",
+                ".fini_array",
+                ".preinit_array",
+            ] {
+                for host in [".host", ".note.host", ".init_array", ".fini_array"] {
+                    for kind in ["", "(INFO)", "(COPY)", "(NOLOAD)"] {
+                        for (before, after) in [("", ""), ("BYTE(0xee);", ""), ("", "BYTE(0xee);")]
+                        {
+                            let script = write_file(
+                                &t,
+                                "data-types.ld",
+                                format!(
+                                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9000 {kind} : {{ {before} begin = .; *({input}) end = .; {after} }} /DISCARD/ : {{ *(.note.sample .init_array .fini_array .preinit_array) }} }}"
+                                ),
+                            );
+                            let mut expected = None;
+                            for linker in
+                                [PathBuf::from(ld), bald_test_support_base::bald_executable()]
+                            {
+                                let output = t.path("data-types.out");
+                                let mut command = std::process::Command::new(linker);
+                                if partial {
+                                    command.arg("-r");
+                                }
+                                if elf32 {
+                                    command.args(["-m", "elf_i386"]);
+                                }
+                                assert_success(
+                                    &command
+                                        .arg("-T")
+                                        .arg(&script)
+                                        .arg(&object)
+                                        .arg("-o")
+                                        .arg(&output)
+                                        .output()
+                                        .unwrap(),
+                                );
+                                let observed = repeated_section_snapshots(&output, host);
+                                if let Some(previous) = &expected {
+                                    assert_eq!(
+                                        &observed, previous,
+                                        "{elf32} {partial} {input} {host} {kind} {before} {after}"
+                                    );
+                                }
+                                expected = Some(observed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn attribute_section_kinds_preserve_types_and_following_addresses() {
+    if !x86_64_host() {
+        return;
+    }
+    if std::process::Command::new("riscv64-linux-gnu-as")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let t = TestDir::new();
+    for elf32 in [false, true] {
+        let source = write_file(
+            &t,
+            "attribute-kinds.s",
+            ".attribute stack_align, 16\n.text\n.globl _start\n_start: ret\n",
+        );
+        let object = t.path("attribute-kinds.o");
+        assert_success(
+            &std::process::Command::new("riscv64-linux-gnu-as")
+                .args(if elf32 {
+                    &["-march=rv32i", "-mabi=ilp32"][..]
+                } else {
+                    &["-march=rv64i", "-mabi=lp64"][..]
+                })
+                .arg(&source)
+                .arg("-o")
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        for partial in [false, true] {
+            let reference = t.path("attribute-kinds-reference.out");
+            let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+            if partial {
+                command.arg("-r");
+            }
+            assert_success(
+                &command
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&reference)
+                    .output()
+                    .unwrap(),
+            );
+            let reference = repeated_section_snapshots(&reference, ".riscv.attributes");
+            let payload = reference[0].5.concat();
+            let length = reference[0].2;
+            for own in [false, true] {
+                let host = if own { ".riscv.attributes" } else { ".attrs" };
+                for kind in ["", "(INFO)", "(COPY)", "(DSECT)", "(OVERLAY)", "(NOLOAD)"] {
+                    for (before, prefix, bytes) in [
+                        ("", 0, ""),
+                        ("BYTE(0xee);", 1, "ee"),
+                        (". += 3;", 3, "000000"),
+                        (". += SIZEOF(.text);", 4, "00000000"),
+                        (". += 0;", 0, ""),
+                    ] {
+                        let script = write_file(
+                            &t,
+                            "attribute-kinds.ld",
+                            format!(
+                                "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9001 {kind} : {{ {before} begin = .; *(.riscv.attributes) end = .; }} .tail : {{ tail = .; BYTE(0x5a); }} }}"
+                            ),
+                        );
+                        let mut expected = None;
+                        for (candidate, linker) in [
+                            (false, PathBuf::from("riscv64-linux-gnu-ld")),
+                            (true, bald_test_support_base::bald_executable()),
+                        ] {
+                            let output = t.path("attribute-kinds.out");
+                            let mut command = std::process::Command::new(linker);
+                            if elf32 && !candidate {
+                                command.args(["-m", "elf32lriscv"]);
+                            }
+                            if partial {
+                                command.arg("-r");
+                            }
+                            assert_success(
+                                &command
+                                    .arg("-T")
+                                    .arg(&script)
+                                    .arg(&object)
+                                    .arg("-o")
+                                    .arg(&output)
+                                    .output()
+                                    .unwrap(),
+                            );
+                            let mut section = repeated_section_snapshots(&output, host);
+                            if candidate {
+                                assert_eq!(section[0].2, length + prefix);
+                                let contents = if section[0].0 == "NOBITS" {
+                                    String::new()
+                                } else if kind == "(NOLOAD)" {
+                                    "00".repeat((length + prefix) as usize)
+                                } else {
+                                    format!("{bytes}{payload}")
+                                };
+                                assert_eq!(
+                                    section[0].5.concat(),
+                                    contents,
+                                    "{elf32} {partial} {own} {kind} {before}"
+                                );
+                            }
+                            // GNU truncates own-name attribute payloads with data/padding.
+                            if own && prefix != 0 {
+                                section[0].2 = 0;
+                                section[0].5.clear();
+                            }
+                            let observed = (
+                                section,
+                                repeated_section_snapshots(&output, ".tail"),
+                                ["begin", "end", "tail"].map(|name| sym(&output, name)),
+                            );
+                            if let Some(previous) = &expected {
+                                assert_eq!(
+                                    &observed, previous,
+                                    "{elf32} {partial} {own} {kind} {before}"
+                                );
+                            }
+                            expected = Some(observed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn readonly_noload_blocks_do_not_capture_writable_orphans() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj("readonly-noload.s", ".text\n.globl _start\n_start: ret\n.section .payload,\"a\"\n.byte 1,2,3\n.section .instructions,\"ax\"\n.byte 0x90,0x90,0x90\n.section .writable,\"aw\"\n.byte 4,5,6\n.section .note.sample,\"a\",@note\n.long 4,4,1\n.asciz \"GNU\"\n.long 1234\n", if elf32 { &["-m32"] } else { &[] });
+        for partial in [false, true] {
+            for input in [".payload", ".instructions", ".writable", ".note.sample"] {
+                for own in [false, true] {
+                    let host = if own { input } else { ".host" };
+                    for prefix in ["", "BYTE(0xee);", ". += 3;"] {
+                        for writable_tail in [false, true] {
+                            let marker = if writable_tail { "tail = .;" } else { "" };
+                            let script = write_file(
+                                &t,
+                                "readonly-noload.ld",
+                                format!(
+                                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9001 (NOLOAD) : {{ {prefix} begin = .; *({input}) end = .; }} .tail : {{ {marker} BYTE(0x5a); }} /DISCARD/ : {{ *(.payload .instructions .writable .note.sample) }} }}"
+                                ),
+                            );
+                            let mut expected = None;
+                            for linker in
+                                [PathBuf::from(ld), bald_test_support_base::bald_executable()]
+                            {
+                                let output = t.path("readonly-noload.out");
+                                let mut command = std::process::Command::new(linker);
+                                if partial {
+                                    command.arg("-r");
+                                }
+                                if elf32 {
+                                    command.args(["-m", "elf_i386"]);
+                                }
+                                assert_success(
+                                    &command
+                                        .arg("-T")
+                                        .arg(&script)
+                                        .arg(&object)
+                                        .arg("-o")
+                                        .arg(&output)
+                                        .output()
+                                        .unwrap(),
+                                );
+                                let observed = (
+                                    repeated_section_snapshots(&output, host),
+                                    repeated_section_snapshots(&output, ".tail"),
+                                    ["begin", "end"].map(|name| sym(&output, name)),
+                                );
+                                if let Some(previous) = &expected {
+                                    assert_eq!(
+                                        &observed, previous,
+                                        "{elf32} {partial} {input} {own} {prefix} {writable_tail}"
+                                    );
+                                }
+                                expected = Some(observed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
