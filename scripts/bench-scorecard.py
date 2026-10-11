@@ -165,7 +165,7 @@ def expected(path: Path) -> int:
 
 
 def workload_matrix() -> list[Workload]:
-    musl = Path("/usr/lib/x86_64-linux-musl")
+    musl = Path(f"/usr/lib/{platform.machine()}-linux-musl")
     w1 = objects(BENCH / "w1", "s*.o") + (str(BENCH / "w1" / "main.o"),)
     w5 = (str(BENCH / "cpp-dbg" / "start.cpp.o"),) + objects(BENCH / "cpp-dbg", "tu*.cpp.o")
     w7 = ((str(BENCH / "fs" / "start.cpp.o"),)
