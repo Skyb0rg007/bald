@@ -465,34 +465,6 @@ impl Assign {
     pub fn is_dot(&self) -> bool {
         self.name == "."
     }
-
-    /// How this dot assignment moves the location counter, when that can be
-    /// answered without knowing where the section will land. Binning has to
-    /// place an output section's contents before layout picks its address,
-    /// so only these relative forms are honored inside a section body.
-    pub fn dot_step(&self, env: &dyn Env) -> Option<DotStep> {
-        debug_assert!(self.is_dot());
-        match &self.expr {
-            Expr::Align(None, a) => Some(DotStep::Align(eval(a, env).ok()?)),
-            Expr::Align(Some(v), a) if **v == Expr::Dot => Some(DotStep::Align(eval(a, env).ok()?)),
-            Expr::Bin(BinOp::Add, a, b) if **a == Expr::Dot => {
-                let advance = eval(b, env).ok()?;
-                // Wrapping displacements need the placed address to detect
-                // a backwards counter rather than reserve enormous padding.
-                (advance <= i64::MAX as u64).then_some(DotStep::Advance(advance))
-            }
-            _ => None,
-        }
-    }
-}
-
-/// The effect of a `. = ...` inside an output section body.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DotStep {
-    /// `. = ALIGN(n)`: round the section-relative cursor up to `n`.
-    Align(u64),
-    /// `. += n` / `. = . + n`: leave `n` bytes of padding.
-    Advance(u64),
 }
 
 /// An environment for expressions that must be answerable before layout:

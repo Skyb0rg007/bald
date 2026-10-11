@@ -417,22 +417,13 @@ pub fn finish_link_expanded<'link>(
             .as_deref()
             .filter(|sc| sc.insert().is_none());
         let script_symbols = match replacing {
-            Some(sc) => {
-                let page = arch.default_max_page_size();
-                let mask = if arch.is_32bit() {
-                    u64::from(u32::MAX)
-                } else {
-                    u64::MAX
-                };
-                Some(bald_layout_script_relocatable::assign(
-                    sc,
-                    &mut bin,
-                    &resolution,
-                    &files,
-                    page,
-                    mask,
-                )?)
-            }
+            Some(sc) => Some(bald_layout_script_relocatable::assign(
+                sc,
+                &mut bin,
+                &resolution,
+                &files,
+                arch,
+            )?),
             None => None,
         };
         timer.phase("layout");

@@ -26,6 +26,7 @@ pub fn hidden_sections(bin: &Bin<'_>) -> Vec<bool> {
         && bin.metadata.package.is_none()
         && bin.metadata.memtag.is_none()
         && bin.metadata.gnu_property.is_none()
+        && bin.metadata.riscv_attributes.is_none()
         && !bin
             .script_plans
             .first()

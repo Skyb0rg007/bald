@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-script-dot = { path = "../bald-script-dot" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-script-replay = { path = "../bald-layout-script-replay" }
 bald-layout-script-flags = { path = "../bald-layout-script-flags" }

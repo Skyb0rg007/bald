@@ -334,7 +334,8 @@ pub(super) fn bin<'link>(
                     opts.relocatable,
                     opts.notes
                         .generated()
-                        .with_properties(!property_inputs.is_empty()),
+                        .with_properties(!property_inputs.is_empty())
+                        .with_attributes(files, &riscv_attribute_inputs),
                 ),
             )?
         }

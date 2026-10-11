@@ -8,7 +8,10 @@ fn run() -> Result<()> {
     for name in ["LLVM_CONFIG", "CXX", "BALD_PE_LTO_SDK", "PATH"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
-    let sources = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../bald-llvm-lto/adapter");
+    let sources = PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").context("Cargo did not set CARGO_MANIFEST_DIR")?,
+    )
+    .join("../bald-llvm-lto/adapter");
     for name in [
         "main.cpp",
         "metadata.cpp",
@@ -47,6 +50,7 @@ fn run() -> Result<()> {
         cxx: std::env::var_os("CXX"),
         output: None,
         install_dir: Some(out.clone()),
+        sources: Some(sources),
     };
     // Cargo runs this script in a dedicated process; LLVM globals stay here.
     let built = build::helper(&options, |path, version, bindir| {

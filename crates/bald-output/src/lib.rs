@@ -62,7 +62,11 @@ fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
             .gnu_property
             .as_ref()
             .map(|metadata| metadata.section)
-            .filter(|section| layout.sections.order.contains(section)),
+            .filter(|section| {
+                layout.sections.order.contains(section)
+                    && layout.sections.outsecs[section.index()].flags & bald_elf_types::SHF_ALLOC
+                        != 0
+            }),
         note_segments: &layout.image.note_segs,
         eh_hdr_sec: layout.synthetic.eh_hdr_sec,
         sframe_sec: layout.metadata.sframe.as_ref().map(|sframe| sframe.section),

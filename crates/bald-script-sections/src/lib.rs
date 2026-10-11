@@ -446,14 +446,12 @@ fn command_bloom(cmd: &Command) -> u64 {
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
     pub commands: Vec<Command>,
-    /// Per-rank flags, indexed by `InputSpec::rank`: (keep, section order,
-    /// file order).
+    /// Per-spec flags: KEEP, section order and file order.
     spec_flags: Vec<(bool, SortKind, FileSort)>,
     /// Insert descriptions into the built-in layout, or replace it when absent.
     pub insert: Option<Insert>,
     regions: Vec<MemoryRegion>,
-    /// `REGION_ALIAS("alias", "region")`: another name for one of them —
-    /// the same region, not a copy, so both names spend one cursor.
+    /// REGION_ALIAS names share the same MEMORY cursor.
     aliases: Vec<(String, String)>,
     /// Declared program headers, in script order.
     phdrs: Vec<PhdrDecl>,
@@ -479,10 +477,12 @@ const SHF_WRITE: u64 = 0x1;
 const SHF_ALLOC: u64 = 0x2;
 const SHF_EXECINSTR: u64 = 0x4;
 
-/// The sections the linker makes itself, in the order ld's internal input
-/// holds them, with the flags they carry: a script's patterns claim them as
-/// they claim any input section.
+/// Linker-generated inputs in GNU ld's internal input order, with their flags.
+/// Script patterns claim these like ordinary inputs.
 pub const LINKER_MADE: &[(&[u8], u64)] = &[
+    (b".riscv.attributes", 0),
+    (b".ARM.attributes", 0),
+    (b".gnu.attributes", 0),
     (b".interp", SHF_ALLOC),
     (b".note.gnu.property", SHF_ALLOC),
     (b".note.gnu.build-id", SHF_ALLOC),

@@ -1,0 +1,10 @@
+[package]
+name = "bald-script-dot"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-script-expr = { path = "../bald-script-expr" }
+
+[lints]
+workspace = true

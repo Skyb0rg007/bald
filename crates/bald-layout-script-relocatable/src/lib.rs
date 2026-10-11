@@ -39,9 +39,14 @@ pub fn assign(
     bin: &mut Bin<'_>,
     resolution: &Resolution<'_>,
     files: &[bald_input_types::FileRef<'_>],
-    page: u64,
-    address_mask: u64,
+    arch: bald_elf_types::Arch,
 ) -> Result<Symbols> {
+    let page = arch.default_max_page_size();
+    let address_mask = if arch.is_32bit() {
+        u64::from(u32::MAX)
+    } else {
+        u64::MAX
+    };
     // A PROVIDE takes effect where something referenced the name and
     // nothing else defined it.
     let provided: FxHashSet<Vec<u8>> = sc
@@ -61,13 +66,23 @@ pub fn assign(
         .into_iter()
         .filter(|input| input.size != 0)
         .collect();
-    for plan in &bin.script_plans {
+    for plan in &mut bin.script_plans {
         if plan
             .items
             .iter()
             .any(|item| matches!(item, bald_layout_script_types::ScriptItem::Synthetic { .. }))
         {
             bald_layout_bin_script::apply_backend_inputs(plan, &linker_made, outsecs, sc, true);
+        }
+        if plan.name_derived_note()
+            && bald_layout_script_types::restore_script_only_note_type(
+                plan,
+                &mut outsecs[plan.out_sec.index()],
+                &linker_made,
+            )
+            && plan.noload()
+        {
+            plan.zero_contents = true;
         }
     }
     let hidden = if bin.metadata.gnu_property.is_none()
@@ -135,7 +150,7 @@ pub fn assign(
                     values: &p.values,
                     sections: &p.sections,
                 }),
-                headers_size: 0,
+                headers_size: bald_layout_placement::ehdr_size(arch),
                 assign_addresses: true,
                 relocatable: true,
                 injected_tails: &[],

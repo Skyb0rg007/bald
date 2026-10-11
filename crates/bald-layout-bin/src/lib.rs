@@ -453,6 +453,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         };
         let sec = outsecs.get_sec(name, 0, sh_type);
         let osec = &mut outsecs.secs[sec.index()];
+        osec.flags = 0;
         osec.align = 1;
         osec.size = attributes.len() as u64;
         Some(MetadataSection::new(sec, attributes))
@@ -568,6 +569,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         sframe,
     };
 
+    bald_layout_bin_names::mark_metadata_storage(&metadata, &mut script_plans, &mut outsecs.secs);
+
     // Script sections merge their mergeable inputs where they placed them,
     // as ld does, and are then replayed once at offset zero.
     let pending = script_merge::plan(
@@ -600,6 +603,10 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut merge_inputs,
         &mut merge_writes,
     )?;
+
+    if metadata.gnu_property.is_none() && !property_inputs.is_empty() {
+        bald_layout_bin_names::clear_absent_property_storage(&script_plans, &mut outsecs.secs);
+    }
 
     Ok(Bin {
         outsecs,

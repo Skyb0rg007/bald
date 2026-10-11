@@ -615,7 +615,7 @@ impl Replayed {
                 continue;
             }
             let name = &outsecs[within].name;
-            if **name != *b".eh_frame" && !name.starts_with(b".note") {
+            if **name != *b".eh_frame" && !bald_layout_script_types::metadata_name(name) {
                 return Err(bald_error::unsupported(format!(
                     "linker script: {}: the linker's own {0} contents must come first in it, \
                      before any input section or data",
@@ -885,35 +885,14 @@ impl PassInputs<'_> {
     }
 
     pub fn update_output_size(&self, plan: &ScriptSecPlan, output: &mut OutputSection, size: u64) {
-        output.size = size;
-        if !plan
-            .items
-            .iter()
-            .all(|item| item.assignment_only_or_absent(self.linker_made))
-        {
-            return;
-        }
-        let Some(description) =
-            bald_layout_script_types::output_description(self.layout.sections, output)
-        else {
-            return;
-        };
-        if !description.body.iter().any(
-            |item| matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot_marker()),
-        ) {
-            return;
-        }
-        output.flags = bald_elf_types::SHF_WRITE
-            | if size == 0 || description.nonalloc {
-                0
-            } else {
-                bald_elf_types::SHF_ALLOC
-            };
-        output.sh_type = if size == 0 || description.nonalloc {
-            bald_elf_types::SHT_PROGBITS
-        } else {
-            bald_elf_types::SHT_NOBITS
-        };
+        bald_layout_script_types::update_output_size(
+            plan,
+            output,
+            size,
+            self.linker_made,
+            self.relocatable,
+            self.layout.sections,
+        );
     }
 
     pub fn restore_empty_cursor(&self, section: usize, output: &OutputSection) -> bool {

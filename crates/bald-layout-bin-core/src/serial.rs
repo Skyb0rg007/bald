@@ -311,7 +311,8 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 opts.relocatable,
                 opts.notes
                     .generated()
-                    .with_properties(!property_inputs.is_empty()),
+                    .with_properties(!property_inputs.is_empty())
+                    .with_attributes(files, &riscv_attribute_inputs),
             ),
         )?,
         None => Vec::new(),

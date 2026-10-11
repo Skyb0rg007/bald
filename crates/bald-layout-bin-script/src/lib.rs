@@ -5,7 +5,7 @@ use bald_layout_bin_names::{empty_output_type, linker_made_type};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::num::{NonZeroU32, NonZeroUsize};
 
-use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
@@ -380,7 +380,8 @@ pub fn apply_script_order(
     } else {
         FxHashSet::default()
     };
-    let property_input_policy = u8::from(notes.contains(b".note.gnu.property")) << 3;
+    let property_input_policy =
+        (u8::from(notes.contains(b".note.gnu.property")) << 3) | (u8::from(notes.any()) << 4);
     let insert_mode = sc.insert().is_some();
     let allocated_common = files.last().is_some_and(|file| file.common_storage);
     let common_rank = if allocated_common {
@@ -519,11 +520,16 @@ pub fn apply_script_order(
             None if writes_bytes => outsecs.get_script_sec(
                 os.name.as_bytes(),
                 bald_layout_script_flags::script_only_flags(os),
-                SHT_PROGBITS,
+                empty_output_type(os.name.as_bytes()),
                 ci,
             ),
             None if reserves => {
-                outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS, ci)
+                let sh_type = if relocatable && os.name.starts_with(".note") {
+                    bald_elf_types::SHT_NOTE
+                } else {
+                    SHT_NOBITS
+                };
+                outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, sh_type, ci)
             }
             None if !relocatable && os
                 .body
@@ -612,8 +618,8 @@ pub fn apply_script_order(
         let mut kept_inputs = false;
         for c in &os.body {
             match c {
-                SecCommand::Assign(a) if a.is_dot() => match a.dot_step(&cenv) {
-                    Some(bald_script_expr::DotStep::Align(n)) => {
+                SecCommand::Assign(a) if a.is_dot() => match bald_script_dot::dot_step(a, &cenv) {
+                    Some(bald_script_dot::DotStep::Align(n)) => {
                         items.push(ScriptItem::Align(n.max(1)));
                         // An INSERT script's sections are placed by the
                         // ordinary layout, which only knows the section's
@@ -626,7 +632,7 @@ pub fn apply_script_order(
                             sec_align = sec_align.max(power_of_two(n));
                         }
                     }
-                    Some(bald_script_expr::DotStep::Advance(n)) => {
+                    Some(bald_script_dot::DotStep::Advance(n)) => {
                         items.push(ScriptItem::Advance(n))
                     }
                     // Anything else: the script computed an address, and
@@ -676,7 +682,7 @@ pub fn apply_script_order(
             }
         }
         if let Some(&(own, _)) = linker_made.iter().find(|(n, _)| *n == os.name.as_bytes())
-            && !own.starts_with(b".note")
+            && !bald_layout_script_types::metadata_name(own)
         {
             bald_layout_script_types::own_contents_first(&mut items, &mut order_groups, own);
         }
@@ -695,7 +701,8 @@ pub fn apply_script_order(
             address_sensitive,
             input_policy: u8::from(os.noload)
                 | (u8::from(kept_inputs) << 1)
-                | property_input_policy,
+                | property_input_policy
+                | (u8::from(os.name.starts_with(".note")) << 5),
             memory_eligible,
             zero_contents: os.noload && outsecs.secs[idx.index()].flags & SHF_ALLOC == 0,
             out_sec: idx,
@@ -826,6 +833,9 @@ pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
         .iter()
         .filter_map(|&(name, _)| {
             let id = outsecs.iter().position(|o| o.name.as_ref() == name)?;
+            if bald_layout_script_types::metadata_name(name) && !outsecs[id].backend_metadata {
+                return None;
+            }
             Some(LinkerMade {
                 name,
                 id: Some(OutputSectionId::from_usize_unchecked(id)),
@@ -899,10 +909,15 @@ pub fn apply_backend_inputs(
             output.flags = bald_layout_script_flags::script_only_flags(description);
             if relocatable
                 && output.size == 0
-                && !plan
-                    .items
-                    .iter()
-                    .any(|item| matches!(item, ScriptItem::Data { .. }))
+                && !plan.items.iter().any(|item| {
+                    matches!(
+                        item,
+                        ScriptItem::Data { .. }
+                            | ScriptItem::Align(_)
+                            | ScriptItem::Advance(_)
+                            | ScriptItem::SetDot { .. }
+                    )
+                })
             {
                 output.flags = SHF_WRITE;
                 output.sh_type = empty_output_type(&output.name);
@@ -924,6 +939,12 @@ pub fn apply_backend_inputs(
             _ => None,
         }) {
             outsecs[plan.out_sec.index()].sh_type = sh_type;
+        }
+        if flags.is_none()
+            && outsecs[plan.out_sec.index()].name.starts_with(b".note")
+            && (relocatable || !outsecs[plan.out_sec.index()].is_nobits())
+        {
+            outsecs[plan.out_sec.index()].sh_type = bald_elf_types::SHT_NOTE;
         }
     }
     for item in &plan.items {
