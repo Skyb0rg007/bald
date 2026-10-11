@@ -561,6 +561,14 @@ System V OSABI.
 
 ## Benchmark tools
 
+A [compact Codex Cloud diagnostic from 2026-10-11](scripts/results/codex-cloud-2026-10-11/README.md)
+records 14 selected workloads at one and four threads, including real ripgrep
+debug and release links, on a four-core/16 GiB session. It preserves raw
+timings and reproduction scripts. All three identical-binary controls were
+inconclusive for 1% parity, so this is a workflow diagnostic rather than a
+qualified scorecard result. The full large-C++ corpus does not fit that
+session; the compact inputs can be retained in a prepared environment snapshot.
+
 - `scripts/bench-scorecard.py`: canonical Bald/Wild/Mold fixed matrix.
 - `scripts/bench-captured-apps.py`: captured real-application links.
 - `scripts/bench-large-cpp.py`, `scripts/bench-corpus.py`,
