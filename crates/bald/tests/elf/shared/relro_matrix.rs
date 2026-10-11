@@ -15,6 +15,22 @@ pub(super) fn prerequisites() -> bool {
     true
 }
 
+fn kernel_page_size() -> u64 {
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    assert!(page > 0);
+    page as u64
+}
+
+fn elf_page_sizes() -> impl Iterator<Item = usize> {
+    let kernel_page = kernel_page_size();
+    eprintln!("RELRO kernel page size: {kernel_page}");
+    // ELF LOAD offsets/addresses must be congruent at the kernel's page size.
+    // A user-requested maximum page size below it is not a portable image.
+    [4096, 16384, 65536]
+        .into_iter()
+        .filter(move |page| *page as u64 >= kernel_page)
+}
+
 const PROBE: &str = r#"
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -155,9 +171,7 @@ fn check_mapping(t: &TestDir, relro: bool) {
         let (start, end) = range(protected);
         // LOAD mappings are rounded by the running kernel, independently of
         // ELF p_align. Do not reject valid sub-page tails on a 4 KiB kernel.
-        let kernel_page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        assert!(kernel_page > 0);
-        let kernel_page = kernel_page as u64;
+        let kernel_page = kernel_page_size();
         assert!(
             headers
                 .lines()
@@ -266,7 +280,7 @@ fn relro_boundaries_and_permissions() {
         if script {
             default_script(&t, "now");
         }
-        for page in [4096, 16384, 65536] {
+        for page in elf_page_sizes() {
             for size in [page - 1, page, page + 1] {
                 for tail in ["none", "data", "bss", "tls"] {
                     fixture(&t, page, size, tail);
@@ -306,7 +320,7 @@ fn lazy_binding_and_norelro_permissions() {
                 default_script(&t, binding);
             }
             for relro in [false, true] {
-                for page in [4096, 16384, 65536] {
+                for page in elf_page_sizes() {
                     fixture(&t, page, page + 1, "data");
                     eprintln!(
                         "RELRO binding: page={page} binding={binding} relro={relro} script={script}"
