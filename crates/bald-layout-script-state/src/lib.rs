@@ -116,7 +116,7 @@ pub struct LayoutEnv<'a> {
     /// `DATA_SEGMENT_ALIGN` started the data segment, and how long the
     /// region was on the previous pass.
     pub relro_end: &'a std::cell::Cell<Option<(u64, u64)>>,
-    pub dataseg: &'a std::cell::Cell<Option<u64>>,
+    pub dataseg: &'a std::cell::Cell<Option<(u64, u64)>>,
     pub prev_relro_len: Option<(u64, u64)>,
     pub headers_size: u64,
     pub page: u64,
@@ -482,8 +482,11 @@ impl Env for LayoutEnv<'_> {
     fn note_relro_end(&self, raw: u64, rounded: u64) {
         self.relro_end.set(Some((raw, rounded)));
     }
-    fn note_data_segment(&self, addr: u64) {
-        self.dataseg.set(Some(addr));
+    fn note_data_segment(&self, addr: u64, max_page: u64) {
+        self.dataseg.set(Some((addr, max_page)));
+    }
+    fn data_segment_page_size(&self) -> u64 {
+        self.dataseg.get().map_or(self.page, |(_, max)| max)
     }
     fn relro_len(&self) -> Option<(u64, u64)> {
         self.prev_relro_len

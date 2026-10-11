@@ -40,7 +40,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     local_dots: FxHashMap<AssignId, u64>,
     commons_base: Option<(OutputSectionId, u64)>,
     relro_end: Cell<Option<(u64, u64)>>,
-    data_segment: Cell<Option<u64>>,
+    data_segment: Cell<Option<(u64, u64)>>,
     placed: Vec<bool>,
     regions: Vec<Region>,
     assertion_failures: RefCell<Vec<String>>,
@@ -937,7 +937,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     },
                 )?;
                 let relro = match (self.data_segment.get(), self.relro_end.get()) {
-                    (Some(start), Some((content_end, region_end))) => Some(RelroBounds {
+                    (Some((start, _)), Some((content_end, region_end))) => Some(RelroBounds {
                         start,
                         content_end,
                         region_end,
