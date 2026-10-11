@@ -165,11 +165,23 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
     // Aliases inherit the chosen target's kind, weakness and visibility,
     // before export lists filter either name. Resolve chains in either order.
     if !aliases.is_empty() {
-        let mut by_name: FxHashMap<&[u8], usize> = exports
-            .iter()
-            .enumerate()
-            .map(|(i, export)| (export.name, i))
-            .collect();
+        let capacity = if aliases.len() == 1 {
+            2
+        } else {
+            exports.len() + aliases.len()
+        };
+        let mut by_name: FxHashMap<&[u8], usize> =
+            FxHashMap::with_capacity_and_hasher(capacity, Default::default());
+        for (index, export) in exports.iter().enumerate() {
+            if let [(real, alias)] = aliases
+                && export.name != real.as_bytes()
+                && export.name != alias.as_bytes()
+            {
+                continue;
+            }
+            by_name.insert(export.name, index);
+        }
+        exports.reserve(aliases.len());
         loop {
             let before = exports.len();
             for (real, alias) in aliases {
@@ -280,18 +292,20 @@ pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
             })
         })
         .collect();
-    loop {
-        let before = weak.len();
-        for (real, alias) in input.aliases {
-            if let Some(real) = input.names.find(real.as_bytes())
-                && weak.contains(&real)
-                && let Some(alias) = input.names.find(alias.as_bytes())
-            {
-                weak.insert(alias);
+    if !weak.is_empty() {
+        loop {
+            let before = weak.len();
+            for (real, alias) in input.aliases {
+                if let Some(real) = input.names.find(real.as_bytes())
+                    && weak.contains(&real)
+                    && let Some(alias) = input.names.find(alias.as_bytes())
+                {
+                    weak.insert(alias);
+                }
             }
-        }
-        if weak.len() == before {
-            break;
+            if weak.len() == before {
+                break;
+            }
         }
     }
     let export_kept = |name: &NameId| {
