@@ -170,7 +170,7 @@ pub fn build(
             let object = &objects[atom.object().index()];
             let section = &object.sections[atom.section().index()];
             let mut targets = Vec::with_capacity(
-                section.relocs.len() + usize::from(exceptions[atom.object().index()]) * 3,
+                section.relocs.len() + usize::from(exceptions[atom.object().index()]),
             );
             targets.extend(section.relocs.iter().map(|relocation| {
                 let ids = &ids[atom.object().index()];

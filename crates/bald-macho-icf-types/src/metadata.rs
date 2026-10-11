@@ -199,24 +199,37 @@ impl MetadataRange {
 /// Inline tables and general borrowed tables are alternatives: keeping both
 /// in each frame wasted cache space on objects with hundreds of handlers.
 pub enum ExceptionTable {
-    Absent,
-    Borrowed(MetadataRange),
-    Inline { words: [u64; 3], names: [NameId; 2] },
+    Absent(Option<SymbolId>),
+    Borrowed {
+        range: MetadataRange,
+        personality: Option<SymbolId>,
+    },
+    Inline {
+        words: [u64; 3],
+        names: [NameId; 2],
+    },
 }
 
 pub struct UnwindRecord {
     pub function: usize,
     pub offset: u64,
     pub encoding_length: u64,
-    pub personality: Option<SymbolId>,
     pub lsda: ExceptionTable,
 }
 
 impl UnwindRecord {
+    pub fn personality(&self) -> Option<SymbolId> {
+        match &self.lsda {
+            ExceptionTable::Absent(personality) | ExceptionTable::Borrowed { personality, .. } => {
+                *personality
+            }
+            ExceptionTable::Inline { .. } => None,
+        }
+    }
     pub fn shape(&self, object: &MachoObject) -> u64 {
         let table = match &self.lsda {
-            ExceptionTable::Absent => 0,
-            ExceptionTable::Borrowed(range) => range.shape(object),
+            ExceptionTable::Absent(_) => 0,
+            ExceptionTable::Borrowed { range, .. } => range.shape(object),
             ExceptionTable::Inline { words, names } => names
                 .iter()
                 .fold(words.iter().copied().fold(0x7d37_c013, hash), |h, name| {
@@ -239,8 +252,11 @@ impl UnwindRecord {
                         names: yn,
                     },
                 ) => x == y && xn == yn,
-                (ExceptionTable::Borrowed(x), ExceptionTable::Borrowed(y)) => x.equivalent(y, a, b),
-                (ExceptionTable::Absent, ExceptionTable::Absent) => true,
+                (
+                    ExceptionTable::Borrowed { range: x, .. },
+                    ExceptionTable::Borrowed { range: y, .. },
+                ) => x.equivalent(y, a, b),
+                (ExceptionTable::Absent(_), ExceptionTable::Absent(_)) => true,
                 _ => false,
             }
     }

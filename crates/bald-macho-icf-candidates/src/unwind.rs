@@ -185,13 +185,16 @@ pub(crate) fn scan(
                     order,
                 }
             });
+            let personality = personality.and_then(|r| object.pointer_symbol(bytes, &r));
             records.push(UnwindRecord {
                 function: function.index(),
                 offset,
                 encoding_length: u64::from(read_u32_le(bytes, index * 32 + 8).unwrap())
                     | (u64::from(read_u32_le(bytes, index * 32 + 12).unwrap()) << 32),
-                personality: personality.and_then(|r| object.pointer_symbol(bytes, &r)),
-                lsda: lsda.map_or(ExceptionTable::Absent, ExceptionTable::Borrowed),
+                lsda: match lsda {
+                    Some(range) => ExceptionTable::Borrowed { range, personality },
+                    None => ExceptionTable::Absent(personality),
+                },
             });
         }
     }
@@ -200,7 +203,7 @@ pub(crate) fn scan(
     let mut next_boundary = 0;
     let mut previous: Option<MetadataRange> = None;
     for record in records.as_mut_slice() {
-        if let ExceptionTable::Borrowed(range) = &mut record.lsda {
+        if let ExceptionTable::Borrowed { range, personality } = &mut record.lsda {
             let key = (range.section.index(), u64::from(range.start));
             if previous.is_some_and(|prev| {
                 (prev.section.index(), prev.start) > (range.section.index(), range.start)
@@ -222,7 +225,7 @@ pub(crate) fn scan(
             range.set_bounds(object, previous);
             previous = Some(*range);
             if let Some(words) = range.inline_signature(object)
-                && let Some(symbol) = record.personality
+                && let Some(symbol) = *personality
                 && let Some(RefinementTarget::Name(personality)) = table_target(
                     object,
                     oi,
@@ -251,8 +254,8 @@ pub(crate) fn scan(
 pub(crate) fn target_count(object: &MachoObject, record: &UnwindRecord) -> usize {
     match &record.lsda {
         ExceptionTable::Inline { .. } => 1,
-        ExceptionTable::Borrowed(range) => 2 + range.relocations(object).count(),
-        ExceptionTable::Absent => 2,
+        ExceptionTable::Borrowed { range, .. } => 2 + range.relocations(object).count(),
+        ExceptionTable::Absent(_) => 2,
     }
 }
 
@@ -271,7 +274,7 @@ pub(crate) fn append(
     }
     targets.push(
         record
-            .personality
+            .personality()
             .and_then(|symbol| {
                 table_target(
                     object,
@@ -286,7 +289,7 @@ pub(crate) fn append(
             })
             .unwrap_or(RefinementTarget::Constant(u64::MAX)),
     );
-    if let ExceptionTable::Borrowed(range) = &record.lsda {
+    if let ExceptionTable::Borrowed { range, .. } = &record.lsda {
         targets.extend(
             range.relocations(object).map(|r| {
                 table_target(object, oi, names, ids, r).unwrap_or(RefinementTarget::Missing)
