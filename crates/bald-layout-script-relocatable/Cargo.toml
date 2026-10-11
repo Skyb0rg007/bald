@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf = { path = "../bald-elf" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 anyhow.workspace = true
 rustc-hash.workspace = true

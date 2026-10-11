@@ -3075,6 +3075,7 @@ name = "bald-layout-script-relocatable"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf",
  "bald-error",
  "bald-input-types",
  "bald-layout-bin-script",

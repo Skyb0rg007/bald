@@ -1779,9 +1779,43 @@ fn partial_common_discards_write_debug_range_tombstones() {
             .skip(1)
             .take(3)
             .collect();
-        assert_eq!(&hex[2..18], "0100000000000000", "{bytes}");
+        assert_eq!(hex, "7f01000000000000006e", "{bytes}");
         let relas = readelf_ok(&["-Wr"], &output);
         assert!(relas.contains("R_X86_64_NONE"), "{relas}");
+    }
+}
+
+#[test]
+fn partial_scripts_write_data_and_fill_in_nonallocated_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "debug-script.s",
+        ".text\n.globl _start\n_start: ret\n.section .debug_info,\"\"\n.byte 0x11\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "debug-script.ld",
+        "SECTIONS { .text : { *(.text) } .debug_info : { BYTE(0xaa); *(.debug_info) FILL(0x65); . += 3; BYTE(0xbb); } }",
+    );
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        let output = t.path("debug-script.out");
+        assert_success(
+            &std::process::Command::new(linker)
+                .args(["-r", "-T"])
+                .arg(&script)
+                .arg("-o")
+                .arg(&output)
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        let bytes = readelf_ok(&["-x", ".debug_info"], &output);
+        assert!(bytes.contains("aa116565 65bb"), "{bytes}");
     }
 }
 

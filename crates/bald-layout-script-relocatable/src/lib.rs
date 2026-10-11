@@ -5,6 +5,7 @@
 //! that address, and the script's symbols are defined in the output.
 
 use anyhow::Result;
+use bald_elf::SHF_ALLOC;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_order::{anchors, fed_sections, order_keys};
@@ -47,6 +48,10 @@ pub fn assign(
         .collect();
     let provided = &provided;
     let outsecs = &mut bin.outsecs.secs;
+    let preserve_nonallocated = bin
+        .script_plans
+        .iter()
+        .any(|p| outsecs[p.out_sec.index()].flags & SHF_ALLOC == 0);
     let fed = fed_sections(outsecs, &bin.placements);
     let keys = order_keys(sc, outsecs, &fed);
     let mut order: Vec<OutputSectionId> = (0..outsecs.len())
@@ -75,7 +80,7 @@ pub fn assign(
     for _ in 0..8 {
         bald_layout_script_state::refresh_objsyms(&mut object_symbols, &bin.placements);
         bald_layout_script_state::refresh_common_symbols(&mut object_symbols, common_block);
-        let pass = bald_layout_script_walk::one_pass(
+        let mut pass = bald_layout_script_walk::one_pass(
             outsecs,
             &mut bin.placements,
             &PassInputs {
@@ -125,8 +130,19 @@ pub fn assign(
                     "linker script assertion failed: {message}"
                 )));
             }
-            bin.script_data = pass.replayed.data;
-            bin.script_fills = pass.replayed.fills;
+            if preserve_nonallocated {
+                // The address walk skips non-allocated sections. Their bodies
+                // were already replayed by binning; retain those write sites.
+                bin.script_data
+                    .retain(|s| outsecs[s.section.index()].flags & SHF_ALLOC == 0);
+                bin.script_data.append(&mut pass.replayed.data);
+                bin.script_fills
+                    .retain(|s| outsecs[s.out_sec.index()].flags & SHF_ALLOC == 0);
+                bin.script_fills.append(&mut pass.replayed.fills);
+            } else {
+                bin.script_data = pass.replayed.data;
+                bin.script_fills = pass.replayed.fills;
+            }
             bin.script_dots = pass.replayed.dots;
             if let Some((section, base)) = common_block
                 && bin.common_sec == Some(section)
