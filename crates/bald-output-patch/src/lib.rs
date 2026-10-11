@@ -682,8 +682,16 @@ pub fn digest_chunk_partial(ci: usize, chunk: &[u8]) -> DigestPartial {
         // SAFETY: guarded by the runtime AES-NI test.
         return unsafe { digest_chunk_aes(ci, chunk) };
     }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    if std::arch::is_aarch64_feature_detected!("aes") {
+        // SAFETY: guarded by the runtime AES feature test.
+        return unsafe { digest_arm::digest_chunk_aes(ci, chunk) };
+    }
     digest_chunk_scalar(ci, chunk)
 }
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+mod digest_arm;
 
 pub fn digest_partials(data: &[u8], from: usize, to: usize) -> Vec<DigestPartial> {
     let lo = (from * DIGEST_CHUNK).min(data.len());
