@@ -223,11 +223,15 @@ pub fn plan<'link>(
 
     // --- Symbol table. Order: null, one STT_SECTION per output section,
     // named locals, then globals (sh_info = first global).
-    let mut syms: Vec<Sym> = Vec::with_capacity(n_headers + 1);
+    // Keep growth headroom for named symbols after the section-symbol prefix.
+    let symbol_capacity = (n_headers + 1)
+        .checked_next_power_of_two()
+        .context("relocatable section-symbol capacity exceeds usize")?;
+    let mut syms: Vec<Sym> = Vec::with_capacity(symbol_capacity);
     syms.push(bytemuck::Zeroable::zeroed());
     // Parallel to `syms`: what each symbol's section really is, resolved to
     // st_shndx (and an extended table when needed) once the count is known.
-    let mut sym_sec: Vec<SecIdx> = Vec::with_capacity(n_headers + 1);
+    let mut sym_sec: Vec<SecIdx> = Vec::with_capacity(symbol_capacity);
     sym_sec.push(SecIdx::Reserved(SHN_UNDEF));
     let mut strtab: Vec<u8> = vec![0];
     // Section symbols follow emitted headers, skipping backend-only storage.

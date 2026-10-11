@@ -584,7 +584,8 @@ fn primary_section_headers(
 ) -> Result<Vec<Shdr>> {
     let outsecs = &bin.outsecs.secs;
     let symbol_table_index = layout.symbol_table_index;
-    let mut headers = vec![bytemuck::Zeroable::zeroed()];
+    let mut headers = Vec::with_capacity(layout.section_count);
+    headers.push(bytemuck::Zeroable::zeroed());
     for ((signature, members), &offset) in layout.groups.iter().zip(&layout.group_offsets) {
         let group_size = add(
             4,
