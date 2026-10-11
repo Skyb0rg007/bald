@@ -26,6 +26,8 @@ pub enum RefinementTarget {
     Name(NameId),
     /// Exact scalar metadata, such as a compact-unwind encoding and length.
     Constant(u64),
+    /// Borrowed metadata bytes and relocation shape in this object's section.
+    Bytes(InputSectionId),
     Missing,
 }
 

@@ -1,19 +1,25 @@
 //! Exception metadata is part of a function's identity, even when its
-//! instructions never refer to it. LSDA atoms join the refinement graph;
-//! their bytes and type-info relocations can split an otherwise equal pair.
+//! instructions never refer to it. Borrow LSDA bytes and append their
+//! dependencies to the handler's existing refinement node.
 
 use bald_binary_read::{read_u32_le, read_u64_le};
-use bald_macho_icf_types::RefinementTarget;
+use bald_macho_icf_types::{RefinementTarget, hash, hash_bytes};
 use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
 use bald_macho_types::RelocationInfo;
-use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Default)]
 pub(crate) struct Info {
-    pub tables: Vec<usize>,
-    pub records: FxHashMap<usize, Vec<Record>>,
+    records: Vec<(usize, Record)>,
+}
+
+impl Info {
+    pub fn records(&self, section: usize) -> &[(usize, Record)] {
+        let from = self.records.partition_point(|&(index, _)| index < section);
+        let count = self.records[from..].partition_point(|&(index, _)| index == section);
+        &self.records[from..from + count]
+    }
 }
 
 pub(crate) struct Record {
@@ -59,7 +65,6 @@ pub(crate) fn scan(object: &MachoObject, code: &[usize]) -> Info {
     if code.is_empty() {
         return info;
     }
-    let mut tables = FxHashSet::default();
     for section in object
         .sections
         .iter()
@@ -102,34 +107,37 @@ pub(crate) fn scan(object: &MachoObject, code: &[usize]) -> Info {
                 continue;
             }
             let lsda = lsda.and_then(|r| pointer(object, section, r));
-            if let Some((table, _)) = lsda
-                && code.binary_search(&table.index()).is_err()
-                && tables.insert(table.index())
-            {
-                info.tables.push(table.index());
-            }
-            info.records
-                .entry(function.index())
-                .or_default()
-                .push(Record {
+            info.records.push((
+                function.index(),
+                Record {
                     offset,
                     encoding_length: u64::from(read_u32_le(bytes, index * 32 + 8).unwrap())
                         | (u64::from(read_u32_le(bytes, index * 32 + 12).unwrap()) << 32),
                     personality: personality.and_then(|r| object.pointer_symbol(bytes, &r)),
                     lsda,
-                });
+                },
+            ));
         }
     }
+    info.records.sort_by_key(|&(section, _)| section);
     info
 }
 
-pub(crate) fn targets(
+pub(crate) fn target_count(object: &MachoObject, record: &Record) -> usize {
+    record.lsda.map_or(4, |(section, _)| {
+        5 + object.sections[section.index()].relocs.len()
+    })
+}
+
+pub(crate) fn append(
+    object: &MachoObject,
     oi: ObjectId,
     names: &ObjectNames,
     ids: &[u32],
     record: &Record,
-) -> [RefinementTarget; 4] {
-    [
+    targets: &mut Vec<RefinementTarget>,
+) {
+    targets.extend([
         RefinementTarget::Constant(record.offset),
         RefinementTarget::Constant(record.encoding_length),
         record
@@ -137,17 +145,29 @@ pub(crate) fn targets(
             .map_or(RefinementTarget::Constant(u64::MAX), |symbol| {
                 RefinementTarget::Name(names.get(InputSymbolId::new(oi, symbol)))
             }),
-        record
-            .lsda
-            .map_or(RefinementTarget::Constant(u64::MAX), |(section, offset)| {
-                let id = ids[section.index()];
-                if id == u32::MAX {
-                    RefinementTarget::Local(section, offset)
-                } else {
-                    RefinementTarget::Candidate(id as usize, offset)
-                }
+        RefinementTarget::Constant(record.lsda.map_or(u64::MAX, |(_, offset)| offset)),
+    ]);
+    if let Some((section, _)) = record.lsda {
+        targets.push(RefinementTarget::Bytes(section));
+        targets.extend(
+            object.sections[section.index()].relocs.iter().map(|r| {
+                table_target(object, oi, names, ids, r).unwrap_or(RefinementTarget::Missing)
             }),
-    ]
+        );
+    }
+}
+
+pub(crate) fn shape(object: &MachoObject, section: InputSectionId) -> u64 {
+    let section = &object.sections[section.index()];
+    let mut seed = hash_bytes(0x7d37_c013, object.section_bytes(section));
+    seed = hash(seed, section.relocs.len() as u64);
+    for r in &section.relocs {
+        seed = hash(
+            seed,
+            u64::from(r.r_info & 0xff00_0000) | ((r.r_address as u64) << 32),
+        );
+    }
+    seed
 }
 
 pub(crate) fn table_target(

@@ -124,14 +124,6 @@ pub fn build(
         .zip(&per_object)
         .map(|(object, code)| unwind::scan(object, code))
         .collect();
-    let per_object: Vec<Vec<usize>> = per_object
-        .into_iter()
-        .zip(&unwind)
-        .map(|(mut sections, info)| {
-            sections.extend(&info.tables);
-            sections
-        })
-        .collect();
     // Each candidate's dense id, by object and atom: a table per object
     // instead of a map probed for every relocation.
     let mut first_id = Vec::with_capacity(objects.len());
@@ -167,32 +159,27 @@ pub fn build(
         .map(|&atom| {
             let object = &objects[atom.object().index()];
             let section = &object.sections[atom.section().index()];
-            let mut targets: Vec<_> = section
-                .relocs
+            let records = unwind[atom.object().index()].records(atom.section().index());
+            let extra: usize = records
                 .iter()
-                .map(|relocation| {
-                    let ids = &ids[atom.object().index()];
-                    let target = if section.sectname == "__gcc_except_tab" {
-                        unwind::table_target(object, atom.object(), object_names, ids, relocation)
-                    } else {
-                        target_of(object, atom.object(), object_names, ids, relocation)
-                    };
-                    target.unwrap_or(RefinementTarget::Missing)
-                })
-                .collect();
+                .map(|(_, record)| unwind::target_count(object, record))
+                .sum();
+            let mut targets = Vec::with_capacity(section.relocs.len() + extra);
+            targets.extend(section.relocs.iter().map(|relocation| {
+                let ids = &ids[atom.object().index()];
+                let target = target_of(object, atom.object(), object_names, ids, relocation);
+                target.unwrap_or(RefinementTarget::Missing)
+            }));
             let shape = shape(object, section, &targets);
-            if let Some(records) = unwind[atom.object().index()]
-                .records
-                .get(&atom.section().index())
-            {
-                for record in records {
-                    targets.extend(unwind::targets(
-                        atom.object(),
-                        object_names,
-                        &ids[atom.object().index()],
-                        record,
-                    ));
-                }
+            for (_, record) in records {
+                unwind::append(
+                    object,
+                    atom.object(),
+                    object_names,
+                    &ids[atom.object().index()],
+                    record,
+                    &mut targets,
+                );
             }
             let seed = targets.iter().fold(shape, |h, t| {
                 hash(
@@ -208,6 +195,7 @@ pub fn build(
                         ),
                         RefinementTarget::Name(name) => hash(3, name.index() as u64),
                         RefinementTarget::Constant(value) => hash(5, value),
+                        RefinementTarget::Bytes(section) => unwind::shape(object, section),
                         RefinementTarget::Missing => 4,
                     },
                 )

@@ -1,8 +1,29 @@
-use bald_macho_atoms::{Folds, splittable};
+use bald_macho_atoms::Folds;
 use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 
 use bald_macho_icf_types::{Candidates, RefinementTarget, hash};
+
+fn same_metadata(
+    a: &bald_macho_input::MachoSection,
+    b: &bald_macho_input::MachoSection,
+    ao: &MachoObject,
+    bo: &MachoObject,
+) -> bool {
+    a.size == b.size
+        && a.flags == b.flags
+        && a.sectname == b.sectname
+        && a.segname == b.segname
+        && ao.section_bytes(a) == bo.section_bytes(b)
+        && a.relocs.len() == b.relocs.len()
+        && a.relocs.iter().zip(&b.relocs).all(|(a, b)| {
+            a.r_address == b.r_address
+                && a.r_type() == b.r_type()
+                && a.length() == b.length()
+                && a.pcrel() == b.pcrel()
+                && a.is_extern() == b.is_extern()
+        })
+}
 
 /// Are two atoms equivalent, given the current classification?
 ///
@@ -51,6 +72,8 @@ fn equivalent(
                 if a.object() == b.object() && x == y && ox == oy => {}
             (RefinementTarget::Name(x), RefinementTarget::Name(y)) if x == y => {}
             (RefinementTarget::Constant(x), RefinementTarget::Constant(y)) if x == y => {}
+            (RefinementTarget::Bytes(x), RefinementTarget::Bytes(y))
+                if same_metadata(&ao.sections[x.index()], &bo.sections[y.index()], ao, bo) => {}
             _ => return false,
         }
     }
@@ -105,11 +128,7 @@ pub fn fold(objects: &[MachoObject], candidates: Candidates) -> Folds {
         },
     );
     for (i, &representative) in classes.iter().enumerate() {
-        // LSDA nodes participate in refinement so their dependencies can
-        // distinguish handlers; only code gets a physical fold here.
-        if i != representative as usize
-            && splittable(&objects[atoms[i].object().index()].sections[atoms[i].section().index()])
-        {
+        if i != representative as usize {
             folds.insert(atoms[i], atoms[representative as usize]);
         }
     }
