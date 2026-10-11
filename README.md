@@ -92,12 +92,15 @@ parser corpora and their content-addressed filenames.
 
 Cargo release builds, including `cargo install bald`, automatically build
 `bald` as static PIE on native x86-64 GNU/Linux when the static glibc SDK and
-runtime probes succeed. This reduces process startup work while preserving
+runtime probes succeed. This can reduce startup work for native object links while preserving
 address randomization. Cargo installs `bald` and `bald-dynamic` together in
 one command. For manual distribution, install `bald-dynamic` beside `bald`:
 GNU linker plugins (including GCC and LLVMgold) and LLVM libraries are handed
 to that companion with the original arguments, because static glibc cannot safely load LLVM's
 dynamic thread-local storage. Normal object links stay in the static process.
+The companion handoff adds another process startup, which can slow small LTO
+links. For builds that use LTO, invoking `bald-dynamic` directly avoids that
+handoff; both executables are installed by the same Cargo command.
 Other hosts, debug builds and installations without a working static SDK
 retain their dynamic runtime defaults. Set `BALD_DYNAMIC_RUNTIME=1` during
 the build to explicitly select the dynamic runtime. Compact RELR relocations
