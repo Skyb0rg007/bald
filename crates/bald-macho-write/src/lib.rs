@@ -10,7 +10,9 @@ use bald_macho_ids::{
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
-use bald_macho_types::{N_ABS, N_EXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64, REFERENCED_DYNAMICALLY};
+use bald_macho_types::{
+    N_EXT, N_PEXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64, REFERENCED_DYNAMICALLY,
+};
 
 mod records;
 
@@ -114,14 +116,15 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
     if header_is_local {
         builder.write_header_symbol(header_name, text_section, input.base, false)?;
     }
-    let nlocal = u32::try_from(builder.nlists.len()).context("too many local Mach-O symbols")?;
+    let mut nlocal =
+        u32::try_from(builder.nlists.len()).context("too many local Mach-O symbols")?;
 
     builder.emit(input.names, defined_events)?;
     builder.write_common_symbols(input)?;
     if !header_is_local {
         builder.write_header_symbol(header_name, text_section, input.base, true)?;
     }
-    builder.write_aliases(input.aliases)?;
+    builder.write_aliases(input, &mut nlocal)?;
     let defined_end =
         u32::try_from(builder.nlists.len()).context("too many defined Mach-O symbols")?;
     let ndef = defined_end
@@ -150,7 +153,7 @@ struct SymtabBuilder<'data> {
     /// String-table offset of each name already interned, by `NameId`; zero
     /// until then (a nonempty name never lands at offset zero).
     named: Vec<u32>,
-    defined_at: FxHashMap<&'data [u8], (u8, u64)>,
+    defined_at: FxHashMap<&'data [u8], Nlist64>,
 }
 
 impl<'data> SymtabBuilder<'data> {
@@ -271,8 +274,8 @@ impl<'data> SymtabBuilder<'data> {
                 records::Event::Intern(name) => {
                     self.intern_pending(names, name, &mut pending)?;
                 }
-                records::Event::Defined(name, section, address) => {
-                    self.defined_at.insert(name, (*section, *address));
+                records::Event::Defined(name, definition) => {
+                    self.defined_at.insert(name, *definition);
                 }
             }
         }
@@ -324,11 +327,11 @@ impl<'data> SymtabBuilder<'data> {
 
     fn write_common_symbols(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
         for (name, address, section) in input.common_syms {
-            let bytes = &input.names[*name];
-            if !input.aliases.is_empty() {
-                self.defined_at.insert(bytes, (*section, *address));
-            }
             self.push_named(input.names, *name, N_SECT | N_EXT, *section, *address)?;
+            if !input.aliases.is_empty() {
+                self.defined_at
+                    .insert(&input.names[*name], *self.nlists.last().unwrap());
+            }
         }
         Ok(())
     }
@@ -350,8 +353,9 @@ impl<'data> SymtabBuilder<'data> {
         Ok(())
     }
 
-    fn write_aliases(&mut self, aliases: &'data [(String, String)]) -> Result<()> {
-        let mut pending: Vec<(&str, &str)> = aliases
+    fn write_aliases(&mut self, input: &SymtabInputs<'data>, nlocal: &mut u32) -> Result<()> {
+        let mut pending: Vec<(&str, &str)> = input
+            .aliases
             .iter()
             .map(|(real, alias)| (real.as_str(), alias.as_str()))
             .collect();
@@ -359,12 +363,26 @@ impl<'data> SymtabBuilder<'data> {
             let mut next = Vec::new();
             let mut progressed = false;
             for (real, alias) in pending {
-                if let Some(&(section, address)) = self.defined_at.get(real.as_bytes()) {
-                    // An absolute target is in no section, NO_SECT.
-                    let kind = if section == 0 { N_ABS } else { N_SECT };
-                    self.push_symbol(alias.as_bytes(), kind | N_EXT, section, address)?;
-                    self.defined_at.insert(alias.as_bytes(), (section, address));
+                if let Some(mut definition) = self.defined_at.get(real.as_bytes()).copied() {
+                    let hidden =
+                        definition.n_type & N_PEXT != 0 || !is_exported(input, alias.as_bytes());
+                    // Lists filter each alias independently; retain intrinsic visibility for chains.
+                    self.defined_at.insert(alias.as_bytes(), definition);
                     progressed = true;
+                    if hidden && input.discard_locals {
+                        continue;
+                    }
+                    definition.n_strx =
+                        intern(&mut self.strtab, &mut self.interned, alias.as_bytes())?;
+                    if hidden {
+                        definition.n_type = (definition.n_type & !N_EXT) | N_PEXT;
+                        definition.n_desc = 0;
+                    }
+                    self.nlists.push(definition);
+                    if hidden {
+                        self.nlists[*nlocal as usize..].rotate_right(1);
+                        *nlocal += 1;
+                    }
                 } else {
                     next.push((real, alias));
                 }

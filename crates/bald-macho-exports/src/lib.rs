@@ -5,7 +5,6 @@ use bald_macho_dyld::Export;
 use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
-use bald_macho_reloc_target::final_addr;
 use bald_macho_types::{S_THREAD_LOCAL_VARIABLES, SECTION_TYPE};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -163,32 +162,48 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
         thread_local: false,
         absolute: false,
     }));
-    for (real_name, alias) in aliases {
-        if let Some(&definition) = names
-            .find(real_name.as_bytes())
-            .and_then(|name| globals.get(&name))
-        {
-            let absolute = matches!(definition, Def::Absolute { .. });
-            let address = final_addr(sections, placements, objects, definition);
-            // A target in no placed section has no address to export, as
-            // it has no export of its own.
-            let placed = match definition {
-                Def::Section { obj, sect, .. } => placements.get(AtomId::new(obj, sect)).is_some(),
-                Def::Common { .. } | Def::Absolute { .. } => true,
-            };
-            let addr = if absolute {
-                Some(address.wrapping_sub(base))
-            } else {
-                address.checked_sub(base).filter(|_| placed)
-            };
-            if let Some(addr) = addr {
-                exports.push(Export {
-                    name: alias.as_bytes(),
-                    addr,
-                    weak: false,
-                    thread_local: false,
-                    absolute,
-                });
+    // Aliases inherit the chosen target's kind, weakness and visibility,
+    // before export lists filter either name. Resolve chains in either order.
+    if !aliases.is_empty() {
+        let mut by_name: FxHashMap<&[u8], usize> = exports
+            .iter()
+            .enumerate()
+            .map(|(i, export)| (export.name, i))
+            .collect();
+        loop {
+            let before = exports.len();
+            for (real, alias) in aliases {
+                if by_name.contains_key(alias.as_bytes()) {
+                    continue;
+                }
+                let export = if let Some(&index) = by_name.get(real.as_bytes()) {
+                    Export {
+                        name: alias.as_bytes(),
+                        ..exports[index]
+                    }
+                } else if let Some(&Def::Common { addr }) = names
+                    .find(real.as_bytes())
+                    .and_then(|name| globals.get(&name))
+                {
+                    // Synthetic header/DSO-handle definitions have no input export.
+                    let Some(addr) = addr.checked_sub(base) else {
+                        continue;
+                    };
+                    Export {
+                        name: alias.as_bytes(),
+                        addr,
+                        weak: false,
+                        thread_local: false,
+                        absolute: false,
+                    }
+                } else {
+                    continue;
+                };
+                by_name.insert(alias.as_bytes(), exports.len());
+                exports.push(export);
+            }
+            if exports.len() == before {
+                break;
             }
         }
     }
@@ -214,6 +229,7 @@ pub struct WeakDefinitionInputs<'a> {
     pub hidden_weak: &'a FxHashSet<NameId>,
     pub object_names: &'a ObjectNames,
     pub names: &'a NameTable<'a>,
+    pub aliases: &'a [(String, String)],
     pub exported: Option<&'a [String]>,
     pub unexported: Option<&'a [String]>,
     /// Names linked dylibs export as weak definitions.
@@ -264,6 +280,20 @@ pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
             })
         })
         .collect();
+    loop {
+        let before = weak.len();
+        for (real, alias) in input.aliases {
+            if let Some(real) = input.names.find(real.as_bytes())
+                && weak.contains(&real)
+                && let Some(alias) = input.names.find(alias.as_bytes())
+            {
+                weak.insert(alias);
+            }
+        }
+        if weak.len() == before {
+            break;
+        }
+    }
     let export_kept = |name: &NameId| {
         let bytes = &input.names[*name];
         input

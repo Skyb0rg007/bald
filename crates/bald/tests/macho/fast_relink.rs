@@ -1746,3 +1746,85 @@ fn incremental_shrunk_data_leaves_no_stale_tail() {
         assert_eq!(String::from_utf8_lossy(&run(&out).stdout), "11\n");
     }
 }
+
+/// A changed alias target must keep the full link's export and symbol metadata,
+/// including chains whose original name is filtered out of the export list.
+#[test]
+fn changed_alias_targets_relink_with_complete_metadata() {
+    if !have_tools() {
+        return;
+    }
+    for reverse in [false, true] {
+        let t = Md::new();
+        let mut flags = vec![
+            "--no-fork",
+            "--stats",
+            "-dylib",
+            "-install_name",
+            "/usr/lib/attributes.dylib",
+            "-arch",
+            "arm64",
+            "-platform_version",
+            "macos",
+            "11.0",
+            "11.0",
+            "-undefined",
+            "dynamic_lookup",
+            "-exported_symbol",
+            "_chain",
+        ];
+        if reverse {
+            flags.extend(["-alias", "_alias", "_chain", "-alias", "_value", "_alias"]);
+        } else {
+            flags.extend(["-alias", "_value", "_alias", "-alias", "_alias", "_chain"]);
+        }
+        let link = |cached: bool, object: &Path| {
+            let dir = t.path(if cached { "cached" } else { "scratch" });
+            std::fs::create_dir_all(&dir).unwrap();
+            let output = dir.join("attributes.dylib");
+            let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args(&flags)
+                .arg(object)
+                .arg("-o")
+                .arg(&output)
+                .env(
+                    "BALD_CACHE",
+                    if cached {
+                        t.path("cache")
+                    } else {
+                        PathBuf::from("0")
+                    },
+                )
+                .output()
+                .unwrap();
+            assert_success(&result, "alias relink");
+            (
+                std::fs::read(output).unwrap(),
+                String::from_utf8_lossy(&result.stderr).into_owned(),
+            )
+        };
+        for source in [
+            "int value = 42;",
+            "int value = 43;",
+            "__attribute__((weak)) int value = 44;",
+            "__attribute__((weak)) int value = 45;",
+            "__thread int value = 46;",
+            "__thread int value = 47;",
+            "__attribute__((visibility(\"hidden\"))) int value = 48;",
+            "__attribute__((visibility(\"hidden\"))) int value = 49;",
+            "__attribute__((weak)) int value(int x) { return x + 1; }",
+            "__attribute__((weak)) int value(int x) { volatile int y = x; for (int i = 0; i < 20; ++i) y = y * 3 + x; return y; }",
+        ] {
+            let object = t.cc("definition.c", source);
+            let (cached, stats) = link(true, &object);
+            let (scratch, _) = link(false, &object);
+            assert!(
+                cached == scratch,
+                "alias metadata differs after {source}: {stats}"
+            );
+            let (unchanged, stats) = link(true, &object);
+            assert!(stats.contains("null-link"), "{stats}");
+            assert!(unchanged == scratch);
+        }
+    }
+}

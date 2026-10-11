@@ -1,9 +1,4 @@
-//! Per-object symbol-table records, built in parallel.
-//!
-//! Everything about an object's debug-map, local and defined symbols except
-//! its string-table offset depends on that object alone. Objects produce
-//! their events concurrently; the builder then interns and appends them in
-//! object order, so the output is exactly what a serial walk writes.
+//! Build symbol-table records in parallel, then emit them in object order.
 
 use anyhow::{Context, Result};
 use rayon::prelude::*;
@@ -13,7 +8,8 @@ use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
 use bald_macho_types::{
-    N_ABS, N_EXT, N_FUN, N_GSYM, N_OSO, N_PEXT, N_SECT, N_SO, N_WEAK_DEF, S_ATTR_PURE_INSTRUCTIONS,
+    N_ABS, N_EXT, N_FUN, N_GSYM, N_OSO, N_PEXT, N_SECT, N_SO, N_WEAK_DEF, Nlist64,
+    S_ATTR_PURE_INSTRUCTIONS,
 };
 
 use crate::{
@@ -37,7 +33,7 @@ pub(crate) enum Event<'data> {
     /// A name interned for a symbol that is then left out.
     Intern(Name<'data>),
     /// Where a defined name landed, for alias emission.
-    Defined(&'data [u8], u8, u64),
+    Defined(&'data [u8], Nlist64),
 }
 
 fn symbol<'data>(name: Name<'data>, n_type: u8, n_sect: u8, n_value: u64) -> Event<'data> {
@@ -336,59 +332,62 @@ pub(crate) fn defined_symbols<'data>(
 ) -> Result<Vec<Event<'data>>> {
     let mut events = Vec::new();
     for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-        if symbol.is_stab() || !symbol.is_ext() {
+        if symbol.is_stab()
+            || !symbol.is_ext()
+            || !(symbol.is_absolute() || symbol.is_defined_sect())
+        {
             continue;
         }
-        // An absolute symbol keeps its value, in no section.
-        if symbol.is_absolute() {
-            // Section 0, NO_SECT, marks it absolute for alias emission.
-            if !input.aliases.is_empty() {
-                events.push(Event::Defined(object.sym_name(symbol), 0, symbol.n_value));
+        let (output_section, address, kind) = if symbol.is_absolute() {
+            (0, symbol.n_value, N_ABS)
+        } else {
+            let section_id = object.sym_sect[symbol_index];
+            if symbol.is_weak_def() && !is_chosen(input, object_id, symbol_index, section_id) {
+                continue;
             }
-            if !symbol.is_private_ext() && is_exported(input, object.sym_name(symbol)) {
-                let n_type = N_ABS | N_EXT;
-                events.push(symbol_named(
-                    input,
-                    object_id,
-                    symbol_index,
-                    n_type,
-                    0,
-                    symbol.n_value,
-                ));
-            }
-            continue;
-        }
-        if !symbol.is_defined_sect() {
-            continue;
-        }
-        let section_id = object.sym_sect[symbol_index];
-        if symbol.is_weak_def() && !is_chosen(input, object_id, symbol_index, section_id) {
-            continue;
-        }
-        let Some(placement) = input.placements.get(AtomId::new(object_id, section_id)) else {
-            continue;
+            let Some(placement) = input.placements.get(AtomId::new(object_id, section_id)) else {
+                continue;
+            };
+            let address = input.out_secs[placement.out_sec.index()].addr
+                + placement.offset
+                + (symbol.n_value - object.sections[section_id.index()].addr);
+            (
+                output_section_number(input, placement.out_sec)?,
+                address,
+                N_SECT,
+            )
         };
-        let input_section = &object.sections[section_id.index()];
-        let address = input.out_secs[placement.out_sec.index()].addr
-            + placement.offset
-            + (symbol.n_value - input_section.addr);
         let name = object.sym_name(symbol);
-        let output_section = output_section_number(input, placement.out_sec)?;
-        // Only alias emission needs the name-to-address map.
+        let hidden = is_hidden(input, object_id, symbol_index);
+        let desc = if kind == N_SECT {
+            symbol.n_desc & N_WEAK_DEF
+        } else {
+            0
+        };
+        // Keep the chosen definition's attributes even when its own name is hidden.
         if !input.aliases.is_empty() {
-            events.push(Event::Defined(name, output_section, address));
+            events.push(Event::Defined(
+                name,
+                Nlist64 {
+                    n_type: kind | if hidden { N_PEXT } else { N_EXT },
+                    n_sect: output_section,
+                    n_desc: desc,
+                    n_value: address,
+                    ..*symbol
+                },
+            ));
         }
-        if !is_hidden(input, object_id, symbol_index) && is_exported(input, name) {
+        if !hidden && is_exported(input, name) {
             let mut event = symbol_named(
                 input,
                 object_id,
                 symbol_index,
-                N_SECT | N_EXT,
+                kind | N_EXT,
                 output_section,
                 address,
             );
             if let Event::Symbol { n_desc, .. } = &mut event {
-                *n_desc = symbol.n_desc & N_WEAK_DEF;
+                *n_desc = desc;
             }
             events.push(event);
         }

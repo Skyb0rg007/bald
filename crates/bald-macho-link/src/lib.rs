@@ -108,6 +108,7 @@ pub fn link<'link>(
         hidden_weak: &hidden_weak,
         object_names: &object_names,
         names: &names,
+        aliases: opts.aliases,
         exported: opts.exported_symbols,
         unexported: opts.unexported_symbols,
         dylib_weak_exports: &dylib_weak_exports,

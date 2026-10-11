@@ -1132,3 +1132,222 @@ fn weak_definition_slots_name_their_symbol() {
         );
     }
 }
+
+/// Aliases preserve the winning definition's TLS kind, weakness and intrinsic
+/// visibility. Export lists then filter each name independently.
+#[test]
+fn aliases_inherit_definition_attributes() {
+    if !have_tools() {
+        return;
+    }
+    for (target, arch) in [(ARM64, "arm64"), ("x86_64-apple-macos11", "x86_64")] {
+        for (label, source, weak, tls, hidden) in [
+            (
+                "weak",
+                "__attribute__((weak)) int value = 42;",
+                true,
+                false,
+                false,
+            ),
+            ("tls", "__thread int value = 42;", false, true, false),
+            (
+                "weak-tls",
+                "__thread __attribute__((weak)) int value = 42;",
+                true,
+                true,
+                false,
+            ),
+            (
+                "private",
+                "__attribute__((visibility(\"hidden\"))) int value = 42;",
+                false,
+                false,
+                true,
+            ),
+            (
+                "private-weak",
+                "__attribute__((visibility(\"hidden\"),weak)) int value = 42;",
+                true,
+                false,
+                true,
+            ),
+        ] {
+            let t = Md::new();
+            let object = t.cc_for(target, "definition.c", source);
+            let aliases = ["-alias", "_value", "_alias", "-alias", "_alias", "_chain"];
+            for selected in [false, true] {
+                let mut flags = vec![
+                    "-arch",
+                    arch,
+                    "-platform_version",
+                    "macos",
+                    "11.0",
+                    "11.0",
+                    "-dylib",
+                    "-undefined",
+                    "dynamic_lookup",
+                ];
+                flags.extend(aliases);
+                if selected {
+                    flags.extend(["-exported_symbol", "_chain"]);
+                }
+                let out = t.link_to_ok("attributes.dylib", &[&object], &flags);
+                let exports = objdump(&["--macho", "--exports-trie"], &out);
+                let symbols = bald_test_support_macho::macho::nm_with(&["-m"], &out);
+                for name in ["_value", "_alias", "_chain"] {
+                    let exported = !hidden && (!selected || name == "_chain");
+                    let line = exports
+                        .lines()
+                        .find(|line| line.split_whitespace().any(|word| word == name));
+                    assert_eq!(
+                        line.is_some(),
+                        exported,
+                        "{arch}/{label}/{selected}: {exports}"
+                    );
+                    if let Some(line) = line {
+                        assert_eq!(line.contains("weak_def"), weak, "{line}");
+                        assert_eq!(line.contains("per-thread"), tls, "{line}");
+                    }
+                    let symbol = symbols
+                        .lines()
+                        .find(|line| line.ends_with(&format!(" {name}")))
+                        .unwrap();
+                    assert_eq!(symbol.contains(" weak "), weak && exported, "{symbol}");
+                    assert_eq!(symbol.contains("non-external"), !exported, "{symbol}");
+                }
+                let image = std::fs::read(&out).unwrap();
+                assert_eq!(
+                    le32(&image, 24) & 0x8000 != 0,
+                    weak && !hidden,
+                    "MH_WEAK_DEFINES must include the alias-only export"
+                );
+                let table = symbol_table(&image);
+                let command = load_commands(&image)
+                    .into_iter()
+                    .find(|c| c.cmd == 0xb)
+                    .unwrap();
+                let locals = le32(&image, command.offset + 12) as usize;
+                let definitions = le32(&image, command.offset + 20) as usize;
+                assert!(table[..locals].iter().all(|symbol| symbol.n_type & 1 == 0));
+                assert!(
+                    table[locals..locals + definitions]
+                        .iter()
+                        .all(|symbol| symbol.n_type & 1 != 0)
+                );
+                if have_ld64() {
+                    let reference = t.path("reference.dylib");
+                    output_ok(
+                        Command::new(ld64())
+                            .args(&flags)
+                            .arg(&object)
+                            .arg("-o")
+                            .arg(&reference),
+                        "ld64 aliases",
+                    );
+                    let expected = objdump(&["--macho", "--exports-trie"], &reference);
+                    for name in ["_alias", "_chain"] {
+                        let flags_for = |text: &str| {
+                            text.lines()
+                                .find(|line| line.split_whitespace().any(|word| word == name))
+                                .map(|line| {
+                                    (line.contains("weak_def"), line.contains("per-thread"))
+                                })
+                        };
+                        assert_eq!(
+                            flags_for(&exports),
+                            flags_for(&expected),
+                            "{arch}/{label}: {expected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// References to a weak alias need weak binding and named indirect entries,
+/// even when an export list hides the underlying definition's original name.
+#[test]
+fn weak_alias_references_use_weak_binding() {
+    if !have_tools() {
+        return;
+    }
+    for reverse in [false, true] {
+        let t = Md::new();
+        let definition = t.cc("weak.c", "__attribute__((weak)) int value = 42;");
+        let user = t.cc(
+            "user.c",
+            "extern int chain; int *address(void) { return &chain; }",
+        );
+        let mut flags = vec![
+            "-dylib",
+            "-arch",
+            "arm64",
+            "-platform_version",
+            "macos",
+            "11.0",
+            "11.0",
+            "-exported_symbol",
+            "_chain",
+            "-exported_symbol",
+            "_address",
+        ];
+        if reverse {
+            flags.extend(["-alias", "_alias", "_chain", "-alias", "_value", "_alias"]);
+        } else {
+            flags.extend(["-alias", "_value", "_alias", "-alias", "_alias", "_chain"]);
+        }
+        for mode in ["-no_fixup_chains", "-fixup_chains"] {
+            let mut options = flags.clone();
+            options.push(mode);
+            let out = t.link_to_ok("weak-alias.dylib", &[&definition, &user], &options);
+            let image = std::fs::read(&out).unwrap();
+            assert_ne!(
+                le32(&image, 24) & 0x10000,
+                0,
+                "MH_BINDS_TO_WEAK must include aliases"
+            );
+            let table = objdump(&["--macho", "--indirect-symbols"], &out);
+            assert!(
+                table
+                    .lines()
+                    .any(|line| line.trim_end().ends_with(" _chain")),
+                "{table}"
+            );
+            if mode == "-no_fixup_chains" {
+                let binds = objdump(&["--macho", "--weak-bind"], &out);
+                assert!(binds.contains("_chain"), "{binds}");
+            }
+        }
+    }
+}
+
+/// Synthetic definitions have no input symbol to supply their alias's address.
+#[test]
+fn synthetic_definition_aliases_keep_their_exports() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc("synthetic.c", "int function(void) { return 42; }");
+    let out = t.link_to_ok(
+        "synthetic.dylib",
+        &[&object],
+        &[
+            "-dylib",
+            "-alias",
+            "__mh_dylib_header",
+            "_header_alias",
+            "-alias",
+            "___dso_handle",
+            "_dso_alias",
+        ],
+    );
+    let exports = objdump(&["--macho", "--exports-trie"], &out);
+    for name in ["_header_alias", "_dso_alias"] {
+        assert!(
+            exports.contains(&format!("0x00000000  {name}")),
+            "{exports}"
+        );
+    }
+}
