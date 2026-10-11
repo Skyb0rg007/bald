@@ -170,6 +170,7 @@ pub(crate) fn scan(object: &MachoObject, code: &[usize]) -> UnwindRecords {
                     | (u64::from(read_u32_le(bytes, index * 32 + 12).unwrap()) << 32),
                 personality: personality.and_then(|r| object.pointer_symbol(bytes, &r)),
                 lsda,
+                inline_lsda: None,
             });
         }
     }
@@ -186,6 +187,7 @@ pub(crate) fn scan(object: &MachoObject, code: &[usize]) -> UnwindRecords {
                 range.end = range.end.min(u32::try_from(offset).unwrap_or(range.end));
             }
             range.set_bounds(object);
+            record.inline_lsda = range.inline_signature(object);
         }
     }
     records.as_mut_slice().sort_by_key(|record| record.function);

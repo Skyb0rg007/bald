@@ -25,7 +25,7 @@ fn icf_distinguishes_exception_types_and_folds_matching_handlers() {
     }
     for arch in ["arm64", "x86_64"] {
         let t = Md::new();
-        let objects: Vec<_> = [("a", "A"), ("b", "B"), ("c", "A"), ("d", "A"), ("e", "A")]
+        let mut objects: Vec<_> = [("a", "A"), ("b", "B"), ("c", "A"), ("d", "A"), ("e", "A")]
             .into_iter()
             .map(|(name, tag)| {
                 let declaration = if matches!(name, "d" | "e") {
@@ -45,6 +45,14 @@ fn icf_distinguishes_exception_types_and_folds_matching_handlers() {
                 )
             })
             .collect();
+        // Two catch types exercise the general borrowed-table path too.
+        for (name, first, second) in [("fa", "A", "B"), ("fb", "B", "A"), ("fc", "A", "B")] {
+            objects.push(t.compile(&["clang++", "-target", &format!("{arch}-apple-macos11")],
+                &format!("{name}.cpp"), &format!(
+                    "struct A {{ int value; }}; struct B {{ int value; }}; void may_throw(int);\n\
+                     __attribute__((visibility(\"hidden\"))) int {name}(int x) {{ try{{may_throw(x);}}\n\
+                     catch(const {first} &v){{return v.value;}} catch(const {second} &v){{return v.value+1;}} return 0; }}\n"), &["-O2"]));
+        }
         let refs: Vec<_> = objects.iter().map(|object| object.as_path()).collect();
         for mode in ["--icf=all", "-O1"] {
             let image = t.link_to_ok(
@@ -83,6 +91,17 @@ fn icf_distinguishes_exception_types_and_folds_matching_handlers() {
                 "local type identities folded"
             );
             assert_ne!(a, d, "external and local type identities folded");
+            let fa = sym_addr(&image, "__Z2fai");
+            assert_eq!(
+                fa,
+                sym_addr(&image, "__Z2fci"),
+                "matching multi-type handlers did not fold"
+            );
+            assert_ne!(
+                fa,
+                sym_addr(&image, "__Z2fbi"),
+                "different multi-type handlers folded"
+            );
         }
         // Narrow deduplication keeps the LSDA section whole: compare each
         // function's record rather than including its siblings or position.

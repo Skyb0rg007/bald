@@ -1,9 +1,12 @@
 //! Borrow individual LSDA records without copying exception tables.
 
 use crate::{hash, hash_bytes};
+use bald_binary_read::{read_u32_le, read_u64_le};
 use bald_macho_ids::{InputSectionId, SymbolId};
 use bald_macho_input::MachoObject;
-use bald_macho_types::{ARM64_RELOC_POINTER_TO_GOT, CPU_TYPE_ARM64, RelocationInfo};
+use bald_macho_types::{
+    ARM64_RELOC_POINTER_TO_GOT, CPU_TYPE_ARM64, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_GOT,
+};
 
 #[derive(Clone, Copy)]
 pub struct MetadataRange {
@@ -92,6 +95,45 @@ impl MetadataRange {
         })
     }
 
+    /// Exact inline signature for clang's common one-type catch table.
+    /// The final field is replaced on arm64 and keeps its addend on x86_64.
+    pub fn inline_signature(&self, object: &MachoObject) -> Option<[u64; 3]> {
+        let section = &object.sections[self.section.index()];
+        if self.end - self.start != 20
+            || self.order == 2
+            || section.flags != 0
+            || section.segname != "__TEXT"
+            || section.sectname != "__gcc_except_tab"
+        {
+            return None;
+        }
+        let mut relocs = self.relocations(object);
+        let r = relocs.next()?;
+        if relocs.next().is_some()
+            || r.r_address as u32 - self.start != 16
+            || r.field_width() != 4
+            || !r.is_extern()
+            || !r.pcrel()
+        {
+            return None;
+        }
+        let arm = object.cputype == CPU_TYPE_ARM64 && r.r_type() == ARM64_RELOC_POINTER_TO_GOT;
+        if !arm && !(object.cputype == CPU_TYPE_X86_64 && r.r_type() == X86_64_RELOC_GOT) {
+            return None;
+        }
+        let bytes = self.bytes(object);
+        let field = if arm {
+            0
+        } else {
+            u64::from(read_u32_le(bytes, 16)?)
+        };
+        Some([
+            read_u64_le(bytes, 0)?,
+            read_u64_le(bytes, 8)?,
+            field | (u64::from(r.r_info & 0xff00_0000) << 32),
+        ])
+    }
+
     pub fn shape(&self, object: &MachoObject) -> u64 {
         let mut seed = hash(0x7d37_c013, u64::from(self.end - self.start));
         for chunk in self.chunks(object) {
@@ -136,22 +178,30 @@ pub struct UnwindRecord {
     pub encoding_length: u64,
     pub personality: Option<SymbolId>,
     pub lsda: Option<MetadataRange>,
+    pub inline_lsda: Option<[u64; 3]>,
 }
 
 impl UnwindRecord {
     pub fn shape(&self, object: &MachoObject) -> u64 {
         hash(
             hash(self.offset, self.encoding_length),
-            self.lsda.map_or(0, |range| range.shape(object)),
+            self.inline_lsda.map_or_else(
+                || self.lsda.map_or(0, |range| range.shape(object)),
+                |words| words.into_iter().fold(0x7d37_c013, hash),
+            ),
         )
     }
     pub fn equivalent(&self, other: &Self, a: &MachoObject, b: &MachoObject) -> bool {
         self.offset == other.offset
             && self.encoding_length == other.encoding_length
-            && match (&self.lsda, &other.lsda) {
-                (Some(x), Some(y)) => x.equivalent(y, a, b),
-                (None, None) => true,
-                _ => false,
+            && match (&self.inline_lsda, &other.inline_lsda) {
+                (Some(x), Some(y)) => x == y,
+                (Some(_), None) | (None, Some(_)) => false,
+                (None, None) => match (&self.lsda, &other.lsda) {
+                    (Some(x), Some(y)) => x.equivalent(y, a, b),
+                    (None, None) => true,
+                    _ => false,
+                },
             }
     }
 }

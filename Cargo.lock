@@ -3955,6 +3955,7 @@ dependencies = [
 name = "bald-macho-icf-types"
 version = "0.1.0"
 dependencies = [
+ "bald-binary-read",
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-names",

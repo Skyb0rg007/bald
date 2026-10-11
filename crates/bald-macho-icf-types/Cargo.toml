@@ -10,5 +10,7 @@ bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-types = { path = "../bald-macho-types" }
 
+bald-binary-read = { path = "../bald-binary-read" }
+
 [lints]
 workspace = true
