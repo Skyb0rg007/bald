@@ -1431,6 +1431,105 @@ fn common_storage_makes_data_command_sections_writable() {
 }
 
 #[test]
+fn input_section_flags_prefix_filters_ordinary_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "filtered.s",
+        ".text\n.globl _start\n_start: ret\n\
+         .section .one,\"a\"\n.quad 17\n.section .two,\"aw\"\n.quad 34\n",
+        &[],
+    );
+    for spec in [
+        "INPUT_SECTION_FLAGS(SHF_WRITE & !SHF_EXECINSTR) *(.one .two)",
+        "KEEP(INPUT_SECTION_FLAGS(SHF_WRITE & !SHF_EXECINSTR) *(.one .two))",
+    ] {
+        let script = write_file(
+            &t,
+            "filtered.ld",
+            &format!(
+                "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }}\n\
+                 .picked : {{ {spec} }} .rest : {{ *(.one .two) }} }}"
+            ),
+        );
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("filtered.out");
+            assert_success(
+                &std::process::Command::new(linker)
+                    .arg("-T")
+                    .arg(&script)
+                    .arg("-o")
+                    .arg(&output)
+                    .arg(&object)
+                    .output()
+                    .unwrap(),
+            );
+            assert_eq!(contents(&output, ".picked"), 34u64.to_le_bytes(), "{spec}");
+            assert_eq!(contents(&output, ".rest"), 17u64.to_le_bytes(), "{spec}");
+        }
+    }
+}
+
+#[test]
+fn common_placement_honors_input_section_flags() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "filtered-common.s",
+        ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n",
+        &[],
+    );
+    for flags in [
+        "SHF_WRITE",
+        "SHF_ALLOC",
+        "SHF_EXECINSTR",
+        "!SHF_WRITE",
+        "!SHF_ALLOC",
+    ] {
+        for args in [&[][..], &["-r", "-d"][..]] {
+            let script = write_file(
+                &t,
+                "filtered-common.ld",
+                &format!(
+                    "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }}\n\
+                     .filtered : {{ BYTE(1); INPUT_SECTION_FLAGS({flags}) *(COMMON) }}\n\
+                     .fallback : {{ BYTE(2); *(COMMON) }} }}"
+                ),
+            );
+            let mut expected = None;
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let output = t.path("filtered-common.out");
+                assert_success(
+                    &std::process::Command::new(linker)
+                        .args(args)
+                        .arg("-T")
+                        .arg(&script)
+                        .arg("-o")
+                        .arg(&output)
+                        .arg(&object)
+                        .output()
+                        .unwrap(),
+                );
+                let observed: Vec<_> = section_table(&output)
+                    .into_iter()
+                    .filter(|s| s.0 == ".filtered" || s.0 == ".fallback")
+                    .collect();
+                if let Some(previous) = expected {
+                    assert_eq!(observed, previous, "{flags} {args:?}");
+                }
+                expected = Some(observed);
+            }
+        }
+    }
+}
+
+#[test]
 fn common_blocks_follow_script_subalign() {
     if !x86_64_host() {
         return;

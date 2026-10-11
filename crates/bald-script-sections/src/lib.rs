@@ -762,7 +762,8 @@ impl Sections {
         self.discard_orphans = true;
     }
 
-    /// Where `*(COMMON)` puts allocated common symbols, if the script says.
+    /// Where `*(COMMON)` puts allocated symbols. GNU ld tests input flags
+    /// against the flagless synthetic COMMON section before allocating it.
     pub fn common_place(&self) -> Option<Place<'_>> {
         for (ci, cmd) in self.commands.iter().enumerate() {
             if let Command::Output(os) = cmd
@@ -771,6 +772,7 @@ impl Sections {
                 for c in &os.body {
                     if let SecCommand::Input(spec) = c
                         && spec.common
+                        && spec.matches_flags(0)
                     {
                         return Some(Place::Into {
                             name: os.name.as_bytes(),

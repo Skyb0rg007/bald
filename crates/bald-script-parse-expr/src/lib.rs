@@ -19,6 +19,7 @@ pub trait ExprParser {
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()>;
     fn string_bytes(&mut self, bytes: &[u8], out: &mut Vec<SecCommand>);
     fn input_item(&mut self) -> Result<InputSpec>;
+    fn input_flags(&mut self, spec: &mut InputSpec) -> Result<()>;
     fn assign_rest(&mut self, name: String, provide: bool, hidden: bool) -> Result<Option<Assign>>;
     fn provide_call(&mut self, kind: &str) -> Result<Assign>;
     fn fill_value(&mut self) -> Result<Fill>;
@@ -205,7 +206,11 @@ impl<'a> ExprParser for Parser<'a> {
         };
         self.skip_ws();
         if self.peek() != Some(b'(') {
-            let w = self.word()?;
+            let mut w = self.word()?;
+            if w == "INPUT_SECTION_FLAGS" {
+                self.input_flags(&mut spec)?;
+                w = self.word()?;
+            }
             if is_sort_keyword(&w) && self.peek() == Some(b'(') {
                 // SORT_BY_NAME(file)(sections): the files are put in order,
                 // and the section order applies within each one.
@@ -272,25 +277,7 @@ impl<'a> ExprParser for Parser<'a> {
                 // INPUT_SECTION_FLAGS(SHF_MERGE & !SHF_STRINGS): the
                 // patterns after it match only sections with those flags.
                 "INPUT_SECTION_FLAGS" => {
-                    self.expect("(")?;
-                    loop {
-                        self.skip_ws();
-                        if self.eat(")") {
-                            break;
-                        }
-                        if self.eat("&") {
-                            continue;
-                        }
-                        let negated = self.eat("!");
-                        let name = self.word()?;
-                        let bit = section_flag(&name)
-                            .ok_or_else(|| format!("INPUT_SECTION_FLAGS: unknown flag `{name}`"))?;
-                        if negated {
-                            spec.reject_flags |= bit;
-                        } else {
-                            spec.want_flags |= bit;
-                        }
-                    }
+                    self.input_flags(&mut spec)?;
                 }
                 _ => spec.sections.push(Pattern::parse(&w)),
             }
@@ -300,6 +287,28 @@ impl<'a> ExprParser for Parser<'a> {
             .iter()
             .any(|pattern| pattern.matches(b"COMMON"));
         Ok(spec)
+    }
+
+    fn input_flags(&mut self, spec: &mut InputSpec) -> Result<()> {
+        self.expect("(")?;
+        loop {
+            self.skip_ws();
+            if self.eat(")") {
+                return Ok(());
+            }
+            if self.eat("&") {
+                continue;
+            }
+            let negated = self.eat("!");
+            let name = self.word()?;
+            let bit = section_flag(&name)
+                .ok_or_else(|| format!("INPUT_SECTION_FLAGS: unknown flag `{name}`"))?;
+            if negated {
+                spec.reject_flags |= bit;
+            } else {
+                spec.want_flags |= bit;
+            }
+        }
     }
 
     // --- Assignments and calls -------------------------------------------
