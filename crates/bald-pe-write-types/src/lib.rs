@@ -144,6 +144,14 @@ where
         })
 }
 
+/// MSVC's `_add` exports `add`; stdcall, fastcall and C++ retain decoration.
+pub fn undecorate_export(symbol: &str) -> &str {
+    match symbol.strip_prefix('_') {
+        Some(name) if !name.contains('@') => name,
+        _ => symbol,
+    }
+}
+
 impl Default for StdcallExports {
     fn default() -> Self {
         Self {

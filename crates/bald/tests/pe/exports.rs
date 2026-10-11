@@ -738,3 +738,122 @@ fn explicit_i386_exports_find_decorated_common_targets() {
     let image = t.link_bald("client.exe", "_mainCRTStartup", &[&client, &library]);
     assert!(readobj(&["--coff-imports"], &image).contains("common"));
 }
+
+#[test]
+fn i386_exports_resolve_weak_and_alternate_names_before_gc() {
+    if !tools() || !has("lld-link") {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    for (stem, source) in [
+        (
+            "weak",
+            "__attribute__((weak)) int chosen(void){ return 42; }",
+        ),
+        (
+            "alternate",
+            "#pragma comment(linker, \"/alternatename:_chosen=_fallback\")\n\
+                       int fallback(void){ return 42; }",
+        ),
+    ] {
+        let object = t.cc_flags(
+            "i686-pc-windows-msvc",
+            &format!("{stem}.c"),
+            source,
+            &["-ffunction-sections"],
+        );
+        for gc in [false, true] {
+            let dll = t.path(&format!("{stem}.dll"));
+            let library = dll.with_extension("lib");
+            run(bald_dll(&dll)
+                .arg("/EXPORT:chosen")
+                .arg(if gc {
+                    "--gc-sections"
+                } else {
+                    "--no-gc-sections"
+                })
+                .arg("--out-implib")
+                .arg(&library)
+                .arg(&object));
+            let reference = t.path("reference.dll");
+            run(lld_dll(&reference)
+                .arg("/EXPORT:chosen")
+                .arg(if gc { "/opt:ref" } else { "/opt:noref" })
+                .arg(&object));
+            for image in [&dll, &reference] {
+                let exports = readobj(&["--coff-exports"], image);
+                assert!(exports.contains("Name: chosen"), "{exports}");
+                assert!(!exports.contains("RVA: 0x0"), "{exports}");
+            }
+            let client = t.cc_target(
+                "i686-pc-windows-msvc",
+                "client.c",
+                "__declspec(dllimport) int chosen(void);\n\
+                 __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
+                 void mainCRTStartup(void){ ExitProcess(chosen()); }",
+            );
+            let kernel32 = Path::new("/usr/i686-w64-mingw32/lib/libkernel32.a");
+            if kernel32.exists() {
+                let exe = t.link_bald(
+                    "client.exe",
+                    "_mainCRTStartup",
+                    &[&client, &library, kernel32],
+                );
+                assert_runs_42(&exe);
+            }
+        }
+    }
+}
+
+#[test]
+fn i386_command_line_exports_are_gc_roots_and_safe_icf_constraints() {
+    if !tools() || !has("lld-link") {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "i686-pc-windows-msvc",
+        "functions.c",
+        "int one(void){ return 42; } int two(void){ return 42; }",
+        &["-ffunction-sections", "-faddrsig"],
+    );
+    for gc in [false, true] {
+        for (icf, distinct) in [("safe", true), ("all", false)] {
+            let dll = t.path("functions.dll");
+            run(bald_dll(&dll)
+                .args(["/EXPORT:one", "/EXPORT:two"])
+                .arg(if gc {
+                    "--gc-sections"
+                } else {
+                    "--no-gc-sections"
+                })
+                .arg(format!("--icf={icf}"))
+                .arg(&object));
+            let exports = readobj(&["--coff-exports"], &dll);
+            let addresses: Vec<_> = exports
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("RVA: "))
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(addresses.len(), 2, "{exports}");
+            assert!(
+                addresses.iter().all(|address| address != "0x0"),
+                "{exports}"
+            );
+            assert_eq!(addresses[0] != addresses[1], distinct, "{icf}: {exports}");
+            let reference = t.path("reference.dll");
+            run(lld_dll(&reference)
+                .args(["/EXPORT:one", "/EXPORT:two"])
+                .arg(if gc { "/opt:ref" } else { "/opt:noref" })
+                .arg(if distinct { "/opt:noicf" } else { "/opt:icf" })
+                .arg(&object));
+            let lld = readobj(&["--coff-exports"], &reference);
+            assert!(
+                lld.contains("Name: one") && lld.contains("Name: two"),
+                "{lld}"
+            );
+        }
+    }
+}

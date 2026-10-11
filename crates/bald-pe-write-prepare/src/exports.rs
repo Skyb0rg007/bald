@@ -2,16 +2,38 @@ use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_coff::CoffObject;
-use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_pe_export as export;
 use bald_pe_write_plan::{AssignedExport, ExportRequest, Placement, collect_exports};
 
 use crate::ExportOptions;
-use bald_pe_write_types::{StdcallExports, find_mangle, kill_at};
+use bald_pe_write_types::{StdcallExports, find_mangle, kill_at, undecorate_export};
 
 pub(super) struct ExportPlan {
     pub requests: Vec<AssignedExport>,
     pub edata: Option<export::Edata>,
+}
+
+pub(super) fn collect(
+    objects: &[CoffObject<'_>],
+    opts: ExportOptions<'_>,
+    i386: bool,
+) -> Result<Vec<ExportRequest>> {
+    let mut requests = collect_exports(objects, opts.requests)?;
+    if i386 {
+        // Directives come first. lld-link takes MSVC's as symbols and
+        // exports their undecorated names; the rest name C symbols.
+        let directives = requests.len() - opts.requests.len();
+        let msvc = if opts.stdcall.msvc { directives } else { 0 };
+        for request in &mut requests[..msvc] {
+            request.name = undecorate_export(&request.name).to_owned();
+        }
+        decorate_targets(&mut requests[msvc..], objects, true, opts.stdcall)?;
+    } else if opts.stdcall.msvc {
+        let directives = requests.len() - opts.requests.len();
+        decorate_targets(&mut requests[directives..], objects, false, opts.stdcall)?;
+    }
+    Ok(requests)
 }
 
 pub(super) fn plan(
@@ -20,21 +42,8 @@ pub(super) fn plan(
     commons: &FxHashMap<&[u8], u64>,
     opts: ExportOptions<'_>,
     i386: bool,
+    requests: Vec<ExportRequest>,
 ) -> Result<ExportPlan> {
-    let mut requests = collect_exports(objects, opts.requests)?;
-    if i386 {
-        // Directives come first. lld-link takes MSVC's as symbols and
-        // exports their undecorated names; the rest name C symbols.
-        let directives = requests.len() - opts.requests.len();
-        let msvc = if opts.stdcall.msvc { directives } else { 0 };
-        for request in &mut requests[..msvc] {
-            request.name = undecorate(&request.name).to_owned();
-        }
-        decorate_targets(&mut requests[msvc..], objects, true, opts.stdcall);
-    } else if opts.stdcall.msvc {
-        let directives = requests.len() - opts.requests.len();
-        decorate_targets(&mut requests[directives..], objects, false, opts.stdcall);
-    }
     let mut requests = merge_requests(requests)?;
     if opts.all_symbols {
         add_all_symbols(
@@ -234,15 +243,6 @@ fn undecorated(name: &[u8]) -> &[u8] {
     }
 }
 
-/// lld-link's undecorate() of an MSVC symbol: `_add` exports `add`, while
-/// stdcall's `_mul@8`, fastcall and C++ names export whole.
-fn undecorate(symbol: &str) -> &str {
-    match symbol.strip_prefix('_') {
-        Some(name) if !name.contains('@') => name,
-        _ => symbol,
-    }
-}
-
 /// Export requests name C functions and data (`add`, `mul@8`, as GCC's
 /// `-export:` directives, `.def` files and `/EXPORT:` spell them): each
 /// local target that is not defined is, on i386, its `_name` C symbol, else
@@ -252,7 +252,11 @@ fn decorate_targets(
     objects: &[CoffObject<'_>],
     i386: bool,
     stdcall: StdcallExports,
-) {
+) -> Result<()> {
+    if requests.is_empty() {
+        return Ok(());
+    }
+    let aliases = bald_coff::alternate_names(objects)?;
     let defined: Vec<&[u8]> = objects
         .iter()
         .flat_map(|object| {
@@ -260,11 +264,13 @@ fn decorate_targets(
                 .symbols
                 .iter()
                 .filter(|s| {
-                    s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && (s.section_number > 0 || s.common_size().is_some())
+                    (s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && (s.section_number > 0 || s.common_size().is_some()))
+                        || s.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                 })
                 .map(|s| object.symbol_name(s))
         })
+        .chain(aliases.iter().map(|&(from, _)| from))
         .collect();
     let exact: rustc_hash::FxHashSet<&[u8]> = defined.iter().copied().collect();
     for request in requests {
@@ -287,6 +293,7 @@ fn decorate_targets(
             request.target = String::from_utf8_lossy(mangled).into_owned();
         }
     }
+    Ok(())
 }
 
 /// `--kill-at` exports each `name@N` (or fastcall `@name@N`) as `name`;

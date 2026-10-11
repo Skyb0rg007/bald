@@ -100,8 +100,7 @@ pub fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -> Resul
             }
         }
     }
-    let exports = bald_pe_write_plan::collect_exports(objects, options.exports)?;
-    for export in &exports {
+    for export in options.exports {
         if !export.forwarder {
             significant.insert(export.target.as_bytes());
         }

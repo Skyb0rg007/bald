@@ -4,7 +4,7 @@ use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, SymbolId};
 use bald_pe_comdat::Comdat;
-use bald_pe_write_plan::{collect_exports, collect_forced_symbols};
+use bald_pe_write_plan::{ExportRequest, collect_forced_symbols};
 use bald_pe_write_types::InputSectionRef;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -12,7 +12,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Clone, Copy)]
 pub struct GcOptions<'a> {
     pub entry: &'a str,
-    pub exports: &'a [String],
+    /// Parsed exports with targets resolved to COFF spellings.
+    pub exports: &'a [ExportRequest],
     pub export_all: bool,
     pub filter: bald_pe_write_plan::export_filter::AutoExportFilter<'a>,
     pub imports: &'a [ShortImport],
@@ -264,7 +265,7 @@ pub fn retain_reachable<'a>(
             enqueue(target, &mut live, &mut work);
         }
     }
-    for export in collect_exports(objects, options.exports)? {
+    for export in options.exports {
         if !export.forwarder
             && let Some(target) = bindings.resolve(export.target.as_bytes())
         {

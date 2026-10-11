@@ -140,18 +140,22 @@ pub fn prepare_timed<'a>(
     if opts.guard_cf {
         thunk_size = 16;
     }
+    let i386 = opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    // GC and safe ICF must see the same COFF targets as the export table,
+    // including decorated names that resolve through weak/alternate aliases.
+    let export_requests = exports::collect(objects, opts.exports, i386)?;
     let mut sections = plan_sections(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
             entry,
-            exports: opts.exports.requests,
+            exports: &export_requests,
             export_all: opts.exports.all_symbols,
             filter: opts.exports.filter,
             imports: source_imports,
         }),
         IcfOptions {
             mode: opts.icf,
-            exports: opts.exports.requests,
+            exports: &export_requests,
             export_all: opts.exports.all_symbols,
             filter: opts.exports.filter,
         },
@@ -176,13 +180,13 @@ pub fn prepare_timed<'a>(
         &symbols.coff_weak_by_source,
     )?;
     phase("pe-import-plan");
-    let i386 = opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     let exports = exports::plan(
         objects,
         &sections.placements,
         &symbols.common_place,
         opts.exports,
         i386,
+        export_requests,
     )?;
     let synthetics = synthetics::plan(
         objects,
