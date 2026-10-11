@@ -164,6 +164,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.inputs.layout.order,
             self.outsecs,
             self.inputs.anchors,
+            self.inputs.relocatable,
         );
         for event in events {
             self.handle_event(event)?;
@@ -316,6 +317,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         command: Option<usize>,
     ) -> Result<(u64, Option<usize>, u64)> {
         let script = self.inputs.layout.sections;
+        if self.inputs.relocatable && self.outsecs[section].flags & SHF_ALLOC == 0 {
+            self.dot = 0;
+        }
         let mut align = self.outsecs[section].align.max(1);
         let mut declared_align = 1;
         let vma_region;

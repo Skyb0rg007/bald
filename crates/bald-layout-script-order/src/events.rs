@@ -2,6 +2,7 @@ use bald_elf::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::Event;
 use bald_script_sections::{Command, Sections};
+use rustc_hash::FxHashMap;
 
 /// The walk's order: script commands and output sections interleaved, each
 /// orphan after the command it is anchored to (see `order_keys`).
@@ -10,6 +11,7 @@ pub fn events(
     order: &[OutputSectionId],
     outsecs: &[OutputSection],
     anchors: &[i64],
+    relocatable: bool,
 ) -> Vec<Event> {
     let commands = &sections.commands;
     let output_command = |name: &[u8]| {
@@ -19,6 +21,23 @@ pub fn events(
         })
     };
     let mut events = Vec::new();
+    // Partial links walk described non-allocated sections in script order,
+    // even though the output's physical order puts them after allocated ones.
+    let mut nonallocated = FxHashMap::default();
+    if relocatable {
+        for &section in order {
+            let index = section.index();
+            if outsecs[index].flags & SHF_ALLOC == 0
+                && let Some(command) = output_command(&outsecs[index].name)
+            {
+                nonallocated.insert(command, index);
+            }
+        }
+    }
+    let command_event = |command| match nonallocated.get(&command) {
+        Some(&section) => Event::Section(section, Some(command)),
+        None => Event::Command(command),
+    };
     // Commands run where the sections around them say: an orphan anchored
     // between the image's first `. =` and a second one (see `order_keys`)
     // comes between them, as in ld.
@@ -31,7 +50,7 @@ pub fn events(
         match output_command(&outsecs[section].name) {
             Some(position) => {
                 while command_index < position {
-                    events.push(Event::Command(command_index));
+                    events.push(command_event(command_index));
                     command_index += 1;
                 }
                 events.push(Event::Section(section, Some(position)));
@@ -40,7 +59,7 @@ pub fn events(
             None => {
                 let target = anchors.get(section).copied().unwrap_or(-1);
                 while (command_index as i64) <= target && command_index < commands.len() {
-                    events.push(Event::Command(command_index));
+                    events.push(command_event(command_index));
                     command_index += 1;
                 }
                 events.push(Event::Section(section, None));
@@ -48,7 +67,7 @@ pub fn events(
         }
     }
     while command_index < commands.len() {
-        events.push(Event::Command(command_index));
+        events.push(command_event(command_index));
         command_index += 1;
     }
     events

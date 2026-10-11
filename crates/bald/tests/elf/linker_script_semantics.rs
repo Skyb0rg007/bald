@@ -1975,3 +1975,76 @@ fn wildcard_script_patterns_claim_common_storage() {
         );
     }
 }
+
+#[test]
+fn partial_scripts_replay_nonallocated_symbols_and_alignment_in_order() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "debug-order.s",
+        ".text\n.globl _start\n_start: ret\n.section .debug_info,\"\"\n.byte 17,18,19\n",
+        &[],
+    );
+    for (address, kind, body) in [
+        ("", "", "*(.debug_info)"),
+        (
+            "0",
+            "(INFO)",
+            "BYTE(170); *(.debug_info) FILL(0x65); . = ALIGN(8);",
+        ),
+        (
+            "0x8001",
+            "(INFO)",
+            "BYTE(170); *(.debug_info) FILL(0x65); . = ALIGN(8);",
+        ),
+    ] {
+        let script = write_file(
+            &t,
+            "debug-order.ld",
+            &format!(
+                "SECTIONS {{ .text 0x1000 : {{ *(.text) }} \
+                 .debug_info {address} {kind} : {{ begin = .; start = ABSOLUTE(.); \
+                 {body} end = .; finish = ABSOLUTE(.); }} \
+                 after = ABSOLUTE(.); .next : {{ next = ABSOLUTE(.); BYTE(3) }} }}"
+            ),
+        );
+        let mut expected = None;
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("debug-order.out");
+            assert_success(
+                &std::process::Command::new(linker)
+                    .args(["-r", "-T"])
+                    .arg(&script)
+                    .arg("-o")
+                    .arg(&output)
+                    .arg(&object)
+                    .output()
+                    .unwrap(),
+            );
+            let values =
+                ["begin", "end", "start", "finish", "after", "next"].map(|name| sym(&output, name));
+            let dump = readelf_ok(&["-x", ".debug_info"], &output);
+            let bytes: Vec<_> = dump
+                .lines()
+                .filter(|line| line.trim_start().starts_with("0x"))
+                .map(|line| {
+                    line.split_whitespace()
+                        .skip(1)
+                        .take_while(|word| {
+                            word.len().is_multiple_of(2)
+                                && word.bytes().all(|byte| byte.is_ascii_hexdigit())
+                        })
+                        .collect::<String>()
+                })
+                .collect();
+            let observed = (values, bytes);
+            if let Some(previous) = &expected {
+                assert_eq!(&observed, previous, "{address} {kind} {body}");
+            }
+            expected = Some(observed);
+        }
+    }
+}
