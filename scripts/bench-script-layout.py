@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--custom-object", type=Path)
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--workloads", help="Comma-separated workload names; default: all")
     args = parser.parse_args()
     if args.samples < 2 or args.threads < 1:
         parser.error("samples must be at least two and threads must be positive")
@@ -68,12 +69,23 @@ def main():
         common_script.write_text(
             "SECTIONS { .storage : { *(COMMON) } } INSERT AFTER .text;\n"
         )
+        discard_script = root / "discard.ld"
+        discard_script.write_text(
+            "SECTIONS { /DISCARD/ : { *(COMMON) } .storage : { *(COMMON) } } INSERT AFTER .text;\n"
+        )
         workloads = {
             "12288_sections_default": [str(custom)],
             "12288_sections_script": ["-T", str(script), str(custom)],
             "12288_section_flag_specs": ["-T", str(flags_script), str(custom)],
             "20000_commons_script": ["-T", str(common_script), str(common)],
+            "20000_commons_discard": ["-T", str(discard_script), str(common)],
         }
+        if args.workloads:
+            selected = args.workloads.split(",")
+            unknown = set(selected) - workloads.keys()
+            if unknown:
+                parser.error(f"unknown workloads: {', '.join(sorted(unknown))}")
+            workloads = {name: workloads[name] for name in selected}
         for name, link_args in workloads.items():
             samples = {"A": [], "B": []}
             output = root / "out"
