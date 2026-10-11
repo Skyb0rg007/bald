@@ -42,19 +42,24 @@ pub(super) fn activate(
     };
     *pending = false;
     let mut added = false;
+    let mut symbol = Vec::new();
     for &(root, target) in roots {
         if !state.referenced_undefined(root) || known(root) {
             continue;
         }
-        let target = String::from_utf8_lossy(target);
-        let symbol = if options.i386 {
-            format!("_{target}")
-        } else {
-            target.into_owned()
-        };
+        symbol.clear();
+        if options.i386 {
+            symbol.push(b'_');
+        }
+        symbol.extend_from_slice(target);
         let mut selected = None;
         if options.i386 {
-            let id = names.intern(symbol.as_bytes());
+            let id = names.intern(&symbol);
+            // Most undecorated exports already have their C spelling in an
+            // eager object. They need no extra root or fuzzy-name search.
+            if state.is_defined(id) || claims.contains(&id) || weak.contains(&id) {
+                continue;
+            }
             if known(id) {
                 selected = Some(id);
             } else {
@@ -68,7 +73,7 @@ pub(super) fn activate(
             let mut definitions: Vec<_> = names.iter().filter(|&(id, _)| known(id)).collect();
             definitions.sort_unstable_by_key(|&(id, _)| id);
             if let Some(symbol) = find_mangle(
-                &symbol,
+                &String::from_utf8_lossy(&symbol),
                 options.i386,
                 !options.msvc,
                 definitions.iter().map(|&(_, name)| name),
