@@ -13,5 +13,7 @@ bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-names = { path = "../bald-macho-names" }
 rayon.workspace = true
 
+rustc-hash.workspace = true
+
 [lints]
 workspace = true

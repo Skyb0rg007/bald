@@ -1,5 +1,9 @@
+use crate::metadata::UnwindRecords;
 use bald_macho_ids::{AtomId, InputSectionId};
 use bald_macho_names::NameId;
+
+pub mod equality;
+pub mod metadata;
 
 pub fn hash(mut x: u64, v: u64) -> u64 {
     x ^= v;
@@ -24,14 +28,15 @@ pub enum RefinementTarget {
     Candidate(usize, u64),
     Local(InputSectionId, u64),
     Name(NameId),
-    /// Exact scalar metadata, such as a compact-unwind encoding and length.
+    /// An absolute target value.
     Constant(u64),
-    /// Borrowed metadata bytes and relocation shape in this object's section.
-    Bytes(InputSectionId),
+    /// Compact-unwind identity and borrowed LSDA record, by per-object index.
+    Metadata(u32),
     Missing,
 }
 
 pub struct Candidates {
     pub atoms: Vec<AtomId>,
+    pub unwind: Vec<UnwindRecords>,
     pub prepared: Vec<(u64, Vec<RefinementTarget>)>,
 }

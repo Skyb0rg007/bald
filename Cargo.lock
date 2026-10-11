@@ -3937,6 +3937,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-types",
  "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -3955,7 +3956,9 @@ name = "bald-macho-icf-types"
 version = "0.1.0"
 dependencies = [
  "bald-macho-ids",
+ "bald-macho-input",
  "bald-macho-names",
+ "bald-macho-types",
 ]
 
 [[package]]

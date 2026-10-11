@@ -4,6 +4,7 @@ use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
 use bald_macho_types::{MH_SUBSECTIONS_VIA_SYMBOLS, N_WEAK_REF, RelocationInfo};
 use rayon::prelude::*;
+use rustc_hash::FxHashSet;
 
 use bald_macho_icf_types::{Candidates, RefinementTarget, hash, hash_bytes};
 
@@ -81,11 +82,12 @@ fn shape(obj: &MachoObject, sec: &MachoSection, targets: &[RefinementTarget]) ->
     h = hash_bytes(h, obj.section_bytes(sec));
     h = hash(h, sec.relocs.len() as u64);
     for (r, target) in sec.relocs.iter().zip(targets) {
-        h = hash(h, r.r_address as u64);
-        h = hash(h, r.r_type() as u64);
-        h = hash(h, r.length() as u64);
-        h = hash(h, r.pcrel() as u64);
-        h = hash(h, r.is_extern() as u64);
+        // The high byte carries every relocation-shape bit; the low
+        // 24 bits name its target, which is compared separately.
+        h = hash(
+            h,
+            u64::from(r.r_info & 0xff00_0000) | ((r.r_address as u32 as u64) << 32),
+        );
         if let RefinementTarget::Name(n) = target {
             h = hash(h, n.index() as u64);
         }
@@ -119,11 +121,6 @@ pub fn build(
     if per_object.iter().map(Vec::len).sum::<usize>() < 2 {
         return None;
     }
-    let unwind: Vec<_> = objects
-        .par_iter()
-        .zip(&per_object)
-        .map(|(object, code)| unwind::scan(object, code))
-        .collect();
     // Each candidate's dense id, by object and atom: a table per object
     // instead of a map probed for every relocation.
     let mut first_id = Vec::with_capacity(objects.len());
@@ -152,35 +149,35 @@ pub fn build(
         })
         .collect();
 
+    let exceptions: Vec<_> = objects
+        .iter()
+        .map(|object| {
+            object.sections.iter().any(|section| {
+                section.sectname == "__compact_unwind"
+                    && section
+                        .relocs
+                        .iter()
+                        .any(|r| matches!(r.r_address % 32, 16 | 24))
+            })
+        })
+        .collect();
+    let has_metadata = exceptions.iter().any(|&present| present);
     // Resolve relocation identities once. Refinement then visits dense class
     // arrays, as on ELF, without rehashing names or probing an atom map.
-    let prepared: Vec<_> = atoms
+    let mut prepared: Vec<_> = atoms
         .par_iter()
         .map(|&atom| {
             let object = &objects[atom.object().index()];
             let section = &object.sections[atom.section().index()];
-            let records = unwind[atom.object().index()].records(atom.section().index());
-            let extra: usize = records
-                .iter()
-                .map(|(_, record)| unwind::target_count(object, record))
-                .sum();
-            let mut targets = Vec::with_capacity(section.relocs.len() + extra);
+            let mut targets = Vec::with_capacity(
+                section.relocs.len() + usize::from(exceptions[atom.object().index()]) * 3,
+            );
             targets.extend(section.relocs.iter().map(|relocation| {
                 let ids = &ids[atom.object().index()];
                 let target = target_of(object, atom.object(), object_names, ids, relocation);
                 target.unwrap_or(RefinementTarget::Missing)
             }));
             let shape = shape(object, section, &targets);
-            for (_, record) in records {
-                unwind::append(
-                    object,
-                    atom.object(),
-                    object_names,
-                    &ids[atom.object().index()],
-                    record,
-                    &mut targets,
-                );
-            }
             let seed = targets.iter().fold(shape, |h, t| {
                 hash(
                     h,
@@ -195,7 +192,7 @@ pub fn build(
                         ),
                         RefinementTarget::Name(name) => hash(3, name.index() as u64),
                         RefinementTarget::Constant(value) => hash(5, value),
-                        RefinementTarget::Bytes(section) => unwind::shape(object, section),
+                        RefinementTarget::Metadata(_) => unreachable!(),
                         RefinementTarget::Missing => 4,
                     },
                 )
@@ -203,5 +200,92 @@ pub fn build(
             (seed, targets)
         })
         .collect();
-    Some(Candidates { atoms, prepared })
+    // A unique code hash cannot fold. Hash collisions only add work:
+    // the final partition still compares code and metadata exactly.
+    let unwind = if has_metadata {
+        let mut seen = FxHashSet::default();
+        let mut shared = FxHashSet::default();
+        for &(seed, _) in &prepared {
+            if !seen.insert(seed) {
+                shared.insert(seed);
+            }
+        }
+        let unwind: Vec<_> = objects
+            .par_iter()
+            .enumerate()
+            .map(|(oi, object)| {
+                if !exceptions[oi] {
+                    return bald_macho_icf_types::metadata::UnwindRecords::default();
+                }
+                if per_object[oi]
+                    .iter()
+                    .all(|&si| shared.contains(&prepared[ids[oi][si] as usize].0))
+                {
+                    return unwind::scan(object, &per_object[oi]);
+                }
+                let code: Vec<_> = per_object[oi]
+                    .iter()
+                    .copied()
+                    .filter(|&si| shared.contains(&prepared[ids[oi][si] as usize].0))
+                    .collect();
+                unwind::scan(object, &code)
+            })
+            .collect();
+        prepared
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(index, (seed, targets))| {
+                let atom = atoms[index];
+                let object = &objects[atom.object().index()];
+                let all = unwind[atom.object().index()].as_slice();
+                let from = all.partition_point(|record| record.function < atom.section().index());
+                let count =
+                    all[from..].partition_point(|record| record.function == atom.section().index());
+                let records = &all[from..from + count];
+                let extra: usize = records
+                    .iter()
+                    .map(|record| unwind::target_count(object, record))
+                    .sum();
+                targets.reserve(extra);
+                let old_len = targets.len();
+                for (i, record) in records.iter().enumerate() {
+                    unwind::append(
+                        object,
+                        atom.object(),
+                        object_names,
+                        &ids[atom.object().index()],
+                        record,
+                        (from + i) as u32,
+                        targets,
+                    );
+                }
+                *seed = targets[old_len..].iter().fold(*seed, |h, t| {
+                    hash(
+                        h,
+                        match *t {
+                            RefinementTarget::Candidate(_, offset) => hash(1, offset),
+                            RefinementTarget::Local(section, offset) => hash(
+                                hash(
+                                    hash(2, atom.object().index() as u64),
+                                    section.index() as u64,
+                                ),
+                                offset,
+                            ),
+                            RefinementTarget::Name(name) => hash(3, name.index() as u64),
+                            RefinementTarget::Constant(value) => hash(5, value),
+                            RefinementTarget::Metadata(index) => all[index as usize].shape(object),
+                            RefinementTarget::Missing => 4,
+                        },
+                    )
+                });
+            });
+        unwind
+    } else {
+        Vec::new()
+    };
+    Some(Candidates {
+        atoms,
+        prepared,
+        unwind,
+    })
 }

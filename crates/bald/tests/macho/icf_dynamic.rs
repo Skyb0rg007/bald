@@ -84,6 +84,61 @@ fn icf_distinguishes_exception_types_and_folds_matching_handlers() {
             );
             assert_ne!(a, d, "external and local type identities folded");
         }
+        // Narrow deduplication keeps the LSDA section whole: compare each
+        // function's record rather than including its siblings or position.
+        let combined = t.compile(
+            &["clang++", "-target", &format!("{arch}-apple-macos11")],
+            "combined.cpp",
+            "struct A { int value; }; struct B { int value; }; void may_throw(int);\n\
+             __attribute__((visibility(\"hidden\"))) int a(int x) {try{may_throw(x);}catch(const A &v){return v.value;}return 0;}\n\
+             __attribute__((visibility(\"hidden\"))) int b(int x) {try{may_throw(x);}catch(const B &v){return v.value;}return 0;}\n\
+             __attribute__((visibility(\"hidden\"))) int c(int x) {try{may_throw(x);}catch(const A &v){return v.value;}return 0;}\n\
+             __attribute__((visibility(\"hidden\"))) int wa(int x) { return a(x); }\n\
+             __attribute__((visibility(\"hidden\"))) int wb(int x) { return b(x); }\n\
+             __attribute__((visibility(\"hidden\"))) int wc(int x) { return c(x); }\n\
+             int tail(int x) { return x + 7; }\n",
+            &["-O2", "-fno-inline"],
+        );
+        for mode in ["--icf=all", "-O1"] {
+            let image = t.link_to_ok(
+                &format!("combined-{mode}.dylib"),
+                &[&combined],
+                &[
+                    "-arch",
+                    arch,
+                    "-dylib",
+                    "-platform_version",
+                    "macos",
+                    "11",
+                    "11",
+                    "-undefined",
+                    "dynamic_lookup",
+                    mode,
+                ],
+            );
+            let a = sym_addr(&image, "__Z1ai");
+            assert_ne!(
+                a,
+                sym_addr(&image, "__Z1bi"),
+                "{arch}/{mode}: combined catch types folded"
+            );
+            assert_eq!(
+                a,
+                sym_addr(&image, "__Z1ci"),
+                "{arch}/{mode}: combined matching handlers did not fold"
+            );
+            let wa = sym_addr(&image, "__Z2wai");
+            assert_eq!(
+                wa,
+                sym_addr(&image, "__Z2wci"),
+                "matching wrapper targets did not fold"
+            );
+            assert_ne!(
+                wa,
+                sym_addr(&image, "__Z2wbi"),
+                "metadata split did not reach wrapper callers"
+            );
+        }
         if arch == "arm64" && can_execute_macho() {
             let Some(sdk) = Sdk::find() else { continue };
             let main = t.cxx_with(
@@ -102,6 +157,86 @@ fn icf_distinguishes_exception_types_and_folds_matching_handlers() {
                 exit_code(&image),
                 Some(42),
                 "wrong catch clause after folding"
+            );
+        }
+    }
+}
+
+/// A frame's personality and encoding matter even when it has no LSDA.
+#[test]
+fn icf_distinguishes_personalities_and_unwind_encodings() {
+    use bald_test_support_macho::macho::sym_addr;
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        let t = Md::new();
+        let mut assembly = String::from(
+            ".section __TEXT,__text,regular,pure_instructions\n.subsections_via_symbols\n",
+        );
+        for name in ["a", "b", "c", "d"] {
+            assembly.push_str(&format!(
+                ".globl _{name}\n.private_extern _{name}\n_{name}:\nret\n"
+            ));
+        }
+        assembly.push_str(".section __LD,__compact_unwind,regular,debug\n.p2align 3\n");
+        for (name, personality, encoding) in [
+            ("a", "pa", 0x02000000),
+            ("b", "pb", 0x02000000),
+            ("c", "pa", 0x02000000),
+            (
+                "d",
+                "pa",
+                if arch == "arm64" {
+                    0x04000000
+                } else {
+                    0x01000000
+                },
+            ),
+        ] {
+            assembly.push_str(&format!(
+                ".quad _{name}\n.long {}\n.long {encoding}\n.quad _{personality}\n.quad 0\n",
+                if arch == "arm64" { 4 } else { 1 }
+            ));
+        }
+        let object = t.compile(
+            &["clang", "-target", &format!("{arch}-apple-macos11")],
+            "frames.s",
+            &assembly,
+            &[],
+        );
+        for mode in ["--icf=all", "-O1"] {
+            let image = t.link_to_ok(
+                &format!("{mode}.dylib"),
+                &[&object],
+                &[
+                    "-arch",
+                    arch,
+                    "-dylib",
+                    "-platform_version",
+                    "macos",
+                    "11",
+                    "11",
+                    "-undefined",
+                    "dynamic_lookup",
+                    mode,
+                ],
+            );
+            let a = sym_addr(&image, "_a");
+            assert_eq!(
+                a,
+                sym_addr(&image, "_c"),
+                "{arch}/{mode}: matching frames did not fold"
+            );
+            assert_ne!(
+                a,
+                sym_addr(&image, "_b"),
+                "{arch}/{mode}: different personalities folded"
+            );
+            assert_ne!(
+                a,
+                sym_addr(&image, "_d"),
+                "{arch}/{mode}: different encodings folded"
             );
         }
     }

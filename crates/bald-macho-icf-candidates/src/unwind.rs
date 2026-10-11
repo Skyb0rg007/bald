@@ -3,31 +3,12 @@
 //! dependencies to the handler's existing refinement node.
 
 use bald_binary_read::{read_u32_le, read_u64_le};
-use bald_macho_icf_types::{RefinementTarget, hash, hash_bytes};
+use bald_macho_icf_types::RefinementTarget;
+use bald_macho_icf_types::metadata::{MetadataRange, UnwindRecord, UnwindRecords};
 use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
 use bald_macho_types::RelocationInfo;
-
-#[derive(Default)]
-pub(crate) struct Info {
-    records: Vec<(usize, Record)>,
-}
-
-impl Info {
-    pub fn records(&self, section: usize) -> &[(usize, Record)] {
-        let from = self.records.partition_point(|&(index, _)| index < section);
-        let count = self.records[from..].partition_point(|&(index, _)| index == section);
-        &self.records[from..from + count]
-    }
-}
-
-pub(crate) struct Record {
-    offset: u64,
-    encoding_length: u64,
-    personality: Option<SymbolId>,
-    lsda: Option<(InputSectionId, u64)>,
-}
 
 fn pointer(
     object: &MachoObject,
@@ -60,11 +41,14 @@ fn pointer(
     ))
 }
 
-pub(crate) fn scan(object: &MachoObject, code: &[usize]) -> Info {
-    let mut info = Info::default();
+pub(crate) fn scan(object: &MachoObject, code: &[usize]) -> UnwindRecords {
+    let mut records = UnwindRecords::default();
     if code.is_empty() {
-        return info;
+        return records;
     }
+    let mut boundaries = Vec::new();
+    let mut first_boundary = None;
+    let mut orders = Vec::new();
     for section in object
         .sections
         .iter()
@@ -80,7 +64,14 @@ pub(crate) fn scan(object: &MachoObject, code: &[usize]) -> Info {
             continue;
         }
         let bytes = object.section_bytes(section);
-        let mut relocs = vec![[None; 3]; bytes.len() / 32];
+        let mut single = [[None; 3]];
+        let mut multiple = Vec::new();
+        let relocs = if bytes.len() == 32 {
+            &mut single[..]
+        } else {
+            multiple.resize(bytes.len() / 32, [None; 3]);
+            &mut multiple[..]
+        };
         for &r in &section.relocs {
             let Ok(address) = usize::try_from(r.r_address) else {
                 continue;
@@ -95,7 +86,7 @@ pub(crate) fn scan(object: &MachoObject, code: &[usize]) -> Info {
                 record[field].get_or_insert(r);
             }
         }
-        for (index, [function, personality, lsda]) in relocs.into_iter().enumerate() {
+        for (index, [function, personality, lsda]) in relocs.iter().copied().enumerate() {
             if personality.is_none() && lsda.is_none() {
                 continue;
             }
@@ -103,30 +94,108 @@ pub(crate) fn scan(object: &MachoObject, code: &[usize]) -> Info {
             else {
                 continue;
             };
+            let lsda = lsda.and_then(|r| pointer(object, section, r));
+            if let Some((section, offset)) = lsda {
+                let boundary = (section.index(), offset);
+                if let Some(first) = first_boundary.take() {
+                    boundaries.extend([first, boundary]);
+                } else if boundaries.is_empty() {
+                    first_boundary = Some(boundary);
+                } else {
+                    boundaries.push(boundary);
+                }
+            }
             if code.binary_search(&function.index()).is_err() {
                 continue;
             }
-            let lsda = lsda.and_then(|r| pointer(object, section, r));
-            info.records.push((
-                function.index(),
-                Record {
-                    offset,
-                    encoding_length: u64::from(read_u32_le(bytes, index * 32 + 8).unwrap())
-                        | (u64::from(read_u32_le(bytes, index * 32 + 12).unwrap()) << 32),
-                    personality: personality.and_then(|r| object.pointer_symbol(bytes, &r)),
-                    lsda,
-                },
-            ));
+            let lsda = lsda.map(|(id, offset)| {
+                let section = &object.sections[id.index()];
+                // Unsupported ranges keep this function out of folding;
+                // they must not look like a frame without an LSDA.
+                let invalid = MetadataRange {
+                    section: id,
+                    start: 0,
+                    end: 0,
+                    reloc_from: 0,
+                    reloc_to: 0,
+                    order: 2,
+                };
+                let Ok(start) = u32::try_from(offset) else {
+                    return invalid;
+                };
+                let Ok(end) = u32::try_from(section.size) else {
+                    return invalid;
+                };
+                if start >= end || end > i32::MAX as u32 || section.is_zerofill() {
+                    return invalid;
+                }
+                let order_of = || {
+                    if section
+                        .relocs
+                        .windows(2)
+                        .all(|r| r[0].r_address <= r[1].r_address)
+                    {
+                        0
+                    } else if section
+                        .relocs
+                        .windows(2)
+                        .all(|r| r[0].r_address >= r[1].r_address)
+                    {
+                        1
+                    } else {
+                        2
+                    }
+                };
+                let order = if bytes.len() == 32 {
+                    order_of()
+                } else {
+                    if orders.is_empty() {
+                        orders.resize(object.sections.len(), None);
+                    }
+                    *orders[id.index()].get_or_insert_with(order_of)
+                };
+                MetadataRange {
+                    section: id,
+                    start,
+                    end,
+                    reloc_from: 0,
+                    reloc_to: 0,
+                    order,
+                }
+            });
+            records.push(UnwindRecord {
+                function: function.index(),
+                offset,
+                encoding_length: u64::from(read_u32_le(bytes, index * 32 + 8).unwrap())
+                    | (u64::from(read_u32_le(bytes, index * 32 + 12).unwrap()) << 32),
+                personality: personality.and_then(|r| object.pointer_symbol(bytes, &r)),
+                lsda,
+            });
         }
     }
-    info.records.sort_by_key(|&(section, _)| section);
-    info
+    boundaries.sort_unstable();
+    boundaries.dedup();
+    for record in records.as_mut_slice() {
+        if let Some(range) = &mut record.lsda {
+            let next = boundaries.partition_point(|&(section, offset)| {
+                (section, offset) <= (range.section.index(), u64::from(range.start))
+            });
+            if let Some(&(section, offset)) = boundaries.get(next)
+                && section == range.section.index()
+            {
+                range.end = range.end.min(u32::try_from(offset).unwrap_or(range.end));
+            }
+            range.set_bounds(object);
+        }
+    }
+    records.as_mut_slice().sort_by_key(|record| record.function);
+    records
 }
 
-pub(crate) fn target_count(object: &MachoObject, record: &Record) -> usize {
-    record.lsda.map_or(4, |(section, _)| {
-        5 + object.sections[section.index()].relocs.len()
-    })
+pub(crate) fn target_count(object: &MachoObject, record: &UnwindRecord) -> usize {
+    record
+        .lsda
+        .map_or(2, |range| 2 + range.relocations(object).count())
 }
 
 pub(crate) fn append(
@@ -134,40 +203,35 @@ pub(crate) fn append(
     oi: ObjectId,
     names: &ObjectNames,
     ids: &[u32],
-    record: &Record,
+    record: &UnwindRecord,
+    index: u32,
     targets: &mut Vec<RefinementTarget>,
 ) {
-    targets.extend([
-        RefinementTarget::Constant(record.offset),
-        RefinementTarget::Constant(record.encoding_length),
+    targets.push(RefinementTarget::Metadata(index));
+    targets.push(
         record
             .personality
-            .map_or(RefinementTarget::Constant(u64::MAX), |symbol| {
-                RefinementTarget::Name(names.get(InputSymbolId::new(oi, symbol)))
-            }),
-        RefinementTarget::Constant(record.lsda.map_or(u64::MAX, |(_, offset)| offset)),
-    ]);
-    if let Some((section, _)) = record.lsda {
-        targets.push(RefinementTarget::Bytes(section));
+            .and_then(|symbol| {
+                table_target(
+                    object,
+                    oi,
+                    names,
+                    ids,
+                    &RelocationInfo {
+                        r_address: 0,
+                        r_info: symbol.get() | (1 << 27),
+                    },
+                )
+            })
+            .unwrap_or(RefinementTarget::Constant(u64::MAX)),
+    );
+    if let Some(range) = record.lsda {
         targets.extend(
-            object.sections[section.index()].relocs.iter().map(|r| {
+            range.relocations(object).map(|r| {
                 table_target(object, oi, names, ids, r).unwrap_or(RefinementTarget::Missing)
             }),
         );
     }
-}
-
-pub(crate) fn shape(object: &MachoObject, section: InputSectionId) -> u64 {
-    let section = &object.sections[section.index()];
-    let mut seed = hash_bytes(0x7d37_c013, object.section_bytes(section));
-    seed = hash(seed, section.relocs.len() as u64);
-    for r in &section.relocs {
-        seed = hash(
-            seed,
-            u64::from(r.r_info & 0xff00_0000) | ((r.r_address as u64) << 32),
-        );
-    }
-    seed
 }
 
 pub(crate) fn table_target(
