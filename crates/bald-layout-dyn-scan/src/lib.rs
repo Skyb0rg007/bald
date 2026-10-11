@@ -126,7 +126,7 @@ pub fn scan_prepare(
                 .collect()
         })
         .unwrap_or_default();
-    for (&id, original) in &resolution.rejected_symbols {
+    for (&id, original) in resolution.rejected_symbols.iter() {
         if original.original.is_none() {
             script_defined.remove(resolution.globals[id.index()].name);
         }

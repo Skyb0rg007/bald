@@ -311,6 +311,38 @@ pub struct RejectedSymbol {
     pub hidden: bool,
 }
 
+/// Zero or one boxed table, carried in a Vec to preserve the resolution record width.
+/// Ordinary links allocate nothing; populated scripts retain constant-time lookup.
+#[derive(Default)]
+pub struct RejectedSymbols(Vec<FxHashMap<GlobalId, RejectedSymbol>>);
+const _: [(); std::mem::size_of::<FxHashMap<GlobalId, RejectedSymbol>>()] = [();
+    std::mem::size_of::<RejectedSymbols>()
+        + std::mem::size_of::<Option<Box<FxHashMap<GlobalId, u32>>>>()];
+
+impl std::ops::Deref for RejectedSymbols {
+    type Target = FxHashMap<GlobalId, RejectedSymbol>;
+    fn deref(&self) -> &Self::Target {
+        static EMPTY: FxHashMap<GlobalId, RejectedSymbol> =
+            FxHashMap::with_hasher(rustc_hash::FxBuildHasher);
+        self.0.first().unwrap_or(&EMPTY)
+    }
+}
+
+impl RejectedSymbols {
+    pub fn is_empty(&self) -> bool {
+        self.0.first().is_none_or(|map| map.is_empty())
+    }
+    pub fn get(&self, id: &GlobalId) -> Option<&RejectedSymbol> {
+        self.0.first().and_then(|map| map.get(id))
+    }
+    pub fn insert(&mut self, id: GlobalId, symbol: RejectedSymbol) {
+        if self.0.is_empty() {
+            self.0 = vec![FxHashMap::default()];
+        }
+        self.0[0].insert(id, symbol);
+    }
+}
+
 pub struct Resolution<'link> {
     /// Key material shared with parse-time metadata and this link's cache.
     pub name_hash_keys: &'link NameHashKeys,
@@ -352,7 +384,7 @@ pub struct Resolution<'link> {
     /// to, when `--gc-sections` has already looked them all up; empty
     /// otherwise. The dynamic export scan reuses it.
     pub dso_name_globals: Vec<Option<GlobalId>>,
-    pub rejected_symbols: FxHashMap<GlobalId, RejectedSymbol>,
+    pub rejected_symbols: RejectedSymbols,
     pub undefined_assigned: Vec<GlobalId>,
     /// Explicit output section identities for exported script assignments. Absent on ordinary links.
     pub script_sections: Option<Box<FxHashMap<GlobalId, u32>>>,
