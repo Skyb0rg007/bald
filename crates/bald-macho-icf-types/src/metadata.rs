@@ -196,44 +196,52 @@ impl MetadataRange {
     }
 }
 
-/// Metadata kept once per exception frame, outside the relocation graph.
+/// Inline tables and general borrowed tables are alternatives: keeping both
+/// in each frame wasted cache space on objects with hundreds of handlers.
+pub enum ExceptionTable {
+    Absent,
+    Borrowed(MetadataRange),
+    Inline { words: [u64; 3], names: [NameId; 2] },
+}
+
 pub struct UnwindRecord {
     pub function: usize,
     pub offset: u64,
     pub encoding_length: u64,
     pub personality: Option<SymbolId>,
-    pub lsda: Option<MetadataRange>,
-    pub inline_lsda: Option<[u64; 3]>,
-    pub inline_targets: Option<[NameId; 2]>,
+    pub lsda: ExceptionTable,
 }
 
 impl UnwindRecord {
     pub fn shape(&self, object: &MachoObject) -> u64 {
-        let seed = hash(
-            hash(self.offset, self.encoding_length),
-            self.inline_lsda.map_or_else(
-                || self.lsda.map_or(0, |range| range.shape(object)),
-                |words| words.into_iter().fold(0x7d37_c013, hash),
-            ),
-        );
-        self.inline_targets.map_or(seed, |names| {
-            names
-                .into_iter()
-                .fold(seed, |h, name| hash(h, name.index() as u64))
-        })
+        let table = match &self.lsda {
+            ExceptionTable::Absent => 0,
+            ExceptionTable::Borrowed(range) => range.shape(object),
+            ExceptionTable::Inline { words, names } => names
+                .iter()
+                .fold(words.iter().copied().fold(0x7d37_c013, hash), |h, name| {
+                    hash(h, name.index() as u64)
+                }),
+        };
+        hash(hash(self.offset, self.encoding_length), table)
     }
     pub fn equivalent(&self, other: &Self, a: &MachoObject, b: &MachoObject) -> bool {
-        self.inline_targets == other.inline_targets
-            && self.offset == other.offset
+        self.offset == other.offset
             && self.encoding_length == other.encoding_length
-            && match (&self.inline_lsda, &other.inline_lsda) {
-                (Some(x), Some(y)) => x == y,
-                (Some(_), None) | (None, Some(_)) => false,
-                (None, None) => match (&self.lsda, &other.lsda) {
-                    (Some(x), Some(y)) => x.equivalent(y, a, b),
-                    (None, None) => true,
-                    _ => false,
-                },
+            && match (&self.lsda, &other.lsda) {
+                (
+                    ExceptionTable::Inline {
+                        words: x,
+                        names: xn,
+                    },
+                    ExceptionTable::Inline {
+                        words: y,
+                        names: yn,
+                    },
+                ) => x == y && xn == yn,
+                (ExceptionTable::Borrowed(x), ExceptionTable::Borrowed(y)) => x.equivalent(y, a, b),
+                (ExceptionTable::Absent, ExceptionTable::Absent) => true,
+                _ => false,
             }
     }
 }

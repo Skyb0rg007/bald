@@ -4,7 +4,7 @@
 
 use bald_binary_read::{read_u32_le, read_u64_le};
 use bald_macho_icf_types::RefinementTarget;
-use bald_macho_icf_types::metadata::{MetadataRange, UnwindRecord, UnwindRecords};
+use bald_macho_icf_types::metadata::{ExceptionTable, MetadataRange, UnwindRecord, UnwindRecords};
 use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
@@ -93,6 +93,17 @@ pub(crate) fn scan(
                 record[field].get_or_insert(r);
             }
         }
+        if relocs.len() > 1 {
+            let count = relocs
+                .iter()
+                .filter(|r| r[1].is_some() || r[2].is_some())
+                .count();
+            let capacity = count.min(code.len());
+            if matches!(records, UnwindRecords::Empty) && capacity > 1 {
+                records = UnwindRecords::Many(Vec::with_capacity(capacity));
+            }
+            boundaries.reserve(count);
+        }
         for (index, [function, personality, lsda]) in relocs.iter().copied().enumerate() {
             if personality.is_none() && lsda.is_none() {
                 continue;
@@ -180,9 +191,7 @@ pub(crate) fn scan(
                 encoding_length: u64::from(read_u32_le(bytes, index * 32 + 8).unwrap())
                     | (u64::from(read_u32_le(bytes, index * 32 + 12).unwrap()) << 32),
                 personality: personality.and_then(|r| object.pointer_symbol(bytes, &r)),
-                lsda,
-                inline_lsda: None,
-                inline_targets: None,
+                lsda: lsda.map_or(ExceptionTable::Absent, ExceptionTable::Borrowed),
             });
         }
     }
@@ -191,7 +200,7 @@ pub(crate) fn scan(
     let mut next_boundary = 0;
     let mut previous: Option<MetadataRange> = None;
     for record in records.as_mut_slice() {
-        if let Some(range) = &mut record.lsda {
+        if let ExceptionTable::Borrowed(range) = &mut record.lsda {
             let key = (range.section.index(), u64::from(range.start));
             if previous.is_some_and(|prev| {
                 (prev.section.index(), prev.start) > (range.section.index(), range.start)
@@ -212,8 +221,7 @@ pub(crate) fn scan(
             }
             range.set_bounds(object, previous);
             previous = Some(*range);
-            record.inline_lsda = range.inline_signature(object);
-            if record.inline_lsda.is_some()
+            if let Some(words) = range.inline_signature(object)
                 && let Some(symbol) = record.personality
                 && let Some(RefinementTarget::Name(personality)) = table_target(
                     object,
@@ -229,7 +237,10 @@ pub(crate) fn scan(
                 && let Some(RefinementTarget::Name(exception)) =
                     table_target(object, oi, names, ids, r)
             {
-                record.inline_targets = Some([personality, exception]);
+                record.lsda = ExceptionTable::Inline {
+                    words,
+                    names: [personality, exception],
+                };
             }
         }
     }
@@ -238,12 +249,11 @@ pub(crate) fn scan(
 }
 
 pub(crate) fn target_count(object: &MachoObject, record: &UnwindRecord) -> usize {
-    if record.inline_targets.is_some() {
-        return 1;
+    match &record.lsda {
+        ExceptionTable::Inline { .. } => 1,
+        ExceptionTable::Borrowed(range) => 2 + range.relocations(object).count(),
+        ExceptionTable::Absent => 2,
     }
-    record
-        .lsda
-        .map_or(2, |range| 2 + range.relocations(object).count())
 }
 
 pub(crate) fn append(
@@ -256,7 +266,7 @@ pub(crate) fn append(
     targets: &mut Vec<RefinementTarget>,
 ) {
     targets.push(RefinementTarget::Metadata(index));
-    if record.inline_targets.is_some() {
+    if matches!(record.lsda, ExceptionTable::Inline { .. }) {
         return;
     }
     targets.push(
@@ -276,7 +286,7 @@ pub(crate) fn append(
             })
             .unwrap_or(RefinementTarget::Constant(u64::MAX)),
     );
-    if let Some(range) = record.lsda {
+    if let ExceptionTable::Borrowed(range) = &record.lsda {
         targets.extend(
             range.relocations(object).map(|r| {
                 table_target(object, oi, names, ids, r).unwrap_or(RefinementTarget::Missing)
