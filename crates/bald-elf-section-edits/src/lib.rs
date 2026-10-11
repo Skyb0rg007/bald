@@ -27,19 +27,54 @@ pub fn discard_common(
     discarded: &[Option<Vec<bool>>],
     resolution: &mut Resolution<'_>,
 ) -> Result<()> {
-    if !resolution.has_common
-        || !matches!(
-            script.and_then(Sections::common_place),
-            Some(Place::Discard)
-        )
-    {
+    let Some(script) = script.filter(|_| resolution.has_common) else {
+        return Ok(());
+    };
+    let selected = bald_layout_common_storage::selected(script);
+    let mut all = matches!(script.common_place(), Some(Place::Discard));
+    if !selected && !all {
         return Ok(());
     }
+    if selected && !script.commands.iter().any(|command| matches!(command, bald_script_sections::Command::Discard(specs) if specs.iter().any(|spec| spec.common))) {
+        return Ok(());
+    }
+    let mut need_owners = selected;
+    if selected {
+        let mut inputs = files
+            .iter()
+            .filter(|file| file.symbols.iter().any(|symbol| symbol.is_common()));
+        if let Some(first) = inputs.next()
+            && inputs.next().is_none()
+        {
+            if !matches!(
+                script.common_place_for(Some(first.name)),
+                Some(Place::Discard)
+            ) {
+                return Ok(());
+            }
+            all = true;
+            need_owners = false;
+        }
+    }
+    let owners = need_owners.then(|| bald_layout_common_storage::owners(files, resolution));
     let mut changed = false;
-    for global in &mut resolution.globals {
-        if let Definition::Common { size, .. } = global.def {
-            global.def = Definition::DiscardedCommon { size };
-            changed = true;
+    if let Some(owners) = owners {
+        for (id, owner) in owners {
+            if matches!(
+                script.common_place_for(Some(files[owner.file.index()].name)),
+                Some(Place::Discard)
+            ) && let Definition::Common { size, .. } = resolution.globals[id.index()].def
+            {
+                resolution.globals[id.index()].def = Definition::DiscardedCommon { size };
+                changed = true;
+            }
+        }
+    } else if all {
+        for global in &mut resolution.globals {
+            if let Definition::Common { size, .. } = global.def {
+                global.def = Definition::DiscardedCommon { size };
+                changed = true;
+            }
         }
     }
     if !changed {
@@ -50,8 +85,8 @@ pub fn discard_common(
             if section.sh_flags & SHF_ALLOC == 0 || discarded[fi].as_ref().is_some_and(|mask| mask[si]) {
                 continue;
             }
-            if script.is_some_and(|script| bald_layout_script_flags::input_relocations_discarded(
-                script, file.name, file.section_name(section), section.sh_flags)) {
+            if bald_layout_script_flags::input_relocations_discarded(
+                script, file.name, file.section_name(section), section.sh_flags) {
                 continue;
             }
             for relocation in file.relas_for(si)? {

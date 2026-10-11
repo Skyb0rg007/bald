@@ -519,11 +519,11 @@ pub struct ObjectFile<'link> {
     /// emits a GNU extension. It has to travel to the output: a reader decodes
     /// STB_GNU_UNIQUE and STT_GNU_IFUNC only for an object that claims it.
     pub gnu_osabi: bool,
-    /// This object has at least one `.gnu.linkonce.*` section — vague
-    /// linkage from before section groups. Answered while parse is already
-    /// looking at each section's name, so the dedup pass can skip every
-    /// object that has none.
+    /// Parse-time detection of legacy `.gnu.linkonce.*`, allowing dedup
+    /// to skip objects without such sections.
     pub has_linkonce: bool,
+    /// Internally allocated COMMON storage with an owning input file.
+    pub common_storage: bool,
     /// Whether this object carries LLVM's `.llvm.call-graph-profile`. The
     /// call-graph sort is on by default, so a link with no profile anywhere
     /// must be able to skip the pass without walking every section header a

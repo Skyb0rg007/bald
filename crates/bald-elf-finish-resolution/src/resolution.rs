@@ -389,39 +389,9 @@ fn decide_constraints(sections: &Sections, files: &[FileRef<'_>]) {
             })
         })
         .collect();
-    // GNU ld keeps the synthetic writable COMMON input even if all of its
-    // tentative symbols were superseded by definitions in another file.
-    if sections.commands.iter().any(|c| {
-        matches!(c, Command::Output(os)
-        if os.only_if_write.is_some() && os.body.iter().any(|c|
-            matches!(c, SecCommand::Input(s) if s.common)))
-    }) && files
-        .iter()
-        .any(|file| file.symbols.iter().any(|s| s.is_common()))
-    {
-        let mut descriptions = Vec::new();
-        for (index, command) in sections.commands.iter().enumerate() {
-            if let Command::Discard(specs) = command
-                && specs
-                    .iter()
-                    .any(|s| s.common && s.file.text() == "*" && s.exclude.is_empty())
-            {
-                break;
-            }
-            if let Command::Output(os) = command
-                && os
-                    .body
-                    .iter()
-                    .any(|c| matches!(c, SecCommand::Input(s) if s.common))
-            {
-                if os.only_if_write.is_none() {
-                    break;
-                }
-                descriptions.push(index as u32);
-            }
-        }
-        met.push((true, descriptions));
-    }
+    met.extend(bald_layout_common_storage::constrained_inputs(
+        sections, files,
+    ));
     sections.decide_constraints(&met);
 }
 

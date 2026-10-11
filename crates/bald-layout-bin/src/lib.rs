@@ -302,6 +302,20 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             .iter()
             .any(|g| matches!(g.def, Definition::Common { .. }));
     let mut common_sec = None;
+    if !resolution.has_common {
+        // An absent COMMON input cannot introduce SUBALIGN padding.
+        // Keep item indices stable for the profile/shuffle ordering ranges.
+        for plan in script_plans
+            .iter_mut()
+            .filter(|plan| plan.subalign.is_some_and(|align| align > 1))
+        {
+            for item in &mut plan.items {
+                if matches!(item, ScriptItem::Commons { .. }) {
+                    *item = ScriptItem::Advance(0);
+                }
+            }
+        }
+    }
     if has_commons {
         // `*(COMMON)` in a script names the section commons belong to; the
         // built-in answer is `.bss`.
@@ -363,7 +377,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             outsecs.secs[bss.index()].align = outsecs.secs[bss.index()]
                 .align
                 .max(align)
-                .max(plan.subalign.unwrap_or(1));
+                .max(plan.subalign.filter(|_| !relocatable).unwrap_or(1));
             // Script ordering reserved the first matching COMMON command's
             // position before allocation knew the block's size and alignment.
             if let Some(item) = plan

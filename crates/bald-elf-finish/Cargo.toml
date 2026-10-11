@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-common-storage = { path = "../bald-layout-common-storage" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-script-relocatable = { path = "../bald-layout-script-relocatable" }

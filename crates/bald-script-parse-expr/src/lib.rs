@@ -20,6 +20,7 @@ pub trait ExprParser {
     fn string_bytes(&mut self, bytes: &[u8], out: &mut Vec<SecCommand>);
     fn input_item(&mut self) -> Result<InputSpec>;
     fn input_flags(&mut self, spec: &mut InputSpec) -> Result<()>;
+    fn input_exclusions(&mut self, spec: &mut InputSpec) -> Result<()>;
     fn assign_rest(&mut self, name: String, provide: bool, hidden: bool) -> Result<Option<Assign>>;
     fn provide_call(&mut self, kind: &str) -> Result<Assign>;
     fn fill_value(&mut self) -> Result<Fill>;
@@ -207,8 +208,12 @@ impl<'a> ExprParser for Parser<'a> {
         self.skip_ws();
         if self.peek() != Some(b'(') {
             let mut w = self.word()?;
-            if w == "INPUT_SECTION_FLAGS" {
-                self.input_flags(&mut spec)?;
+            while matches!(w.as_str(), "INPUT_SECTION_FLAGS" | "EXCLUDE_FILE") {
+                if w == "EXCLUDE_FILE" {
+                    self.input_exclusions(&mut spec)?;
+                } else {
+                    self.input_flags(&mut spec)?;
+                }
                 w = self.word()?;
             }
             if is_sort_keyword(&w) && self.peek() == Some(b'(') {
@@ -233,6 +238,7 @@ impl<'a> ExprParser for Parser<'a> {
         if !self.eat("(") {
             // A bare file name: every section of that file.
             spec.sections.push(Pattern::parse("*"));
+            spec.common = true;
             return Ok(spec);
         }
         loop {
@@ -245,19 +251,7 @@ impl<'a> ExprParser for Parser<'a> {
             }
             let w = self.word()?;
             match w.as_str() {
-                "EXCLUDE_FILE" => {
-                    self.expect("(")?;
-                    loop {
-                        self.skip_ws();
-                        if self.eat(")") {
-                            break;
-                        }
-                        if self.eat(",") {
-                            continue;
-                        }
-                        spec.exclude.push(Pattern::parse(&self.word()?));
-                    }
-                }
+                "EXCLUDE_FILE" => self.input_exclusions(&mut spec)?,
                 keyword if is_sort_keyword(keyword) && self.peek() == Some(b'(') => {
                     let (chain, names) = sort_group(self, w.clone())?;
                     let kind = section_sort_of(&chain)?;
@@ -287,6 +281,19 @@ impl<'a> ExprParser for Parser<'a> {
             .iter()
             .any(|pattern| pattern.matches(b"COMMON"));
         Ok(spec)
+    }
+
+    fn input_exclusions(&mut self, spec: &mut InputSpec) -> Result<()> {
+        self.expect("(")?;
+        loop {
+            self.skip_ws();
+            if self.eat(")") {
+                return Ok(());
+            }
+            if !self.eat(",") {
+                spec.exclude.push(Pattern::parse(&self.word()?));
+            }
+        }
     }
 
     fn input_flags(&mut self, spec: &mut InputSpec) -> Result<()> {

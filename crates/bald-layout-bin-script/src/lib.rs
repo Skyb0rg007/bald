@@ -373,10 +373,31 @@ pub fn apply_script_order(
         ))
     })?;
     let insert_mode = sc.insert().is_some();
-    let common_rank = match sc.common_place() {
-        Some(bald_script_sections::Place::Into { rank, .. }) => Some(rank),
-        _ => None,
+    let allocated_common = files.last().is_some_and(|file| file.common_storage);
+    let common_rank = if allocated_common {
+        None
+    } else {
+        match sc.common_place() {
+            Some(bald_script_sections::Place::Into { rank, .. }) => Some(rank),
+            _ => None,
+        }
     };
+    // Unmatched COMMON follows the default description's complete body,
+    // even though binning used that description's rank to bind its identity.
+    let mut contributions = std::borrow::Cow::Borrowed(contribs);
+    if allocated_common
+        && files
+            .iter()
+            .any(|file| file.common_storage && sc.common_place_for(Some(file.name)).is_none())
+    {
+        for contribution in contributions.to_mut() {
+            let file = files[contribution.section.file().index()];
+            if file.common_storage && sc.common_place_for(Some(file.name)).is_none() {
+                contribution.rank = ContribRank::ORPHAN;
+            }
+        }
+    }
+    let contribs = contributions.as_ref();
     // Group the contributions by the spec that claimed them. Every spec is
     // one bucket and every output section one more for the sections no spec
     // named, so this is a counting sort over a few hundred buckets rather
@@ -548,6 +569,8 @@ pub fn apply_script_order(
             )),
             None => None,
         };
+        // Partial links apply SUBALIGN to contents, retaining natural header alignment.
+        let header_subalign = subalign.filter(|_| !relocatable);
         let mut sec_align = outsecs.secs[idx.index()].align;
         // `: ALIGN(n)` raises the output section's own alignment. The
         // `.name ALIGN(n) :` spelling only rounds the address, as in ld,
@@ -609,7 +632,7 @@ pub fn apply_script_order(
                     let begin = items.len();
                     let run = &contribs[spec_range(spec.rank)];
                     for c in run {
-                        sec_align = sec_align.max(subalign.unwrap_or(c.align).max(1));
+                        sec_align = sec_align.max(header_subalign.unwrap_or(c.align).max(1));
                         items.push(ScriptItem::Input {
                             section: c.section,
                             align: c.align,
@@ -667,7 +690,7 @@ pub fn apply_script_order(
     // Unnamed contributions go at the end using their own bucket's range.
     for plan in &mut plans {
         let osec_i = plan.out_sec;
-        let subalign = plan.subalign;
+        let subalign = plan.subalign.filter(|_| !relocatable);
         let begin = plan.items.len();
         for c in &contribs[orphan_range(osec_i)] {
             plan.items.push(ScriptItem::Input {

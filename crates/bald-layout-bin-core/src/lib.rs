@@ -174,8 +174,10 @@ pub fn bin_core<'link>(
                 prescanned,
             ),
         }
+    } else if files.last().is_some_and(|file| file.common_storage) {
+        serial::bin::<true>(storage, files, discarded, opts, deletions)
     } else {
-        serial::bin(storage, files, discarded, opts, deletions)
+        serial::bin::<false>(storage, files, discarded, opts, deletions)
     }?;
     // A script places sections itself; its output sections stay whole.
     if opts.zero_to_bss && opts.script.is_none() {

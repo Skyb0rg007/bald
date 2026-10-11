@@ -70,14 +70,14 @@ impl InputSpec {
         self.matches_flags(flags) && self.matches_section(section) && self.matches_file(file)
     }
 
-    fn matches_file(&self, file: &str) -> bool {
+    pub fn matches_file(&self, file: &str) -> bool {
         if self.exclude.iter().any(|p| file_match(p, file)) {
             return false;
         }
         file_match(&self.file, file)
     }
 
-    fn matches_flags(&self, flags: u64) -> bool {
+    pub fn matches_flags(&self, flags: u64) -> bool {
         flags & self.want_flags == self.want_flags && flags & self.reject_flags == 0
     }
 
@@ -757,32 +757,39 @@ impl Sections {
         self.discard_orphans = true;
     }
 
-    /// Route COMMON. Output filters see zero flags; discard filters are ignored.
+    /// Default COMMON destination, including unmatched file-selected storage.
     pub fn common_place(&self) -> Option<Place<'_>> {
-        let common = |s: &InputSpec| s.common && s.matches_flags(0);
-        for (ci, cmd) in self.commands.iter().enumerate() {
-            match cmd {
-                Command::Discard(specs)
-                    if specs.iter().any(|s| {
-                        s.common && matches!(s.file, Pattern::Any) && s.exclude.is_empty()
-                    }) =>
-                {
+        self.common_place_for(None)
+    }
+
+    /// Output filters see zero flags; discard filters are ignored.
+    pub fn common_place_for(&self, file: Option<&str>) -> Option<Place<'_>> {
+        let owns = |s: &InputSpec| s.common && file.is_none_or(|file| s.matches_file(file));
+        let discards = |s: &InputSpec| {
+            owns(s) && (file.is_some() || matches!(s.file, Pattern::Any) && s.exclude.is_empty())
+        };
+        for (ci, command) in self.commands.iter().enumerate() {
+            let spec = match command {
+                Command::Discard(specs) if specs.iter().any(discards) => {
                     return Some(Place::Discard);
                 }
-                Command::Output(os) if !self.dropped(ci) => {
-                    if let Some(spec) = os.body.iter().find_map(|c| match c {
-                        SecCommand::Input(s) if common(s) => Some(s),
+                Command::Output(output) if !self.dropped(ci) => {
+                    output.body.iter().find_map(|item| match item {
+                        SecCommand::Input(spec) if owns(spec) && spec.matches_flags(0) => {
+                            Some((output, spec))
+                        }
                         _ => None,
-                    }) {
-                        return Some(Place::Into {
-                            name: os.name.as_bytes(),
-                            rank: spec.rank,
-                            sort: SortKind::None,
-                            keep: true,
-                        });
-                    }
+                    })
                 }
-                _ => {}
+                _ => None,
+            };
+            if let Some((output, spec)) = spec {
+                return Some(Place::Into {
+                    name: output.name.as_bytes(),
+                    rank: spec.rank,
+                    sort: SortKind::None,
+                    keep: true,
+                });
             }
         }
         None
@@ -795,8 +802,7 @@ impl Sections {
         })
     }
 
-    /// Every symbol assignment (not `.`), top level and inside output
-    /// sections, in document order.
+    /// Nondot assignments at every level in document order.
     fn symbol_assignments(&self) -> impl Iterator<Item = &Assign> {
         self.commands
             .iter()
@@ -815,9 +821,7 @@ impl Sections {
             .filter(|a| !a.is_dot())
     }
 
-    /// Symbols whose value is not tied to a place: an `ABSOLUTE()` the
-    /// script asked for, and an assignment whose expression names no
-    /// section, symbol or location counter. Both come out `SHN_ABS`.
+    /// Explicit ABSOLUTE() and expressions independent of places yield SHN_ABS.
     pub fn absolute_symbols(&self) -> Vec<&str> {
         self.symbol_assignments()
             .filter(|a| a.expr.has_absolute() || !a.expr.is_place_relative())
@@ -825,9 +829,7 @@ impl Sections {
             .collect()
     }
 
-    /// Every symbol the script assigns, with its `PROVIDE` and `HIDDEN`
-    /// flags. Resolution needs the names before any value exists, so
-    /// references from objects bind to them.
+    /// Assigned names and PROVIDE/HIDDEN flags, before their values exist.
     pub fn symbols(&self) -> Vec<(&str, bool, bool)> {
         self.symbol_assignments()
             .map(|a| (a.name.as_str(), a.provide, a.hidden))
@@ -849,22 +851,19 @@ impl Sections {
         })
     }
 
-    /// Does the script read `SIZEOF_HEADERS`? ld then loads the headers.
+    /// SIZEOF_HEADERS causes ld to load the headers.
     pub fn reads_headers_size(&self) -> bool {
         let reads =
             |e: &Expr, out: &mut Vec<&str>| out.extend(e.reads_headers_size().then_some(""));
         !self.refs(reads).is_empty()
     }
 
-    /// Every symbol name the script's expressions read. The values come from
-    /// the link — an object's `_start` is as good a name in a script as one
-    /// the script assigned itself.
+    /// Symbol names read by expressions, including input definitions.
     pub fn symbol_refs(&self) -> Vec<&str> {
         self.refs(Expr::symbol_refs)
     }
 
-    /// [`Self::symbol_refs`] without the names only `DEFINED()` asks about
-    /// (see [`Expr::value_refs`]).
+    /// [`Self::symbol_refs`] excluding DEFINED-only reads ([`Expr::value_refs`]).
     pub fn value_refs(&self) -> Vec<&str> {
         self.refs(Expr::value_refs)
     }

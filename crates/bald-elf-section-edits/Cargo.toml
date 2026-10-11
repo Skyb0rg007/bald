@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-common-storage = { path = "../bald-layout-common-storage" }
 bald-layout-script-flags = { path = "../bald-layout-script-flags" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-resolve-types = { path = "../bald-resolve-types" }

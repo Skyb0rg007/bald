@@ -1,0 +1,281 @@
+//! Allocate file-selected COMMON through ordinary section placement. The
+//! unqualified COMMON fast path continues to allocate one replayed block.
+
+use anyhow::{Context, Result};
+use bald_args_elf::SortCommon;
+use bald_elf_abi::{Shdr, Sym};
+use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STT_OBJECT};
+use bald_input_storage::LinkStorage;
+use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SymbolId};
+use bald_resolve_types::{Definition, Resolution};
+use bald_script_sections::{Command, Place, SecCommand, Sections};
+use bald_section_class::SectionClass;
+use bald_symbol_pattern::Pattern;
+use bytemuck::Zeroable;
+use rustc_hash::FxHashMap;
+
+/// File selectors make ownership relevant, even when later specs are universal.
+pub fn selected(script: &Sections) -> bool {
+    let specific = |spec: &bald_script_sections::InputSpec| {
+        spec.common && (!matches!(spec.file, Pattern::Any) || !spec.exclude.is_empty())
+    };
+    script
+        .commands
+        .iter()
+        .enumerate()
+        .any(|(index, command)| match command {
+            Command::Discard(specs) => specs.iter().any(specific),
+            Command::Output(output) if !script.dropped(index) => output
+                .body
+                .iter()
+                .any(|item| matches!(item, SecCommand::Input(spec) if specific(spec))),
+            _ => false,
+        })
+}
+
+/// One owning input matched by the default selector already fits the single
+/// block allocator. Keep it there, including large file-qualified scripts.
+pub fn requires_storage(script: &Sections, files: &[FileRef]) -> bool {
+    if !selected(script) {
+        return false;
+    }
+    let mut inputs = files
+        .iter()
+        .filter(|file| file.symbols.iter().any(|symbol| symbol.is_common()));
+    let Some(first) = inputs.next() else {
+        return false;
+    };
+    if inputs.next().is_some() {
+        return true;
+    }
+    match (
+        script.common_place_for(Some(first.name)),
+        script.common_place(),
+    ) {
+        (Some(Place::Discard), _) => false,
+        (Some(Place::Into { rank: actual, .. }), Some(Place::Into { rank: default, .. })) => {
+            actual != default
+        }
+        _ => true,
+    }
+}
+
+/// Largest declarations own merged COMMON; equal sizes keep the first input.
+/// A later declaration can raise alignment without changing ownership.
+pub fn owners(files: &[FileRef], resolution: &Resolution) -> FxHashMap<GlobalId, InputSymbolId> {
+    let mut found = FxHashMap::<GlobalId, (InputSymbolId, u64)>::default();
+    for (file_index, file) in files.iter().enumerate() {
+        for (local, &id) in resolution.file_globals[file_index].iter().enumerate() {
+            let symbol = &file.symbols[file.first_global + local];
+            if symbol.st_shndx != SHN_COMMON
+                || !matches!(
+                    resolution.globals[id.index()].def,
+                    Definition::Common { .. }
+                )
+            {
+                continue;
+            }
+            let candidate = (
+                InputSymbolId::new(
+                    FileId::from_usize_unchecked(file_index),
+                    SymbolId::from_usize_unchecked(file.first_global + local),
+                ),
+                symbol.st_size,
+            );
+            found
+                .entry(id)
+                .and_modify(|owner| {
+                    if candidate.1 > owner.1 {
+                        *owner = candidate;
+                    }
+                })
+                .or_insert(candidate);
+        }
+    }
+    found
+        .into_iter()
+        .map(|(id, (file, _))| (id, file))
+        .collect()
+}
+
+/// Materialize file-selected COMMON after GC as one NOBITS block per owning
+/// input. Internal offsets follow GNU allocation; normal placement positions
+/// and aligns each block without adding a section per symbol.
+pub fn materialize<'link>(
+    storage: &'link LinkStorage,
+    script: Option<&Sections>,
+    files: &mut Vec<FileRef<'link>>,
+    resolution: &mut Resolution<'link>,
+    discarded: &mut Vec<Option<Vec<bool>>>,
+    sort: SortCommon,
+) -> Result<Vec<usize>> {
+    let Some(script) = script.filter(|script| resolution.has_common && selected(script)) else {
+        return Ok(Vec::new());
+    };
+    let owners = owners(files, resolution);
+    if owners.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut groups: Vec<Vec<GlobalId>> = vec![Vec::new(); files.len()];
+    for (index, global) in resolution.globals.iter().enumerate() {
+        if matches!(global.def, Definition::Common { .. }) {
+            let id = GlobalId::from_usize_unchecked(index);
+            let owner = owners
+                .get(&id)
+                .context("allocated COMMON has no owning input")?;
+            groups[owner.file.index()].push(id);
+        }
+    }
+    let mut added = Vec::new();
+    for (owner_index, mut ids) in groups.into_iter().enumerate() {
+        if ids.is_empty() {
+            continue;
+        }
+        ids.sort_by_key(|id| owners[id].sym.index());
+        match sort {
+            SortCommon::None => {}
+            SortCommon::Ascending => {
+                ids.sort_by_key(|id| match resolution.globals[id.index()].def {
+                    Definition::Common { align, .. } => align,
+                    _ => unreachable!(),
+                })
+            }
+            SortCommon::Descending => ids.sort_by_key(|id| {
+                std::cmp::Reverse(match resolution.globals[id.index()].def {
+                    Definition::Common { align, .. } => align,
+                    _ => unreachable!(),
+                })
+            }),
+        }
+        let block_align = ids
+            .iter()
+            .map(|id| match resolution.globals[id.index()].def {
+                Definition::Common { align, .. } => align,
+                _ => unreachable!(),
+            })
+            .max()
+            .unwrap_or(1);
+        let source = files[owner_index];
+        let file_id = FileId::from_usize_unchecked(files.len());
+        anyhow::ensure!(
+            !matches!(
+                script.common_place_for(Some(source.name)),
+                Some(Place::Discard)
+            ),
+            "discarded COMMON reached allocation"
+        );
+        let mut symbols = vec![Sym::zeroed()];
+        let mut strtab = vec![0];
+        let mut block_size = 0u64;
+        for id in &ids {
+            let global = &mut resolution.globals[id.index()];
+            let Definition::Common { size, align } = global.def else {
+                unreachable!()
+            };
+            let align = align.max(1);
+            block_size = block_size
+                .checked_add(align - 1)
+                .context("COMMON alignment overflows")?
+                & !(align - 1);
+            let name_offset =
+                u32::try_from(strtab.len()).context("COMMON symbol names exceed ELF limits")?;
+            strtab.extend_from_slice(global.name);
+            strtab.push(0);
+            let symbol_index = u32::try_from(symbols.len()).context("too many COMMON symbols")?;
+            symbols.push(Sym {
+                st_name: name_offset,
+                st_info: (STB_GLOBAL << 4) | STT_OBJECT,
+                st_other: global.visibility(),
+                st_shndx: 1,
+                st_value: block_size,
+                st_size: size,
+            });
+            block_size = block_size
+                .checked_add(size)
+                .context("COMMON storage overflows")?;
+            global.def = Definition::Section(InputSymbolId::new(
+                file_id,
+                SymbolId::from_u32(symbol_index),
+            ));
+        }
+        let sections = vec![
+            Shdr::zeroed(),
+            Shdr {
+                sh_name: 1,
+                sh_type: SHT_NOBITS,
+                sh_flags: SHF_ALLOC | SHF_WRITE,
+                sh_size: block_size,
+                sh_addralign: block_align.max(1),
+                ..Shdr::zeroed()
+            },
+        ];
+        let sections = storage.retain(sections).as_slice();
+        let class = storage
+            .retain(sections.iter().map(SectionClass::of).collect::<Vec<_>>())
+            .as_slice();
+        let object: FileRef<'link> = storage.retain(ObjectFile {
+            cache_record: None,
+            common_storage: true,
+            has_linkonce: false,
+            has_cg_profile: false,
+            has_deplibs: false,
+            attributes_section: None,
+            sections,
+            shstrtab: b"\0COMMON\0",
+            sec_name_lens: &[],
+            sec_class: class,
+            symbols: storage.retain(symbols).as_slice(),
+            strtab: storage.retain(strtab).as_slice(),
+            shndx_ext: &[],
+            first_global: 1,
+            relas: bald_input_relocations::RelaTables::empty(),
+            lazy_relas: &[],
+            alloc_rela_count: 0,
+            comdat_groups: &[],
+            comdat_order: &[],
+            gsym_meta: &[],
+            copied_bytes: 0,
+            merge_bytes: 0,
+            versioned_globals: false,
+            has_ifunc: false,
+            has_merge_symbol: false,
+            may_have_link_order: false,
+            decompressed: None,
+            ..*source
+        });
+        resolution
+            .file_globals
+            .push(storage.with_arena(|arena| arena.copy_slice(&ids)));
+        files.push(object);
+        discarded.push(None);
+        added.push(owner_index);
+    }
+    Ok(added)
+}
+
+/// COMMON remains a writable input for ONLY_IF tests even when its symbols
+/// lose to strong definitions. Each input's file selector still applies;
+/// section flag filters see GNU's zero COMMON flags.
+pub fn constrained_inputs(script: &Sections, files: &[FileRef]) -> Vec<(bool, Vec<u32>)> {
+    let mut met = Vec::new();
+    for file in files
+        .iter()
+        .filter(|file| file.symbols.iter().any(|symbol| symbol.is_common()))
+    {
+        let mut descriptions = Vec::new();
+        for (index, command) in script.commands.iter().enumerate() {
+            match command {
+                Command::Discard(specs) if specs.iter().any(|spec| spec.common && spec.matches_file(file.name)) => break,
+                Command::Output(output) if output.body.iter().any(|item| matches!(item, SecCommand::Input(spec) if spec.common && spec.matches_file(file.name) && spec.matches_flags(0))) => {
+                    if output.only_if_write.is_none() { break; }
+                    descriptions.push(index as u32);
+                }
+                _ => {},
+            }
+        }
+        if !descriptions.is_empty() {
+            met.push((true, descriptions));
+        }
+    }
+    met
+}

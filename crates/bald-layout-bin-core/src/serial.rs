@@ -25,7 +25,7 @@ use bald_layout_types::LinkWarning;
 
 use crate::BinOptions;
 
-pub(super) fn bin<'link>(
+pub(super) fn bin<'link, const COMMON: bool>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
@@ -128,12 +128,10 @@ pub(super) fn bin<'link>(
             {
                 continue;
             }
-            // Where the script sends this section, asked once: the answer
-            // is a walk over its input specs, and the walk below needs it
-            // too. `/DISCARD/` outranks every special case in between — a
-            // script that discards `.note.*` means the merged property note
-            // as well.
-            let script_place = script.and_then(|sc| sc.place(obj.name, in_name, shdr.sh_flags));
+            // Query once; /DISCARD/ also outranks merged notes.
+            let script_place = script.and_then(|sc| {
+                bald_layout_bin_names::script_place::<COMMON>(sc, obj, in_name, shdr.sh_flags)
+            });
             if script_place == Some(bald_script_sections::Place::Discard) {
                 continue;
             }

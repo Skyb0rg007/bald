@@ -497,3 +497,31 @@ pub fn name_irrelevant_type(sh_type: u32) -> bool {
             | SHT_LLVM_ADDRSIG
     )
 }
+
+/// Allocated COMMON retains its owning file and GNU's zero input flags.
+#[inline]
+pub fn script_place<'a, const COMMON: bool>(
+    script: &'a bald_script_sections::Sections,
+    object: &bald_input_types::ObjectFile,
+    name: &[u8],
+    flags: u64,
+) -> Option<bald_script_sections::Place<'a>> {
+    if COMMON && object.common_storage {
+        common_place(script, object.name)
+    } else {
+        script.place(object.name, name, flags)
+    }
+}
+
+// Synthetic COMMON objects are rare and have only one content section. Keep
+// their selector scans out of the ordinary section-classification loop.
+#[cold]
+#[inline(never)]
+fn common_place<'a>(
+    script: &'a bald_script_sections::Sections,
+    file: &str,
+) -> Option<bald_script_sections::Place<'a>> {
+    script
+        .common_place_for(Some(file))
+        .or_else(|| script.common_place())
+}

@@ -968,6 +968,7 @@ dependencies = [
  "bald-layout-bin",
  "bald-layout-bin-names",
  "bald-layout-build-options",
+ "bald-layout-common-storage",
  "bald-layout-merge-types",
  "bald-layout-options",
  "bald-layout-placement",
@@ -1028,6 +1029,7 @@ dependencies = [
  "bald-layout-bin-merge-scan",
  "bald-layout-bin-names",
  "bald-layout-bin-types",
+ "bald-layout-common-storage",
  "bald-layout-control",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -1223,6 +1225,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-names",
+ "bald-layout-common-storage",
  "bald-layout-script-flags",
  "bald-resolve-types",
  "bald-script-sections",
@@ -2575,6 +2578,25 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-user-placement",
  "bald-script-decls",
+]
+
+[[package]]
+name = "bald-layout-common-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-input-relocations",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-resolve-types",
+ "bald-script-sections",
+ "bald-section-class",
+ "bald-symbol-pattern",
+ "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]

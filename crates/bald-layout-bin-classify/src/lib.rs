@@ -302,6 +302,35 @@ fn prepass_file<'link>(
     script: Option<&bald_script_sections::Sections>,
     keep_text_prefix: bool,
 ) -> Result<PreFile<'link>> {
+    if obj.common_storage {
+        prepass_file_impl::<true>(
+            storage,
+            obj,
+            comdat_mask,
+            strip_debug,
+            script,
+            keep_text_prefix,
+        )
+    } else {
+        prepass_file_impl::<false>(
+            storage,
+            obj,
+            comdat_mask,
+            strip_debug,
+            script,
+            keep_text_prefix,
+        )
+    }
+}
+
+fn prepass_file_impl<'link, const COMMON: bool>(
+    storage: &'link LinkStorage,
+    obj: &ObjectFile<'link>,
+    comdat_mask: Option<&[bool]>,
+    strip_debug: DebugOutput,
+    script: Option<&bald_script_sections::Sections>,
+    keep_text_prefix: bool,
+) -> Result<PreFile<'link>> {
     let naming = OrphanNaming::of(keep_text_prefix, script);
     const PACKED_SECTION_LIMIT: usize = 1 << 24;
     enum ActiveBuffer<'a> {
@@ -390,7 +419,9 @@ fn prepass_file<'link>(
         // is placed whole rather than merge-deduplicated (see the serial
         // walk for why).
         let placed = match script {
-            Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
+            Some(sc) => {
+                bald_layout_bin_names::script_place::<COMMON>(sc, obj, in_name, shdr.sh_flags)
+            }
             None => None,
         };
         if placed == Some(bald_script_sections::Place::Discard) {
@@ -566,9 +597,14 @@ pub fn pack_file<'link>(
                     // Past the packed index range: recompute what
                     // classification decided, script and all.
                     let in_name = obj.section_name(&obj.sections[shndx]);
-                    match script
-                        .and_then(|sc| sc.place(obj.name, in_name, obj.sections[shndx].sh_flags))
-                    {
+                    match script.and_then(|sc| {
+                        bald_layout_bin_names::script_place::<true>(
+                            sc,
+                            obj,
+                            in_name,
+                            obj.sections[shndx].sh_flags,
+                        )
+                    }) {
                         Some(bald_script_sections::Place::Into { name, rank, .. }) => (
                             storage.with_arena(|arena| arena.aligned_copy(name)),
                             ContribRank::named(rank)?,
@@ -631,6 +667,48 @@ pub struct FileBin<'link> {
     reason = "the per-file worker intentionally receives nine independent narrow inputs"
 )]
 pub fn classify_file<'link>(
+    storage: &'link LinkStorage,
+    file: FileId,
+    obj: &ObjectFile<'link>,
+    comdat_mask: Option<&[bool]>,
+    strip_debug: DebugOutput,
+    deletions: &Deletions,
+    incremental: bool,
+    script: Option<&bald_script_sections::Sections>,
+    keep_text_prefix: bool,
+) -> Result<&'link mut FileBin<'link>> {
+    if obj.common_storage {
+        classify_file_impl::<true>(
+            storage,
+            file,
+            obj,
+            comdat_mask,
+            strip_debug,
+            deletions,
+            incremental,
+            script,
+            keep_text_prefix,
+        )
+    } else {
+        classify_file_impl::<false>(
+            storage,
+            file,
+            obj,
+            comdat_mask,
+            strip_debug,
+            deletions,
+            incremental,
+            script,
+            keep_text_prefix,
+        )
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "same inputs as the per-file dispatcher"
+)]
+fn classify_file_impl<'link, const COMMON: bool>(
     storage: &'link LinkStorage,
     file: FileId,
     obj: &ObjectFile<'link>,
@@ -709,7 +787,9 @@ pub fn classify_file<'link>(
         }
         // Where a script sends this section (see `prepass_file`).
         let placed = match script {
-            Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
+            Some(sc) => {
+                bald_layout_bin_names::script_place::<COMMON>(sc, obj, in_name, shdr.sh_flags)
+            }
             None => None,
         };
         if placed == Some(bald_script_sections::Place::Discard) {

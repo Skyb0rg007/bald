@@ -34,7 +34,7 @@ pub fn finish_link_expanded<'link>(
         archive_members,
         mut files,
         excluded_lto_symbols,
-        file_indices,
+        mut file_indices,
         dsos,
         dso_indices,
         merge_pipeline,
@@ -230,7 +230,7 @@ pub fn finish_link_expanded<'link>(
         mut discarded,
         mut resolution,
         merge_roots,
-        pre_core,
+        mut pre_core,
     } = resolution::run(
         input_context,
         diagnostics,
@@ -335,6 +335,46 @@ pub fn finish_link_expanded<'link>(
             discarded: &mut discarded,
         },
     )?;
+
+    let opts = if (!args.elf.output_kind.is_relocatable() || args.elf.linking.force_common)
+        && !args.elf.linking.no_define_common
+        && resolution.has_common
+        && args
+            .elf
+            .script
+            .script_sections
+            .as_deref()
+            .is_some_and(|script| bald_layout_common_storage::requires_storage(script, &files))
+    {
+        drop(opts);
+        let added = bald_layout_common_storage::materialize(
+            input_context.storage(),
+            args.elf.script.script_sections.as_deref(),
+            &mut files,
+            &mut resolution,
+            &mut discarded,
+            args.elf.linking.sort_common,
+        )?;
+        if !added.is_empty() {
+            pre_core = None;
+        }
+        for owner in added {
+            file_indices.push(file_indices[owner]);
+        }
+        build_link_options(LinkOptionsInputs {
+            tuning: layout_tuning,
+            args,
+            files: &files,
+            dsos: &dsos,
+            file_indices: &file_indices,
+            dso_indices: &dso_indices,
+            excluded_lto_symbols: &excluded_lto_symbols,
+            has_lto: lto.is_some(),
+            rpath: rpath_joined.as_deref(),
+        })?
+    } else {
+        opts
+    };
 
     // -r/--relocatable: merge into one ET_REL object — bin sections
     // verbatim, keep the relocations, and stop before any address is

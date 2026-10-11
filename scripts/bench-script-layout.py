@@ -79,6 +79,10 @@ def main():
         common_script.write_text(
             "SECTIONS { .storage : { *(COMMON) } } INSERT AFTER .text;\n"
         )
+        common_file_script = root / "common-file.ld"
+        common_file_script.write_text(
+            "SECTIONS { .storage : { *common.o(COMMON) } } INSERT AFTER .text;\n"
+        )
         discard_script = root / "discard.ld"
         discard_script.write_text(
             "SECTIONS { /DISCARD/ : { *(COMMON) } .storage : { *(COMMON) } } INSERT AFTER .text;\n"
@@ -90,6 +94,7 @@ def main():
             "12288_section_flag_specs": ["-T", str(flags_script), str(custom)],
             "12288_unused_provides": ["-T", str(provides_script), str(custom)],
             "20000_commons_script": ["-T", str(common_script), str(common)],
+            "20000_commons_file_script": ["-T", str(common_file_script), str(common)],
             "20000_commons_discard": ["-T", str(discard_script), str(common)],
         }
         if args.workloads:

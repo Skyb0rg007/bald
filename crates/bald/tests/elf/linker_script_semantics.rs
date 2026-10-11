@@ -3707,3 +3707,545 @@ fn insert_addresses_are_validated_after_input_allocation_is_known() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("INSERT script cannot give"));
 }
+
+#[test]
+fn file_selected_common_preserves_ownership_and_each_script_position() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let a = t.obj(
+        "common-owner-a.s",
+        ".text\n.global _start\n_start: ret\n.comm aa,3,1\n.comm merged,4,4\n",
+        &[],
+    );
+    let b = t.obj(
+        "common-owner-b.s",
+        ".comm bb,5,8\n.comm merged,16,16\n",
+        &[],
+    );
+    for body in [
+        ".a : { *common-owner-a.o(COMMON) } .b : { *common-owner-b.o(COMMON) }",
+        ".a : { EXCLUDE_FILE(*common-owner-b.o) *(COMMON) } .b : { *(COMMON) }",
+        ".a : { first = .; *common-owner-a.o(COMMON) middle = .; *common-owner-b.o(COMMON) last = .; }",
+        ".a : { BYTE(1); *common-owner-a.o(COMMON) BYTE(2); *common-owner-b.o(COMMON) BYTE(3); }",
+        ".a : { *common-owner-a.o(COMMON) } .a : { *common-owner-b.o(COMMON) }",
+        "/DISCARD/ : { *common-owner-a.o(COMMON) } .b : { *(COMMON) }",
+        ".a : { INPUT_SECTION_FLAGS(SHF_WRITE) *common-owner-a.o(COMMON) } .b : { *(COMMON) }",
+        ".a : { *common-owner-a.o(COMMON) }",
+        ".a : { first = .; *common-owner-a.o(COMMON) last = .; BYTE(2); }",
+        ".a : SUBALIGN(1) { BYTE(1); *common-owner-a.o(COMMON) BYTE(2); *common-owner-b.o(COMMON) BYTE(3); }",
+        ".a : SUBALIGN(8) { BYTE(1); *common-owner-a.o(COMMON) BYTE(2); *common-owner-b.o(COMMON) BYTE(3); }",
+        ".a : SUBALIGN(32) { BYTE(1); *common-owner-a.o(COMMON) BYTE(2); *common-owner-b.o(COMMON) BYTE(3); }",
+        ".a (NOLOAD) : { BYTE(1); *common-owner-a.o(COMMON) } .b : { *common-owner-b.o(COMMON) }",
+        ".a (INFO) : { *common-owner-a.o(COMMON) } .b : { *common-owner-b.o(COMMON) }",
+        ".a : ONLY_IF_RW { *common-owner-a.o(COMMON) } .b : ONLY_IF_RW { *common-owner-b.o(COMMON) } .fallback : { *(COMMON) }",
+        ".a : ONLY_IF_RW { *common-owner-a.o(COMMON) } .b : ONLY_IF_RO { *common-owner-b.o(COMMON) } .fallback : { *(COMMON) }",
+        ".a : ONLY_IF_RW { INPUT_SECTION_FLAGS(SHF_WRITE) *common-owner-a.o(COMMON) } .b : ONLY_IF_RW { *common-owner-b.o(COMMON) } .fallback : { *(COMMON) }",
+        ".a 0x8003 : { *common-owner-a.o(COMMON) }",
+    ] {
+        for args in [
+            &[][..],
+            &["-r", "-d"][..],
+            &["--sort-common=ascending"][..],
+            &["--sort-common=descending"][..],
+        ] {
+            for inputs in [[&a, &b], [&b, &a]] {
+                let script = write_file(
+                    &t,
+                    "selected-common.ld",
+                    format!(
+                        "SECTIONS {{ /DISCARD/ : {{ *(.data .bss) }} .text 0x8000 : {{ *(.text) }} {body} }}"
+                    ),
+                );
+                let mut expected = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = t.path("selected-common.out");
+                    assert_success(
+                        &std::process::Command::new(linker)
+                            .args(args)
+                            .arg("-T")
+                            .arg(&script)
+                            .args(inputs)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let mut sections: Vec<_> = section_table(&output)
+                        .into_iter()
+                        .filter(|s| [".a", ".b", ".bss", ".fallback"].contains(&s.0.as_str()))
+                        .collect();
+                    sections.sort();
+                    let observed = (
+                        sections,
+                        ["aa", "bb", "merged", "first", "middle", "last"]
+                            .map(|name| symbol_value(&output, name)),
+                    );
+                    if let Some(previous) = &expected {
+                        assert_eq!(&observed, previous, "{body} {args:?} {inputs:?}");
+                    }
+                    expected = Some(observed);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn equal_size_common_owners_keep_the_first_input_declaration() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    for (a_size, a_align, b_size, b_align) in
+        [(8, 4, 8, 16), (4, 16, 8, 1), (8, 4, 8, 4), (0, 1, 0, 16)]
+    {
+        let a = t.obj(
+            "tie-common-a.s",
+            &format!(".text\n.global _start\n_start: ret\n.comm merged,{a_size},{a_align}\n"),
+            &[],
+        );
+        let b = t.obj(
+            "tie-common-b.s",
+            &format!(".comm merged,{b_size},{b_align}\n"),
+            &[],
+        );
+        for body in [
+            ".a : { *tie-common-a.o(COMMON) } .b : { *tie-common-b.o(COMMON) }",
+            "/DISCARD/ : { *tie-common-a.o(COMMON) } .b : { *(COMMON) }",
+        ] {
+            for inputs in [[&a, &b], [&b, &a]] {
+                let script = write_file(
+                    &t,
+                    "tie-common.ld",
+                    format!(
+                        "SECTIONS {{ /DISCARD/ : {{ *(.data .bss) }} .text 0x8000 : {{ *(.text) }} {body} }}"
+                    ),
+                );
+                let mut expected = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = t.path("tie-common.out");
+                    assert_success(
+                        &std::process::Command::new(linker)
+                            .arg("-T")
+                            .arg(&script)
+                            .args(inputs)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let mut sections: Vec<_> = section_table(&output)
+                        .into_iter()
+                        .filter(|s| [".a", ".b"].contains(&s.0.as_str()))
+                        .collect();
+                    sections.sort();
+                    let observed = (sections, symbol_value(&output, "merged"));
+                    if let Some(previous) = &expected {
+                        assert_eq!(
+                            &observed,
+                            previous,
+                            "{body} {:?} {inputs:?}",
+                            (a_size, a_align, b_size, b_align)
+                        );
+                    }
+                    expected = Some(observed);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn file_selected_common_survives_gc_and_relocation_rewriting() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let a = t.obj("live-common-a.s", ".text\n.global _start\n_start:\nmovb $2,aa(%rip)\nmovb $3,bb(%rip)\nmovb $35,merged(%rip)\nmovzbl payload(%rip),%edi\nmovzbl aa(%rip),%eax\nadd %eax,%edi\nmovzbl bb(%rip),%eax\nadd %eax,%edi\nmovzbl merged(%rip),%eax\nadd %eax,%edi\nmov $60,%eax\nsyscall\n.comm aa,3,1\n.comm merged,4,4\n.section .payload,\"aw\"\npayload: .byte 2\n", &[]);
+    let b = t.obj("live-common-b.s", ".comm bb,5,8\n.comm merged,16,16\n", &[]);
+    let script = write_file(
+        &t,
+        "live-common.ld",
+        "SECTIONS { .text 0x400000 : { *(.text) } .a : { *live-common-a.o(.payload COMMON) } .b : { *live-common-b.o(COMMON) } }",
+    );
+    for args in [&[][..], &["--gc-sections"][..], &["-r", "-d"][..]] {
+        let mut expected = None;
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("live-common.out");
+            assert_success(
+                &std::process::Command::new(linker)
+                    .args(["-e", "_start"])
+                    .args(args)
+                    .arg("-T")
+                    .arg(&script)
+                    .arg(&a)
+                    .arg(&b)
+                    .arg("-o")
+                    .arg(&output)
+                    .output()
+                    .unwrap(),
+            );
+            let observed = ["aa", "bb", "merged"].map(|name| sym(&output, name));
+            if let Some(previous) = expected {
+                assert_eq!(observed, previous, "{args:?}");
+            }
+            expected = Some(observed);
+            if args.contains(&"-r") {
+                let final_output = t.path("live-common-final.out");
+                assert_success(
+                    &std::process::Command::new(ld)
+                        .arg(&output)
+                        .arg("-o")
+                        .arg(&final_output)
+                        .output()
+                        .unwrap(),
+                );
+                std::fs::rename(final_output, &output).unwrap();
+            }
+            assert_eq!(
+                std::process::Command::new(&output).status().unwrap().code(),
+                Some(42)
+            );
+        }
+    }
+}
+
+#[test]
+fn outer_exclude_file_prefix_applies_to_the_following_input_spec() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let a = t.obj("excluded-a.s", ".text\n.global _start\n_start: ret\n.section .payload,\"aw\"\n.global payload_a\npayload_a: .byte 1\n", &[]);
+    let b = t.obj(
+        "excluded-b.s",
+        ".section .payload,\"aw\"\n.global payload_b\npayload_b: .byte 2\n",
+        &[],
+    );
+    for input in [
+        "EXCLUDE_FILE(*excluded-b.o) *(.payload)",
+        "KEEP(EXCLUDE_FILE(*excluded-b.o) *(.payload))",
+        "*(EXCLUDE_FILE(*excluded-b.o) .payload)",
+    ] {
+        for args in [&[][..], &["-r"][..]] {
+            let script = write_file(
+                &t,
+                "excluded.ld",
+                format!(
+                    "SECTIONS {{ /DISCARD/ : {{ *(.data .bss) }} .text 0x8000 : {{ *(.text) }} .a : {{ {input} }} .b : {{ *(.payload) }} }}"
+                ),
+            );
+            let mut expected = None;
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let output = t.path("excluded.out");
+                assert_success(
+                    &std::process::Command::new(linker)
+                        .args(args)
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&a)
+                        .arg(&b)
+                        .arg("-o")
+                        .arg(&output)
+                        .output()
+                        .unwrap(),
+                );
+                let observed = (
+                    contents(&output, ".a"),
+                    contents(&output, ".b"),
+                    ["payload_a", "payload_b"].map(|name| sym(&output, name)),
+                );
+                if let Some(previous) = &expected {
+                    assert_eq!(&observed, previous, "{input} {args:?}");
+                }
+                expected = Some(observed);
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_subalign_retains_natural_section_header_alignment() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    for source in [
+        ".section .payload,\"aw\"\n.balign 16\n.global datum\ndatum: .quad 1,2\n",
+        ".section .payload,\"aw\",@nobits\n.balign 16\n.global datum\ndatum: .zero 16\n",
+        ".comm datum,16,16\n",
+    ] {
+        let object = t.obj(
+            "subalign-kind.s",
+            &format!(".text\n.global _start\n_start: ret\n{source}"),
+            &[],
+        );
+        for alignment in [8, 32, 64] {
+            for args in [&[][..], &["-r", "-d"][..], &["-r"][..]] {
+                let script = write_file(
+                    &t,
+                    "subalign-kind.ld",
+                    format!(
+                        "SECTIONS {{ /DISCARD/ : {{ *(.data .bss) }} .text 0x8000 : {{ *(.text) }} .a : SUBALIGN({alignment}) {{ BYTE(1); *(.payload COMMON) BYTE(2); }} }}"
+                    ),
+                );
+                let mut expected = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = t.path("subalign-kind.out");
+                    assert_success(
+                        &std::process::Command::new(linker)
+                            .args(args)
+                            .arg("-T")
+                            .arg(&script)
+                            .arg(&object)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let headers = readelf_ok(&["-SW"], &output);
+                    let header: Vec<_> = headers
+                        .lines()
+                        .filter_map(|line| {
+                            line.split_once(']')
+                                .map(|(_, rest)| rest.split_whitespace().collect::<Vec<_>>())
+                        })
+                        .find(|fields| fields.first() == Some(&".a"))
+                        .unwrap();
+                    let observed = (
+                        section_table(&output)
+                            .into_iter()
+                            .find(|s| s.0 == ".a")
+                            .unwrap(),
+                        header[9].to_owned(),
+                        sym(&output, "datum"),
+                        contents(&output, ".a"),
+                    );
+                    if let Some(previous) = &expected {
+                        assert_eq!(&observed, previous, "{source} {alignment} {args:?}");
+                    }
+                    expected = Some(observed);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn parallel_binning_keeps_file_selected_common_and_fallback_groups_distinct() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let mut source =
+        ".text\n.global _start\n_start: ret\n.comm aa,3,1\n.comm merged,4,4\n".to_owned();
+    for index in 0..8193 {
+        source.push_str(&format!(".section .padding{index:05},\"aw\"\n.byte 1\n"));
+    }
+    let a = t.obj("parallel-common-a.s", &source, &[]);
+    let b = t.obj(
+        "parallel-common-b.s",
+        ".comm bb,5,8\n.comm merged,16,16\n",
+        &[],
+    );
+    for body in [
+        ".a : { *parallel-common-a.o(COMMON) } .a : { *parallel-common-b.o(COMMON) }",
+        ".a : { first = .; *parallel-common-a.o(COMMON) last = .; BYTE(2); }",
+    ] {
+        for args in [&[][..], &["-r", "-d"][..]] {
+            let script = write_file(
+                &t,
+                "parallel-common.ld",
+                format!(
+                    "SECTIONS {{ /DISCARD/ : {{ *(.data .bss) }} .text 0x8000 : {{ *(.text) }} {body} .padding : {{ *(.padding*) }} }}"
+                ),
+            );
+            let mut expected = None;
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let output = t.path("parallel-common.out");
+                assert_success(
+                    &std::process::Command::new(linker)
+                        .args(args)
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&a)
+                        .arg(&b)
+                        .arg("-o")
+                        .arg(&output)
+                        .output()
+                        .unwrap(),
+                );
+                let mut sections: Vec<_> = section_table(&output)
+                    .into_iter()
+                    .filter(|s| [".a", ".padding"].contains(&s.0.as_str()))
+                    .collect();
+                sections.sort();
+                let observed = (
+                    sections,
+                    ["aa", "bb", "merged", "first", "last"].map(|name| symbol_value(&output, name)),
+                );
+                if let Some(previous) = &expected {
+                    assert_eq!(&observed, previous, "{body} {args:?}");
+                }
+                expected = Some(observed);
+            }
+        }
+    }
+}
+
+#[test]
+fn common_file_selectors_match_archive_member_owners() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let a = t.obj(
+        "archive-common-a.s",
+        ".comm aa,3,1\n.comm merged,4,4\n",
+        &[],
+    );
+    let b = t.obj(
+        "archive-common-b.s",
+        ".comm bb,5,8\n.comm merged,16,16\n",
+        &[],
+    );
+    let start = t.obj(
+        "archive-common-start.s",
+        ".text\n.global _start\n_start: ret\n.data\n.quad aa,bb,merged\n",
+        &[],
+    );
+    let archive = t.path("lib-common.a");
+    assert_success(
+        &std::process::Command::new("ar")
+            .arg("rcs")
+            .arg(&archive)
+            .arg(&a)
+            .arg(&b)
+            .output()
+            .unwrap(),
+    );
+    for body in [
+        ".a : { *archive-common-a.o(COMMON) } .b : { *archive-common-b.o(COMMON) }",
+        ".a : { EXCLUDE_FILE(*archive-common-a.o) *(COMMON) } .b : { *(COMMON) }",
+    ] {
+        let script = write_file(
+            &t,
+            "archive-common.ld",
+            format!("SECTIONS {{ .text 0x8000 : {{ *(.text) }} .data : {{ *(.data) }} {body} }}"),
+        );
+        for whole in [false, true] {
+            let mut expected = None;
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let output = t.path("archive-common.out");
+                let mut command = std::process::Command::new(linker);
+                command.arg("-T").arg(&script).arg(&start);
+                if whole {
+                    command.arg("--whole-archive");
+                }
+                command.arg(&archive);
+                if whole {
+                    command.arg("--no-whole-archive");
+                }
+                assert_success(&command.arg("-o").arg(&output).output().unwrap());
+                let observed = (
+                    section_table(&output)
+                        .into_iter()
+                        .filter(|s| [".a", ".b"].contains(&s.0.as_str()))
+                        .collect::<Vec<_>>(),
+                    ["aa", "bb", "merged"].map(|name| sym(&output, name)),
+                    contents(&output, ".data"),
+                );
+                if let Some(previous) = &expected {
+                    assert_eq!(&observed, previous, "{body} {whole}");
+                }
+                expected = Some(observed);
+            }
+        }
+    }
+}
+
+#[test]
+fn bare_file_specs_route_their_common_symbols() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let start = t.obj(
+        "bare-common-start.s",
+        ".text\n.global _start\n_start: ret\n",
+        &[],
+    );
+    let a = t.obj("bare-common-a.s", ".comm aa,3,1\n.comm merged,4,4\n", &[]);
+    let b = t.obj("bare-common-b.s", ".comm bb,5,8\n.comm merged,16,16\n", &[]);
+    for body in [
+        ".a : { *bare-common-a.o } .b : { *bare-common-b.o }",
+        ".a : { *bare-common-a.o(*) } .b : { *bare-common-b.o(*) }",
+    ] {
+        for args in [&[][..], &["-r", "-d"][..]] {
+            for owners in [[&a, &b], [&b, &a]] {
+                let script = write_file(
+                    &t,
+                    "bare-common.ld",
+                    format!(
+                        "SECTIONS {{ /DISCARD/ : {{ *bare-common-a.o(.text .data .bss) *bare-common-b.o(.text .data .bss) }} .text 0x8000 : {{ *(.text) }} {body} }}"
+                    ),
+                );
+                let mut expected = None;
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    let output = t.path("bare-common.out");
+                    assert_success(
+                        &std::process::Command::new(linker)
+                            .args(args)
+                            .arg("-T")
+                            .arg(&script)
+                            .arg(&start)
+                            .args(owners)
+                            .arg("-o")
+                            .arg(&output)
+                            .output()
+                            .unwrap(),
+                    );
+                    let mut sections: Vec<_> = section_table(&output)
+                        .into_iter()
+                        .filter(|s| [".a", ".b"].contains(&s.0.as_str()))
+                        .collect();
+                    sections.sort();
+                    let observed = (
+                        sections,
+                        ["aa", "bb", "merged"].map(|name| sym(&output, name)),
+                    );
+                    if let Some(previous) = &expected {
+                        assert_eq!(&observed, previous, "{body} {args:?} {owners:?}");
+                    }
+                    expected = Some(observed);
+                }
+            }
+        }
+    }
+}

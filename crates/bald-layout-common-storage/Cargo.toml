@@ -1,0 +1,22 @@
+[package]
+name = "bald-layout-common-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+rustc-hash.workspace = true
+bald-args-elf = { path = "../bald-args-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-input-relocations = { path = "../bald-input-relocations" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-script-sections = { path = "../bald-script-sections" }
+bald-section-class = { path = "../bald-section-class" }
+
+[lints]
+workspace = true

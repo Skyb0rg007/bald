@@ -318,7 +318,6 @@ pub(super) fn bin<'link>(
                     out
                 })
                 .collect();
-            // `flatten().collect()` cannot know the total and would regrow.
             let total: usize = per_file.iter().map(|v| v.len()).sum();
             let mut contribs: Vec<Contrib<'link>> = Vec::with_capacity(total);
             for v in &per_file {
