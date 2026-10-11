@@ -177,7 +177,13 @@ pub fn prepare_timed<'a>(
     )?;
     phase("pe-import-plan");
     let i386 = opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
-    let exports = exports::plan(objects, &sections.placements, opts.exports, i386)?;
+    let exports = exports::plan(
+        objects,
+        &sections.placements,
+        &symbols.common_place,
+        opts.exports,
+        i386,
+    )?;
     let synthetics = synthetics::plan(
         objects,
         source_imports,

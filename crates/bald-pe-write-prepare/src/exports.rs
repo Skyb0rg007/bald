@@ -17,6 +17,7 @@ pub(super) struct ExportPlan {
 pub(super) fn plan(
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
+    commons: &FxHashMap<&[u8], u64>,
     opts: ExportOptions<'_>,
     i386: bool,
 ) -> Result<ExportPlan> {
@@ -36,7 +37,14 @@ pub(super) fn plan(
     }
     let mut requests = merge_requests(requests)?;
     if opts.all_symbols {
-        add_all_symbols(&mut requests, objects, placements, opts.filter, i386);
+        add_all_symbols(
+            &mut requests,
+            objects,
+            placements,
+            commons,
+            opts.filter,
+            i386,
+        );
     }
     if i386 {
         stdcall_names(&mut requests, opts.stdcall);
@@ -92,6 +100,7 @@ fn add_all_symbols(
     requests: &mut FxHashMap<String, ExportRequest>,
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
+    commons: &FxHashMap<&[u8], u64>,
     filter: bald_pe_write_plan::export_filter::AutoExportFilter<'_>,
     i386: bool,
 ) {
@@ -112,26 +121,35 @@ fn add_all_symbols(
         .collect();
     for (object_index, object) in objects.iter().enumerate() {
         for symbol in &object.symbols {
-            if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
+            if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
                 continue;
             }
-            let input = symbol.section_number as usize - 1;
             let symbol_name = object.symbol_name(symbol);
-            if placements[object_index]
-                .get(input)
-                .is_none_or(|placement| placement.dropped)
-                || !filter.allows(&object.name, symbol_name)
-                || imported.contains(symbol_name)
-            {
-                continue;
-            }
             // GNU ld marks what is not code DATA, so an import library gives
             // it no call thunk.
-            let data = object.sections.get(input).is_some_and(|section| {
-                section.characteristics
-                    & (bald_coff_types::IMAGE_SCN_CNT_CODE | bald_coff_types::IMAGE_SCN_MEM_EXECUTE)
-                    == 0
-            });
+            let data = if symbol.section_number > 0 {
+                let input = symbol.section_number as usize - 1;
+                if placements[object_index]
+                    .get(input)
+                    .is_none_or(|placement| placement.dropped)
+                {
+                    continue;
+                }
+                object.sections.get(input).is_some_and(|section| {
+                    section.characteristics
+                        & (bald_coff_types::IMAGE_SCN_CNT_CODE
+                            | bald_coff_types::IMAGE_SCN_MEM_EXECUTE)
+                        == 0
+                })
+            } else if symbol.common_size().is_some() && commons.contains_key(symbol_name) {
+                // Only allocated commons survive overrides by strong definitions.
+                true
+            } else {
+                continue;
+            };
+            if !filter.allows(&object.name, symbol_name) || imported.contains(symbol_name) {
+                continue;
+            }
             // i386 exports the C name, under the C name's exclusions too.
             let c_name = c_name(symbol_name, i386);
             if i386 && !filter.allows(&object.name, undecorated(c_name)) {
@@ -241,7 +259,10 @@ fn decorate_targets(
             object
                 .symbols
                 .iter()
-                .filter(|s| s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0)
+                .filter(|s| {
+                    s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && (s.section_number > 0 || s.common_size().is_some())
+                })
                 .map(|s| object.symbol_name(s))
         })
         .collect();

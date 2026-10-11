@@ -605,3 +605,136 @@ fn export_side_outputs_do_not_change_the_image() {
         }
     }
 }
+
+/// Tentative definitions have section number zero, but still become exported
+/// data. A strong definition must override a tentative one in either order.
+#[test]
+fn auto_exports_include_allocated_commons_as_data() {
+    if !tools() || !has("ld.lld") {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    for (target, machine) in [
+        ("x86_64-w64-windows-gnu", "i386pep"),
+        ("i686-w64-windows-gnu", "i386pe"),
+        ("aarch64-w64-windows-gnu", "arm64pe"),
+    ] {
+        let common = t.cc_flags(
+            target,
+            "common.c",
+            "int common, unused, hidden, replacement;\n\
+             int answer(void){ return common; }\n",
+            &["-fcommon"],
+        );
+        let strong = t.cc_target(target, "strong.c", "int replacement(void){ return 42; }");
+        for gc in [false, true] {
+            for objects in [[&common, &strong], [&strong, &common]] {
+                let dll = t.path("common.dll");
+                let definition = t.path("common.def");
+                let implib = t.path("common.lib");
+                let mut command = bald_dll(&dll);
+                command.args(["--export-all-symbols", "--exclude-symbols=hidden"]);
+                command.arg(if gc {
+                    "--gc-sections"
+                } else {
+                    "--no-gc-sections"
+                });
+                run(command
+                    .arg("--output-def")
+                    .arg(&definition)
+                    .arg("--out-implib")
+                    .arg(&implib)
+                    .args(objects));
+                let names = |image: &Path| -> Vec<String> {
+                    readobj(&["--coff-exports"], image)
+                        .lines()
+                        .filter_map(|line| line.trim().strip_prefix("Name: ").map(str::to_owned))
+                        .collect()
+                };
+                assert_eq!(names(&dll), ["answer", "common", "replacement", "unused"]);
+                let text = std::fs::read_to_string(&definition).unwrap();
+                for name in ["common", "unused"] {
+                    assert!(
+                        text.lines()
+                            .any(|line| line.split_whitespace().next() == Some(name)
+                                && line.contains("DATA")),
+                        "{text}"
+                    );
+                }
+                assert!(
+                    text.lines()
+                        .any(|line| line.split_whitespace().next() == Some("replacement")
+                            && !line.contains("DATA")),
+                    "{text}"
+                );
+                let imports = readobj(&["--all"], &implib);
+                assert!(imports.contains("Type: data"), "{imports}");
+                let reference = t.path("common-lld.dll");
+                run(Command::new("ld.lld")
+                    .args([
+                        "-m",
+                        machine,
+                        "--dll",
+                        "--export-all-symbols",
+                        "--exclude-symbols=hidden",
+                        "-e",
+                        "answer",
+                        "-o",
+                    ])
+                    .arg(&reference)
+                    .args(objects));
+                assert_eq!(names(&dll), names(&reference));
+            }
+        }
+        if machine == "i386pep" {
+            assert_client_exits_42(
+                &t,
+                "common_client",
+                "__declspec(dllimport) int common;\n\
+                 __declspec(dllimport) int answer(void);\n\
+                 __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
+                 void mainCRTStartup(void){ common = 42; ExitProcess(answer()); }\n",
+                &t.path("common.lib"),
+            );
+        }
+    }
+}
+
+#[test]
+fn explicit_i386_exports_find_decorated_common_targets() {
+    if !tools() || !has("lld-link") {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "i686-pc-windows-msvc",
+        "common.c",
+        "int common;",
+        &["-fcommon"],
+    );
+    let dll = t.path("common.dll");
+    let library = t.path("common.lib");
+    run(bald_dll(&dll)
+        .args(["/EXPORT:common,DATA", "/MACHINE:X86"])
+        .arg("--out-implib")
+        .arg(&library)
+        .arg(&object));
+    let reference = t.path("reference.dll");
+    run(lld_dll(&reference)
+        .args(["/EXPORT:common,DATA", "/MACHINE:X86"])
+        .arg(&object));
+    for image in [&dll, &reference] {
+        let exports = readobj(&["--coff-exports"], image);
+        assert!(exports.contains("Name: common"), "{exports}");
+        assert!(!exports.contains("RVA: 0x0"), "{exports}");
+    }
+    let client = t.cc_target(
+        "i686-pc-windows-msvc",
+        "client.c",
+        "__declspec(dllimport) int common; void mainCRTStartup(void){ common = 42; }",
+    );
+    let image = t.link_bald("client.exe", "_mainCRTStartup", &[&client, &library]);
+    assert!(readobj(&["--coff-imports"], &image).contains("common"));
+}
