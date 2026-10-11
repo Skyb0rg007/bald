@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-section-edits = { path = "../bald-elf-section-edits" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-control = { path = "../bald-layout-control" }
 bald-icf-types = { path = "../bald-icf-types" }

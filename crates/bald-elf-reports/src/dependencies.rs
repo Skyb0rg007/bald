@@ -283,6 +283,7 @@ impl<'a, 'link> Owners<'a, 'link> {
                 }
             }
             Definition::Common { .. } => Provider::Common(self.commons.get(&global)?.0),
+            Definition::DiscardedCommon { .. } => return None,
             Definition::Dynamic { source, .. } => match source.dso() {
                 Some(dso) if dso.index() < dsos.len() => Provider::Dso(dso.index()),
                 _ => Provider::File(*self.claims.get(&global)?),

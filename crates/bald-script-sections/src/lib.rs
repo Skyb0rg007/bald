@@ -16,24 +16,19 @@ pub enum SortKind {
     ByName,
     /// `SORT_BY_ALIGNMENT`: strictest alignment first.
     ByAlignment,
-    /// `SORT_BY_INIT_PRIORITY`: by the number in `.init_array.NNN`, which is
-    /// not the same as by name once the digits are not zero-padded.
+    /// `SORT_BY_INIT_PRIORITY`: by the numeric `.init_array.NNN` priority.
     ByInitPriority,
-    /// `SORT_BY_NAME(SORT_BY_ALIGNMENT(...))`: by name, then strictest
-    /// alignment first among sections of one name.
+    /// `SORT_BY_NAME(SORT_BY_ALIGNMENT(...))`: by name, then descending alignment.
     ByNameThenAlignment,
-    /// `SORT_BY_ALIGNMENT(SORT_BY_NAME(...))`: strictest alignment first,
-    /// then by name among sections of one alignment.
+    /// `SORT_BY_ALIGNMENT(SORT_BY_NAME(...))`: descending alignment, then name.
     ByAlignmentThenName,
-    /// `REVERSE(...)`, alone or around (or inside) `SORT_BY_NAME`: by name,
-    /// descending.
+    /// `REVERSE(...)`, alone or around `SORT_BY_NAME`: by name, descending.
     ByNameReverse,
     /// `SORT_BY_INIT_PRIORITY(REVERSE(...))`: highest priority number first.
     ByInitPriorityReverse,
 }
 
-/// How a spec orders the files its sections come from, before the section
-/// order applies within each file: `SORT(*)(...)` and `REVERSE(*)(...)`.
+/// `SORT(*)(...)` and `REVERSE(*)(...)` order files before ordering their sections.
 /// Without one, sections sort across every file at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FileSort {
@@ -762,18 +757,23 @@ impl Sections {
         self.discard_orphans = true;
     }
 
-    /// Where `*(COMMON)` puts allocated symbols. GNU ld tests input flags
-    /// against the flagless synthetic COMMON section before allocating it.
+    /// Route COMMON. Output filters see zero flags; discard filters are ignored.
     pub fn common_place(&self) -> Option<Place<'_>> {
+        let common = |s: &InputSpec| s.common && s.matches_flags(0);
         for (ci, cmd) in self.commands.iter().enumerate() {
-            if let Command::Output(os) = cmd
-                && !self.dropped(ci)
-            {
-                for c in &os.body {
-                    if let SecCommand::Input(spec) = c
-                        && spec.common
-                        && spec.matches_flags(0)
-                    {
+            match cmd {
+                Command::Discard(specs)
+                    if specs.iter().any(|s| {
+                        s.common && matches!(s.file, Pattern::Any) && s.exclude.is_empty()
+                    }) =>
+                {
+                    return Some(Place::Discard);
+                }
+                Command::Output(os) if !self.dropped(ci) => {
+                    if let Some(spec) = os.body.iter().find_map(|c| match c {
+                        SecCommand::Input(s) if common(s) => Some(s),
+                        _ => None,
+                    }) {
                         return Some(Place::Into {
                             name: os.name.as_bytes(),
                             rank: spec.rank,
@@ -782,12 +782,12 @@ impl Sections {
                         });
                     }
                 }
+                _ => {}
             }
         }
         None
     }
 
-    /// The names of the script's output section descriptions.
     pub fn names(&self) -> impl Iterator<Item = &[u8]> {
         self.commands.iter().filter_map(|c| match c {
             Command::Output(os) => Some(os.name.as_bytes()),

@@ -281,6 +281,10 @@ pub fn plan<'link>(
     let common_offsets: FxHashMap<_, _> = bin.common_offsets.iter().copied().collect();
     for (index, g) in resolution.globals.iter().enumerate() {
         let (st_info, st_other, shndx, value, size) = match g.def {
+            Definition::DiscardedCommon { .. } => {
+                global_map.push(0);
+                continue;
+            }
             Definition::Section(r) => {
                 let obj = files
                     .get(r.file.index())
@@ -688,12 +692,10 @@ pub fn plan<'link>(
                         .with_context(|| {
                             format!("{}: missing global symbol mapping {si}", obj.name)
                         })?;
-                    Some((
-                        *global_map.get(gidx.index()).with_context(|| {
-                            format!("{}: unmapped global symbol {si}", obj.name)
-                        })?,
-                        0,
-                    ))
+                    let mapped = *global_map
+                        .get(gidx.index())
+                        .with_context(|| format!("{}: unmapped global symbol {si}", obj.name))?;
+                    (mapped != 0).then_some((mapped, 0))
                 };
                 let r_offset = add_u64(p.offset, rela.r_offset, "relocation output offset")?;
                 let got2 = if rela.rtype() == R_PPC_PLTREL24 && rela.r_addend != 0 {

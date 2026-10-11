@@ -1474,6 +1474,278 @@ fn input_section_flags_prefix_filters_ordinary_sections() {
 }
 
 #[test]
+fn scripts_discard_allocated_common_symbols() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    for (source, args, accepted, tentative) in [
+        ("", &[][..], true, false),
+        ("", &["-shared"][..], true, false),
+        ("", &["-r", "-d"][..], true, false),
+        (
+            ".data\n.quad datum\n",
+            &["-shared", "--no-define-common"][..],
+            true,
+            false,
+        ),
+        (".text\n.quad datum\n", &[][..], false, false),
+        (".text\n.quad datum\n", &["-r", "-d"][..], false, false),
+        (".text\n.quad datum\n", &["-shared"][..], false, false),
+        (".text\n.quad datum\n", &["-r"][..], true, true),
+        (
+            ".section .debug_info,\"\"\n.quad datum+3\n",
+            &[][..],
+            true,
+            false,
+        ),
+        (
+            ".section .debug_info,\"\"\n.quad datum+3\n",
+            &["-r", "-d"][..],
+            true,
+            false,
+        ),
+        (
+            ".section .debug_info,\"\"\n.quad datum+3\n",
+            &["--emit-relocs"][..],
+            true,
+            false,
+        ),
+        (
+            ".section .dead,\"a\"\n.quad datum\n",
+            &["--gc-sections"][..],
+            true,
+            false,
+        ),
+    ] {
+        let mut t = TestDir::new();
+        let object = t.obj(
+            "discard-common.s",
+            &format!(".text\n.globl _start\n_start: ret\n.comm datum,8,8\n{source}"),
+            &[],
+        );
+        let script = write_file(
+            &t,
+            "discard-common.ld",
+            "SECTIONS { . = 0x400000; .text : { *(.text) }\n\
+             /DISCARD/ : { *(COMMON) } .storage : { *(COMMON) } }",
+        );
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("discard-common.out");
+            let result = std::process::Command::new(linker)
+                .args(args)
+                .args(["-e", "_start", "-T"])
+                .arg(&script)
+                .arg("-o")
+                .arg(&output)
+                .arg(&object)
+                .output()
+                .unwrap();
+            assert_eq!(
+                result.status.success(),
+                accepted,
+                "{source:?} {args:?}: {result:?}"
+            );
+            if !accepted {
+                let error = String::from_utf8_lossy(&result.stderr);
+                assert!(
+                    error.contains("datum") && error.contains("discarded"),
+                    "{error}"
+                );
+                continue;
+            }
+            assert!(
+                !section_table(&output)
+                    .iter()
+                    .any(|s| s.0 == ".storage" && s.2 != 0)
+            );
+            let symbols = readelf_ok(&["--symbols", "-W"], &output);
+            let datum = symbols
+                .split("Symbol table '.symtab'")
+                .nth(1)
+                .unwrap()
+                .lines()
+                .find(|l| l.split_whitespace().nth(7) == Some("datum"));
+            if !args.contains(&"--no-define-common") {
+                assert_eq!(datum.is_some(), tentative, "{symbols}");
+            }
+            if let Some(datum) = datum
+                && tentative
+            {
+                assert_eq!(datum.split_whitespace().nth(6), Some("COM"));
+            }
+            if args.contains(&"-shared") {
+                let symbols = readelf_ok(&["--dyn-syms", "-W"], &output);
+                let datum = symbols
+                    .lines()
+                    .find(|l| l.split_whitespace().nth(7) == Some("datum"))
+                    .unwrap();
+                let unallocated = args.contains(&"--no-define-common");
+                assert_eq!(
+                    datum.split_whitespace().nth(6),
+                    Some(if unallocated { "UND" } else { "ABS" }),
+                    "{symbols}"
+                );
+                assert_eq!(datum.split_whitespace().nth(1), Some("0000000000000000"));
+                assert_eq!(
+                    datum.split_whitespace().nth(2),
+                    Some(if unallocated { "0" } else { "8" })
+                );
+            }
+            if source.contains("debug_info") {
+                assert!(readelf_ok(&["-x", ".debug_info"], &output).contains("00000000 00000000"));
+                if !args.is_empty() {
+                    assert!(readelf_ok(&["-Wr"], &output).contains("R_X86_64_NONE"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn common_discards_preserve_prior_placements_and_nonmatching_specs() {
+    for descriptions in [
+        ".storage : { *(COMMON) } /DISCARD/ : { *(COMMON) }",
+        "/DISCARD/ : { nonexistent*.o(COMMON) } .storage : { *(COMMON) }",
+        "/DISCARD/ : { *(EXCLUDE_FILE(*common*) COMMON) } .storage : { *(COMMON) }",
+    ] {
+        for partial in [false, true] {
+            check_common_script(
+                &format!(
+                    "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} {descriptions} result = datum; }}"
+                ),
+                true,
+                partial,
+            );
+        }
+    }
+}
+
+#[test]
+fn discarded_common_values_are_zero_in_script_expressions() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "zero-common.s",
+        ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "zero-common.ld",
+        "SECTIONS { . = 0x400000; .text : { *(.text) } /DISCARD/ : { *(COMMON) } alias = datum; .values : { QUAD(datum) } ASSERT(alias == 0, \"discarded value\") }",
+    );
+    for args in [&[][..], &["-r", "-d"][..], &["-shared"][..]] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("zero-common.out");
+            assert_success(
+                &std::process::Command::new(linker)
+                    .args(args)
+                    .arg("-T")
+                    .arg(&script)
+                    .arg("-o")
+                    .arg(&output)
+                    .arg(&object)
+                    .output()
+                    .unwrap(),
+            );
+            assert_eq!(sym(&output, "alias"), 0);
+            assert_eq!(contents(&output, ".values"), [0; 8]);
+        }
+    }
+}
+
+#[test]
+fn discarded_common_does_not_satisfy_later_script_constraints() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "constraint-discard.s",
+        ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n",
+        &[],
+    );
+    for prefix in ["", ".reject : ONLY_IF_RO { *(COMMON) }"] {
+        for constraint in ["ONLY_IF_RO", "ONLY_IF_RW"] {
+            let script = write_file(
+                &t,
+                "constraint-discard.ld",
+                &format!(
+                    "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} {prefix} /DISCARD/ : {{ *(COMMON) }} .after : {constraint} {{ begin = .; *(COMMON) end = .; }} }}"
+                ),
+            );
+            let mut expected = None;
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let output = t.path("constraint-discard.out");
+                assert_success(
+                    &std::process::Command::new(linker)
+                        .arg("-T")
+                        .arg(&script)
+                        .arg("-o")
+                        .arg(&output)
+                        .arg(&object)
+                        .output()
+                        .unwrap(),
+                );
+                let observed = ["begin", "end"].map(|name| symbol_value(&output, name));
+                if let Some(previous) = expected {
+                    assert_eq!(observed, previous, "{prefix} {constraint}");
+                }
+                expected = Some(observed);
+            }
+        }
+    }
+}
+
+#[test]
+fn common_discard_ignores_flag_filters_and_keeps_strong_overrides() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    for overridden in [false, true] {
+        let mut t = TestDir::new();
+        let common = t.obj(
+            "discard-flags.s",
+            ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n.data\n.quad datum\n",
+            &[],
+        );
+        let strong =
+            overridden.then(|| t.obj("strong.s", ".data\n.globl datum\ndatum: .quad 42\n", &[]));
+        for flags in ["SHF_WRITE", "!SHF_WRITE", "SHF_EXECINSTR", "!SHF_ALLOC"] {
+            let script = write_file(
+                &t,
+                "discard-flags.ld",
+                &format!(
+                    "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} /DISCARD/ : {{ INPUT_SECTION_FLAGS({flags}) *(COMMON) }} .storage : {{ *(COMMON) }} }}"
+                ),
+            );
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let output = t.path("discard-flags.out");
+                let result = std::process::Command::new(linker)
+                    .arg("-T")
+                    .arg(&script)
+                    .arg("-o")
+                    .arg(&output)
+                    .arg(&common)
+                    .args(strong.as_ref())
+                    .output()
+                    .unwrap();
+                assert_eq!(result.status.success(), overridden, "{flags}: {result:?}");
+                if overridden {
+                    assert!(symbol_value(&output, "datum").is_some());
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn common_placement_honors_input_section_flags() {
     if !x86_64_host() {
         return;

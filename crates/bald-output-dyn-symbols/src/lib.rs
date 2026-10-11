@@ -283,6 +283,9 @@ pub fn write_symbols<'link>(
                 0,
                 g.value.resolved_value(),
             ),
+            Definition::DiscardedCommon { size } => {
+                ((STB_GLOBAL << 4) | STT_OBJECT, SHN_ABS, size, 0)
+            }
             Definition::Absolute(v) => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v),
             Definition::WeakUndef | Definition::DeferredUndef => {
                 // Preserve the original GLOBAL binding for a naked strong

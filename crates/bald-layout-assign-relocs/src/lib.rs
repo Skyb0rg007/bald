@@ -173,16 +173,24 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     // A non-allocated section's reference to a discarded
                     // section is cleared, and its record made NONE, as ld
                     // does; a global counts once nothing else defined it.
-                    let discarded = unallocated
-                        && si != 0
-                        && obj
-                            .sym_real_section(si)
-                            .and_then(|t| placements[fi].get(t.index()))
-                            .is_some_and(|tp| tp.out_sec == DROPPED)
-                        && (si < obj.first_global || {
-                            let gidx = resolution.file_globals[fi][si - obj.first_global];
-                            resolution.globals[gidx.index()].value.get() == Some(0)
-                        });
+                    let discarded_common = unallocated && si >= obj.first_global && {
+                        let gidx = resolution.file_globals[fi][si - obj.first_global];
+                        matches!(
+                            resolution.globals[gidx.index()].def,
+                            bald_resolve_types::Definition::DiscardedCommon { .. }
+                        )
+                    };
+                    let discarded = discarded_common
+                        || (unallocated
+                            && si != 0
+                            && obj
+                                .sym_real_section(si)
+                                .and_then(|t| placements[fi].get(t.index()))
+                                .is_some_and(|tp| tp.out_sec == DROPPED)
+                            && (si < obj.first_global || {
+                                let gidx = resolution.file_globals[fi][si - obj.first_global];
+                                resolution.globals[gidx.index()].value.get() == Some(0)
+                            }));
                     if discarded {
                         buckets[slot].push(Rela {
                             r_offset: sec_addr + p.offset + r_offset,

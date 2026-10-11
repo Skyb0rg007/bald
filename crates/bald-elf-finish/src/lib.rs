@@ -235,6 +235,9 @@ pub fn finish_link_expanded<'link>(
             resolve: resolution::ResolveOptions {
                 shared: args.elf.output_kind.is_shared() || args.elf.output_kind.is_relocatable(),
                 relocatable: args.elf.output_kind.is_relocatable(),
+                allocate_common: (!args.elf.output_kind.is_relocatable()
+                    || args.elf.linking.force_common)
+                    && !args.elf.linking.no_define_common,
                 allow_multiple_definitions: args.common.allow_multiple_def,
                 defsyms: &defsyms,
                 defsym_aliases: &args.elf.dynamic.defsym_aliases,

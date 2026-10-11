@@ -117,7 +117,10 @@ pub fn build_global_flags(
                 Definition::WeakUndef if dynamic_weak_undefs && glob.visibility() == 0 => {
                     f |= GF_INTERPOSABLE
                 }
-                Definition::Absolute(_) | Definition::WeakUndef | Definition::DeferredUndef => {}
+                Definition::Absolute(_)
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::DiscardedCommon { .. } => {}
             }
             if f & GF_DYNAMIC != 0 || preempt {
                 f |= GF_INTERPOSABLE;
@@ -172,7 +175,10 @@ pub fn base_relative_global(
         Definition::LinkerDefined => !absolute_assigned(resolution, gidx.index()),
         Definition::Common { .. } => true,
         // An absolute --defsym value is fixed, like SHN_ABS: not base-relative.
-        Definition::Absolute(_) | Definition::WeakUndef | Definition::DeferredUndef => false,
+        Definition::Absolute(_)
+        | Definition::WeakUndef
+        | Definition::DeferredUndef
+        | Definition::DiscardedCommon { .. } => false,
         // Canonical PLT and COPY addresses are image-relative; GLOB_DAT
         // slots are loader-filled instead. In a shared library an import is
         // never baked in as a canonical address — a 64-bit reference becomes a

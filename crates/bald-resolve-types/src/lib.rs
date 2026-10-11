@@ -134,6 +134,8 @@ pub enum Definition {
         /// definition is found (e.g. crtbeginS's `__gmon_start__`).
         weak: bool,
     },
+    /// Allocated COMMON claimed by `/DISCARD/`; live references are errors.
+    DiscardedCommon { size: u64 },
 }
 
 // Resolution stores one definition per global symbol, so keep the typed

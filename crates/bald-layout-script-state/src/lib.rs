@@ -734,6 +734,7 @@ pub fn object_symbols(
             let g = resolution.lookup(name.as_bytes())?;
             let value = match g.def {
                 Definition::Absolute(value) => ObjSym::Abs(value),
+                Definition::DiscardedCommon { .. } => ObjSym::Abs(0),
                 Definition::Section(reference) => {
                     let object = &files[reference.file.index()];
                     let symbol = object.symbols.get(reference.sym.index())?;

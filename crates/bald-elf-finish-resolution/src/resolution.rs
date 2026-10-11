@@ -13,6 +13,7 @@ use rayon::prelude::*;
 pub struct ResolveOptions<'a> {
     pub shared: bool,
     pub relocatable: bool,
+    pub allocate_common: bool,
     pub allow_multiple_definitions: bool,
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
@@ -326,6 +327,15 @@ pub fn run<'link>(
     if gc.enabled && gc.start_stop_gc {
         unbracket_collected(files, &discarded, &mut resolution);
     }
+    if resolve.allocate_common {
+        bald_elf_section_edits::discard_common(
+            diagnostics,
+            resolve.script,
+            files,
+            &discarded,
+            &mut resolution,
+        )?;
+    }
     resolve_run::diagnose_live_undefined(
         diagnostics,
         &mut resolution,
@@ -390,6 +400,13 @@ fn decide_constraints(sections: &Sections, files: &[FileRef<'_>]) {
     {
         let mut descriptions = Vec::new();
         for (index, command) in sections.commands.iter().enumerate() {
+            if let Command::Discard(specs) = command
+                && specs
+                    .iter()
+                    .any(|s| s.common && s.file.text() == "*" && s.exclude.is_empty())
+            {
+                break;
+            }
             if let Command::Output(os) = command
                 && os
                     .body

@@ -1,7 +1,7 @@
 //! Input-section edits mold offers on the command line: `--zero-to-bss`
 //! turns all-zero data into BSS, and `--discard-section` leaves sections of
-//! a given name out. Neither pass runs unless its option was given, so an
-//! ordinary link pays nothing.
+//! a given name out. Script COMMON discards run after resolution and GC.
+//! Each pass returns early unless its option or script rule applies.
 
 use anyhow::Result;
 use rayon::prelude::*;
@@ -14,6 +14,57 @@ use bald_elf_abi::Shdr;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_bin_names::{is_eh_frame_section, name_irrelevant_type, output_name};
+use bald_resolve_types::{Definition, Resolution};
+use bald_script_sections::{Place, Sections};
+
+/// Discard allocated COMMON after GC has selected the live references. The
+/// winning definition still participates in resolution: a strong definition
+/// that superseded a tentative one must survive, as must tentative `-r` output.
+pub fn discard_common(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    script: Option<&Sections>,
+    files: &[FileRef<'_>],
+    discarded: &[Option<Vec<bool>>],
+    resolution: &mut Resolution<'_>,
+) -> Result<()> {
+    if !resolution.has_common
+        || !matches!(
+            script.and_then(Sections::common_place),
+            Some(Place::Discard)
+        )
+    {
+        return Ok(());
+    }
+    let mut changed = false;
+    for global in &mut resolution.globals {
+        if let Definition::Common { size, .. } = global.def {
+            global.def = Definition::DiscardedCommon { size };
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(());
+    }
+    files.par_iter().enumerate().try_for_each(|(fi, file)| -> Result<()> {
+        for (si, section) in file.sections.iter().enumerate() {
+            if section.sh_flags & SHF_ALLOC == 0 || discarded[fi].as_ref().is_some_and(|mask| mask[si]) {
+                continue;
+            }
+            for relocation in file.relas_for(si)? {
+                let Some(local) = (relocation.sym() as usize).checked_sub(file.first_global) else { continue };
+                let Some(&id) = resolution.file_globals[fi].get(local) else { continue };
+                let global = &resolution.globals[id.index()];
+                if matches!(global.def, Definition::DiscardedCommon { .. }) {
+                    return Err(bald_error::invalid_invocation(format!(
+                        "{}: `{}` referenced in section `{}`: defined in discarded section `COMMON'",
+                        file.name, diagnostics.symbol(global.name), String::from_utf8_lossy(file.section_name(section)),
+                    )));
+                }
+            }
+        }
+        Ok(())
+    })
+}
 
 /// `--zero-to-bss`: give every writable data section that holds nothing but
 /// zero bytes and is not relocated the type `SHT_NOBITS`, so the output keeps

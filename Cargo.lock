@@ -1036,6 +1036,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-driver-inputs",
  "bald-elf-reports",
+ "bald-elf-section-edits",
  "bald-gc-mark",
  "bald-gc-pre",
  "bald-gc-why-live",
@@ -1236,12 +1237,15 @@ name = "bald-elf-section-edits"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-names",
+ "bald-resolve-types",
+ "bald-script-sections",
  "rayon",
 ]
 

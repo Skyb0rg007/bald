@@ -102,6 +102,7 @@ impl Env for Probe<'_, '_> {
                 })
             }
             Definition::Absolute(value) => Some(value),
+            Definition::DiscardedCommon { .. } => Some(0),
             Definition::WeakUndef | Definition::DeferredUndef => None,
             _ => Some(self.base),
         }

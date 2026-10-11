@@ -150,7 +150,10 @@ pub fn scan_prepare(
                 && !dynamic_list.is_some_and(|list| {
                     list.matches(
                         g.name,
-                        matches!(g.def, Definition::Common { .. }) || {
+                        matches!(
+                            g.def,
+                            Definition::Common { .. } | Definition::DiscardedCommon { .. }
+                        ) || {
                             match g.def {
                                 Definition::Section(r) => {
                                     files[r.file.index()].symbols[r.sym.index()].sym_type()
@@ -193,7 +196,9 @@ pub fn scan_prepare(
                     // STV_HIDDEN (2) / STV_INTERNAL (1) stay module-internal.
                     matches!(g.visibility(), 0 | 3)
                 }
-                Definition::Common { .. } => matches!(g.visibility(), 0 | 3),
+                Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
+                    matches!(g.visibility(), 0 | 3)
+                }
                 Definition::LinkerDefined
                     if bald_resolve_types::start_stop_suffix(g.name).is_some()
                         || script_defined.contains(g.name) =>
@@ -351,7 +356,9 @@ pub fn scan_prepare(
                     !archive_member_is_excluded(obj.name, exclude_libs)
                         && matches!(g.visibility(), 0 | 3)
                 }
-                Definition::Common { .. } => matches!(g.visibility(), 0 | 3),
+                Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
+                    matches!(g.visibility(), 0 | 3)
+                }
                 _ => false,
             };
             if exported_vis {
@@ -432,7 +439,7 @@ pub fn scan_prepare(
                 Definition::Section(r) => {
                     files[r.file.index()].symbols[r.sym.index()].sym_type() == STT_OBJECT
                 }
-                Definition::Common { .. } => true,
+                Definition::Common { .. } | Definition::DiscardedCommon { .. } => true,
                 _ => false,
             };
             if listed(gidx, is_data) {

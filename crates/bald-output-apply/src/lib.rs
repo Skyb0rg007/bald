@@ -410,10 +410,18 @@ fn apply_relocations_arch<
         }
         if value == 0
             && !is_merge
-            && obj
+            && (obj
                 .sym_real_section(sym_idx)
                 .and_then(|section| file_placements.get(section.index()))
                 .is_some_and(|p| p.out_sec == bald_layout_placement::DROPPED)
+                || (sym_idx >= obj.first_global && {
+                    let id = resolution.file_globals[job.section.file().index()]
+                        [sym_idx - obj.first_global];
+                    matches!(
+                        resolution.globals[id.index()].def,
+                        bald_resolve_types::Definition::DiscardedCommon { .. }
+                    )
+                }))
         {
             if unallocated {
                 a = tombstone;

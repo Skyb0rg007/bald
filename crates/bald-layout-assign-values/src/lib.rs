@@ -390,6 +390,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     origin: None,
                 })
             }
+            Definition::DiscardedCommon { .. } => {
+                global.value = SymbolValue::ZERO;
+                None
+            }
             Definition::WeakUndef => {
                 global.value = SymbolValue::ZERO;
                 // A kept relocation against it needs a name.
