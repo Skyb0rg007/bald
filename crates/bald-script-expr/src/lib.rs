@@ -87,6 +87,24 @@ pub enum BinOp {
     Ge,
 }
 
+/// A section name from a script, or the identity of an actual output section.
+/// Live output descriptions can share a name without sharing a relocation base.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SectionRef {
+    Name(String),
+    Output(u32),
+}
+impl From<&str> for SectionRef {
+    fn from(name: &str) -> Self {
+        Self::Name(name.to_owned())
+    }
+}
+impl From<String> for SectionRef {
+    fn from(name: String) -> Self {
+        Self::Name(name)
+    }
+}
+
 /// What an evaluator needs to answer about the link in progress.
 pub trait Env {
     /// The location counter's current value.
@@ -96,7 +114,7 @@ pub trait Env {
     /// The output section a symbol's value is an offset into, or None for an
     /// absolute symbol. What a name means in an expression depends on it:
     /// inside a section, an absolute symbol reads as a plain number.
-    fn symbol_section(&self, _name: &str) -> Option<String> {
+    fn symbol_section(&self, _name: &str) -> Option<SectionRef> {
         None
     }
     /// `LD_FEATURE("SANE_EXPR")`: numbers outside sections are plain numbers
@@ -111,6 +129,16 @@ pub trait Env {
     }
     /// An output section's address and size, if it has been placed.
     fn section(&self, name: &str) -> Option<(u64, u64)>;
+    /// Resolve a script name to the section whose relocation base it denotes.
+    fn section_identity(&self, name: &str) -> SectionRef {
+        name.into()
+    }
+    fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
+        match section {
+            SectionRef::Name(name) => self.section(name),
+            SectionRef::Output(_) => None,
+        }
+    }
     /// Whether an output section of this name exists at all. A walk that
     /// answers a section it has not reached yet from the previous pass
     /// cannot tell a typo from a forward reference by `section` alone; ld

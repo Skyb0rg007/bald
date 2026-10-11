@@ -66,6 +66,7 @@ fn dot_offsets(script_dots: &[ScriptDot]) -> FxHashMap<AssignId, u64> {
 fn snapshots(outsecs: &[OutputSection]) -> FxHashMap<Vec<u8>, SectionSnapshot> {
     outsecs
         .iter()
+        .filter(|o| o.script_name_primary)
         .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
         .collect()
 }

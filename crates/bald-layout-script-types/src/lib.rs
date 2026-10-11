@@ -277,9 +277,40 @@ pub struct ReplayOut {
 pub struct OutSecs {
     pub secs: Vec<OutputSection>,
     pub by_name: FxHashMap<Vec<u8>, OutputSectionId>,
+    pub by_command: FxHashMap<usize, OutputSectionId>,
 }
 
 impl OutSecs {
+    /// Keep live descriptions distinct, retaining the first name binding for
+    /// ADDR/SIZEOF and ordinary output-section lookups.
+    pub fn get_script_sec(
+        &mut self,
+        name: &[u8],
+        flags: u64,
+        sh_type: u32,
+        command: usize,
+    ) -> OutputSectionId {
+        if let Some(&index) = self.by_command.get(&command) {
+            return index;
+        }
+        let index = match self.by_name.get(name).copied() {
+            Some(previous) if self.secs[previous.index()].script_command.is_some() => {
+                let index = self.add_unique(name, flags & !SHF_GROUP, array_type(name, sh_type));
+                let earlier = Some(command) < self.secs[previous.index()].script_index();
+                self.secs[index.index()].script_name_primary = earlier;
+                if earlier {
+                    self.secs[previous.index()].script_name_primary = false;
+                    self.by_name.insert(name.to_vec(), index);
+                }
+                index
+            }
+            _ => self.get_sec(name, flags, sh_type),
+        };
+        self.secs[index.index()].script_command = std::num::NonZeroU32::new(command as u32 + 1);
+        self.by_command.insert(command, index);
+        index
+    }
+
     /// A section that must stay its own output section (COMDAT group members
     /// under -r): never merged by name, SHF_GROUP retained.
     pub fn add_unique(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
@@ -297,12 +328,7 @@ impl OutSecs {
         // them: a legacy `.ctors` folded into `.init_array` is PROGBITS, and
         // leaving the output section that way would misdescribe a table the
         // runtime walks. bfd does the same.
-        let sh_type = match name {
-            b".init_array" => SHT_INIT_ARRAY,
-            b".fini_array" => SHT_FINI_ARRAY,
-            b".preinit_array" => SHT_PREINIT_ARRAY,
-            _ => sh_type,
-        };
+        let sh_type = array_type(name, sh_type);
         if let Some(&index) = self.by_name.get(name) {
             return index;
         }
@@ -336,6 +362,8 @@ fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
         offset: 0,
         rank: 0,
         merged: false,
+        script_command: None,
+        script_name_primary: true,
     }
 }
 
@@ -377,4 +405,60 @@ pub struct EhFrames {
     /// The input sections whose relocations are out of offset order, in
     /// order: the writer sorts them as the parse did.
     pub unsorted: Vec<InputSectionId>,
+}
+
+/// Script input-spec identity to output-description identity.
+#[derive(Default)]
+pub struct ScriptBindings(Vec<usize>);
+impl ScriptBindings {
+    pub fn new(script: Option<&bald_script_sections::Sections>) -> Self {
+        let Some(script) = script else {
+            return Self::default();
+        };
+        let mut bindings = Vec::new();
+        for (command, description) in script.commands.iter().enumerate() {
+            if script.dropped(command) {
+                continue;
+            }
+            if let bald_script_sections::Command::Output(output) = description {
+                for item in &output.body {
+                    if let bald_script_sections::SecCommand::Input(spec) = item {
+                        let index = spec.rank.get() as usize;
+                        bindings.resize(bindings.len().max(index + 1), usize::MAX);
+                        bindings[index] = command;
+                    }
+                }
+            }
+        }
+        Self(bindings)
+    }
+    pub fn command(&self, spec: bald_script_sections::InputSpecId) -> Option<usize> {
+        self.0
+            .get(spec.get() as usize)
+            .copied()
+            .filter(|&command| command != usize::MAX)
+    }
+}
+
+/// The description belonging to this actual output section.
+pub fn output_description<'a>(
+    script: &'a bald_script_sections::Sections,
+    output: &OutputSection,
+) -> Option<&'a bald_script_sections::OutputSection> {
+    match output
+        .script_index()
+        .and_then(|index| script.commands.get(index))
+    {
+        Some(bald_script_sections::Command::Output(description)) => Some(description),
+        _ => script.output(&output.name),
+    }
+}
+
+fn array_type(name: &[u8], sh_type: u32) -> u32 {
+    match name {
+        b".init_array" => SHT_INIT_ARRAY,
+        b".fini_array" => SHT_FINI_ARRAY,
+        b".preinit_array" => SHT_PREINIT_ARRAY,
+        _ => sh_type,
+    }
 }

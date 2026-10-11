@@ -309,9 +309,22 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             Some(bald_script_sections::Place::Into { name, .. }) => name,
             _ => b".bss",
         };
-        let bss = outsecs.get_sec(cname, SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
+        let command = opts.script.and_then(|script| match script.common_place()? {
+            bald_script_sections::Place::Into { rank, .. } => {
+                bald_layout_script_types::ScriptBindings::new(Some(script)).command(rank)
+            }
+            bald_script_sections::Place::Discard => None,
+        });
+        let bss = match command {
+            Some(command) => {
+                outsecs.get_script_sec(cname, SHF_ALLOC | SHF_WRITE, SHT_NOBITS, command)
+            }
+            None => outsecs.get_sec(cname, SHF_ALLOC | SHF_WRITE, SHT_NOBITS),
+        };
         outsecs.secs[bss.index()].flags |= SHF_ALLOC | SHF_WRITE;
-        if let Some(description) = opts.script.and_then(|script| script.output(cname)) {
+        if let Some(description) = opts.script.and_then(|script| {
+            bald_layout_script_types::output_description(script, &outsecs.secs[bss.index()])
+        }) {
             bald_layout_script_flags::apply(&mut outsecs.secs[bss.index()], description, false);
         }
         common_sec = Some(bss);

@@ -51,7 +51,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         if outsecs[si].flags & SHF_ALLOC == 0 {
             continue;
         }
-        if let Some(os) = sc.output(&outsecs[si].name)
+        if let Some(os) = bald_layout_script_types::output_description(sc, &outsecs[si])
             && !os.phdrs.is_empty()
         {
             current = os

@@ -82,6 +82,8 @@ pub fn plan_sections(
                 offset: 0,
                 rank: 0,
                 merged: false,
+                script_command: None,
+                script_name_primary: true,
             });
             OutputRelocationPlan {
                 section,

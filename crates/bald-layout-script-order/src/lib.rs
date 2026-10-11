@@ -180,8 +180,11 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
             Command::Output(os) if !sc.dropped(ci) => Some((ci as i64, os.name.as_bytes())),
             _ => None,
         })
-        .map(
-            |(ci, name)| match outsecs.iter().find(|o| o.name.as_ref() == name) {
+        .map(|(ci, name)| {
+            match outsecs
+                .iter()
+                .find(|o| o.script_index() == Some(ci as usize))
+            {
                 Some(o) => ScriptSection {
                     command: ci,
                     rank: o.rank,
@@ -199,8 +202,8 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
                         nobits: false,
                     }
                 }
-            },
-        )
+            }
+        })
         .collect();
     outsecs
         .iter()
@@ -210,7 +213,7 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
             let nonalloc = (o.flags & SHF_ALLOC == 0) as u8;
             match script_secs
                 .iter()
-                .find(|section| section.name == o.name.as_ref())
+                .find(|section| Some(section.command as usize) == o.script_index())
             {
                 Some(section) => OrderKey::new(nonalloc, section.command, 0, 0, oi),
                 None if let Some((anchor, position)) = placed[oi as usize] => {
@@ -321,10 +324,15 @@ pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<Ou
         return;
     };
     let mut moved: Vec<OutputSectionId> = Vec::new();
-    for n in &names {
+    for command in sc
+        .commands
+        .iter()
+        .enumerate()
+        .filter_map(|(index, command)| matches!(command, Command::Output(_)).then_some(index))
+    {
         if let Some(p) = order
             .iter()
-            .position(|section| outsecs[section.index()].name.as_ref() == *n)
+            .position(|section| outsecs[section.index()].script_index() == Some(command))
         {
             moved.push(order.remove(p));
         }

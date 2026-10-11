@@ -11,5 +11,7 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-expr = { path = "../bald-script-expr" }
 
+bald-script-sections = { path = "../bald-script-sections" }
+
 [lints]
 workspace = true

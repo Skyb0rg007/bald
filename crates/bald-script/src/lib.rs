@@ -186,7 +186,7 @@ mod tests {
                 _ => None,
             }
         }
-        fn symbol_section(&self, name: &str) -> Option<String> {
+        fn symbol_section(&self, name: &str) -> Option<bald_script_expr::SectionRef> {
             (name == "start").then(|| ".data".into())
         }
         fn section(&self, name: &str) -> Option<(u64, u64)> {

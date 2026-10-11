@@ -431,6 +431,8 @@ mod tests {
                 offset,
                 rank: 0,
                 merged: false,
+                script_command: None,
+                script_name_primary: true,
             });
             offset += size + 512;
         }

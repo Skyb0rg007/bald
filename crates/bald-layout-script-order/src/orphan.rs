@@ -122,7 +122,6 @@ pub fn positions(
     outsecs: &[OutputSection],
     fed: &[bool],
 ) -> Vec<Option<(i64, u32)>> {
-    let find = |name: &[u8]| outsecs.iter().position(|o| o.name.as_ref() == name);
     let commands = &sc.commands;
     let statement_of = |entry: Entry| -> Option<Statement> {
         let (name, body) = match entry {
@@ -149,7 +148,10 @@ pub fn positions(
             sh_type: None,
             inputs: false,
         };
-        let Some(oi) = find(name) else {
+        let Some(oi) = outsecs
+            .iter()
+            .position(|o| matches!(entry, Entry::Command(ci) if o.script_index() == Some(ci)))
+        else {
             return Some(unplaced);
         };
         let o = &outsecs[oi];

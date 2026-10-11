@@ -198,15 +198,24 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     /// the one ld's evaluation of its script expression gave it, else the
     /// section its value falls in, absolute only when nothing contains it
     /// or the script says so.
+    fn section_index(&self, section: &bald_script_expr::SectionRef) -> Option<usize> {
+        match section {
+            bald_script_expr::SectionRef::Name(name) => self
+                .symbols
+                .by_name
+                .get(name.as_bytes())
+                .map(|id| id.index()),
+            bald_script_expr::SectionRef::Output(index) => Some(*index as usize),
+        }
+    }
+
     fn script_symbol_shndx(&self, name: &[u8], value: u64) -> u16 {
         let by_value = || self.section_of_value(value).unwrap_or(SHN_ABS);
         match self.symbols.script_sym_sections.get(name) {
             Some(SymbolSection::Absolute) => SHN_ABS,
             Some(SymbolSection::Section(section) | SymbolSection::DotIn(section)) => self
-                .symbols
-                .by_name
-                .get(section.as_bytes())
-                .and_then(|id| self.prep.sec_shndx.get(id.index()).copied())
+                .section_index(section)
+                .and_then(|index| self.prep.sec_shndx.get(index).copied())
                 .filter(|&shndx| shndx != 0)
                 .unwrap_or_else(by_value),
             Some(SymbolSection::Dot) => by_value(),

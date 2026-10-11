@@ -3152,6 +3152,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-script-expr",
+ "bald-script-sections",
  "rustc-hash",
 ]
 

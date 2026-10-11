@@ -52,7 +52,7 @@ impl ContribRank {
     }
 
     #[inline]
-    const fn spec(self) -> Option<InputSpecId> {
+    pub const fn spec(self) -> Option<InputSpecId> {
         match self.0 {
             Some(encoded) => Some(InputSpecId::from_u32(encoded.get() - 1)),
             None => None,
@@ -475,24 +475,31 @@ pub fn apply_script_order(
             .body
             .iter()
             .any(|c| matches!(c, SecCommand::Assign(a) if a.is_dot()));
-        let idx = match outsecs.by_name.get(os.name.as_bytes()).copied() {
+        let idx = match outsecs.by_command.get(&ci).copied().or_else(|| {
+            outsecs
+                .by_name
+                .get(os.name.as_bytes())
+                .copied()
+                .filter(|index| outsecs.secs[index.index()].script_command.is_none())
+        }) {
             Some(i) => i,
             // A section whose body is nothing but data commands has no input
             // section to have created it, and still exists.
-            None if writes_bytes => outsecs.get_sec(
+            None if writes_bytes => outsecs.get_script_sec(
                 os.name.as_bytes(),
                 bald_layout_script_flags::script_only_flags(os),
                 SHT_PROGBITS,
+                ci,
             ),
             None if reserves => {
-                outsecs.get_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS)
+                outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS, ci)
             }
             None if os
                 .body
                 .iter()
                 .any(|c| matches!(c, SecCommand::Input(s) if Some(s.rank) == common_rank)) =>
             {
-                outsecs.get_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS)
+                outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS, ci)
             }
             // One whose patterns claim sections the linker makes holds
             // them, whether or not an input section came along.
@@ -514,9 +521,11 @@ pub fn apply_script_order(
                     continue;
                 };
                 let flags = claimed.iter().fold(0, |acc, (_, f)| acc | f);
-                outsecs.get_sec(os.name.as_bytes(), flags, linker_made_type(first))
+                outsecs.get_script_sec(os.name.as_bytes(), flags, linker_made_type(first), ci)
             }
         };
+        outsecs.secs[idx.index()].script_command = NonZeroU32::new(ci as u32 + 1);
+        outsecs.by_command.insert(ci, idx);
         let memory_eligible = outsecs.secs[idx.index()].flags & SHF_ALLOC != 0;
         bald_layout_script_flags::apply(&mut outsecs.secs[idx.index()], os, writes_bytes);
         // SUBALIGN and `: ALIGN(n)` are alignments, which ld rounds up to a
@@ -633,31 +642,16 @@ pub fn apply_script_order(
                 ScriptItem::Input { align, .. } => *align > 1,
                 _ => true,
             });
-        // Two descriptions of one name — `.eh_frame` under ONLY_IF_RO and
-        // again under ONLY_IF_RW, as ld's own script writes it — fill one
-        // output section, in the order they appear.
-        match plans.iter_mut().find(|p| p.out_sec == idx) {
-            Some(p) => {
-                p.address_sensitive |= address_sensitive;
-                let base = p.items.len();
-                p.order_groups.extend(
-                    order_groups
-                        .into_iter()
-                        .map(|r| base + r.start..base + r.end),
-                );
-                p.items.append(&mut items);
-            }
-            None => plans.push(ScriptSecPlan {
-                address_sensitive,
-                noload: os.noload,
-                memory_eligible,
-                zero_contents: os.noload && outsecs.secs[idx.index()].flags & SHF_ALLOC == 0,
-                out_sec: idx,
-                subalign,
-                items,
-                order_groups,
-            }),
-        }
+        plans.push(ScriptSecPlan {
+            address_sensitive,
+            noload: os.noload,
+            memory_eligible,
+            zero_contents: os.noload && outsecs.secs[idx.index()].flags & SHF_ALLOC == 0,
+            out_sec: idx,
+            subalign,
+            items,
+            order_groups,
+        });
     }
     // Unnamed contributions go at the end using their own bucket's range.
     for plan in &mut plans {

@@ -43,6 +43,7 @@ pub(super) fn bin<'link>(
     let execstack = opts.execstack;
     let script = opts.script;
     let mut outsecs = OutSecs::default();
+    let bindings = bald_layout_script_types::ScriptBindings::new(opts.script);
     let mut merge_inputs = Vec::new();
     let mut property_inputs = Vec::new();
     let mut riscv_attribute_inputs = Vec::new();
@@ -116,15 +117,11 @@ pub(super) fn bin<'link>(
         );
     }
 
-    // Serial fold: chunk bases, in file order. Chunk names are the
-    // canonical `output_name` constants for almost every section, so a
-    // pointer-identity cache resolves repeat names without hashing them.
-    // It is a fixed direct-mapped table rather than a growing list:
-    // non-canonical names (`.debug_*`, `.comment`, ...) have a distinct
-    // pointer per file that never recurs.
+    // Fold chunks in file order. A fixed pointer cache resolves canonical
+    // names without hashing; per-file custom names never recur in it.
     let mut has_eh_frame = false;
     let mut chunk_places: Vec<&'link [(OutputSectionId, u64)]> = Vec::with_capacity(files.len());
-    let mut fold = || {
+    let mut fold_chunks = |scripted: bool| {
         let mut sec_cache: [(usize, usize, OutputSectionId); SEC_CACHE_SLOTS] =
             [(0, 0, OutputSectionId::from_u32(0)); SEC_CACHE_SLOTS];
         for (fi, fb) in file_bins.iter().enumerate() {
@@ -136,7 +133,11 @@ pub(super) fn bin<'link>(
                 let slot =
                     key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - SEC_CACHE_BITS);
                 let e = &mut sec_cache[slot];
-                let idx = if (e.0, e.1) == key {
+                let idx = if scripted
+                    && let Some(command) = c.rank.spec().and_then(|spec| bindings.command(spec))
+                {
+                    outsecs.get_script_sec(c.name, c.first_flags, c.sh_type, command)
+                } else if (e.0, e.1) == key {
                     e.2
                 } else {
                     let idx = outsecs.get_sec(c.name, c.first_flags, c.sh_type);
@@ -171,6 +172,10 @@ pub(super) fn bin<'link>(
                 }
             }
         }
+    };
+    let mut fold = || match script {
+        None => fold_chunks(false),
+        Some(_) => fold_chunks(true),
     };
     let prescanned: Option<PreDedup<'link>> = match prescanned_in {
         Some(MergePreparation::Skip | MergePreparation::Deferred) => {

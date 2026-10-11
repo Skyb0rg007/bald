@@ -516,6 +516,7 @@ pub fn prepare<'link>(
     let OutSecs {
         secs: mut outsecs,
         mut by_name,
+        by_command: _,
     } = outsecs;
     // `--start-stop` markers spelled differently from their section find
     // it under their own suffix too.

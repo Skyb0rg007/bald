@@ -5,7 +5,7 @@
 //! `size = . - start;` (two offsets into one section, so a number) lands
 //! `size` bytes into it too. This is ld's ldexp.c, rule for rule.
 
-use crate::{BinOp, ConstantKind, Env, Expr};
+use crate::{BinOp, ConstantKind, Env, Expr, SectionRef};
 
 /// What a value is relative to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,7 +13,7 @@ enum Base {
     /// A plain number: relative to whatever section takes it.
     Number,
     Absolute,
-    Section(String),
+    Section(SectionRef),
 }
 
 #[derive(Clone, Debug)]
@@ -30,9 +30,9 @@ pub enum SymbolSection {
     /// point in the image once the link is done (`Dot` until that section
     /// is known, then `DotIn`). Until then it reads as absolute.
     Dot,
-    DotIn(String),
+    DotIn(SectionRef),
     /// Relative to this output section.
-    Section(String),
+    Section(SectionRef),
 }
 
 type Error = bald_error::Diagnostic;
@@ -42,7 +42,7 @@ struct Evaluator<'a> {
     /// The output section whose body the expression stands in; None for
     /// one outside every section (and for addresses and data commands,
     /// which ld evaluates the same way).
-    section: Option<&'a str>,
+    section: Option<&'a SectionRef>,
     sane: bool,
     /// The value came from `.`-like operands (ld's `rel_from_abs`).
     from_dot: bool,
@@ -58,8 +58,8 @@ pub fn align_n(value: u64, align: u64) -> u64 {
 }
 
 impl Evaluator<'_> {
-    fn vma(&self, section: &str) -> u64 {
-        self.env.section(section).map_or(0, |(addr, _)| addr)
+    fn vma(&self, section: &SectionRef) -> u64 {
+        self.env.section_ref(section).map_or(0, |(addr, _)| addr)
     }
 
     fn absolute(&self, v: &Val) -> u64 {
@@ -91,7 +91,7 @@ impl Evaluator<'_> {
         match self.section {
             Some(section) => Val {
                 value: value.wrapping_sub(self.vma(section)),
-                base: Base::Section(section.to_string()),
+                base: Base::Section(section.clone()),
             },
             None => Val {
                 value,
@@ -215,7 +215,7 @@ impl Evaluator<'_> {
                 }
                 Val {
                     value: 0,
-                    base: Base::Section(name.clone()),
+                    base: Base::Section(env.section_identity(name)),
                 }
             }
             Expr::LoadAddr(name) => Val {
@@ -346,7 +346,11 @@ impl Evaluator<'_> {
     }
 }
 
-fn evaluate(e: &Expr, env: &dyn Env, section: Option<&str>) -> Result<(u64, SymbolSection), Error> {
+fn evaluate(
+    e: &Expr,
+    env: &dyn Env,
+    section: Option<&SectionRef>,
+) -> Result<(u64, SymbolSection), Error> {
     let mut evaluator = Evaluator {
         env,
         section,
@@ -357,7 +361,7 @@ fn evaluate(e: &Expr, env: &dyn Env, section: Option<&str>) -> Result<(u64, Symb
     let value = evaluator.absolute(&v);
     let symbol_section = match (v.base, section) {
         (Base::Section(s), _) => SymbolSection::Section(s),
-        (Base::Number, Some(s)) => SymbolSection::Section(s.to_string()),
+        (Base::Number, Some(s)) => SymbolSection::Section(s.clone()),
         (Base::Absolute, _) | (Base::Number, None) if evaluator.from_dot => SymbolSection::Dot,
         _ => SymbolSection::Absolute,
     };
@@ -372,6 +376,19 @@ pub fn eval_in(
     e: &Expr,
     env: &dyn Env,
     section: Option<&str>,
+) -> bald_error::Result<(u64, SymbolSection)> {
+    eval_in_section(
+        e,
+        env,
+        section.map(|name| env.section_identity(name)).as_ref(),
+    )
+}
+
+/// Evaluate in a particular output description, including duplicate names.
+pub fn eval_in_section(
+    e: &Expr,
+    env: &dyn Env,
+    section: Option<&SectionRef>,
 ) -> bald_error::Result<(u64, SymbolSection)> {
     evaluate(e, env, section).map_err(|diagnostic| {
         bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)

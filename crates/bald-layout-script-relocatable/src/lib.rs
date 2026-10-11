@@ -111,6 +111,7 @@ pub fn assign(
         common_block = pass.replayed.bases.commons;
         let next: FxHashMap<Vec<u8>, SectionSnapshot> = outsecs
             .iter()
+            .filter(|o| o.script_name_primary)
             .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
             .collect();
         let settled = common_settled

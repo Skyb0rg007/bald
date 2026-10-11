@@ -2942,3 +2942,433 @@ fn insert_nonallocated_fixed_offsets_keep_data_and_fill_sites() {
         expected = Some(observed);
     }
 }
+
+/// Snapshot every section bearing a name, including each distinct contents block.
+fn repeated_section_snapshots(
+    path: &Path,
+    name: &str,
+) -> Vec<(String, u64, u64, String, u64, Vec<String>)> {
+    let mut result: Vec<_> = readelf_ok(&["-SW"], path)
+        .lines()
+        .filter_map(|line| {
+            let close = line.find(']')?;
+            let fields: Vec<_> = line[close + 1..].split_whitespace().collect();
+            if fields.first().copied() != Some(name) {
+                return None;
+            }
+            let index = line[..close].trim().trim_start_matches('[').trim();
+            let flags = fields[6];
+            let flags = if flags.chars().all(|c| c.is_ascii_alphabetic()) {
+                flags
+            } else {
+                ""
+            };
+            let dump = readelf_ok(&["-x", index], path);
+            let bytes = dump
+                .lines()
+                .filter(|line| line.trim_start().starts_with("0x"))
+                .map(|line| {
+                    line.split_whitespace()
+                        .skip(1)
+                        .take_while(|word| {
+                            word.len().is_multiple_of(2)
+                                && word.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                        .collect()
+                })
+                .collect();
+            Some((
+                fields[1].into(),
+                u64::from_str_radix(fields[2], 16).unwrap(),
+                u64::from_str_radix(fields[4], 16).unwrap(),
+                flags.into(),
+                fields.last().unwrap().parse().unwrap(),
+                bytes,
+            ))
+        })
+        .collect();
+    result.sort();
+    result
+}
+
+/// Compare a symbol's actual section identity, allowing unrelated section indices to differ.
+fn script_symbol_snapshot(path: &Path, name: &str) -> (u64, String, String, String) {
+    let symbols = readelf_ok(&["-sW"], path);
+    let fields: Vec<_> = symbols
+        .lines()
+        .find(|line| line.split_whitespace().last() == Some(name))
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    let section = if let Ok(index) = fields[6].parse::<usize>() {
+        let sections = readelf_ok(&["-SW"], path);
+        let names: Vec<_> = sections
+            .lines()
+            .filter_map(|line| {
+                let close = line.find(']')?;
+                let index = line[..close]
+                    .trim()
+                    .trim_start_matches('[')
+                    .trim()
+                    .parse::<usize>()
+                    .ok()?;
+                let name = line[close + 1..].split_whitespace().next()?;
+                Some((index, name))
+            })
+            .collect();
+        let section_name = names.iter().find(|&&(i, _)| i == index).unwrap().1;
+        let description = ["begin1", "begin2"]
+            .into_iter()
+            .find(|name| {
+                symbols.lines().any(|line| {
+                    let fields: Vec<_> = line.split_whitespace().collect();
+                    fields.last().copied() == Some(*name)
+                        && fields
+                            .get(6)
+                            .is_some_and(|field| field.parse::<usize>() == Ok(index))
+                })
+            })
+            .unwrap_or("");
+        format!("{section_name}:{description}")
+    } else {
+        fields[6].into()
+    };
+    (
+        u64::from_str_radix(fields[1], 16).unwrap(),
+        fields[4].into(),
+        fields[5].into(),
+        section,
+    )
+}
+
+#[test]
+fn repeated_live_output_descriptions_preserve_boundaries_and_symbol_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    // Reverse input order ensures identities come from the script, not encounter order.
+    let object = t.obj("repeated.s", ".text\n.global _start\n_start: ret\n.section .two,\"aw\"\n.global marker2\nmarker2: .byte 4,5\n.section .one,\"aw\"\n.global marker1\nmarker1: .byte 1,2,3\n", &[]);
+    let common_object = t.obj("repeated-common.s", ".comm arena,5,4\n", &[]);
+    for partial in [false, true] {
+        for (kind1, kind2, address1, address2, common1, common2) in [
+            ("", "", "", "", "", ""),
+            ("", "", "0x9001", "0xa003", "", ""),
+            ("(INFO)", "(INFO)", "0x9001", "0xa003", "", ""),
+            ("(NOLOAD)", "", "", "", "", ""),
+            ("", "(NOLOAD)", "", "", "", ""),
+            ("(INFO)", "", "", "", "", ""),
+            ("", "(INFO)", "", "", "", ""),
+            ("", "", "", "", "*(COMMON)", ""),
+            ("", "", "", "", "", "*(COMMON)"),
+            ("", "", "", "", "BYTE(0xaa);", "BYTE(0xbb);"),
+        ] {
+            let script = write_file(
+                &t,
+                "repeated.ld",
+                format!(
+                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .storage {address1} {kind1} : {{ begin1 = .; *(.one) {common1} end1 = .; }} middle = ABSOLUTE(.); .storage {address2} {kind2} : {{ begin2 = .; *(.two) {common2} end2 = .; }} finish = ABSOLUTE(.); distance = end2 - begin2; /DISCARD/ : {{ *(.data .bss) }} }}"
+                ),
+            );
+            let mut expected = None;
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let output = t.path("repeated.out");
+                let mut command = std::process::Command::new(&linker);
+                if partial {
+                    command.arg("-r");
+                }
+                command.arg("-T").arg(&script).arg(&object);
+                if common1 == "*(COMMON)" || common2 == "*(COMMON)" {
+                    command.arg(&common_object);
+                }
+                assert_success(&command.arg("-o").arg(&output).output().unwrap());
+                let observed = (
+                    repeated_section_snapshots(&output, ".storage"),
+                    [
+                        "begin1", "end1", "middle", "begin2", "end2", "finish", "distance",
+                        "marker1", "marker2",
+                    ]
+                    .map(|name| script_symbol_snapshot(&output, name)),
+                );
+                if let Some(previous) = &expected {
+                    assert_eq!(
+                        &observed, previous,
+                        "{partial} {kind1} {kind2} {address1} {address2} {common1} {common2}"
+                    );
+                }
+                expected = Some(observed);
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_descriptions_keep_relocation_targets_and_noload_routes_distinct() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj("repeated-relocs.s", ".text\n.global _start\n_start: ret\n.section .one,\"aw\"\n.global marker1\nmarker1: .quad marker2,alias2\n.section .two,\"aw\"\n.global marker2\nmarker2: .quad marker1\n", &[]);
+    let script = write_file(
+        &t,
+        "repeated-relocs.ld",
+        "SECTIONS { .text 0x8000 : { *(.text) } .storage : { begin1 = .; *(.one) end1 = .; } middle = ABSOLUTE(.); .storage : { begin2 = .; *(.two) alias2 = marker2; end2 = .; } finish = ABSOLUTE(.); named = ADDR(.storage); named_size = SIZEOF(.storage); named_load = LOADADDR(.storage); }",
+    );
+    for (partial, override_address) in [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let mut expected = None;
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("repeated-relocs.out");
+            let mut command = std::process::Command::new(&linker);
+            if override_address {
+                command.arg("--section-start=.storage=0x9001");
+            }
+            if partial {
+                command.arg("-r");
+            }
+            assert_success(
+                &command
+                    .arg("-T")
+                    .arg(&script)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&output)
+                    .output()
+                    .unwrap(),
+            );
+            let observed = (
+                repeated_section_snapshots(&output, ".storage"),
+                [
+                    "marker1",
+                    "marker2",
+                    "alias2",
+                    "named",
+                    "named_size",
+                    "named_load",
+                ]
+                .map(|name| script_symbol_snapshot(&output, name)),
+            );
+            if let Some(previous) = &expected {
+                assert_eq!(&observed, previous);
+            }
+            expected = Some(observed);
+            if partial {
+                let final_output = t.path("repeated-relocs-final.out");
+                assert_success(
+                    &std::process::Command::new(ld)
+                        .arg(&output)
+                        .arg("-o")
+                        .arg(&final_output)
+                        .output()
+                        .unwrap(),
+                );
+                assert_eq!(sym(&final_output, "alias2"), sym(&final_output, "marker2"));
+                let bytes = contents(&final_output, ".storage");
+                assert_eq!(
+                    u64::from_le_bytes(bytes[..8].try_into().unwrap()),
+                    sym(&final_output, "marker2")
+                );
+                assert_eq!(
+                    u64::from_le_bytes(bytes[8..16].try_into().unwrap()),
+                    sym(&final_output, "alias2")
+                );
+                assert_eq!(
+                    u64::from_le_bytes(bytes[16..24].try_into().unwrap()),
+                    sym(&final_output, "marker1")
+                );
+            }
+        }
+    }
+    let undefined = t.obj("repeated-undefined.s", ".text\n.global _start\n_start: ret\n.section .one,\"aw\"\n.quad missing_one\n.section .two,\"aw\"\n.quad missing_two\n", &[]);
+    for suppressed in ["one", "two"] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let script = write_file(
+                &t,
+                "repeated-undefined.ld",
+                format!(
+                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .storage {} : {{ *(.one) }} .storage {} : {{ *(.two) }} }}",
+                    if suppressed == "one" { "(NOLOAD)" } else { "" },
+                    if suppressed == "two" { "(NOLOAD)" } else { "" }
+                ),
+            );
+            let result = std::process::Command::new(linker)
+                .arg("-T")
+                .arg(script)
+                .arg(&undefined)
+                .arg("-o")
+                .arg(t.path("undefined.out"))
+                .output()
+                .unwrap();
+            assert!(!result.status.success());
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert!(!error.contains(&format!("missing_{suppressed}")), "{error}");
+            assert!(
+                error.contains(if suppressed == "one" {
+                    "missing_two"
+                } else {
+                    "missing_one"
+                }),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_descriptions_preserve_load_addresses_and_declared_segments() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj("repeated-regions.s", ".text\n.global _start\n_start: ret\n.section .two,\"aw\"\n.byte 4,5\n.section .one,\"aw\"\n.byte 1,2,3\n", &[]);
+    let script = write_file(
+        &t,
+        "repeated-regions.ld",
+        "MEMORY { rom (rx) : ORIGIN = 0x8000, LENGTH = 0x1000 ram1 (rw) : ORIGIN = 0x9000, LENGTH = 0x1000 ram2 (rw) : ORIGIN = 0xa000, LENGTH = 0x1000 } PHDRS { code PT_LOAD FLAGS(5); first PT_LOAD FLAGS(4); second PT_LOAD FLAGS(6); } SECTIONS { .text : { *(.text) } >rom :code .storage : { begin1 = .; *(.one) end1 = .; } >ram1 AT>rom :first middle = ABSOLUTE(.); .storage : { begin2 = .; *(.two) end2 = .; } >ram2 AT>rom :second finish = ABSOLUTE(.); load1 = LOADADDR(.storage); }",
+    );
+    let mut expected = None;
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        let output = t.path("repeated-regions.out");
+        assert_success(
+            &std::process::Command::new(linker)
+                .arg("-T")
+                .arg(&script)
+                .arg(&object)
+                .arg("-o")
+                .arg(&output)
+                .output()
+                .unwrap(),
+        );
+        let headers = readelf_ok(&["-lW"], &output);
+        let segments: Vec<Vec<String>> = headers
+            .lines()
+            .filter(|line| line.trim_start().starts_with("LOAD "))
+            .map(|line| line.split_whitespace().skip(2).map(str::to_owned).collect())
+            .collect();
+        let observed = (
+            repeated_section_snapshots(&output, ".storage"),
+            [
+                "begin1", "end1", "middle", "begin2", "end2", "finish", "load1",
+            ]
+            .map(|name| script_symbol_snapshot(&output, name)),
+            segments,
+        );
+        if let Some(previous) = &expected {
+            assert_eq!(&observed, previous);
+        }
+        expected = Some(observed);
+    }
+}
+
+#[test]
+fn parallel_binning_preserves_repeated_output_description_identity() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let mut source = String::from(".text\n.global _start\n_start: ret\n");
+    for family in ["two", "one"] {
+        for index in 0..4096 {
+            source.push_str(&format!(
+                ".section .{family}.{index},\"aw\"\n.byte {}\n",
+                index % 256
+            ));
+        }
+    }
+    let object = t.obj("parallel-repeated.s", &source, &[]);
+    for insert in [false, true] {
+        let script = write_file(
+            &t,
+            "parallel-repeated.ld",
+            format!(
+                "SECTIONS {{ {} .storage : {{ begin1 = .; *(.one.*) end1 = .; }} middle = ABSOLUTE(.); .storage : {{ begin2 = .; *(.two.*) end2 = .; }} finish = ABSOLUTE(.); }} {}",
+                if insert {
+                    ""
+                } else {
+                    ".text 0x8000 : { *(.text) }"
+                },
+                if insert { "INSERT AFTER .text;" } else { "" }
+            ),
+        );
+        let mut expected = None;
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            let output = t.path("parallel-repeated.out");
+            assert_success(
+                &std::process::Command::new(linker)
+                    .args(["-z", "noseparate-code"])
+                    .arg("-T")
+                    .arg(&script)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&output)
+                    .output()
+                    .unwrap(),
+            );
+            let observed = (
+                repeated_section_snapshots(&output, ".storage")
+                    .into_iter()
+                    .map(|(ty, _, size, flags, align, bytes)| (ty, size, flags, align, bytes))
+                    .collect::<Vec<_>>(),
+                [
+                    sym(&output, "end1") - sym(&output, "begin1"),
+                    sym(&output, "end2") - sym(&output, "begin2"),
+                    sym(&output, "begin2") - sym(&output, "begin1"),
+                    sym(&output, "middle") - sym(&output, "begin1"),
+                    sym(&output, "finish") - sym(&output, "begin1"),
+                ],
+            );
+            if let Some(previous) = &expected {
+                assert_eq!(&observed, previous);
+            }
+            expected = Some(observed);
+        }
+    }
+}
+
+#[test]
+fn repeated_array_descriptions_keep_their_runtime_section_type() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let object = t.obj("repeated-array.s", ".text\n.global _start\n_start: ret\n.section .one,\"aw\"\n.quad 1\n.section .two,\"aw\"\n.quad 2\n", &[]);
+    for name in [".init_array", ".fini_array", ".preinit_array"] {
+        for partial in [false, true] {
+            let script = write_file(
+                &t,
+                "repeated-array.ld",
+                format!(
+                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {name} : {{ *(.one) }} {name} : {{ *(.two) }} }}"
+                ),
+            );
+            let mut expected = None;
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                let output = t.path("repeated-array.out");
+                let mut command = std::process::Command::new(linker);
+                if partial {
+                    command.arg("-r");
+                }
+                assert_success(
+                    &command
+                        .arg("-T")
+                        .arg(&script)
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&output)
+                        .output()
+                        .unwrap(),
+                );
+                let observed = repeated_section_snapshots(&output, name);
+                if let Some(previous) = &expected {
+                    assert_eq!(&observed, previous);
+                }
+                expected = Some(observed);
+            }
+        }
+    }
+}

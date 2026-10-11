@@ -83,6 +83,8 @@ pub struct OutputSection {
     pub name: Box<[u8]>,
     pub flags: u64,
     pub sh_type: u32,
+    /// Script command index plus one; names alone do not identify descriptions.
+    pub script_command: Option<std::num::NonZeroU32>,
     pub align: u64,
     pub size: u64,
     /// Fixed record size for SHF_MERGE inputs. Only a relocatable output
@@ -103,9 +105,16 @@ pub struct OutputSection {
     /// Whether a script's merged block lies in it: its inputs' placements
     /// then name fragment maps, not the section.
     pub merged: bool,
+    /// The first live description of this name, used by named script expressions.
+    pub script_name_primary: bool,
 }
 
 impl OutputSection {
+    pub fn script_index(&self) -> Option<usize> {
+        self.script_command
+            .map(|command| (command.get() - 1) as usize)
+    }
+
     pub fn is_nobits(&self) -> bool {
         self.sh_type == SHT_NOBITS
     }

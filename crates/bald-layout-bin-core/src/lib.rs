@@ -62,11 +62,8 @@ pub struct MergeGc<'a, 'link> {
     pub merge_roots: Option<&'a [bald_layout_merge_types::MergeRoot]>,
 }
 
-/// Classify input sections, fold them into output sections, and scatter their
-/// final placements. Large ordinary links use the parallel implementation;
-/// small, relocatable, `--unique` and `-z keep-text-section-prefix` links use
-/// the serial one, the only one that names output sections other than by
-/// the fixed rule every ordinary link follows.
+/// Classify, fold, and scatter placements. Large ordinary links bin in
+/// parallel; small, relocatable, and --unique links bin serially.
 #[expect(
     clippy::too_many_arguments,
     reason = "the binning phase boundary has eight independent narrow inputs"

@@ -193,6 +193,8 @@ mod tests {
             offset: addr,
             rank: 0,
             merged: false,
+            script_command: None,
+            script_name_primary: true,
         }
     }
 

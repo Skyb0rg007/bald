@@ -328,7 +328,7 @@ impl LayoutEnv<'_> {
         self.outsecs
             .iter()
             .zip(self.placed)
-            .find(|(o, p)| **p && o.name.as_ref() == name.as_bytes())
+            .find(|(o, p)| **p && o.script_name_primary && o.name.as_ref() == name.as_bytes())
             .map(|(o, _)| o)
     }
 }
@@ -379,7 +379,7 @@ impl Env for LayoutEnv<'_> {
             || self.syms.contains_key(name)
             || self.objsyms.contains_key(name)
     }
-    fn symbol_section(&self, name: &str) -> Option<String> {
+    fn symbol_section(&self, name: &str) -> Option<bald_script_expr::SectionRef> {
         let relative = |section: &SymbolSection| match section {
             SymbolSection::Section(name) => Some(name.clone()),
             SymbolSection::Absolute | SymbolSection::Dot | SymbolSection::DotIn(_) => None,
@@ -398,12 +398,39 @@ impl Env for LayoutEnv<'_> {
         match self.objsyms.get(name.as_bytes())? {
             ObjSym::Abs(_) => None,
             ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } => {
-                Some(String::from_utf8_lossy(&self.outsecs[sec.index()].name).into_owned())
+                Some(bald_script_expr::SectionRef::Output(sec.index() as u32))
             }
         }
     }
     fn sane_expr(&self) -> bool {
         self.sc.sane_expr()
+    }
+    fn section_identity(&self, name: &str) -> bald_script_expr::SectionRef {
+        self.outsecs
+            .iter()
+            .position(|output| {
+                output.script_name_primary && output.name.as_ref() == name.as_bytes()
+            })
+            .map_or_else(
+                || name.into(),
+                |index| bald_script_expr::SectionRef::Output(index as u32),
+            )
+    }
+    fn section_ref(&self, section: &bald_script_expr::SectionRef) -> Option<(u64, u64)> {
+        match section {
+            bald_script_expr::SectionRef::Name(name) => self.section(name),
+            bald_script_expr::SectionRef::Output(index) => {
+                self.outsecs.get(*index as usize).map(|output| {
+                    match self
+                        .empty
+                        .made_align(&String::from_utf8_lossy(&output.name))
+                    {
+                        Some(align) if output.size == 0 => (output.addr.next_multiple_of(align), 0),
+                        _ => (output.addr, output.size),
+                    }
+                })
+            }
+        }
     }
     fn section(&self, name: &str) -> Option<(u64, u64)> {
         self.placed_section(name)
@@ -757,4 +784,12 @@ pub fn object_symbols(
             Some((name.as_bytes().to_vec(), value))
         })
         .collect()
+}
+
+pub fn region_index(sections: &Sections, regions: &[Region], name: &str) -> Result<usize> {
+    let resolved = sections.region_of(name);
+    regions
+        .iter()
+        .position(|region| region.name == resolved)
+        .ok_or_else(|| anyhow::anyhow!("linker script: no memory region `{name}`"))
 }

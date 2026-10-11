@@ -56,7 +56,9 @@ pub fn has_noload(script: &Sections) -> bool {
 /// Does the script suppress the relocations in this input section?
 pub fn input_relocations_discarded(script: &Sections, file: &str, name: &[u8], flags: u64) -> bool {
     match script.place(file, name, flags) {
-        Some(Place::Into { name, .. }) => script.output(name).is_some_and(|o| o.noload),
+        Some(Place::Into { rank, .. }) => script.commands.iter().enumerate().any(|(index, command)| {
+            matches!(command, Command::Output(output) if !script.dropped(index) && output.noload && output.body.iter().any(|item| matches!(item, SecCommand::Input(spec) if spec.rank == rank)))
+        }),
         Some(Place::Discard) => true,
         _ => false,
     }

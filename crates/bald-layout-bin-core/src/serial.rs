@@ -38,6 +38,7 @@ pub(super) fn bin<'link>(
     let script = opts.script;
     let naming = OrphanNaming::of(opts.keep_text_section_prefix, script);
     let mut outsecs = OutSecs::default();
+    let bindings = bald_layout_script_types::ScriptBindings::new(opts.script);
     let mut merge_inputs = Vec::new();
     let mut property_inputs = Vec::new();
     let mut riscv_attribute_inputs = Vec::new();
@@ -181,13 +182,9 @@ pub(super) fn bin<'link>(
                 has_eh_frame = true;
                 continue;
             }
-            // A relocatable output is an input to a later link, and every
-            // input section name it collapses is granularity that link can
-            // never get back (a later --gc-sections could no longer drop
-            // `.text.dead` alone). GNU ld merges only exactly-equal names in
-            // -r. `--relocatable-merge-sections` asks for the final link's
-            // names anyway, as mold does: a mergeable section keeps its own,
-            // or on `.rodata.*` the name of its record class.
+            // -r preserves names for a later link's section GC. With
+            // --relocatable-merge-sections, use final-link names, retaining
+            // merge-section names or the .rodata record-class name.
             let mut name = if !relocatable {
                 scripted_orphan_name(obj.name, in_name, shdr, naming)
             } else if !opts.relocatable_merge_sections {
@@ -203,8 +200,7 @@ pub(super) fn bin<'link>(
             } else {
                 output_name_from(obj.name, in_name)
             };
-            // A SECTIONS command decides where this section goes; only the
-            // sections it never names fall back to the rule above.
+            // Claimed inputs follow the script; orphans keep the default name.
             let mut rank = ContribRank::ORPHAN;
             if let Some(bald_script_sections::Place::Into {
                 name: into,
@@ -228,12 +224,8 @@ pub(super) fn bin<'link>(
             if shdr.sh_flags & SHF_LINK_ORDER != 0 {
                 link_order_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
             }
-            // Bare `--unique`: an orphan input section gets an output
-            // section to itself. Under a SECTIONS command an orphan is what
-            // the script did not name; without one it is what ld's built-in
-            // script does not name, which is the same question asked of a
-            // script nobody wrote down.
-            // Lazy: answering walks the default script's name table.
+            // Bare --unique keeps each orphan distinct. Check lazily because
+            // without a script this walks the default script's name table.
             let orphan = || {
                 if script.is_some() {
                     script_place.is_none()
@@ -247,16 +239,20 @@ pub(super) fn bin<'link>(
             {
                 outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type)
             } else {
-                outsecs.get_sec(name, shdr.sh_flags, shdr.sh_type)
+                match rank.spec().and_then(|spec| bindings.command(spec)) {
+                    Some(command) => {
+                        outsecs.get_script_sec(name, shdr.sh_flags, shdr.sh_type, command)
+                    }
+                    None => outsecs.get_sec(name, shdr.sh_flags, shdr.sh_type),
+                }
             };
             let osec = &mut outsecs.secs[idx.index()];
             // Merge flags; a NOBITS output section becomes PROGBITS if any
             // contributor has file contents.
             osec.flags |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
             if relocatable {
-                // Everything else a contributor declared travels too, so the
-                // final link can still merge, e.g., SHF_MERGE|SHF_STRINGS
-                // sections with their entsize (not SHF_COMPRESSED: decompressed).
+                // Retain contributor flags and entsize for the final link,
+                // excluding SHF_COMPRESSED because the contents are decompressed.
                 osec.flags |= shdr.sh_flags & !bald_elf_types::SHF_COMPRESSED;
                 osec.entsize = osec.entsize.max(shdr.sh_entsize);
             }

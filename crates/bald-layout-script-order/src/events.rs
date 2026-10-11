@@ -13,12 +13,7 @@ pub fn events(
     anchors: &[i64],
 ) -> Vec<Event> {
     let commands = &sections.commands;
-    let output_command = |name: &[u8]| {
-        commands.iter().enumerate().position(|(index, command)| {
-            matches!(command, Command::Output(output) if output.name.as_bytes() == name)
-                && !sections.dropped(index)
-        })
-    };
+    let output_command = |output: &OutputSection| output.script_index();
     // INSERT's trailing commands belong at the insertion point, before the
     // ordinary sections that follow it, even when every described section
     // is nonallocated and thus appears at the physical end of the file.
@@ -27,7 +22,7 @@ pub fn events(
             .iter()
             .rposition(|section| {
                 let output = &outsecs[section.index()];
-                output.flags & SHF_ALLOC != 0 && output_command(&output.name).is_some()
+                output.flags & SHF_ALLOC != 0 && output_command(output).is_some()
             })
             .map(|position| position + 1)
             .or_else(|| {
@@ -36,7 +31,7 @@ pub fn events(
                     .rposition(|section| {
                         let output = &outsecs[section.index()];
                         if insert.section.is_empty() {
-                            output.flags & SHF_ALLOC != 0 && output_command(&output.name).is_none()
+                            output.flags & SHF_ALLOC != 0 && output_command(output).is_none()
                         } else {
                             output.name.as_ref() == insert.section.as_bytes()
                         }
@@ -51,12 +46,15 @@ pub fn events(
         .iter()
         .filter_map(|section| {
             let index = section.index();
-            (outsecs[index].flags & SHF_ALLOC == 0).then_some((outsecs[index].name.as_ref(), index))
+            outsecs[index]
+                .script_index()
+                .filter(|_| outsecs[index].flags & SHF_ALLOC == 0)
+                .map(|command| (command, index))
         })
         .collect();
     let mut command_event = |command| match &commands[command] {
-        Command::Output(output) => nonallocated
-            .remove(output.name.as_bytes())
+        Command::Output(_) => nonallocated
+            .remove(&command)
             .map_or(Event::Command(command), |section| {
                 Event::Section(section, Some(command))
             }),
@@ -77,7 +75,7 @@ pub fn events(
         if outsecs[section].flags & SHF_ALLOC == 0 {
             continue;
         }
-        match output_command(&outsecs[section].name) {
+        match output_command(&outsecs[section]) {
             Some(position) => {
                 while command_index < position {
                     events.push(command_event(command_index));
