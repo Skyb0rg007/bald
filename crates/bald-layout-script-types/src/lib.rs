@@ -541,11 +541,11 @@ pub fn update_attribute_flags(
 ) -> bool {
     if !plan.items.iter().any(|item| {
         matches!(item, ScriptItem::Synthetic { name }
-            if matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")
-                && made.iter().any(|input| input.name == *name))
+            if matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes"))
     }) {
         return false;
     }
+    let description = output_description(script, output);
     let mut flags = 0;
     let mut payload = 0;
     let mut attribute_type = None;
@@ -571,8 +571,7 @@ pub fn update_attribute_flags(
             }
             ScriptItem::Input { .. } | ScriptItem::Commons { .. } | ScriptItem::Merged { .. } => {
                 if let Some(sh_type) = attribute_type
-                    && !output_description(script, output)
-                        .is_some_and(|description| description.noload)
+                    && !description.is_some_and(|description| description.noload)
                 {
                     output.sh_type = sh_type;
                 }
@@ -581,14 +580,17 @@ pub fn update_attribute_flags(
             _ => {}
         }
     }
+    let Some(attribute_type) = attribute_type else {
+        return false;
+    };
     if output.size > payload {
         flags |= SHF_ALLOC;
     }
-    if output_description(script, output).is_some_and(|description| description.nonalloc) {
+    if description.is_some_and(|description| description.nonalloc) {
         flags &= !SHF_ALLOC;
     }
     output.flags = flags;
-    if let Some(description) = output_description(script, output) {
+    if let Some(description) = description {
         if description.noload {
             output.sh_type = if flags & SHF_ALLOC == 0 {
                 bald_elf_types::SHT_PROGBITS
@@ -596,21 +598,7 @@ pub fn update_attribute_flags(
                 bald_elf_types::SHT_NOBITS
             };
         } else if description.nonalloc {
-            output.sh_type = made
-                .iter()
-                .find(|input| {
-                    matches!(
-                        input.name,
-                        b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes"
-                    )
-                })
-                .map_or(output.sh_type, |input| {
-                    if input.name == b".gnu.attributes" {
-                        0x6fff_fff5
-                    } else {
-                        bald_elf_types::SHT_RISCV_ATTRIBUTES
-                    }
-                });
+            output.sh_type = attribute_type;
         }
     }
     true
