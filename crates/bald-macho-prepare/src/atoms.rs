@@ -53,7 +53,11 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
             unwind_edges: None,
         };
     }
-    bald_macho_atoms::split_atoms(objects);
+    if opts.icf == IcfMode::All && !opts.dead_strip && !opts.ordered && !opts.incremental {
+        bald_macho_atoms::split_icf_atoms(objects);
+    } else {
+        bald_macho_atoms::split_atoms(objects);
+    }
     bald_macho_eh_prune::implicit::explicit_frame_pointers(objects);
     Split {
         literal_folds: if opts.deduplicate_strings == Some(false) {

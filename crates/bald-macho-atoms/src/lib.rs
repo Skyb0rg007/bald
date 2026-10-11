@@ -142,7 +142,16 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
     // Each object splits independently.
     objects
         .par_iter_mut()
-        .for_each(|object| split_object(object, None));
+        .for_each(|object| split_object(object, None, false));
+}
+
+/// Full code folding needs code atoms, but can borrow intact exception
+/// tables. Avoid their data fragments when no stripping, ordering or patch
+/// slots require them; weak table definitions still receive normal atoms.
+pub fn split_icf_atoms(objects: &mut [MachoObject]) {
+    objects
+        .par_iter_mut()
+        .for_each(|object| split_object(object, None, true));
 }
 
 /// Cut only around weak functions: each weak definition in a code section
@@ -160,7 +169,7 @@ pub fn split_weak_functions(objects: &mut [MachoObject], unexported: bool) {
     };
     objects
         .par_iter_mut()
-        .for_each(|object| split_object(object, Some(mode)));
+        .for_each(|object| split_object(object, Some(mode), false));
 }
 
 /// Which functions a narrow split gives atoms of their own.
@@ -185,7 +194,7 @@ impl Narrow {
     }
 }
 
-fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
+fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) {
     if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
         return;
     }
@@ -212,7 +221,23 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
     // address, so the exact atom is knowable — or not, in which case the
     // section it points into is left unsplit so that a plain index remap
     // stays exact.
-    let mut keep_whole: Vec<bool> = old.iter().map(|sec| !can_split(sec)).collect();
+    let mut keep_whole: Vec<bool> = old
+        .iter()
+        .map(|sec| {
+            !can_split(sec)
+                || (keep_lsda && sec.segname == "__TEXT" && sec.sectname == "__gcc_except_tab")
+        })
+        .collect();
+    if keep_lsda {
+        for (index, symbol) in obj.symbols.iter().enumerate() {
+            if symbol.is_defined_sect() && symbol.is_weak_def() {
+                let section = obj.sym_sect[index].index();
+                if old[section].sectname == "__gcc_except_tab" {
+                    keep_whole[section] = !can_split(&old[section]);
+                }
+            }
+        }
+    }
     for sec in &old {
         for r in &sec.relocs {
             // ARM64_RELOC_ADDEND carries the next entry's addend in
