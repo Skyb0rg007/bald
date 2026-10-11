@@ -244,6 +244,11 @@ fn maybe_write_range_thunk(
     site_rva: u64,
     target_rva: u64,
 ) -> Result<u64> {
+    // The relocation writer already checks direct branch ranges and applies
+    // their addends. No routing work is needed when no veneers were reserved.
+    if !prepared.arm64 || prepared.arm64_range_thunks.is_empty() {
+        return Ok(target_rva);
+    }
     match prepared
         .arm64
         .then(|| arm64_branch_bits(reloc_type))

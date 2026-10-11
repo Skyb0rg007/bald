@@ -399,6 +399,7 @@ pub fn fits_signed(value: i64, bits: u32) -> bool {
     (-limit..limit).contains(&value)
 }
 
+#[inline]
 pub fn arm64_branch_bits(rtype: u16) -> Option<u32> {
     match rtype {
         IMAGE_REL_ARM64_BRANCH26 => Some(28),
@@ -406,6 +407,19 @@ pub fn arm64_branch_bits(rtype: u16) -> Option<u32> {
         IMAGE_REL_ARM64_BRANCH14 => Some(16),
         _ => None,
     }
+}
+
+/// Decode a COFF branch's signed byte addend, excluding opcode/register bits.
+#[inline]
+pub fn arm64_branch_addend(instruction: u32, bits: u32) -> i64 {
+    let lsb = if bits == 28 { 0 } else { 5 };
+    let width = bits - 2;
+    let encoded = (instruction >> lsb) & ((1 << width) - 1);
+    if encoded == 0 {
+        return 0;
+    }
+    let shift = 32 - width;
+    i64::from((encoded << shift) as i32 >> shift) << 2
 }
 
 pub fn arm64_branch_offset_fits(delta: i64, bits: u32) -> bool {
@@ -555,21 +569,25 @@ fn apply_absolute(file: &mut [u8], input: RelocInput) -> Result<()> {
 
 /// Patch a B/BL, B.cond/CBZ or TBZ/TBNZ word offset of `bits - 2` bits
 /// starting at instruction bit `lsb`.
+#[inline(always)]
 fn apply_arm64_branch(
     file: &mut [u8],
     field: usize,
-    delta: i128,
+    target_rva: u64,
+    site_rva: u64,
     bits: u32,
     lsb: u32,
     name: &str,
 ) -> Result<()> {
+    let mut output = output_field::<4>(file, field)?;
+    let orig = output.read_le();
+    let effective = target_rva.wrapping_add_signed(arm64_branch_addend(orig, bits));
+    let delta = i128::from(effective) - i128::from(site_rva);
     let delta = i64::try_from(delta)
         .with_context(|| format!("ARM64 {name} relocation offset exceeds i64"))?;
     check_arm64_branch_offset(delta, bits, name)?;
     let width = bits - 2;
     let imm = ((delta >> 2) & ((1 << width) - 1)) as u32;
-    let mut output = output_field::<4>(file, field)?;
-    let orig = output.read_le();
     output.write_le(bald_aarch64_encoding::patch_field(orig, lsb, width, imm));
     Ok(())
 }
@@ -615,18 +633,15 @@ fn apply_reloc_arm64(
         }
         // B/BL: 26-bit signed word offset into bits 25:0.
         IMAGE_REL_ARM64_BRANCH26 => {
-            let delta = i128::from(target_rva) - i128::from(site_rva);
-            apply_arm64_branch(file, field, delta, 28, 0, "BRANCH26")?;
+            apply_arm64_branch(file, field, target_rva, site_rva, 28, 0, "BRANCH26")?;
         }
         // B.cond / CBZ: 19-bit offset into bits 23:5.
         IMAGE_REL_ARM64_BRANCH19 => {
-            let delta = i128::from(target_rva) - i128::from(site_rva);
-            apply_arm64_branch(file, field, delta, 21, 5, "BRANCH19")?;
+            apply_arm64_branch(file, field, target_rva, site_rva, 21, 5, "BRANCH19")?;
         }
         // TBZ/TBNZ: 14-bit offset into bits 18:5.
         IMAGE_REL_ARM64_BRANCH14 => {
-            let delta = i128::from(target_rva) - i128::from(site_rva);
-            apply_arm64_branch(file, field, delta, 16, 5, "BRANCH14")?;
+            apply_arm64_branch(file, field, target_rva, site_rva, 16, 5, "BRANCH14")?;
         }
         IMAGE_REL_ARM64_REL32 => {
             let output = output_field::<4>(file, field)?;

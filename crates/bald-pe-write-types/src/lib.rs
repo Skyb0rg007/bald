@@ -76,8 +76,30 @@ const _: [(); 12] = [(); std::mem::size_of::<RelocationSite>()];
 pub struct RangeThunk {
     pub out: OutputSectionId,
     pub off: u64,
-    pub write: bool,
+    // Branch addends are multiples of four; bit zero records the writer.
+    // This keeps the slot the same size as the old (out, off, write) record.
+    addend_and_write: i32,
 }
+impl RangeThunk {
+    #[inline]
+    pub fn new(out: OutputSectionId, off: u64, addend: i32, write: bool) -> Self {
+        debug_assert_eq!(addend & 3, 0);
+        Self {
+            out,
+            off,
+            addend_and_write: addend | i32::from(write),
+        }
+    }
+    #[inline]
+    pub fn addend(self) -> i64 {
+        i64::from(self.addend_and_write & !1)
+    }
+    #[inline]
+    pub fn writes(self) -> bool {
+        self.addend_and_write & 1 != 0
+    }
+}
+const _: [(); 16] = [(); std::mem::size_of::<RangeThunk>()];
 
 /// GNU ld's i386 stdcall export options.
 #[derive(Clone, Copy, Debug)]

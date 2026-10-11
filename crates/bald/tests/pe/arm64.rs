@@ -300,6 +300,123 @@ fn arm64_page_relocations_preserve_addends_and_vector_scale() {
     }
 }
 
+/// Encoded branch offsets select different bodies, in direct branches and
+/// range-extension veneers. Negative offsets and TBZ's bit-number field must
+/// not be mistaken for a zero addend or included in the addend respectively.
+#[test]
+fn arm64_branch_addends_reach_adjusted_bodies() {
+    if !tools() || !has("lld-link") {
+        return;
+    }
+    let t = P::new();
+    for (kind, instruction, bits) in [
+        ("jump", "b", 28),
+        ("cond", "b.eq", 21),
+        ("test", "tbz w0,#3,", 16),
+    ] {
+        for (far, padding) in [(false, 0), (true, 1u32 << (bits - 1))] {
+            if far && bits == 28 {
+                continue;
+            }
+            for addend in [-8i32, 8, 8192] {
+                let code = t.cc_target(
+                    "aarch64-pc-windows-msvc", "branch_addend.s",
+                    &format!(".text\n.globl entry\nentry:\n mov w0,#0\n cmp w0,#0\n {instruction} target\n mov w0,#99\n ret\n"),
+                );
+                // LLVM's assembler rejects nonzero BRANCH26 expressions.
+                // Encode the implicit addend in its valid COFF instruction.
+                let mut bytes = std::fs::read(&code).unwrap();
+                let object = bald_coff::CoffObject::parse("branch", &bytes).unwrap();
+                let field = object.sections[0].pointer_to_raw_data as usize + 8;
+                let original = read_u32(&bytes, field);
+                let lsb = if bits == 28 { 0 } else { 5 };
+                let patched = bald_aarch64_encoding::patch_field(
+                    original,
+                    lsb,
+                    bits - 2,
+                    (addend / 4) as u32,
+                );
+                bytes[field..field + 4].copy_from_slice(&patched.to_le_bytes());
+                std::fs::write(&code, bytes).unwrap();
+                let target = t.cc_target(
+                    "aarch64-pc-windows-msvc", "branch_target.s",
+                    &format!(".text\n.space {padding}\n mov w0,#42\n ret\n.globl target\ntarget:\n mov w0,#11\n ret\n.space {}\n mov w0,#42\n ret\n", (addend - 8).max(0)),
+                );
+                let image = t.link_bald("adjusted.exe", "entry", &[&code, &target]);
+                if let Some(status) = run_arm64_pe_payload(&t, &image, false) {
+                    assert_eq!(status, 42, "{kind}, far={far}, addend={addend}");
+                }
+                // LLVM 18 ORs branch immediates instead of adding them.
+                // This direct positive case has disjoint fields, so it is
+                // also a valid independent linker control.
+                if !far && addend == 8 {
+                    let reference =
+                        link_lld_machine(&t, "adjusted_lld.exe", "arm64", &[&code, &target]);
+                    if let Some(status) = run_arm64_pe_payload(&t, &reference, false) {
+                        assert_eq!(status, 42, "LLVM {kind}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn arm64_shared_veneers_keep_each_adjusted_target() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let code = t.cc_target(
+        "aarch64-pc-windows-msvc",
+        "shared_addends.s",
+        r#"
+.text
+.globl entry
+entry:
+ stp x19,x30,[sp,#-16]!
+ bl positive
+ mov w19,w0
+ bl same_target
+ add w19,w19,w0
+ bl negative
+ add w0,w19,w0
+ ldp x19,x30,[sp],#16
+ ret
+positive:
+ mov w0,#0
+ cmp w0,#0
+ b.eq target+8
+same_target:
+ mov w0,#0
+ tbz w0,#3,target+8
+negative:
+ mov w0,#0
+ tbz w0,#6,target-8
+"#,
+    );
+    let target = t.cc_target(
+        "aarch64-pc-windows-msvc",
+        "shared_target.s",
+        r#"
+.text
+.space 0x100000
+ mov w0,#43
+ ret
+.globl target
+target:
+ mov w0,#11
+ ret
+ mov w0,#42
+ ret
+"#,
+    );
+    let image = t.link_bald("shared_addends.exe", "entry", &[&code, &target]);
+    if let Some(status) = run_arm64_pe_payload(&t, &image, false) {
+        assert_eq!(status, 127);
+    }
+}
+
 /// AArch64's three immediate branch encodings reach +/-128 MiB, +/-1 MiB,
 /// and +/-32 KiB respectively. A linker must synthesize a nearby veneer when
 /// a target lies farther away; masking the displacement wraps to unrelated

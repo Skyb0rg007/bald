@@ -16,7 +16,8 @@ use bald_parallel_write::SharedMut;
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_reloc::{
-    arm64_branch_bits, arm64_branch_offset_fits, fits_signed, write_arm64_range_thunk,
+    arm64_branch_addend, arm64_branch_bits, arm64_branch_offset_fits, fits_signed,
+    write_arm64_range_thunk,
 };
 use bald_pe_write_types::{OutputSectionId, RangeThunk, RelocationSite};
 
@@ -32,7 +33,26 @@ pub struct Site<'a> {
     relocation: usize,
     offset: u64,
     bits: u32,
+    #[cfg(target_pointer_width = "64")]
+    addend: i32,
     target: Target<'a>,
+}
+#[cfg(target_pointer_width = "64")]
+const _: [(); 64] = [(); std::mem::size_of::<Site<'static>>()];
+impl Site<'_> {
+    fn addend(&self) -> i32 {
+        #[cfg(target_pointer_width = "64")]
+        {
+            self.addend
+        }
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            match self.target {
+                Target::Name(_, addend) | Target::Local(_, _, addend) => addend as i32,
+                Target::Unique(_) => 0,
+            }
+        }
+    }
 }
 
 /// What a thunk jumps to: the relocation's symbol, by name when external,
@@ -69,10 +89,7 @@ pub fn sites<'a>(
                 let instruction = data
                     .get(at..at + 4)
                     .map_or(0, |bytes| u32::from_le_bytes(bytes.try_into().unwrap()));
-                let immediate = match bits {
-                    28 => instruction & 0x03ff_ffff,
-                    _ => instruction & 0x00ff_ffe0,
-                };
+                let immediate = arm64_branch_addend(instruction, bits) as u32;
                 let site = RelocationSite::from_indices_unchecked(
                     object_index,
                     section_index,
@@ -97,6 +114,8 @@ pub fn sites<'a>(
                     relocation: relocation_index,
                     offset: u64::from(relocation.virtual_address),
                     bits,
+                    #[cfg(target_pointer_width = "64")]
+                    addend: immediate as i32,
                     target,
                 });
             }
@@ -185,12 +204,15 @@ pub fn place(
                 && at - slot < reach
                 && !slots.contains_key(&site.target)
             {
-                thunks.insert(key, thunk(text, slot, false));
+                thunks.insert(key, RangeThunk::new(text, slot, site.addend(), false));
                 continue;
             }
             let next = island + slots.len() as u64 * THUNK_SIZE;
             let slot = *slots.entry(site.target).or_insert(next);
-            thunks.insert(key, thunk(text, slot, slot == next));
+            thunks.insert(
+                key,
+                RangeThunk::new(text, slot, site.addend(), slot == next),
+            );
         }
         if slots.is_empty() {
             continue;
@@ -237,7 +259,7 @@ pub fn place(
             let slot = *slots.entry(site.target).or_insert(next);
             thunks.insert(
                 RelocationSite::from_indices_unchecked(site.object, site.section, site.relocation),
-                thunk(text, slot, slot == next),
+                RangeThunk::new(text, slot, site.addend(), slot == next),
             );
         }
         output.size = base + slots.len() as u64 * THUNK_SIZE;
@@ -257,11 +279,10 @@ pub fn route(
     target_rva: u64,
 ) -> Result<u64> {
     let thunk = thunks.get(&location);
-    if let Some(&RangeThunk {
-        out,
-        off,
-        write: true,
-    }) = thunk
+    let addend = thunk.map_or(0, |thunk| thunk.addend());
+    let effective = target_rva.wrapping_add_signed(addend);
+    if let Some(&RangeThunk { out, off, .. }) = thunk
+        && thunk.is_some_and(|thunk| thunk.writes())
     {
         let thunk_rva = outsecs[out.index()].rva + off;
         let thunk_file = usize::try_from(
@@ -278,9 +299,9 @@ pub fn route(
         // SAFETY: `place` gives each slot one writing site, in an island no
         // input contribution overlaps.
         let bytes = unsafe { file.range(thunk_file..thunk_end) };
-        write_arm64_range_thunk(bytes, 0, thunk_rva, target_rva)?;
+        write_arm64_range_thunk(bytes, 0, thunk_rva, effective)?;
     }
-    let delta = i64::try_from(i128::from(target_rva) - i128::from(site_rva))
+    let delta = i64::try_from(i128::from(effective) - i128::from(site_rva))
         .context("PE ARM64 branch delta exceeds i64")?;
     if delta & 3 != 0 || fits_signed(delta, bits) {
         return Ok(target_rva);
@@ -293,9 +314,6 @@ pub fn route(
     if !arm64_branch_offset_fits(thunk_delta, bits) {
         bail!("ARM64 range-extension thunk is out of range of its branch");
     }
-    Ok(thunk_rva)
-}
-
-fn thunk(out: OutputSectionId, off: u64, write: bool) -> RangeThunk {
-    RangeThunk { out, off, write }
+    // The generic relocation writer applies the original instruction addend.
+    Ok(thunk_rva.wrapping_sub_signed(addend))
 }
