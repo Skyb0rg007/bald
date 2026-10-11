@@ -236,7 +236,11 @@ pub fn rebuild(
     let stale = |symbol: &Nlist64, overlay: &mut Overlay<'_>| -> Result<bool, String> {
         Ok(match symbol.n_type & N_TYPE {
             N_SECT => in_old(symbol.n_value),
-            N_ABS if !absolute.is_empty() => {
+            N_ABS
+                if !absolute.is_empty()
+                    && symbol.n_type & (bald_macho_types::N_EXT | bald_macho_types::N_PEXT)
+                        != 0 =>
+            {
                 let name = string(overlay, symbol.n_strx).ok_or("a name cannot be read")?;
                 absolute.contains(name.as_slice())
             }

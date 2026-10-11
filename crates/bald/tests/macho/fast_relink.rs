@@ -1973,8 +1973,12 @@ fn native_absolute_alias_edits_replace_symbols() {
             ".text\n.globl _f\n_f: ret\n.globl _value\n_value = {value}\n.subsections_via_symbols\n"
         ))
         };
+        let untouched = t.cc(
+            "local.s",
+            ".data\n.globl _unrelated\n_unrelated: .quad 0\n_alias = 99\n",
+        );
         let link = |object: &Path| {
-            let (out, result) = t.link_to("absolute.dylib", &[object], flags);
+            let (out, result) = t.link_to("absolute.dylib", &[object, &untouched], flags);
             assert_success(&result, "incremental absolute alias link");
             (out, String::from_utf8_lossy(&result.stderr).into_owned())
         };
@@ -1988,10 +1992,21 @@ fn native_absolute_alias_edits_replace_symbols() {
                     .lines()
                     .filter(|line| line.ends_with(&format!(" {name}")))
                     .collect();
-                assert_eq!(entries.len(), 1, "{symbols}");
+                let mut values: Vec<_> = entries
+                    .iter()
+                    .map(|line| {
+                        u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap()
+                    })
+                    .collect();
+                values.sort_unstable();
                 assert_eq!(
-                    u64::from_str_radix(entries[0].split_whitespace().next().unwrap(), 16).unwrap(),
-                    value
+                    values,
+                    if name == "_alias" {
+                        vec![value, 99]
+                    } else {
+                        vec![value]
+                    },
+                    "{symbols}"
                 );
             }
             let exports = exports_text(&out);
