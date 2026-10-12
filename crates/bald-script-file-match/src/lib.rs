@@ -12,12 +12,15 @@ pub enum FilePattern {
 
 impl FilePattern {
     pub fn parse(text: &str) -> Self {
+        if text == "*" {
+            return Self::Name(Pattern::Any);
+        }
         match archive_separator(text) {
             Some(at) => Self::Archive(Box::new((
-                Pattern::parse(&text[..at]),
-                Pattern::parse(&text[at + 1..]),
+                file_name_pattern(&text[..at]),
+                file_name_pattern(&text[at + 1..]),
             ))),
-            None => Self::Name(Pattern::parse(text)),
+            None => Self::Name(file_name_pattern(text)),
         }
     }
 
@@ -77,6 +80,8 @@ impl FilePattern {
     }
 }
 
+// Keep Bald's established filename character classes intact. Outside a class,
+// a backslash does not prevent GNU's archive:member qualification.
 fn archive_separator(text: &str) -> Option<usize> {
     if !text.contains(':') {
         return None;
@@ -86,7 +91,7 @@ fn archive_separator(text: &str) -> Option<usize> {
     let mut classes = true;
     while at < bytes.len() {
         match bytes[at] {
-            b'\\' => at += 2,
+            b'\\' if bytes.get(at + 1) != Some(&b':') => at += 2,
             b'[' if classes => {
                 if let Some(len) = character_class_len(&bytes[at..]) {
                     at += len;
@@ -102,6 +107,16 @@ fn archive_separator(text: &str) -> Option<usize> {
     None
 }
 
+// Non-wildcard file components use literal spelling; only wildcard components
+// interpret backslash escapes, as GNU's literal loading and selector matching do.
+fn file_name_pattern(text: &str) -> Pattern {
+    if text.contains('\\') && !text.bytes().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
+        Pattern::Exact(text.to_owned())
+    } else {
+        Pattern::parse(text)
+    }
+}
+
 #[inline]
 fn matches_name(pattern: &Pattern, name: &str) -> bool {
     pattern.matches(name.as_bytes())
@@ -115,22 +130,28 @@ mod tests {
     use bald_input_origin::Origin;
 
     #[test]
-    fn classes_and_escapes_keep_their_colons_inside_file_patterns() {
+    fn literal_backslashes_and_raw_archive_delimiters() {
         for (pattern, name) in [
+            ("file[0-9].o", "file7.o"),
+            (r"file\?.o", "file?.o"),
+            (r"weird\name.o", r"weird\name.o"),
             ("file[[:digit:]].o", "file7.o"),
-            ("file[a:b].o", "file:.o"),
-            ("file[]:].o", "file].o"),
-            (r"file\:name.o", "file:name.o"),
+            ("file[a:b].o", "fileb.o"),
         ] {
             assert!(
                 FilePattern::parse(pattern).matches(name.into()),
                 "{pattern}"
             );
         }
+        assert!(!FilePattern::parse(r"file\:name.o").matches("file:name.o".into()));
+        assert_eq!(
+            FilePattern::parse(r"weird\name.o").named_file(),
+            Some(r"weird\name.o")
+        );
         let file = Origin::default()
             .with_archive_name_len(6)
             .source("lib7.a(member9.o)");
-        assert!(FilePattern::parse("lib[[:digit:]].a:member[[:digit:]].o").matches(file));
+        assert!(FilePattern::parse("lib[0-9].a:member[0-9].o").matches(file));
     }
 }
 

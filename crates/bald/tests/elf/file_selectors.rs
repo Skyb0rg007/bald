@@ -929,3 +929,99 @@ fn literal_file_selectors_load_missing_inputs_and_reuse_existing_input_modes() {
     }
     assert_eq!(cases, 128);
 }
+
+#[test]
+fn file_literals_and_archive_delimiters_follow_gnu_spelling() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let mut cases = 0;
+    for elf32 in [false, true] {
+        let f = Fixture::new(&mut t, elf32, 4, false);
+        for (archive, member, selector) in [
+            (None, r"weird\name.o", r"weird\name.o"),
+            (None, "file?.o", r"file\?.o"),
+            (None, "file[name.o", r"file\[name.o"),
+            (None, "foo:bar.o", r"foo\:bar.o"),
+            (Some(r"lib\name.a"), "member.o", r"lib\name.a:member.o"),
+            (
+                Some("libname.a"),
+                r"weird\member.o",
+                r"libname.a:weird\member.o",
+            ),
+            (Some("lib:foo.a"), "member.o", "lib:foo.a:member.o"),
+            (
+                Some("libname.a"),
+                "part:member.o",
+                "libname.a:part:member.o",
+            ),
+            (Some(r"lib\name.a"), "member.o", r"lib\name.a"),
+        ] {
+            let object = t.path(member);
+            std::fs::copy(&f.objects[0], &object).unwrap();
+            for thin in [false, true] {
+                // GNU BFD cannot reopen thin members with literal backslashes.
+                // Regular archives cover their selector spelling; retain Bald's
+                // ability to read these otherwise valid thin members.
+                if thin && (archive.is_none() || member.contains('\\')) {
+                    continue;
+                }
+                let filename = archive.unwrap_or(member);
+                if let Some(archive) = archive {
+                    let path = t.path(archive);
+                    if path.exists() {
+                        std::fs::remove_file(&path).unwrap();
+                    }
+                    assert_success(
+                        &Command::new("ar")
+                            .current_dir(t.path("."))
+                            .arg(if thin { "rcsT" } else { "rcs" })
+                            .args([archive, member])
+                            .output()
+                            .unwrap(),
+                    );
+                }
+                for quoted in [false, true] {
+                    let pattern = if quoted {
+                        format!("\"{selector}\"")
+                    } else {
+                        selector.into()
+                    };
+                    let script = t.path("spelling.ld");
+                    std::fs::write(&script, format!("ENTRY(root_right) SECTIONS {{ .text 0x8000 : {{ *(.text) }} .pick 0x9000 : {{ {pattern}(.payload COMMON) }} .rest 0xa000 : {{ *(.payload COMMON) }} }}")).unwrap();
+                    for supplied in [false, true] {
+                        let mut results = Vec::new();
+                        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")]
+                        {
+                            let output = t.path(&format!("spelling-{label}"));
+                            let mut c = Command::new(tool);
+                            c.current_dir(t.path("."));
+                            if elf32 {
+                                c.args(["-m", "elf_i386"]);
+                            }
+                            c.arg(&f.objects[1])
+                                .arg("-T")
+                                .arg(&script)
+                                .arg("--whole-archive");
+                            if supplied {
+                                c.arg(filename);
+                            }
+                            assert_success(&c.arg("-o").arg(&output).output().unwrap());
+                            let image = Elf::read(&output);
+                            results.push((image.selected(), image.symbols(false)));
+                        }
+                        assert_eq!(
+                            results[1], results[0],
+                            "{elf32} {filename:?} {pattern:?} thin={thin} supplied={supplied}"
+                        );
+                        cases += 1;
+                    }
+                }
+            }
+            std::fs::remove_file(object).unwrap();
+        }
+    }
+    assert_eq!(cases, 104);
+}
