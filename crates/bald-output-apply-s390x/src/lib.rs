@@ -168,7 +168,7 @@ pub(crate) fn apply(
         R_390_8 => put(dst, off, 1, unsigned(s + a, 8)? as u64),
         R_390_12 => put12(dst, off, unsigned(s + a, 12)?),
         R_390_16 => put(dst, off, 2, unsigned(s + a, 16)? as u64),
-        R_390_20 => put20(dst, off, unsigned(s + a, 20)?),
+        R_390_20 => put20(dst, off, signed(s + a, 20)?),
         R_390_32 => put(dst, off, 4, unsigned(s + a, 32)? as u64),
         R_390_PC16 => put(dst, off, 2, signed(s + a - p, 16)? as u64),
         R_390_PC32 | R_390_PLT32 => put(dst, off, 4, signed(s + a - p, 32)? as u64),
@@ -202,7 +202,7 @@ pub(crate) fn apply(
         }
         R_390_GOT20 | R_390_GOTPLT20 => {
             let g = slot()? - got + a;
-            put20(dst, off, unsigned(g, 20)?);
+            put20(dst, off, signed(g, 20)?);
         }
         R_390_GOT32 | R_390_GOTPLT32 => {
             let g = slot()? - got + a;
@@ -238,7 +238,7 @@ pub(crate) fn apply(
             let g = slot()? - got + a;
             put12(dst, off, unsigned(g, 12)?);
         }
-        R_390_TLS_GOTIE20 => put20(dst, off, slot()? - got + a),
+        R_390_TLS_GOTIE20 => put20(dst, off, signed(slot()? - got + a, 20)?),
         R_390_TLS_GOTIE32 => put(dst, off, 4, (slot()? - got + a) as u64),
         R_390_TLS_GOTIE64 => put(dst, off, 8, (slot()? - got + a) as u64),
         R_390_TLS_IE32 => put(dst, off, 4, (slot()? + a) as u64),
@@ -329,5 +329,31 @@ mod tests {
         // Odd distances cannot be expressed in halfwords.
         let mut odd = [0xc0, 0xe5, 0, 0, 0, 0];
         assert!(apply(&mut odd, input(R_390_PC32DBL, 0x2001, 2, 0x1002), &err).is_err());
+    }
+
+    #[test]
+    fn long_displacements_are_signed_and_checked_before_writing() {
+        let err = |what: &str| anyhow::anyhow!("{what}");
+        for rtype in [R_390_20, R_390_GOT20, R_390_GOTPLT20, R_390_TLS_GOTIE20] {
+            for value in [-524289, -524288, -1, 0, 524287, 524288, 1048575] {
+                let original = [0xe3, 0x10, 0xc0, 0, 0, 0x04];
+                let mut code = original;
+                let mut at = input(rtype, 0, value, 0);
+                at.got_slot = Some(at.got as u64);
+                let result = apply(&mut code, at, &err);
+                if (-524288..=524287).contains(&value) {
+                    result.unwrap();
+                    let raw =
+                        ((code[2] as u32 & 15) << 8) | code[3] as u32 | ((code[4] as u32) << 12);
+                    assert_eq!((raw as i32) << 12 >> 12, value as i32);
+                    assert_eq!(code[0..2], original[0..2]);
+                    assert_eq!(code[2] & 0xf0, original[2]);
+                    assert_eq!(code[5], original[5]);
+                } else {
+                    assert!(result.is_err(), "{rtype}: {value}");
+                    assert_eq!(code, original);
+                }
+            }
+        }
     }
 }
