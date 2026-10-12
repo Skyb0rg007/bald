@@ -196,6 +196,9 @@ fn file_match(pat: &Pattern, file: &str) -> bool {
     if pat.matches(file.as_bytes()) {
         return true;
     }
+    if pat.text().contains(':') {
+        return archive_match(&pat.expression(), file);
+    }
     let mut candidates: Vec<&str> = Vec::new();
     if let Some((archive, member)) = file.split_once('(') {
         candidates.push(archive);
@@ -213,6 +216,25 @@ fn file_match(pat: &Pattern, file: &str) -> bool {
         .iter()
         .chain(extra.iter())
         .any(|c| pat.matches(c.as_bytes()))
+}
+
+/// GNU ld's `archive:member` file pattern, either half a glob: `archive:`
+/// takes every member of the archive, and `:file` a file in no archive.
+/// Like ld, it matches the archive by the path the link opened it by.
+fn archive_match(spec: &str, file: &str) -> bool {
+    let Some((archive_spec, member_spec)) = spec.split_once(':') else {
+        return false;
+    };
+    let (archive, member) = match file.split_once('(') {
+        Some((archive, member)) => (Some(archive), member.trim_end_matches(')')),
+        None => (None, file),
+    };
+    let glob = |spec: &str, name: &str| Pattern::parse(spec).matches(name.as_bytes());
+    (member_spec.is_empty() || glob(member_spec, member))
+        && match archive {
+            Some(archive) => !archive_spec.is_empty() && glob(archive_spec, archive),
+            None => archive_spec.is_empty(),
+        }
 }
 
 /// A command inside an output section's body.

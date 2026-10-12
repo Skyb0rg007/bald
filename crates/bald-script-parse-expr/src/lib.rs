@@ -41,7 +41,7 @@ impl<'a> ExprParser for Parser<'a> {
     /// One statement inside an output section body.
     fn section_body_command(&mut self) -> Result<SecCommand> {
         let save = self.pos;
-        let w = self.word()?;
+        let w = self.wild_word()?;
         match w.as_str() {
             "KEEP" => {
                 self.expect("(")?;
@@ -141,7 +141,7 @@ impl<'a> ExprParser for Parser<'a> {
     /// several commands.
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()> {
         let save = self.pos;
-        match self.word()?.as_str() {
+        match self.wild_word()?.as_str() {
             // `ASCIZ "text"`: the string's bytes and a terminating zero, as
             // BYTE commands so they land wherever a BYTE would.
             "ASCIZ" => {
@@ -209,7 +209,7 @@ impl<'a> ExprParser for Parser<'a> {
         };
         self.skip_ws();
         if self.peek() != Some(b'(') {
-            let mut w = self.word()?;
+            let mut w = self.wild_word()?;
             while matches!(w.as_str(), "INPUT_SECTION_FLAGS" | "EXCLUDE_FILE") {
                 if w == "EXCLUDE_FILE" {
                     let exclude = self.input_exclusions()?;
@@ -217,7 +217,7 @@ impl<'a> ExprParser for Parser<'a> {
                 } else {
                     self.input_flags(&mut spec)?;
                 }
-                w = self.word()?;
+                w = self.wild_word()?;
             }
             if is_sort_keyword(&w) && self.peek() == Some(b'(') {
                 // SORT_BY_NAME(file)(sections): the files are put in order,
@@ -254,7 +254,7 @@ impl<'a> ExprParser for Parser<'a> {
             if self.eat(",") {
                 continue;
             }
-            let w = self.word()?;
+            let w = self.wild_word()?;
             match w.as_str() {
                 "EXCLUDE_FILE" => exclude.extend(self.input_exclusions()?),
                 keyword if is_sort_keyword(keyword) && self.peek() == Some(b'(') => {
@@ -308,7 +308,7 @@ impl<'a> ExprParser for Parser<'a> {
                 return Ok(exclude);
             }
             if !self.eat(",") {
-                exclude.push(Pattern::parse(&self.word()?));
+                exclude.push(Pattern::parse(&self.wild_word()?));
             }
         }
     }
@@ -755,7 +755,7 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<(Vec<String>, Vec<Str
         if p.eat(",") {
             continue;
         }
-        let word = p.word()?;
+        let word = p.wild_word()?;
         if is_sort_keyword(&word) && p.peek() == Some(b'(') {
             if !names.is_empty() {
                 return Err(format!("`{word}(` after a pattern {}", p.here()).into());
