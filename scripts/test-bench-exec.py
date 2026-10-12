@@ -6,6 +6,7 @@ import subprocess
 import os
 import tempfile
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -57,6 +58,48 @@ class OutputVerificationTests(unittest.TestCase):
             self.assertFalse(bench_exec.verify_output(output, 0, os.environ))
             output.touch(mode=0o700)
             self.assertFalse(bench_exec.verify_output(output, 0, os.environ))
+
+
+@unittest.skipUnless(
+    hasattr(os, "pidfd_open") or sys.platform == "darwin",
+    "requires a process exit event separate from reaping",
+)
+class TimingBoundaryTests(unittest.TestCase):
+    def test_reaping_is_outside_reported_time(self) -> None:
+        waitpid = os.waitpid
+
+        def delayed_reap(pid: int, flags: int):
+            if flags == 0:
+                time.sleep(0.1)
+            return waitpid(pid, flags)
+
+        started = time.perf_counter()
+        with mock.patch.object(bench_exec.os, "waitpid", side_effect=delayed_reap):
+            wall_ms, code, drained, _ = bench_exec.run(
+                ["/bin/true"], cwd=Path.cwd(), environment=dict(os.environ)
+            )
+        total_ms = (time.perf_counter() - started) * 1000
+        self.assertEqual(code, 0)
+        self.assertTrue(drained)
+        self.assertGreater(total_ms - wall_ms, 80)
+
+    def test_nonzero_exit_status_is_preserved(self) -> None:
+        wall_ms, code, drained, _ = bench_exec.run(
+            ["/bin/sh", "-c", "exit 23"],
+            cwd=Path.cwd(), environment=dict(os.environ),
+        )
+        self.assertGreater(wall_ms, 0)
+        self.assertEqual(code, 23)
+        self.assertTrue(drained)
+
+    def test_timeout_kills_and_drains_the_process(self) -> None:
+        _, code, drained, diagnostic = bench_exec.run(
+            [sys.executable, "-c", "import time; time.sleep(5)"],
+            cwd=Path.cwd(), environment=dict(os.environ), timeout=0.05,
+        )
+        self.assertNotEqual(code, 0)
+        self.assertTrue(drained)
+        self.assertIn("timed out", diagnostic)
 
 
 if __name__ == "__main__":

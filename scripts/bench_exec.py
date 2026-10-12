@@ -137,12 +137,13 @@ def run(
         os.write(go_w, b"G")
         os.close(go_w)
         reaped_status: int | None = None
+        pidfd: int | None = None
+        queue = None
         if hasattr(os, "pidfd_open"):
             pidfd = os.pidfd_open(pid)
             poller = select.poll()
             poller.register(pidfd, select.POLLIN)
             finished = bool(poller.poll(round(timeout * 1000)))
-            os.close(pidfd)
         elif hasattr(select, "kqueue"):
             # Darwin's process-exit event avoids adding a polling quantum to
             # the short Mach-O links this helper is used to compare.
@@ -154,7 +155,6 @@ def run(
                 fflags=select.KQ_NOTE_EXIT,
             )
             finished = bool(queue.control([event], 1, timeout))
-            queue.close()
         else:
             # Last-resort portable fallback. Poll waitpid without including
             # launcher setup or silently giving up timeout enforcement.
@@ -167,6 +167,12 @@ def run(
                     finished = True
                     break
                 time.sleep(0.00025)
+        # Stop when exit is observed, before reaping or timeout cleanup.
+        elapsed_ms = (time.perf_counter_ns() - started) / 1e6
+        if pidfd is not None:
+            os.close(pidfd)
+        if queue is not None:
+            queue.close()
         if finished:
             if reaped_status is None:
                 _, status = os.waitpid(pid, 0)
@@ -178,7 +184,6 @@ def run(
             except ProcessLookupError:
                 pass
             _, status = os.waitpid(pid, 0)
-        elapsed_ms = (time.perf_counter_ns() - started) / 1e6
         # Reaped above; keep Popen from tracking the pid.
         child.returncode = os.waitstatus_to_exitcode(status)
         drained = wait_for_process_group(pid)
