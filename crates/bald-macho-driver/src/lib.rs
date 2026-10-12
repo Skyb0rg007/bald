@@ -678,17 +678,18 @@ fn link_inner(
     }
     let patch = linked.patch.take();
     #[cfg(unix)]
-    write_signed(output, &output_file, linked)?;
+    let uuid = write_signed(output, &output_file, linked)?;
+    #[cfg(not(unix))]
+    let uuid = write_signed(output, linked, output_transaction)?;
     if let Some(source) = patch {
         bald_macho_patch::record::record_after_link(
             input_context,
             paths,
             source,
             output.to_path_buf(),
+            uuid,
         );
     }
-    #[cfg(not(unix))]
-    write_signed(output, linked, output_transaction)?;
     timer.phase("macho-write");
     Ok(())
 }
@@ -775,7 +776,7 @@ fn write_signed(
     path: &Path,
     file: &std::fs::File,
     linked: macho_layout::LinkedImage,
-) -> Result<()> {
+) -> Result<Option<[u8; 16]>> {
     use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
     let macho_layout::LinkedImage {
         mut image,
@@ -802,7 +803,7 @@ fn write_signed(
         || bald_macho_finish_emit::signed_page_hashes(&image, &linkedit, base, &signature, early),
     );
     written.with_context(|| format!("cannot write {}", path.display()))?;
-    bald_macho_finish_emit::complete_signature(
+    let written_uuid = bald_macho_finish_emit::complete_signature(
         &mut image,
         &mut linkedit,
         base,
@@ -820,7 +821,8 @@ fn write_signed(
     file.set_permissions(std::fs::Permissions::from_mode(
         bald_output_stage::output_mode(true),
     ))
-    .with_context(|| format!("cannot set permissions on {}", path.display()))
+    .with_context(|| format!("cannot set permissions on {}", path.display()))?;
+    Ok(written_uuid)
 }
 
 #[cfg(not(unix))]
@@ -828,7 +830,7 @@ fn write_signed(
     path: &Path,
     linked: macho_layout::LinkedImage,
     transaction: &OutputTransaction,
-) -> Result<()> {
+) -> Result<Option<[u8; 16]>> {
     let macho_layout::LinkedImage {
         mut image,
         mut linkedit,
@@ -843,7 +845,7 @@ fn write_signed(
         &signature,
         None,
     );
-    bald_macho_finish_emit::complete_signature(
+    let uuid = bald_macho_finish_emit::complete_signature(
         &mut image,
         &mut linkedit,
         linkedit_start,
@@ -851,5 +853,6 @@ fn write_signed(
         hashes,
     )?;
     image.extend_from_slice(&linkedit);
-    write_file(path, &image, transaction, OutputMode::Executable)
+    write_file(path, &image, transaction, OutputMode::Executable)?;
+    Ok(uuid)
 }

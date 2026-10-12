@@ -314,6 +314,25 @@ pub fn full_input_single_workers(
     PRODUCTION.full_input_single_pool(bytes, inputs, TopologySnapshot::current().physical_cores())
 }
 
+/// Keep the established rewrite width; narrow only a priced fresh ARM link.
+#[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
+pub fn full_input_single_workers_for_output(
+    environment: bald_env::WorkerConfig,
+    requested: Option<usize>,
+    bytes: Option<u64>,
+    inputs: usize,
+    output: &std::path::Path,
+) -> Option<usize> {
+    let original = full_input_single_workers(environment, requested, bytes, inputs)?;
+    if let Some(workers) =
+        bald_performance_policy::pool::arm_fresh_single_workers(bytes?, inputs, original)
+        && !output.try_exists().unwrap_or(true)
+    {
+        return Some(workers);
+    }
+    Some(original)
+}
+
 pub fn build_sized(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,

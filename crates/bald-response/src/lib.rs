@@ -80,6 +80,27 @@ pub struct Arguments {
 }
 
 impl Arguments {
+    /// Restore a process handoff's expanded tokens without reading response files.
+    pub fn from_expanded(
+        program: Option<std::ffi::OsString>,
+        data: Vec<u8>,
+    ) -> bald_error::Result<Self> {
+        (|| {
+            if !data.is_empty() && data.last() != Some(&0) {
+                bail!("truncated expanded argument stream");
+            }
+            let text = String::from_utf8(data)?;
+            let expanded = nul_separated_spans(0, text.as_bytes());
+            Ok(Self {
+                program: program.map(Program::Environment),
+                buffers: vec![text],
+                expanded,
+                ..Self::default()
+            })
+        })()
+        .with_kind(ErrorKind::InvalidInvocation)
+    }
+
     /// Read the process command line and recursively expand GNU `@file`
     /// arguments. All I/O and syntax failures are returned to the caller.
     pub fn load() -> bald_error::Result<Self> {
@@ -416,7 +437,6 @@ fn decode_response(bytes: Vec<u8>) -> Result<String> {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
     // A compiler-driver invocation nearly always crosses Vec's first
     // four-element growth boundary (argv[0], inputs/response, and `-o out`).
@@ -446,6 +466,13 @@ fn response_whitespace(byte: u8) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn expanded_handoff_rejects_truncation_and_invalid_utf8() {
+        assert!(super::Arguments::from_expanded(None, b"unterminated".to_vec()).is_err());
+        assert!(super::Arguments::from_expanded(None, vec![0xff, 0]).is_err());
+        let empty = super::Arguments::from_expanded(None, Vec::new()).unwrap();
+        assert_eq!(empty.iter().count(), 0);
+    }
     use super::*;
 
     fn response_file(contents: &str) -> std::path::PathBuf {

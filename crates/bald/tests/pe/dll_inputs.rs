@@ -2,7 +2,7 @@
 //! it with `-lfoo`, where it would use an import library. Each test links the
 //! same command with GNU ld and bald and compares the import tables.
 
-use bald_test_support_pe::pe::{P, has, pe_command, pe_section, run, run_err, stderr};
+use bald_test_support_pe::pe::{P, has, pe_command, pe_section, read_u32, run, run_err, stderr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -256,6 +256,87 @@ fn dll_inputs_classify_reordered_forwarded_and_custom_exports() {
             let image = t.path("custom.exe");
             output(&mut mingw.link(BALD, &image, &[root.as_os_str(), input.as_os_str()]));
             assert_exit(&image, 42);
+        }
+    }
+}
+
+#[test]
+fn dll_input_metadata_uses_image_rvas_and_raw_section_extents() {
+    for triple in ["x86_64-w64-mingw32", "i686-w64-mingw32"] {
+        let Some(mingw) = Mingw::find(triple) else {
+            continue;
+        };
+        let t = P::new();
+        let provider = mingw.dll(&t, "provider", "__declspec(dllexport) int a_func(void) { return 35; } __declspec(dllexport) int z_value = 7;", &[]);
+        let root = mingw.cc(&t, "root", "int a_func(void); __declspec(dllimport) extern int z_value; int main(void) { return a_func() + z_value; }");
+        let original = std::fs::read(&provider).unwrap();
+        let pe = read_u32(&original, 0x3c) as usize;
+        let optional = pe + 24;
+        let count = u16::from_le_bytes(original[pe + 6..pe + 8].try_into().unwrap()) as usize;
+        let sections =
+            optional + u16::from_le_bytes(original[pe + 20..pe + 22].try_into().unwrap()) as usize;
+        let directories = optional + if triple.starts_with("i686") { 96 } else { 112 };
+        let export_rva = read_u32(&original, directories);
+        let file_offset = |rva: u32| {
+            (0..count)
+                .find_map(|index| {
+                    let section = sections + index * 40;
+                    let address = read_u32(&original, section + 12);
+                    let size = read_u32(&original, section + 16);
+                    (address <= rva && rva - address < size).then(|| {
+                        read_u32(&original, section + 20) as usize + (rva - address) as usize
+                    })
+                })
+                .unwrap()
+        };
+        let export = file_offset(export_rva);
+        let spare_header = (sections + count * 40).next_multiple_of(16);
+        assert!(spare_header + 40 <= read_u32(&original, optional + 60) as usize);
+        for variant in [
+            "short-directory",
+            "header-directory",
+            "header-name",
+            "zero-virtual-size",
+        ] {
+            let mut image = original.clone();
+            match variant {
+                "short-directory" => {
+                    image[directories + 4..directories + 8].copy_from_slice(&40u32.to_le_bytes())
+                }
+                "header-directory" => {
+                    image.copy_within(export..export + 40, spare_header);
+                    image[directories..directories + 4]
+                        .copy_from_slice(&(spare_header as u32).to_le_bytes());
+                    image[directories + 4..directories + 8].copy_from_slice(&40u32.to_le_bytes());
+                }
+                "header-name" => {
+                    let names = file_offset(read_u32(&original, export + 32));
+                    let name = file_offset(read_u32(&original, names));
+                    assert_eq!(&original[name..name + 7], b"a_func\0");
+                    image.copy_within(name..name + 7, spare_header);
+                    image[names..names + 4].copy_from_slice(&(spare_header as u32).to_le_bytes());
+                }
+                _ => {
+                    for index in 0..count {
+                        let at = sections + index * 40 + 8;
+                        image[at..at + 4].fill(0);
+                    }
+                }
+            }
+            // Mutated fixture metadata invalidates GNU ld's optional checksum.
+            image[optional + 64..optional + 68].fill(0);
+            std::fs::write(&provider, image).unwrap();
+            let output_image = t.path(&format!("{variant}.exe"));
+            output(&mut mingw.link(
+                BALD,
+                &output_image,
+                &[
+                    root.as_os_str(),
+                    provider.as_os_str(),
+                    "--disable-auto-import".as_ref(),
+                ],
+            ));
+            assert_exit(&output_image, 42);
         }
     }
 }

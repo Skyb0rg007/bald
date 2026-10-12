@@ -105,6 +105,10 @@ Other hosts, debug builds and installations without a working static SDK
 retain their dynamic runtime defaults. Set `BALD_DYNAMIC_RUNTIME=1` during
 the build to explicitly select the dynamic runtime. Compact RELR relocations
 are enabled when the build-time runtime probe confirms host support.
+Avoid globally forcing `-C target-feature=+crt-static`: that makes the companion
+static too, so it cannot load shared plugins. Bald already selects static PIE
+for its primary executable automatically; a forced-static companion reports
+an error when a plugin is requested.
 
 The project is a cargo workspace of small crates, so release builds
 parallelize codegen and an edit recompiles only its crate and dependents.

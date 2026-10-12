@@ -9,7 +9,19 @@ mod loader_host;
 /// Configure the companion for a one-shot frontend linked with static glibc.
 #[cfg(target_os = "linux")]
 pub fn configure_static_loader_host() {
+    loader_host::enable();
     bald_dynamic_library::library::set_process_loader_host(loader_host::exec);
+}
+
+/// A companion forced to use static glibc cannot safely load shared plugins.
+/// Diagnose that build configuration before either plugin loader is entered.
+#[cfg(target_os = "linux")]
+pub fn configure_static_companion_guard() {
+    bald_dynamic_library::library::set_process_loader_host(|| {
+        anyhow::bail!(
+            "bald-dynamic is statically linked; rebuild without globally forcing crt-static to load shared plugins"
+        )
+    });
 }
 
 pub type WasmLink = fn(&[&str]) -> anyhow::Result<()>;
@@ -18,7 +30,23 @@ pub fn main(
     link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>,
     wasm: Option<WasmLink>,
 ) {
-    let completion = match run(link, wasm) {
+    main_inner(link, wasm, false);
+}
+
+/// Companion entry point accepting an anonymous expanded-argument handoff.
+pub fn main_dynamic(
+    link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>,
+    wasm: Option<WasmLink>,
+) {
+    main_inner(link, wasm, true);
+}
+
+fn main_inner(
+    link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>,
+    wasm: Option<WasmLink>,
+    replay: bool,
+) {
+    let completion = match run(link, wasm, replay) {
         Ok(completion) => completion,
         Err(failure) => {
             failure.report();
@@ -48,6 +76,7 @@ pub fn main(
 fn run(
     link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>,
     wasm: Option<WasmLink>,
+    replay: bool,
 ) -> Result<Completion, CliFailure> {
     // Read while this process has one thread: see `umask`. Linux reads it
     // from /proc, when first needed.
@@ -66,7 +95,18 @@ fn run(
     bald_bumpalloc::configure_one_shot_process();
     // The expanded command line is both parsed and hashed (keying the
     // null-link fast path).
-    let arguments = bald_response::Arguments::load()?;
+    #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
+    let mut arguments = Some(bald_response::Arguments::load()?);
+    #[cfg(target_os = "linux")]
+    if replay {
+        arguments = Some(loader_host::replay(arguments.take().unwrap())?);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = replay;
+    #[cfg(target_os = "linux")]
+    let arguments = loader_host::retain(&mut arguments);
+    #[cfg(not(target_os = "linux"))]
+    let arguments = arguments.as_ref().unwrap();
     let argv: Vec<&str> = arguments.iter().collect();
     // mold's `bald -run COMMAND...`: does not return when it runs.
     bald_run_wrapper::exec_if_requested(argv.first().copied())

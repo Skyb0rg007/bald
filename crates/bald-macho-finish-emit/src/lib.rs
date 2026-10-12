@@ -171,13 +171,16 @@ pub fn complete_signature(
     linkedit_start: usize,
     signature: &PendingSignature,
     mut hashes: Vec<[u8; 32]>,
-) -> Result<()> {
+) -> Result<Option<[u8; 16]>> {
     let code_signature = signature.code_signature;
-    let uuid = write_uuid(image, &hashes)?;
+    let uuid_field = write_uuid(image, &hashes)?;
+    let uuid = uuid_field
+        .as_ref()
+        .and_then(|field| image.get(field.clone())?.try_into().ok());
     if signature.size == 0 {
-        return Ok(());
+        return Ok(uuid);
     }
-    if let Some(field) = uuid {
+    if let Some(field) = uuid_field {
         bald_macho_sign::rehash_pages(image, &mut hashes, field);
     }
     let blob = bald_macho_sign::build_with_hashes(
@@ -203,7 +206,7 @@ pub fn complete_signature(
         .get_mut(at..at + blob.len())
         .context("Mach-O code signature exceeds the image")?
         .copy_from_slice(&blob);
-    Ok(())
+    Ok(uuid)
 }
 
 /// The page hashes `complete_signature` takes, of the file's signed prefix,

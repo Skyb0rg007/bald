@@ -1351,3 +1351,220 @@ fn synthetic_definition_aliases_keep_their_exports() {
         );
     }
 }
+
+/// Authenticated references to a coalescible weak definition are binds,
+/// carrying the signing scheme and the signed low-word addend. LLVM 18's
+/// cross assembler ignores @AUTH, so set those documented input fields.
+#[test]
+fn authenticated_weak_pointers_coalesce_and_keep_their_signing_scheme() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc_for(
+        "arm64e-apple-macos13",
+        "auth.s",
+        ".section __TEXT,__text,regular,pure_instructions\n\
+         .globl _weak, _strong\n.weak_definition _weak\n_weak: ret\n_strong: ret\n\
+         .section __DATA,__data\n.p2align 3\n\
+         .globl _weakptr, _strongptr, _importptr\n\
+         _weakptr: .quad _weak\n_strongptr: .quad _strong\n_importptr: .quad _imported\n\
+         .subsections_via_symbols\n",
+    );
+    let original = std::fs::read(&object).unwrap();
+    assert_eq!(le32(&original, 8) & 0x00ff_ffff, 2, "arm64e input required");
+    let data = section(&original, "__data").unwrap();
+    assert_eq!(data.nreloc, 3);
+    for key in 0u64..4 {
+        for addr_div in [false, true] {
+            for addend in [-8i32, 0, 300, i32::MAX] {
+                let scheme = (0xbeefu64 << 32) | ((addr_div as u64) << 48) | (key << 49);
+                let mut input = original.clone();
+                for index in 0..3 {
+                    let relocation = data.reloff as usize + index * 8;
+                    let at = le32(&input, relocation) as usize;
+                    let info = le32(&input, relocation + 4);
+                    assert_eq!(info >> 28, 0);
+                    input[relocation + 4..relocation + 8]
+                        .copy_from_slice(&((info & 0x0fff_ffff) | (11 << 28)).to_le_bytes());
+                    let value = scheme | u64::from(addend as u32);
+                    input[data.file_offset as usize + at..data.file_offset as usize + at + 8]
+                        .copy_from_slice(&value.to_le_bytes());
+                }
+                std::fs::write(&object, input).unwrap();
+                let path = t.link_to_ok(
+                    "auth.dylib",
+                    &[&object],
+                    &[
+                        "-dylib",
+                        "-arch",
+                        "arm64e",
+                        "-platform_version",
+                        "macos",
+                        "13",
+                        "13",
+                        "-undefined",
+                        "dynamic_lookup",
+                    ],
+                );
+                let image = std::fs::read(path).unwrap();
+                assert_ne!(le32(&image, 24) & 0x10000, 0, "MH_BINDS_TO_WEAK");
+                let symbols = symbol_table(&image);
+                let address = |name: &str| {
+                    symbols
+                        .iter()
+                        .find(|symbol| symbol.name == name)
+                        .unwrap()
+                        .n_value
+                };
+                let command = load_commands(&image)
+                    .into_iter()
+                    .find(|command| command.cmd == LC_DYLD_CHAINED_FIXUPS)
+                    .unwrap();
+                let blob_at = le32(&image, command.offset + 8) as usize;
+                let blob = &image[blob_at..blob_at + le32(&image, command.offset + 12) as usize];
+                let record_size = match le32(blob, 20) {
+                    1 => 4,
+                    2 => 8,
+                    3 => 16,
+                    value => panic!("import format {value}"),
+                };
+                let imports_at = le32(blob, 8) as usize;
+                let names_at = le32(blob, 12) as usize;
+                for (name, bind, ordinal) in [
+                    ("_weakptr", true, -3i64),
+                    ("_strongptr", false, 0),
+                    ("_importptr", true, -2),
+                ] {
+                    let bytes = read_at_vmaddr(&image, address(name), 8).unwrap();
+                    let word = le64(&bytes, 0);
+                    assert_ne!(word >> 63, 0, "{name}: auth bit");
+                    assert_eq!(word >> 62 & 1, u64::from(bind), "{name}: bind bit");
+                    assert_eq!(word & (0x7ffff << 32), scheme, "{name}: signing scheme");
+                    if bind {
+                        let record =
+                            imports_at + (word as u32 & 0x00ff_ffff) as usize * record_size;
+                        let (library, name_at, record_addend) = if record_size == 16 {
+                            (
+                                i64::from(le64(blob, record) as u16 as i16),
+                                (le64(blob, record) >> 32) as usize,
+                                le64(blob, record + 8) as i64,
+                            )
+                        } else {
+                            let packed = le32(blob, record);
+                            (
+                                i64::from(packed as u8 as i8),
+                                (packed >> 9) as usize,
+                                if record_size == 8 {
+                                    i64::from(le32(blob, record + 4) as i32)
+                                } else {
+                                    0
+                                },
+                            )
+                        };
+                        assert_eq!(library, ordinal, "{name}: lookup policy");
+                        let from = names_at + name_at;
+                        let end = from + blob[from..].iter().position(|&byte| byte == 0).unwrap();
+                        assert_eq!(
+                            &blob[from..end],
+                            if name == "_weakptr" {
+                                &b"_weak"[..]
+                            } else {
+                                &b"_imported"[..]
+                            }
+                        );
+                        assert_eq!(record_addend, i64::from(addend), "{name}: signed addend");
+                    } else {
+                        assert_eq!(
+                            word as u32 as u64,
+                            address("_strong").wrapping_add_signed(i64::from(addend)),
+                            "strong rebase target"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A present export command, even a zero-sized or empty trie, prevents the
+/// symbol table from promising names that the loader cannot resolve.
+#[test]
+fn empty_dylib_export_commands_do_not_leak_symbol_table_definitions() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        let t = Md::new();
+        let provider = t.cc_for(
+            &format!("{arch}-apple-macos11"),
+            "visible.c",
+            "int hidden = 42;\n",
+        );
+        let user = t.cc_for(
+            &format!("{arch}-apple-macos11"),
+            "user.c",
+            "extern int hidden; int get(void) { return hidden; }\n",
+        );
+        for chains in [false, true] {
+            let flags = [
+                "-dylib",
+                "-arch",
+                arch,
+                "-platform_version",
+                "macos",
+                "13",
+                "13",
+                if chains {
+                    "-fixup_chains"
+                } else {
+                    "-no_fixup_chains"
+                },
+            ];
+            let library = t.link_to_ok("visible.dylib", &[&provider], &flags);
+            let original = std::fs::read(&library).unwrap();
+            let command = load_commands(&original)
+                .into_iter()
+                .find(|command| command.cmd == if chains { 0x8000_0033 } else { 0x8000_0022 })
+                .unwrap();
+            let fields = command.offset + if chains { 8 } else { 40 };
+            for size in [0u32, 2] {
+                let mut bytes = original.clone();
+                let trie_at = le32(&bytes, fields) as usize;
+                bytes[fields + 4..fields + 8].copy_from_slice(&size.to_le_bytes());
+                if size != 0 {
+                    bytes[trie_at..trie_at + 2].fill(0);
+                }
+                assert!(
+                    symbol_table(&bytes)
+                        .iter()
+                        .any(|symbol| symbol.name == "_hidden" && symbol.n_type & 1 != 0)
+                );
+                std::fs::write(&library, bytes).unwrap();
+                let output = t.path("user.dylib");
+                std::fs::write(&output, b"existing output").unwrap();
+                let (_, refused) = t.link_to("user.dylib", &[&user, &library], &flags);
+                let stderr = String::from_utf8_lossy(&refused.stderr);
+                assert!(
+                    !refused.status.success() && stderr.contains("undefined symbol _hidden"),
+                    "{arch}: chains={chains}, size={size}: {stderr}"
+                );
+                assert_eq!(std::fs::read(&output).unwrap(), b"existing output");
+                if have_ld64() {
+                    let control = Command::new(ld64())
+                        .args(flags)
+                        .arg("-o")
+                        .arg(t.path("llvm-user.dylib"))
+                        .args([&user, &library])
+                        .output()
+                        .unwrap();
+                    let stderr = String::from_utf8_lossy(&control.stderr);
+                    assert!(
+                        !control.status.success() && stderr.contains("undefined symbol: _hidden"),
+                        "LLVM: {stderr}"
+                    );
+                }
+            }
+        }
+    }
+}

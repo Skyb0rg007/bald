@@ -190,7 +190,8 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
                         if !is_data_pointer(r) && !narrow {
                             continue;
                         }
-                        let auth = auth_and_addend(obj, sec, r)?.map(|(auth, _)| auth);
+                        let signing = auth_and_addend(obj, sec, r)?;
+                        let auth = signing.map(|(auth, _)| auth);
                         let mut weak_name = None;
                         let mut bound = false;
                         if r.is_extern() {
@@ -205,7 +206,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
                                 continue;
                             }
                             bound = import_ord(obj, *r, name, imports).is_some();
-                            if auth.is_none() && weak_defs.contains(&name) {
+                            if weak_defs.contains(&name) {
                                 weak_name = Some(obj.sym_name(&obj.symbols[symbol_id.index()]));
                             }
                         }
@@ -251,8 +252,13 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
                                 seg,
                                 seg_off: field_addr - seg_base,
                                 name: name.to_vec(),
-                                addend: relocation_field(obj.section_bytes(sec), off)?
-                                    .i64_le::<0>(),
+                                addend: match signing {
+                                    Some((_, addend)) => addend,
+                                    None => {
+                                        relocation_field(obj.section_bytes(sec), off)?.i64_le::<0>()
+                                    }
+                                },
+                                auth,
                             });
                             continue;
                         }

@@ -269,12 +269,25 @@ fn run(
         }
     }
     let sized_threads = parsed.common.threads.or_else(|| {
-        pool::full_input_single_workers(
-            worker_environment,
-            None,
-            full_input_bytes,
-            parsed.common.inputs.len(),
-        )
+        #[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
+        {
+            pool::full_input_single_workers_for_output(
+                worker_environment,
+                None,
+                full_input_bytes,
+                parsed.common.inputs.len(),
+                &parsed.common.output,
+            )
+        }
+        #[cfg(not(all(target_os = "linux", target_arch = "aarch64", target_endian = "little")))]
+        {
+            pool::full_input_single_workers(
+                worker_environment,
+                None,
+                full_input_bytes,
+                parsed.common.inputs.len(),
+            )
+        }
     });
     let automatic_route = input_estimate.and_then(|estimate| {
         elf_input
@@ -510,6 +523,7 @@ fn run(
             };
             // Refresh the relink cache, also off the critical path.
             // Persistence is best-effort.
+            input_context.run_before_cache();
             match bald_input_cache_state::finish_recording(cache_commit, direct_inputs) {
                 Ok(finalized) => {
                     bald_input_cache_store::persist_best_effort(finalized, done_fd.is_none());

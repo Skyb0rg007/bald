@@ -557,11 +557,21 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     // mostly-unique populations gain too (TensorFlow debug resolve -35%);
     // without it, each fragment is rehashed from its bytes, which only pays
     // when duplicates dominate.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_os = "linux", target_arch = "aarch64", target_endian = "little")
+    ))]
     let long_compare = bald_performance_policy::merge::PRODUCTION
         .long_compare(representative_frags, unique_heavy && !hashed2);
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        all(target_os = "linux", target_arch = "aarch64", target_endian = "little")
+    )))]
     let long_compare = false;
+    // ARM admits the byte-free probe path only: retain exact comparison
+    // when the scan would require hashing every fragment again here.
+    #[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
+    let long_compare = long_compare && hashed2 && SHARDS == LARGE_MERGE_SHARDS;
     let compact_merge_radix = long_compare;
     let estimate_tables = long_compare
         && bald_performance_policy::merge::PRODUCTION.estimate_cardinality(representative_frags);

@@ -1,7 +1,8 @@
 use bald_macho_dylib::parse_dylib_bytes;
 use bald_macho_types::{
-    CPU_TYPE_ARM64, CPU_TYPE_X86_64, LC_DYLD_EXPORTS_TRIE, LC_ID_DYLIB, LC_SYMTAB, MH_DYLIB,
-    MH_MAGIC_64, MachHeader64, N_ABS, N_EXT, Nlist64, SymtabCommand,
+    CPU_TYPE_ARM64, CPU_TYPE_X86_64, LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO, LC_DYLD_INFO_ONLY,
+    LC_ID_DYLIB, LC_SYMTAB, MH_DYLIB, MH_MAGIC_64, MachHeader64, N_ABS, N_EXT, Nlist64,
+    SymtabCommand,
 };
 
 fn header(size: u32) -> Vec<u8> {
@@ -110,6 +111,51 @@ fn absolute_definitions_are_exported_by_the_symbol_table_fallback() {
             .exports,
         [b"value".to_vec()]
     );
+}
+
+#[test]
+fn empty_export_commands_are_authoritative_over_the_symbol_table() {
+    for command in [LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_DYLD_EXPORTS_TRIE] {
+        for blob in [&[][..], &[0, 0]] {
+            let command_size = if command == LC_DYLD_EXPORTS_TRIE {
+                16
+            } else {
+                48
+            };
+            let symbol_at = 32 + command_size + 24;
+            let trie_at = symbol_at + 16 + 7;
+            let mut bytes = header(command_size + 24);
+            bytes[16..20].copy_from_slice(&2u32.to_le_bytes());
+            let mut words = vec![command, command_size];
+            if command != LC_DYLD_EXPORTS_TRIE {
+                words.extend_from_slice(&[0; 8]);
+            }
+            words.extend_from_slice(&[trie_at, blob.len() as u32]);
+            for word in words {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            bytes.extend_from_slice(bytemuck::bytes_of(&SymtabCommand {
+                cmd: LC_SYMTAB,
+                cmdsize: 24,
+                symoff: symbol_at,
+                nsyms: 1,
+                stroff: symbol_at + 16,
+                strsize: 7,
+            }));
+            bytes.extend_from_slice(bytemuck::bytes_of(&Nlist64 {
+                n_strx: 1,
+                n_type: N_ABS | N_EXT,
+                n_sect: 0,
+                n_desc: 0x80, // weak definition must not leak into weak exports either
+                n_value: 42,
+            }));
+            bytes.extend_from_slice(b"\0value\0");
+            bytes.extend_from_slice(blob);
+            let library = parse_dylib_bytes("empty", &bytes, CPU_TYPE_ARM64).unwrap();
+            assert!(library.exports.is_empty(), "{command:#x}: {blob:?}");
+            assert!(library.weak_exports.is_empty());
+        }
+    }
 }
 
 #[test]

@@ -142,6 +142,8 @@ pub struct WeakBind {
     pub seg_off: u64,
     pub name: Vec<u8>,
     pub addend: i64,
+    /// Chained arm64e weak lookups must retain the pointer's signing scheme.
+    pub auth: Option<Auth>,
 }
 
 /// Encode the weak-bind opcode stream. dyld merges the streams of all images
