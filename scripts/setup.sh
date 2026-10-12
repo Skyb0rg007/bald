@@ -20,6 +20,17 @@ command -v uv >/dev/null 2>&1 || {
     echo "setup: uv is required; install it before running this script" >&2
     exit 1
 }
+# Read the pin without uv/Python: an older uv rejects the repo configuration
+# before it can install Python. Ignore that configuration while updating.
+UV_VERSION=$(sed -n 's/^required-version = "==\([^"]*\)"$/\1/p' "$ROOT/uv.toml")
+[ -n "$UV_VERSION" ] || {
+    echo "setup: cannot read the exact uv version from $ROOT/uv.toml" >&2
+    exit 1
+}
+if [ "$(uv --no-config --version | awk '{print $2}')" != "$UV_VERSION" ]; then
+    echo "==> updating uv to $UV_VERSION"
+    UV_NO_MODIFY_PATH=1 uv --no-config self update "$UV_VERSION"
+fi
 uv --directory "$ROOT" python install
 
 REF=${BALD_REFERENCE:-/home/user/reference}

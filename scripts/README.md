@@ -4,6 +4,9 @@ Python tooling runs only through [uv](https://docs.astral.sh/uv/).
 `uv.toml` and `.python-version` pin uv and Python, and uv rejects system
 interpreters. Run files with `uv run --script`, or directly through their uv
 shebang. CI installs uv and the pinned Python before validation.
+The Linux cloud-agent setup script, `scripts/setup.sh`, updates a standalone
+uv installation to the repo's pin before installing Python. If an environment
+stores a copy of the setup script, refresh that copy after changing the script.
 
 The directory is flat: scripts call one another by stable `scripts/<name>`
 paths, and the filename prefixes are the catalog (see [Families](#families)).
@@ -13,6 +16,7 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Task | Command | Purpose |
 | --- | --- | --- |
 | Validate a change | `scripts/test-all.sh` | Workspace tests, skip census, harness checks, and fuzz-target compilation. `--full` adds differential, fuzz, soak, self-host, and corpus runs. |
+| Prepare a Linux cloud agent | `scripts/setup.sh` | Align uv with the repo pin, install Python and test toolchains, and build reference linkers and benchmark workloads. |
 | Prepare a Windows host | `scripts/setup-windows.ps1` | Bootstrap a bare Windows Server host, clone Bald, and install its PE development and benchmark toolchains. |
 | Compare native PE linkers | `scripts/bench-pe.ps1` | Run an order-balanced Windows comparison of candidate/baseline Bald, RAD, LLD, and MSVC link. |
 | Build the release linker | `scripts/build-release.sh` | Plain release build, the one the gate and benchmarks measure. PGO is switched off for now (see [pgo/README.md](../pgo/README.md)). |
