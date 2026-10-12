@@ -10,6 +10,24 @@ use bald_layout_script_types::{
 };
 use bald_layout_types::{LinkWarning, MetadataLayout};
 
+/// Only reordered partial outputs need this state; ordinary links keep one
+/// empty pointer rather than a vector in every binary-layout record.
+#[derive(Clone, Debug, Default)]
+#[expect(clippy::box_collection)]
+pub struct ScriptOrder(Option<Box<Vec<OutputSectionId>>>);
+
+impl From<Vec<OutputSectionId>> for ScriptOrder {
+    fn from(order: Vec<OutputSectionId>) -> Self {
+        Self((!order.is_empty()).then(|| Box::new(order)))
+    }
+}
+impl std::ops::Deref for ScriptOrder {
+    type Target = [OutputSectionId];
+    fn deref(&self) -> &Self::Target {
+        self.0.as_deref().map_or(&[], Vec::as_slice)
+    }
+}
+
 /// Everything phase 1 decides.
 pub struct Bin<'link> {
     pub outsecs: OutSecs,
@@ -32,7 +50,7 @@ pub struct Bin<'link> {
     /// script keeps the offsets binning already wrote from them.
     pub script_plans: Vec<ScriptSecPlan>,
     /// Settled script walk order for relocatable output section headers.
-    pub script_order: Vec<OutputSectionId>,
+    pub script_order: ScriptOrder,
     /// The merged blocks of script sections, to move where layout's replay
     /// puts them.
     pub script_merge: Vec<ScriptMergeBlock>,

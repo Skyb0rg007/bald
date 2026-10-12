@@ -187,7 +187,7 @@ pub fn plan<'link>(
     let shndx_of: Vec<u32> = if !bin.script_order.is_empty() {
         let mut indices = vec![0; n_content];
         let mut next = first_section;
-        for section in &bin.script_order {
+        for section in bin.script_order.iter() {
             if !hidden.get(section.index()).copied().unwrap_or(false) {
                 indices[section.index()] = next;
                 next += 1;

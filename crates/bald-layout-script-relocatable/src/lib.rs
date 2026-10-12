@@ -204,9 +204,9 @@ pub fn assign(
                     .enumerate()
                     .any(|(index, section)| section.index() != index)
             {
-                bin.script_order = order;
+                bin.script_order = order.into();
             } else {
-                bin.script_order.clear();
+                bin.script_order = Default::default();
             }
             return Ok(Symbols {
                 values,

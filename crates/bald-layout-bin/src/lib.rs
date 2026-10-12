@@ -613,7 +613,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         outsecs,
         placements,
         script_plans,
-        script_order: Vec::new(),
+        script_order: Default::default(),
         merge,
         merge_inputs,
         merge_writes,
