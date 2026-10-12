@@ -22,7 +22,10 @@ fn source_name<'link>(key: ScriptInputKey, files: &[FileRef<'link>]) -> &'link [
 
 fn source_order(key: ScriptInputKey, files: &[FileRef]) -> (usize, usize) {
     match key {
-        ScriptInputKey::Input(section) => (section.file().index(), section.section().index()),
+        ScriptInputKey::Input(section) => match files[section.file().index()].common_storage {
+            Some(owner) => (owner.get() as usize - 1, usize::MAX - 1),
+            None => (section.file().index(), section.section().index()),
+        },
         ScriptInputKey::Synthetic(name) => {
             if matches!(
                 name,

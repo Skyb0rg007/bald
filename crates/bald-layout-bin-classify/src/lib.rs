@@ -302,7 +302,7 @@ fn prepass_file<'link>(
     script: Option<&bald_script_sections::Sections>,
     keep_text_prefix: bool,
 ) -> Result<PreFile<'link>> {
-    if obj.common_storage {
+    if obj.common_storage.is_some() {
         prepass_file_impl::<true>(
             storage,
             obj,
@@ -677,7 +677,7 @@ pub fn classify_file<'link>(
     script: Option<&bald_script_sections::Sections>,
     keep_text_prefix: bool,
 ) -> Result<&'link mut FileBin<'link>> {
-    if obj.common_storage {
+    if obj.common_storage.is_some() {
         classify_file_impl::<true>(
             storage,
             file,

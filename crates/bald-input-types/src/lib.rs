@@ -522,8 +522,8 @@ pub struct ObjectFile<'link> {
     /// Parse-time detection of legacy `.gnu.linkonce.*`, allowing dedup
     /// to skip objects without such sections.
     pub has_linkonce: bool,
-    /// Internally allocated COMMON storage with an owning input file.
-    pub common_storage: bool,
+    /// Internally allocated COMMON storage: owning input index plus one.
+    pub common_storage: Option<std::num::NonZeroU32>,
     /// Whether this object carries LLVM's `.llvm.call-graph-profile`. The
     /// call-graph sort is on by default, so a link with no profile anywhere
     /// must be able to skip the pass without walking every section header a

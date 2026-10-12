@@ -376,6 +376,11 @@ impl<'a> Parser<'a> {
         self.token(pattern_char, "a name")
     }
 
+    /// An input-file pattern also admits GNU's archive:member separator.
+    pub fn file_pattern(&mut self) -> Result<String> {
+        self.token(|b| pattern_char(b) || b == b':', "a file pattern")
+    }
+
     /// An expression-mode identifier (or the location counter, `.`).
     pub fn ident(&mut self) -> Result<String> {
         self.token(ident_char, "a symbol name")

@@ -198,6 +198,7 @@ pub fn assign(
             }
             let mut values = pass.symbols;
             values.values_mut().for_each(|v| *v &= address_mask);
+            bin.script_order = order;
             return Ok(Symbols {
                 values,
                 sections: pass.symbol_sections,

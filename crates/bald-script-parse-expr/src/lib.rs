@@ -2,6 +2,7 @@ use bald_script_expr::eval::fold_constants;
 use bald_script_expr::{
     Assign, AssignId, BinOp, ConstEnv, ConstantKind, DataCommandId, Expr, eval,
 };
+use bald_script_file_match::FilePattern;
 use bald_script_parse_state::{Parser, Result, section_flag};
 use bald_script_sections::{
     DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind,
@@ -195,8 +196,9 @@ impl<'a> ExprParser for Parser<'a> {
             .push((false, SortKind::None, FileSort::None));
         let mut spec = InputSpec {
             rank: InputSpecId::from_u32(rank),
-            file: Pattern::parse("*"),
+            file: FilePattern::parse("*"),
             exclude: Vec::new(),
+            scopes: None,
             sections: Vec::new(),
             common: false,
             keep: false,
@@ -207,19 +209,19 @@ impl<'a> ExprParser for Parser<'a> {
         };
         self.skip_ws();
         if self.peek() != Some(b'(') {
-            let mut w = self.word()?;
+            let mut w = self.file_pattern()?;
             while matches!(w.as_str(), "INPUT_SECTION_FLAGS" | "EXCLUDE_FILE") {
                 if w == "EXCLUDE_FILE" {
                     self.input_exclusions(&mut spec)?;
                 } else {
                     self.input_flags(&mut spec)?;
                 }
-                w = self.word()?;
+                w = self.file_pattern()?;
             }
             if is_sort_keyword(&w) && self.peek() == Some(b'(') {
                 // SORT_BY_NAME(file)(sections): the files are put in order,
                 // and the section order applies within each one.
-                let (chain, names) = sort_group(self, w)?;
+                let (chain, names) = sort_group(self, w, true)?;
                 let [pattern] = names.as_slice() else {
                     return Err(format!(
                         "{} around a file name takes exactly one pattern {}",
@@ -228,11 +230,11 @@ impl<'a> ExprParser for Parser<'a> {
                     )
                     .into());
                 };
-                spec.file = Pattern::parse(pattern);
+                spec.file = FilePattern::parse(pattern);
                 spec.file_sort = file_sort_of(&chain)?;
                 self.st.spec_flags[InputSpecId::from_u32(rank).index()].2 = spec.file_sort;
             } else {
-                spec.file = Pattern::parse(&w);
+                spec.file = FilePattern::parse(&w);
             }
         }
         if !self.eat("(") {
@@ -241,6 +243,7 @@ impl<'a> ExprParser for Parser<'a> {
             spec.common = true;
             return Ok(spec);
         }
+        let mut exclusions = Vec::new();
         loop {
             self.skip_ws();
             if self.eat(")") {
@@ -251,9 +254,13 @@ impl<'a> ExprParser for Parser<'a> {
             }
             let w = self.word()?;
             match w.as_str() {
-                "EXCLUDE_FILE" => self.input_exclusions(&mut spec)?,
+                "EXCLUDE_FILE" => {
+                    let start = spec.exclude.len();
+                    self.input_exclusions(&mut spec)?;
+                    exclusions.extend(spec.exclude.split_off(start));
+                }
                 keyword if is_sort_keyword(keyword) && self.peek() == Some(b'(') => {
-                    let (chain, names) = sort_group(self, w.clone())?;
+                    let (chain, names) = sort_group(self, w.clone(), false)?;
                     let kind = section_sort_of(&chain)?;
                     if kind != SortKind::None {
                         spec.sort = kind;
@@ -261,19 +268,20 @@ impl<'a> ExprParser for Parser<'a> {
                     }
                     for name in names {
                         if name == "COMMON" {
-                            spec.common = true;
+                            spec.add_common(exclusions.clone());
                         } else {
-                            spec.sections.push(Pattern::parse(&name));
+                            spec.add_section(&name, exclusions.clone());
                         }
                     }
+                    exclusions.clear();
                 }
-                "COMMON" => spec.common = true,
+                "COMMON" => spec.add_common(std::mem::take(&mut exclusions)),
                 // INPUT_SECTION_FLAGS(SHF_MERGE & !SHF_STRINGS): the
                 // patterns after it match only sections with those flags.
                 "INPUT_SECTION_FLAGS" => {
                     self.input_flags(&mut spec)?;
                 }
-                _ => spec.sections.push(Pattern::parse(&w)),
+                _ => spec.add_section(&w, std::mem::take(&mut exclusions)),
             }
         }
         spec.common |= spec
@@ -291,7 +299,7 @@ impl<'a> ExprParser for Parser<'a> {
                 return Ok(());
             }
             if !self.eat(",") {
-                spec.exclude.push(Pattern::parse(&self.word()?));
+                spec.exclude.push(FilePattern::parse(&self.file_pattern()?));
             }
         }
     }
@@ -746,7 +754,11 @@ fn is_sort_keyword(word: &str) -> bool {
 
 /// `SORT_BY_NAME(REVERSE(a b))`, with the cursor on the `(` after `outer`:
 /// the wrapping keywords, outermost first, and the names inside them.
-fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<(Vec<String>, Vec<String>)> {
+fn sort_group(
+    p: &mut Parser<'_>,
+    outer: String,
+    files: bool,
+) -> Result<(Vec<String>, Vec<String>)> {
     let mut chain = vec![outer];
     p.expect("(")?;
     let mut depth = 1usize;
@@ -763,7 +775,7 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<(Vec<String>, Vec<Str
         if p.eat(",") {
             continue;
         }
-        let word = p.word()?;
+        let word = if files { p.file_pattern()? } else { p.word()? };
         if is_sort_keyword(&word) && p.peek() == Some(b'(') {
             if !names.is_empty() {
                 return Err(format!("`{word}(` after a pattern {}", p.here()).into());

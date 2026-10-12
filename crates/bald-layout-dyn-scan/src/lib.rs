@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf_types::{Arch, SHT_NOBITS, STB_WEAK, STT_GNU_IFUNC, STT_OBJECT};
-use bald_input_name::archive_member_is_excluded;
+use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::split_symver;
@@ -193,8 +193,11 @@ pub fn scan_prepare(
                     // After LTO the defining file is the plugin's own object,
                     // so the file-name test cannot see where the symbol came
                     // from; the names recorded at claim time carry it across.
-                    if archive_member_is_excluded(obj.name, exclude_libs)
-                        || (has_excluded_lto && excluded_lto_symbols.contains(g.name))
+                    if archive_member_is_excluded(
+                        obj.name,
+                        obj.origin.archive_name_len(),
+                        exclude_libs,
+                    ) || (has_excluded_lto && excluded_lto_symbols.contains(g.name))
                     {
                         return false;
                     }
@@ -360,8 +363,11 @@ pub fn scan_prepare(
             let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
-                    !archive_member_is_excluded(obj.name, exclude_libs)
-                        && matches!(g.visibility(), 0 | 3)
+                    !archive_member_is_excluded(
+                        obj.name,
+                        obj.origin.archive_name_len(),
+                        exclude_libs,
+                    ) && matches!(g.visibility(), 0 | 3)
                 }
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
                     matches!(g.visibility(), 0 | 3)

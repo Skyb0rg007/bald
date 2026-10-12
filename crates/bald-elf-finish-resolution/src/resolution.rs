@@ -14,6 +14,8 @@ pub struct ResolveOptions<'a> {
     pub shared: bool,
     pub relocatable: bool,
     pub allocate_common: bool,
+    pub exclude_libs: &'a [String],
+    pub excluded_lto_symbols: &'a rustc_hash::FxHashSet<Vec<u8>>,
     pub allow_multiple_definitions: bool,
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
@@ -125,7 +127,7 @@ pub fn run<'link>(
     // as a whole.
     if let Some(sections) = resolve.script {
         if let Some(first) = files.first() {
-            bald_layout_bin_names::bind_linker_file(sections, first.name);
+            bald_layout_bin_names::bind_linker_file(sections, first.origin.source(first.name));
         }
         decide_constraints(sections, files, resolve);
     }
@@ -178,6 +180,12 @@ pub fn run<'link>(
                 },
             )?;
             bald_script_rejected::install(rejected, &mut result);
+            bald_elf_common_policy::hide_excluded(
+                files,
+                &mut result,
+                resolve.exclude_libs,
+                resolve.excluded_lto_symbols,
+            );
             Ok(result)
         };
     let (resolve_arm, pre_core) = rayon::join(
@@ -339,6 +347,20 @@ pub fn run<'link>(
     if gc.enabled && gc.start_stop_gc {
         unbracket_collected(files, &discarded, &mut resolution);
     }
+    if gc.enabled && resolution.has_common {
+        bald_elf_common_policy::collect(
+            files,
+            &discarded,
+            &mut resolution,
+            bald_elf_common_policy::Roots {
+                entry: gc.entry,
+                undefined,
+                keep_exported: gc.keep_exported,
+                script: gc.script,
+                version_script: gc.version_script,
+            },
+        )?;
+    }
     if resolve.allocate_common {
         bald_elf_section_edits::discard_common(
             diagnostics,
@@ -370,7 +392,7 @@ pub fn run<'link>(
             crate::absolute::absolute_assignments(script, files, &resolution);
     }
     if resolve.warn_common {
-        crate::common::warn_common(diagnostics, files, &resolution);
+        bald_elf_common_policy::warnings::warn_common(diagnostics, files, &resolution);
     }
     Ok(ResolutionOutput {
         discarded,
@@ -396,7 +418,11 @@ fn decide_constraints(sections: &Sections, files: &[FileRef<'_>], options: Resol
         .flat_map_iter(|file| {
             file.sections.iter().filter_map(move |shdr| {
                 sections
-                    .constrained_matches(file.name, file.section_name(shdr), shdr.sh_flags)
+                    .constrained_matches(
+                        file.origin.source(file.name),
+                        file.section_name(shdr),
+                        shdr.sh_flags,
+                    )
                     .map(|met| (shdr.sh_flags & bald_elf_types::SHF_WRITE != 0, met))
             })
         })

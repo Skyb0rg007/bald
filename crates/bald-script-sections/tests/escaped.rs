@@ -4,8 +4,9 @@ use bald_symbol_pattern::Pattern;
 fn sections(pattern: &str) -> Sections {
     let spec = InputSpec {
         rank: InputSpecId::from_u32(0),
-        file: Pattern::Any,
+        file: bald_script_file_match::FilePattern::parse("*"),
         exclude: vec![],
+        scopes: None,
         sections: vec![Pattern::parse(pattern)],
         common: false,
         keep: false,

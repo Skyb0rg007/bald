@@ -831,6 +831,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-common-policy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-elf-types",
+ "bald-input-origin",
+ "bald-input-types",
+ "bald-layout-common-storage",
+ "bald-resolve-types",
+ "bald-script-sections",
+ "bald-version-script",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-crel"
 version = "0.1.0"
 dependencies = [
@@ -1020,6 +1037,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-dynamic",
+ "bald-elf-common-policy",
  "bald-elf-driver-inputs",
  "bald-elf-reports",
  "bald-elf-section-edits",
@@ -2484,6 +2502,7 @@ version = "0.1.0"
 dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-input-origin",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -2837,6 +2856,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-name",
+ "bald-input-origin",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-dyn-common",
@@ -3055,6 +3075,7 @@ name = "bald-layout-script-flags"
 version = "0.1.0"
 dependencies = [
  "bald-elf-types",
+ "bald-input-origin",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-script-sections",
@@ -3368,6 +3389,7 @@ dependencies = [
  "bald-input",
  "bald-input-load",
  "bald-input-name",
+ "bald-input-origin",
  "bald-input-parse",
  "bald-input-scan",
  "bald-input-storage",
@@ -7500,6 +7522,7 @@ name = "bald-script"
 version = "0.1.0"
 dependencies = [
  "bald-error",
+ "bald-input-origin",
  "bald-script-expr",
  "bald-script-parse",
  "bald-script-parse-expr",
@@ -7534,6 +7557,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-file-match"
+version = "0.1.0"
+dependencies = [
+ "bald-input-origin",
+ "bald-symbol-pattern",
+]
+
+[[package]]
 name = "bald-script-parse"
 version = "0.1.0"
 dependencies = [
@@ -7550,6 +7581,7 @@ name = "bald-script-parse-expr"
 version = "0.1.0"
 dependencies = [
  "bald-script-expr",
+ "bald-script-file-match",
  "bald-script-parse-state",
  "bald-script-sections",
  "bald-symbol-pattern",
@@ -7599,8 +7631,10 @@ version = "0.1.0"
 dependencies = [
  "bald-error",
  "bald-id",
+ "bald-input-origin",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-file-match",
  "bald-script-spec-index",
  "bald-symbol-pattern",
  "rustc-hash",

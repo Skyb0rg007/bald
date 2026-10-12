@@ -403,3 +403,7 @@ path = "tests/pe/i386.rs"
 [[test]]
 name = "determinism"
 path = "tests/determinism/main.rs"
+
+[[test]]
+name = "elf_file_selectors"
+path = "tests/elf/file_selectors.rs"

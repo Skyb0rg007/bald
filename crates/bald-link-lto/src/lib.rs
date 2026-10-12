@@ -23,7 +23,7 @@ use bald_gcc_lto_route::{
 use bald_gcc_lto_route::{gcc_ltrans_elf_has_cache_pressure, route_gcc_ltrans_makefile};
 use bald_input::expand_inputs;
 use bald_input_load::{InputContext, mmap_input};
-use bald_input_name::archive_member_is_excluded;
+use bald_input_origin::archive_member_is_excluded;
 use bald_input_parse::{parse_object, parse_relocatable_lto_object};
 use bald_input_scan::scan_lazy_symbols;
 use bald_input_storage::LinkStorage;
@@ -485,7 +485,11 @@ fn claim_inputs<'link: 'names, 'names>(
                 };
                 if let Some(handle) = handle {
                     let symbols = plugin.take_symbols(handle);
-                    if archive_member_is_excluded(unit.name, symbol_options.exclude_libs) {
+                    if archive_member_is_excluded(
+                        unit.name,
+                        unit.archive_name_len,
+                        symbol_options.exclude_libs,
+                    ) {
                         for symbol in &symbols {
                             if matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) {
                                 excluded_symbols.insert(symbol.name.clone());

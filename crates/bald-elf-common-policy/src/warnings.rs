@@ -7,7 +7,7 @@ use bald_resolve_types::{Definition, Resolution};
 
 /// Warn, as ld does, where a common symbol met another common symbol or was
 /// overridden by a real definition. Runs only when asked for.
-pub(crate) fn warn_common(
+pub fn warn_common(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef<'_>],
     resolution: &Resolution<'_>,

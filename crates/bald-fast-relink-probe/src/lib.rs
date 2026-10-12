@@ -5,7 +5,6 @@ use bald_fast_relink_cache::{fast_relink, foreign_relink};
 use bald_fast_relink_plan::{FastVerdict, ForeignVerdict};
 use bald_input_cache_state::CacheRead;
 use bald_script_sections::{Command, FileSort, InputSpec, SecCommand, Sections};
-use bald_symbol_pattern::Pattern;
 use std::borrow::Cow;
 
 pub fn direct_input_paths<'view, 'arg: 'view>(
@@ -40,9 +39,7 @@ pub fn elf_input_names_matter(
     inputs: &[Input<'_>],
 ) -> bool {
     let named = |spec: &InputSpec| {
-        !matches!(spec.file, Pattern::Any)
-            || !spec.exclude.is_empty()
-            || spec.file_sort != FileSort::None
+        !spec.file.is_any() || !spec.exclude.is_empty() || spec.file_sort != FileSort::None
     };
     let script_names = script.is_some_and(|script| {
         script.commands.iter().any(|command| match command {

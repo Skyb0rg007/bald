@@ -177,7 +177,10 @@ pub fn bin_core<'link>(
                 prescanned,
             ),
         }
-    } else if files.last().is_some_and(|file| file.common_storage) {
+    } else if files
+        .last()
+        .is_some_and(|file| file.common_storage.is_some())
+    {
         serial::bin::<true>(storage, files, discarded, opts, deletions)
     } else {
         serial::bin::<false>(storage, files, discarded, opts, deletions)

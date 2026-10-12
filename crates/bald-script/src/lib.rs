@@ -531,9 +531,18 @@ mod tests {
 
     #[test]
     fn archive_members_match_by_either_half() {
-        let s = parse("SECTIONS { .text : { libfoo.a(.text) } .data : { bar.o(.data) } }");
+        let s = parse("SECTIONS { .text : { *libfoo.a(.text) } .data : { *bar.o(.data) } }");
         let sec = s.sections.unwrap();
-        assert!(sec.place("/usr/lib/libfoo.a(x.o)", b".text", 0x2).is_some());
+        assert!(
+            sec.place(
+                bald_input_origin::Origin::default()
+                    .with_archive_name_len(17)
+                    .source("/usr/lib/libfoo.a(x.o)"),
+                b".text",
+                0x2
+            )
+            .is_some()
+        );
         assert!(sec.place("/tmp/build/bar.o", b".data", 0x2).is_some());
         assert!(sec.place("/tmp/build/baz.o", b".data", 0x2).is_none());
     }

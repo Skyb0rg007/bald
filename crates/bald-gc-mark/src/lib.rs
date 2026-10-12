@@ -214,8 +214,8 @@ pub fn exported_section_roots(
                 return None;
             };
             let obj = &files[r.file.index()];
-            let sym = obj.symbols.get(r.sym.index())?;
-            if !matches!(sym.st_other & 0x3, 0 | 3)
+            obj.symbols.get(r.sym.index())?;
+            if !matches!(g.visibility(), 0 | 3)
                 || version_script.is_some_and(|script| {
                     script
                         .classify_global(&resolution.globals, index, g.name, true)

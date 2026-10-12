@@ -263,7 +263,11 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         let shdr = &obj.sections[section.section().index()];
         let keep = script.is_some_and(|script| {
             matches!(
-                script.place(obj.name, obj.section_name(shdr), shdr.sh_flags),
+                script.place(
+                    obj.origin.source(obj.name),
+                    obj.section_name(shdr),
+                    shdr.sh_flags
+                ),
                 Some(bald_script_sections::Place::Into { keep: true, .. })
             )
         });

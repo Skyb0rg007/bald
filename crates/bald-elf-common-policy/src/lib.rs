@@ -1,0 +1,145 @@
+//! COMMON reachability and archive visibility before output allocation.
+
+pub mod warnings;
+
+use anyhow::Result;
+use bald_elf_types::{SHF_ALLOC, SHN_UNDEF, STB_WEAK};
+use bald_input_origin::archive_member_is_excluded;
+use bald_input_types::FileRef;
+use bald_resolve_types::{Definition, Resolution, merge_visibility};
+use bald_script_sections::{Place, Sections};
+use rustc_hash::FxHashSet;
+
+/// Excluded archive declarations constrain visibility even when another input
+/// supplies the final strong or largest COMMON definition.
+pub fn hide_excluded(
+    files: &[FileRef<'_>],
+    resolution: &mut Resolution<'_>,
+    libraries: &[String],
+    lto_symbols: &FxHashSet<Vec<u8>>,
+) {
+    if libraries.is_empty() && lto_symbols.is_empty() {
+        return;
+    }
+    for (index, file) in files.iter().enumerate() {
+        if !archive_member_is_excluded(file.name, file.origin.archive_name_len(), libraries) {
+            continue;
+        }
+        for (symbol, &id) in file.symbols[file.first_global..]
+            .iter()
+            .zip(resolution.file_globals[index].iter())
+        {
+            if symbol.st_shndx != SHN_UNDEF {
+                let global = &mut resolution.globals[id.index()];
+                // With --allow-multiple-definition, a rejected strong
+                // definition has no effect. Weak and COMMON declarations
+                // still constrain the merged symbol's visibility.
+                if !symbol.is_common()
+                    && symbol.binding() != STB_WEAK
+                    && matches!(global.def, Definition::Section(def) if def.file.index() != index)
+                {
+                    continue;
+                }
+                global.visibility = merge_visibility(global.visibility(), 2);
+            }
+        }
+    }
+    for name in lto_symbols {
+        if let Some(id) = resolution.lookup_idx(name) {
+            let global = &mut resolution.globals[id.index()];
+            global.visibility = merge_visibility(global.visibility(), 2);
+        }
+    }
+}
+
+pub struct Roots<'a> {
+    pub entry: &'a str,
+    pub undefined: &'a [String],
+    pub keep_exported: bool,
+    pub script: Option<&'a Sections>,
+    pub version_script: Option<&'a bald_version_script::VersionScript>,
+}
+
+/// GNU collects COMMON as one virtual input section per owning file. Mark
+/// those blocks from roots and retained references after section GC settles.
+pub fn collect(
+    files: &[FileRef<'_>],
+    discarded: &[Option<Vec<bool>>],
+    resolution: &mut Resolution<'_>,
+    roots: Roots<'_>,
+) -> Result<()> {
+    if !resolution.has_common {
+        return Ok(());
+    }
+    let owners = bald_layout_common_storage::owners(files, resolution);
+    let mut live = vec![false; files.len()];
+    for (&id, owner) in &owners {
+        let global = &resolution.globals[id.index()];
+        let file = files[owner.file.index()];
+        let exported = roots.keep_exported
+            && matches!(global.visibility(), 0 | 3)
+            && roots.version_script.is_none_or(|script| {
+                script
+                    .classify_global(&resolution.globals, id.index(), global.name, true)
+                    .is_some()
+            });
+        let kept = roots.script.is_some_and(|script| {
+            matches!(
+                script.common_place_for(Some(file.origin.source(file.name))),
+                Some(Place::Into { keep: true, .. })
+            )
+        });
+        if exported || kept {
+            live[owner.file.index()] = true;
+        }
+    }
+    for name in std::iter::once(roots.entry).chain(roots.undefined.iter().map(String::as_str)) {
+        if let Some(id) = resolution.lookup_idx(name.as_bytes())
+            && let Some(owner) = owners.get(&id)
+        {
+            live[owner.file.index()] = true;
+        }
+    }
+    for &id in resolution.dso_name_globals.iter().flatten() {
+        if let Some(owner) = owners.get(&id)
+            && matches!(resolution.globals[id.index()].visibility(), 0 | 3)
+        {
+            live[owner.file.index()] = true;
+        }
+    }
+    if owners.values().all(|owner| live[owner.file.index()]) {
+        return Ok(());
+    }
+    for (index, file) in files.iter().enumerate() {
+        if file.alloc_rela_count == 0
+            || !resolution.file_globals[index]
+                .iter()
+                .any(|id| owners.contains_key(id))
+        {
+            continue;
+        }
+        for (section, header) in file.sections.iter().enumerate() {
+            if header.sh_flags & SHF_ALLOC == 0
+                || discarded[index].as_ref().is_some_and(|mask| mask[section])
+            {
+                continue;
+            }
+            for relocation in file.relas_for(section)? {
+                if let Some(local) = (relocation.sym() as usize).checked_sub(file.first_global)
+                    && let Some(&id) = resolution.file_globals[index].get(local)
+                    && let Some(owner) = owners.get(&id)
+                {
+                    live[owner.file.index()] = true;
+                }
+            }
+        }
+    }
+    for (id, _) in owners.iter().filter(|(_, owner)| !live[owner.file.index()]) {
+        let global = &mut resolution.globals[id.index()];
+        if let Definition::Common { size, .. } = global.def {
+            global.def = Definition::DiscardedCommon { size };
+        }
+    }
+    resolution.has_common = owners.values().any(|owner| live[owner.file.index()]);
+    Ok(())
+}

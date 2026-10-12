@@ -337,8 +337,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         // In a script-planned section the commons are a block the replay
         // reserves: their offsets are relative to it, and rebased once the
         // section's body has been laid out at a real address.
-        // `--sort-common` allocates by alignment, so the padding between
-        // commons collects in one place instead of after each small one.
+        // `--sort-common` groups allocation by alignment to reduce padding.
         let mut commons: Vec<(GlobalId, u64, u64)> = resolution
             .globals
             .iter()
@@ -614,6 +613,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         outsecs,
         placements,
         script_plans,
+        script_order: Vec::new(),
         merge,
         merge_inputs,
         merge_writes,

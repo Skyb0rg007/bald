@@ -47,7 +47,7 @@ pub fn discard_common(
             && inputs.next().is_none()
         {
             if !matches!(
-                script.common_place_for(Some(first.name)),
+                script.common_place_for(Some(first.origin.source(first.name))),
                 Some(Place::Discard)
             ) {
                 return Ok(());
@@ -61,7 +61,11 @@ pub fn discard_common(
     if let Some(owners) = owners {
         for (id, owner) in owners {
             if matches!(
-                script.common_place_for(Some(files[owner.file.index()].name)),
+                script.common_place_for(Some(
+                    files[owner.file.index()]
+                        .origin
+                        .source(files[owner.file.index()].name)
+                )),
                 Some(Place::Discard)
             ) && let Definition::Common { size, .. } = resolution.globals[id.index()].def
             {
@@ -86,7 +90,7 @@ pub fn discard_common(
                 continue;
             }
             if bald_layout_script_flags::input_relocations_discarded(
-                script, file.name, file.section_name(section), section.sh_flags) {
+                script, file.origin.source(file.name), file.section_name(section), section.sh_flags) {
                 continue;
             }
             for relocation in file.relas_for(si)? {
@@ -212,7 +216,7 @@ fn check_local_references(
         if script.is_some_and(|script| {
             bald_layout_script_flags::input_relocations_discarded(
                 script,
-                obj.name,
+                obj.origin.source(obj.name),
                 obj.section_name(shdr),
                 shdr.sh_flags,
             )

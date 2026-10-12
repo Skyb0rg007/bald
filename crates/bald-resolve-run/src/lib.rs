@@ -650,7 +650,7 @@ fn diagnose_undefined<'link>(
                     || noload.is_some_and(|script| {
                         bald_layout_script_flags::input_relocations_discarded(
                             script,
-                            object.name,
+                            object.origin.source(object.name),
                             object.section_name(sh),
                             sh.sh_flags,
                         )

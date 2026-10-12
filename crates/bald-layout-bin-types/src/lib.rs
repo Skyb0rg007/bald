@@ -31,6 +31,8 @@ pub struct Bin<'link> {
     /// address layout gives it. A replacing script re-runs these; an INSERT
     /// script keeps the offsets binning already wrote from them.
     pub script_plans: Vec<ScriptSecPlan>,
+    /// Settled script walk order for relocatable output section headers.
+    pub script_order: Vec<OutputSectionId>,
     /// The merged blocks of script sections, to move where layout's replay
     /// puts them.
     pub script_merge: Vec<ScriptMergeBlock>,
@@ -99,6 +101,7 @@ impl<'link> Bin<'link> {
             common_offsets: self.common_offsets.clone(),
             common_sec: self.common_sec,
             script_plans: self.script_plans.clone(),
+            script_order: self.script_order.clone(),
             script_merge: self.script_merge.clone(),
             script_dots: self.script_dots.clone(),
             script_data: self.script_data.clone(),

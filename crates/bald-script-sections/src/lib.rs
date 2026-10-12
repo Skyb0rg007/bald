@@ -1,5 +1,7 @@
+use bald_input_origin::{Origin, Source};
 use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
 use bald_script_expr::{Assign, Expr};
+use bald_script_file_match::{FilePattern, ScopedExclusions};
 use bald_script_spec_index::{SpecAt, SpecIndex, literal_prefix};
 use bald_symbol_pattern::Pattern;
 
@@ -48,9 +50,10 @@ pub struct InputSpec {
     /// before every cold one, across all input files.
     pub rank: InputSpecId,
     /// The file the sections must come from (`*` for any).
-    pub file: Pattern,
+    pub file: FilePattern,
     /// `EXCLUDE_FILE(...)`: files this spec skips.
-    pub exclude: Vec<Pattern>,
+    pub exclude: Vec<FilePattern>,
+    pub scopes: Option<Box<ScopedExclusions>>,
     pub sections: Vec<Pattern>,
     /// `*(COMMON)`: this spec also claims allocated common symbols.
     pub common: bool,
@@ -67,23 +70,60 @@ pub struct InputSpec {
 }
 
 impl InputSpec {
-    fn matches(&self, file: &str, section: &[u8], flags: u64) -> bool {
-        self.matches_flags(flags) && self.matches_section(section) && self.matches_file(file)
+    pub fn matches(&self, file: Source<'_>, section: &[u8], flags: u64) -> bool {
+        self.matches_flags(flags)
+            && self.matches_file(file)
+            && self.sections.iter().enumerate().any(|(index, pattern)| {
+                pattern.matches(section)
+                    && self
+                        .scopes
+                        .as_ref()
+                        .is_none_or(|scope| scope.section_matches(index, file))
+            })
     }
 
-    pub fn matches_file(&self, file: &str) -> bool {
-        if self.exclude.iter().any(|p| file_match(p, file)) {
+    #[inline]
+    pub fn matches_file<'f>(&self, file: impl Into<Source<'f>>) -> bool {
+        let file = file.into();
+        if self.exclude.iter().any(|p| p.matches(file)) {
             return false;
         }
-        file_match(&self.file, file)
+        self.file.matches(file)
     }
 
     pub fn matches_flags(&self, flags: u64) -> bool {
         flags & self.want_flags == self.want_flags && flags & self.reject_flags == 0
     }
 
-    fn matches_section(&self, sec: &[u8]) -> bool {
-        self.sections.iter().any(|p| p.matches(sec))
+    pub fn add_section(&mut self, name: &str, exclusions: Vec<FilePattern>) {
+        let pattern = Pattern::parse(name);
+        if pattern.matches(b"COMMON") {
+            self.add_common(exclusions.clone());
+        }
+        if !exclusions.is_empty() {
+            self.scopes
+                .get_or_insert_with(Box::default)
+                .add_section(self.sections.len(), exclusions);
+        }
+        self.sections.push(pattern);
+    }
+
+    pub fn add_common(&mut self, exclusions: Vec<FilePattern>) {
+        if !exclusions.is_empty() || self.scopes.is_some() {
+            self.scopes
+                .get_or_insert_with(Box::default)
+                .add_common(self.common, exclusions);
+        }
+        self.common = true;
+    }
+
+    #[inline]
+    pub fn matches_common_file(&self, file: Source<'_>) -> bool {
+        self.matches_file(file)
+            && self
+                .scopes
+                .as_ref()
+                .is_none_or(|scope| scope.common_matches(file))
     }
 }
 
@@ -147,34 +187,6 @@ fn pattern_bits(p: &Pattern) -> u64 {
         return u64::MAX;
     }
     name_bit(prefix)
-}
-
-/// Match a file pattern the way GNU ld does: against the name as the linker
-/// knows it, and — when the pattern names no directory — against the base
-/// name too, so `*(crtbegin.o)` catches `/usr/lib/gcc/../crtbegin.o`. Archive
-/// members are spelled `libfoo.a(bar.o)`; both halves are offered separately
-/// so `libfoo.a` and `bar.o` each match.
-fn file_match(pat: &Pattern, file: &str) -> bool {
-    if pat.matches(file.as_bytes()) {
-        return true;
-    }
-    let mut candidates: Vec<&str> = Vec::new();
-    if let Some((archive, member)) = file.split_once('(') {
-        candidates.push(archive);
-        candidates.push(member.trim_end_matches(')'));
-    }
-    let mut extra: Vec<&str> = Vec::new();
-    for c in std::iter::once(file).chain(candidates.iter().copied()) {
-        if let Some(base) = c.rsplit('/').next()
-            && base != c
-        {
-            extra.push(base);
-        }
-    }
-    candidates
-        .iter()
-        .chain(extra.iter())
-        .any(|c| pat.matches(c.as_bytes()))
 }
 
 /// A command inside an output section's body.
@@ -318,12 +330,7 @@ impl Sections {
             }
         });
         // `archive:member` paths are matched, not loaded, as in ld.
-        specs
-            .filter_map(|spec| match &spec.file {
-                Pattern::Exact(name) if !name.contains(':') => Some(name.as_str()),
-                _ => None,
-            })
-            .collect()
+        specs.filter_map(|spec| spec.file.named_file()).collect()
     }
 }
 
@@ -375,7 +382,7 @@ pub struct Sections {
     #[expect(clippy::box_collection)]
     dropped: std::sync::OnceLock<Box<Vec<bool>>>,
     #[expect(clippy::box_collection)]
-    linker_file: std::sync::OnceLock<Box<String>>,
+    linker_file: std::sync::OnceLock<(Box<String>, Origin)>,
 }
 
 const SHF_WRITE: u64 = 0x1;
@@ -473,16 +480,25 @@ impl Sections {
     /// Which output section an input section belongs to, or None when the
     /// script names nothing that matches it (an orphan, placed by the
     /// linker's own rules).
-    pub fn place(&self, file: &str, section: &[u8], flags: u64) -> Option<Place<'_>> {
-        self.claim(file, section, flags)
+    pub fn place<'f>(
+        &self,
+        file: impl Into<Source<'f>>,
+        section: &[u8],
+        flags: u64,
+    ) -> Option<Place<'_>> {
+        self.claim(file.into(), section, flags)
             .or_else(|| self.unclaimed())
     }
 
-    pub fn set_linker_file(&self, file: &str) {
-        let _ = self.linker_file.set(Box::new(file.to_owned()));
+    pub fn set_linker_file(&self, file: Source<'_>) {
+        let _ = self
+            .linker_file
+            .set((Box::new(file.name.to_owned()), file.origin));
     }
-    pub fn linker_file(&self) -> &str {
-        self.linker_file.get().map_or("", |file| file.as_str())
+    pub fn linker_file(&self) -> Source<'_> {
+        self.linker_file
+            .get()
+            .map_or_else(|| "".into(), |(file, origin)| origin.source(file))
     }
     /// Where a section the linker makes itself goes when a pattern of this
     /// (replacing) script claims it for another output section or for
@@ -500,7 +516,7 @@ impl Sections {
     }
 
     /// The description whose pattern claims a section, if any.
-    fn claim(&self, file: &str, section: &[u8], flags: u64) -> Option<Place<'_>> {
+    fn claim(&self, file: Source<'_>, section: &[u8], flags: u64) -> Option<Place<'_>> {
         // Nothing in the script names anything like this section.
         if self.bloom & name_bit(section) == 0 {
             return None;
@@ -557,7 +573,13 @@ impl Sections {
     /// in document order, before the description that claims it whatever
     /// its flags; None for a section that meets none. Feed every input's
     /// answer to [`Self::decide_constraints`].
-    pub fn constrained_matches(&self, file: &str, section: &[u8], flags: u64) -> Option<Vec<u32>> {
+    pub fn constrained_matches<'f>(
+        &self,
+        file: impl Into<Source<'f>>,
+        section: &[u8],
+        flags: u64,
+    ) -> Option<Vec<u32>> {
+        let file = file.into();
         if !self.constrained || self.bloom & name_bit(section) == 0 {
             return None;
         }
@@ -665,11 +687,10 @@ impl Sections {
     }
 
     /// Output filters see zero flags; discard filters are ignored.
-    pub fn common_place_for(&self, file: Option<&str>) -> Option<Place<'_>> {
-        let owns = |s: &InputSpec| s.common && file.is_none_or(|file| s.matches_file(file));
-        let discards = |s: &InputSpec| {
-            owns(s) && (file.is_some() || matches!(s.file, Pattern::Any) && s.exclude.is_empty())
-        };
+    pub fn common_place_for(&self, file: Option<Source<'_>>) -> Option<Place<'_>> {
+        let owns = |s: &InputSpec| s.common && file.is_none_or(|file| s.matches_common_file(file));
+        let discards =
+            |s: &InputSpec| owns(s) && (file.is_some() || s.file.is_any() && s.exclude.is_empty());
         for (ci, command) in self.commands.iter().enumerate() {
             let spec = match command {
                 Command::Discard(specs) if specs.iter().any(discards) => {
@@ -690,7 +711,7 @@ impl Sections {
                     name: output.name.as_bytes(),
                     rank: spec.rank,
                     sort: SortKind::None,
-                    keep: true,
+                    keep: spec.keep,
                 });
             }
         }

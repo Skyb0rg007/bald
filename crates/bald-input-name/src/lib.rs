@@ -133,25 +133,6 @@ pub fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
     &rest[..nul_len(rest)]
 }
 
-/// Whether `file_name` names a member of an archive selected by
-/// `--exclude-libs`.
-pub fn archive_member_is_excluded(file_name: &str, exclude_libs: &[String]) -> bool {
-    if exclude_libs.is_empty() {
-        return false;
-    }
-    let Some(paren) = file_name.rfind('(') else {
-        return false;
-    };
-    let archive = &file_name[..paren];
-    let base = archive.rsplit('/').next().unwrap_or(archive);
-    exclude_libs.iter().any(|entry| {
-        entry == "ALL"
-            || base == entry
-            || base == format!("lib{entry}.a")
-            || base == format!("{entry}.a")
-    })
-}
-
 /// Multiplier for the deterministic name-route sample (a random odd 64-bit
 /// constant, same spirit as FxHasher's).
 const NAME_HASH_K: u64 = 0xf135_7aea_2e62_a9c5;

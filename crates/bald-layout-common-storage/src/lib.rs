@@ -10,14 +10,20 @@ use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, Sym
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_sections::{Command, Place, SecCommand, Sections};
 use bald_section_class::SectionClass;
-use bald_symbol_pattern::Pattern;
 use bytemuck::Zeroable;
 use rustc_hash::FxHashMap;
 
 /// File selectors make ownership relevant, even when later specs are universal.
 pub fn selected(script: &Sections) -> bool {
     let specific = |spec: &bald_script_sections::InputSpec| {
-        spec.common && (!matches!(spec.file, Pattern::Any) || !spec.exclude.is_empty())
+        spec.common
+            && (!spec.file.is_any()
+                || !spec.exclude.is_empty()
+                || !spec.sections.is_empty()
+                || spec
+                    .scopes
+                    .as_ref()
+                    .is_some_and(|scope| scope.common_is_selected()))
     };
     script
         .commands
@@ -49,7 +55,7 @@ pub fn requires_storage(script: &Sections, files: &[FileRef]) -> bool {
         return true;
     }
     match (
-        script.common_place_for(Some(first.name)),
+        script.common_place_for(Some(first.origin.source(first.name))),
         script.common_place(),
     ) {
         (Some(Place::Discard), _) => false,
@@ -159,7 +165,7 @@ pub fn materialize<'link>(
         let file_id = FileId::from_usize_unchecked(files.len());
         anyhow::ensure!(
             !matches!(
-                script.common_place_for(Some(source.name)),
+                script.common_place_for(Some(source.origin.source(source.name))),
                 Some(Place::Discard)
             ),
             "discarded COMMON reached allocation"
@@ -215,7 +221,9 @@ pub fn materialize<'link>(
             .as_slice();
         let object: FileRef<'link> = storage.retain(ObjectFile {
             cache_record: None,
-            common_storage: true,
+            common_storage: std::num::NonZeroU32::new(
+                u32::try_from(owner_index).context("COMMON owner exceeds input limits")? + 1,
+            ),
             has_linkonce: false,
             has_cg_profile: false,
             has_deplibs: false,
@@ -265,8 +273,8 @@ pub fn constrained_inputs(script: &Sections, files: &[FileRef]) -> Vec<(bool, Ve
         let mut descriptions = Vec::new();
         for (index, command) in script.commands.iter().enumerate() {
             match command {
-                Command::Discard(specs) if specs.iter().any(|spec| spec.common && spec.matches_file(file.name)) => break,
-                Command::Output(output) if output.body.iter().any(|item| matches!(item, SecCommand::Input(spec) if spec.common && spec.matches_file(file.name) && spec.matches_flags(0))) => {
+                Command::Discard(specs) if specs.iter().any(|spec| spec.common && spec.matches_common_file(file.origin.source(file.name))) => break,
+                Command::Output(output) if output.body.iter().any(|item| matches!(item, SecCommand::Input(spec) if spec.common && spec.matches_common_file(file.origin.source(file.name)) && spec.matches_flags(0))) => {
                     if output.only_if_write.is_none() { break; }
                     descriptions.push(index as u32);
                 }

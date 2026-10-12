@@ -247,6 +247,8 @@ pub fn finish_link_expanded<'link>(
                 allocate_common: (!args.elf.output_kind.is_relocatable()
                     || args.elf.linking.force_common)
                     && !args.elf.linking.no_define_common,
+                exclude_libs: &args.elf.dynamic.exclude_libs,
+                excluded_lto_symbols: &excluded_lto_symbols,
                 allow_multiple_definitions: args.common.allow_multiple_def,
                 defsyms: &defsyms,
                 defsym_aliases: &args.elf.dynamic.defsym_aliases,

@@ -868,7 +868,7 @@ fn object_parse_impl<'link>(
             origin: Default::default(),
             gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
             has_linkonce: scan.has_linkonce,
-            common_storage: false,
+            common_storage: None,
             has_cg_profile: scan.has_cg_profile,
             has_deplibs: scan.has_deplibs,
             attributes_section: scan.attributes_section,

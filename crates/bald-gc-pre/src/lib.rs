@@ -60,7 +60,11 @@ pub fn script_keep_roots(
                         return None;
                     }
                     matches!(
-                        sc.place(obj.name, obj.section_name(shdr), shdr.sh_flags),
+                        sc.place(
+                            obj.origin.source(obj.name),
+                            obj.section_name(shdr),
+                            shdr.sh_flags
+                        ),
                         Some(bald_script_sections::Place::Into { keep: true, .. })
                     )
                     .then_some(InputSectionId::from_usize_unchecked(fi, si))

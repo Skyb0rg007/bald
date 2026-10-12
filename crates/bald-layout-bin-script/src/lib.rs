@@ -269,7 +269,9 @@ pub fn apply_script_order(
     let property_input_policy =
         (u8::from(notes.contains(b".note.gnu.property")) << 3) | (u8::from(notes.any()) << 4);
     let insert_mode = sc.insert().is_some();
-    let allocated_common = files.last().is_some_and(|file| file.common_storage);
+    let allocated_common = files
+        .last()
+        .is_some_and(|file| file.common_storage.is_some());
     let common_rank = if allocated_common {
         None
     } else {
@@ -282,13 +284,20 @@ pub fn apply_script_order(
     // even though binning used that description's rank to bind its identity.
     let mut contributions = std::borrow::Cow::Borrowed(contribs);
     if allocated_common
-        && files
-            .iter()
-            .any(|file| file.common_storage && sc.common_place_for(Some(file.name)).is_none())
+        && files.iter().any(|file| {
+            file.common_storage.is_some()
+                && sc
+                    .common_place_for(Some(file.origin.source(file.name)))
+                    .is_none()
+        })
     {
         for contribution in contributions.to_mut() {
             let file = files[contribution.section.file().index()];
-            if file.common_storage && sc.common_place_for(Some(file.name)).is_none() {
+            if file.common_storage.is_some()
+                && sc
+                    .common_place_for(Some(file.origin.source(file.name)))
+                    .is_none()
+            {
                 contribution.rank = ContribRank::ORPHAN;
             }
         }
@@ -319,11 +328,22 @@ pub fn apply_script_order(
         sorted[at[b] as usize] = *c;
         at[b] += 1;
     }
-    // Only a spec that asked for an order pays for one.
+    let commons = files
+        .last()
+        .is_some_and(|file| file.common_storage.is_some());
+    let source_key = |c: &Contrib<'_>| {
+        let file = c.section.file().index();
+        match files[file].common_storage {
+            Some(owner) => (owner.get() as usize - 1, usize::MAX - 1),
+            None => (file, c.section.section().index()),
+        }
+    };
+    // Materialized COMMON retains its position among its owner's inputs.
+    // Other input-order buckets need no sorting.
     for rank in 0..nspecs {
         let spec = InputSpecId::from_usize_unchecked(rank);
         let (kind, file_sort) = (sc.sort_kind(spec), sc.file_sort(spec));
-        if kind == SortKind::None && file_sort == FileSort::None {
+        if kind == SortKind::None && file_sort == FileSort::None && !commons {
             continue;
         }
         let range = ends[rank] as usize..ends[rank + 1] as usize;
@@ -342,9 +362,12 @@ pub fn apply_script_order(
             count != 0 && count != bucket.len()
         };
         if priorities_mix {
+            if commons {
+                bucket.sort_by_key(source_key);
+            }
             tree_order(bucket, order);
         } else {
-            bucket.sort_by(|a, b| order(a, b).then_with(|| a.section.cmp(&b.section)));
+            bucket.sort_by(|a, b| order(a, b).then_with(|| source_key(a).cmp(&source_key(b))));
         }
     }
     let contribs = sorted;
@@ -554,10 +577,9 @@ pub fn apply_script_order(
                     let claimed = linker_made.iter().filter(|(_, r)| *r == spec.rank);
                     for (inserted, &name) in claimed.map(|(n, _)| n).enumerate() {
                         let at = match sc.sort_kind(spec.rank) {
-                            SortKind::None => run
-                                .iter()
-                                .take_while(|c| c.section.file().index() == 0)
-                                .count(),
+                            SortKind::None => {
+                                run.iter().take_while(|c| source_key(c).0 == 0).count()
+                            }
                             _ => run.iter().take_while(|c| c.name <= name).count(),
                         };
                         items.insert(begin + at + inserted, ScriptItem::Synthetic { name });

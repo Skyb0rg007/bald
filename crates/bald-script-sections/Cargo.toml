@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-script-file-match = { path = "../bald-script-file-match" }
+bald-input-origin = { path = "../bald-input-origin" }
 bald-script-spec-index = { path = "../bald-script-spec-index" }
 bald-error = { path = "../bald-error" }
 bald-id = { path = "../bald-id" }

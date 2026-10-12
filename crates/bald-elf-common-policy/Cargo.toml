@@ -1,0 +1,20 @@
+[package]
+name = "bald-elf-common-policy"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-input-origin = { path = "../bald-input-origin" }
+bald-layout-common-storage = { path = "../bald-layout-common-storage" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-script-sections = { path = "../bald-script-sections" }
+bald-version-script = { path = "../bald-version-script" }
+anyhow.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

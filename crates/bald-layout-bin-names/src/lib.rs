@@ -506,10 +506,10 @@ pub fn script_place<'a, const COMMON: bool>(
     name: &[u8],
     flags: u64,
 ) -> Option<bald_script_sections::Place<'a>> {
-    if COMMON && object.common_storage {
-        common_place(script, object.name)
+    if COMMON && object.common_storage.is_some() {
+        common_place(script, object.origin.source(object.name))
     } else {
-        script.place(object.name, name, flags)
+        script.place(object.origin.source(object.name), name, flags)
     }
 }
 
@@ -519,7 +519,7 @@ pub fn script_place<'a, const COMMON: bool>(
 #[inline(never)]
 fn common_place<'a>(
     script: &'a bald_script_sections::Sections,
-    file: &str,
+    file: bald_input_origin::Source<'_>,
 ) -> Option<bald_script_sections::Place<'a>> {
     script
         .common_place_for(Some(file))
@@ -528,16 +528,18 @@ fn common_place<'a>(
 
 /// GNU attaches linker-created inputs to the first regular input. Ordinary
 /// selectors can keep matching the empty name when that gives the same answer.
-pub fn bind_linker_file(script: &bald_script_sections::Sections, file: &str) {
+pub fn bind_linker_file(
+    script: &bald_script_sections::Sections,
+    file: bald_input_origin::Source<'_>,
+) {
     if script.insert().is_some() {
         return;
     }
     let differs = |spec: &bald_script_sections::InputSpec| {
-        spec.matches_file(file) != spec.matches_file("")
-            && spec.sections.iter().any(|pattern| {
-                bald_script_sections::LINKER_MADE
-                    .iter()
-                    .any(|&(name, _)| pattern.matches(name))
+        bald_script_sections::LINKER_MADE
+            .iter()
+            .any(|&(name, flags)| {
+                spec.matches(file, name, flags) != spec.matches("".into(), name, flags)
             })
     };
     if script.commands.iter().any(|command| match command {

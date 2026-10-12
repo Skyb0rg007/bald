@@ -502,6 +502,7 @@ pub fn prepare<'link>(
         common_sec,
         link_order_targets,
         mut script_plans,
+        script_order: _,
         script_dots,
         script_data,
         script_fills,

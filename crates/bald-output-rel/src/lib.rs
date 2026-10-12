@@ -605,7 +605,19 @@ fn primary_section_headers(
             sh_entsize: 4,
         });
     }
-    for (index, section) in outsecs.iter().enumerate() {
+    let scripted = !bin.script_order.is_empty();
+    let count = if scripted {
+        bin.script_order.len()
+    } else {
+        outsecs.len()
+    };
+    for position in 0..count {
+        let index = if scripted {
+            bin.script_order[position].index()
+        } else {
+            position
+        };
+        let section = &outsecs[index];
         if plan.n_hidden != 0 && plan.shndx_of[index] == 0 {
             continue;
         }

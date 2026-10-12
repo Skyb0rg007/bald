@@ -1,0 +1,11 @@
+[package]
+name = "bald-script-file-match"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-origin = { path = "../bald-input-origin" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+
+[lints]
+workspace = true
