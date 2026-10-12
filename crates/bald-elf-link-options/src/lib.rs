@@ -320,7 +320,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // The GNU ABI claim travels from the inputs the way bfd merges it: one
     // object using a GNU extension makes the output claim it, so a reader can
     // decode the STB_/STT_ values that extension uses.
-    let gnu_osabi = files.iter().any(|f| f.origin.gnu_osabi());
+    let gnu_osabi = files.iter().any(|f| f.gnu_osabi);
     let target = TargetOptions {
         aarch64_branch_range: tuning.aarch64_branch_range,
         arch,

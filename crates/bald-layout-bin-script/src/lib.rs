@@ -59,6 +59,7 @@ impl ContribRank {
 
 /// GNU ld's order between the files of two sections under `SORT(*)`: by
 /// archive name (or file name), then by member name.
+#[inline]
 fn compare_files(
     files: &[FileRef],
     sort: FileSort,

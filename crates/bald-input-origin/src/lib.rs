@@ -1,25 +1,19 @@
 //! Source identity survives parsing without interpreting display-name punctuation.
 
-/// The GNU ABI flag and an archive display name's exact prefix length.
+/// An archive display name's exact prefix length; zero for ordinary objects.
 #[derive(Clone, Copy, Default)]
 #[repr(transparent)]
 pub struct Origin(u32);
 
 impl Origin {
     #[inline]
-    pub fn gnu_osabi(self) -> bool {
-        self.0 & 1 != 0
-    }
-
-    #[inline]
     pub fn archive_name_len(self) -> u32 {
-        self.0 >> 1
+        self.0
     }
 
     #[inline]
     pub fn with_archive_name_len(self, length: u32) -> Self {
-        assert!(length <= u32::MAX >> 1, "archive path is too long");
-        Self((self.0 & 1) | (length << 1))
+        Self(length)
     }
 
     #[inline]
@@ -34,12 +28,5 @@ impl Origin {
             .and_then(|member| member.strip_suffix(')'))
             .expect("archive source has a complete display name");
         (archive, Some(member))
-    }
-}
-
-impl From<bool> for Origin {
-    #[inline]
-    fn from(gnu_osabi: bool) -> Self {
-        Self(u32::from(gnu_osabi))
     }
 }

@@ -515,8 +515,10 @@ pub struct ObjectFile<'link> {
     pub big_endian: bool,
     /// Processor-specific ELF header flags (riscv64: float-ABI + RVC bits).
     pub e_flags: u32,
-    /// Source provenance and the GNU ABI flag used by UNIQUE and IFUNC inputs.
+    /// Archive source identity independent of display-name punctuation.
     pub origin: bald_input_origin::Origin,
+    /// The GNU ABI flag required by UNIQUE and IFUNC inputs.
+    pub gnu_osabi: bool,
     /// Parse-time detection of legacy `.gnu.linkonce.*`, allowing dedup
     /// to skip objects without such sections.
     pub has_linkonce: bool,

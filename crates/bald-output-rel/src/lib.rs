@@ -541,7 +541,7 @@ fn write_elf_header(
     };
     ident[5] = ELFDATA2LSB;
     ident[6] = EV_CURRENT;
-    if files.iter().any(|file| file.origin.gnu_osabi()) {
+    if files.iter().any(|file| file.gnu_osabi) {
         ident[EI_OSABI] = ELFOSABI_GNU;
     }
     let header = Ehdr {

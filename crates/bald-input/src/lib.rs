@@ -301,6 +301,7 @@ fn lazy_unit<'link>(
 }
 
 /// An object, or bitcode for an unconditional LTO unit.
+#[inline]
 fn eager_unit<'link>(
     storage: &'link LinkStorage,
     recorder: cache::CacheRecorder<'link>,
