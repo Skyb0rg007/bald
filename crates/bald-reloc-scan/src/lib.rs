@@ -584,12 +584,14 @@ pub const GF_RELAXABLE: u8 = 1 << 1;
 pub const GF_BASE_REL: u8 = 1 << 2;
 pub const GF_DYNAMIC: u8 = 1 << 3;
 pub const GF_IFUNC: u8 = 1 << 4;
+/// Resolution found no definition for this weak symbol.
+pub const GF_UNDEFINED_WEAK: u8 = 1 << 5;
 
 /// Whether a global's flags say an object's SHN_ABS symbol defines it and
 /// binds it locally: its value does not move with the image, so nothing
 /// PC-relative in a position-independent output can reach it. (A section
 /// definition bound locally is the only one relaxable and not
-/// base-relative; ppc64 keeps local-entry bits above these.)
+/// base-relative.)
 #[inline(always)]
 pub fn absolute_global(flags: u8) -> bool {
     flags & (GF_RELAXABLE | GF_BASE_REL | GF_DYNAMIC) == GF_RELAXABLE

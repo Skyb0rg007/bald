@@ -19,7 +19,7 @@ use bald_layout_types::{
     CopyRelocation, DynamicMetadata, DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, PltSlotId,
 };
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, target_of,
+    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, GF_UNDEFINED_WEAK, target_of,
 };
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
@@ -115,10 +115,10 @@ pub fn build_global_flags(
                 // default-visible weak name can be supplied by the
                 // process-wide dynamic scope.
                 Definition::WeakUndef if dynamic_weak_undefs && glob.visibility() == 0 => {
-                    f |= GF_INTERPOSABLE
+                    f |= GF_INTERPOSABLE | GF_UNDEFINED_WEAK
                 }
+                Definition::WeakUndef => f |= GF_UNDEFINED_WEAK,
                 Definition::Absolute(_)
-                | Definition::WeakUndef
                 | Definition::DeferredUndef
                 | Definition::DiscardedCommon { .. } => {}
             }
