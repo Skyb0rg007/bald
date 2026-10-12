@@ -803,7 +803,9 @@ their own sections below.
   `--print-symbol-counts`, `--print-symbol-order`, `-y`, `--trace`,
   `--why-live`, `--cref`, `--print-dependencies`, `--print-gc-sections`,
   `--print-memory-usage`, `--verbose`; Mach-O `-t` and `-why_load`) always
-  link in full.
+  link in full. A PE `--insert-timestamp` stamp is part of the proof: under
+  `SOURCE_DATE_EPOCH` a relink takes the fast paths while the value holds,
+  and a clock stamp moves every second, so those links are in effect full.
 - **Shape-preserving patches** (x86-64, AArch64 and riscv64). A changed object
   with identical section table, symbols, relocations and merge/eh_frame
   content is patched in place: new bytes are copied to their slots, relocation
