@@ -269,12 +269,25 @@ fn run(
         }
     }
     let sized_threads = parsed.common.threads.or_else(|| {
-        pool::full_input_single_workers(
-            worker_environment,
-            None,
-            full_input_bytes,
-            parsed.common.inputs.len(),
-        )
+        #[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
+        {
+            pool::full_input_single_workers_for_output(
+                worker_environment,
+                None,
+                full_input_bytes,
+                parsed.common.inputs.len(),
+                &parsed.common.output,
+            )
+        }
+        #[cfg(not(all(target_os = "linux", target_arch = "aarch64", target_endian = "little")))]
+        {
+            pool::full_input_single_workers(
+                worker_environment,
+                None,
+                full_input_bytes,
+                parsed.common.inputs.len(),
+            )
+        }
     });
     let automatic_route = input_estimate.and_then(|estimate| {
         elf_input
