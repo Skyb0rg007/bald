@@ -10,6 +10,20 @@ use bald_resolve_types::{Definition, Resolution, merge_visibility};
 use bald_script_sections::{Place, Sections};
 use rustc_hash::FxHashSet;
 
+/// Archive-only policy stays behind one optional reference on ordinary links.
+pub struct ArchiveVisibility<'a> {
+    pub libraries: &'a [String],
+    pub lto_symbols: &'a FxHashSet<Vec<u8>>,
+}
+impl<'a> ArchiveVisibility<'a> {
+    pub fn new(libraries: &'a [String], lto_symbols: &'a FxHashSet<Vec<u8>>) -> Option<Self> {
+        (!libraries.is_empty() || !lto_symbols.is_empty()).then_some(Self {
+            libraries,
+            lto_symbols,
+        })
+    }
+}
+
 /// Excluded archive declarations constrain visibility even when another input
 /// supplies the final strong or largest COMMON definition.
 pub fn hide_excluded(

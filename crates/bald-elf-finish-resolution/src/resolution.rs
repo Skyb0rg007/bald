@@ -14,8 +14,7 @@ pub struct ResolveOptions<'a> {
     pub shared: bool,
     pub relocatable: bool,
     pub allocate_common: bool,
-    pub exclude_libs: &'a [String],
-    pub excluded_lto_symbols: &'a rustc_hash::FxHashSet<Vec<u8>>,
+    pub archive_visibility: Option<&'a bald_elf_common_policy::ArchiveVisibility<'a>>,
     pub allow_multiple_definitions: bool,
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
@@ -180,12 +179,12 @@ pub fn run<'link>(
                 },
             )?;
             bald_script_rejected::install(rejected, &mut result);
-            if !resolve.exclude_libs.is_empty() || !resolve.excluded_lto_symbols.is_empty() {
+            if let Some(policy) = resolve.archive_visibility {
                 bald_elf_common_policy::hide_excluded(
                     files,
                     &mut result,
-                    resolve.exclude_libs,
-                    resolve.excluded_lto_symbols,
+                    policy.libraries,
+                    policy.lto_symbols,
                 );
             }
             Ok(result)

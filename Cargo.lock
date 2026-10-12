@@ -975,6 +975,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arm-cmse",
+ "bald-elf-common-policy",
  "bald-elf-diagnostics",
  "bald-elf-driver-state",
  "bald-elf-finish-resolution",

@@ -501,14 +501,19 @@ impl Sections {
     /// Which output section an input section belongs to, or None when the
     /// script names nothing that matches it (an orphan, placed by the
     /// linker's own rules).
+    #[inline]
     pub fn place<'f>(
         &self,
         file: impl Into<Source<'f>>,
         section: &[u8],
         flags: u64,
     ) -> Option<Place<'_>> {
-        self.claim(file.into(), section, flags)
-            .or_else(|| self.unclaimed())
+        let claimed = if self.file_sensitive {
+            self.claim_impl::<true>(&file.into(), section, flags)
+        } else {
+            self.claim_impl::<false>(&"".into(), section, flags)
+        };
+        claimed.or_else(|| self.unclaimed())
     }
 
     pub fn file_sensitive(&self) -> bool {
@@ -541,17 +546,18 @@ impl Sections {
     }
 
     /// The description whose pattern claims a section, if any.
+    #[inline]
     fn claim(&self, file: Source<'_>, section: &[u8], flags: u64) -> Option<Place<'_>> {
         if self.file_sensitive {
-            self.claim_impl::<true>(file, section, flags)
+            self.claim_impl::<true>(&file, section, flags)
         } else {
-            self.claim_impl::<false>(file, section, flags)
+            self.claim_impl::<false>(&file, section, flags)
         }
     }
 
     fn claim_impl<const FILE_SENSITIVE: bool>(
         &self,
-        file: Source<'_>,
+        file: &Source<'_>,
         section: &[u8],
         flags: u64,
     ) -> Option<Place<'_>> {
@@ -588,7 +594,7 @@ impl Sections {
             // Candidates arrive in document order, so the first spec that
             // really matches is the one that claims the section.
             if if FILE_SENSITIVE {
-                spec.matches(file, section, flags)
+                spec.matches(*file, section, flags)
             } else {
                 spec.matches_flags(flags)
                     && spec.sections.iter().any(|pattern| pattern.matches(section))
