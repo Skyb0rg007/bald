@@ -6928,6 +6928,7 @@ dependencies = [
  "bald-env",
  "bald-input-storage",
  "bald-output-stage",
+ "bald-performance-policy",
  "bald-pool-policy",
  "bald-pool-topology",
  "bald-process-lifetime",

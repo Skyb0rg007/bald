@@ -251,6 +251,19 @@ against each, 2.078 and 2.818 non-LTO.
 
 ### Large C++ (Mold README corpus)
 
+A [focused LibreOffice follow-up](scripts/results/arm-lo-2026-10-12/README.md)
+closes the remaining Linux ARM fresh/fork case: **1.155 Mold/Bald**, or
+**13.4% less caller link time**, and **11.8% less time than incumbent Bald**.
+Both hold after Holm adjustment across the 24 comparisons in a fixed
+24-round, twelve-case qualification including TensorFlow release and native
+ARM Firefox debug. All twelve cases beat Mold; no incumbent regression is
+established. Structural/stability and poisoned-reuse checks pass, and three
+A/A controls have no false win or loss. Applications were not executed.
+The route narrows eligible automatic 32-worker decisions only for fresh
+Linux ARM outputs; existing outputs retain the previous width. EPYC and Ryzen
+executable code is identical, and Apple ARM retains its old call path.
+This focused run does not replace the full-suite geomean below.
+
 A [Linux ARM merge follow-up](scripts/results/arm-followup-2026-10-11/README.md)
 completed 84 cases with twelve fixed rounds against both incumbent Bald and
 Mold: **83 Mold wins, zero losses, one not established**, at **1.410
