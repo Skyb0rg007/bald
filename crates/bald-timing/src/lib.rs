@@ -184,57 +184,64 @@ impl Timer {
         self.print || self.trace
     }
 
+    #[inline]
     pub fn phase(&mut self, name: &str) {
         if self.enabled() {
-            let now = Instant::now();
-            let usage = resource_usage();
-            let wall = now.duration_since(self.last).as_secs_f64();
-            let own = usage.own.since(self.last_usage.own);
-            let child = usage.children.since(self.last_usage.children);
-            let child_cpu = child.cpu_secs;
-            let cpu = own.cpu_secs + child_cpu;
-            let util = if wall > 0.0 { cpu / wall } else { 0.0 };
-            // Minor-fault delta per phase: kernel page-fault work is real
-            // CPU the user/util split doesn't attribute; the counter names
-            // which phase's touch pattern causes it.
-            let child_faults = child.minor_faults;
-            let faults = own.minor_faults + child_faults;
-            let arena = self.arena_total();
-            let total = now.duration_since(self.start);
-            if self.print {
-                if child_cpu > 0.0 || child_faults > 0 {
-                    let child_util = if wall > 0.0 { child_cpu / wall } else { 0.0 };
-                    eprintln!(
-                        "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus (child x{child_util:.2})  {faults:>6} flt (child {child_faults})  +{:>5.1}MB (total {:.3} ms)",
-                        wall * 1e3,
-                        (arena - self.last_arena) as f64 / 1e6,
-                        total.as_secs_f64() * 1e3,
-                    );
-                } else {
-                    eprintln!(
-                        "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus  {faults:>6} flt  +{:>5.1}MB (total {:.3} ms)",
-                        wall * 1e3,
-                        (arena - self.last_arena) as f64 / 1e6,
-                        total.as_secs_f64() * 1e3,
-                    );
-                }
-            }
-            if self.trace {
-                self.samples.push(PhaseSample {
-                    name: name.to_owned(),
-                    wall_ns: wall_duration_ns(now.duration_since(self.last)),
-                    cpu_ns: (cpu * 1e9) as u64,
-                    child_cpu_ns: (child_cpu * 1e9) as u64,
-                    minor_faults: faults as u64,
-                    child_minor_faults: child_faults as u64,
-                    arena_bytes: arena.saturating_sub(self.last_arena) as u64,
-                    total_wall_ns: wall_duration_ns(total),
-                });
-            }
-            self.last = now;
-            self.last_usage = usage;
-            self.last_arena = arena;
+            self.measure_phase(name);
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn measure_phase(&mut self, name: &str) {
+        let now = Instant::now();
+        let usage = resource_usage();
+        let wall = now.duration_since(self.last).as_secs_f64();
+        let own = usage.own.since(self.last_usage.own);
+        let child = usage.children.since(self.last_usage.children);
+        let child_cpu = child.cpu_secs;
+        let cpu = own.cpu_secs + child_cpu;
+        let util = if wall > 0.0 { cpu / wall } else { 0.0 };
+        // Minor-fault delta per phase: kernel page-fault work is real
+        // CPU the user/util split doesn't attribute; the counter names
+        // which phase's touch pattern causes it.
+        let child_faults = child.minor_faults;
+        let faults = own.minor_faults + child_faults;
+        let arena = self.arena_total();
+        let total = now.duration_since(self.start);
+        if self.print {
+            if child_cpu > 0.0 || child_faults > 0 {
+                let child_util = if wall > 0.0 { child_cpu / wall } else { 0.0 };
+                eprintln!(
+                    "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus (child x{child_util:.2})  {faults:>6} flt (child {child_faults})  +{:>5.1}MB (total {:.3} ms)",
+                    wall * 1e3,
+                    (arena - self.last_arena) as f64 / 1e6,
+                    total.as_secs_f64() * 1e3,
+                );
+            } else {
+                eprintln!(
+                    "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus  {faults:>6} flt  +{:>5.1}MB (total {:.3} ms)",
+                    wall * 1e3,
+                    (arena - self.last_arena) as f64 / 1e6,
+                    total.as_secs_f64() * 1e3,
+                );
+            }
+        }
+        if self.trace {
+            self.samples.push(PhaseSample {
+                name: name.to_owned(),
+                wall_ns: wall_duration_ns(now.duration_since(self.last)),
+                cpu_ns: (cpu * 1e9) as u64,
+                child_cpu_ns: (child_cpu * 1e9) as u64,
+                minor_faults: faults as u64,
+                child_minor_faults: child_faults as u64,
+                arena_bytes: arena.saturating_sub(self.last_arena) as u64,
+                total_wall_ns: wall_duration_ns(total),
+            });
+        }
+        self.last = now;
+        self.last_usage = usage;
+        self.last_arena = arena;
     }
 
     /// Run opt-in observation work without charging it to either the current
