@@ -44,6 +44,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub script_reads: &'a ScriptReads<'a>,
     /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
     pub phys_start_stop: bool,
+    pub allow_multiple_definitions: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -810,6 +811,7 @@ pub fn resolve_finish<'link>(
         script_reads,
         phys_start_stop,
         version_script,
+        allow_multiple_definitions,
     } = inputs;
     let MergedResolution {
         name_hash_keys,
@@ -856,6 +858,7 @@ pub fn resolve_finish<'link>(
                 shards: &shards,
                 name_hash_keys,
                 version_script,
+                allow_multiple_definitions,
             },
             &mut errors,
         );

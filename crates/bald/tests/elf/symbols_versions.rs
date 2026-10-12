@@ -1673,3 +1673,67 @@ fn later_object_definition_does_not_shadow_an_earlier_archive_reference() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// `foo@@V` is a definition of `foo` as well, so it meets a plain `foo`
+/// with the usual precedence, as in GNU ld and lld: the strong one wins
+/// either way, the first of two weak ones wins, two strong ones are a
+/// duplicate, and a shared library exports the winner once.
+#[test]
+fn default_version_competes_with_a_plain_definition_by_binding() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    const MAIN: &str = ".text\n.globl _start\n_start:\n call callfoo\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    let plain = |bind: &str| {
+        format!(
+            ".text\n{bind} foo\nfoo:\n mov $1, %eax\n ret\n.globl callfoo\ncallfoo:\n jmp foo\n"
+        )
+    };
+    let versioned = |bind: &str| {
+        format!(".text\n{bind} foo_v2\nfoo_v2:\n mov $2, %eax\n ret\n.symver foo_v2,foo@@V2\n")
+    };
+    let link = |plain: &str, versioned: &str, versioned_first: bool, args: &[&str]| {
+        let mut t = TestDir::new();
+        let script = t.path("v.map");
+        std::fs::write(&script, "V2 { global: foo; callfoo; local: *; };\n").unwrap();
+        t.compile("main.s", MAIN, &[]);
+        if versioned_first {
+            t.compile("b.s", versioned, &[]);
+            t.compile("a.s", plain, &[]);
+        } else {
+            t.compile("a.s", plain, &[]);
+            t.compile("b.s", versioned, &[]);
+        }
+        let script = format!("--version-script={}", script.display());
+        let mut all = vec![script.as_str()];
+        all.extend_from_slice(args);
+        let (exe, out) = t.link(&all);
+        (t, exe, out)
+    };
+    let exit_code = |plain: &str, versioned: &str, versioned_first: bool| {
+        let (_t, exe, out) = link(plain, versioned, versioned_first, &["-static"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        run(&exe).status.code()
+    };
+    assert_eq!(exit_code(&plain(".weak"), &versioned(".globl"), false), Some(2));
+    assert_eq!(exit_code(&plain(".globl"), &versioned(".weak"), false), Some(1));
+    assert_eq!(exit_code(&plain(".weak"), &versioned(".weak"), false), Some(1));
+    assert_eq!(exit_code(&plain(".weak"), &versioned(".weak"), true), Some(2));
+    let (_t, _, out) = link(&plain(".globl"), &versioned(".globl"), false, &["-static"]);
+    assert!(!out.status.success(), "linked a duplicate foo");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("duplicate symbol: foo@@V2"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (_t, library, out) = link(&plain(".weak"), &versioned(".globl"), false, &["-shared"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
+    let foos: Vec<&str> = dynsyms
+        .lines()
+        .filter(|line| line.split_whitespace().last().is_some_and(|name| name.starts_with("foo")))
+        .collect();
+    assert_eq!(foos.len(), 1, "{dynsyms}");
+    assert!(foos[0].ends_with("foo@@V2") && foos[0].contains(" GLOBAL "), "{dynsyms}");
+}

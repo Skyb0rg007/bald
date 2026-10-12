@@ -176,6 +176,7 @@ pub fn run<'link>(
                     script_reads: &script_reads,
                     phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
                     version_script: gc.version_script,
+                    allow_multiple_definitions: resolve.allow_multiple_definitions,
                 },
             )?;
             bald_script_rejected::install(rejected, &mut result);
