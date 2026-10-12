@@ -36,8 +36,30 @@ name = "bald-dynamic"
 path = "src/dynamic.rs"
 ''')
     shutil.copy2(Path(__file__).resolve().parents[1] / "crates/bald/build.rs", root / "build.rs")
-    for name in ("main.rs", "dynamic.rs"):
-        (source / name).write_text('fn main() { println!("installed"); }\n')
+    (source / "main.rs").write_text('fn main() { println!("installed"); }\n')
+    # Compile the actual companion entry point against tiny fixtures so every
+    # install policy also checks whether a forced-static companion registers
+    # its loader guard. The real plugin failure path is checked separately.
+    companion = Path(__file__).resolve().parents[1] / "crates/bald/src/dynamic.rs"
+    (source / "dynamic.rs").write_text('''mod bald_bumpalloc {
+    pub type Bump = std::alloc::System;
+    #[allow(non_upper_case_globals)]
+    pub const Bump: Bump = std::alloc::System;
+}
+mod bald { pub fn link() {} }
+mod bald_wasm { pub fn run_one_shot() {} }
+mod bald_native_process {
+    static GUARDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    pub fn configure_static_companion_guard() {
+        GUARDED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub fn main_dynamic(_: fn(), _: Option<fn()>) {
+        assert_eq!(GUARDED.load(std::sync::atomic::Ordering::Relaxed),
+            cfg!(all(target_os = "linux", target_env = "gnu", target_feature = "crt-static")));
+        println!("installed");
+    }
+}
+''' + companion.read_text().replace("//!", "//"))
     driver = root / "missing-sdk-cc"
     driver.write_text('''#!/bin/sh
 case "$1" in
@@ -56,6 +78,7 @@ esac
         ("explicit-dynamic", {"BALD_DYNAMIC_RUNTIME": "1"}, [], False),
         ("missing-sdk", {"CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER": str(driver)}, [], False),
         ("debug", {}, ["--debug"], False),
+        ("global-static", {"RUSTFLAGS": "-C target-feature=+crt-static"}, [], True),
     ):
         current = environment | override
         install = root / ("installed-" + name)
@@ -68,7 +91,8 @@ esac
         headers = run(["readelf", "-l", primary], current)
         assert ("NEEDED" not in dynamic) == expected_static, (name, dynamic)
         assert ("INTERP" not in headers) == expected_static, (name, headers)
-        assert "NEEDED" in run(["readelf", "-d", binaries / "bald-dynamic"], current)
+        companion_static = name == "global-static"
+        assert ("NEEDED" not in run(["readelf", "-d", binaries / "bald-dynamic"], current)) == companion_static
         assert run([primary], current).strip() == "installed"
         assert run([binaries / "bald-dynamic"], current).strip() == "installed"
         print("Passed ordinary Cargo install:", name, flush=True)

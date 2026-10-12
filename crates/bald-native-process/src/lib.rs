@@ -13,6 +13,17 @@ pub fn configure_static_loader_host() {
     bald_dynamic_library::library::set_process_loader_host(loader_host::exec);
 }
 
+/// A companion forced to use static glibc cannot safely load shared plugins.
+/// Diagnose that build configuration before either plugin loader is entered.
+#[cfg(target_os = "linux")]
+pub fn configure_static_companion_guard() {
+    bald_dynamic_library::library::set_process_loader_host(|| {
+        anyhow::bail!(
+            "bald-dynamic is statically linked; rebuild without globally forcing crt-static to load shared plugins"
+        )
+    });
+}
+
 pub type WasmLink = fn(&[&str]) -> anyhow::Result<()>;
 
 pub fn main(
