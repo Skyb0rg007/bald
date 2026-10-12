@@ -1613,3 +1613,63 @@ fn overwritten_undefined_defsym_targets_are_still_errors() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("missing"));
 }
+
+/// An object after an archive does not keep the archive's member out for a
+/// reference read before the archive: as in GNU ld and lld, the member is
+/// extracted, its strong definition beats the later weak one, the first of
+/// two weak ones (or COMDAT copies) wins, and two strong ones collide. Only
+/// references read after the object bind to it alone.
+#[test]
+fn later_object_definition_does_not_shadow_an_earlier_archive_reference() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    const MAIN: &str = ".text\n.globl _start\n_start:\n call f\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    const LATE_MAIN: &str = ".text\n.globl _start\n_start:\n call g\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    const CALL_F: &str = ".text\n.globl g\ng:\n jmp f\n";
+    let define = |bind: &str, value: u8| {
+        format!(".text\n{bind} f\nf:\n mov ${value}, %eax\n ret\n")
+    };
+    let comdat = |value: u8| {
+        format!(
+            ".section .text.f,\"axG\",@progbits,G,comdat\n.globl f\nf:\n mov ${value}, %eax\n ret\n"
+        )
+    };
+    let link = |main: &str, member: &str, later: &str, after: Option<&str>| {
+        let mut t = TestDir::new();
+        t.compile("main.s", main, &[]);
+        let member = t.obj("member.s", member, &[]);
+        t.archive("libm.a", &[&member], "rcs");
+        t.compile("later.s", later, &[]);
+        if let Some(after) = after {
+            t.compile("after.s", after, &[]);
+        }
+        let (exe, out) = t.link(&["-static"]);
+        (t, exe, out)
+    };
+    let exit_code = |main: &str, member: &str, later: &str, after: Option<&str>| {
+        let (_t, exe, out) = link(main, member, later, after);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        run(&exe).status.code()
+    };
+    // Strong member, later weak object.
+    assert_eq!(exit_code(MAIN, &define(".globl", 1), &define(".weak", 2), None), Some(1));
+    // Two weak definitions: the member, read first, wins.
+    assert_eq!(exit_code(MAIN, &define(".weak", 1), &define(".weak", 2), None), Some(1));
+    // COMDAT copies: the member's group is first.
+    assert_eq!(exit_code(MAIN, &comdat(1), &comdat(2), None), Some(1));
+    // A reference read only after the later object binds to it.
+    assert_eq!(
+        exit_code(LATE_MAIN, &define(".globl", 1), &define(".weak", 2), Some(CALL_F)),
+        Some(2)
+    );
+    // Two strong definitions are a duplicate.
+    let (_t, _, out) = link(MAIN, &define(".globl", 1), &define(".globl", 2), None);
+    assert!(!out.status.success(), "linked a duplicate f");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("duplicate symbol: f"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

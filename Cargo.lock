@@ -7338,9 +7338,6 @@ name = "bald-resolve-extract"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-dynamic",
- "bald-elf-abi",
- "bald-elf-types",
  "bald-error",
  "bald-input-materialize",
  "bald-input-name",
@@ -7349,6 +7346,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-resolve-extract-drain",
+ "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",
@@ -7369,6 +7367,22 @@ dependencies = [
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-extract-seeds"
+version = "0.1.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-input-name",
+ "bald-input-types",
+ "bald-resolve-extract-drain",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
+ "bald-resolve-types",
+ "rayon",
 ]
 
 [[package]]

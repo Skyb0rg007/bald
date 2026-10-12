@@ -30,12 +30,14 @@ their own sections below.
   `ENTRY`, or `_start` for an executable under the built-in layout) and every
   symbol a `--defsym` or script expression reads extract members, as in GNU
   ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`.
-- A shared library linked unconditionally (not under `--as-needed`) that
-  defines a name after an archive providing it keeps the member out for
-  references read after the library, which bind to it: GNU ld scans the
-  archive only at its position, and lld lets the shared definition replace
-  the lazy one. A reference read before the library still extracts the
-  member. A shared library's versioned undefined reference
+- An object, or a shared library linked unconditionally (not under
+  `--as-needed`), that defines a name after an archive providing it keeps
+  the member out for references read after it, which bind to it: GNU ld
+  scans the archive only at its position, and lld lets the later definition
+  replace the lazy one. A reference read before it still extracts the
+  member, whose definition then beats a later object's weak one (the first
+  of two weak definitions or COMDAT copies wins) or collides with a strong
+  one, as in GNU ld and lld. A shared library's versioned undefined reference
   (`memset@GLIBC_2.2.5`) extracts no archive member, as in GNU ld and lld.
 - `--start-lib`/`--end-lib` treat objects like archive members (rustc's rlib
   convention); `--whole-archive` overrides them.
