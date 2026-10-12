@@ -502,7 +502,6 @@ impl<'a> Parser<'a> {
     }
 
     fn ctor_dtor_name(&mut self) -> R<Id> {
-        let last = self.last_name;
         match self.peek() {
             b'C' => {
                 let inheriting = self.peek_next() == b'I';
@@ -513,17 +512,21 @@ impl<'a> Parser<'a> {
                     return None;
                 }
                 self.pos += 2;
+                // An inheriting constructor is named after the base it
+                // inherits from: the last name its type read. (libiberty
+                // also goes on past a type that fails to parse; such
+                // garbage is refused here.)
                 if inheriting {
                     self.ty()?;
                 }
-                Some(self.add(Kind::Ctor, Some(last?), None))
+                Some(self.add(Kind::Ctor, Some(self.last_name?), None))
             }
             b'D' => {
                 if !matches!(self.peek_next(), b'0' | b'1' | b'2' | b'4' | b'5') {
                     return None;
                 }
                 self.pos += 2;
-                Some(self.add(Kind::Dtor, Some(last?), None))
+                Some(self.add(Kind::Dtor, Some(self.last_name?), None))
             }
             _ => None,
         }
