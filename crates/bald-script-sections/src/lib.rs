@@ -141,12 +141,14 @@ fn file_sensitive_spec(spec: &InputSpec) -> bool {
     !spec.file.is_any() || !spec.exclude.is_empty() || spec.file.scopes().is_some()
 }
 
-fn spec_index(commands: &[Command]) -> SpecIndex {
+fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
     let mut idx = SpecIndex::default();
+    let mut sensitive = false;
     for (ci, cmd) in commands.iter().enumerate() {
         match cmd {
             Command::Discard(specs) => {
                 for (ii, spec) in specs.iter().enumerate() {
+                    sensitive |= file_sensitive_spec(spec);
                     idx.add(
                         SpecAt {
                             cmd_index: ci,
@@ -159,6 +161,7 @@ fn spec_index(commands: &[Command]) -> SpecIndex {
             Command::Output(os) => {
                 for (ii, c) in os.body.iter().enumerate() {
                     if let SecCommand::Input(spec) = c {
+                        sensitive |= file_sensitive_spec(spec);
                         idx.add(
                             SpecAt {
                                 cmd_index: ci,
@@ -173,7 +176,7 @@ fn spec_index(commands: &[Command]) -> SpecIndex {
         }
     }
     idx.finish();
-    idx
+    (idx, sensitive)
 }
 
 /// A 64-bit filter over what a set of section patterns can match. The bit
@@ -329,6 +332,9 @@ impl Sections {
     /// order. ld loads each when its statement walk reaches the spec, so
     /// one named by a script ahead of it on the command line loads first.
     pub fn named_files(&self) -> Vec<&str> {
+        if !self.file_sensitive {
+            return Vec::new();
+        }
         let mut files = Vec::new();
         for command in &self.commands {
             match command {
@@ -353,22 +359,19 @@ impl Sections {
 
 /// The filter for one command: what its input specs can match.
 fn command_bloom(cmd: &Command) -> u64 {
-    let specs: Vec<&InputSpec> = match cmd {
-        Command::Discard(specs) => specs.iter().collect(),
-        Command::Output(os) => os
-            .body
+    let spec_bits = |spec: &InputSpec| {
+        spec.sections
             .iter()
-            .filter_map(|c| match c {
-                SecCommand::Input(spec) => Some(spec),
-                _ => None,
-            })
-            .collect(),
-        _ => return 0,
+            .fold(0, |bits, p| bits | pattern_bits(p))
     };
-    specs
-        .iter()
-        .flat_map(|spec| spec.sections.iter())
-        .fold(0, |acc, p| acc | pattern_bits(p))
+    match cmd {
+        Command::Discard(specs) => specs.iter().fold(0, |bits, spec| bits | spec_bits(spec)),
+        Command::Output(output) => output.body.iter().fold(0, |bits, item| match item {
+            SecCommand::Input(spec) => bits | spec_bits(spec),
+            _ => bits,
+        }),
+        _ => 0,
+    }
 }
 
 /// The `SECTIONS` command.
@@ -399,8 +402,7 @@ pub struct Sections {
     // Boxing rare decisions preserves the parser container size.
     #[expect(clippy::box_collection)]
     dropped: std::sync::OnceLock<Box<Vec<bool>>>,
-    #[expect(clippy::box_collection)]
-    linker_file: std::sync::OnceLock<(Box<String>, Origin)>,
+    linker_file: std::sync::OnceLock<Box<(String, Origin)>>,
 }
 
 const SHF_WRITE: u64 = 0x1;
@@ -472,18 +474,10 @@ impl Sections {
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
         let bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
-        let index = spec_index(&commands);
+        let (index, file_sensitive) = spec_index(&commands);
         let constrained = commands
             .iter()
             .any(|c| matches!(c, Command::Output(os) if os.only_if_write.is_some()));
-        let file_sensitive = commands.iter().any(|command| match command {
-            Command::Discard(specs) => specs.iter().any(file_sensitive_spec),
-            Command::Output(output) => output
-                .body
-                .iter()
-                .any(|item| matches!(item, SecCommand::Input(spec) if file_sensitive_spec(spec))),
-            _ => false,
-        });
         Self {
             commands,
             spec_flags,
@@ -517,15 +511,19 @@ impl Sections {
             .or_else(|| self.unclaimed())
     }
 
+    pub fn file_sensitive(&self) -> bool {
+        self.file_sensitive
+    }
+
     pub fn set_linker_file(&self, file: Source<'_>) {
         let _ = self
             .linker_file
-            .set((Box::new(file.name.to_owned()), file.origin));
+            .set(Box::new((file.name.to_owned(), file.origin)));
     }
     pub fn linker_file(&self) -> Source<'_> {
         self.linker_file
             .get()
-            .map_or_else(|| "".into(), |(file, origin)| origin.source(file))
+            .map_or_else(|| "".into(), |file| file.1.source(&file.0))
     }
     /// Where a section the linker makes itself goes when a pattern of this
     /// (replacing) script claims it for another output section or for

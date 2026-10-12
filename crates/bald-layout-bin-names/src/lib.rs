@@ -532,7 +532,7 @@ pub fn bind_linker_file(
     script: &bald_script_sections::Sections,
     file: bald_input_origin::Source<'_>,
 ) {
-    if script.insert().is_some() {
+    if script.insert().is_some() || !script.file_sensitive() {
         return;
     }
     let differs = |spec: &bald_script_sections::InputSpec| {
