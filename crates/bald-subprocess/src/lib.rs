@@ -49,6 +49,15 @@ pub fn fork_early_exit(output: &std::path::Path) -> Option<i32> {
         if libc::pipe(fds.as_mut_ptr()) != 0 {
             return None;
         }
+        // A plugin-host exec must not leave this pipe in its descendants.
+        // EOF makes the parent waitpid the same PID for its final exit status.
+        if libc::fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC) < 0
+            || libc::fcntl(fds[1], libc::F_SETFD, libc::FD_CLOEXEC) < 0
+        {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+            return None;
+        }
         let pid = libc::fork();
         if pid < 0 {
             libc::close(fds[0]);

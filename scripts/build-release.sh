@@ -20,11 +20,22 @@ unset CARGO_ENCODED_RUSTFLAGS CARGO_MAKEFLAGS CARGO_TARGET_DIR MAKEFLAGS MFLAGS 
     NUM_JOBS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUSTFLAGS RUST_BACKTRACE \
     RUST_LIB_BACKTRACE RUST_MIN_STACK
 export LANG=C LC_ALL=C TZ=UTC
-# Bald already requires the host glibc used to build it (currently 2.39), so
-# GNU's compact RELR encoding does not raise its runtime floor. It replaces
-# roughly nineteen thousand startup relocations with a 4 KiB bitmap and cuts
-# deterministic loader work on every invocation. Other hosts keep their
-# native linker defaults.
+# The bald package's build.rs owns static PIE and compact relocations, so
+# cargo install and this reproducible build use the same runtime policy.
+# Explicit selection of bald must also ship its plugin host.
+select_bin=
+for argument in "$@"; do
+    if [ "$select_bin" = yes ]; then
+        [ "$argument" != bald ] || set -- "$@" --bin bald-dynamic
+        select_bin=
+    fi
+    case "$argument" in
+        --bin) select_bin=yes ;;
+        --bin=bald) set -- "$@" --bin bald-dynamic ;;
+    esac
+done
+# Preserve compact relocations for standalone frontend packages too. The
+# bald package also supplies this per bin for ordinary Cargo installations.
 SELF_LINK_FLAGS=
 case $(rustc -vV | sed -n 's/^host: //p') in
     *-linux-gnu) SELF_LINK_FLAGS='-Clink-arg=-Wl,-z,pack-relative-relocs' ;;

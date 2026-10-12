@@ -22,8 +22,8 @@ pub fn is_bitcode(data: &[u8]) -> bool {
 /// for `foo` and `foo@V`, as GNU ld's and lld's archive lookups do.
 #[inline]
 fn default_version_flag(definition: bool, name: &[u8]) -> u32 {
-    let default =
-        definition && memchr::memchr(b'@', name).is_some_and(|at| name.get(at + 1) == Some(&b'@'));
+    let default = definition
+        && bald_byte_search::find(b'@', name).is_some_and(|at| name.get(at + 1) == Some(&b'@'));
     if default {
         GsymMeta::DEFAULT_VERSION
     } else {
@@ -402,7 +402,7 @@ fn scan_member_impl<'link>(
         syms = unsafe { assume_init_prefix(sym_slots, sym_slots.len()) };
         // One pass over the whole table finds the rare member with a
         // versioned name; checking each name would cost every member.
-        if memchr::memchr(b'@', strtab).is_some() {
+        if bald_byte_search::find(b'@', strtab).is_some() {
             for (row, symbol) in globals.iter_mut().zip(syms.iter()) {
                 let (LazySym::Def(name) | LazySym::StrongDef(name)) = *symbol else {
                     continue;

@@ -529,6 +529,13 @@ pub struct LtoPlugin<'link> {
 }
 
 impl<'link> LtoPlugin<'link> {
+    /// Prepare the process before creating plugin-owned temporary files.
+    pub fn prepare_runtime() -> Result<()> {
+        #[cfg(unix)]
+        bald_dynamic_library::library::require_dynamic_runtime()?;
+        Ok(())
+    }
+
     fn invoke<R>(&mut self, invoke: impl FnOnce() -> R) -> R {
         let mut context = CallbackContext {
             claims: ptr::from_mut(&mut self.claims),
@@ -558,6 +565,7 @@ impl<'link> LtoPlugin<'link> {
         input_fd_policy: InputFdPolicy,
         wrap: &[String],
     ) -> Result<LtoPlugin<'link>> {
+        Self::prepare_runtime()?;
         let session = PLUGIN_SESSION
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);

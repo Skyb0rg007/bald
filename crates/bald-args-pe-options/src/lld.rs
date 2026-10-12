@@ -28,11 +28,10 @@ pub fn handle<'arg>(
     state: &mut ParseState<'arg>,
     diagnostics: &Diagnostics,
     pending: &mut Pending,
+    program_is_lld_link: bool,
 ) -> Result<bool> {
     let slash = arg.starts_with('/');
-    if !slash
-        && !(arg.starts_with('-') && !arg.starts_with("--") && crate::slash::program_is_lld_link())
-    {
+    if !slash && !(arg.starts_with('-') && !arg.starts_with("--") && program_is_lld_link) {
         return Ok(false);
     }
     let (key, value) = arg[1..]

@@ -122,10 +122,7 @@ fn digest_bytes(h: &[u32; 8]) -> [u8; 32] {
 pub fn sha256(msg: &[u8]) -> [u8; 32] {
     #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
     {
-        if std::is_x86_feature_detected!("sha")
-            && std::is_x86_feature_detected!("sse4.1")
-            && std::is_x86_feature_detected!("ssse3")
-        {
+        if bald_x86_features::has_sha256() {
             // SAFETY: the required features are all confirmed present above.
             return unsafe { sha256_shani(msg) };
         }

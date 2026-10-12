@@ -323,7 +323,7 @@ fn add_default_version_aliases<'link, T: ExtractionInput<'link>>(
         else {
             continue;
         };
-        let Some(at) = memchr::memchr(b'@', name) else {
+        let Some(at) = bald_byte_search::find(b'@', name) else {
             continue;
         };
         let mut single = name.to_vec();

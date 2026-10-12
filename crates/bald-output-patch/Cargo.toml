@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-x86-features = { path = "../bald-x86-features" }
 bald-layout-records = { path = "../bald-layout-records" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
 bald-elf-code-fill = { path = "../bald-elf-code-fill" }

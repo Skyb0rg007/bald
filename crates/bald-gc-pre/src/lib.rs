@@ -394,7 +394,7 @@ impl EdgeFilter {
 /// per file and keep the feature test out of the per-edge path.
 fn rank_and_renumber(referenced: &[u64], rank: &mut [u32], edges: &mut [GcEdge]) {
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("popcnt") {
+    if bald_x86_features::has_popcnt() {
         // SAFETY: guarded by the runtime POPCNT feature test above.
         unsafe { rank_and_renumber_popcnt(referenced, rank, edges) };
         return;

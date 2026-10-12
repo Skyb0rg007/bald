@@ -509,7 +509,7 @@ fn classify_undefined<'link>(
             // A versioned reference names a version no provider defined,
             // so it cannot become an import (its verneed has no file). A
             // relocatable output keeps it undefined, versioned, as ld does.
-            && (inputs.relocatable || memchr::memchr(b'@', global.name).is_none())
+            && (inputs.relocatable || bald_byte_search::find(b'@', global.name).is_none())
             // `-z defs` refuses undefined symbols unless the refusal is
             // waived, and a waived one is the loader's to bind, as in ld; a
             // weak reference is never refused.
@@ -749,7 +749,7 @@ fn diagnose_undefined<'link>(
         };
         // Like ld and lld: a shared library has no version requirement to
         // record an unprovided `name@VERSION` against, whatever the policy.
-        let unwaivable = inputs.shared && memchr::memchr(b'@', global.name).is_some();
+        let unwaivable = inputs.shared && bald_byte_search::find(b'@', global.name).is_some();
         let ignored = match inputs.unresolved {
             Unresolved::IgnoreAll => true,
             Unresolved::IgnoreInObjectFiles => {
@@ -949,7 +949,7 @@ pub fn diagnose_live_undefined<'link>(
             // record the requirement against, and GNU ld refuses it too.
             let reference = match global.strong_ref {
                 Some(reference) => Some(reference),
-                None if memchr::memchr(b'@', global.name).is_some() => None,
+                None if bald_byte_search::find(b'@', global.name).is_some() => None,
                 None => return None,
             };
             Some((

@@ -176,6 +176,9 @@ fn load_plugin<'link>(
              or -plugin <LLVMgold.so>, or recompile without -flto / with -ffat-lto-objects)"
         );
     };
+    // A static frontend must exec its companion before wrapper directories
+    // and resolution files acquire cleanup owners that exec would discard.
+    LtoPlugin::prepare_runtime()?;
     let gcc = Path::new(&plugin_path)
         .file_name()
         .and_then(|file| file.to_str())

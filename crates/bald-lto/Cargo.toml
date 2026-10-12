@@ -11,5 +11,6 @@ bald-lto-abi = { path = "../bald-lto-abi" }
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
+bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-lto-input-fd = { path = "../bald-lto-input-fd" }
 libc.workspace = true

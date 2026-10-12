@@ -4,11 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-byte-search = { path = "../bald-byte-search" }
 bald-layout-script-flags = { path = "../bald-layout-script-flags" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-resolve-shards = { path = "../bald-resolve-shards" }
 anyhow.workspace = true
-memchr.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 bytemuck.workspace = true
