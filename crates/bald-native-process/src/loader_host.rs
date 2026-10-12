@@ -59,38 +59,6 @@ fn snapshot(arguments: &Arguments) -> Result<std::fs::File> {
     Ok(file)
 }
 
-#[cfg(test)]
-mod tests {
-    use std::os::fd::IntoRawFd as _;
-
-    #[test]
-    fn snapshot_replays_large_tokens_without_expanding_response_files_again() {
-        let response = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(response.path(), "must-not-expand").unwrap();
-        let tokens = [
-            "".to_owned(),
-            format!("@{}", response.path().display()),
-            "literal 'quotes' \\\" and spaces".to_owned(),
-            "x".repeat(3 << 20),
-            "".to_owned(),
-        ];
-        let data: Vec<u8> = tokens.iter().flat_map(|s| s.bytes().chain([0])).collect();
-        let arguments =
-            bald_response::Arguments::from_expanded(Some("LiNk.ExE".into()), data).unwrap();
-        let file = super::snapshot(&arguments).unwrap();
-        let fd = file.into_raw_fd();
-        let command = format!("{}{fd}\0", super::REPLAY_OPTION).into_bytes();
-        let restored = super::replay(
-            bald_response::Arguments::from_expanded(Some("LiNk.ExE".into()), command).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(restored.iter().collect::<Vec<_>>(), tokens);
-        assert_eq!(restored.program(), Some(std::ffi::OsStr::new("LiNk.ExE")));
-        // SAFETY: F_GETFD only checks whether the transferred fd is still open.
-        assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1);
-    }
-}
-
 pub(crate) fn replay(arguments: Arguments) -> bald_error::Result<Arguments> {
     let fd = {
         let mut tokens = arguments.iter();
@@ -159,4 +127,36 @@ pub(crate) fn exec() -> Result<()> {
             host.display()
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::fd::IntoRawFd as _;
+
+    #[test]
+    fn snapshot_replays_large_tokens_without_expanding_response_files_again() {
+        let response = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(response.path(), "must-not-expand").unwrap();
+        let tokens = [
+            "".to_owned(),
+            format!("@{}", response.path().display()),
+            "literal 'quotes' \\\" and spaces".to_owned(),
+            "x".repeat(3 << 20),
+            "".to_owned(),
+        ];
+        let data: Vec<u8> = tokens.iter().flat_map(|s| s.bytes().chain([0])).collect();
+        let arguments =
+            bald_response::Arguments::from_expanded(Some("LiNk.ExE".into()), data).unwrap();
+        let file = super::snapshot(&arguments).unwrap();
+        let fd = file.into_raw_fd();
+        let command = format!("{}{fd}\0", super::REPLAY_OPTION).into_bytes();
+        let restored = super::replay(
+            bald_response::Arguments::from_expanded(Some("LiNk.ExE".into()), command).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(restored.iter().collect::<Vec<_>>(), tokens);
+        assert_eq!(restored.program(), Some(std::ffi::OsStr::new("LiNk.ExE")));
+        // SAFETY: F_GETFD only checks whether the transferred fd is still open.
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1);
+    }
 }
