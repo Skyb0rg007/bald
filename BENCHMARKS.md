@@ -251,6 +251,19 @@ against each, 2.078 and 2.818 non-LTO.
 
 ### Large C++ (Mold README corpus)
 
+A [Linux ARM merge follow-up](scripts/results/arm-followup-2026-10-11/README.md)
+completed 84 cases with twelve fixed rounds against both incumbent Bald and
+Mold: **83 Mold wins, zero losses, one not established**, at **1.410
+Mold/Bald**, or **29.1% less link time**. Against incumbent Bald in the same
+session it establishes 19 improvements and no losses, with **5.2% less
+geomean link time**. These counts use Holm adjustment over all 168 comparisons.
+All structural, stability and poisoned-reuse checks pass; three A/A controls
+are inconclusive with no false win or loss. Applications were not executed.
+LibreOffice release fresh/fork remains inconclusive. The Linux ARM route uses
+existing precomputed hashes for giant merge scans; Apple ARM retains its old
+route, and independent EPYC and Ryzen builds retain identical x86 code.
+
+
 An [ARM AES follow-up on the same host](scripts/results/arm-aes-2026-10-11/README.md)
 completed all 84 cases: **81 wins, 0 losses, 3 not established**, at a
 Mold/Bald geometric mean of **1.325** after Holm adjustment. All three
