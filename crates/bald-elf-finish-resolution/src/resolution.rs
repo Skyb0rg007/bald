@@ -180,12 +180,14 @@ pub fn run<'link>(
                 },
             )?;
             bald_script_rejected::install(rejected, &mut result);
-            bald_elf_common_policy::hide_excluded(
-                files,
-                &mut result,
-                resolve.exclude_libs,
-                resolve.excluded_lto_symbols,
-            );
+            if !resolve.exclude_libs.is_empty() || !resolve.excluded_lto_symbols.is_empty() {
+                bald_elf_common_policy::hide_excluded(
+                    files,
+                    &mut result,
+                    resolve.exclude_libs,
+                    resolve.excluded_lto_symbols,
+                );
+            }
             Ok(result)
         };
     let (resolve_arm, pre_core) = rayon::join(

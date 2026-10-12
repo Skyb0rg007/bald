@@ -71,6 +71,11 @@ pub struct InputSpec {
 
 impl InputSpec {
     pub fn matches(&self, file: Source<'_>, section: &[u8], flags: u64) -> bool {
+        if self.scopes.is_none() {
+            return self.matches_flags(flags)
+                && self.sections.iter().any(|pattern| pattern.matches(section))
+                && self.matches_file(file);
+        }
         self.matches_flags(flags)
             && self.matches_file(file)
             && self.sections.iter().enumerate().any(|(index, pattern)| {
@@ -84,6 +89,9 @@ impl InputSpec {
 
     #[inline]
     pub fn matches_file<'f>(&self, file: impl Into<Source<'f>>) -> bool {
+        if self.file.is_any() && self.exclude.is_empty() {
+            return true;
+        }
         let file = file.into();
         if self.exclude.iter().any(|p| p.matches(file)) {
             return false;
@@ -125,6 +133,10 @@ impl InputSpec {
                 .as_ref()
                 .is_none_or(|scope| scope.common_matches(file))
     }
+}
+
+fn file_sensitive_spec(spec: &InputSpec) -> bool {
+    !spec.file.is_any() || !spec.exclude.is_empty() || spec.scopes.is_some()
 }
 
 fn spec_index(commands: &[Command]) -> SpecIndex {
@@ -315,22 +327,25 @@ impl Sections {
     /// order. ld loads each when its statement walk reaches the spec, so
     /// one named by a script ahead of it on the command line loads first.
     pub fn named_files(&self) -> Vec<&str> {
-        let specs = self.commands.iter().flat_map(|cmd| -> Vec<&InputSpec> {
-            match cmd {
-                Command::Discard(specs) => specs.iter().collect(),
-                Command::Output(os) => os
-                    .body
-                    .iter()
-                    .filter_map(|c| match c {
-                        SecCommand::Input(spec) => Some(spec),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => Vec::new(),
+        let mut files = Vec::new();
+        for command in &self.commands {
+            match command {
+                Command::Discard(specs) => {
+                    files.extend(specs.iter().filter_map(|spec| spec.file.named_file()));
+                }
+                Command::Output(output) => {
+                    for item in &output.body {
+                        if let SecCommand::Input(spec) = item
+                            && let Some(name) = spec.file.named_file()
+                        {
+                            files.push(name);
+                        }
+                    }
+                }
+                _ => {}
             }
-        });
-        // `archive:member` paths are matched, not loaded, as in ld.
-        specs.filter_map(|spec| spec.file.named_file()).collect()
+        }
+        files
     }
 }
 
@@ -376,6 +391,7 @@ pub struct Sections {
     bloom: u64,
     index: SpecIndex,
     constrained: bool,
+    file_sensitive: bool,
     /// `-Ttext=`, `-Ttext-segment=` and the like.
     overrides: AddressOverrides,
     // Boxing rare decisions preserves the parser container size.
@@ -458,6 +474,14 @@ impl Sections {
         let constrained = commands
             .iter()
             .any(|c| matches!(c, Command::Output(os) if os.only_if_write.is_some()));
+        let file_sensitive = commands.iter().any(|command| match command {
+            Command::Discard(specs) => specs.iter().any(file_sensitive_spec),
+            Command::Output(output) => output
+                .body
+                .iter()
+                .any(|item| matches!(item, SecCommand::Input(spec) if file_sensitive_spec(spec))),
+            _ => false,
+        });
         Self {
             commands,
             spec_flags,
@@ -471,6 +495,7 @@ impl Sections {
             bloom,
             index,
             constrained,
+            file_sensitive,
             overrides: AddressOverrides::default(),
             dropped: std::sync::OnceLock::new(),
             linker_file: std::sync::OnceLock::new(),
@@ -517,6 +542,19 @@ impl Sections {
 
     /// The description whose pattern claims a section, if any.
     fn claim(&self, file: Source<'_>, section: &[u8], flags: u64) -> Option<Place<'_>> {
+        if self.file_sensitive {
+            self.claim_impl::<true>(file, section, flags)
+        } else {
+            self.claim_impl::<false>(file, section, flags)
+        }
+    }
+
+    fn claim_impl<const FILE_SENSITIVE: bool>(
+        &self,
+        file: Source<'_>,
+        section: &[u8],
+        flags: u64,
+    ) -> Option<Place<'_>> {
         // Nothing in the script names anything like this section.
         if self.bloom & name_bit(section) == 0 {
             return None;
@@ -549,7 +587,12 @@ impl Sections {
             };
             // Candidates arrive in document order, so the first spec that
             // really matches is the one that claims the section.
-            if spec.matches(file, section, flags) {
+            if if FILE_SENSITIVE {
+                spec.matches(file, section, flags)
+            } else {
+                spec.matches_flags(flags)
+                    && spec.sections.iter().any(|pattern| pattern.matches(section))
+            } {
                 return Some(place);
             }
         }
