@@ -37,7 +37,7 @@ use bald_elf_types::{
 };
 use bald_elf_types::{
     R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
-    R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC, STB_WEAK,
+    R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC,
 };
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
@@ -569,10 +569,15 @@ pub fn apply_section<'link, const BE: bool>(
                     }
                     let rd = (read32(input, rela.r_offset as usize + 4) >> 7) & 0x1f;
                     write32(dst, off, set_jal(0x6f | (rd << 7), v)); // jal rd, target
-                } else if !pic && v + p == 0 && i32::try_from(v + 0x800).is_err() && {
-                    let sym = &obj.symbols[SymbolId::from_u32(rela.sym()).index()];
-                    sym.is_undef() && sym.binding() == STB_WEAK
-                } {
+                } else if !pic
+                    && v + p == 0
+                    && i32::try_from(v + 0x800).is_err()
+                    && layout.undefined_weak(
+                        obj,
+                        resolution,
+                        InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym())),
+                    )
+                {
                     // A call to an undefined weak function out of the
                     // auipc's reach: GNU ld's `jalr rd, 0(zero)`, which
                     // reaches 0 from anywhere.
