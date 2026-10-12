@@ -58,9 +58,9 @@ pub fn is_dll(data: &[u8]) -> bool {
 ///
 /// As ld does, this imports every named export by name, with its index in
 /// the name table as the hint. Exports only an ordinal names are not
-/// importable. An export is DATA when the function-table entry at its name
-/// index (ld's indexing, not the ordinal table's) lies in the `.data`,
-/// `.rdata` or `.bss` section; a forwarder is an export like any other.
+/// importable. An export is DATA when the address selected by its
+/// ordinal-table index lies in a non-executable section. Forwarders retain
+/// code-import thunks: their RVA names a string rather than local data.
 pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     const MALFORMED: &str = "malformed PE image";
     let header = file_header(data).context(MALFORMED)?;
@@ -94,13 +94,15 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     if export_size == 0 {
         return Ok(None);
     }
-    // The sections ld classifies exports by, each the last of its name.
-    let (mut data_range, mut rdata, mut bss) = ((0, 0), (0, 0), (0, 0));
+    let export_end = export_rva
+        .checked_add(export_size)
+        .context("PE export address range overflows")?;
+    // Section names are arbitrary; use loader-visible permissions rather
+    // than a fixed list of conventional data-section names.
+    let mut data_ranges = Vec::new();
     let mut export_at = None;
     for i in 0..sections {
         let at = section_table + 40 * i;
-        let name = data.get(at..at + 8).context(MALFORMED)?;
-        let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(8)];
         let size = u32_at(data, at + 8).context(MALFORMED)?;
         let address = u32_at(data, at + 12).context(MALFORMED)?;
         let raw_size = u32_at(data, at + 16).context(MALFORMED)?;
@@ -111,11 +113,8 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
                 .checked_add(size)
                 .context("PE section address range overflows")?,
         );
-        match name {
-            b".data" => data_range = range,
-            b".rdata" => rdata = range,
-            b".bss" => bss = range,
-            _ => {}
+        if size != 0 && u32_at(data, at + 36).context(MALFORMED)? & 0x2000_0000 == 0 {
+            data_ranges.push(range);
         }
         if export_at.is_none() && address <= export_rva && export_rva - address < size {
             export_at = Some(raw as usize + (export_rva - address) as usize);
@@ -126,6 +125,7 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
             export_size = export_size.min(size - delta).min(remaining);
         }
     }
+    data_ranges.sort_unstable_by_key(|&(start, _)| start);
     let export_at = export_at.context("the PE export directory lies in no section")?;
     let table = export_at
         .checked_add(export_size as usize)
@@ -145,9 +145,10 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     let name = string(u32_at(table, 12).context(MALFORMED)?)
         .context("cannot read the DLL name in its export directory")?;
     let count = u32_at(table, 24).context(MALFORMED)?;
+    let function_count = u32_at(table, 20).context(MALFORMED)?;
     let functions = u32_at(table, 28).context(MALFORMED)?;
     let names = u32_at(table, 32).context(MALFORMED)?;
-    let within = |rva: u32, (start, end): (u32, u32)| rva >= start && rva < end;
+    let ordinals = u32_at(table, 36).context(MALFORMED)?;
     let mut exports = Vec::with_capacity(count.min(65536) as usize);
     for i in 0..count {
         let entry = |table: u32| {
@@ -160,15 +161,30 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
         if export.is_empty() {
             continue;
         }
-        let function = entry(functions).unwrap_or(0);
+        let ordinal = i
+            .checked_mul(2)
+            .and_then(|index| ordinals.checked_add(index))
+            .and_then(offset)
+            .and_then(|at| u16_at(table, at))
+            .context("cannot read a PE export ordinal")?;
+        if u32::from(ordinal) >= function_count {
+            bail!("PE export ordinal exceeds the address table");
+        }
+        let function = functions
+            .checked_add(u32::from(ordinal) * 4)
+            .and_then(word)
+            .context("cannot read a PE export address")?;
+        let forwarder = (export_rva..export_end).contains(&function);
+        let data_section = data_ranges
+            .partition_point(|&(start, _)| start <= function)
+            .checked_sub(1)
+            .is_some_and(|index| function < data_ranges[index].1);
         exports.push(ExportSymbol {
             name: export.to_owned(),
             symbol: None,
             // The hint, which ld keeps to 16 bits.
             ordinal: i as u16,
-            is_data: within(function, data_range)
-                || within(function, rdata)
-                || within(function, bss),
+            is_data: !forwarder && data_section,
             noname: false,
             private: false,
             forwarder: None,
@@ -214,6 +230,8 @@ mod tests {
             image[at + 12..at + 16].copy_from_slice(&address.to_le_bytes());
             image[at + 16..at + 20].copy_from_slice(&0x200u32.to_le_bytes());
             image[at + 20..at + 24].copy_from_slice(&0x200u32.to_le_bytes());
+            let flags = if i == 0 { 0x6000_0020u32 } else { 0xc000_0040 };
+            image[at + 36..at + 40].copy_from_slice(&flags.to_le_bytes());
         }
         // The export directory, read from file offset 0x200.
         let mut edata = vec![0u8; 40];
@@ -237,6 +255,11 @@ mod tests {
             put(&mut edata, name_table + 4 * i, at);
             edata.extend_from_slice(name.as_bytes());
             edata.push(0);
+        }
+        let at = rva(&edata);
+        put(&mut edata, 36, at);
+        for i in 0..names.len() {
+            edata.extend_from_slice(&(i as u16).to_le_bytes());
         }
         let at = rva(&edata);
         put(&mut edata, 12, at);
@@ -273,6 +296,90 @@ mod tests {
             })
             .collect();
         assert_eq!(hints, [("run".to_owned(), 0), ("value".to_owned(), 1)]);
+    }
+
+    fn ordinal(image: &mut [u8], name: usize, index: u16) {
+        let rva = super::u32_at(image, 0x200 + 36).unwrap();
+        let at = 0x200 + (rva - 0x3000) as usize + name * 2;
+        image[at..at + 2].copy_from_slice(&index.to_le_bytes());
+    }
+
+    fn import_types(image: &[u8]) -> Vec<(String, u16, u16)> {
+        let imports = import_library(image).unwrap().unwrap();
+        let archive = bald_coff_archive::Archive::parse(&imports.archive).unwrap();
+        archive
+            .members
+            .iter()
+            .filter_map(|(_, member)| match member {
+                bald_coff_archive::Member::Import(body) => {
+                    let import = bald_coff_archive::parse_short_import(body).unwrap();
+                    Some((import.name, import.import_type, import.ordinal_or_hint))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn named_exports_use_ordinals_for_classification_but_names_for_hints() {
+        let mut image = dll(&["run", "value"], &[0x2000, 0, 0, 0x1000]);
+        ordinal(&mut image, 0, 3);
+        ordinal(&mut image, 1, 0);
+        assert_eq!(
+            import_types(&image),
+            [("run".into(), 0, 0), ("value".into(), 1, 1)]
+        );
+
+        let mut image = dll(&["alias_a", "alias_b"], &[0x2000]);
+        ordinal(&mut image, 1, 0);
+        assert_eq!(
+            import_types(&image),
+            [("alias_a".into(), 1, 0), ("alias_b".into(), 1, 1)]
+        );
+    }
+
+    #[test]
+    fn forwarders_in_readonly_data_retain_function_thunks() {
+        let mut image = dll(&["forwarded"], &[0x3040]);
+        let section = 0x58 + 240 + 2 * 40;
+        image[section..section + 8].copy_from_slice(b".rdata\0\0");
+        assert_eq!(import_types(&image), [("forwarded".into(), 0, 0)]);
+    }
+
+    #[test]
+    fn section_permissions_classify_custom_names() {
+        let mut image = dll(&["run", "value"], &[0x1000, 0x2000]);
+        let sections = 0x58 + 240;
+        image[sections..sections + 8].copy_from_slice(b".mycode\0");
+        image[sections + 40..sections + 48].copy_from_slice(b".custom\0");
+        assert_eq!(
+            import_types(&image),
+            [("run".into(), 0, 0), ("value".into(), 1, 1)]
+        );
+    }
+
+    #[test]
+    fn missing_ordinals_and_out_of_range_addresses_are_errors() {
+        let mut image = dll(&["run"], &[0x1000]);
+        ordinal(&mut image, 0, 1);
+        assert!(
+            import_library(&image)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("ordinal exceeds")
+        );
+        ordinal(&mut image, 0, 0);
+        image[0x200 + 28..0x200 + 32].copy_from_slice(&0x3200u32.to_le_bytes());
+        assert!(
+            import_library(&image)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("export address")
+        );
+        image[0x200 + 36..0x200 + 40].copy_from_slice(&0x3200u32.to_le_bytes());
+        assert!(import_library(&image).is_err());
     }
 
     #[test]

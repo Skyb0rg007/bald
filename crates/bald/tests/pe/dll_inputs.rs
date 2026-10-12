@@ -2,7 +2,7 @@
 //! it with `-lfoo`, where it would use an import library. Each test links the
 //! same command with GNU ld and bald and compares the import tables.
 
-use bald_test_support_pe::pe::{P, has, pe_command, run, run_err, stderr};
+use bald_test_support_pe::pe::{P, has, pe_command, pe_section, run, run_err, stderr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -163,8 +163,101 @@ fn assert_exit(image: &Path, expected: i32) {
     let Some(mut command) = pe_command(image) else {
         return;
     };
-    let status = command.output().unwrap().status;
-    assert_eq!(status.code(), Some(expected), "{}", image.display());
+    let output = command.output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(expected),
+        "{}: {}",
+        image.display(),
+        stderr(&output)
+    );
+}
+
+/// Name order need not equal ordinal order, export directories can occupy
+/// .rdata, and data sections need not use conventional names. Each DLL-input
+/// image must execute just like the provider's explicit import library.
+#[test]
+fn dll_inputs_classify_reordered_forwarded_and_custom_exports() {
+    if !has("lld-link") || !has("clang") {
+        return;
+    }
+    for triple in ["x86_64-w64-mingw32", "i686-w64-mingw32"] {
+        let Some(mingw) = Mingw::find(triple) else {
+            continue;
+        };
+        let t = P::new();
+        let definition = t.path("provider.def");
+        std::fs::write(&definition, "EXPORTS\na_func @9\nz_value @1 DATA\n").unwrap();
+        let implib = t.path("provider.lib");
+        let library_flag = format!("-Wl,--out-implib,{}", implib.display());
+        let provider = mingw.dll(
+            &t,
+            "provider",
+            "int a_func(void) { return 35; } int z_value = 7;",
+            &[definition.to_str().unwrap(), &library_flag],
+        );
+        let root = mingw.cc(&t, "reordered", "int a_func(void); __declspec(dllimport) extern int z_value; int main(void) { return a_func() + z_value; }");
+        for input in [&provider, &implib] {
+            let image = t.path("reordered.exe");
+            output(&mut mingw.link(BALD, &image, &[root.as_os_str(), input.as_os_str()]));
+            assert_exit(&image, 42);
+        }
+
+        let target = if triple.starts_with("i686") {
+            "i686-pc-windows-msvc"
+        } else {
+            "x86_64-pc-windows-msvc"
+        };
+        let dummy = t.cc_flags(target, "dummy.c", "int unused(void) { return 0; }", &[]);
+        let forward = t.path("forward.dll");
+        let forward_lib = t.path("forward.lib");
+        run(Command::new("lld-link")
+            // LLVM 18's i386 DEF parser prefixes the forwarder's DLL name
+            // with '_'; the command-line export preserves the requested name.
+            .args([
+                "/dll",
+                "/noentry",
+                "/nodefaultlib",
+                "/safeseh:no",
+                "/export:forwarded=provider.a_func",
+            ])
+            .arg(format!("/out:{}", forward.display()))
+            .arg(format!("/implib:{}", forward_lib.display()))
+            .arg(dummy));
+        let (rva, data) = pe_section(&forward, b".rdata");
+        assert!(rva != 0 && data.windows(16).any(|s| s == b"provider.a_func\0"));
+        let root = mingw.cc(
+            &t,
+            "forwarded",
+            "int forwarded(void); int main(void) { return forwarded() + 7; }",
+        );
+        for input in [&forward, &forward_lib] {
+            let image = t.path("forwarded.exe");
+            output(&mut mingw.link(BALD, &image, &[root.as_os_str(), input.as_os_str()]));
+            assert_exit(&image, 42);
+        }
+
+        let implib = t.path("custom.lib");
+        let library_flag = format!("-Wl,--out-implib,{}", implib.display());
+        let custom = mingw.dll(
+            &t,
+            "custom",
+            "__declspec(dllexport) int custom_value __attribute__((section(\".custom\"))) = 42;",
+            &[&library_flag],
+        );
+        let (_, data) = pe_section(&custom, b".custom");
+        assert_eq!(&data[..4], &42u32.to_le_bytes());
+        let root = mingw.cc(
+            &t,
+            "custom",
+            "extern int custom_value; int main(void) { return custom_value; }",
+        );
+        for input in [&custom, &implib] {
+            let image = t.path("custom.exe");
+            output(&mut mingw.link(BALD, &image, &[root.as_os_str(), input.as_os_str()]));
+            assert_exit(&image, 42);
+        }
+    }
 }
 
 const LIBRARY: &str = r"
