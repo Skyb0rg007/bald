@@ -604,7 +604,8 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     // needs them before mmap writers); a fresh inode defers the scan into
     // copy+relocate below.
     // Only set_len/mmap need the symbol sizes, so they wait below.
-    let tiny_metadata = global_syms.len() <= 16
+    let tiny_metadata = local_chunks.len() <= 16
+        && global_syms.len() <= 16
         && local_chunks
             .iter()
             .try_fold(global_syms.len(), |count, chunk| {
