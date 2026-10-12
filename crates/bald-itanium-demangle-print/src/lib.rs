@@ -549,8 +549,12 @@ impl<'t, 'a> Printer<'t, 'a> {
     }
 
     /// The argument a template parameter names, a whole pack for a pack.
-    pub fn lookup_raw(&self, param: Id) -> Option<Id> {
-        let scope = self.templates?;
+    /// Naming one outside any template fails the name, as in libiberty.
+    pub fn lookup_raw(&mut self, param: Id) -> Option<Id> {
+        let Some(scope) = self.templates else {
+            self.failed = true;
+            return None;
+        };
         let decl = self.scopes[scope].decl;
         index_arg(self.tree, self.right(decl), self.tree.node(param).num)
     }
@@ -786,6 +790,12 @@ impl<'t, 'a> Printer<'t, 'a> {
         }
         self.comp(self.left(id));
         self.templates = hold;
+    }
+
+    /// Within a lambda's parameters, where template parameters print as
+    /// `auto:N` rather than their arguments.
+    pub fn in_lambda(&self) -> bool {
+        self.lambda_arg > 0
     }
 
     /// The `pack_index`-th argument of `pack` while printing an expansion.

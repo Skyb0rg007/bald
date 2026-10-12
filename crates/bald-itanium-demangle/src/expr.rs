@@ -44,7 +44,11 @@ pub(crate) fn expression(p: &mut Printer<'_, '_>, id: Id) {
         Kind::Trinary => trinary(p, id),
         Kind::Literal | Kind::LiteralNeg => literal(p, id),
         Kind::PackExpansion => {
-            let pack = find_pack(p, node.left);
+            let pack = if p.in_lambda() {
+                None
+            } else {
+                find_pack(p, node.left)
+            };
             match pack {
                 None => {
                     subexpr(p, node.left);

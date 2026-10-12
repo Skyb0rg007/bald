@@ -97,6 +97,31 @@ fn inheriting_constructors_name_the_base() {
     }
 }
 
+/// A template parameter outside any template, even under `sizeof...`,
+/// fails the name as in libiberty; in a generic lambda's parameters a
+/// pack expansion stays unexpanded.
+#[test]
+fn template_parameters_need_a_template() {
+    for garbage in [
+        "_Z1fDTsZT_E",
+        "_ZN1AIDTsZT_EE1fEv",
+        "_ZN1AIiE1fEDTsZT_E",
+        "_ZN5Outer5InnerIiDTsZT_EE1fIcEEvS1_IT_E",
+    ] {
+        assert_eq!(demangle(garbage), garbage);
+    }
+    for (mangled, expected) in [
+        ("_Z1fIJiiEEvDTsZT_E", "void f<int, int>(decltype (2))"),
+        ("_ZN1AIDTsZfp_EE1fEv", "A<decltype (0)>::f()"),
+        (
+            "_ZZ1fvENKUlDpT_E_clIJiEEEDaS0_",
+            "auto f()::{lambda((auto:1)...)#1}::operator()<int>(int) const",
+        ),
+    ] {
+        assert_eq!(demangle(mangled), expected, "{mangled}");
+    }
+}
+
 /// Mutations of real names never panic or hang, and pathologically deep or
 /// self-referencing names fail on a small stack instead of overflowing it.
 #[test]
