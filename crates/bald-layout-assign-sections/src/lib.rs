@@ -574,21 +574,17 @@ pub fn prepare<'link>(
         .iter()
         .any(|plan| plan.input_policy & (16 | 64) != 0)
     {
-        bald_layout_script_input_order::order(
-            &mut script_plans,
-            files,
-            &bald_layout_bin_script::linker_made(&outsecs),
-            &mut outsecs,
-        )?;
-    }
-    if opts.script.is_some()
-        && (metadata.build_id.is_some()
-            || metadata.package.is_some()
-            || metadata.memtag.is_some()
-            || metadata.gnu_property.is_some()
-            || metadata.riscv_attributes.is_some())
-    {
-        script::prepare_note_types(opts.script, &script_plans, &mut outsecs);
+        let made = bald_layout_bin_script::linker_made(&outsecs);
+        bald_layout_script_input_order::order(&mut script_plans, files, &made, &mut outsecs)?;
+        if opts.script.is_some()
+            && (metadata.build_id.is_some()
+                || metadata.package.is_some()
+                || metadata.memtag.is_some()
+                || metadata.gnu_property.is_some()
+                || metadata.riscv_attributes.is_some())
+        {
+            script::prepare_note_types(opts.script, &script_plans, &mut outsecs, &made);
+        }
     }
     let (mut order, script_anchors) = order_sections(
         diagnostics,

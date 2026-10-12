@@ -501,11 +501,11 @@ pub fn prepare_note_types(
     script: Option<&Sections>,
     plans: &[ScriptSecPlan],
     outsecs: &mut [OutputSection],
+    made: &[bald_layout_script_types::LinkerMade],
 ) {
     let Some(script) = script else {
         return;
     };
-    let made = bald_layout_bin_script::linker_made(outsecs);
     for plan in plans.iter().filter(|plan| {
         plan.items.iter().any(
             |item| matches!(item, ScriptItem::Synthetic { name } if bald_layout_script_types::metadata_name(name)),
@@ -516,7 +516,7 @@ pub fn prepare_note_types(
             if matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")
                 && made.iter().any(|input| input.name == *name)));
         let saved = (outsecs[section].flags, outsecs[section].sh_type);
-        bald_layout_bin_script::apply_backend_inputs(plan, &made, outsecs, script, false);
+        bald_layout_bin_script::apply_backend_inputs(plan, made, outsecs, script, false);
         if attributes {
             outsecs[section].flags = saved.0;
             if plan.noload() || bald_layout_script_types::output_description(script, &outsecs[section])
