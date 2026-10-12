@@ -25,11 +25,12 @@ use bald_input_types::{FileId, ObjectFile, SymbolId};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_IFUNC, GF_RELAXABLE, ScanInputs, ScanResult, pic_error, symbol_name,
-    target_is_absolute,
+    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanInputs, ScanResult,
+    absolute_global, pic_error, symbol_name, target_is_absolute,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
+use std::cell::Cell;
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse
 /// references no dynamic relocation can fix up.
@@ -42,7 +43,12 @@ pub fn scan_file_aarch64(
 ) -> Result<ScanResult> {
     let pic = pie || context.common.shared;
     scan_file(
-        &mut Aarch64 { pic },
+        &mut Aarch64 {
+            pic,
+            first_global_info: (obj.first_global as u64) << 32,
+            direct_symbol: Cell::new(u32::MAX),
+            direct_needed: Cell::new(false),
+        },
         &context.common,
         file_idx,
         obj,
@@ -67,6 +73,11 @@ fn rtype_name(rtype: u32) -> String {
 struct Aarch64 {
     /// A PIE or a shared library: the image moves as a whole.
     pic: bool,
+    first_global_info: u64,
+    // Relative words share the same binding requirements. Repeated fields
+    // naming one label need only one check; IFUNC collection still runs.
+    direct_symbol: Cell<u32>,
+    direct_needed: Cell<bool>,
 }
 
 impl RelocScan for Aarch64 {
@@ -81,9 +92,47 @@ impl RelocScan for Aarch64 {
     }
 
     #[inline(always)]
-    fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
-        Ok(Some(rtype))
+        let inert = match rtype {
+            R_AARCH64_PREL64 | R_AARCH64_PREL32 | R_AARCH64_PREL16 => {
+                if !self.pic
+                    && (!cx.common.has_interposable || rela.r_info < self.first_global_info)
+                {
+                    true
+                } else {
+                    let symbol = rela.sym();
+                    if symbol != self.direct_symbol.get() {
+                        let needed = if let Some(global) = cx.global(symbol as usize) {
+                            let flags = cx.global_flags[global.index()];
+                            self.pic
+                                && (absolute_global(flags)
+                                    || cx.shared && flags & GF_INTERPOSABLE != 0)
+                                || !cx.shared && flags & GF_DYNAMIC != 0
+                        } else {
+                            self.pic
+                                && cx
+                                    .obj
+                                    .symbols
+                                    .get(symbol as usize)
+                                    .is_some_and(|s| s.is_abs())
+                        };
+                        self.direct_symbol.set(symbol);
+                        self.direct_needed.set(needed);
+                    }
+                    !self.direct_needed.get()
+                }
+            }
+            R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14 => {
+                !cx.common.has_interposable
+                    || rela.r_info < self.first_global_info
+                    || cx
+                        .with_flag(cx.global(rela.sym() as usize), GF_INTERPOSABLE)
+                        .is_none()
+            }
+            _ => false,
+        };
+        Ok((cx.has_ifuncs || !inert).then_some(rtype))
     }
 
     #[inline(always)]
@@ -127,13 +176,16 @@ impl RelocScan for Aarch64 {
             | R_AARCH64_MOVW_UABS_G2
             | R_AARCH64_MOVW_UABS_G2_NC
             | R_AARCH64_MOVW_UABS_G3 => out.absolute_field(s, self.pic, rtype_name)?,
-            // adr/adrp reach their target PC-relatively: a library cannot
-            // reach an interposable symbol that way, and a PIC image
-            // cannot reach a fixed address (lld: "cannot refer to absolute
+            // Relative words and adr/adrp reach their target PC-relatively:
+            // a library cannot reach an interposable symbol that way, and
+            // a PIC image cannot reach a fixed address (lld: "cannot refer to absolute
             // symbol").
             R_AARCH64_ADR_PREL_LO21
             | R_AARCH64_ADR_PREL_PG_HI21
             | R_AARCH64_ADR_PREL_PG_HI21_NC
+            | R_AARCH64_PREL64
+            | R_AARCH64_PREL32
+            | R_AARCH64_PREL16
                 if self.pic
                     && (shared && s.interposable().is_some()
                         || target_is_absolute(
@@ -146,8 +198,8 @@ impl RelocScan for Aarch64 {
             {
                 return Err(pc_relative_error(*s, shared));
             }
-            // Non-PIC code forms a symbol's address with adrp/add or a
-            // direct load, and against a DSO import the linker has to
+            // Executable code forms a symbol's address with a relative
+            // word, adrp/add, or a direct load. Against a DSO import it must
             // supply that address out of the executable's own image: a
             // canonical PLT for a function, a copy relocation for data,
             // exactly as GNU ld does. Recorded as both, because Direct is
@@ -156,6 +208,9 @@ impl RelocScan for Aarch64 {
             R_AARCH64_ADR_PREL_LO21
             | R_AARCH64_ADR_PREL_PG_HI21
             | R_AARCH64_ADR_PREL_PG_HI21_NC
+            | R_AARCH64_PREL64
+            | R_AARCH64_PREL32
+            | R_AARCH64_PREL16
             | R_AARCH64_ADD_ABS_LO12_NC
             | R_AARCH64_LDST8_ABS_LO12_NC
             | R_AARCH64_LDST16_ABS_LO12_NC
@@ -197,9 +252,7 @@ impl RelocScan for Aarch64 {
             | R_AARCH64_LDST16_ABS_LO12_NC
             | R_AARCH64_LDST32_ABS_LO12_NC
             | R_AARCH64_LDST64_ABS_LO12_NC
-            | R_AARCH64_LDST128_ABS_LO12_NC
-            | R_AARCH64_CONDBR19
-            | R_AARCH64_TSTBR14 => {}
+            | R_AARCH64_LDST128_ABS_LO12_NC => {}
             // TLS initial-exec: a GOT slot holds the TP-relative offset.
             // For a module-local thread-local it is a link-time constant;
             // an imported one needs a TLS_TPREL64 dynamic relocation.
@@ -236,7 +289,9 @@ impl RelocScan for Aarch64 {
             // non-preemptible local target stays direct. Keyed on
             // interposable_gidx so intra-DSO calls to exported functions
             // stay interposable (LD_PRELOAD, operator-new replacement).
-            R_AARCH64_JUMP26 | R_AARCH64_CALL26 => out.call(s),
+            R_AARCH64_JUMP26 | R_AARCH64_CALL26 | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14 => {
+                out.call(s);
+            }
             // GOT-relative: the code loads the symbol's address from a
             // GOT slot. For a locally defined non-preemptible target the
             // writer stores the absolute address (or a RELATIVE reloc in a

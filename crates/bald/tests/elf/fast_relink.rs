@@ -1192,7 +1192,16 @@ fn incremental_shared_lib_exported_edit_patches() {
         return;
     }
     // An exported symbol's st_size is repaired in both .symtab and .dynsym.
-    const FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fPIC"];
+    const FLAGS: &[&str] = &["-fPIC"];
+    // Fixed assembly sizes keep both bodies in the 96-byte slot regardless
+    // of the host C compiler's instruction selection: 22 then 23 bytes.
+    let body = |padding| {
+        format!(
+            ".section .text.value,\"ax\",@progbits\n.globl value\n.type value,@function\n\
+             value:\n.rept {padding}\nnop\n.endr\nmov $10,%eax\nret\n\
+             .size value,.-value\n.section .note.GNU-stack,\"\",@progbits\n"
+        )
+    };
     for (strip, large) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut t = TestDir::new();
         if large {
@@ -1205,14 +1214,7 @@ fn incremental_shared_lib_exported_edit_patches() {
             source.push_str(".section .note.GNU-stack,\"\",@progbits\n");
             t.compile("many.s", &source, &["-fPIC"]);
         }
-        // Both bodies must land in the same quantized slot (96 covers sizes
-        // 22..=32 at need = size*1.5+48); a bare leaf at -O1 is 9 bytes and
-        // would cross a slot edge on any growth.
-        t.compile(
-            "lib.c",
-            "int value(int x) { int a = x + 7; a *= 3; a ^= 12; return a + 10; }\n",
-            FLAGS,
-        );
+        t.compile("lib.s", &body(16), FLAGS);
         let mut args = vec!["--no-fork", "--incremental", "-shared", "--stats"];
         if strip {
             args.push("-s");
@@ -1220,11 +1222,7 @@ fn incremental_shared_lib_exported_edit_patches() {
         let (_so, out) = t.link(&args);
         assert_success(&out);
 
-        t.obj(
-            "lib.c",
-            "int value(int x) { int a = x + 7; a *= 3; a ^= 12; a += x; return a + 10; }\n",
-            FLAGS,
-        );
+        t.obj("lib.s", &body(17), FLAGS);
         let (so, out) = t.link(&args);
         assert_verdict(&out, "patch");
         assert_eq!(

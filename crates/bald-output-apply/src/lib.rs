@@ -319,6 +319,7 @@ fn apply_relocations_arch<
     );
     let file_placements = &*layout.placements[job.section.file().index()];
     let mut i = 0;
+    let mut aarch64_plt = (usize::MAX, None);
     // Keep the symbol bounds check: parsing does not validate indices for
     // non-allocated relocation targets such as DWARF. Skip NONE relocations
     // before symbol checks, since their symbol fields need not resolve.
@@ -484,6 +485,45 @@ fn apply_relocations_arch<
             continue;
         }
         let p = (job.addr + off as u64) as i64;
+        if A64
+            && shared_dyn.is_some()
+            && sym_idx >= obj.first_global
+            && matches!(
+                rtype,
+                bald_elf_types::R_AARCH64_CALL26
+                    | bald_elf_types::R_AARCH64_JUMP26
+                    | bald_elf_types::R_AARCH64_CONDBR19
+                    | bald_elf_types::R_AARCH64_TSTBR14
+            )
+            && let Some(address) = bald_output_apply_routing::aarch64_call_plt(
+                obj,
+                resolution,
+                layout,
+                job,
+                sym_idx,
+                &mut aarch64_plt,
+            )
+        {
+            s = address;
+            a = 0;
+        }
+        // Short branches need neither GOT/TLS selection nor veneer routing.
+        if A64
+            && matches!(
+                rtype,
+                bald_elf_types::R_AARCH64_CONDBR19 | bald_elf_types::R_AARCH64_TSTBR14
+            )
+        {
+            let target = s + a;
+            aarch64::short_branch(
+                dst,
+                off,
+                target - p,
+                rtype == bald_elf_types::R_AARCH64_CONDBR19,
+                &|what| reloc_err(obj, rtype, sym_idx, what),
+            )?;
+            continue;
+        }
         // The generic per-architecture appliers' view of this relocation.
         let input = arch::ApplyInput {
             job,

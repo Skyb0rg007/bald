@@ -8,6 +8,32 @@ use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_resolve_types::Resolution;
 
+/// Repeated calls to one global in a shared section use the same PLT entry.
+/// The caller establishes a shared output, a global symbol, and a call type.
+#[inline(always)]
+pub fn aarch64_call_plt(
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    job: &Job,
+    sym_idx: usize,
+    cache: &mut (usize, Option<i64>),
+) -> Option<i64> {
+    if cache.0 != sym_idx {
+        let global =
+            resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
+        *cache = (
+            sym_idx,
+            layout
+                .dynamic
+                .as_ref()?
+                .preemptible_plt(layout.outsecs, global)
+                .map(|address| address as i64),
+        );
+    }
+    cache.1
+}
+
 /// The PLT entry a call to an undefined weak symbol takes in a dynamic
 /// executable, when layout gave it one. Only call relocations route through
 /// it: an address reference must still read zero.
@@ -28,7 +54,13 @@ pub fn weak_call_plt(
         Arch::M68k => bald_output_apply_m68k::is_call(rtype),
         Arch::S390x => rtype == bald_elf_s390x::R_390_PLT32DBL,
         Arch::Aarch64 | Arch::Aarch64Be => {
-            rtype == bald_elf_types::R_AARCH64_CALL26 || rtype == bald_elf_types::R_AARCH64_JUMP26
+            matches!(
+                rtype,
+                bald_elf_types::R_AARCH64_CALL26
+                    | bald_elf_types::R_AARCH64_JUMP26
+                    | bald_elf_types::R_AARCH64_CONDBR19
+                    | bald_elf_types::R_AARCH64_TSTBR14
+            )
         }
         _ => false,
     };
