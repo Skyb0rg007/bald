@@ -1,7 +1,7 @@
 //! SPARC V9 relocation application, after mold's `arch-sparc64.cc`.
 //!
 //! Every field is big-endian, and almost every one is a piece of a 32-bit
-//! instruction the relocation ORs its bits into: `sethi`'s 22 high bits,
+//! instruction whose relocation replaces its field: `sethi`'s 22 high bits,
 //! a 10- or 13-bit immediate, a branch's word displacement. The `HIX22` /
 //! `LOX10` pairs build a negative value with `sethi` of its complement and
 //! an `xor` whose immediate has the sign bits set.
@@ -51,8 +51,8 @@ const ADD_G7_O0_O0: u32 = 0x9001_c008;
 const LOX_SIGN: u32 = 0x1c00;
 
 #[inline]
-fn or32(b: &mut [u8], o: usize, v: u32) {
-    write32_be(b, o, read32_be(b, o) | v);
+fn patch(b: &mut [u8], o: usize, mask: u32, v: u32) {
+    write32_be(b, o, (read32_be(b, o) & !mask) | v);
 }
 /// Bits `hi..=lo` of `v`, shifted down.
 #[inline]
@@ -300,7 +300,7 @@ pub fn apply_section<'link>(
                     _ => 22,
                 };
                 let v = field(sa as i64, n)?;
-                or32(dst, off, bits(v as u64, n - 1, 0));
+                patch(dst, off, (1 << n) - 1, bits(v as u64, n - 1, 0));
             }
             R_SPARC_DISP8 => dst[off] = signed(pc as i64, 8)? as u8,
             R_SPARC_DISP16 => {
@@ -317,15 +317,20 @@ pub fn apply_section<'link>(
             // (bits 21:20 and 13:0), as GNU ld places it.
             R_SPARC_WDISP16 => {
                 let v = signed(pc as i64, 18)? as u64;
-                or32(dst, off, (bits(v, 17, 16) << 20) | bits(v, 15, 2));
+                patch(
+                    dst,
+                    off,
+                    0x0030_3fff,
+                    (bits(v, 17, 16) << 20) | bits(v, 15, 2),
+                );
             }
             R_SPARC_WDISP19 => {
                 let v = signed(pc as i64, 21)? as u64;
-                or32(dst, off, bits(v, 20, 2));
+                patch(dst, off, 0x7_ffff, bits(v, 20, 2));
             }
             R_SPARC_WDISP22 => {
                 let v = signed(pc as i64, 24)? as u64;
-                or32(dst, off, bits(v, 23, 2));
+                patch(dst, off, 0x3f_ffff, bits(v, 23, 2));
             }
             // A call: 30 bits of words, so all of a 32-bit address space
             // either way. A weak function nothing defines is never called.
@@ -335,58 +340,65 @@ pub fn apply_section<'link>(
                 if !fits_signed(v, 32) && (target != 0 || !weak_undef()) {
                     return Err(err("is out of branch range"));
                 }
-                or32(dst, off, bits(v as u64, 31, 2));
+                patch(dst, off, 0x3fff_ffff, bits(v as u64, 31, 2));
             }
-            R_SPARC_HI22 | R_SPARC_LM22 => or32(dst, off, bits(sa, 31, 10)),
-            R_SPARC_LO10 => or32(dst, off, bits(sa, 9, 0)),
-            R_SPARC_HIPLT22 => or32(dst, off, bits(via_plt(), 31, 10)),
-            R_SPARC_LOPLT10 => or32(dst, off, bits(via_plt(), 9, 0)),
-            R_SPARC_PC10 => or32(dst, off, bits(pc, 9, 0)),
+            R_SPARC_HI22 | R_SPARC_LM22 => patch(dst, off, 0x3f_ffff, bits(sa, 31, 10)),
+            R_SPARC_LO10 => patch(dst, off, 0x3ff, bits(sa, 9, 0)),
+            R_SPARC_HIPLT22 => patch(dst, off, 0x3f_ffff, bits(via_plt(), 31, 10)),
+            R_SPARC_LOPLT10 => patch(dst, off, 0x3ff, bits(via_plt(), 9, 0)),
+            R_SPARC_PC10 => patch(dst, off, 0x3ff, bits(pc, 9, 0)),
             // `%pc22` holds bits 31:10 of a 32-bit distance, GNU ld's
             // "bitfield" check; `%pc_lm22` is the middle of a longer one.
-            R_SPARC_PC22 => or32(dst, off, bits(field(pc as i64, 32)? as u64, 31, 10)),
-            R_SPARC_PC_LM22 => or32(dst, off, bits(pc, 31, 10)),
-            R_SPARC_PCPLT10 => or32(dst, off, bits(via_plt().wrapping_sub(p), 9, 0)),
+            R_SPARC_PC22 => patch(
+                dst,
+                off,
+                0x3f_ffff,
+                bits(field(pc as i64, 32)? as u64, 31, 10),
+            ),
+            R_SPARC_PC_LM22 => patch(dst, off, 0x3f_ffff, bits(pc, 31, 10)),
+            R_SPARC_PCPLT10 => patch(dst, off, 0x3ff, bits(via_plt().wrapping_sub(p), 9, 0)),
             R_SPARC_PCPLT22 => {
                 let v = field(via_plt().wrapping_sub(p) as i64, 32)?;
-                or32(dst, off, bits(v as u64, 31, 10));
+                patch(dst, off, 0x3f_ffff, bits(v as u64, 31, 10));
             }
             // `or`'s 13-bit immediate: the low ten bits of the address, plus
             // the second addend carried in the type word.
-            R_SPARC_OLO10 => or32(
+            R_SPARC_OLO10 => patch(
                 dst,
                 off,
+                0x1fff,
                 bits(u64::from(bits(sa, 9, 0) + type_data(word)), 12, 0),
             ),
-            R_SPARC_HH22 => or32(dst, off, bits(sa, 63, 42)),
-            R_SPARC_HM10 => or32(dst, off, bits(sa, 41, 32)),
-            R_SPARC_PC_HH22 => or32(dst, off, bits(pc, 63, 42)),
-            R_SPARC_PC_HM10 => or32(dst, off, bits(pc, 41, 32)),
-            R_SPARC_HIX22 => or32(dst, off, bits(!sa, 31, 10)),
-            R_SPARC_LOX10 => or32(dst, off, bits(sa, 9, 0) | LOX_SIGN),
+            R_SPARC_HH22 => patch(dst, off, 0x3f_ffff, bits(sa, 63, 42)),
+            R_SPARC_HM10 => patch(dst, off, 0x3ff, bits(sa, 41, 32)),
+            R_SPARC_PC_HH22 => patch(dst, off, 0x3f_ffff, bits(pc, 63, 42)),
+            R_SPARC_PC_HM10 => patch(dst, off, 0x3ff, bits(pc, 41, 32)),
+            R_SPARC_HIX22 => patch(dst, off, 0x3f_ffff, bits(!sa, 31, 10)),
+            R_SPARC_LOX10 => patch(dst, off, 0x1fff, bits(sa, 9, 0) | LOX_SIGN),
             // The medium/low code model's 44-bit address space.
-            R_SPARC_H44 => or32(
+            R_SPARC_H44 => patch(
                 dst,
                 off,
+                0x3f_ffff,
                 bits(check(sa as i64, sa < 1 << 44)? as u64, 43, 22),
             ),
-            R_SPARC_M44 => or32(dst, off, bits(sa, 21, 12)),
-            R_SPARC_L44 => or32(dst, off, bits(sa, 11, 0)),
+            R_SPARC_M44 => patch(dst, off, 0x3ff, bits(sa, 21, 12)),
+            R_SPARC_L44 => patch(dst, off, 0xfff, bits(sa, 11, 0)),
             // GOT-relative slot offsets (the psABI's G, with no addend).
             R_SPARC_GOT10 | R_SPARC_GOT13 | R_SPARC_GOT22 => {
                 let g = s.slot(sym, GotEntry::Addr)?.wrapping_sub(got);
                 match rtype {
-                    R_SPARC_GOT10 => or32(dst, off, bits(g, 9, 0)),
+                    R_SPARC_GOT10 => patch(dst, off, 0x3ff, bits(g, 9, 0)),
                     R_SPARC_GOT13 => {
                         let g = check(g as i64, g < 1 << 12)? as u64;
-                        or32(dst, off, bits(g, 12, 0));
+                        patch(dst, off, 0x1fff, bits(g, 12, 0));
                     }
-                    _ => or32(dst, off, bits(g, 31, 10)),
+                    _ => patch(dst, off, 0x3f_ffff, bits(g, 31, 10)),
                 }
             }
             // An address relative to the GOT, as a `%hix`/`%lox` pair.
-            R_SPARC_GOTDATA_HIX22 => or32(dst, off, hix22(sa.wrapping_sub(got))),
-            R_SPARC_GOTDATA_LOX10 => or32(dst, off, lox10(sa.wrapping_sub(got))),
+            R_SPARC_GOTDATA_HIX22 => patch(dst, off, 0x3f_ffff, hix22(sa.wrapping_sub(got))),
+            R_SPARC_GOTDATA_LOX10 => patch(dst, off, 0x1fff, lox10(sa.wrapping_sub(got))),
             R_SPARC_GOTDATA_OP_HIX22 | R_SPARC_GOTDATA_OP_LOX10 | R_SPARC_GOTDATA_OP => {
                 let mut form = gotdata_form(s.interposable(sym), s.absolute(sym));
                 let base = if form == GotData::GotRelative { got } else { 0 };
@@ -411,11 +423,13 @@ pub fn apply_section<'link>(
                 };
                 match (rtype, form) {
                     (R_SPARC_GOTDATA_OP_HIX22, GotData::Slot) => {
-                        or32(dst, off, bits(value, 31, 10))
+                        patch(dst, off, 0x3f_ffff, bits(value, 31, 10))
                     }
-                    (R_SPARC_GOTDATA_OP_HIX22, _) => or32(dst, off, hix22(value)),
-                    (R_SPARC_GOTDATA_OP_LOX10, GotData::Slot) => or32(dst, off, bits(value, 9, 0)),
-                    (R_SPARC_GOTDATA_OP_LOX10, _) => or32(dst, off, lox10(value)),
+                    (R_SPARC_GOTDATA_OP_HIX22, _) => patch(dst, off, 0x3f_ffff, hix22(value)),
+                    (R_SPARC_GOTDATA_OP_LOX10, GotData::Slot) => {
+                        patch(dst, off, 0x1fff, bits(value, 9, 0))
+                    }
+                    (R_SPARC_GOTDATA_OP_LOX10, _) => patch(dst, off, 0x1fff, lox10(value)),
                     (_, GotData::Slot) => {}
                     // ldx [%rs1 + %rs2], %rd  ->  mov %rs2, %rd
                     (_, GotData::Absolute) => {
@@ -440,9 +454,9 @@ pub fn apply_section<'link>(
                     tp.wrapping_sub(dtp)
                 };
                 if rtype == R_SPARC_TLS_LDM_HI22 {
-                    or32(dst, off, bits(v, 31, 10));
+                    patch(dst, off, 0x3f_ffff, bits(v, 31, 10));
                 } else {
-                    or32(dst, off, bits(v, 9, 0));
+                    patch(dst, off, 0x3ff, bits(v, 9, 0));
                 }
             }
             // add %rs1, %rs2, %rd  ->  sub %g7, %rs2, %rd: the block's start
@@ -453,26 +467,26 @@ pub fn apply_section<'link>(
             R_SPARC_TLS_LDM_CALL => {
                 if layout.shared {
                     let v = s.tls_get_addr()?.wrapping_add_signed(a).wrapping_sub(p);
-                    or32(dst, off, bits(v, 31, 2));
+                    patch(dst, off, 0x3fff_ffff, bits(v, 31, 2));
                 } else {
                     write32_be(dst, off, NOP);
                 }
             }
-            R_SPARC_TLS_LDO_HIX22 => or32(dst, off, bits(sa.wrapping_sub(dtp), 31, 10)),
-            R_SPARC_TLS_LDO_LOX10 => or32(dst, off, bits(sa.wrapping_sub(dtp), 9, 0)),
+            R_SPARC_TLS_LDO_HIX22 => patch(dst, off, 0x3f_ffff, bits(sa.wrapping_sub(dtp), 31, 10)),
+            R_SPARC_TLS_LDO_LOX10 => patch(dst, off, 0x1fff, bits(sa.wrapping_sub(dtp), 9, 0)),
             R_SPARC_TLS_IE_HI22 | R_SPARC_TLS_IE_LO10 => {
                 let v = s
                     .slot(sym, GotEntry::TpOff)?
                     .wrapping_add_signed(a)
                     .wrapping_sub(got);
                 if rtype == R_SPARC_TLS_IE_HI22 {
-                    or32(dst, off, bits(v, 31, 10));
+                    patch(dst, off, 0x3f_ffff, bits(v, 31, 10));
                 } else {
-                    or32(dst, off, bits(v, 9, 0));
+                    patch(dst, off, 0x3ff, bits(v, 9, 0));
                 }
             }
-            R_SPARC_TLS_LE_HIX22 => or32(dst, off, bits(!sa.wrapping_sub(tp), 31, 10)),
-            R_SPARC_TLS_LE_LOX10 => or32(dst, off, lox10_tp(sa.wrapping_sub(tp))),
+            R_SPARC_TLS_LE_HIX22 => patch(dst, off, 0x3f_ffff, bits(!sa.wrapping_sub(tp), 31, 10)),
+            R_SPARC_TLS_LE_LOX10 => patch(dst, off, 0x1fff, lox10_tp(sa.wrapping_sub(tp))),
             R_SPARC_TLS_DTPOFF32 => write32_be(dst, off, sa.wrapping_sub(dtp) as u32),
             R_SPARC_TLS_DTPOFF64 => {
                 dst[off..off + 8].copy_from_slice(&sa.wrapping_sub(dtp).to_be_bytes())
@@ -557,14 +571,16 @@ fn general_dynamic(
         |kind| -> Result<u64> { Ok(s.slot(sym, kind)?.wrapping_add_signed(a).wrapping_sub(got)) };
     match (rtype, form) {
         (R_SPARC_TLS_GD_HI22, TlsForm::GeneralDynamic) => {
-            or32(dst, off, bits(slot(GotEntry::TlsIndex)?, 31, 10))
+            patch(dst, off, 0x3f_ffff, bits(slot(GotEntry::TlsIndex)?, 31, 10))
         }
         (R_SPARC_TLS_GD_HI22, TlsForm::InitialExec) => {
-            or32(dst, off, bits(slot(GotEntry::TpOff)?, 31, 10))
+            patch(dst, off, 0x3f_ffff, bits(slot(GotEntry::TpOff)?, 31, 10))
         }
-        (R_SPARC_TLS_GD_HI22, TlsForm::LocalExec) => or32(dst, off, bits(!tpoff, 31, 10)),
+        (R_SPARC_TLS_GD_HI22, TlsForm::LocalExec) => {
+            patch(dst, off, 0x3f_ffff, bits(!tpoff, 31, 10))
+        }
         (R_SPARC_TLS_GD_LO10, TlsForm::GeneralDynamic) => {
-            or32(dst, off, bits(slot(GotEntry::TlsIndex)?, 9, 0))
+            patch(dst, off, 0x3ff, bits(slot(GotEntry::TlsIndex)?, 9, 0))
         }
         // add %rs1, %rs2, %rd  ->  or %rs1, slot, %rd
         (R_SPARC_TLS_GD_LO10, TlsForm::InitialExec) => write32_be(
@@ -589,7 +605,7 @@ fn general_dynamic(
         }
         (R_SPARC_TLS_GD_CALL, TlsForm::GeneralDynamic) => {
             let v = s.tls_get_addr()?.wrapping_add_signed(a).wrapping_sub(p);
-            or32(dst, off, bits(v, 31, 2));
+            patch(dst, off, 0x3fff_ffff, bits(v, 31, 2));
         }
         // The call becomes the instruction from its delay slot (the load,
         // already rewritten: relocations apply backwards), and the delay

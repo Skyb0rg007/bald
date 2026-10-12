@@ -4,8 +4,8 @@
 //!
 //! SPARC keeps its instruction fields in whole 32-bit words: `sethi` takes
 //! the high 22 bits of a value, the arithmetic and memory forms a signed
-//! 13-bit immediate, `call` a 30-bit word displacement. A relocation ORs its
-//! field into a word the assembler left zero there.
+//! 13-bit immediate, `call` a 30-bit word displacement. A RELA relocation
+//! replaces its field, preserving the other instruction bits.
 //!
 //! One relocation type, `R_SPARC_OLO10`, carries a second addend in the
 //! upper 24 bits of `r_info`'s type word, so a type read from a record must
