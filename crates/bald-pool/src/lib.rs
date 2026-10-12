@@ -420,17 +420,18 @@ where
     pool.value().install(operation)
 }
 
-/// A known-small, process-lifetime, single-worker link can run on its caller.
+/// Known-small, process-lifetime pools of up to four workers use the caller as
+/// one worker, retaining their width while avoiding a spawn and context handoff.
 /// Embedded links need a removable registry; wider pools retain their workers.
 /// A caller already in Rayon must not replace its existing thread-local state.
-/// Larger or unpriced links retain a dedicated worker's placement and local heap.
+/// Larger, wider or unpriced links retain dedicated workers and their local heaps.
 pub fn build_for_link(
     builder: rayon::ThreadPoolBuilder,
     one_shot: bool,
     input_bytes: Option<u64>,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let use_caller = one_shot
-        && builder.get_num_threads() == 1
+        && builder.get_num_threads() <= 4
         && input_bytes.is_some_and(|bytes| bytes <= 256 << 10);
     build_seeded(builder, None, use_caller, StartupWait::Backoff)
 }
@@ -580,15 +581,52 @@ mod tests {
     }
 
     #[test]
-    fn wider_process_pool_does_not_recruit_the_caller() {
+    fn narrow_process_pool_retains_its_width_and_runs_on_the_caller() {
+        for workers in [2, 3, 4] {
+            std::thread::spawn(move || {
+                use rayon::prelude::*;
+                let caller = std::thread::current().id();
+                let starts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let worker_starts = starts.clone();
+                let pool = build_for_link(
+                    rayon::ThreadPoolBuilder::new()
+                        .num_threads(workers)
+                        .start_handler(move |_| {
+                            worker_starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }),
+                    true,
+                    Some(1024),
+                )
+                .unwrap();
+                assert_eq!(pool.current_num_threads(), workers);
+                let values = pool.install(|| {
+                    assert_eq!(std::thread::current().id(), caller);
+                    (0..1024).into_par_iter().map(|n| n * 2).collect::<Vec<_>>()
+                });
+                assert_eq!(values, (0..1024).map(|n| n * 2).collect::<Vec<_>>());
+                while starts.load(std::sync::atomic::Ordering::SeqCst) < workers - 1 {
+                    std::thread::yield_now();
+                }
+                assert_eq!(
+                    starts.load(std::sync::atomic::Ordering::SeqCst),
+                    workers - 1
+                );
+            })
+            .join()
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn wide_process_pool_does_not_recruit_the_caller() {
         let caller = std::thread::current().id();
         let pool = build_for_link(
-            rayon::ThreadPoolBuilder::new().num_threads(2),
+            rayon::ThreadPoolBuilder::new().num_threads(8),
             true,
             Some(1024),
         )
         .unwrap();
-        assert_eq!(pool.current_num_threads(), 2);
+        assert_eq!(pool.current_num_threads(), 8);
         assert_ne!(pool.install(|| std::thread::current().id()), caller);
         assert_eq!(rayon::current_thread_index(), None);
     }

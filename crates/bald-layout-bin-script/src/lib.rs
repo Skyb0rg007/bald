@@ -366,8 +366,10 @@ pub fn apply_script_order(
                 bucket.sort_by_key(source_key);
             }
             tree_order(bucket, order);
-        } else {
+        } else if commons {
             bucket.sort_by(|a, b| order(a, b).then_with(|| source_key(a).cmp(&source_key(b))));
+        } else {
+            bucket.sort_by(|a, b| order(a, b).then_with(|| a.section.cmp(&b.section)));
         }
     }
     let contribs = sorted;
