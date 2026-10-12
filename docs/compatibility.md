@@ -395,6 +395,11 @@ their own sections below.
   `KEEP`, `EXCLUDE_FILE`, `*(COMMON)`, `(NOLOAD)`, `ONLY_IF_RO`/`ONLY_IF_RW`,
   `/DISCARD/`, and `SPECIAL` (GNU's ppc32 scripts describe `.got` and `.plt`
   once per PLT ABI; as ld does for the secure PLT, the first pair is kept). `INSERT AFTER/BEFORE` adds sections to bald's default layout.
+- A file an input description names without wildcards (`foo.o(.text)`) is
+  loaded when the command line lacks it, found as named or in the `-L`
+  directories, as in GNU ld. A name found nowhere is not an error, unlike
+  GNU ld: it can still match archive members. `archive:member`,
+  `archive:` and `:member` select members as GNU ld does.
 - Sorting as GNU ld sorts: `SORT_BY_NAME`, `SORT_BY_ALIGNMENT`,
   `SORT_BY_INIT_PRIORITY` (`.ctors.N`/`.dtors.N` count down from 65535),
   `SORT_NONE`, `REVERSE`, and their two-level nestings; `SORT(*)`/`REVERSE(*)`
