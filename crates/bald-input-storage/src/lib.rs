@@ -106,6 +106,12 @@ impl CompactArenaSeed {
         })
     }
 
+    /// The retained anonymous range, for nondestructive OS page advice.
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    pub fn mapping_range(&self) -> (*mut u8, usize) {
+        (self.base as *mut u8, self.slots.len() * self.block_bytes)
+    }
+
     pub fn install_worker(&self, index: usize) {
         let Some((claimed, head)) = self.slots.get(index) else {
             return;
@@ -684,7 +690,7 @@ mod tests {
 
     #[test]
     fn compact_start_handler_seeds_all_workers_without_replacing_live_ranges() {
-        for (workers, block_bytes) in [(8, 256 * 1024), (16, 512 * 1024)] {
+        for (workers, block_bytes) in [(8, 256 * 1024), (16, 512 * 1024), (8, 8 << 20)] {
             let storage = LinkStorage::new();
             let seed = Arc::new(
                 CompactArenaSeed::reserve_with_block(storage.clone(), workers, block_bytes)
