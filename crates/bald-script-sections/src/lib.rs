@@ -91,6 +91,11 @@ impl InputSpec {
         !excluded && file_match(&self.file, file)
     }
 
+    /// Whether the spec takes this section of this file, whatever its flags.
+    pub fn takes(&self, file: &str, section: &[u8]) -> bool {
+        self.matches_section(file, section) && self.matches_file(file)
+    }
+
     /// Add a section pattern, with the `EXCLUDE_FILE` list just before it.
     pub fn push_section(&mut self, pattern: Pattern, exclude: Vec<Pattern>) {
         if !exclude.is_empty() && self.exclude_scope.is_empty() {

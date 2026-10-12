@@ -535,12 +535,9 @@ pub fn bind_linker_file(script: &bald_script_sections::Sections, file: &str) {
         return;
     }
     let differs = |spec: &bald_script_sections::InputSpec| {
-        spec.matches_file(file) != spec.matches_file("")
-            && spec.sections.iter().any(|pattern| {
-                bald_script_sections::LINKER_MADE
-                    .iter()
-                    .any(|&(name, _)| pattern.matches(name))
-            })
+        bald_script_sections::LINKER_MADE
+            .iter()
+            .any(|&(name, _)| spec.takes(file, name) != spec.takes("", name))
     };
     if script.commands.iter().any(|command| match command {
         bald_script_sections::Command::Discard(specs) => specs.iter().any(differs),
