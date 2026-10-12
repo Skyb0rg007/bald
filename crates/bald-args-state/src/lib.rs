@@ -109,6 +109,19 @@ pub struct InputState<'arg> {
     pub in_group: bool,
 }
 
+impl InputState<'_> {
+    pub fn named_file_position(&self, index: usize) -> bald_args_common::NamedFilePosition {
+        bald_args_common::NamedFilePosition {
+            index,
+            as_needed: self.as_needed,
+            whole_archive: self.whole_archive,
+            lazy: self.lazy_objects,
+            binary: self.binary_format,
+            link_static: self.link_static,
+        }
+    }
+}
+
 impl<'arg> InputState<'arg> {
     /// An input with the input switches in force where it appears.
     #[inline]

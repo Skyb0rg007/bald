@@ -216,6 +216,9 @@ struct FinalizedPaths {
 fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Result<FinalizedPaths> {
     // STARTUP(file) in a script is an input, and the first one of all.
     if let Some(file) = state.script.startup_file.take() {
+        if let Some(position) = &mut state.script.script_position {
+            *position += 1;
+        }
         state.input.inputs.insert(
             0,
             Input {
@@ -279,10 +282,18 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
              what a later link sees"
         );
     }
-    if let (Some(position), Some(sections)) = (
-        state.script.script_position,
-        state.script.script_sections.as_ref(),
-    ) {
+    if let Some(sections) = state
+        .script
+        .script_sections
+        .as_ref()
+        .filter(|_| !state.script.defsyms_only)
+    {
+        let position = state.input.named_file_position(
+            state
+                .script
+                .script_position
+                .unwrap_or(state.input.inputs.len()),
+        );
         bald_args_script::load_named_files_first(position, sections, &mut state.input.inputs);
     }
     // RELR records only word-aligned places; R_X86_64_32 fields need not be.

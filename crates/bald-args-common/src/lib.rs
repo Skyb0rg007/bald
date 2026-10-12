@@ -26,6 +26,17 @@ pub struct Input<'arg> {
     pub link_static: bool,
 }
 
+/// Script position and final mode for files implicitly loaded by SECTIONS.
+#[derive(Clone, Copy)]
+pub struct NamedFilePosition {
+    pub index: usize,
+    pub as_needed: bool,
+    pub whole_archive: bool,
+    pub lazy: bool,
+    pub binary: bool,
+    pub link_static: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum IcfArg {
     #[default]

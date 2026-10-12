@@ -2294,8 +2294,8 @@ fn script_sections_merge_strings_and_constants_like_ld() {
         &t,
         "m.ld",
         "SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) }\n\
-           .rodata 0x500000 : { LONG(0x11111111) b.o(.rodata.str1.1) LONG(0x22222222)\n\
-             a.o(.rodata.*) b.o(.rodata.cst4) }\n}\n",
+           .rodata 0x500000 : { LONG(0x11111111) *b.o(.rodata.str1.1) LONG(0x22222222)\n\
+             *a.o(.rodata.*) *b.o(.rodata.cst4) }\n}\n",
     );
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
     let bin = t.path("rodata.bin");

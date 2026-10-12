@@ -835,3 +835,97 @@ fn excluded_archive_visibility_survives_strong_weak_and_common_merges() {
     }
     assert_eq!(cases, 144);
 }
+
+#[test]
+fn literal_file_selectors_load_missing_inputs_and_reuse_existing_input_modes() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let mut cases = 0;
+    for elf32 in [false, true] {
+        let f = Fixture::new(&mut t, elf32, 4, false);
+        std::fs::copy(&f.objects[0], t.path("named.o")).unwrap();
+        let library = t.path("named.a");
+        if library.exists() {
+            std::fs::remove_file(&library).unwrap();
+        }
+        assert_success(
+            &Command::new("ar")
+                .arg("rcs")
+                .arg(&library)
+                .args(&f.objects)
+                .output()
+                .unwrap(),
+        );
+        for archive in [false, true] {
+            let filename = if archive { "named.a" } else { "named.o" };
+            let script = t.path("literal.ld");
+            std::fs::write(&script, format!("ENTRY(root_left) SECTIONS {{ .text 0x8000 : {{ {filename}(.text) }} .pick 0x9000 : {{ {filename}(.payload COMMON) }} }}")).unwrap();
+            for whole in [false, true] {
+                for supplied in ["none", "before", "after", "absolute"] {
+                    for final_whole in [false, true] {
+                        for deferred in [false, true] {
+                            let mut results = Vec::new();
+                            for (tool, label) in
+                                [(Path::new(ld), "gnu"), (&bald_executable(), "bald")]
+                            {
+                                let output = t.path(&format!("literal-{label}"));
+                                let mut c = Command::new(tool);
+                                c.current_dir(t.path("."));
+                                if elf32 {
+                                    c.args(["-m", "elf_i386"]);
+                                }
+                                c.arg(if whole {
+                                    "--whole-archive"
+                                } else {
+                                    "--no-whole-archive"
+                                });
+                                if supplied == "before" {
+                                    c.arg(filename);
+                                }
+                                c.arg(if deferred { "-dT" } else { "-T" }).arg(&script).arg(
+                                    if final_whole {
+                                        "--whole-archive"
+                                    } else {
+                                        "--no-whole-archive"
+                                    },
+                                );
+                                if supplied == "after" {
+                                    c.arg(filename);
+                                }
+                                if supplied == "absolute" {
+                                    c.arg(t.path(filename));
+                                }
+                                let result = c.arg("-o").arg(&output).output().unwrap();
+                                if result.status.success() {
+                                    let image = Elf::read(&output);
+                                    results.push(Some((image.selected(), image.symbols(false))));
+                                } else {
+                                    assert!(
+                                        String::from_utf8_lossy(&result.stderr)
+                                            .contains("multiple definition")
+                                            || String::from_utf8_lossy(&result.stderr)
+                                                .contains("duplicate symbol"),
+                                        "{label}: {}",
+                                        String::from_utf8_lossy(&result.stderr)
+                                    );
+                                    results.push(None);
+                                }
+                            }
+                            assert_eq!(
+                                results[1], results[0],
+                                "{elf32} archive={archive} whole={whole} {supplied} deferred={deferred}"
+                            );
+                            cases += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(cases, 128);
+}

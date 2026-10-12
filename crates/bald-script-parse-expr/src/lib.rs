@@ -230,6 +230,11 @@ impl<'a> ExprParser for Parser<'a> {
                     )
                     .into());
                 };
+                self.skip_ws();
+                if chain == ["SORT"] && pattern == "CONSTRUCTORS" && self.peek() != Some(b'(') {
+                    // The legacy constructor table is a no-op for ELF.
+                    return Ok(spec);
+                }
                 spec.file = FilePattern::parse(pattern);
                 spec.file_sort = file_sort_of(&chain)?;
                 self.st.spec_flags[InputSpecId::from_u32(rank).index()].2 = spec.file_sort;

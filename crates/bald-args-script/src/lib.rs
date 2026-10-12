@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use bald_args_common::{Input, InputKind};
+use bald_args_common::{Input, InputKind, NamedFilePosition};
 use bald_args_values::{fnv1a, parse_remap_rule};
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
@@ -629,17 +629,40 @@ fn only_adds_sections(layout: &Sections) -> bool {
 /// ld loads the inputs in its statement walk's order: a `-T` script ahead
 /// of some inputs (`position` of them) loads the files its specs name
 /// before them.
-pub fn load_named_files_first(position: usize, sections: &Sections, inputs: &mut Vec<Input<'_>>) {
-    let mut next = position;
+pub fn load_named_files_first(
+    position: NamedFilePosition,
+    sections: &Sections,
+    inputs: &mut Vec<Input<'_>>,
+) {
+    let mut next = position.index;
     for name in sections.named_files() {
-        let found = inputs[next..].iter().position(
+        let found = inputs.iter().position(
             |input| matches!(&input.kind, InputKind::File(path) if path.as_ref() == name),
         );
         if let Some(found) = found {
-            let input = inputs.remove(next + found);
-            inputs.insert(next, input);
-            next += 1;
+            if found < next {
+                continue;
+            }
+            if found != next {
+                let input = inputs.remove(found);
+                inputs.insert(next, input);
+            }
+        } else {
+            inputs.insert(
+                next,
+                Input {
+                    kind: InputKind::File(name.to_owned().into()),
+                    direct: false,
+                    as_needed: position.as_needed,
+                    whole_archive: position.whole_archive,
+                    lazy: position.lazy,
+                    binary: position.binary,
+                    link_static: position.link_static,
+                    weak: false,
+                },
+            );
         }
+        next += 1;
     }
 }
 

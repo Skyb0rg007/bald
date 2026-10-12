@@ -1,7 +1,7 @@
 //! Compiled input-file selectors, including GNU archive:member qualifications.
 
 use bald_input_origin::Source;
-use bald_symbol_pattern::Pattern;
+use bald_symbol_pattern::{Pattern, character_class_len};
 
 #[derive(Clone, Debug)]
 pub enum FilePattern {
@@ -11,10 +11,11 @@ pub enum FilePattern {
 
 impl FilePattern {
     pub fn parse(text: &str) -> Self {
-        match text.split_once(':') {
-            Some((archive, member)) => {
-                Self::Archive(Box::new((Pattern::parse(archive), Pattern::parse(member))))
-            }
+        match archive_separator(text) {
+            Some(at) => Self::Archive(Box::new((
+                Pattern::parse(&text[..at]),
+                Pattern::parse(&text[at + 1..]),
+            ))),
             None => Self::Name(Pattern::parse(text)),
         }
     }
@@ -49,12 +50,62 @@ impl FilePattern {
     }
 }
 
+fn archive_separator(text: &str) -> Option<usize> {
+    if !text.contains(':') {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    let mut classes = true;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => at += 2,
+            b'[' if classes => {
+                if let Some(len) = character_class_len(&bytes[at..]) {
+                    at += len;
+                } else {
+                    classes = false;
+                    at += 1;
+                }
+            }
+            b':' => return Some(at),
+            _ => at += 1,
+        }
+    }
+    None
+}
+
 #[inline]
 fn matches_name(pattern: &Pattern, name: &str) -> bool {
     pattern.matches(name.as_bytes())
 }
 
 const _: () = assert!(std::mem::size_of::<FilePattern>() == std::mem::size_of::<Pattern>());
+
+#[cfg(test)]
+mod tests {
+    use super::FilePattern;
+    use bald_input_origin::Origin;
+
+    #[test]
+    fn classes_and_escapes_keep_their_colons_inside_file_patterns() {
+        for (pattern, name) in [
+            ("file[[:digit:]].o", "file7.o"),
+            ("file[a:b].o", "file:.o"),
+            ("file[]:].o", "file].o"),
+            (r"file\:name.o", "file:name.o"),
+        ] {
+            assert!(
+                FilePattern::parse(pattern).matches(name.into()),
+                "{pattern}"
+            );
+        }
+        let file = Origin::default()
+            .with_archive_name_len(6)
+            .source("lib7.a(member9.o)");
+        assert!(FilePattern::parse("lib[[:digit:]].a:member[[:digit:]].o").matches(file));
+    }
+}
 
 /// Inner EXCLUDE_FILE belongs to the following section expression only.
 #[derive(Clone, Debug, Default)]
