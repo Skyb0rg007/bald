@@ -142,6 +142,15 @@ unsafe fn advise(address: *mut libc::c_void, bytes: usize, budget: &AtomicUsize)
     let _ = (address, bytes, budget);
 }
 
+/// Whether the ARM seed policy's 2-MiB huge-page geometry applies.
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+#[cold]
+#[inline(never)]
+pub fn arm_seed_page_size_supported() -> bool {
+    // SAFETY: sysconf reads a scalar process property without pointers.
+    unsafe { libc::sysconf(libc::_SC_PAGESIZE) == 4096 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

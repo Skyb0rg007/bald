@@ -355,6 +355,22 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         Self { files, ..self }
     }
 
+    /// Whether resolution left this symbol undefined and weak. A weak
+    /// input declaration may instead bind to a definition in another file.
+    #[inline(always)]
+    pub fn undefined_weak(
+        &self,
+        obj: &ObjectFile<'_>,
+        resolution: &Resolution<'_>,
+        symbol: InputSymbolId,
+    ) -> bool {
+        let Some(index) = symbol.sym.index().checked_sub(obj.first_global) else {
+            return false;
+        };
+        let global = resolution.file_globals[symbol.file.index()][index];
+        self.global_flags[global.index()] & bald_reloc_scan::GF_UNDEFINED_WEAK != 0
+    }
+
     /// The address of `symbol`'s GOT entry of one kind (allocated in scan).
     #[inline]
     pub fn got_slot(

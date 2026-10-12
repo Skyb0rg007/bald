@@ -1,0 +1,383 @@
+//! PC-relative addresses of DSO functions must have process-wide identity.
+
+use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::{available, readelf_stdout};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    target: &'static str,
+}
+
+impl Fixture {
+    fn new(target: &'static str) -> Option<Self> {
+        let fixture = Self {
+            dir: tempfile::tempdir().unwrap(),
+            target,
+        };
+        let probe = fixture.compile("probe", ".text\n.long 0\n");
+        if probe.is_ok_and(|out| out.status.success()) && available("ld.lld") {
+            Some(fixture)
+        } else {
+            eprintln!("skip: assembler/linker unavailable for {target}");
+            None
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn tool(&self, name: &str) -> Command {
+        if let Some(root) = std::env::var_os("BALD_TEST_PC_REL_TOOLS") {
+            let root = PathBuf::from(root);
+            let path = root.join("usr/bin").join(name);
+            if path.exists() {
+                let mut command = Command::new(path);
+                command.env("LD_LIBRARY_PATH", root.join("usr/lib/x86_64-linux-gnu"));
+                return command;
+            }
+        }
+        Command::new(name)
+    }
+
+    fn compile(&self, name: &str, source: &str) -> std::io::Result<Output> {
+        let file = self.path(&format!("{name}.s"));
+        std::fs::write(&file, source).unwrap();
+        let mut compiler = if self.target.starts_with("sh4") {
+            let mut command = self.tool("sh4-linux-gnu-as");
+            command.arg("--isa=sh4");
+            if self.target == "sh4eb" {
+                command.arg("-big");
+            }
+            command
+        } else if self.target == "m68k" {
+            self.tool("m68k-linux-gnu-as")
+        } else {
+            let mut command = Command::new("clang");
+            command.args([self.clang_target(), "-c".into()]);
+            command
+        };
+        compiler
+            .arg(file)
+            .arg("-o")
+            .arg(self.path(&format!("{name}.o")))
+            .output()
+    }
+
+    fn clang_target(&self) -> String {
+        if self.target == "armv7" {
+            "--target=armv7-linux-gnueabihf".into()
+        } else {
+            format!("--target={}-linux-gnu", self.target)
+        }
+    }
+
+    fn object(&self, name: &str, source: &str) -> PathBuf {
+        let out = self.compile(name, source).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        self.path(&format!("{name}.o"))
+    }
+
+    fn library(&self, object: &Path) -> PathBuf {
+        let library = self.path("libprovider.so");
+        let mut linker = if self.target.starts_with("sh4") {
+            self.tool("sh4-linux-gnu-ld")
+        } else if self.target == "m68k" {
+            self.tool("m68k-linux-gnu-ld")
+        } else {
+            Command::new("ld.lld")
+        };
+        if self.target == "sh4eb" {
+            linker.arg("-EB");
+        }
+        let out = linker
+            .args(["-shared", "-soname", "libprovider.so"])
+            .arg(object)
+            .arg("-o")
+            .arg(&library)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        library
+    }
+
+    fn link(&self, output: &str, object: &Path, library: &Path, flags: &[&str]) -> Output {
+        Command::new(bald_executable())
+            .args(["--no-fork", "--threads=1"])
+            .args(flags)
+            .arg(object)
+            .arg(library)
+            .arg("-o")
+            .arg(self.path(output))
+            .output()
+            .unwrap()
+    }
+
+    fn published_address(&self, output: &str) -> u64 {
+        let symbols = readelf_stdout(&["--dyn-syms", "-W"], &self.path(output));
+        let row = symbols
+            .lines()
+            .find(|row| row.split_whitespace().last() == Some("func"))
+            .unwrap_or_else(|| panic!("missing func in {symbols}"));
+        assert!(row.contains("UND"), "{row}");
+        u64::from_str_radix(row.split_whitespace().nth(1).unwrap(), 16).unwrap()
+    }
+}
+
+const TARGETS: &[&str] = &[
+    "i386",
+    "armv7",
+    "loongarch32",
+    "loongarch64",
+    "s390x",
+    "powerpc",
+    "sparc64",
+    "m68k",
+    "sh4",
+    "sh4eb",
+];
+
+fn provider(target: &str, protected: bool) -> String {
+    let kind = if target == "armv7" {
+        "%function"
+    } else {
+        "@function"
+    };
+    format!(
+        ".text\n.globl func\n.type func,{kind}\n{}func:.long 0\n",
+        if protected { ".protected func\n" } else { "" }
+    )
+}
+
+fn field(target: &str) -> &'static str {
+    if target.starts_with("loongarch") {
+        ".reloc .,R_LARCH_32_PCREL,func\n.long 0\n"
+    } else {
+        ".long func-.\n"
+    }
+}
+
+#[test]
+fn imported_relative_words_publish_a_canonical_address() {
+    for &target in TARGETS {
+        let Some(t) = Fixture::new(target) else {
+            continue;
+        };
+        let library = t.library(&t.object("provider", &provider(target, false)));
+        let object = t.object(
+            "client",
+            &format!(".text\n.globl _start\n_start:\n{}", field(target)),
+        );
+        for mode in ["--no-pie", "-pie"] {
+            let out = t.link("exe", &object, &library, &[mode, "--no-dynamic-linker"]);
+            if target == "i386" && mode == "-pie" {
+                assert!(!out.status.success());
+                assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be preempted"));
+                continue;
+            }
+            assert!(out.status.success(), "{target} {mode}: {out:?}");
+            assert_ne!(t.published_address("exe"), 0, "{target} {mode}");
+            // The shared image cannot resolve an interposable relative word.
+            let refused = t.link("shared", &object, &library, &["-shared"]);
+            assert!(!refused.status.success(), "{target}: {refused:?}");
+        }
+    }
+}
+
+#[test]
+fn protected_relative_addresses_keep_target_policy() {
+    for &target in TARGETS {
+        let Some(t) = Fixture::new(target) else {
+            continue;
+        };
+        let library = t.library(&t.object("provider", &provider(target, true)));
+        let object = t.object(
+            "client",
+            &format!(".text\n.globl _start\n_start:\n{}", field(target)),
+        );
+        for mode in ["--no-pie", "-pie"] {
+            let out = t.link("exe", &object, &library, &[mode, "--no-dynamic-linker"]);
+            if matches!(target, "m68k" | "sh4" | "sh4eb") {
+                // These targets follow GNU ld's existing warning policy.
+                assert!(out.status.success(), "{target} {mode}: {out:?}");
+                assert!(
+                    String::from_utf8_lossy(&out.stderr).contains("may break pointer equality")
+                );
+                continue;
+            }
+            assert!(!out.status.success(), "{target} {mode}: {out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("cannot preempt")
+                    || String::from_utf8_lossy(&out.stderr).contains("cannot be preempted"),
+                "{out:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn conditional_branches_keep_ordinary_plt_entries() {
+    for (target, relocations) in [
+        (
+            "powerpc",
+            &["R_PPC_REL14", "R_PPC_REL14_BRTAKEN", "R_PPC_REL14_BRNTAKEN"][..],
+        ),
+        (
+            "sparc64",
+            &["R_SPARC_WDISP16", "R_SPARC_WDISP19", "R_SPARC_WDISP22"][..],
+        ),
+    ] {
+        let Some(t) = Fixture::new(target) else {
+            continue;
+        };
+        for protected in [false, true] {
+            let library = t.library(&t.object("provider", &provider(target, protected)));
+            for relocation in relocations {
+                let instruction = if target == "powerpc" {
+                    "0x41820000"
+                } else {
+                    "0"
+                };
+                let object = t.object("client", &format!(
+                    ".text\n.globl _start\n_start:\n.reloc .,{relocation},func\n.long {instruction}\n"));
+                for mode in ["--no-pie", "-pie"] {
+                    let out = t.link("exe", &object, &library, &[mode, "--no-dynamic-linker"]);
+                    assert!(
+                        out.status.success(),
+                        "{target} {relocation} {mode}: {out:?}"
+                    );
+                    assert_eq!(
+                        t.published_address("exe"),
+                        0,
+                        "{target} {relocation} {mode}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn runtime(
+    target: &'static str,
+    client: &str,
+    qemu: &str,
+    loader: &str,
+    default_root: &str,
+    root_var: &str,
+) {
+    let Some(t) = Fixture::new(target) else {
+        return;
+    };
+    let object = t.object("client", client);
+    let library = if target == "sh4" {
+        t.library(&t.object("provider", include_str!("pcrel_canonical/provider-sh4.s")))
+    } else {
+        let source = t.path("provider.c");
+        std::fs::write(
+            &source,
+            "int func(void) { return 42; }\nvoid *address(void) { return func; }\n",
+        )
+        .unwrap();
+        let out = Command::new("clang")
+            .args([t.clang_target(), "-fPIC".into(), "-c".into()])
+            .arg(source)
+            .arg("-o")
+            .arg(t.path("provider.o"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        t.library(&t.path("provider.o"))
+    };
+    let root =
+        std::env::var_os(root_var).map_or_else(|| PathBuf::from(default_root), PathBuf::from);
+    for mode in ["--no-pie", "-pie"] {
+        if target == "i386" && mode == "-pie" {
+            continue; // Its PIC PLT requires the caller's EBX; canonical addresses are refused.
+        }
+        let out = t.link(
+            "exe",
+            &object,
+            &library,
+            &[
+                mode,
+                &format!("--dynamic-linker={loader}"),
+                "-rpath",
+                t.dir.path().to_str().unwrap(),
+            ],
+        );
+        assert!(out.status.success(), "{target} {mode}: {out:?}");
+        assert_ne!(t.published_address("exe"), 0);
+        if !root.join(loader.trim_start_matches('/')).exists() || !available(qemu) {
+            eprintln!("skip runtime: {qemu} or {root:?}{loader} unavailable");
+            continue;
+        }
+        for eager in [false, true] {
+            let mut command = Command::new(qemu);
+            command.env_remove("LD_BIND_NOW");
+            if eager {
+                command.args(["-E", "LD_BIND_NOW=1"]);
+            }
+            let out = command
+                .arg("-L")
+                .arg(&root)
+                .arg(t.path("exe"))
+                .output()
+                .unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{target} {mode} eager={eager}: {out:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn i386_function_pointer_identity() {
+    runtime(
+        "i386",
+        include_str!("pcrel_canonical/i386.s"),
+        "qemu-i386-static",
+        "/lib/ld-linux.so.2",
+        "/",
+        "BALD_TEST_I386_SYSROOT",
+    );
+}
+
+#[test]
+fn arm_function_pointer_identity() {
+    runtime(
+        "armv7",
+        include_str!("pcrel_canonical/arm.s"),
+        "qemu-arm-static",
+        "/lib/ld-linux-armhf.so.3",
+        "/usr/arm-linux-gnueabihf",
+        "BALD_TEST_ARM_SYSROOT",
+    );
+}
+
+#[test]
+fn m68k_function_pointer_identity() {
+    runtime(
+        "m68k",
+        include_str!("pcrel_canonical/m68k.s"),
+        "qemu-m68k-static",
+        "/lib/ld.so.1",
+        "/usr/m68k-linux-gnu",
+        "BALD_TEST_M68K_SYSROOT",
+    );
+}
+
+#[test]
+fn sh4_callback_uses_the_canonical_plt_with_the_library_got_register() {
+    runtime(
+        "sh4",
+        include_str!("pcrel_canonical/sh4.s"),
+        "qemu-sh4-static",
+        "/lib/ld-linux.so.2",
+        "/usr/sh4-linux-gnu",
+        "BALD_TEST_SH4_SYSROOT",
+    );
+}

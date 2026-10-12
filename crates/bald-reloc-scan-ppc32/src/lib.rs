@@ -110,7 +110,16 @@ impl RelocScan for Ppc32 {
             | R_PPC_ADDR30 => out.absolute_field(s, self.pic, name)?,
             R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN | R_PPC_REL16
             | R_PPC_REL16_LO | R_PPC_REL16_HI | R_PPC_REL16_HA | R_PPC_REL32 => {
-                out.pc_relative(s, name)?;
+                if let Some(global) = s.pc_relative_dso(name)? {
+                    if matches!(
+                        s.rtype(),
+                        R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN
+                    ) {
+                        out.import(global, ImportKind::Direct);
+                    } else {
+                        out.address_import(global);
+                    }
+                }
             }
             // Calls: through the PLT to an import, or to an export of this
             // library the loader may interpose. The PLTREL24 addend (r30's

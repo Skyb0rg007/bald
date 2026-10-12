@@ -34,7 +34,7 @@ use bald_elf_sparc64::{
     R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22, R_SPARC_WDISP30, R_SPARC_WPLT30, r_type,
     rtype_name, type_data,
 };
-use bald_elf_types::{STB_WEAK, STT_TLS};
+use bald_elf_types::STT_TLS;
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
@@ -230,10 +230,16 @@ pub fn apply_section<'link>(
         {
             return Err(err("has out-of-bounds offset"));
         }
-        let weak_undef = esym.is_undef() && esym.binding() == STB_WEAK;
+        let weak_undef = || {
+            layout.undefined_weak(
+                obj,
+                resolution,
+                InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
+            )
+        };
         // A weak undefined thread-local has no block to be relative to;
         // mold leaves its references alone, and so does this.
-        if weak_undef && esym.sym_type() == STT_TLS {
+        if esym.sym_type() == STT_TLS && values[sym].get() == Some(0) && weak_undef() {
             continue;
         }
         let a = rela.r_addend;
@@ -324,8 +330,9 @@ pub fn apply_section<'link>(
             // A call: 30 bits of words, so all of a 32-bit address space
             // either way. A weak function nothing defines is never called.
             R_SPARC_WDISP30 | R_SPARC_WPLT30 => {
-                let v = via_plt().wrapping_sub(p) as i64;
-                if !weak_undef && !fits_signed(v, 32) {
+                let target = via_plt();
+                let v = target.wrapping_sub(p) as i64;
+                if !fits_signed(v, 32) && (target != 0 || !weak_undef()) {
                     return Err(err("is out of branch range"));
                 }
                 or32(dst, off, bits(v as u64, 31, 2));
