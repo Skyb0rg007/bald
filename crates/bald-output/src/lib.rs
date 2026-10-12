@@ -142,13 +142,16 @@ struct SymbolMetadata {
     global_bytes: Vec<usize>,
 }
 
-fn symbol_metadata(symtab: &SymtabPlan<'_>) -> SymbolMetadata {
+fn symbol_metadata(symtab: &SymtabPlan<'_>, serial: bool) -> SymbolMetadata {
     let n_locals = symtab.local_chunks.iter().map(|chunk| chunk.len()).sum();
-    let local_bytes = symtab
-        .local_chunks
-        .par_iter()
-        .map(|chunk| chunk.iter().map(|(_, name)| name.len() + 1).sum())
-        .collect();
+    let local_size = |chunk: &bald_layout_types::SymChunk<'_>| {
+        chunk.iter().map(|(_, name)| name.len() + 1).sum()
+    };
+    let local_bytes = if serial {
+        symtab.local_chunks.iter().map(local_size).collect()
+    } else {
+        symtab.local_chunks.par_iter().map(local_size).collect()
+    };
     // Two chunks per worker hide name-length and page-fault skew on
     // export-heavy DSOs; ordinary links retain the 16-way floor.
     let chunks = (rayon::current_num_threads() * 2).clamp(16, 64);
@@ -372,14 +375,14 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     let ((content_res, dyn_eh_res, content_partials), tail_partials) = rayon::join(
         || {
             // What the image edits learn from the inputs overlaps the copy.
-            let ((mut content_res, dyn_eh_res), prepared) = rayon::join(
-                || rayon::join(content_side, dyn_eh_side),
-                || {
-                    image_edits
-                        .any()
-                        .then(|| image_edits.prepare(files, resolution, layout))
-                },
-            );
+            let ((mut content_res, dyn_eh_res), prepared) = if image_edits.any() {
+                rayon::join(
+                    || rayon::join(content_side, dyn_eh_side),
+                    || Some(image_edits.prepare(files, resolution, layout)),
+                )
+            } else {
+                (rayon::join(content_side, dyn_eh_side), None)
+            };
             // SAFETY: the tail arm writes only at or past `symtab_off`.
             let content = unsafe { content_view.as_mut_slice() };
             // REL addends go in places the copy and GOT writers also fill:
@@ -601,36 +604,46 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     // needs them before mmap writers); a fresh inode defers the scan into
     // copy+relocate below.
     // Only set_len/mmap need the symbol sizes, so they wait below.
-    let (metadata, open_plan) = rayon::join(
-        || symbol_metadata(&layout.symbols.symtab),
-        move || {
-            open_and_plan(OpenPlanRequest {
-                output_transaction,
-                storage,
-                cache,
-                path,
-                files,
-                job_layout: bald_output_build::JobLayout {
-                    outsecs: &layout.sections.outsecs,
-                    placements: &layout.sections.placements,
-                    icf_folded: &layout.sections.icf_folded,
-                    deletions: &layout.relocations.deletions,
-                    linker_contents: &layout.sections.linker_contents,
-                },
-                file_data_end: layout.image.file_data_end,
-                slots: layout.image.incremental
-                    && matches!(
-                        layout.target.arch,
-                        bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
-                    ),
-                merge_writes: &layout.sections.merge_writes,
-                prepared_output,
-                ordered_chunk_bytes,
-                streaming_write,
-                giant_write,
+    let tiny_metadata = global_syms.len() <= 16
+        && local_chunks
+            .iter()
+            .try_fold(global_syms.len(), |count, chunk| {
+                count.checked_add(chunk.len()).filter(|&count| count <= 16)
             })
-        },
-    );
+            .is_some();
+    let metadata_job = || symbol_metadata(&layout.symbols.symtab, tiny_metadata);
+    let open_job = move || {
+        open_and_plan(OpenPlanRequest {
+            output_transaction,
+            storage,
+            cache,
+            path,
+            files,
+            job_layout: bald_output_build::JobLayout {
+                outsecs: &layout.sections.outsecs,
+                placements: &layout.sections.placements,
+                icf_folded: &layout.sections.icf_folded,
+                deletions: &layout.relocations.deletions,
+                linker_contents: &layout.sections.linker_contents,
+            },
+            file_data_end: layout.image.file_data_end,
+            slots: layout.image.incremental
+                && matches!(
+                    layout.target.arch,
+                    bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
+                ),
+            merge_writes: &layout.sections.merge_writes,
+            prepared_output,
+            ordered_chunk_bytes,
+            streaming_write,
+            giant_write,
+        })
+    };
+    let (metadata, open_plan) = if tiny_metadata {
+        (metadata_job(), open_job())
+    } else {
+        rayon::join(metadata_job, open_job)
+    };
     let SymbolMetadata {
         n_locals,
         local_bytes: local_meta,
