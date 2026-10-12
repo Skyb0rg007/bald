@@ -212,8 +212,21 @@ impl Demands {
     #[inline(always)]
     pub fn pc_relative(&mut self, site: &Site<'_>, name: fn(u32) -> String) -> Result<()> {
         let dso = site.pc_relative_dso(name)?;
-        self.import_if(dso, ImportKind::Direct);
+        if let Some(global) = dso {
+            self.address_import(global);
+        }
         Ok(())
+    }
+
+    /// An import's process-wide address: a canonical PLT or a copy. Suppress
+    /// repeated demands without changing their first-occurrence order.
+    #[inline(always)]
+    pub fn address_import(&mut self, global: GlobalId) {
+        if !self.filter.on {
+            self.filter_imports();
+        }
+        self.import(global, ImportKind::Direct);
+        self.import(global, ImportKind::AbsRef);
     }
 
     /// A TLS descriptor sequence's anchor: kept in a shared library,

@@ -165,7 +165,15 @@ impl RelocScan for Sparc64 {
             | R_SPARC_WDISP19
             | R_SPARC_WDISP22
             | R_SPARC_GOTDATA_HIX22
-            | R_SPARC_GOTDATA_LOX10 => out.pc_relative(s, rtype_name)?,
+            | R_SPARC_GOTDATA_LOX10 => {
+                if let Some(global) = s.pc_relative_dso(rtype_name)? {
+                    if matches!(rtype, R_SPARC_WDISP16 | R_SPARC_WDISP19 | R_SPARC_WDISP22) {
+                        out.import(global, ImportKind::Direct);
+                    } else {
+                        out.address_import(global);
+                    }
+                }
+            }
             // The absolute PLT forms: nothing relocates them either.
             R_SPARC_HIPLT22 | R_SPARC_LOPLT10 | R_SPARC_PLT32 | R_SPARC_PLT64
                 if pic && (s.moves() || s.interposable().is_some()) =>

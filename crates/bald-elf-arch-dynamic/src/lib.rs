@@ -168,7 +168,7 @@ const SH4: Dynamic = Dynamic {
     tlsdesc: sh4::R_SH_NONE,
     dtpmod: sh4::R_SH_TLS_DTPMOD32,
     dtpoff: sh4::R_SH_TLS_DTPOFF32,
-    plt0_size: 16,
+    plt0_size: 20,
     plt_entry_size: 20,
     ..BASE
 };

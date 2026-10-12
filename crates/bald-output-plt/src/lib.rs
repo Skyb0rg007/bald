@@ -309,8 +309,8 @@ pub fn write_plt_riscv64(
 /// after its code. PLT0 loads `.got.plt`, then [2] (the resolver) and [1]
 /// (the link map) from it; an entry loads its slot and jumps, with `r1`
 /// holding its `.rela.plt` byte offset for the resolver. A PIC image names
-/// `.got.plt` and each slot relative to `.got`, whose address every PIC
-/// caller keeps in `r12`; an executable names them absolutely. A lazy slot
+/// `.got.plt` and each slot relative to its own literal pool, so a canonical
+/// entry works with another module's `r12`; an executable names them absolutely. A lazy slot
 /// points at PLT0, and `.got.plt[0]` is `&_DYNAMIC`. The code and its
 /// literals are in the target's order (`big`: sh4eb); the slots and records
 /// are the table writers'.
@@ -318,7 +318,7 @@ pub fn write_plt_sh4(
     out: &mut [u8],
     symbols: PltSymbols<'_>,
     sections: [&OutputSection; 3],
-    got_addr: u64,
+    _got_addr: u64,
     pic: bool,
     big: bool,
 ) -> Result<(), Elf32RangeError> {
@@ -331,27 +331,38 @@ pub fn write_plt_sh4(
     let write32 = |out: &mut [u8], at: usize, value: u32| {
         bald_elf_byteorder::write(out, at, 4, big, value.into());
     };
-    // Addresses the stubs name: relative to .got under PIC.
-    let base = if pic { got_addr } else { 0 };
     let p0 = plt.offset as usize;
     if pic {
-        // mov.l 1f,r2; add r12,r2; mov.l @(8,r2),r0; mov.l @(4,r2),r2;
-        // jmp @r0; mov #0,r0
-        insns(out, p0, &[0xd202, 0x32cc, 0x5022, 0x5221, 0x402b, 0xe000]);
+        // mova 1f,r0; mov.l 1f,r2; add r0,r2; mov.l @(8,r2),r0;
+        // mov.l @(4,r2),r2; jmp @r0; mov #0,r0; nop
+        insns(
+            out,
+            p0,
+            &[
+                0xc703, 0xd203, 0x320c, 0x5022, 0x5221, 0x402b, 0xe000, 0x0009,
+            ],
+        );
+        write32(out, p0 + 16, gp.addr.wrapping_sub(plt.addr + 16) as u32);
     } else {
         // mov.l 1f,r2; mov.l @(8,r2),r0; mov.l @(4,r2),r2; jmp @r0;
         // mov #0,r0; (illegal)
         insns(out, p0, &[0xd202, 0x5022, 0x5221, 0x402b, 0xe000, 0xfffd]);
+        write32(out, p0 + 12, gp.addr as u32);
     }
-    write32(out, p0 + 12, gp.addr.wrapping_sub(base) as u32);
     let entry = plt_entry_size(Arch::Sh4);
-    let load = if pic { 0x00ce } else { 0x6002 }; // mov.l @(r0,r12),r0 | @r0,r0
     let mut at = rp.offset as usize;
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let slot_off = (3 + i as u64) * 4;
         let e = (plt.offset + plt0_size(Arch::Sh4) + i as u64 * entry) as usize;
-        // mov.l 1f,r0; <load>; mov.l 2f,r1; jmp @r0; nop; nop
-        insns(out, e, &[0xd002, load, 0xd102, 0x402b, 0x0009, 0x0009]);
+        let base = if pic {
+            // mova 1f,r0; mov.l 1f,r1; mov.l @(r0,r1),r0;
+            // jmp @r0; mov.l 2f,r1 (delay slot); nop
+            insns(out, e, &[0xc702, 0xd102, 0x001e, 0x402b, 0xd101, 0x0009]);
+            plt.addr + plt0_size(Arch::Sh4) + i as u64 * entry + 12
+        } else {
+            insns(out, e, &[0xd002, 0x6002, 0xd102, 0x402b, 0x0009, 0x0009]);
+            0
+        };
         write32(out, e + 12, (gp.addr + slot_off).wrapping_sub(base) as u32);
         write32(
             out,
