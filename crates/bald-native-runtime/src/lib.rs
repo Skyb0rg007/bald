@@ -510,6 +510,7 @@ fn run(
             };
             // Refresh the relink cache, also off the critical path.
             // Persistence is best-effort.
+            input_context.run_before_cache();
             match bald_input_cache_state::finish_recording(cache_commit, direct_inputs) {
                 Ok(finalized) => {
                     bald_input_cache_store::persist_best_effort(finalized, done_fd.is_none());

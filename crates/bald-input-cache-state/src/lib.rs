@@ -26,25 +26,20 @@ impl<T> LockIgnoringPoison<T> for Mutex<T> {
     }
 }
 
-/// Immutable access to the cache loaded at link startup.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub struct CacheRead<'link>(Option<&'link CacheSession<'link>>);
 
-/// Access used by a full link to record the next warm-cache generation.
-/// Recording includes read access because parse-derived tables are probed
-/// before their replacements are recorded.
+/// Records a full link's next cache generation and probes existing tables.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub struct CacheRecorder<'link>(Option<&'link CacheSession<'link>>);
 
-/// Lifecycle capability used by fast-relink commits and teardown.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub struct CacheCommit<'link>(Option<&'link CacheSession<'link>>);
 
-/// Capabilities created once beside the owned session. Downstream APIs accept
-/// only the member needed by their phase rather than the whole cache session.
+/// Per-phase capabilities created beside the owned session.
 #[derive(Clone, Copy)]
 pub struct CacheHandles<'link> {
     recorder: CacheRecorder<'link>,
@@ -89,6 +84,13 @@ impl<'link> CacheRead<'link> {
 
     pub fn cache_path(self) -> Option<&'link Path> {
         self.0.map(CacheSession::cache_path)
+    }
+
+    /// The original reads, for deferred proofs that must not reopen inputs.
+    pub fn recorded_inputs(self) -> Vec<Note<'link>> {
+        self.0.map_or_else(Vec::new, |session| {
+            session.recording.notes.lock_ignoring_poison().clone()
+        })
     }
 }
 
@@ -460,10 +462,8 @@ impl<'link> CacheSession<'link> {
     }
 }
 
-/// Every file this link opened as input: path, size, mtime_ns, and the bytes
-/// (so persistence, in the teardown child off every critical path, can record
-/// a content hash for the null link's mtime-tolerant re-verification). Order
-/// is nondeterministic (parallel expansion) and deduplicated when persisted.
+/// Original input reads, hashed during teardown and deduplicated on persistence.
+#[derive(Clone)]
 pub struct Note<'link> {
     pub path: String,
     pub size: u64,
@@ -472,7 +472,7 @@ pub struct Note<'link> {
     /// Changed just before the link read it: record a zero stamp.
     pub racy: bool,
     pub data: &'link [u8],
-    /// The file's hash, when `data` is a big-endian object transcoded in place.
+    /// Original hash for an object transcoded in place.
     pub content_hash: Option<u64>,
 }
 

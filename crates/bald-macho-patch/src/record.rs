@@ -11,21 +11,54 @@ pub fn record_after_link<'link>(
     inputs: Vec<PathBuf>,
     source: PatchSource<'link>,
     output: PathBuf,
+    uuid: Option<[u8; 16]>,
 ) {
     let Some(cache) = context.cache_read().cache_path() else {
         return;
     };
     let snapshot_path = path_beside(cache);
     let state_path = bald_macho_incr_state::path_beside(cache);
-    context.defer(move |context| {
-        if save(context, &inputs, &source, &output, &snapshot_path).is_none() {
+    context.defer_before_cache(move |context| {
+        let notes = context.cache_read().recorded_inputs();
+        let unchanged = || {
+            notes.iter().all(|note| {
+                std::fs::metadata(context.resolve(Path::new(&note.path))).is_ok_and(|metadata| {
+                    metadata.len() == note.size
+                        && bald_input_name::note_time(&metadata) == note.time
+                })
+            })
+        };
+        // The parent may already have returned. Never record a later input
+        // generation or a later output under this link's snapshot.
+        if !unchanged() {
             let _ = std::fs::remove_file(&snapshot_path);
+            let _ = std::fs::remove_file(&state_path);
+            bald_output_retain::forget(cache);
+            return;
         }
+        let original: rustc_hash::FxHashMap<_, _> = notes
+            .iter()
+            .map(|note| (note.path.as_str(), note.data))
+            .collect();
+        let snapshot = uuid.and_then(|uuid| snapshot(context, &inputs, &source, uuid, &original));
         // An incremental image's state, without which a later link cannot
         // re-place changed objects; a stale one names another UUID.
-        let state = read_head(&output)
-            .and_then(|head| image_uuid(&head))
-            .and_then(|uuid| bald_macho_incr_place::record::record(uuid, &source));
+        let state = uuid.and_then(|uuid| bald_macho_incr_place::record::record(uuid, &source));
+        if !unchanged()
+            || uuid.is_none()
+            || read_head(&output).and_then(|head| image_uuid(&head)) != uuid
+        {
+            let _ = std::fs::remove_file(&snapshot_path);
+            let _ = std::fs::remove_file(&state_path);
+            bald_output_retain::forget(cache);
+            return;
+        }
+        if snapshot
+            .and_then(|snapshot| snapshot.save(&snapshot_path))
+            .is_none()
+        {
+            let _ = std::fs::remove_file(&snapshot_path);
+        }
         let saved = state.and_then(|state| state.save(&state_path));
         if saved.is_none() {
             let _ = std::fs::remove_file(&state_path);
@@ -40,31 +73,30 @@ pub fn record_after_link<'link>(
     });
 }
 
-fn save(
-    context: &InputContext<'_>,
+fn snapshot<'link>(
+    context: &InputContext<'link>,
     inputs: &[PathBuf],
     source: &PatchSource<'_>,
-    output: &Path,
-    snapshot_path: &Path,
-) -> Option<()> {
-    let uuid = image_uuid(&read_head(output)?)?;
+    uuid: [u8; 16],
+    original: &rustc_hash::FxHashMap<&str, &'link [u8]>,
+) -> Option<bald_macho_patch_snapshot::Snapshot> {
     let mut seen = std::collections::HashSet::new();
     let mut files = Vec::new();
     for path in inputs.iter().filter(|path| seen.insert(*path)) {
-        if let Some(file) = input_file(context, path) {
+        let data = *original.get(path.to_str()?)?;
+        if let Some(file) = input_bytes(context, path, data) {
             files.push(file);
         }
     }
-    record(uuid, &files, source).save(snapshot_path)
+    Some(record(uuid, &files, source))
 }
 
-/// A loose object or an archive, with its members as the link named them;
-/// `None` for dylibs, stubs and anything else a patch never rewrites.
-pub(crate) fn input_file<'link>(
+/// Parse original loose-object or archive bytes without reopening the path.
+fn input_bytes<'link>(
     context: &InputContext<'link>,
     path: &Path,
+    data: &'link [u8],
 ) -> Option<InputFile<'link>> {
-    let data = bald_input_load::mmap_input(context, path).ok()?;
     let name = path.to_str()?;
     if data.starts_with(&bald_macho_types::MH_MAGIC_64.to_le_bytes()) {
         return Some(InputFile {

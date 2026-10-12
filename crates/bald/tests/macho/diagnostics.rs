@@ -706,3 +706,56 @@ fn absolute_32_bit_field_out_of_range_is_an_error() {
         );
     }
 }
+
+/// Executables have a nonzero image base: a positive address below it must
+/// not be clamped to offset zero and rewritten as a pointer to the header.
+#[test]
+fn executable_chained_rebases_below_the_image_base_are_rejected() {
+    if !have_tools() {
+        return;
+    }
+    let sdk = bald_test_support_macho::macho::Sdk::stand_in();
+    for arch in ["arm64", "x86_64"] {
+        let t = Md::new();
+        for bias in ["0x80000000", "0x100000000"] {
+            let object = t.cc_for(
+                &format!("{arch}-apple-macos13"),
+                "below.s",
+                &format!(
+                    ".section __TEXT,__text,regular,pure_instructions\n\
+                     .globl _main\n_main: ret\n\
+                     .section __DATA,__data\n.p2align 3\n.quad _main - {bias}\n"
+                ),
+            );
+            let flags = sdk.with(&[
+                "-arch",
+                arch,
+                "-platform_version",
+                "macos",
+                "13",
+                "13",
+                "-fixup_chains",
+            ]);
+            let path = t.path("below.out");
+            std::fs::write(&path, b"existing output").unwrap();
+            let (_, output) = t.link_to("below.out", &[&object], &flags);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && stderr.contains("does not fit"),
+                "{arch}: {bias}: {stderr}"
+            );
+            assert_eq!(std::fs::read(path).unwrap(), b"existing output");
+            // Classic rebases retain the actual pointer and can represent it.
+            let classic = sdk.with(&[
+                "-arch",
+                arch,
+                "-platform_version",
+                "macos",
+                "13",
+                "13",
+                "-no_fixup_chains",
+            ]);
+            t.link_to_ok("classic.out", &[&object], &classic);
+        }
+    }
+}

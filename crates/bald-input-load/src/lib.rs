@@ -68,7 +68,7 @@ pub struct InputContext<'a> {
     /// completion: see [`InputContext::defer`]. Never dropped, so the
     /// context has no destructor that could reach borrowed inputs: a job
     /// that never runs is leaked with the exiting process.
-    deferred: std::mem::ManuallyDrop<Mutex<Vec<DeferredJob<'a>>>>,
+    deferred: std::mem::ManuallyDrop<Mutex<Vec<(bool, DeferredJob<'a>)>>>,
 }
 
 type DeferredJob<'a> = Box<dyn FnOnce(&InputContext<'a>) + Send + 'a>;
@@ -106,13 +106,33 @@ impl<'a> InputContext<'a> {
     /// after the relink cache is persisted. Jobs are best-effort: one that
     /// never runs (a failed link, an early exit) must lose nothing but speed.
     pub fn defer(&self, job: impl FnOnce(&InputContext<'a>) + Send + 'a) {
-        self.deferred.lock_ignoring_poison().push(Box::new(job));
+        self.deferred
+            .lock_ignoring_poison()
+            .push((false, Box::new(job)));
+    }
+
+    /// Deferred proofs that need the original input ledger before persistence.
+    pub fn defer_before_cache(&self, job: impl FnOnce(&InputContext<'a>) + Send + 'a) {
+        self.deferred
+            .lock_ignoring_poison()
+            .push((true, Box::new(job)));
+    }
+
+    pub fn run_before_cache(&self) {
+        let jobs: Vec<_> = self
+            .deferred
+            .lock_ignoring_poison()
+            .extract_if(.., |(before, _)| *before)
+            .collect();
+        for (_, job) in jobs {
+            job(self);
+        }
     }
 
     /// Run every job [`InputContext::defer`] queued, in order.
     pub fn run_deferred(&self) {
         let jobs = std::mem::take(&mut *self.deferred.lock_ignoring_poison());
-        for job in jobs {
+        for (_, job) in jobs {
             job(self);
         }
     }

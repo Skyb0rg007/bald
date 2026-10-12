@@ -96,6 +96,7 @@ fn parse_dylib_bytes_impl(
     let mut current_version = 0x1_0000u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
     let mut weak_exports: Vec<Vec<u8>> = Vec::new();
+    let mut has_export_trie = false;
     let mut symtab: Option<(usize, usize, usize, usize)> = None; // symoff,nsyms,stroff,strsize
 
     let mut off = 32usize;
@@ -139,6 +140,7 @@ fn parse_dylib_bytes_impl(
             }
             LC_DYLD_INFO_ONLY | LC_DYLD_INFO => {
                 let di: DyldInfoCommand = read_at(command, 0, "LC_DYLD_INFO")?;
+                has_export_trie = true;
                 if di.export_size > 0 {
                     let s = di.export_off as usize;
                     let e = array_bounds(data, s, di.export_size as usize, 1, "export trie")?;
@@ -150,6 +152,7 @@ fn parse_dylib_bytes_impl(
             }
             LC_DYLD_EXPORTS_TRIE => {
                 let trie: LinkeditDataCommand = read_at(command, 0, "LC_DYLD_EXPORTS_TRIE")?;
+                has_export_trie = true;
                 if trie.datasize > 0 {
                     let start = trie.dataoff as usize;
                     let end = array_bounds(data, start, trie.datasize as usize, 1, "export trie")?;
@@ -172,9 +175,9 @@ fn parse_dylib_bytes_impl(
         off += cmdsize;
     }
 
-    // If the export trie was empty, fall back to external-defined symtab
-    // entries (e.g. a stripped-info dylib).
-    if let Some((symoff, nsyms, stroff, strsize)) = symtab.filter(|_| exports.is_empty()) {
+    // An export command is authoritative even when it exports nothing.
+    // Only older dylibs without one use the external-defined symbol table.
+    if let Some((symoff, nsyms, stroff, strsize)) = symtab.filter(|_| !has_export_trie) {
         array_bounds(data, symoff, nsyms, 16, "dylib symbol table")?;
         let strtab_end = array_bounds(data, stroff, strsize, 1, "dylib string table")?;
         let strtab = &data[stroff..strtab_end];

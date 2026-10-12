@@ -2283,3 +2283,63 @@ fn incremental_mixed_imports_keep_patching_until_the_last_strong_reference_goes(
     assert!(!patched(&stats), "{stats}");
     assert!(stats.contains("import strength"), "{stats}");
 }
+
+/// A forked teardown must record the input generation that produced the
+/// output. Rapid rewrites of an implicit addend used to reopen later bytes
+/// and could arm a null link or patch against the earlier pointer.
+#[test]
+fn rapid_forked_relinks_do_not_record_new_inputs_against_old_outputs() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc(
+        "pointer.s",
+        ".section __TEXT,__text,regular,pure_instructions\n\
+         .globl _target\n_target: ret\n\
+         .section __DATA,__data\n.p2align 3\n.globl _pointer\n_pointer: .quad _target\n",
+    );
+    let original = std::fs::read(&object).unwrap();
+    let field = bald_test_support_macho::image::section(&original, "__data")
+        .unwrap()
+        .file_offset as usize;
+    let output = t.path("app.dylib");
+    for index in 0u64..128 {
+        let addend = index.wrapping_mul(257);
+        let mut bytes = original.clone();
+        bytes[field..field + 8].copy_from_slice(&addend.to_le_bytes());
+        std::fs::write(&object, bytes).unwrap();
+        let linked = Command::new(bald_test_support_base::bald_executable())
+            .args([
+                "--stats",
+                "-dylib",
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "11",
+                "11",
+                "-o",
+            ])
+            .arg(&output)
+            .arg(&object)
+            .env("BALD_CACHE", t.path("cache"))
+            .output()
+            .unwrap();
+        assert_success(&linked, "forked relink");
+        let image = std::fs::read(&output).unwrap();
+        let target = bald_test_support_macho::image::symbol_table(&image)
+            .into_iter()
+            .find(|symbol| symbol.name == "_target")
+            .unwrap()
+            .n_value;
+        let pointer = bald_test_support_macho::image::section(&image, "__data").unwrap();
+        let value = bald_test_support_macho::image::le64(&image, pointer.file_offset as usize);
+        assert_eq!(
+            value,
+            target + addend,
+            "generation {index}: {}",
+            String::from_utf8_lossy(&linked.stderr)
+        );
+    }
+}

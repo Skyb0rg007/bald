@@ -216,6 +216,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                 seg_off: address - segment_base,
                 name: names[name].to_vec(),
                 addend: 0,
+                auth: None,
             });
         }
         let slot_rebases = (tlvp_rebases.iter().map(|&(_, address)| address))
@@ -282,7 +283,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                 name: weak.name,
                 addend: weak.addend,
                 weak: false,
-                auth: None,
+                auth: weak.auth,
             }));
             all_binds = binds;
         } else {
@@ -440,7 +441,9 @@ fn build_chained(output: &mut [u8], input: ChainedInput<'_>) -> Result<Vec<u8>> 
         fixups.push(Fixup {
             offset: segment_vmaddr + rebase.seg_off - base,
             kind: FixupKind::Rebase {
-                target: target.saturating_sub(base),
+                // Preserve an offset below the image base so the pointer
+                // encoder rejects it, rather than silently pointing at the header.
+                target: target.wrapping_sub(base),
             },
             auth: rebase.auth,
         });
