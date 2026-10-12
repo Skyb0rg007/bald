@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-byte-search = { path = "../bald-byte-search" }
 bald-error = { path = "../bald-error" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-memchr.workspace = true
 rustc-hash.workspace = true
 bald-itanium-demangle = { path = "../bald-itanium-demangle" }
 

@@ -342,7 +342,7 @@ impl VersionScript {
         if let Some(&i) = self.exact_global.get(name) {
             return Some(ExportVersion::Node(i));
         }
-        if let Some(at) = memchr::memchr(b'@', name) {
+        if let Some(at) = bald_byte_search::find(b'@', name) {
             let version = name[at + 1..].strip_prefix(b"@").unwrap_or(&name[at + 1..]);
             return self
                 .classify_versioned(&name[..at], version)

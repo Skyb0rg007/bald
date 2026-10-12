@@ -54,7 +54,7 @@ pub fn fold_versions<'link>(
             {
                 return None;
             }
-            let at = memchr::memchr(b'@', global.name)?;
+            let at = bald_byte_search::find(b'@', global.name)?;
             Some((
                 GlobalId::from_usize_unchecked(index),
                 global.name,

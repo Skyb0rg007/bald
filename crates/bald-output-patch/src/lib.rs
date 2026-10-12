@@ -678,7 +678,7 @@ pub unsafe fn digest_chunk_aes(ci: usize, chunk: &[u8]) -> DigestPartial {
 
 pub fn digest_chunk_partial(ci: usize, chunk: &[u8]) -> DigestPartial {
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("aes") {
+    if bald_x86_features::has_aes() {
         // SAFETY: guarded by the runtime AES-NI test.
         return unsafe { digest_chunk_aes(ci, chunk) };
     }
@@ -891,7 +891,7 @@ mod digest_tests {
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn digest_chunk_aes_matches_scalar() {
-        if std::arch::is_x86_feature_detected!("aes") {
+        if bald_x86_features::has_aes() {
             for &len in &[0, 1, 3, 4, 7, 31, 32, 33, 127, 1024, 1 << 20] {
                 let data: Vec<u8> = (0..len)
                     .map(|i| (i as u8).wrapping_mul(37).wrapping_add(11))

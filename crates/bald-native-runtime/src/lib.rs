@@ -47,7 +47,15 @@ fn run(
     let one_shot = invocation.is_one_shot();
     let timing_start = invocation.start();
     let diagnostics = Diagnostics::default();
-    let mut parsed = match args::parse_with_diagnostics(&diagnostics, argv.iter().copied()) {
+    let parsed = match invocation.program() {
+        Some(program) => args::parse_with_diagnostics_and_program(
+            &diagnostics,
+            argv.iter().copied(),
+            Some(program),
+        ),
+        None => args::parse_with_diagnostics(&diagnostics, argv.iter().copied()),
+    };
+    let mut parsed = match parsed {
         Ok(std::ops::ControlFlow::Continue(args)) => args,
         Ok(std::ops::ControlFlow::Break(text)) => {
             use std::io::Write as _;
@@ -338,7 +346,7 @@ fn run(
             let startup_wait = pool::direct_startup_wait(short_search, builder.get_num_threads());
             pool::build_seeded(builder, seed, true, startup_wait).map(Some)
         } else {
-            builder.build().map(Some)
+            pool::build_for_link(builder, one_shot && elf_input, estimate.bytes).map(Some)
         }
     } else {
         Ok(None)

@@ -3,6 +3,15 @@
 use bald_error::ErrorKind;
 use bald_native_types::{CliFailure, Completion, Invocation};
 
+#[cfg(target_os = "linux")]
+mod loader_host;
+
+/// Configure the companion for a one-shot frontend linked with static glibc.
+#[cfg(target_os = "linux")]
+pub fn configure_static_loader_host() {
+    bald_dynamic_library::library::set_process_loader_host(loader_host::exec);
+}
+
 pub type WasmLink = fn(&[&str]) -> anyhow::Result<()>;
 
 pub fn main(
@@ -62,9 +71,9 @@ fn run(
     // mold's `bald -run COMMAND...`: does not return when it runs.
     bald_run_wrapper::exec_if_requested(argv.first().copied())
         .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
-    let wasm_program_name = std::env::args_os().next().is_some_and(|program| {
+    let wasm_program_name = arguments.program().is_some_and(|program| {
         matches!(
-            std::path::Path::new(&program)
+            std::path::Path::new(program)
                 .file_stem()
                 .and_then(|name| name.to_str()),
             Some("wasm-ld" | "bald-wasm")
@@ -94,5 +103,8 @@ fn run(
     // Unlink this process's working files if it is interrupted. Installed
     // before the link forks: its child inherits it.
     bald_output_stage::cleanup::remove_working_files_on_interrupt();
-    link(&argv, Invocation::one_shot_process(timing_start))
+    link(
+        &argv,
+        Invocation::one_shot_process(timing_start).with_program(arguments.program()),
+    )
 }
