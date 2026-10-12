@@ -39,7 +39,7 @@ fn nul_len(rest: &[u8]) -> usize {
 #[cfg(target_arch = "x86_64")]
 #[cold]
 unsafe fn nul_len_resolve(rest: &[u8]) -> usize {
-    let implementation: NulLenFn = if std::arch::is_x86_feature_detected!("avx2") {
+    let implementation: NulLenFn = if bald_x86_features::has_avx2() {
         nul_len_avx2
     } else {
         nul_len_sse2
