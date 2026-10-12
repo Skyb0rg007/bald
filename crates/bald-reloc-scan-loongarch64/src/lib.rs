@@ -28,10 +28,11 @@ use bald_elf_types::{SHN_ABS, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GlobalSet, ImportKind};
-use bald_reloc_scan::{ScanInputs, ScanResult};
+use bald_reloc_scan::{GF_INTERPOSABLE, ScanInputs, ScanResult};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 use bald_resolve_types::{Definition, Resolution};
+use std::cell::Cell;
 
 /// Relocations that neither need link state nor carry a value of their own
 /// worth a symbol lookup: markers, in-section branches, label arithmetic and
@@ -218,7 +219,11 @@ pub fn scan_file_loongarch64(
     // no 64-bit field for R_LARCH_64 to fill.
     let word = if obj.elf32 { R_LARCH_32 } else { R_LARCH_64 };
     scan_file(
-        &mut LoongArch { word },
+        &mut LoongArch {
+            word,
+            short_symbol: Cell::new(u32::MAX),
+            short_needed: Cell::new(false),
+        },
         &context.common,
         file_idx,
         obj,
@@ -228,6 +233,8 @@ pub fn scan_file_loongarch64(
 
 struct LoongArch {
     word: u32,
+    short_symbol: Cell<u32>,
+    short_needed: Cell<bool>,
 }
 
 impl RelocScan for LoongArch {
@@ -244,6 +251,21 @@ impl RelocScan for LoongArch {
     #[inline(always)]
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
+        if matches!(rtype, R_LARCH_B16 | R_LARCH_B21) {
+            // Short branches need a PLT for symbols the loader binds. Keep
+            // local branches inert, while retaining IFUNC collection.
+            if !alloc || !cx.has_ifuncs && !cx.common.has_interposable {
+                return Ok(None);
+            }
+            if !cx.has_ifuncs && self.short_symbol.get() != rela.sym() {
+                self.short_symbol.set(rela.sym());
+                self.short_needed.set(
+                    cx.with_flag(cx.global(rela.sym() as usize), GF_INTERPOSABLE)
+                        .is_some(),
+                );
+            }
+            return Ok((cx.has_ifuncs || self.short_needed.get()).then_some(rtype));
+        }
         if !cx.common.has_ifuncs && inert(rtype) {
             return Ok(None);
         }
@@ -314,7 +336,7 @@ impl RelocScan for LoongArch {
                 s.not_absolute(name)?;
                 out.call(s);
             }
-            R_LARCH_B16 | R_LARCH_B21 => {}
+            R_LARCH_B16 | R_LARCH_B21 => out.call(s),
             R_LARCH_GOT_PC_HI20 | R_LARCH_GOT_HI20 => out.got_address(s),
             R_LARCH_TLS_IE_PC_HI20 | R_LARCH_TLS_IE_HI20 => out.tp_offset(s),
             // Local-dynamic code on LoongArch is general-dynamic code:
