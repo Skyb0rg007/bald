@@ -115,6 +115,14 @@ impl<'a> ExprParser for Parser<'a> {
                 self.eat(";");
                 return Ok(SecCommand::Fill(Fill { bytes: Vec::new() }));
             }
+            // ld's own scripts write `SORT(CONSTRUCTORS)`: the same keyword,
+            // not a file to load.
+            "SORT" | "SORT_BY_NAME"
+                if self.eat("(") && self.eat("CONSTRUCTORS") && self.eat(")") =>
+            {
+                self.eat(";");
+                return Ok(SecCommand::Fill(Fill { bytes: Vec::new() }));
+            }
             // An a.out construct: it synthesizes the per-source-file local
             // symbols that format needs. ELF objects carry STT_FILE symbols
             // from the assembler already, and bald keeps them.

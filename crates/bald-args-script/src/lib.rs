@@ -628,17 +628,61 @@ fn only_adds_sections(layout: &Sections) -> bool {
 
 /// ld loads the inputs in its statement walk's order: a `-T` script ahead
 /// of some inputs (`position` of them) loads the files its specs name
-/// before them.
-pub fn load_named_files_first(position: usize, sections: &Sections, inputs: &mut Vec<Input<'_>>) {
+/// before them. A named file the command line does not give at all is
+/// loaded there too, found as ld finds it: as named, then in each library
+/// directory.
+pub fn load_named_files_first(
+    position: usize,
+    sections: &Sections,
+    inputs: &mut Vec<Input<'_>>,
+    lib_dirs: &[PathBuf],
+    sysroot: Option<&Path>,
+    root: Option<&Path>,
+) {
     let mut next = position;
     for name in sections.named_files() {
-        let found = inputs[next..].iter().position(
+        let found = inputs.iter().position(
             |input| matches!(&input.kind, InputKind::File(path) if path.as_ref() == name),
         );
-        if let Some(found) = found {
-            let input = inputs.remove(next + found);
-            inputs.insert(next, input);
-            next += 1;
+        match found {
+            // Loaded already, ahead of the script.
+            Some(found) if found < next => {}
+            Some(found) => {
+                let input = inputs.remove(found);
+                inputs.insert(next, input);
+                next += 1;
+            }
+            // bald's patterns match a name without a directory against base
+            // names too, so an input by another path already answers it.
+            None if inputs.iter().any(|input| {
+                matches!(&input.kind, InputKind::File(path)
+                    if path.strip_suffix(name).is_some_and(|dir| dir.ends_with('/')))
+            }) => {}
+            None => {
+                let found =
+                    std::iter::once(PathBuf::from(name))
+                        .chain((lib_dirs.iter()).map(|dir| {
+                            bald_args_values::expand_sysroot_path(dir, sysroot).join(name)
+                        }))
+                        .find(|path| chroot(root, path).is_file());
+                // ld fails on a name it cannot find; bald's patterns match
+                // archive members by name too, so it keeps matching instead.
+                let Some(path) = found else { continue };
+                inputs.insert(
+                    next,
+                    Input {
+                        kind: InputKind::File(path.to_string_lossy().into_owned().into()),
+                        direct: false,
+                        as_needed: false,
+                        weak: false,
+                        whole_archive: false,
+                        link_static: false,
+                        binary: false,
+                        lazy: false,
+                    },
+                );
+                next += 1;
+            }
         }
     }
 }

@@ -283,7 +283,14 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.script.script_position,
         state.script.script_sections.as_ref(),
     ) {
-        bald_args_script::load_named_files_first(position, sections, &mut state.input.inputs);
+        bald_args_script::load_named_files_first(
+            position,
+            sections,
+            &mut state.input.inputs,
+            &state.input.lib_dirs,
+            state.elf_link.sysroot.as_deref(),
+            state.common.chroot.as_deref(),
+        );
     }
     // RELR records only word-aligned places; R_X86_64_32 fields need not be.
     if state.elf_link.z.flags.no_reloc_overflow && state.elf_link.z.pack_relative_relocs {

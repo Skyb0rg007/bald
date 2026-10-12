@@ -2441,6 +2441,52 @@ fn a_script_ahead_of_its_inputs_loads_the_files_it_names_first() {
 }
 
 #[test]
+fn a_script_loads_the_files_it_names_that_the_command_line_does_not() {
+    if !x86_64_host() {
+        return;
+    }
+    // ld loads a file an input spec names literally even when the command
+    // line never gives it, looking for it as named and then in each -L
+    // directory.
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".globl _start\n_start: call b_sym\n call c_sym\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    t.compile(
+        "b.s",
+        ".section .text.b,\"ax\"\n.globl b_sym\nb_sym: ret\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    t.compile(
+        "c.s",
+        ".section .text.c,\"ax\"\n.globl c_sym\nc_sym: ret\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    std::fs::create_dir_all(t.path("lib")).unwrap();
+    std::fs::rename(t.path("c.o"), t.path("lib/c.o")).unwrap();
+    write_file(
+        &t,
+        "s.ld",
+        "SECTIONS { .text 0x400000 : { *(.text) } .b : { b.o(.text.*) } \
+         .c : { c.o(.text.*) } }\n",
+    );
+    output_ok(
+        Command::new(bald_test_support_base::bald_executable())
+            .current_dir(t.path("."))
+            .args(["-T", "s.ld", "-Llib", "-o", "out", "a.o"]),
+        "bald",
+    );
+    let secs = section_table(&t.path("out"));
+    assert_eq!(symbol_value(&t.path("out"), "b_sym"), Some(find(&secs, ".b").1));
+    assert_eq!(symbol_value(&t.path("out"), "c_sym"), Some(find(&secs, ".c").1));
+}
+
+#[test]
 fn orphans_and_code_sections_merge_like_ld() {
     if !x86_64_host() {
         return;
