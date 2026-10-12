@@ -4707,6 +4707,8 @@ dependencies = [
  "bald-output-unmap",
  "bald-response",
  "bald-run-wrapper",
+ "libc",
+ "tempfile",
 ]
 
 [[package]]
