@@ -6,6 +6,8 @@
 use anyhow::{Context, Result, bail};
 use bald_pe_write_types::ExportSymbol;
 
+mod rva;
+
 const IMAGE_FILE_DLL: u16 = 0x2000;
 
 /// A DLL's import library, as GNU ld would import from the DLL.
@@ -83,14 +85,17 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     if directory_end > optional_data.len() {
         bail!("PE data directories exceed the optional header");
     }
-    data.get(section_table..section_table + sections * 40)
-        .context(MALFORMED)?;
+    let section_headers = data
+        .get(section_table..section_table + sections * 40)
+        .context(MALFORMED)?
+        .as_chunks::<40>()
+        .0;
     if directory_count == 0 {
         return Ok(None);
     }
     let directories = optional + directories;
     let export_rva = u32_at(data, directories + 4).context(MALFORMED)?;
-    let mut export_size = u32_at(data, directories + 8).context(MALFORMED)?;
+    let export_size = u32_at(data, directories + 8).context(MALFORMED)?;
     if export_size == 0 {
         return Ok(None);
     }
@@ -100,44 +105,50 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     // Section names are arbitrary; use loader-visible permissions rather
     // than a fixed list of conventional data-section names.
     let mut data_ranges = Vec::new();
-    let mut export_at = None;
-    for i in 0..sections {
-        let at = section_table + 40 * i;
-        let size = u32_at(data, at + 8).context(MALFORMED)?;
-        let address = u32_at(data, at + 12).context(MALFORMED)?;
-        let raw_size = u32_at(data, at + 16).context(MALFORMED)?;
-        let raw = u32_at(data, at + 20).context(MALFORMED)?;
+    let mut primary = None;
+    for header in section_headers {
+        let size = u32_at(header, 8).context(MALFORMED)?;
+        let address = u32_at(header, 12).context(MALFORMED)?;
+        let raw_size = u32_at(header, 16).context(MALFORMED)?;
+        let size = size.max(raw_size);
         let range = (
             address,
             address
                 .checked_add(size)
                 .context("PE section address range overflows")?,
         );
-        if size != 0 && u32_at(data, at + 36).context(MALFORMED)? & 0x2000_0000 == 0 {
+        if size != 0 && u32_at(header, 36).context(MALFORMED)? & 0x2000_0000 == 0 {
             data_ranges.push(range);
         }
-        if export_at.is_none() && address <= export_rva && export_rva - address < size {
-            export_at = Some(raw as usize + (export_rva - address) as usize);
-            let delta = export_rva - address;
-            let remaining = raw_size
-                .checked_sub(delta)
-                .context("PE export directory lies outside section raw bytes")?;
-            export_size = export_size.min(size - delta).min(remaining);
+        if primary.is_none() && address <= export_rva && export_rva - address < size {
+            primary = Some(
+                rva::section(data, header).context("PE export section lies outside file bytes")?,
+            );
         }
     }
     data_ranges.sort_unstable_by_key(|&(start, _)| start);
-    let export_at = export_at.context("the PE export directory lies in no section")?;
-    let table = export_at
-        .checked_add(export_size as usize)
-        .and_then(|end| data.get(export_at..end))
-        .context("the PE export directory runs past the end of the file")?;
-    // ld reads every table through the directory's own bytes.
-    let offset = |rva: u32| rva.checked_sub(export_rva).map(|at| at as usize);
-    let word = |rva: u32| offset(rva).and_then(|at| u32_at(table, at));
+    let header_size = u32_at(optional_data, 60).context(MALFORMED)?;
+    let mut reader = rva::Reader {
+        primary: primary.unwrap_or(rva::Mapping {
+            rva: 0,
+            bytes: &data[..data.len().min(header_size as usize)],
+        }),
+        data,
+        sections: section_headers,
+        header_size,
+    };
+    let table = reader
+        .bytes(export_rva)
+        .and_then(|bytes| bytes.get(..40))
+        .context("the PE export directory runs past mapped file bytes")?;
+    // Header directories commonly point to a single section holding all
+    // tables. Cache that section once before the per-export reads.
+    reader.cache_section(u32_at(table, 32).context(MALFORMED)?);
+    // Directory members are RVAs, independently mapped through the image.
+    // Its advertised range identifies forwarder strings, not a bound on tables.
+    let word = |rva: u32| reader.bytes(rva).and_then(|bytes| u32_at(bytes, 0));
     let string = |rva: u32| -> Result<&str> {
-        let bytes = offset(rva)
-            .and_then(|at| table.get(at..))
-            .context(MALFORMED)?;
+        let bytes = reader.bytes(rva).context(MALFORMED)?;
         let end = bytes.iter().position(|&b| b == 0).context(MALFORMED)?;
         std::str::from_utf8(&bytes[..end])
             .map_err(|_| bald_error::unsupported("a PE export name is not UTF-8"))
@@ -164,8 +175,8 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
         let ordinal = i
             .checked_mul(2)
             .and_then(|index| ordinals.checked_add(index))
-            .and_then(offset)
-            .and_then(|at| u16_at(table, at))
+            .and_then(|rva| reader.bytes(rva))
+            .and_then(|bytes| u16_at(bytes, 0))
             .context("cannot read a PE export ordinal")?;
         if u32::from(ordinal) >= function_count {
             bail!("PE export ordinal exceeds the address table");
@@ -216,6 +227,7 @@ mod tests {
         image[header + 18..header + 20].copy_from_slice(&0x2022u16.to_le_bytes());
         let optional = header + 20;
         image[optional..optional + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+        image[optional + 60..optional + 64].copy_from_slice(&0x200u32.to_le_bytes());
         image[optional + 108..optional + 112].copy_from_slice(&16u32.to_le_bytes());
         image[optional + 112..optional + 116].copy_from_slice(&0x3000u32.to_le_bytes());
         image[optional + 116..optional + 120].copy_from_slice(&0x200u32.to_le_bytes());
@@ -380,6 +392,56 @@ mod tests {
         );
         image[0x200 + 36..0x200 + 40].copy_from_slice(&0x3200u32.to_le_bytes());
         assert!(import_library(&image).is_err());
+    }
+
+    #[test]
+    fn table_rvas_are_independent_of_the_advertised_directory_extent() {
+        for size in [1u32, 40] {
+            let mut image = dll(&["run", "value"], &[0x1000, 0x2000]);
+            image[0x58 + 116..0x58 + 120].copy_from_slice(&size.to_le_bytes());
+            assert_eq!(
+                import_types(&image),
+                [("run".into(), 0, 0), ("value".into(), 1, 1)]
+            );
+        }
+    }
+
+    #[test]
+    fn header_directory_can_refer_to_tables_in_sections() {
+        let mut image = dll(&["run", "value"], &[0x1000, 0x2000]);
+        image.copy_within(0x200..0x228, 0x1c0);
+        image[0x58 + 112..0x58 + 116].copy_from_slice(&0x1c0u32.to_le_bytes());
+        image[0x58 + 116..0x58 + 120].copy_from_slice(&40u32.to_le_bytes());
+        assert_eq!(
+            import_types(&image),
+            [("run".into(), 0, 0), ("value".into(), 1, 1)]
+        );
+    }
+
+    #[test]
+    fn section_directory_can_refer_to_names_in_headers() {
+        let mut image = dll(&["run"], &[0x1000]);
+        let names = super::u32_at(&image, 0x200 + 32).unwrap();
+        let at = 0x200 + (names - 0x3000) as usize;
+        image[at..at + 4].copy_from_slice(&0x1c0u32.to_le_bytes());
+        image[0x1c0..0x1c8].copy_from_slice(b"renamed\0");
+        assert_eq!(import_types(&image), [("renamed".into(), 0, 0)]);
+        // A claimed header range must not borrow bytes from a later section.
+        image[0x58 + 60..0x58 + 64].copy_from_slice(&0x1c4u32.to_le_bytes());
+        assert!(import_library(&image).is_err());
+    }
+
+    #[test]
+    fn raw_data_supplies_extents_when_virtual_sizes_are_zero() {
+        let mut image = dll(&["run", "value"], &[0x1000, 0x2000]);
+        for section in 0..3 {
+            let at = 0x58 + 240 + section * 40 + 8;
+            image[at..at + 4].fill(0);
+        }
+        assert_eq!(
+            import_types(&image),
+            [("run".into(), 0, 0), ("value".into(), 1, 1)]
+        );
     }
 
     #[test]
