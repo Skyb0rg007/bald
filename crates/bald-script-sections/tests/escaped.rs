@@ -6,7 +6,6 @@ fn sections(pattern: &str) -> Sections {
         rank: InputSpecId::from_u32(0),
         file: bald_script_file_match::FilePattern::parse("*"),
         exclude: vec![],
-        scopes: None,
         sections: vec![Pattern::parse(pattern)],
         common: false,
         keep: false,

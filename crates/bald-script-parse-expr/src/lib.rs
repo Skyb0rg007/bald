@@ -198,7 +198,6 @@ impl<'a> ExprParser for Parser<'a> {
             rank: InputSpecId::from_u32(rank),
             file: FilePattern::parse("*"),
             exclude: Vec::new(),
-            scopes: None,
             sections: Vec::new(),
             common: false,
             keep: false,

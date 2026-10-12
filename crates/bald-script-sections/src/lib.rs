@@ -1,7 +1,7 @@
 use bald_input_origin::{Origin, Source};
 use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
 use bald_script_expr::{Assign, Expr};
-use bald_script_file_match::{FilePattern, ScopedExclusions};
+use bald_script_file_match::FilePattern;
 use bald_script_spec_index::{SpecAt, SpecIndex, literal_prefix};
 use bald_symbol_pattern::Pattern;
 
@@ -53,7 +53,6 @@ pub struct InputSpec {
     pub file: FilePattern,
     /// `EXCLUDE_FILE(...)`: files this spec skips.
     pub exclude: Vec<FilePattern>,
-    pub scopes: Option<Box<ScopedExclusions>>,
     pub sections: Vec<Pattern>,
     /// `*(COMMON)`: this spec also claims allocated common symbols.
     pub common: bool,
@@ -71,7 +70,7 @@ pub struct InputSpec {
 
 impl InputSpec {
     pub fn matches(&self, file: Source<'_>, section: &[u8], flags: u64) -> bool {
-        if self.scopes.is_none() {
+        if self.file.scopes().is_none() {
             return self.matches_flags(flags)
                 && self.sections.iter().any(|pattern| pattern.matches(section))
                 && self.matches_file(file);
@@ -81,8 +80,8 @@ impl InputSpec {
             && self.sections.iter().enumerate().any(|(index, pattern)| {
                 pattern.matches(section)
                     && self
-                        .scopes
-                        .as_ref()
+                        .file
+                        .scopes()
                         .is_none_or(|scope| scope.section_matches(index, file))
             })
     }
@@ -109,18 +108,16 @@ impl InputSpec {
             self.add_common(exclusions.clone());
         }
         if !exclusions.is_empty() {
-            self.scopes
-                .get_or_insert_with(Box::default)
+            self.file
+                .scopes_mut()
                 .add_section(self.sections.len(), exclusions);
         }
         self.sections.push(pattern);
     }
 
     pub fn add_common(&mut self, exclusions: Vec<FilePattern>) {
-        if !exclusions.is_empty() || self.scopes.is_some() {
-            self.scopes
-                .get_or_insert_with(Box::default)
-                .add_common(self.common, exclusions);
+        if !exclusions.is_empty() || self.file.scopes().is_some() {
+            self.file.scopes_mut().add_common(self.common, exclusions);
         }
         self.common = true;
     }
@@ -129,14 +126,19 @@ impl InputSpec {
     pub fn matches_common_file(&self, file: Source<'_>) -> bool {
         self.matches_file(file)
             && self
-                .scopes
-                .as_ref()
+                .file
+                .scopes()
                 .is_none_or(|scope| scope.common_matches(file))
     }
 }
 
+const _: () = assert!(
+    std::mem::size_of::<InputSpec>()
+        == std::mem::size_of::<FilePattern>() + 2 * std::mem::size_of::<Vec<Pattern>>() + 24
+);
+
 fn file_sensitive_spec(spec: &InputSpec) -> bool {
-    !spec.file.is_any() || !spec.exclude.is_empty() || spec.scopes.is_some()
+    !spec.file.is_any() || !spec.exclude.is_empty() || spec.file.scopes().is_some()
 }
 
 fn spec_index(commands: &[Command]) -> SpecIndex {

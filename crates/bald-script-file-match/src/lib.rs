@@ -7,6 +7,7 @@ use bald_symbol_pattern::{Pattern, character_class_len};
 pub enum FilePattern {
     Name(Pattern),
     Archive(Box<(Pattern, Pattern)>),
+    Scoped(Box<(FilePattern, ScopedExclusions)>),
 }
 
 impl FilePattern {
@@ -22,13 +23,35 @@ impl FilePattern {
 
     #[inline]
     pub fn is_any(&self) -> bool {
-        matches!(self, Self::Name(Pattern::Any))
+        match self {
+            Self::Scoped(scoped) => scoped.0.is_any(),
+            _ => matches!(self, Self::Name(Pattern::Any)),
+        }
     }
 
     pub fn named_file(&self) -> Option<&str> {
         match self {
             Self::Name(Pattern::Exact(name)) => Some(name),
+            Self::Scoped(scoped) => scoped.0.named_file(),
             _ => None,
+        }
+    }
+
+    pub fn scopes(&self) -> Option<&ScopedExclusions> {
+        match self {
+            Self::Scoped(scoped) => Some(&scoped.1),
+            _ => None,
+        }
+    }
+
+    pub fn scopes_mut(&mut self) -> &mut ScopedExclusions {
+        if !matches!(self, Self::Scoped(_)) {
+            let pattern = std::mem::replace(self, Self::Name(Pattern::Any));
+            *self = Self::Scoped(Box::new((pattern, ScopedExclusions::default())));
+        }
+        match self {
+            Self::Scoped(scoped) => &mut scoped.1,
+            _ => unreachable!(),
         }
     }
 
@@ -37,12 +60,16 @@ impl FilePattern {
         if self.is_any() {
             return true;
         }
+        if let Self::Scoped(scoped) = self {
+            return scoped.0.matches(file);
+        }
         let (archive, member) = file.origin.file_names(file.name);
         match self {
             Self::Name(pattern) => {
                 matches_name(pattern, archive)
                     || member.is_some_and(|member| matches_name(pattern, member))
             }
+            Self::Scoped(_) => unreachable!(),
             Self::Archive(patterns) => member.is_some_and(|member| {
                 matches_name(&patterns.0, archive) && matches_name(&patterns.1, member)
             }),

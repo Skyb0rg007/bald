@@ -21,8 +21,8 @@ pub fn selected(script: &Sections) -> bool {
                 || !spec.exclude.is_empty()
                 || !spec.sections.is_empty()
                 || spec
-                    .scopes
-                    .as_ref()
+                    .file
+                    .scopes()
                     .is_some_and(|scope| scope.common_is_selected()))
     };
     script
