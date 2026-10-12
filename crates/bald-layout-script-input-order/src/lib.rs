@@ -324,6 +324,7 @@ fn remember_types(
 /// number after the last dot, counted down from 65535 for `.ctors.N` and
 /// `.dtors.N`, whose lists ran backwards. A name with no number has none, and
 /// sorts by name instead.
+#[inline]
 pub fn init_priority_of(name: &[u8]) -> Option<u32> {
     let dot = name.iter().rposition(|&b| b == b'.')?;
     let digits = &name[dot + 1..];
@@ -341,6 +342,7 @@ pub fn init_priority_of(name: &[u8]) -> Option<u32> {
 
 /// GNU ld's order between two sections one spec matched (its
 /// `compare_section`); equal ones keep input order.
+#[inline]
 pub fn compare_sections(kind: SortKind, a: (&[u8], u64), b: (&[u8], u64)) -> std::cmp::Ordering {
     let by_name = |reverse: bool| {
         if reverse { b.0.cmp(a.0) } else { a.0.cmp(b.0) }

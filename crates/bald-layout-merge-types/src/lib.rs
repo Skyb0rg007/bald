@@ -116,6 +116,7 @@ pub struct OutputSection {
 }
 
 impl OutputSection {
+    #[inline]
     pub fn set_metadata_alignment(&mut self, alignment: u64) {
         self.backend_metadata = (alignment.trailing_zeros() as u8 + 1)
             | (u8::from(
@@ -125,6 +126,7 @@ impl OutputSection {
         self.align = self.align.max(alignment);
     }
 
+    #[inline]
     pub fn backend_alignment(&self) -> u64 {
         if self.backend_metadata == 0 {
             self.align
@@ -133,11 +135,13 @@ impl OutputSection {
         }
     }
 
+    #[inline]
     pub fn set_generated_alignment(&mut self, alignment: u64) {
         self.set_metadata_alignment(alignment);
         self.backend_metadata |= u8::from(self.size == 0) << 6;
     }
 
+    #[inline]
     pub fn backend_type(&self) -> u32 {
         if self.backend_metadata == 0 {
             return self.sh_type;
@@ -153,10 +157,12 @@ impl OutputSection {
         }
     }
 
+    #[inline]
     pub fn allocated_script_inputs(&self) -> bool {
         self.script_input_policy & 1 != 0
     }
 
+    #[inline]
     pub fn remember_script_input_type(&mut self, kind: Option<u32>) {
         let code = kind
             .and_then(|kind| SCRIPT_INPUT_TYPES.iter().position(|value| *value == kind))
@@ -165,6 +171,7 @@ impl OutputSection {
             (self.script_input_policy & 1) | ((code as u8) << 1) | (u8::from(kind.is_some()) << 5);
     }
 
+    #[inline]
     pub fn script_input_type(&self) -> Option<u32> {
         let code = (self.script_input_policy >> 1) & 15;
         (self.script_input_policy & 32 != 0).then(|| {
