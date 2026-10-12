@@ -121,6 +121,7 @@ pub fn positions(
     sc: &Sections,
     outsecs: &[OutputSection],
     fed: &[bool],
+    command_sections: &[Option<usize>],
 ) -> Vec<Option<(i64, u32)>> {
     let commands = &sc.commands;
     let script_names = |name: &[u8]| {
@@ -156,7 +157,7 @@ pub fn positions(
         })
         .collect();
     let statement_of = |entry: Entry| -> Option<Statement> {
-        let (name, body) = match entry {
+        let (command, name, body) = match entry {
             Entry::Orphan(oi) => {
                 let o = &outsecs[oi];
                 return Some(Statement {
@@ -166,7 +167,7 @@ pub fn positions(
                 });
             }
             Entry::Command(ci) => match &commands[ci] {
-                Command::Output(os) if !sc.dropped(ci) => (os.name.as_bytes(), &os.body),
+                Command::Output(os) if !sc.dropped(ci) => (ci, os.name.as_bytes(), &os.body),
                 _ => return None,
             },
         };
@@ -180,17 +181,11 @@ pub fn positions(
             sh_type: None,
             inputs: false,
         };
-        let Some(oi) = outsecs
-            .iter()
-            .position(|o| matches!(entry, Entry::Command(ci) if o.script_index() == Some(ci)))
-        else {
+        let Some(oi) = command_sections.get(command).copied().flatten() else {
             return Some(unplaced);
         };
         let o = &outsecs[oi];
-        if let Some((_, sh_type)) = metadata_types
-            .iter()
-            .find(|(index, _)| matches!(entry, Entry::Command(command) if command == *index))
-        {
+        if let Some((_, sh_type)) = metadata_types.iter().find(|(index, _)| command == *index) {
             return Some(Statement {
                 flags: flags_of(o),
                 sh_type: Some(*sh_type),

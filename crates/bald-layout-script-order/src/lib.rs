@@ -166,7 +166,6 @@ pub fn drop_absorbed(
 /// Sort keys for the output sections under a replacing script. `fed` says
 /// which received input sections.
 pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec<OrderKey> {
-    let placed = orphan::positions(sc, outsecs, fed);
     let mut by_command = vec![None; sc.commands.len()];
     for (index, output) in outsecs.iter().enumerate() {
         if let Some(command) = output.script_index()
@@ -175,6 +174,7 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
             slot.get_or_insert(index);
         }
     }
+    let placed = orphan::positions(sc, outsecs, fed, &by_command);
     // Position, rank and permissions of every section the script names, by
     // the index of the COMMAND that names it — the same index the address
     // walk counts commands by, so an orphan anchored here lands after the
