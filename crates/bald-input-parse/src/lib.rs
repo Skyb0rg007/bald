@@ -254,15 +254,12 @@ fn scan_sections<'link>(
         // may claim the file), stop immediately — the bits are the
         // plugin's problem, not ours.
         let nm = name_at(headers.shstrtab, shdr.sh_name);
-        // Extracted archive members arrive with parser-native global
-        // metadata from `bald_input_scan`'s member scan. That header walk already
-        // proved the member has no `.gnu.lto_*` section (members that do
-        // are routed to the plugin instead), so do not repeat the prefix
-        // probe over every section during their full materialization.
+        // Prehashed globals can also come from a declined LTO archive
+        // member. Reusing hashes must not bypass slim-LTO rejection.
         // `.gnu.lto_` and `.gnu.linkonce.` share their first six bytes,
         // so the common case pays one comparison for both.
         if nm.starts_with(b".gnu.l") {
-            if options.prehashed_globals.is_none() && nm.starts_with(b".gnu.lto_") {
+            if nm.starts_with(b".gnu.lto_") {
                 if options.probe_lto {
                     return Ok(None);
                 }
