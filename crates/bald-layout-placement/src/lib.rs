@@ -167,21 +167,26 @@ impl SectionDels {
 
     /// Panics on unsorted, overlapping, or overflowing deletion ranges.
     pub fn with_rebase(dels: Vec<(u32, u32)>, rebase: Vec<(u32, u8)>) -> Self {
+        Self::try_with_rebase(dels, rebase).expect("invalid relaxation deletion ranges")
+    }
+
+    /// Reject invalid ranges while constructing their prefix sums in one pass.
+    pub fn try_with_rebase(dels: Vec<(u32, u32)>, rebase: Vec<(u32, u8)>) -> Option<Self> {
         let mut cum = Vec::with_capacity(dels.len() + 1);
         let mut acc = 0u32;
         cum.push(0);
         let mut end = 0;
         for &(start, count) in &dels {
-            assert!(start >= end, "deletion ranges overlap or are not sorted");
-            end = start
-                .checked_add(count)
-                .expect("deletion range overflows u32");
-            acc = acc
-                .checked_add(count)
-                .expect("deleted byte count overflows u32");
+            if start < end {
+                return None;
+            }
+            end = start.checked_add(count)?;
+            // Disjoint ranges start at or above the preceding end, so
+            // their accumulated length cannot exceed this checked end.
+            acc += count;
             cum.push(acc);
         }
-        SectionDels { dels, rebase, cum }
+        Some(SectionDels { dels, rebase, cum })
     }
 
     /// Whether a deletion begins exactly at `off` — i.e. whether the
@@ -358,6 +363,19 @@ pub fn apply_folds(placements: &mut [&mut [Placement]], folds: &[bald_input_type
 #[cfg(test)]
 mod section_remapper_tests {
     use super::*;
+
+    #[test]
+    fn checked_deletions_refuse_overlap_and_overflow() {
+        for ranges in [
+            vec![(4, 4), (6, 2)],
+            vec![(8, 2), (4, 2)],
+            vec![(u32::MAX, 1)],
+        ] {
+            assert!(SectionDels::try_with_rebase(ranges, vec![]).is_none());
+        }
+        let section = SectionDels::try_with_rebase(vec![(4, 4), (8, 2)], vec![]).unwrap();
+        assert_eq!(section.remap(12), 6);
+    }
 
     #[test]
     fn streaming_offsets_match_random_access_at_boundaries_and_backtracks() {

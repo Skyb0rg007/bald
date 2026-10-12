@@ -20,7 +20,9 @@ use anyhow::{Result, bail};
 use bald_elf_byteorder::{get16, get32, get64, put16, put32, put64};
 use bald_output_apply_util::{read32, write32};
 use bald_ragged_table::dense::DenseRange;
-use bald_riscv_encoding::{is_pcrel_hi20, patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i};
+use bald_riscv_encoding::{
+    is_pcrel_hi20, padding_alignment, patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i,
+};
 use rustc_hash::FxHashMap;
 
 use bald_elf_types::{
@@ -223,6 +225,8 @@ pub fn apply_section<'link, const BE: bool>(
     // Resolve this section's deletions once and walk them with the relocation
     // stream. The remapper falls back to a search if an offset moves backward.
     let sec_dels = layout.deletions.section(job.section);
+    // This section's deletion plan already validated its padding.
+    let padding_checked = sec_dels.is_some();
     let mut remapper = sec_dels.map(|sd| sd.remapper());
 
     // Relaxation may have removed the high part of an address computation
@@ -361,13 +365,32 @@ pub fn apply_section<'link, const BE: bool>(
 
     for rela in relas {
         let rtype = rela.rtype();
+        if matches!(rtype, R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_TPREL_ADD) {
+            continue;
+        }
         // Relaxation chose how much of this padding to keep on the unrelaxed
         // layout; that holds only while the section keeps its address modulo
         // the alignment asked for. Refuse rather than misalign.
-        if rtype == R_RISCV_ALIGN && !layout.deletions.is_empty() {
+        if rtype == R_RISCV_ALIGN {
+            if layout.deletions.is_empty() {
+                continue;
+            }
             let n = rela.r_addend as u64;
+            let align = if padding_checked {
+                (n + 1).next_power_of_two()
+            } else {
+                padding_alignment(rela.r_addend, rela.r_offset, input.len() as u64).ok_or_else(
+                    || {
+                        anyhow::anyhow!(
+                            "{}: R_RISCV_ALIGN at {:#x} has invalid padding",
+                            obj.name,
+                            { rela.r_offset }
+                        )
+                    },
+                )?
+            };
             let end = sec_dels.map_or(rela.r_offset + n, |d| d.remap(rela.r_offset + n));
-            if !(job.addr + end).is_multiple_of((n + 1).next_power_of_two()) {
+            if (job.addr + end) & (align - 1) != 0 {
                 bail!(
                     "{}: R_RISCV_ALIGN at {:#x} does not align after relaxation: its \
                      section is less aligned than the padding asks",
@@ -391,11 +414,6 @@ pub fn apply_section<'link, const BE: bool>(
                     }
                 }
             }
-        }
-        if matches!(
-            rtype,
-            R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD
-        ) {
             continue;
         }
         let (mapped, deleted, rebased) = remapper

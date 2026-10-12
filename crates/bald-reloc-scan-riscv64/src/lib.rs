@@ -16,9 +16,13 @@ use bald_elf_types::{
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
-use bald_reloc_scan::{ScanInputs, ScanResult, pic_error, symbol_name, target_is_absolute};
+use bald_reloc_scan::{
+    GF_INTERPOSABLE, ScanInputs, ScanResult, absolute_global, absolute_pc_error, pic_error,
+    symbol_name, target_is_absolute,
+};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
+use std::cell::Cell;
 
 /// RISC-V relocation scan: collect GOT slots and imports, and validate that
 /// every relocation type is one bald implements. Mirrors scan_file_aarch64.
@@ -32,21 +36,31 @@ pub fn scan_file_riscv64<const RV32: bool>(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let pic = pie || context.common.shared;
-    scan_file(
-        &mut Riscv::<RV32> { pic },
-        &context.common,
-        file_idx,
-        obj,
-        placements,
-    )
+    if pie || context.common.shared {
+        scan_file(
+            &mut Riscv::<RV32, true>::new(),
+            &context.common,
+            file_idx,
+            obj,
+            placements,
+        )
+    } else {
+        scan_file(
+            &mut Riscv::<RV32, false>::new(),
+            &context.common,
+            file_idx,
+            obj,
+            placements,
+        )
+    }
 }
 
 /// Non-alloc sections (debug info) resolve to link-time values only; they
 /// never create GOT slots or dynamic relocations, but they are validated.
-struct Riscv<const RV32: bool> {
-    /// A PIE or a shared library: the image moves as a whole.
-    pic: bool,
+struct Riscv<const RV32: bool, const PIC: bool> {
+    // Binding is fixed for this file, independent of relocation kind/addend.
+    // Cache only successful allocated checks; debug metadata must not prime it.
+    direct_symbol: Cell<u64>,
 }
 
 /// The names of the relocations the scan can refuse.
@@ -55,6 +69,10 @@ fn rtype_name(rtype: u32) -> String {
         R_RISCV_64 => "R_RISCV_64",
         R_RISCV_32 => "R_RISCV_32",
         R_RISCV_32_PCREL => "R_RISCV_32_PCREL",
+        R_RISCV_BRANCH => "R_RISCV_BRANCH",
+        R_RISCV_JAL => "R_RISCV_JAL",
+        R_RISCV_RVC_BRANCH => "R_RISCV_RVC_BRANCH",
+        R_RISCV_RVC_JUMP => "R_RISCV_RVC_JUMP",
         R_RISCV_HI20 => "R_RISCV_HI20",
         R_RISCV_LO12_I => "R_RISCV_LO12_I",
         R_RISCV_LO12_S => "R_RISCV_LO12_S",
@@ -67,11 +85,17 @@ fn rtype_name(rtype: u32) -> String {
     name.to_owned()
 }
 
-impl<const RV32: bool> Riscv<RV32> {
+impl<const RV32: bool, const PIC: bool> Riscv<RV32, PIC> {
     const WORD: u32 = if RV32 { R_RISCV_32 } else { R_RISCV_64 };
+
+    fn new() -> Self {
+        Self {
+            direct_symbol: Cell::new(u64::MAX),
+        }
+    }
 }
 
-impl<const RV32: bool> RelocScan for Riscv<RV32> {
+impl<const RV32: bool, const PIC: bool> RelocScan for Riscv<RV32, PIC> {
     type Class = u32;
     /// Whether the section is writable: there a word pointing at an import
     /// stays a symbolic dynamic relocation, as in lld and GNU ld.
@@ -92,38 +116,30 @@ impl<const RV32: bool> RelocScan for Riscv<RV32> {
     /// matters only to a PIC image, and a local-exec one only to a library,
     /// which refuses it.
     #[inline(always)]
-    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
-        let inert = matches!(
-            rtype,
-            R_RISCV_NONE
-                | R_RISCV_RELAX
-                | R_RISCV_ALIGN
-                | R_RISCV_TPREL_ADD
-                | R_RISCV_32_PCREL
-                | R_RISCV_PCREL_LO12_I
-                | R_RISCV_PCREL_LO12_S
-                | R_RISCV_BRANCH
-                | R_RISCV_JAL
-                | R_RISCV_RVC_BRANCH
-                | R_RISCV_RVC_JUMP
-                | R_RISCV_ADD8
-                | R_RISCV_ADD16
-                | R_RISCV_ADD32
-                | R_RISCV_ADD64
-                | R_RISCV_SUB8
-                | R_RISCV_SUB16
-                | R_RISCV_SUB32
-                | R_RISCV_SUB64
-                | R_RISCV_SET6
-                | R_RISCV_SUB6
-                | R_RISCV_SET8
-                | R_RISCV_SET16
-                | R_RISCV_SET32
-                | R_RISCV_SET_ULEB128
-                | R_RISCV_SUB_ULEB128
-        ) || match rtype {
-            R_RISCV_PCREL_HI20 => !self.pic,
+        let inert = match rtype {
+            // Only CALL/CALL_PLT request a PLT entry. Direct fields create
+            // no demands, but their binding still has to survive loading.
+            R_RISCV_32_PCREL | R_RISCV_BRANCH | R_RISCV_JAL | R_RISCV_RVC_BRANCH
+            | R_RISCV_RVC_JUMP => {
+                // Specialize PIC once per file so static scans keep their
+                // old loop. Repeated labels reuse an exact successful check.
+                if PIC && alloc {
+                    let symbol = u64::from(rela.sym());
+                    if symbol != self.direct_symbol.get() {
+                        check_direct_binding(cx, rela)?;
+                        self.direct_symbol.set(symbol);
+                    }
+                }
+                true
+            }
+            R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD
+            | R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S | R_RISCV_ADD8 | R_RISCV_ADD16
+            | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16 | R_RISCV_SUB32
+            | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 | R_RISCV_SET16
+            | R_RISCV_SET32 | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => true,
+            R_RISCV_PCREL_HI20 => !PIC,
             // Scanned in a dynamic link, where the thread-local may be a
             // shared library's (`Site::local_exec`).
             R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
@@ -131,7 +147,7 @@ impl<const RV32: bool> RelocScan for Riscv<RV32> {
             }
             _ => false,
         };
-        Ok((cx.common.has_ifuncs || !inert).then_some(rtype))
+        Ok((cx.has_ifuncs || !inert).then_some(rtype))
     }
 
     #[inline(always)]
@@ -198,7 +214,7 @@ impl<const RV32: bool> RelocScan for Riscv<RV32> {
             R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_32
                 if alloc && rtype != Self::WORD =>
             {
-                out.absolute_field(s, self.pic, rtype_name)?;
+                out.absolute_field(s, PIC, rtype_name)?;
             }
             // auipc reaches its target PC-relatively: a library cannot
             // reach an interposable symbol that way, and a PIC image
@@ -267,6 +283,32 @@ impl<const RV32: bool> RelocScan for Riscv<RV32> {
             _ => EhField::Other,
         })
     }
+}
+
+/// Direct jumps and relative words have no loader fixup or PLT indirection.
+/// Use prepared global flags; ordinary local labels need only SHN_ABS checked.
+#[inline(always)]
+fn check_direct_binding(cx: &FileCx<'_>, rela: &Rela) -> Result<()> {
+    let si = rela.sym() as usize;
+    let absolute = if let Some(global) = cx.global(si) {
+        let flags = cx.global_flags[global.index()];
+        if cx.shared && flags & GF_INTERPOSABLE != 0 {
+            return Err(pic_error(
+                rtype_name,
+                cx.obj,
+                rela.rtype(),
+                si,
+                "cannot bind to a preemptible symbol in a shared library",
+            ));
+        }
+        absolute_global(flags)
+    } else {
+        cx.obj.symbols.get(si).is_some_and(|symbol| symbol.is_abs())
+    };
+    if absolute {
+        return Err(absolute_pc_error(rtype_name, cx.obj, rela.rtype(), si));
+    }
+    Ok(())
 }
 
 /// A PC-relative reference a PIC image cannot carry out: to a symbol the
