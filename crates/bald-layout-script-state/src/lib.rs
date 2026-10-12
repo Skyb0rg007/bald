@@ -864,12 +864,14 @@ impl PassInputs<'_> {
             && !outputs[index].allocated_script_inputs()
     }
 
+    #[inline]
     pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {
         assignment.provide
-            && !self
-                .layout
-                .provided_symbols
-                .contains(assignment.name.as_bytes())
+            && (self.layout.provided_symbols.is_empty()
+                || !self
+                    .layout
+                    .provided_symbols
+                    .contains(assignment.name.as_bytes()))
     }
     pub fn stripped_reference(
         &self,

@@ -71,12 +71,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let SecCommand::Assign(assignment) = command else {
                     continue;
                 };
-                if assignment.provide
-                    && !inputs
-                        .layout
-                        .provided_symbols
-                        .contains(assignment.name.as_bytes())
-                {
+                if inputs.unused_provide(assignment) {
                     continue;
                 }
                 let value = (
