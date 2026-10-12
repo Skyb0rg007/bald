@@ -10,6 +10,7 @@ fn sections(pattern: &str) -> Sections {
         common: false,
         keep: false,
         sort: SortKind::None,
+        sort_none: false,
         file_sort: FileSort::None,
         want_flags: 0,
         reject_flags: 0,

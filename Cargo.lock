@@ -7626,6 +7626,7 @@ dependencies = [
 name = "bald-script-sort-section"
 version = "0.1.0"
 dependencies = [
+ "bald-script-parse",
  "bald-script-sections",
  "bald-symbol-pattern",
 ]

@@ -201,6 +201,7 @@ impl<'a> ExprParser for Parser<'a> {
             common: false,
             keep: false,
             sort: SortKind::None,
+            sort_none: false,
             file_sort: FileSort::None,
             want_flags: 0,
             reject_flags: 0,
@@ -255,6 +256,7 @@ impl<'a> ExprParser for Parser<'a> {
                 keyword if is_sort_keyword(keyword) && self.peek() == Some(b'(') => {
                     let (chain, names) = sort_group(self, w.clone())?;
                     let kind = section_sort_of(&chain)?;
+                    spec.sort_none |= chain[0] == "SORT_NONE";
                     if kind != SortKind::None {
                         spec.sort = kind;
                         self.st.spec_flags[InputSpecId::from_u32(rank).index()].1 = kind;

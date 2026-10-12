@@ -58,6 +58,9 @@ pub struct InputSpec {
     pub keep: bool,
     /// `SORT...(...)`: how the matched sections are ordered.
     pub sort: SortKind,
+    /// `SORT_NONE(...)` around the section patterns: input order, which
+    /// `--sort-section` must leave alone.
+    pub sort_none: bool,
     /// `SORT(file)(...)`: how the files they come from are ordered.
     pub file_sort: FileSort,
     /// `INPUT_SECTION_FLAGS(...)`: flags an input section must have, and
