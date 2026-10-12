@@ -878,7 +878,8 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.lambda_arg > 0
     }
 
-    /// The `pack_index`-th argument of `pack` while printing an expansion.
+    /// Index packs by `index` while printing an expansion (-1 for whole
+    /// packs), returning the previous index.
     pub fn with_pack_index(&mut self, index: i64) -> i64 {
         std::mem::replace(&mut self.pack_index, index)
     }
@@ -889,8 +890,12 @@ impl<'t, 'a> Printer<'t, 'a> {
     }
 }
 
-/// The `index`-th entry of a template argument list.
+/// The `index`-th entry of a template argument list; a negative index
+/// names the whole list.
 pub fn index_arg(tree: &Tree<'_>, mut list: Option<Id>, index: i64) -> Option<Id> {
+    if index < 0 {
+        return list;
+    }
     for _ in 0..index {
         list = tree.right(list?);
     }

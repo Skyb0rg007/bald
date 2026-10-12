@@ -55,14 +55,15 @@ pub(crate) fn expression(p: &mut Printer<'_, '_>, id: Id) {
                     p.s("...");
                 }
                 Some(pack) => {
+                    // libiberty leaves the index at the pack's last
+                    // element, where later parameters then index it.
                     let len = pack_length(p, pack);
                     for i in 0..len {
                         if i > 0 {
                             p.s(", ");
                         }
-                        let hold = p.with_pack_index(i);
+                        p.with_pack_index(i);
                         p.comp(node.left);
-                        p.with_pack_index(hold);
                     }
                 }
             }
@@ -247,7 +248,8 @@ fn fold(
         p.fail();
         return true;
     };
-    let hold = p.with_pack_index(0);
+    // A fold prints its packs whole.
+    let hold = p.with_pack_index(-1);
     match code {
         "fl" => {
             p.s("(...");

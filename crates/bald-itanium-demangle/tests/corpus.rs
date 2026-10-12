@@ -208,6 +208,32 @@ fn cxx20_manglings_match_libiberty() {
     }
 }
 
+/// libiberty leaves the pack index at an expansion's last element, so
+/// later uses of the pack name it, and prints a fold's packs whole.
+#[test]
+fn pack_index_follows_libiberty() {
+    for (mangled, expected) in [
+        (
+            "_Z1fIJicEEvDpT_1AIT_E",
+            "void f<int, char>(int, char, A<char>)",
+        ),
+        (
+            "_Z1fIJicEEvDpT_Q1CIT_E",
+            "void f<int, char>(int, char) requires C<char>",
+        ),
+        (
+            "_Z10unary_leftIJLi1ELi2ELi3EEEv1AIXflplT_EE",
+            "void unary_left<1, 2, 3>(A<(...+(1, 2, 3))>)",
+        ),
+        (
+            "_Z12binary_rightIJLi1ELi2ELi3EEEv1AIXfRplT_Li42EEE",
+            "void binary_right<1, 2, 3>(A<((1, 2, 3)+...+(42))>)",
+        ),
+    ] {
+        assert_eq!(demangle(mangled), expected, "{mangled}");
+    }
+}
+
 /// Mutations of real names never panic or hang, and pathologically deep or
 /// self-referencing names fail on a small stack instead of overflowing it.
 #[test]
