@@ -146,6 +146,13 @@ fn set_lo12_s(insn: u32, v: i64) -> u32 {
     let imm4_0 = lo & 0x1f;
     (insn & 0x01ff_f07f) | (imm11_5 << 25) | (imm4_0 << 7)
 }
+/// A signed displacement in [-2^bits, 2^bits), with its low bit implicit.
+/// Biasing the signed interval lets one mask check both overflow and alignment.
+#[inline(always)]
+fn fits_branch(value: i64, bits: u32) -> bool {
+    (value.wrapping_add(1 << bits) as u64) & !((1u64 << (bits + 1)) - 2) == 0
+}
+
 /// B-type conditional branch: 13-bit signed, even, split across the word.
 fn set_branch(insn: u32, v: i64) -> u32 {
     let i = v as u32;
@@ -562,29 +569,29 @@ pub fn apply_section<'link, const BE: bool>(
             }
             R_RISCV_BRANCH => {
                 let v = sym_val(rela.sym())? + rela.r_addend - p;
-                if !(-(1 << 12)..(1 << 12)).contains(&v) {
-                    return Err(err("branch out of ±4KB range"));
+                if !fits_branch(v, 12) {
+                    return Err(err("branch out of ±4KB range or not 2-byte aligned"));
                 }
                 write32(dst, off, set_branch(read32(dst, off), v));
             }
             R_RISCV_JAL => {
                 let v = sym_val(rela.sym())? + rela.r_addend - p;
-                if !(-(1 << 20)..(1 << 20)).contains(&v) {
-                    return Err(err("jump out of ±1MB range"));
+                if !fits_branch(v, 20) {
+                    return Err(err("jump out of ±1MB range or not 2-byte aligned"));
                 }
                 write32(dst, off, set_jal(read32(dst, off), v));
             }
             R_RISCV_RVC_BRANCH => {
                 let v = sym_val(rela.sym())? + rela.r_addend - p;
-                if !(-(1 << 8)..(1 << 8)).contains(&v) {
-                    return Err(err("compressed branch out of range"));
+                if !fits_branch(v, 8) {
+                    return Err(err("compressed branch out of range or not 2-byte aligned"));
                 }
                 write16(dst, off, set_rvc_branch(read16(dst, off), v));
             }
             R_RISCV_RVC_JUMP => {
                 let v = sym_val(rela.sym())? + rela.r_addend - p;
-                if !(-(1 << 11)..(1 << 11)).contains(&v) {
-                    return Err(err("compressed jump out of range"));
+                if !fits_branch(v, 11) {
+                    return Err(err("compressed jump out of range or not 2-byte aligned"));
                 }
                 write16(dst, off, set_rvc_jump(read16(dst, off), v));
             }

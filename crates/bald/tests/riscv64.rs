@@ -1997,6 +1997,56 @@ int main(void) {
 }
 
 #[test]
+fn branch_displacements_preserve_halfword_alignment() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    for target in ["riscv32-linux-gnu", "riscv64-linux-gnu"] {
+        for (name, rtype, instruction) in [
+            ("branch", "R_RISCV_BRANCH", ".4byte 0x00050063"),
+            ("jal", "R_RISCV_JAL", ".4byte 0x0000006f"),
+            ("cb", "R_RISCV_RVC_BRANCH", ".2byte 0xc101"),
+            ("cj", "R_RISCV_RVC_JUMP", ".2byte 0xa001"),
+        ] {
+            // Target offsets and relocation addends can each introduce an odd
+            // displacement. A partial link must retain the check for its consumer.
+            for (offset, addend) in [(3, 0), (2, 1), (2, -1), (2, 0)] {
+                let stem = format!("{target}-{name}-{offset}-{addend}");
+                let source = format!(
+                    ".option norelax\n.text\n.globl _start\n_start:\n\
+                     .reloc _start,{rtype},target+({addend})\n{instruction}\n\
+                     .globl target\n.set target,_start+{offset}\n"
+                );
+                let object = t.clang(&format!("{stem}.s"), &source, &["-target", target]);
+                let partial = t.bald_ok(&format!("{stem}.partial"), &["-r"], &[&object]);
+                for (stage, input) in [("direct", &object), ("partial", &partial)] {
+                    let (_, result) = t.bald(
+                        &format!("{stem}.{stage}"),
+                        &["--no-relax", "-e", "_start"],
+                        &[input],
+                    );
+                    if addend == 0 && offset == 2 {
+                        assert!(
+                            result.status.success(),
+                            "{stem}.{stage}: {}",
+                            String::from_utf8_lossy(&result.stderr)
+                        );
+                    } else {
+                        let error = String::from_utf8_lossy(&result.stderr);
+                        assert!(
+                            !result.status.success() && error.contains("not 2-byte aligned"),
+                            "{stem}.{stage}: {error}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn thirty_two_bit_fields_refuse_values_that_do_not_fit() {
     // A %hi/%lo pair, an auipc pair or a 32-bit word holds a signed 32-bit
     // value on RV64 (a word may also be unsigned); writing the low bits of
