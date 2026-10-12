@@ -476,12 +476,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
 
     fn implicit_region(&self, section: usize) -> Result<Option<usize>> {
         let output = &self.outsecs[section];
-        if output.flags & SHF_ALLOC == 0
-            && !self
-                .inputs
-                .plans
-                .iter()
-                .any(|p| p.out_sec.index() == section && p.memory_eligible)
+        if self.regions.is_empty()
+            || (output.flags & SHF_ALLOC == 0
+                && !self
+                    .inputs
+                    .plans
+                    .iter()
+                    .any(|p| p.out_sec.index() == section && p.memory_eligible))
         {
             return Ok(None);
         }
