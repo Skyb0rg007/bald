@@ -167,6 +167,14 @@ pub fn drop_absorbed(
 /// which received input sections.
 pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec<OrderKey> {
     let placed = orphan::positions(sc, outsecs, fed);
+    let mut by_command = vec![None; sc.commands.len()];
+    for (index, output) in outsecs.iter().enumerate() {
+        if let Some(command) = output.script_index()
+            && let Some(slot) = by_command.get_mut(command)
+        {
+            slot.get_or_insert(index);
+        }
+    }
     // Position, rank and permissions of every section the script names, by
     // the index of the COMMAND that names it — the same index the address
     // walk counts commands by, so an orphan anchored here lands after the
@@ -182,11 +190,8 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
             Command::Output(os) if !sc.dropped(ci) => Some((ci as i64, os.name.as_bytes())),
             _ => None,
         })
-        .map(|(ci, name)| {
-            match outsecs
-                .iter()
-                .find(|o| o.script_index() == Some(ci as usize))
-            {
+        .map(
+            |(ci, name)| match by_command[ci as usize].map(|index| &outsecs[index]) {
                 Some(o) => ScriptSection {
                     command: ci,
                     rank: o.rank,
@@ -204,9 +209,13 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
                         nobits: false,
                     }
                 }
-            }
-        })
+            },
+        )
         .collect();
+    by_command.fill(None);
+    for (index, section) in script_secs.iter().enumerate() {
+        by_command[section.command as usize] = Some(index);
+    }
     outsecs
         .iter()
         .enumerate()
@@ -224,9 +233,10 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
                         matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot())))
                     });
             let nonalloc = nonalloc as u8;
-            match script_secs
-                .iter()
-                .find(|section| Some(section.command as usize) == o.script_index())
+            match o
+                .script_index()
+                .and_then(|command| by_command.get(command).copied().flatten())
+                .map(|index| &script_secs[index])
             {
                 Some(section) => OrderKey::new(nonalloc, section.command, 0, 0, oi),
                 None if let Some((anchor, position)) = placed[oi as usize] => {
