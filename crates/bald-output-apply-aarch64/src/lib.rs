@@ -303,15 +303,27 @@ pub fn apply<const BE: bool>(
             patch_at(dst, off, 10, 12, (sa & 0xfff) as u32);
         }
         R_AARCH64_LDST16_ABS_LO12_NC => {
+            if sa & 1 != 0 {
+                return Err(err("load/store address is not 2-byte aligned"));
+            }
             patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 1) as u32);
         }
         R_AARCH64_LDST32_ABS_LO12_NC => {
+            if sa & 3 != 0 {
+                return Err(err("load/store address is not 4-byte aligned"));
+            }
             patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 2) as u32);
         }
         R_AARCH64_LDST64_ABS_LO12_NC => {
+            if sa & 7 != 0 {
+                return Err(err("load/store address is not 8-byte aligned"));
+            }
             patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 3) as u32);
         }
         R_AARCH64_LDST128_ABS_LO12_NC => {
+            if sa & 15 != 0 {
+                return Err(err("load/store address is not 16-byte aligned"));
+            }
             patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 4) as u32);
         }
         // B / BL: 26-bit word offset from P (±128MB). A `bl __tls_get_addr`
@@ -336,12 +348,21 @@ pub fn apply<const BE: bool>(
         // MOVZ/MOVK: 16-bit slice at bits 20:5. _NC variants skip the range
         // check; the checked forms verify the value fits the slices below.
         R_AARCH64_MOVW_UABS_G0 | R_AARCH64_MOVW_UABS_G0_NC => {
+            if rtype == R_AARCH64_MOVW_UABS_G0 && sa as u64 >= 1 << 16 {
+                return Err(err("out of unsigned 16-bit range for MOVW_UABS_G0"));
+            }
             patch_at(dst, off, 5, 16, (sa & 0xffff) as u32);
         }
         R_AARCH64_MOVW_UABS_G1 | R_AARCH64_MOVW_UABS_G1_NC => {
+            if rtype == R_AARCH64_MOVW_UABS_G1 && sa as u64 >= 1 << 32 {
+                return Err(err("out of unsigned 32-bit range for MOVW_UABS_G1"));
+            }
             patch_at(dst, off, 5, 16, ((sa >> 16) & 0xffff) as u32);
         }
         R_AARCH64_MOVW_UABS_G2 | R_AARCH64_MOVW_UABS_G2_NC => {
+            if rtype == R_AARCH64_MOVW_UABS_G2 && sa as u64 >= 1 << 48 {
+                return Err(err("out of unsigned 48-bit range for MOVW_UABS_G2"));
+            }
             patch_at(dst, off, 5, 16, ((sa >> 32) & 0xffff) as u32);
         }
         R_AARCH64_MOVW_UABS_G3 => {
