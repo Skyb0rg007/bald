@@ -607,6 +607,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
 
     fn write_body_symbols(&mut self, section: usize, command: Option<usize>) -> Result<()> {
+        if self.body_assignments.is_empty() {
+            return Ok(());
+        }
         let Some(Command::Output(output)) =
             command.and_then(|index| self.inputs.layout.sections.commands.get(index))
         else {
