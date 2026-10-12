@@ -152,15 +152,7 @@ fn binary(p: &mut Printer<'_, '_>, id: Id) {
     if fold(p, code, op, left, right, None) {
         return;
     }
-    if code == "di" || code == "dx" || code == "dX" {
-        // Designated initializers.
-        p.c(if code == "di" { b'.' } else { b'[' });
-        p.comp(left);
-        if code != "di" {
-            p.c(b']');
-        }
-        p.s(" = ");
-        p.comp(right);
+    if designated_init(p, code, left, right, None) {
         return;
     }
     let greater = operator_info(p.tree.node(op).num).1 == ">" && op_code(p, op).is_some();
@@ -206,19 +198,15 @@ fn trinary(p: &mut Printer<'_, '_>, id: Id) {
     if fold(p, code, op, first, second, Some(third)) {
         return;
     }
+    if designated_init(p, code, first, second, Some(third)) {
+        return;
+    }
     if code == "qu" {
         subexpr(p, first);
         expr_op(p, op);
         subexpr(p, second);
         p.s(" : ");
         subexpr(p, third);
-    } else if code == "dX" {
-        p.c(b'[');
-        p.comp(first);
-        p.s(" ... ");
-        p.comp(second);
-        p.s("] = ");
-        p.comp(third);
     } else {
         p.s("new ");
         if first.is_some_and(|f| p.left(f).is_some()) {
@@ -230,6 +218,46 @@ fn trinary(p: &mut Printer<'_, '_>, id: Id) {
             subexpr(p, third);
         }
     }
+}
+
+fn is_designated_init(p: &Printer<'_, '_>, id: Id) -> bool {
+    matches!(p.kind(id), Kind::Binary | Kind::Trinary)
+        && p.left(id)
+            .and_then(|op| op_code(p, op))
+            .is_some_and(|code| matches!(code, "di" | "dx" | "dX"))
+}
+
+/// Designated initializers (`.x=(1)`, `[2]=(1)`, `[2 ... 3]=(1)`), as
+/// libiberty prints them: chained designators go without the `=`.
+fn designated_init(
+    p: &mut Printer<'_, '_>,
+    code: &str,
+    first: Option<Id>,
+    second: Option<Id>,
+    third: Option<Option<Id>>,
+) -> bool {
+    if !matches!(code, "di" | "dx" | "dX") {
+        return false;
+    }
+    p.c(if code == "di" { b'.' } else { b'[' });
+    p.comp(first);
+    let value = if code == "dX" {
+        p.s(" ... ");
+        p.comp(second);
+        third.flatten()
+    } else {
+        second
+    };
+    if code != "di" {
+        p.c(b']');
+    }
+    if value.is_some_and(|v| is_designated_init(p, v)) {
+        p.comp(value);
+    } else {
+        p.c(b'=');
+        subexpr(p, value);
+    }
+    true
 }
 
 /// Fold expressions (`fl`, `fr`, `fL`, `fR`), as libiberty prints them.

@@ -234,6 +234,31 @@ fn pack_index_follows_libiberty() {
     }
 }
 
+/// Designated initializers print in libiberty's `.x=(1)` form, chained
+/// designators without `=`.
+#[test]
+fn designated_initializers_match_libiberty() {
+    for (mangled, expected) in [
+        ("_Z1f1AIXtl1Udi1iLi0EEEE", "f(A<U{.i=(0)}>)"),
+        ("_Z1f1AIXtl1Xdi1adi1bdxLi3ELi1EEEE", "f(A<X{.a.b[3]=(1)}>)"),
+        (
+            "_Z1f1AIXtl1Xdi1adi1bdXLi3ELi4ELi1EEEE",
+            "f(A<X{.a.b[3 ... 4]=(1)}>)",
+        ),
+        (
+            "_Z1fIXtl1AdXLi0ELi2ELi1EEEEvv",
+            "void f<A{[0 ... 2]=(1)}>()",
+        ),
+        ("_Z1fIXtl1Adi1xtl1BLi1EEEEEvv", "void f<A{.x=B{1}}>()"),
+        (
+            "_Z1fIiEvDTtl1Adi1xfp_EE",
+            "void f<int>(decltype (A{.x={parm#1}}))",
+        ),
+    ] {
+        assert_eq!(demangle(mangled), expected, "{mangled}");
+    }
+}
+
 /// Mutations of real names never panic or hang, and pathologically deep or
 /// self-referencing names fail on a small stack instead of overflowing it.
 #[test]
