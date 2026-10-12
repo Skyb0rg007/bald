@@ -76,7 +76,7 @@ pub(crate) fn expression(p: &mut Printer<'_, '_>, id: Id) {
                 p.c(b'}');
             }
         }
-        _ => p.fail(),
+        _ => bald_itanium_demangle_modern::print(p, id),
     }
 }
 

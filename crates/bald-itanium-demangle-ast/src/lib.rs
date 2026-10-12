@@ -101,6 +101,28 @@ pub enum Kind {
     StructuredBinding,
     /// A friend declaration's name, printed with `[friend]`.
     Friend,
+    /// A module (`left` the enclosing one, if dotted) and its next `right`
+    /// source name; a partition prints with `:`.
+    ModuleName,
+    ModulePartition,
+    /// `left` attached to module `right`: `f@M`.
+    ModuleEntity,
+    ModuleInit,
+    /// An explicit object member function (`this` parameter).
+    XobjMemberFunction,
+    /// `left` with requires-clause `right`.
+    Constraints,
+    /// A generic lambda's template parameters: `left` the first, each
+    /// chained through `right`; the head's own `right` is the lambda's
+    /// parameter list.
+    TemplateHead,
+    TemplateTypeParm,
+    /// `left` is the parameter's type.
+    TemplateNonTypeParm,
+    /// `left` is the template's own head.
+    TemplateTemplateParm,
+    /// `left` is the parameter packed.
+    TemplatePackParm,
 }
 
 impl Kind {
@@ -114,10 +136,16 @@ impl Kind {
                 | Kind::ConstThis
                 | Kind::ReferenceThis
                 | Kind::RvalueReferenceThis
+                | Kind::XobjMemberFunction
                 | Kind::TransactionSafe
                 | Kind::Noexcept
                 | Kind::ThrowSpec
         )
+    }
+
+    /// A module name, which a substitution can name too.
+    pub fn is_module(self) -> bool {
+        matches!(self, Kind::ModuleName | Kind::ModulePartition)
     }
 
     /// A cv-qualifier on a type.

@@ -122,6 +122,92 @@ fn template_parameters_need_a_template() {
     }
 }
 
+/// C++20 manglings GCC 14 emits: module attachment, requires-clauses,
+/// explicit object parameters and generic lambdas' template heads.
+#[test]
+fn cxx20_manglings_match_libiberty() {
+    for (mangled, expected) in [
+        ("_ZW1A1fv", "f@A()"),
+        ("_ZN1BW1A1fEv", "B::f@A()"),
+        ("_ZGIW1A", "initializer for module A"),
+        ("_ZGIW3FooWP3BarW3Baz", "initializer for module Foo:Bar.Baz"),
+        ("_ZWP1A1f", "f@:A"),
+        ("_ZW1AW1B1fv", "f@A.B()"),
+        ("_ZW1AWP1B1fv", "f@A:B()"),
+        ("_ZN1BW1AF1fB3tagEv", "B::f@A[abi:tag][friend]()"),
+        ("_ZNW1AdlEPv", "operator delete@A(void*)"),
+        ("_ZNW1A1BD2Ev", "B@A::~B()"),
+        ("_ZTVNW1A1B1CE", "vtable for B@A::C"),
+        ("_ZW1A1fIiEvS0_", "void f@A<int>(f@A)"),
+        ("_ZW1A1fS_", "_ZW1A1fS_"),
+        (
+            "_ZW3FOOW3BAZ3BarPS_W3BAR1APN3BobS1_1BE",
+            "Bar@FOO.BAZ(A@FOO.BAR*, Bob::B@FOO.BAR*)",
+        ),
+        (
+            "_ZNW3FOO3TPLIS_3OneE1NIS_3TwoEEvPS1_PT_",
+            "void TPL@FOO<One@FOO>::N<Two@FOO>(One@FOO*, Two@FOO*)",
+        ),
+        (
+            "_ZNStW3STD9allocatorIiE1MEPi",
+            "std::allocator@STD<int>::M(int*)",
+        ),
+        ("_Z1fIiEvvQ1CIT_E", "void f<int>() requires C<int>"),
+        ("_Z1fIiQ1CIT_EEvv", "void f<int>() requires C<int>"),
+        (
+            "_Z1fIiQ1CIT_EEvvQ1DIT_E",
+            "void f<int>() requires D<int> requires C<int>",
+        ),
+        ("_ZN1A1fIiQ1CIT_EEEvv", "void A::f<int>() requires C<int>"),
+        (
+            "_Z1fIiQaa1CIT_E1DIT_EEvv",
+            "void f<int>() requires (C<int>)&&(D<int>)",
+        ),
+        ("_ZN1AIiQ1CIT_EE1fEv", "_ZN1AIiQ1CIT_EE1fEv"),
+        ("_ZNH1A1fEv", "A::f(this )"),
+        (
+            "_ZNH1S3barILi5EiEEvS_T0_",
+            "void S::bar<5, int>(this S, int)",
+        ),
+        ("_ZNH1S3bazERKS_", "S::baz(this S const&)"),
+        ("_ZTv0_n24_NH1A1fEv", "virtual thunk to A::f(this )"),
+        (
+            "_ZZ1gvENKUlTyT_E_clIiEEDaS_",
+            "auto g()::{lambda<typename $T0>($T0)#1}::operator()<int>(int) const",
+        ),
+        (
+            "_ZZ1gvENKUlTnivE_clILi1EEEDav",
+            "auto g()::{lambda<int $N0>()#1}::operator()<1>() const",
+        ),
+        (
+            "_ZZ1gvENKUlTtTyEvE_clI1XEEDav",
+            "auto g()::{lambda<template<typename> class $TT0>()#1}::operator()<X>() const",
+        ),
+        (
+            "_ZZ1gvENKUlTpTyDpT_E_clIJicEEEDaS0_",
+            "auto g()::{lambda<typename... $T0>(($T0)...)#1}::operator()<int, char>(int, char) const",
+        ),
+        (
+            "_ZZ1gvENKUlTyT_T0_E_clIicEEDaS_S0_",
+            "auto g()::{lambda<typename $T0>($T0, auto:2)#1}::operator()<int, char>(int, char) const",
+        ),
+        (
+            "_ZZ1gvENKUlTyTnT_vE_clIiLi1EEEDav",
+            "auto g()::{lambda<typename $T0, $T0 $N1>()#1}::operator()<int, 1>() const",
+        ),
+        (
+            "_ZNK5l_OvarMUlTpTyTyDpT_E_clIJiiiEEEDaS1_",
+            "auto l_Ova::operator%=::{lambda<typename... $T0>(($T0)...)#1}::operator()<int, int, int>(int) const",
+        ),
+        (
+            "_ZNK13l_tpl_tpl_tplMUlTtTtTyTnjEER6TPLTPLIT_EE_clI3TPLEEDaS3_",
+            "auto l_tpl_tpl_tpl::{lambda<template<template<typename, unsigned int> class> class $TT0>(TPLTPL<$TT0>&)#1}::operator()<TPL>(TPLTPL<TPL>&) const",
+        ),
+    ] {
+        assert_eq!(demangle(mangled), expected, "{mangled}");
+    }
+}
+
 /// Mutations of real names never panic or hang, and pathologically deep or
 /// self-referencing names fail on a small stack instead of overflowing it.
 #[test]
@@ -168,6 +254,9 @@ fn mutated_and_deep_names_are_refused_safely() {
             );
         }
         inputs.push(format!("_Z1fIX{}Li1EEEvv", "ng".repeat(depth)).into_bytes());
+        inputs.push(format!("_Z1fZ1gvEUl{}TyvE_", "Tp".repeat(depth)).into_bytes());
+        let (tt, e) = ("Tt".repeat(depth), "E".repeat(depth));
+        inputs.push(format!("_Z1fZ1gvEUl{tt}Ty{e}vE_").into_bytes());
     }
     // Each substitution names the previous one twice: 2^60 characters.
     let mut doubling = String::from("_Z1fIN1aIiiEE");

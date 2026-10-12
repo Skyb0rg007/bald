@@ -2005,6 +2005,7 @@ version = "0.1.0"
 dependencies = [
  "bald-itanium-demangle-ast",
  "bald-itanium-demangle-expr",
+ "bald-itanium-demangle-modern",
  "bald-itanium-demangle-print",
  "ruzstd",
 ]
@@ -2018,7 +2019,17 @@ name = "bald-itanium-demangle-expr"
 version = "0.1.0"
 dependencies = [
  "bald-itanium-demangle-ast",
+ "bald-itanium-demangle-modern",
  "bald-itanium-demangle-parse",
+]
+
+[[package]]
+name = "bald-itanium-demangle-modern"
+version = "0.1.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
+ "bald-itanium-demangle-parse",
+ "bald-itanium-demangle-print",
 ]
 
 [[package]]

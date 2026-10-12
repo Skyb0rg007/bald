@@ -14,8 +14,8 @@ use bald_itanium_demangle_print::Printer;
 /// The demangled spelling of `name`, or `None` when it is not a mangled
 /// name libiberty would demangle.
 pub fn demangle(name: &[u8]) -> Option<String> {
-    let (tree, root) = bald_itanium_demangle_expr::parse(name)?;
-    let mut printer = Printer::new(&tree, expr::expression);
+    let (mut tree, root) = bald_itanium_demangle_expr::parse(name)?;
+    let mut printer = Printer::new(&mut tree, expr::expression);
     printer.comp(Some(root));
     printer.finish()
 }
