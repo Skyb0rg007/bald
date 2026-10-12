@@ -243,3 +243,37 @@ fn unsupported_machines_are_refused_naming_the_supported_ones() {
         );
     }
 }
+
+/// A RISC-V relocation whose field runs past the end of its section: the
+/// offset alone was checked, so an 8-byte R_RISCV_64 two bytes before the
+/// end panicked slicing the output.
+#[test]
+fn riscv_relocation_field_past_its_section_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("tail.s");
+    std::fs::write(
+        &source,
+        ".text\n.globl _start\n_start: nop\n.data\n.word 0\n.reloc .-2, R_RISCV_64, _start\n",
+    )
+    .unwrap();
+    let object = dir.path().join("tail.o");
+    let Ok(assembled) = Command::new("clang")
+        .args(["--target=riscv64-linux-gnu", "-c"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .status()
+    else {
+        eprintln!("skipping: no clang");
+        return;
+    };
+    assert!(assembled.success());
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-m", "elf64lriscv", "-e", "_start", "-o"])
+        .arg(dir.path().join("out"))
+        .arg(&object)
+        .env("BALD_CACHE", "0")
+        .output()
+        .unwrap();
+    assert_rejected(&out, "relocation offset 0x2 is outside its 4-byte section");
+}
