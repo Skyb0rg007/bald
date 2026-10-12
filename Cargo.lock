@@ -7557,6 +7557,7 @@ dependencies = [
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-parse-top",
+ "bald-script-sections",
  "bald-script-types",
 ]
 

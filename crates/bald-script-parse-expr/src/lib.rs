@@ -4,7 +4,7 @@ use bald_script_expr::{
 };
 use bald_script_parse_state::{Parser, Result, section_flag};
 use bald_script_sections::{
-    DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind,
+    DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind, WHOLE_SPEC,
 };
 use bald_symbol_pattern::Pattern;
 
@@ -20,7 +20,7 @@ pub trait ExprParser {
     fn string_bytes(&mut self, bytes: &[u8], out: &mut Vec<SecCommand>);
     fn input_item(&mut self) -> Result<InputSpec>;
     fn input_flags(&mut self, spec: &mut InputSpec) -> Result<()>;
-    fn input_exclusions(&mut self, spec: &mut InputSpec) -> Result<()>;
+    fn input_exclusions(&mut self) -> Result<Vec<Pattern>>;
     fn assign_rest(&mut self, name: String, provide: bool, hidden: bool) -> Result<Option<Assign>>;
     fn provide_call(&mut self, kind: &str) -> Result<Assign>;
     fn fill_value(&mut self) -> Result<Fill>;
@@ -197,6 +197,7 @@ impl<'a> ExprParser for Parser<'a> {
             rank: InputSpecId::from_u32(rank),
             file: Pattern::parse("*"),
             exclude: Vec::new(),
+            exclude_scope: Vec::new(),
             sections: Vec::new(),
             common: false,
             keep: false,
@@ -211,7 +212,8 @@ impl<'a> ExprParser for Parser<'a> {
             let mut w = self.word()?;
             while matches!(w.as_str(), "INPUT_SECTION_FLAGS" | "EXCLUDE_FILE") {
                 if w == "EXCLUDE_FILE" {
-                    self.input_exclusions(&mut spec)?;
+                    let exclude = self.input_exclusions()?;
+                    spec.exclude.extend(exclude);
                 } else {
                     self.input_flags(&mut spec)?;
                 }
@@ -242,6 +244,8 @@ impl<'a> ExprParser for Parser<'a> {
             spec.common = true;
             return Ok(spec);
         }
+        // `EXCLUDE_FILE(...)` inside the list applies to the pattern after it.
+        let mut exclude = Vec::new();
         loop {
             self.skip_ws();
             if self.eat(")") {
@@ -252,7 +256,7 @@ impl<'a> ExprParser for Parser<'a> {
             }
             let w = self.word()?;
             match w.as_str() {
-                "EXCLUDE_FILE" => self.input_exclusions(&mut spec)?,
+                "EXCLUDE_FILE" => exclude.extend(self.input_exclusions()?),
                 keyword if is_sort_keyword(keyword) && self.peek() == Some(b'(') => {
                     let (chain, names) = sort_group(self, w.clone())?;
                     let kind = section_sort_of(&chain)?;
@@ -261,21 +265,31 @@ impl<'a> ExprParser for Parser<'a> {
                         spec.sort = kind;
                         self.st.spec_flags[InputSpecId::from_u32(rank).index()].1 = kind;
                     }
+                    let exclude = std::mem::take(&mut exclude);
                     for name in names {
                         if name == "COMMON" {
                             spec.common = true;
                         } else {
-                            spec.sections.push(Pattern::parse(&name));
+                            spec.push_section(Pattern::parse(&name), exclude.clone());
                         }
                     }
                 }
-                "COMMON" => spec.common = true,
+                // COMMON is no section pattern here: an exclusion before it
+                // falls back to covering the whole spec.
+                "COMMON" => {
+                    spec.common = true;
+                    spec.exclude.append(&mut exclude);
+                    if !spec.exclude_scope.is_empty() {
+                        let len = spec.exclude.len();
+                        spec.exclude_scope.resize(len, WHOLE_SPEC);
+                    }
+                }
                 // INPUT_SECTION_FLAGS(SHF_MERGE & !SHF_STRINGS): the
                 // patterns after it match only sections with those flags.
                 "INPUT_SECTION_FLAGS" => {
                     self.input_flags(&mut spec)?;
                 }
-                _ => spec.sections.push(Pattern::parse(&w)),
+                _ => spec.push_section(Pattern::parse(&w), std::mem::take(&mut exclude)),
             }
         }
         spec.common |= spec
@@ -285,15 +299,16 @@ impl<'a> ExprParser for Parser<'a> {
         Ok(spec)
     }
 
-    fn input_exclusions(&mut self, spec: &mut InputSpec) -> Result<()> {
+    fn input_exclusions(&mut self) -> Result<Vec<Pattern>> {
         self.expect("(")?;
+        let mut exclude = Vec::new();
         loop {
             self.skip_ws();
             if self.eat(")") {
-                return Ok(());
+                return Ok(exclude);
             }
             if !self.eat(",") {
-                spec.exclude.push(Pattern::parse(&self.word()?));
+                exclude.push(Pattern::parse(&self.word()?));
             }
         }
     }

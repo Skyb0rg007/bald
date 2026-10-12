@@ -6,6 +6,7 @@ fn sections(pattern: &str) -> Sections {
         rank: InputSpecId::from_u32(0),
         file: Pattern::Any,
         exclude: vec![],
+        exclude_scope: vec![],
         sections: vec![Pattern::parse(pattern)],
         common: false,
         keep: false,
