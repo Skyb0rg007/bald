@@ -65,29 +65,11 @@ fn compare_files(
     a: &Contrib<'_>,
     b: &Contrib<'_>,
 ) -> std::cmp::Ordering {
-    if sort == FileSort::None {
-        return std::cmp::Ordering::Equal;
-    }
-    let split = |c: &Contrib<'_>| -> (&str, Option<&str>) {
-        let name = files.get(c.section.file().index()).map_or("", |f| f.name);
-        match name.strip_suffix(')').and_then(|n| n.split_once('(')) {
-            Some((archive, member)) => (archive, Some(member)),
-            None => (name, None),
-        }
-    };
-    let ((fa, ma), (fb, mb)) = (split(a), split(b));
-    let order = fa.cmp(fb).then_with(|| {
-        if ma.is_none() && mb.is_none() {
-            std::cmp::Ordering::Equal
-        } else {
-            ma.unwrap_or(fa).cmp(mb.unwrap_or(fb))
-        }
-    });
-    if sort == FileSort::ByNameReverse {
-        order.reverse()
-    } else {
-        order
-    }
+    bald_layout_script_input_order::compare_file_sources(
+        sort,
+        files.get(a.section.file().index()).copied(),
+        files.get(b.section.file().index()).copied(),
+    )
 }
 
 /// Replay every script section once, at offset zero: an INSERT script keeps

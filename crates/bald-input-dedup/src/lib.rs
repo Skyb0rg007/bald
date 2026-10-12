@@ -60,6 +60,7 @@ mod tests {
         let other_bytes = Box::new([1u8, 2, 3]);
         let first = MemberUnit {
             name: "a(member)",
+            archive_name_len: 0,
             data: first_bytes.as_slice(),
             syms: &[],
             meta: &[],
@@ -67,24 +68,28 @@ mod tests {
         let repeated_name = String::from("a(member)");
         let repeated = MemberUnit {
             name: &repeated_name,
+            archive_name_len: 0,
             data: first_bytes.as_slice(),
             syms: &[],
             meta: &[],
         };
         let alias = MemberUnit {
             name: "alias(member)",
+            archive_name_len: 0,
             data: first_bytes.as_slice(),
             syms: &[],
             meta: &[],
         };
         let different = MemberUnit {
             name: "a(member)",
+            archive_name_len: 0,
             data: other_bytes.as_slice(),
             syms: &[],
             meta: &[],
         };
         let lto = LtoUnit {
             name: "a(member)",
+            archive_name_len: 0,
             data: first_bytes.as_slice(),
             syms: None,
             meta: &[],
@@ -113,6 +118,7 @@ mod tests {
         let data = [1u8, 2];
         let member = MemberUnit {
             name: "a(member)",
+            archive_name_len: 0,
             data: &data,
             syms: &[],
             meta: &[],

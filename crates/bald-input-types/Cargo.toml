@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-origin = { path = "../bald-input-origin" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-section-class = { path = "../bald-section-class" }
 bald-input-relocations = { path = "../bald-input-relocations" }

@@ -515,10 +515,8 @@ pub struct ObjectFile<'link> {
     pub big_endian: bool,
     /// Processor-specific ELF header flags (riscv64: float-ABI + RVC bits).
     pub e_flags: u32,
-    /// This object claims the GNU ABI, which the assembler stamps whenever it
-    /// emits a GNU extension. It has to travel to the output: a reader decodes
-    /// STB_GNU_UNIQUE and STT_GNU_IFUNC only for an object that claims it.
-    pub gnu_osabi: bool,
+    /// Source provenance and the GNU ABI flag used by UNIQUE and IFUNC inputs.
+    pub origin: bald_input_origin::Origin,
     /// Parse-time detection of legacy `.gnu.linkonce.*`, allowing dedup
     /// to skip objects without such sections.
     pub has_linkonce: bool,
@@ -928,16 +926,14 @@ mod tests {
 /// shared object contributing runtime-bound definitions.
 pub enum LoadedFile<'link> {
     Eager(FileRef<'link>),
-    Lazy {
-        name: &'link str,
-        data: &'link [u8],
-        syms: &'link [LazySym<'link>],
-        meta: &'link [GsymMeta],
-    },
+    Lazy(&'link MemberUnit<'link>),
     // Only actual DSOs pay for this allocation. Keeping their metadata out of
     // line avoids widening every ordinary object and archive-member record.
     Dso(Box<bald_dynamic::SharedObject<'link>>),
 }
+const _: [(); 2 * std::mem::size_of::<usize>()] = [(); std::mem::size_of::<LoadedFile<'static>>()];
+#[cfg(target_pointer_width = "64")]
+const _: [(); 328] = [(); std::mem::size_of::<ObjectFile<'static>>()];
 
 /// An input unit produced by path expansion. Expansion is the pass that has
 /// every input's bytes hot in cache (it just read them), so it also does the
@@ -979,6 +975,7 @@ pub struct ExpandedInputs<'link> {
 /// variant makes every move copy the largest variant's size.
 pub struct LtoUnit<'link> {
     pub name: &'link str,
+    pub archive_name_len: u32,
     pub data: &'link [u8],
     /// Linker-visible IR symbol summary for archive reachability: GCC's
     /// `.gnu.lto_.symtab`, or LLVM bitcode's IR symbol table. An unreadable
@@ -994,6 +991,7 @@ pub struct LtoUnit<'link> {
 /// Payload of `RawInput::Member`, arena-boxed for the same reason.
 pub struct MemberUnit<'link> {
     pub name: &'link str,
+    pub archive_name_len: u32,
     pub data: &'link [u8],
     pub syms: &'link [LazySym<'link>],
     pub meta: &'link [GsymMeta],

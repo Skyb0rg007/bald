@@ -1863,6 +1863,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-origin"
+version = "0.1.0"
+
+[[package]]
 name = "bald-input-parse"
 version = "0.1.0"
 dependencies = [
@@ -1985,6 +1989,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-name",
+ "bald-input-origin",
  "bald-input-relocations",
  "bald-input-script",
  "bald-input-storage",

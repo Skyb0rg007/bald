@@ -817,8 +817,13 @@ where
                     if EXTRACTION.spawn_parsed_member(extracted_bytes, data.len()) {
                         spawned.set(true);
                         scope.spawn(move |_| {
-                            if let Some(object) = parsed.fill(storage, member, name, data)
-                                && let Some(analyze) = on_parsed
+                            if let Some(object) = parsed.fill(
+                                storage,
+                                member,
+                                name,
+                                data,
+                                files[member].archive_name_len(),
+                            ) && let Some(analyze) = on_parsed
                             {
                                 analyze(member, object);
                             }

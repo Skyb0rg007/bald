@@ -15,22 +15,28 @@ pub enum ExtractionView<'a, 'link> {
 
 pub trait ExtractionInput<'link>: Sync {
     fn extraction_view(&self) -> ExtractionView<'_, 'link>;
+    fn archive_name_len(&self) -> u32 {
+        0
+    }
 }
 
 impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
+    fn archive_name_len(&self) -> u32 {
+        match self {
+            LoadedFile::Eager(object) => object.origin.archive_name_len(),
+            LoadedFile::Lazy(member) => member.archive_name_len,
+            LoadedFile::Dso(_) => 0,
+        }
+    }
+
     fn extraction_view(&self) -> ExtractionView<'_, 'link> {
         match self {
             LoadedFile::Eager(object) => ExtractionView::Object(object),
-            LoadedFile::Lazy {
-                name,
-                data,
-                syms,
-                meta,
-            } => ExtractionView::Summary {
-                name,
-                data,
-                syms,
-                meta,
+            LoadedFile::Lazy(member) => ExtractionView::Summary {
+                name: member.name,
+                data: member.data,
+                syms: member.syms,
+                meta: member.meta,
                 lazy: true,
             },
             LoadedFile::Dso(dso) => ExtractionView::Dso(dso),
@@ -39,6 +45,15 @@ impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
 }
 
 impl<'link> ExtractionInput<'link> for RawInput<'link> {
+    fn archive_name_len(&self) -> u32 {
+        match self {
+            RawInput::Object(object) => object.origin.archive_name_len(),
+            RawInput::Lto(unit) => unit.archive_name_len,
+            RawInput::Member(unit) => unit.archive_name_len,
+            RawInput::Dso(_) => 0,
+        }
+    }
+
     fn extraction_view(&self) -> ExtractionView<'_, 'link> {
         match self {
             RawInput::Object(object) => ExtractionView::Object(object),

@@ -5,7 +5,18 @@ use std::sync::OnceLock;
 use bald_input_parse::{parse_object, parse_object_prehashed};
 use bald_input_scan::{is_bitcode, scan_elf_member};
 use bald_input_storage::{LinkStorage, par_collect_ok};
-use bald_input_types::{FileRef, GsymMeta, LoadedFile, ObjectFile, RawInput};
+use bald_input_types::{FileRef, GsymMeta, LoadedFile, MemberUnit, ObjectFile, RawInput};
+
+#[inline]
+fn with_archive_origin<'link>(
+    object: &'link mut ObjectFile<'link>,
+    archive_name_len: u32,
+) -> FileRef<'link> {
+    if archive_name_len != 0 {
+        object.origin = object.origin.with_archive_name_len(archive_name_len);
+    }
+    object
+}
 
 /// Convert expanded units into loaded files. Expansion already did the heavy
 /// per-unit work (parse / summarize / DSO parse), so the common case is a
@@ -54,22 +65,23 @@ fn materialize_one<'link>(
                 }
                 // A declined fat LTO member still links via its machine code.
                 let scan = scan_elf_member(storage, name, data)?;
-                Ok(LoadedFile::Lazy {
-                    name,
-                    data,
-                    syms: scan.symbols,
-                    meta: scan.metadata,
-                })
+                Ok(LoadedFile::Lazy(storage.with_arena(|arena| {
+                    arena.boxed(MemberUnit {
+                        name,
+                        archive_name_len: u.archive_name_len,
+                        data,
+                        syms: scan.symbols,
+                        meta: scan.metadata,
+                    })
+                })))
             } else {
-                Ok(LoadedFile::Eager(parse_object(storage, name, data)?))
+                Ok(LoadedFile::Eager(with_archive_origin(
+                    parse_object(storage, name, data)?,
+                    u.archive_name_len,
+                )))
             }
         }
-        RawInput::Member(u) => Ok(LoadedFile::Lazy {
-            name: u.name,
-            data: u.data,
-            syms: u.syms,
-            meta: u.meta,
-        }),
+        RawInput::Member(u) => Ok(LoadedFile::Lazy(u)),
         RawInput::Dso(dso) => Ok(LoadedFile::Dso(dso)),
     }
 }
@@ -120,6 +132,7 @@ impl<'link> PreParsed<'link> {
         idx: usize,
         name: &'link str,
         data: &'link [u8],
+        archive_name_len: u32,
     ) -> Option<&'link ObjectFile<'link>> {
         let parsed = self.0[idx].object.get_or_init(|| {
             match self.0[idx].globals.get().copied() {
@@ -127,7 +140,7 @@ impl<'link> PreParsed<'link> {
                 // Defensive: extraction records metadata before it can spawn.
                 None => parse_object(storage, name, data),
             }
-            .map(|object| &*object)
+            .map(|object| with_archive_origin(object, archive_name_len))
         });
         parsed.as_ref().ok().copied()
     }
@@ -199,37 +212,37 @@ pub fn materialize_pre_indexed<'link>(
     // common object-only link) skips the parallel pass and its barrier.
     // The dense table holds borrows of the arena-resident objects — nothing
     // is moved or copied out of the arena.
-    let indexed: Vec<(usize, FileRef<'link>)> = if objs
-        .iter()
-        .any(|(_, f)| matches!(f, LoadedFile::Lazy { .. }))
-    {
-        par_collect_ok(objs.into_par_iter().map(|(i, f)| {
-            let obj = match f {
-                LoadedFile::Eager(obj) => Ok(obj),
-                // Served from the drain's pipeline when it got there first; the
-                // fallback keeps this correct if the pipeline is off or a slot
-                // was never filled.
-                LoadedFile::Lazy { name, data, .. } => match pre.and_then(|p| p.take(i)) {
-                    Some(r) => r,
-                    None => match pre.and_then(|p| p.globals(i)) {
-                        Some(globals) => parse_object_prehashed(storage, name, data, globals),
-                        // Small archive links keep the original materialize path.
-                        None => parse_object(storage, name, data),
-                    }
-                    .map(|o| &*o),
-                },
-                LoadedFile::Dso(_) => unreachable!(),
-            }?;
-            Ok((i, obj))
-        }))?
-    } else {
-        objs.into_iter()
-            .map(|(i, f)| match f {
-                LoadedFile::Eager(obj) => (i, obj),
-                _ => unreachable!(),
-            })
-            .collect()
-    };
+    let indexed: Vec<(usize, FileRef<'link>)> =
+        if objs.iter().any(|(_, f)| matches!(f, LoadedFile::Lazy(_))) {
+            par_collect_ok(objs.into_par_iter().map(|(i, f)| {
+                let obj = match f {
+                    LoadedFile::Eager(obj) => Ok(obj),
+                    // Served from the drain's pipeline when it got there first; the
+                    // fallback keeps this correct if the pipeline is off or a slot
+                    // was never filled.
+                    LoadedFile::Lazy(member) => match pre.and_then(|p| p.take(i)) {
+                        Some(r) => r,
+                        None => match pre.and_then(|p| p.globals(i)) {
+                            Some(globals) => {
+                                parse_object_prehashed(storage, member.name, member.data, globals)
+                            }
+                            // Small archive links keep the original materialize path.
+                            None => parse_object(storage, member.name, member.data),
+                        }
+                        .map(|o| with_archive_origin(o, member.archive_name_len)),
+                    },
+                    LoadedFile::Dso(_) => unreachable!(),
+                }?;
+                Ok((i, obj))
+            }))?
+        } else {
+            objs.into_iter()
+                .map(|(i, f)| match f {
+                    LoadedFile::Eager(obj) => (i, obj),
+                    _ => unreachable!(),
+                })
+                .collect()
+        };
     Ok(MaterializedInputs::new(indexed, dsos, dso_indices))
 }
 
@@ -269,7 +282,7 @@ pub fn materialize_selected_raw<'link>(
                 RawInput::Member(member) => match pre.and_then(|p| p.take(i)) {
                     Some(result) => result,
                     None => parse_object_prehashed(storage, member.name, member.data, member.meta)
-                        .map(|obj| &*obj),
+                        .map(|obj| with_archive_origin(obj, member.archive_name_len)),
                 },
                 // The driver only selects this path after proving no LTO unit
                 // remains, but keep the failure explicit if that invariant is

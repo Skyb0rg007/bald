@@ -76,7 +76,7 @@ pub fn raw_unit_name<'a>(unit: &'a input::RawInput<'_>) -> &'a str {
 pub fn loaded_unit_name<'a>(file: &'a input::LoadedFile<'_>) -> &'a str {
     match file {
         input::LoadedFile::Eager(obj) => obj.name,
-        input::LoadedFile::Lazy { name, .. } => name,
+        input::LoadedFile::Lazy(member) => member.name,
         input::LoadedFile::Dso(dso) => &dso.name,
     }
 }

@@ -264,10 +264,12 @@ fn lto_unit<'link>(
     data: &'link [u8],
     scan: MemberScan<'link>,
     lazy: bool,
+    archive_name_len: u32,
 ) -> RawInput<'link> {
     RawInput::Lto(storage.with_arena(|arena| {
         arena.boxed(LtoUnit {
             name,
+            archive_name_len,
             data,
             syms: scan.summary_known.then_some(scan.symbols),
             meta: scan.metadata,
@@ -281,14 +283,16 @@ fn lazy_unit<'link>(
     storage: &'link LinkStorage,
     name: &'link str,
     data: &'link [u8],
+    archive_name_len: u32,
 ) -> Result<RawInput<'link>> {
     let scan = scan_member_retained(storage, name, data)?;
     if scan.is_lto {
-        return Ok(lto_unit(storage, name, data, scan, true));
+        return Ok(lto_unit(storage, name, data, scan, true, archive_name_len));
     }
     Ok(RawInput::Member(storage.with_arena(|arena| {
         arena.boxed(MemberUnit {
             name,
+            archive_name_len,
             data,
             syms: scan.symbols,
             meta: scan.metadata,
@@ -303,13 +307,19 @@ fn eager_unit<'link>(
     name: &'link str,
     data: &'link [u8],
     cache_key: Option<Key<'link>>,
+    archive_name_len: u32,
 ) -> Result<RawInput<'link>> {
     Ok(
         match parse_object_or_lto(storage, recorder, name, data, cache_key)? {
-            Some(object) => RawInput::Object(object),
+            Some(object) => {
+                if archive_name_len != 0 {
+                    object.origin = object.origin.with_archive_name_len(archive_name_len);
+                }
+                RawInput::Object(object)
+            }
             None => {
                 let scan = scan_member_retained(storage, name, data)?;
-                lto_unit(storage, name, data, scan, false)
+                lto_unit(storage, name, data, scan, false, archive_name_len)
             }
         },
     )
@@ -329,7 +339,7 @@ fn lazy_object_input<'link>(
     prefer_known_len: bool,
 ) -> Result<RawGroup<'link>> {
     let (data, _) = mmap_input_meta_mode(input_context, Path::new(path), prefer_known_len)?;
-    let unit = lazy_unit(input_context.storage(), path, data)?;
+    let unit = lazy_unit(input_context.storage(), path, data, 0)?;
     Ok(RawGroup::One(unit, data.len() as u64))
 }
 
@@ -536,7 +546,7 @@ fn expand_object<'link>(
         mtime_ns: time.mtime_ns,
         stamp: time.stamp,
     });
-    let unit = eager_unit(input_context.storage(), recorder, path, data, key)?;
+    let unit = eager_unit(input_context.storage(), recorder, path, data, key, 0)?;
     Ok(RawGroup::One(unit, data.len() as u64))
 }
 
@@ -558,6 +568,7 @@ fn expand_archive<'link>(
         data.len(),
         rayon::current_num_threads,
     );
+    let archive_name_len = u32::try_from(path.len()).context("archive path length overflow")?;
     let rlib = path.ends_with(".rlib");
     members
         .into_par_iter()
@@ -565,7 +576,14 @@ fn expand_archive<'link>(
         .map(|member| {
             if whole_archive {
                 let recorder = cache::CacheRecorder::disabled();
-                return eager_unit(storage, recorder, member.name, member.data, None);
+                return eager_unit(
+                    storage,
+                    recorder,
+                    member.name,
+                    member.data,
+                    None,
+                    archive_name_len,
+                );
             }
             // Neither ELF nor bitcode: a README, an empty file, a BSD
             // `__.SYMDEF` index. ld.bfd and mold ignore such members (lld
@@ -575,13 +593,14 @@ fn expand_archive<'link>(
                 return Ok(RawInput::Member(storage.with_arena(|arena| {
                     arena.boxed(MemberUnit {
                         name: member.name,
+                        archive_name_len,
                         data: member.data,
                         syms: &[],
                         meta: &[],
                     })
                 })));
             }
-            lazy_unit(storage, member.name, member.data)
+            lazy_unit(storage, member.name, member.data, archive_name_len)
         })
         .collect::<Result<_>>()
         .map(|units| RawGroup::Many(units, member_bytes))
@@ -723,7 +742,7 @@ fn expand_path<'link>(
             let storage = context.input.storage();
             let scan = scan_member_retained(storage, path, data)?;
             Ok(RawGroup::One(
-                lto_unit(storage, path, data, scan, false),
+                lto_unit(storage, path, data, scan, false, 0),
                 data.len() as u64,
             ))
         }

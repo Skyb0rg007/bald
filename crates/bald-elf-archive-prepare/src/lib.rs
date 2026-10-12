@@ -137,14 +137,14 @@ impl<'link> ArchivePopulation<'link> for LoadedArchivePopulation<'link> {
 
     fn lazy_bytes(unit: &Self::Unit) -> usize {
         match unit {
-            LoadedFile::Lazy { data, .. } => data.len(),
+            LoadedFile::Lazy(member) => member.data.len(),
             _ => 0,
         }
     }
 
     fn lazy_symbols(unit: &Self::Unit) -> Option<&'link [LazySym<'link>]> {
         match unit {
-            LoadedFile::Lazy { syms, .. } => Some(*syms),
+            LoadedFile::Lazy(member) => Some(member.syms),
             _ => None,
         }
     }
@@ -387,17 +387,13 @@ mod tests {
         let metadata: [GsymMeta; 0] = [];
         let member = MemberUnit {
             name: "libsample.a(member.o)",
+            archive_name_len: 11,
             data: b"object bytes",
             syms: &symbols,
             meta: &metadata,
         };
         let raw = RawArchivePopulation(vec![RawInput::Member(&member)]);
-        let loaded = LoadedArchivePopulation(vec![LoadedFile::Lazy {
-            name: member.name,
-            data: member.data,
-            syms: member.syms,
-            meta: member.meta,
-        }]);
+        let loaded = LoadedArchivePopulation(vec![LoadedFile::Lazy(&member)]);
 
         let raw_unit = &raw.units()[0];
         let loaded_unit = &loaded.units()[0];

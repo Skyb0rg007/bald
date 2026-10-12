@@ -8754,3 +8754,171 @@ fn rebuilt_input_sorts_preserve_merged_blocks_and_scope_boundaries() {
         }
     }
 }
+
+#[test]
+fn file_sort_uses_archive_provenance_instead_of_parentheses() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else { return };
+    let mut t = TestDir::new();
+    let names = [("a(z)", "a!"), ("p(z)/leaf", "p!/leaf"), ("α(z)", "α!")];
+    let sorts = [
+        "SORT(*)(.note.*)",
+        "REVERSE(SORT(*))(.note.*)",
+        "SORT(*)(SORT_BY_NAME(.note.*))",
+        "SORT(*)(SORT_BY_ALIGNMENT(.note.*))",
+        "SORT(*)(REVERSE(.note.*))",
+        "REVERSE(SORT(*))(SORT_BY_ALIGNMENT(.note.*))",
+    ];
+    for elf32 in [false, true] {
+        for (case, (left, right)) in names.iter().enumerate() {
+            let mut objects = Vec::new();
+            for (index, (name, power, value)) in [("left_note", 2, 0x22), ("right_note", 6, 0x11)]
+                .iter()
+                .enumerate()
+            {
+                let unique = if index == 0 && case != 1 {
+                    format!(".type {name},@gnu_unique_object\n")
+                } else {
+                    String::new()
+                };
+                let object = t.obj(
+                    &format!("file-origin-{elf32}-{case}-{index}.s"),
+                    &format!(
+                        ".section .note.payload.{name},\"a\",@note\n.p2align {power}\n.globl {name}\n{unique}{name}: .long 4,4,77\n.asciz \"TAG\"\n.long {value}\n"
+                    ),
+                    if elf32 { &["-m32"] } else { &[] },
+                );
+                let path = t.path(&format!(
+                    "origin-{elf32}-{case}/objects/{}",
+                    if index == 0 { left } else { right }
+                ));
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::copy(object, &path).unwrap();
+                objects.push(path);
+            }
+            for mode in [
+                "objects",
+                "start-lib",
+                "archive",
+                "whole",
+                "thin",
+                "thin-whole",
+            ] {
+                let inputs: Vec<_> = if matches!(mode, "objects" | "start-lib") {
+                    objects.clone()
+                } else {
+                    objects
+                        .iter()
+                        .enumerate()
+                        .map(|(index, object)| {
+                            let archive = t.path(&format!(
+                                "origin-{elf32}-{case}/{mode}/{}",
+                                if index == 0 { left } else { right }
+                            ));
+                            std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+                            assert_success(
+                                &std::process::Command::new("ar")
+                                    .arg(if mode.starts_with("thin") {
+                                        "rcsT"
+                                    } else {
+                                        "rcs"
+                                    })
+                                    .arg(&archive)
+                                    .arg(object)
+                                    .output()
+                                    .unwrap(),
+                            );
+                            archive
+                        })
+                        .collect()
+                };
+                for partial in [false, true] {
+                    for generated in [false, true] {
+                        for own in [false, true] {
+                            for subalign in [1, 128] {
+                                for sort in sorts {
+                                    let host = if own { ".note.gnu.build-id" } else { ".host" };
+                                    let script = write_file(
+                                        &t,
+                                        "file-origin.ld",
+                                        format!(
+                                            "SECTIONS {{ {host} 0x9001 : SUBALIGN({subalign}) {{ begin = .; {sort} end = .; BYTE(0x7b); }} .tail : {{ tail = .; BYTE(0x5a); }} /DISCARD/ : {{ *(.text .data .bss) }} }}"
+                                        ),
+                                    );
+                                    let mut expected = None;
+                                    for gnu in [true, false] {
+                                        let output = t.path(if gnu {
+                                            "file-origin-gnu"
+                                        } else {
+                                            "file-origin-bald"
+                                        });
+                                        let mut command = if gnu {
+                                            std::process::Command::new(ld)
+                                        } else {
+                                            std::process::Command::new(
+                                                bald_test_support_base::bald_executable(),
+                                            )
+                                        };
+                                        if elf32 {
+                                            command.args(["-m", "elf_i386"]);
+                                        }
+                                        if partial {
+                                            command.arg("-r");
+                                        }
+                                        if generated {
+                                            command.arg("--build-id=0x01020304");
+                                        }
+                                        command.args([
+                                            "--undefined=left_note",
+                                            "--undefined=right_note",
+                                        ]);
+                                        if mode.ends_with("whole") {
+                                            command.arg("--whole-archive");
+                                        }
+                                        // GNU bfd has no start-lib option. With both roots required,
+                                        // eagerly naming the same objects gives the reference layout.
+                                        if mode == "start-lib" && !gnu {
+                                            command.arg("--start-lib");
+                                        }
+                                        command.args(&inputs);
+                                        if mode == "start-lib" && !gnu {
+                                            command.arg("--end-lib");
+                                        }
+                                        if mode.ends_with("whole") {
+                                            command.arg("--no-whole-archive");
+                                        }
+                                        assert_success(
+                                            &command
+                                                .arg("-T")
+                                                .arg(&script)
+                                                .arg("-o")
+                                                .arg(&output)
+                                                .output()
+                                                .unwrap(),
+                                        );
+                                        let observed = (
+                                            repeated_section_snapshots(&output, host),
+                                            repeated_section_snapshots(&output, ".tail"),
+                                            ["begin", "end", "left_note", "right_note", "tail"]
+                                                .map(|name| sym(&output, name)),
+                                            std::fs::read(&output).unwrap()[7],
+                                        );
+                                        if let Some(reference) = &expected {
+                                            assert_eq!(
+                                                &observed, reference,
+                                                "{elf32} {case} {mode} {partial} {generated} {own} {subalign} {sort}"
+                                            );
+                                        }
+                                        expected = Some(observed);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

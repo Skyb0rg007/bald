@@ -344,6 +344,7 @@ pub fn append_member<'link>(
     raw.push(RawInput::Member(storage.with_arena(|arena| {
         arena.boxed(MemberUnit {
             name: MEMBER_NAME,
+            archive_name_len: 0,
             data,
             syms: scan.symbols,
             meta: scan.metadata,

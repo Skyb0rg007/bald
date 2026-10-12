@@ -48,16 +48,27 @@ fn source_order(key: ScriptInputKey, files: &[FileRef]) -> (usize, usize) {
     }
 }
 
-fn file_order(sort: FileSort, a: &str, b: &str) -> std::cmp::Ordering {
+/// GNU sorts an archive by its path, then by its member's complete name.
+#[inline]
+pub fn compare_file_sources(
+    sort: FileSort,
+    a: Option<FileRef<'_>>,
+    b: Option<FileRef<'_>>,
+) -> std::cmp::Ordering {
     if sort == FileSort::None {
         return std::cmp::Ordering::Equal;
     }
-    fn split(name: &str) -> (&str, &str) {
-        name.strip_suffix(')')
-            .and_then(|n| n.split_once('('))
-            .unwrap_or((name, name))
+    fn split<'link>(file: Option<FileRef<'link>>) -> (&'link str, Option<&'link str>) {
+        file.map_or(("", None), |file| file.origin.file_names(file.name))
     }
-    let order = split(a).cmp(&split(b));
+    let ((an, am), (bn, bm)) = (split(a), split(b));
+    let order = an.cmp(bn).then_with(|| {
+        if am.is_none() && bm.is_none() {
+            std::cmp::Ordering::Equal
+        } else {
+            am.unwrap_or(an).cmp(bm.unwrap_or(bn))
+        }
+    });
     if sort == FileSort::ByNameReverse {
         order.reverse()
     } else {
@@ -109,10 +120,10 @@ fn insert_rebuilt(
                 }
             };
             let other_source = source_order(*candidate, files);
-            let order = file_order(
+            let order = compare_file_sources(
                 group.files,
-                files.get(source.0).map_or("", |file| file.name),
-                files.get(other_source.0).map_or("", |file| file.name),
+                files.get(source.0).copied(),
+                files.get(other_source.0).copied(),
             )
             .then_with(|| {
                 compare_sections(
@@ -203,10 +214,10 @@ pub fn order(
                     if !active_a {
                         return std::cmp::Ordering::Equal;
                     }
-                    file_order(
+                    compare_file_sources(
                         group.files,
-                        files.get(source_a.0).map_or("", |file| file.name),
-                        files.get(source_b.0).map_or("", |file| file.name),
+                        files.get(source_a.0).copied(),
+                        files.get(source_b.0).copied(),
                     )
                     .then_with(|| compare_sections(group.kind, (an, aa), (bn, ba)))
                 })

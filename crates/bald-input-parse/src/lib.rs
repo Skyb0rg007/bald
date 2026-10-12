@@ -868,7 +868,7 @@ fn object_parse_impl<'link>(
             elf32: headers.ehdr.e_ident[EI_WIDENED_ELF32] == ELFCLASS32,
             big_endian: headers.ehdr.e_ident[EI_TRANSCODED_MSB] == ELFDATA2MSB,
             e_flags: headers.ehdr.e_flags,
-            gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
+            origin: (headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU).into(),
             has_linkonce: scan.has_linkonce,
             common_storage: false,
             has_cg_profile: scan.has_cg_profile,

@@ -1,6 +1,7 @@
 use super::*;
 use bald_input_name::NameHashContext;
 use bald_input_types::LoadedFile;
+use bald_input_types::MemberUnit;
 
 /// Members resolved on demand, as small archive sets are, match the eager
 /// parallel resolution large ones take, --wrap renaming included.
@@ -29,20 +30,23 @@ fn on_demand_member_resolution_matches_eager() {
         .iter()
         .map(|name| meta(name))
         .collect();
-    let files = [
-        LoadedFile::Lazy {
+    let members = [
+        MemberUnit {
             name: "a.a(first.o)",
+            archive_name_len: 0,
             data: &[],
             syms: &first_syms,
             meta: &first_meta,
         },
-        LoadedFile::Lazy {
+        MemberUnit {
             name: "a.a(second.o)",
+            archive_name_len: 0,
             data: &[],
             syms: &second_syms,
             meta: &second_meta,
         },
     ];
+    let files = members.each_ref().map(LoadedFile::Lazy);
     let lazy_metadata = [(&first_meta[..], 1), (&second_meta[..], 2)];
     let table = build_lazy_table(keys, &files, &lazy_metadata);
     let rename = |name: &[u8]| (name == b"wrapped").then_some(&b"__wrap_wrapped"[..]);
@@ -99,12 +103,14 @@ fn route_filter_collisions_still_require_keyed_name_identity() {
         h: hash,
         c: confirm,
     }];
-    let files = [LoadedFile::Lazy {
+    let members = [MemberUnit {
         name: "archive(member)",
+        archive_name_len: 0,
         data: &[],
         syms: &symbols,
         meta: &metadata,
     }];
+    let files = members.each_ref().map(LoadedFile::Lazy);
     let table = build_lazy_table(keys, &files, &[(&metadata, 1)]);
     assert!(table.may_contain(hash));
     let hit = table.find_name(keys, &first).unwrap();
@@ -146,20 +152,23 @@ fn shared_shadows_filter_member_references_in_both_resolution_routes() {
     };
     let definitions = metadata(&[b"alpha", b"beta", b"__wrap_wrapped"]);
     let references = metadata(&[b"alpha", b"beta", b"wrapped", b"alpha"]);
-    let files = [
-        LoadedFile::Lazy {
+    let members = [
+        MemberUnit {
             name: "a.a",
+            archive_name_len: 0,
             data: &[],
             syms: &providers,
             meta: &definitions,
         },
-        LoadedFile::Lazy {
+        MemberUnit {
             name: "b.a",
+            archive_name_len: 0,
             data: &[],
             syms: &users,
             meta: &references,
         },
     ];
+    let files = members.each_ref().map(LoadedFile::Lazy);
     let lazy_metadata = [(&definitions[..], 3), (&references[..], 1)];
     let table = build_lazy_table(keys, &files, &lazy_metadata);
     let mut shadows = DsoShadows::default();

@@ -1,7 +1,7 @@
 //! Speculative draining must extract exactly what the serial drain does.
 
 use bald_input_name::NameHashContext;
-use bald_input_types::{GsymMeta, LazySym, LoadedFile};
+use bald_input_types::{GsymMeta, LazySym, LoadedFile, MemberUnit};
 use bald_resolve_extract_drain::{DrainState, QueueEntry, drain_with_threshold};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{EntryRef, LazyTable, build_lazy_table};
@@ -83,16 +83,18 @@ fn run(
         .iter()
         .map(|member| member.iter().map(|&(_, symbol)| meta_of(symbol)).collect())
         .collect();
-    let files: Vec<LoadedFile> = syms
+    let input_members: Vec<MemberUnit> = syms
         .iter()
         .zip(&metas)
-        .map(|(syms, meta)| LoadedFile::Lazy {
+        .map(|(syms, meta)| MemberUnit {
             name: "member",
+            archive_name_len: 0,
             data: &[],
             syms,
             meta,
         })
         .collect();
+    let files: Vec<LoadedFile> = input_members.iter().map(LoadedFile::Lazy).collect();
     let lazy_metadata: Vec<(&[GsymMeta], usize)> = metas
         .iter()
         .map(|meta| (meta.as_slice(), meta.len()))
