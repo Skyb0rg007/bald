@@ -107,17 +107,20 @@ fn patch_links_leave_hard_link_peers_alone() {
         "patched through a hard link"
     );
 
-    // A full link would not keep an unusual executable mode in place either.
     use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let normal_mode = std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777;
+    // Toggle a bit so the mode is unusual even under umask 077, where a
+    // normal full link already creates 0700.
+    let unusual_mode = normal_mode ^ 0o001;
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(unusual_mode)).unwrap();
     let before = std::fs::read(&exe).unwrap();
     edit_value(&t, 0x2b, 0x2c);
     let (exe, out) = t.link(&["--no-fork", "--stats"]);
     assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(0x2c));
     let mode = std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777;
-    assert_ne!(
-        mode, 0o700,
+    assert_eq!(
+        mode, normal_mode,
         "patched an output whose mode a full link replaces"
     );
     assert_ne!(before, std::fs::read(&exe).unwrap());
