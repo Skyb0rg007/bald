@@ -3,7 +3,7 @@
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER};
+use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER, STT_OBJECT};
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_input_storage::LinkStorage;
@@ -242,20 +242,48 @@ fn dynamic_reference_roots(
 ) -> Vec<InputSectionId> {
     globals
         .par_iter()
-        .filter_map(|&global| {
-            let g = &resolution.globals[global?.index()];
-            let Definition::Section(r) = g.def else {
-                return None;
-            };
-            if !matches!(g.visibility(), 0 | 3) {
-                return None;
-            }
-            let obj = &files[r.file.index()];
-            let si = obj.sym_real_section(r.sym.index())?;
-            (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0)
-                .then_some(InputSectionId::new(r.file, si))
-        })
+        .filter_map(|&global| export_root(files, &resolution.globals[global?.index()], None))
         .collect()
+}
+
+/// An executable also exports what `--dynamic-list` and
+/// `--export-dynamic-symbol` name (data, for `--dynamic-list-data`), so
+/// GNU ld and lld keep those definitions too. Scanned only when one is given.
+fn dynamic_list_roots(
+    files: &[FileRef],
+    resolution: &Resolution,
+    list: &bald_version_script::DynamicList,
+) -> Vec<InputSectionId> {
+    resolution
+        .globals
+        .par_iter()
+        .filter_map(|g| export_root(files, g, Some(list)))
+        .collect()
+}
+
+/// The allocated section of a default/protected definition, if `list` (when
+/// given) names it.
+fn export_root(
+    files: &[FileRef],
+    g: &bald_resolve_types::Global,
+    list: Option<&bald_version_script::DynamicList>,
+) -> Option<InputSectionId> {
+    let Definition::Section(r) = g.def else {
+        return None;
+    };
+    if !matches!(g.visibility(), 0 | 3) {
+        return None;
+    }
+    let obj = &files[r.file.index()];
+    if let Some(list) = list {
+        let is_data = obj.symbols.get(r.sym.index())?.sym_type() == STT_OBJECT;
+        if !list.matches(g.name, is_data) {
+            return None;
+        }
+    }
+    let si = obj.sym_real_section(r.sym.index())?;
+    (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0)
+        .then_some(InputSectionId::new(r.file, si))
 }
 
 /// Mark state carried across the staged (resolve-overlapped) gc:
@@ -786,6 +814,8 @@ pub struct GcInputs<'a, 'link> {
     /// exports an executable must keep (`malloc` that libc calls back into).
     pub dynamic_globals: &'a [Option<GlobalId>],
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    /// `--dynamic-list`/`--export-dynamic-symbol`: roots without `keep_exported`.
+    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
     /// `-z start-stop-gc`: `__start_`/`__stop_` references keep nothing.
     pub start_stop_gc: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
@@ -832,6 +862,7 @@ pub fn gc_finish<'link>(
         keep_exported,
         dynamic_globals,
         version_script,
+        dynamic_list,
         start_stop_gc,
         script,
     } = inputs;
@@ -848,7 +879,11 @@ pub fn gc_finish<'link>(
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)
     } else {
-        dynamic_reference_roots(files, resolution, dynamic_globals)
+        let mut roots = dynamic_reference_roots(files, resolution, dynamic_globals);
+        if let Some(list) = dynamic_list {
+            roots.extend(dynamic_list_roots(files, resolution, list));
+        }
+        roots
     };
     if let Some(sc) = script {
         late_roots.extend(script_keep_roots(files, sc));

@@ -37,6 +37,7 @@ pub struct GcOptions<'a> {
     pub entry: &'a str,
     pub keep_exported: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
     /// `-z start-stop-gc`: no `__start_`/`__stop_` GC roots.
     pub start_stop_gc: bool,
     pub print_collected_sections: bool,
@@ -509,6 +510,7 @@ fn gc_inputs<'a, 'link>(
         keep_exported: options.keep_exported,
         dynamic_globals,
         version_script: options.version_script,
+        dynamic_list: options.dynamic_list,
         start_stop_gc: options.start_stop_gc,
         script: options.script,
     }

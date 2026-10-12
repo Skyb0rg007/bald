@@ -1291,3 +1291,42 @@ fn export_dynamic_roots_nothing_without_a_dynamic_symbol_table() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("missing"));
     }
 }
+
+/// --export-dynamic-symbol (globs too) and --dynamic-list export their names
+/// from an executable, so --gc-sections keeps their sections, as in GNU ld
+/// and lld, rather than exporting a collected one as an absolute zero.
+#[test]
+fn dynamic_list_exports_are_gc_roots_in_an_executable() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "exports.s",
+        ".section .text._start,\"ax\"\n.globl _start\n_start:\n mov $60, %eax\n xor %edi, %edi\n syscall\n\
+         .section .text.keepe,\"ax\"\n.globl keepe\n.type keepe,@function\nkeepe:\n ret\n\
+         .section .text.keepu,\"ax\"\n.globl keepu\n.type keepu,@function\nkeepu:\n ret\n\
+         .section .text.drop,\"ax\"\n.globl drop\n.type drop,@function\ndrop:\n ret\n",
+        &[],
+    );
+    let list = t.path("exports.list");
+    std::fs::write(&list, "{ keepe; };\n").unwrap();
+    let list = format!("--dynamic-list={}", list.display());
+    for (option, kept) in [
+        ("--export-dynamic-symbol=keepe", &["keepe"][..]),
+        ("--export-dynamic-symbol=keep*", &["keepe", "keepu"]),
+        (list.as_str(), &["keepe"]),
+    ] {
+        let exe = t.link_ok(&["-pie", "--gc-sections", option]);
+        let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &exe);
+        for name in kept {
+            let line = dynsyms
+                .lines()
+                .find(|line| line.split_whitespace().last() == Some(*name))
+                .unwrap_or_else(|| panic!("{option}: {name} not exported:\n{dynsyms}"));
+            assert!(!line.contains(" ABS "), "{option}: {name} lost its section: {line}");
+        }
+        assert!(!dynsyms.contains(" drop"), "{option}: drop exported:\n{dynsyms}");
+    }
+}

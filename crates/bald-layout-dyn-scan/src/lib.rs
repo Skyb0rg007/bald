@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf_types::{Arch, SHT_NOBITS, STB_WEAK, STT_GNU_IFUNC, STT_OBJECT};
 use bald_input_name::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{FileId, FileRef, GlobalId};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionFold};
 use bald_layout_dyn_common::split_symver;
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
@@ -92,6 +92,46 @@ pub struct ScanPrepare {
     has_interposable: bool,
     has_absolute: bool,
     has_ifuncs: bool,
+}
+
+impl ScanPrepare {
+    /// An executable without --export-dynamic exports what a shared library
+    /// or a dynamic list names, and --gc-sections roots exactly those
+    /// definitions. Refuse one it collected anyway rather than export it as
+    /// an absolute zero. (An ICF fold is no collection: the symbol moves to
+    /// its representative.)
+    pub fn check_collected_exports(
+        &self,
+        files: &[FileRef],
+        resolution: &Resolution,
+        discarded: &[Option<Vec<bool>>],
+        folds: &[SectionFold],
+    ) -> Result<()> {
+        for &gidx in &self.exports {
+            let g = &resolution.globals[gidx.index()];
+            let Definition::Section(r) = g.def else {
+                continue;
+            };
+            let obj = &files[r.file.index()];
+            let Some(section) = obj.sym_real_section(r.sym.index()) else {
+                continue;
+            };
+            let id = InputSectionId::new(r.file, section);
+            if discarded[r.file.index()]
+                .as_ref()
+                .is_some_and(|mask| mask.get(section.index()) == Some(&true))
+                && !folds.iter().any(|fold| fold.removed() == id)
+            {
+                return Err(bald_error::internal(format!(
+                    "exported symbol {} is defined in {}({}), which --gc-sections collected",
+                    String::from_utf8_lossy(g.name),
+                    obj.name,
+                    String::from_utf8_lossy(obj.section_name(&obj.sections[section.index()]))
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 pub fn scan_prepare(
