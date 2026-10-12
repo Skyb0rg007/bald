@@ -48,7 +48,7 @@ pub(super) fn apply_aarch64<const BE: bool>(
         resolution,
         layout,
         rela,
-        shared_dyn,
+        shared_dyn: _,
         off,
         rtype,
         sym_idx,
@@ -89,21 +89,10 @@ pub(super) fn apply_aarch64<const BE: bool>(
         _ => None,
     };
 
-    // Calls to preemptible exports route through the PLT. Calls beyond the
+    // The caller has resolved preemptible PLT targets. Calls beyond the
     // architectural branch range route through a layout-created veneer.
     let branch = matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26);
     let (mut branch_symbol, mut branch_addend) = (symbol, addend);
-    if branch
-        && let Some(dynamic) = shared_dyn
-        && sym_idx >= obj.first_global
-    {
-        let global =
-            resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
-        if let Some(address) = dynamic.preemptible_plt(layout.outsecs, global) {
-            branch_symbol = address as i64;
-            branch_addend = 0;
-        }
-    }
     let in_branch_range = |target: u64| {
         let distance = (target as i64).wrapping_sub(place);
         (-(1 << 27)..(1 << 27)).contains(&distance) && distance & 3 == 0

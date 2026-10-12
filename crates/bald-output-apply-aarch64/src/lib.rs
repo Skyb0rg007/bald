@@ -30,9 +30,47 @@ use bald_output_apply_util::{read32, write32};
 
 pub mod tlsgd;
 
+#[cfg(test)]
+mod tests;
+
 /// Set bits `lsb..lsb + width` of the instruction at `off` to `value`.
+#[inline(always)]
 pub(crate) fn patch_at(dst: &mut [u8], off: usize, lsb: u32, width: u32, value: u32) {
     write32(dst, off, patch(read32(dst, off), lsb, width, value));
+}
+
+/// Encode a CONDBR19 or TSTBR14 displacement, preserving opcode bits.
+#[inline(always)]
+pub fn short_branch(
+    dst: &mut [u8],
+    off: usize,
+    displacement: i64,
+    conditional: bool,
+    err: &(impl Fn(&str) -> anyhow::Error + ?Sized),
+) -> Result<()> {
+    if off.checked_add(4).is_none_or(|end| end > dst.len()) {
+        return Err(err("has out-of-bounds offset"));
+    }
+    let limit = if conditional { 1 << 20 } else { 1 << 15 };
+    if displacement & 3 != 0 || !(-limit..limit).contains(&displacement) {
+        return Err(err(if conditional {
+            "conditional branch out of ±1MB range"
+        } else {
+            "test-branch out of ±32KB range"
+        }));
+    }
+    let mask = if conditional {
+        0x00ff_ffe0
+    } else {
+        0x0007_ffe0
+    };
+    let instruction = read32(dst, off);
+    write32(
+        dst,
+        off,
+        (instruction & !mask) | ((displacement as u32) << 3 & mask),
+    );
+    Ok(())
 }
 
 /// Values used to apply one AArch64 relocation.
@@ -95,17 +133,24 @@ pub fn apply<const BE: bool>(
             }
             put16::<BE>(&mut dst[off..], sa as u16);
         }
-        R_AARCH64_PREL64 => put64::<BE>(&mut dst[off..], (sa - p) as u64),
+        R_AARCH64_PREL64 => {
+            // Check the full field here, keeping ordinary instructions'
+            // common four-byte bounds path unchanged.
+            if off.checked_add(8).is_none_or(|end| end > dst.len()) {
+                return Err(err("has out-of-bounds offset"));
+            }
+            put64::<BE>(&mut dst[off..], (sa - p) as u64);
+        }
         R_AARCH64_PREL32 => {
             let v = sa - p;
-            if v < i32::MIN as i64 || v > u32::MAX as i64 {
+            if i32::try_from(v).is_err() {
                 return Err(err("out of range for PREL32"));
             }
             put32::<BE>(&mut dst[off..], v as u32);
         }
         R_AARCH64_PREL16 => {
             let v = sa - p;
-            if v < i16::MIN as i64 || v > u16::MAX as i64 {
+            if i16::try_from(v).is_err() {
                 return Err(err("out of range for PREL16"));
             }
             put16::<BE>(&mut dst[off..], v as u16);
@@ -283,21 +328,10 @@ pub fn apply<const BE: bool>(
                 write32(dst, off, patch(insn, 0, 26, (v >> 2) as u32));
             }
         }
-        // B.cond / CBZ: 19-bit word offset at bits 23:5 (±1MB).
-        R_AARCH64_CONDBR19 => {
-            let v = sa - p;
-            if v & 0x3 != 0 || !(-(1 << 20)..(1 << 20)).contains(&v) {
-                return Err(err("conditional branch out of ±1MB range"));
-            }
-            patch_at(dst, off, 5, 19, (v >> 2) as u32);
-        }
-        // TBZ/TBNZ: 14-bit word offset at bits 18:5 (±32KB).
-        R_AARCH64_TSTBR14 => {
-            let v = sa - p;
-            if v & 0x3 != 0 || !(-(1 << 15)..(1 << 15)).contains(&v) {
-                return Err(err("test-branch out of ±32KB range"));
-            }
-            patch_at(dst, off, 5, 14, (v >> 2) as u32);
+        // Both short branches start their word-scaled immediate at bit 5.
+        // One dispatch path keeps mixed CONDBR19/TSTBR14 streams predictable.
+        R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14 => {
+            short_branch(dst, off, sa - p, rtype == R_AARCH64_CONDBR19, err)?;
         }
         // MOVZ/MOVK: 16-bit slice at bits 20:5. _NC variants skip the range
         // check; the checked forms verify the value fits the slices below.

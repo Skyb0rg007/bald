@@ -31,16 +31,54 @@ use bald_elf_loongarch::{
     d5k16, d10k16, hi20, higher20, highest12, is_jirl, j20, k12, k16, rd, rtype_name, with_rj,
 };
 use bald_elf_types::{STB_WEAK, STT_SECTION, STT_TLS};
-use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
+use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::{read32, write32};
 use bald_reloc_scan_loongarch64::{REBASE_GOT_TO_ADDI, TlsDescForm, tlsdesc_form};
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{Definition, Resolution};
 
+#[inline(always)]
 fn patch32(b: &mut [u8], o: usize, f: impl FnOnce(u32) -> u32) {
-    let v = f(read32(b, o));
-    write32(b, o, v);
+    let field = &mut b[o..o + 4];
+    let v = f(u32::from_le_bytes(field.try_into().unwrap()));
+    field.copy_from_slice(&v.to_le_bytes());
+}
+
+struct Calls<'a, 'layout, 'link> {
+    first_global: usize,
+    globals: &'a [GlobalId],
+    resolution: &'a Resolution<'link>,
+    layout: &'a RelocationLayout<'layout, 'link>,
+    cached: (usize, Option<u64>),
+}
+
+impl Calls<'_, '_, '_> {
+    #[inline(always)]
+    fn address(&mut self, sym: usize, value: u64, addend: i64) -> u64 {
+        if sym < self.first_global {
+            return value;
+        }
+        if self.cached.0 != sym {
+            self.cached = (sym, None);
+            if let Some(dynamic) = self.layout.dynamic.as_ref() {
+                let g = self.globals[sym - self.first_global];
+                self.cached.1 = if dynamic.shared {
+                    dynamic.preemptible_plt(self.layout.outsecs, g)
+                } else if matches!(
+                    self.resolution.globals[g.index()].def,
+                    Definition::WeakUndef
+                ) {
+                    dynamic.plt_addr(self.layout.outsecs, g)
+                } else {
+                    None
+                };
+            }
+        }
+        self.cached
+            .1
+            .map_or(value, |plt| plt.wrapping_add_signed(addend))
+    }
 }
 
 #[inline]
@@ -165,6 +203,13 @@ pub fn apply_section<'link>(
     };
 
     let mut i = 0;
+    let mut calls = Calls {
+        first_global: obj.first_global,
+        globals: resolution.file_globals[file.index()],
+        resolution,
+        layout,
+        cached: (usize::MAX, None),
+    };
     while i < relas.len() {
         let rela = &relas[i];
         i += 1;
@@ -258,46 +303,58 @@ pub fn apply_section<'link>(
             (value, a)
         };
         let sa = s.wrapping_add_signed(a);
-        // Calls reach a preemptible export of this library through its PLT
-        // entry, so the loader can interpose it.
-        let call = || -> u64 {
-            if let Some(dynamic) = layout.dynamic.as_ref()
-                && dynamic.shared
-                && sym >= obj.first_global
-            {
-                let g = resolution.file_globals[file.index()][sym - obj.first_global];
-                if let Some(plt) = dynamic.preemptible_plt(layout.outsecs, g) {
-                    return plt.wrapping_add_signed(a);
+        // Only branches use the cached PLT address; address fields retain S.
+        if matches!(
+            rtype,
+            R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL36
+        ) {
+            let d = calls.address(sym, sa, a).wrapping_sub(p) as i64;
+            let in_range = match rtype {
+                R_LARCH_B16 => fits(d, 18),
+                R_LARCH_B21 => fits(d, 23),
+                R_LARCH_CALL36 if !removed => {
+                    (-(1i64 << 37) - 0x2_0000..(1i64 << 37) - 0x2_0000).contains(&d)
                 }
-            }
-            sa
-        };
-        let branch = |value: u64, bits: u32| -> Result<i64> {
-            let d = value.wrapping_sub(p) as i64;
-            if !weak_undef && !fits(d, bits) {
+                _ => fits(d, 28),
+            };
+            if !weak_undef && !in_range {
                 return Err(err("is out of branch range"));
             }
             if d & 3 != 0 {
                 return Err(err("targets a misaligned address"));
             }
-            Ok(d)
-        };
+            let low = (d >> 2) as u64;
+            match rtype {
+                R_LARCH_B16 => patch32(dst, off, |w| k16(w, low)),
+                R_LARCH_B21 => patch32(dst, off, |w| d5k16(w, low)),
+                R_LARCH_B26 => patch32(dst, off, |w| d10k16(w, low)),
+                R_LARCH_CALL36 if removed => {
+                    let Some(jirl) = input
+                        .get(rela.r_offset as usize + 4..)
+                        .and_then(|b| b.first_chunk::<4>())
+                    else {
+                        return Err(err("has out-of-bounds offset"));
+                    };
+                    let op = if rd(u32::from_le_bytes(*jirl)) == 0 {
+                        B
+                    } else {
+                        BL
+                    };
+                    write32(dst, off, d10k16(op, low));
+                }
+                _ => {
+                    patch32(dst, off, |w| {
+                        j20(w, (d.wrapping_add(0x2_0000) >> 18) as u64)
+                    });
+                    patch32(dst, off + 4, |w| k16(w, low));
+                }
+            }
+            continue;
+        }
         let desc = || tlsdesc_form(layout.shared, interposable(sym));
         match rtype {
             R_LARCH_32 => write32(dst, off, sa as u32),
             R_LARCH_64 => dst[off..off + 8].copy_from_slice(&sa.to_le_bytes()),
-            R_LARCH_B16 => {
-                let d = branch(sa, 18)?;
-                patch32(dst, off, |w| k16(w, (d >> 2) as u64));
-            }
-            R_LARCH_B21 => {
-                let d = branch(sa, 23)?;
-                patch32(dst, off, |w| d5k16(w, (d >> 2) as u64));
-            }
-            R_LARCH_B26 => {
-                let d = branch(call(), 28)?;
-                patch32(dst, off, |w| d10k16(w, (d >> 2) as u64));
-            }
             R_LARCH_ABS_LO12 => patch32(dst, off, |w| k12(w, sa)),
             // `lu12i.w` sign-extends: without `lu32i.d`/`lu52i.d` after
             // it, the address must fit 32 bits signed.
@@ -512,32 +569,6 @@ pub fn apply_section<'link>(
             }
             R_LARCH_64_PCREL => {
                 dst[off..off + 8].copy_from_slice(&sa.wrapping_sub(p).to_le_bytes())
-            }
-            // `pcaddu18i` + `jirl` whose `pcaddu18i` the planner deleted:
-            // the `jirl` that moved here becomes `b` or `bl`, by whether it
-            // linked a return address.
-            R_LARCH_CALL36 if removed => {
-                let d = branch(call(), 28)?;
-                let Some(jirl) = input
-                    .get(rela.r_offset as usize + 4..)
-                    .and_then(|b| b.first_chunk::<4>())
-                else {
-                    return Err(err("has out-of-bounds offset"));
-                };
-                let jirl = u32::from_le_bytes(*jirl);
-                let op = if rd(jirl) == 0 { B } else { BL };
-                write32(dst, off, d10k16(op, (d >> 2) as u64));
-            }
-            R_LARCH_CALL36 => {
-                let d = call().wrapping_sub(p) as i64;
-                if !weak_undef && !(-(1i64 << 37) - 0x2_0000..(1i64 << 37) - 0x2_0000).contains(&d)
-                {
-                    return Err(err("is out of branch range"));
-                }
-                patch32(dst, off, |w| {
-                    j20(w, (d.wrapping_add(0x2_0000) >> 18) as u64)
-                });
-                patch32(dst, off + 4, |w| k16(w, (d >> 2) as u64));
             }
             // TLS descriptors: `pcalau12i`/`addi.d` build the descriptor's
             // address, `ld.d`/`jirl` call its resolver. Mold's rewrites, in
