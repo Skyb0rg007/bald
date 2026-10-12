@@ -251,6 +251,16 @@ against each, 2.078 and 2.818 non-LTO.
 
 ### Large C++ (Mold README corpus)
 
+A [Linux ARM prefetch follow-up](scripts/results/arm-prefetch-2026-10-12/README.md)
+reduces LibreOffice release fresh/fork time another **2.7% against incumbent
+Bald**; the same-session Mold/Bald ratio is **1.225** (18.4% less time).
+A fixed 24-round, sixteen-case qualification establishes nine incumbent wins,
+zero incumbent losses, and sixteen Mold wins after Holm adjustment. Structural,
+stability and poisoned-reuse checks pass, with no false A/A verdicts.
+Applications were not executed. EPYC and Ryzen loaded code/data are identical;
+Apple ARM keeps its original path. This focused run does not replace the
+previous full-suite geomean.
+
 A [focused LibreOffice follow-up](scripts/results/arm-lo-2026-10-12/README.md)
 closes the remaining Linux ARM fresh/fork case: **1.155 Mold/Bald**, or
 **13.4% less caller link time**, and **11.8% less time than incumbent Bald**.
