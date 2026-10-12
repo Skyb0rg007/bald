@@ -335,13 +335,23 @@ pub fn apply<const BE: bool>(
         }
         // MOVZ/MOVK: 16-bit slice at bits 20:5. _NC variants skip the range
         // check; the checked forms verify the value fits the slices below.
+        // The checked limits are unsigned: S + A < 2^16, 2^32, 2^48.
         R_AARCH64_MOVW_UABS_G0 | R_AARCH64_MOVW_UABS_G0_NC => {
+            if rtype == R_AARCH64_MOVW_UABS_G0 && sa as u64 >= 1 << 16 {
+                return Err(err("out of range for MOVW_UABS_G0"));
+            }
             patch_at(dst, off, 5, 16, (sa & 0xffff) as u32);
         }
         R_AARCH64_MOVW_UABS_G1 | R_AARCH64_MOVW_UABS_G1_NC => {
+            if rtype == R_AARCH64_MOVW_UABS_G1 && sa as u64 >= 1 << 32 {
+                return Err(err("out of range for MOVW_UABS_G1"));
+            }
             patch_at(dst, off, 5, 16, ((sa >> 16) & 0xffff) as u32);
         }
         R_AARCH64_MOVW_UABS_G2 | R_AARCH64_MOVW_UABS_G2_NC => {
+            if rtype == R_AARCH64_MOVW_UABS_G2 && sa as u64 >= 1 << 48 {
+                return Err(err("out of range for MOVW_UABS_G2"));
+            }
             patch_at(dst, off, 5, 16, ((sa >> 32) & 0xffff) as u32);
         }
         R_AARCH64_MOVW_UABS_G3 => {

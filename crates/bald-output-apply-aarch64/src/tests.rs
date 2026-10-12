@@ -1,7 +1,9 @@
 use super::{ApplyInput, apply};
 use bald_elf_byteorder::{get16, get32, get64};
 use bald_elf_types::{
-    R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64,
+    R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_MOVW_UABS_G0, R_AARCH64_MOVW_UABS_G0_NC,
+    R_AARCH64_MOVW_UABS_G1, R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2,
+    R_AARCH64_MOVW_UABS_G2_NC, R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64,
 };
 
 fn input(rtype: u32, value: i64) -> ApplyInput {
@@ -72,4 +74,34 @@ fn little_endian_relative_fields_use_signed_ranges_and_complete_storage() {
 #[test]
 fn big_endian_relative_fields_use_signed_ranges_and_complete_storage() {
     check::<true>();
+}
+
+#[test]
+fn checked_movw_uabs_forms_reject_values_beyond_their_group() {
+    let groups = [
+        (R_AARCH64_MOVW_UABS_G0, R_AARCH64_MOVW_UABS_G0_NC, 16),
+        (R_AARCH64_MOVW_UABS_G1, R_AARCH64_MOVW_UABS_G1_NC, 32),
+        (R_AARCH64_MOVW_UABS_G2, R_AARCH64_MOVW_UABS_G2_NC, 48),
+    ];
+    for (checked, unchecked, bits) in groups {
+        let limit = 1i64 << bits;
+        for value in [0, limit - 1, limit, -1] {
+            let run = |rtype| {
+                // movz x0, #0
+                let mut bytes = 0xd280_0000u32.to_le_bytes();
+                apply::<false>(&mut bytes, input(rtype, value), &|s| {
+                    anyhow::anyhow!(s.to_owned())
+                })
+                .map(|()| u32::from_le_bytes(bytes))
+            };
+            let in_range = (0..limit).contains(&value);
+            assert_eq!(run(checked).is_ok(), in_range, "{checked} {value}");
+            let insn = run(unchecked).unwrap();
+            let slice = (value >> (bits - 16)) as u32 & 0xffff;
+            assert_eq!(insn, 0xd280_0000 | slice << 5);
+            if in_range {
+                assert_eq!(run(checked).unwrap(), insn);
+            }
+        }
+    }
 }
