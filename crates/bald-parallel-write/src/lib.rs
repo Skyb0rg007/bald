@@ -435,13 +435,37 @@ pub fn prefetch_read<T: ?Sized>(value: &T) {
         use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
         _mm_prefetch((value as *const T).cast::<i8>(), _MM_HINT_T0);
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    // SAFETY: PRFM is a non-faulting cache hint for a live reference. It
+    // neither loads a value nor changes the referenced memory.
+    unsafe {
+        core::arch::asm!(
+            "prfm pldl1keep, [{address}]",
+            address = in(reg) (value as *const T).cast::<u8>(),
+            options(nostack, preserves_flags, readonly),
+        );
+    }
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        all(target_os = "linux", target_arch = "aarch64")
+    )))]
     let _ = value;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefetch_preserves_live_empty_and_unsized_values() {
+        prefetch_read(&());
+        prefetch_read(&[] as &[u8]);
+        prefetch_read("");
+        let value = [123_u64, 456];
+        prefetch_read(&value);
+        prefetch_read(&value[..]);
+        assert_eq!(value, [123, 456]);
+    }
 
     #[test]
     fn par_flatten_preserves_order_and_moves_owned_values() {
