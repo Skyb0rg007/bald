@@ -101,6 +101,9 @@ pub enum Kind {
     StructuredBinding,
     /// A friend declaration's name, printed with `[friend]`.
     Friend,
+    /// `u <source-name> <template-args>`: a vendor extended expression,
+    /// `left` the name and `right` the arguments.
+    VendorExpr,
     /// A module (`left` the enclosing one, if dotted) and its next `right`
     /// source name; a partition prints with `:`.
     ModuleName,

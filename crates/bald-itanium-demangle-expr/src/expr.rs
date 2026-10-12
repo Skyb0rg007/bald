@@ -50,6 +50,12 @@ fn expression_2(p: &mut Parser<'_>) -> R<Id> {
             }
             Some(name)
         }
+        (b'u', _) => {
+            p.pos += 1;
+            let name = p.source_name()?;
+            let args = p.template_args_1()?;
+            Some(p.add(Kind::VendorExpr, Some(name), Some(args)))
+        }
         (b'i' | b't', b'l') => {
             p.pos += 2;
             let ty = if c == b't' { Some(p.ty()?) } else { None };

@@ -259,6 +259,33 @@ fn designated_initializers_match_libiberty() {
     }
 }
 
+/// Vendor extended expressions (`u <source-name> <template-args>`) print
+/// as a call, as libiberty prints them.
+#[test]
+fn vendor_expressions_match_libiberty() {
+    for (mangled, expected) in [
+        (
+            "_Z1fIiEvDTu11__alignof__T_EE",
+            "void f<int>(decltype (__alignof__(int)))",
+        ),
+        (
+            "_Z1fIiEvDTu11__alignof__XtlT_EEEE",
+            "void f<int>(decltype (__alignof__(int{})))",
+        ),
+        (
+            "_Z1fIiEvDTu9__builtinEE",
+            "void f<int>(decltype (__builtin()))",
+        ),
+        (
+            "_Z1fIiEvDTu3fooiLi1EXfp_EEE",
+            "void f<int>(decltype (foo(int, 1, {parm#1})))",
+        ),
+        ("_Z1fIiE1AIXu3fooT_EEEv", "A<foo(int)> f<int>()"),
+    ] {
+        assert_eq!(demangle(mangled), expected, "{mangled}");
+    }
+}
+
 /// Mutations of real names never panic or hang, and pathologically deep or
 /// self-referencing names fail on a small stack instead of overflowing it.
 #[test]

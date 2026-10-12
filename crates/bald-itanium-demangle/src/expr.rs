@@ -68,6 +68,12 @@ pub(crate) fn expression(p: &mut Printer<'_, '_>, id: Id) {
                 }
             }
         }
+        Kind::VendorExpr => {
+            p.comp(node.left);
+            p.c(b'(');
+            p.comp(node.right);
+            p.c(b')');
+        }
         Kind::FunctionParam => {
             if node.num == 0 {
                 p.s("this");
