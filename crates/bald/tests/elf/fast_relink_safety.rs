@@ -341,6 +341,19 @@ fn renamed_inputs_whose_names_reach_the_output_relink() {
     )
     .unwrap();
     assert_rename_relinks(&mut t, &["-T", script.to_str().unwrap()], "a.o", "b.o");
+
+    // `.ctors` folds into `.init_array` except in crtbegin/crtend, whose
+    // list terminators keep their own section: renaming into or out of that
+    // set reroutes it.
+    for (from, to) in [("legacy.o", "crtend.o"), ("crtend.o", "legacy.o")] {
+        let mut t = fast_objects();
+        t.compile(
+            &from.replace(".o", ".s"),
+            ".section .ctors,\"aw\",@progbits\n.quad 0x1122334455667788\n",
+            &[],
+        );
+        assert_rename_relinks(&mut t, &[], from, to);
+    }
 }
 
 #[test]

@@ -1352,6 +1352,7 @@ dependencies = [
  "bald-fast-relink-cache",
  "bald-fast-relink-plan",
  "bald-input-cache-state",
+ "bald-layout-bin-names",
  "bald-script-sections",
  "bald-symbol-pattern",
 ]
