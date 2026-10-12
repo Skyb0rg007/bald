@@ -32,11 +32,9 @@ pub struct Contrib<'link> {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ContribRank(Option<NonZeroU32>);
 const _: [(); 4] = [(); std::mem::size_of::<ContribRank>()];
-
 impl ContribRank {
     /// A section no script input spec claimed.
     pub const ORPHAN: Self = Self(None);
-
     #[inline]
     pub fn named(spec: InputSpecId) -> Result<Self> {
         let encoded = spec
@@ -48,7 +46,6 @@ impl ContribRank {
             })?;
         Ok(Self(Some(encoded)))
     }
-
     #[inline]
     pub const fn spec(self) -> Option<InputSpecId> {
         match self.0 {
@@ -714,8 +711,9 @@ pub fn apply_script_order(
     // Unnamed contributions go at the end using their own bucket's range.
     for plan in &mut plans {
         let osec_i = plan.out_sec;
-        let addressed =
-            bald_layout_script_types::output_description(sc, &outsecs.secs[osec_i.index()])
+        let addressed = relocatable
+            && plan.subalign.is_some()
+            && bald_layout_script_types::output_description(sc, &outsecs.secs[osec_i.index()])
                 .is_some_and(|output| output.addr.is_some());
         let begin = plan.items.len();
         for c in &contribs[orphan_range(osec_i)] {
@@ -955,8 +953,10 @@ pub fn apply_backend_inputs(
             && let Some(input) = linker_made.iter().find(|m| m.name == *name)
         {
             let host = &mut outsecs[plan.out_sec.index()];
-            let addressed = bald_layout_script_types::output_description(sc, host)
-                .is_some_and(|output| output.addr.is_some());
+            let addressed = relocatable
+                && plan.subalign.is_some()
+                && bald_layout_script_types::output_description(sc, host)
+                    .is_some_and(|output| output.addr.is_some());
             host.align = host.align.max(if input.size == 0 {
                 input.align
             } else {
