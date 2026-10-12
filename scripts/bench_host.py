@@ -25,6 +25,11 @@ def assert_no_compilers():
                 "rust-lld",
                 "lld",
             }:
+                # Exited, unreaped children have no executable work left.
+                # A stopped or sleeping compiler can resume, so reject it.
+                state = (process / "stat").read_text().rsplit(")", 1)[1].split()[0]
+                if state in {"Z", "X"}:
+                    continue
                 found.append(f"{process.name}:{name}")
         except (FileNotFoundError, PermissionError, ProcessLookupError):
             pass
