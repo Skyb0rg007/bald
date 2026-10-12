@@ -605,15 +605,15 @@ fn primary_section_headers(
             sh_entsize: 4,
         });
     }
-    let scripted = !bin.script_order.is_empty();
+    let scripted = !bin.script_aux.order().is_empty();
     let count = if scripted {
-        bin.script_order.len()
+        bin.script_aux.order().len()
     } else {
         outsecs.len()
     };
     for position in 0..count {
         let index = if scripted {
-            bin.script_order[position].index()
+            bin.script_aux.order()[position].index()
         } else {
             position
         };

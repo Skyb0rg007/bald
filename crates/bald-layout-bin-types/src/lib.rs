@@ -10,21 +10,32 @@ use bald_layout_script_types::{
 };
 use bald_layout_types::{LinkWarning, MetadataLayout};
 
-/// Only reordered partial outputs need this state; ordinary links keep one
-/// empty pointer rather than a vector in every binary-layout record.
+/// Cold script side tables share one optional pointer in ordinary layout state.
 #[derive(Clone, Debug, Default)]
-#[expect(clippy::box_collection)]
-pub struct ScriptOrder(Option<Box<Vec<OutputSectionId>>>);
-
-impl From<Vec<OutputSectionId>> for ScriptOrder {
-    fn from(order: Vec<OutputSectionId>) -> Self {
-        Self((!order.is_empty()).then(|| Box::new(order)))
+pub struct ScriptAux(Option<Box<(Vec<ScriptDot>, Vec<OutputSectionId>)>>);
+impl ScriptAux {
+    pub fn dots(&self) -> &[ScriptDot] {
+        self.0.as_ref().map_or(&[], |tables| &tables.0)
+    }
+    pub fn order(&self) -> &[OutputSectionId] {
+        self.0.as_ref().map_or(&[], |tables| &tables.1)
+    }
+    pub fn set_dots(&mut self, dots: Vec<ScriptDot>) {
+        if !dots.is_empty() || self.0.is_some() {
+            self.0.get_or_insert_with(Box::default).0 = dots;
+        }
+    }
+    pub fn set_order(&mut self, order: Vec<OutputSectionId>) {
+        if !order.is_empty() || self.0.is_some() {
+            self.0.get_or_insert_with(Box::default).1 = order;
+        }
     }
 }
-impl std::ops::Deref for ScriptOrder {
-    type Target = [OutputSectionId];
-    fn deref(&self) -> &Self::Target {
-        self.0.as_deref().map_or(&[], Vec::as_slice)
+impl From<Vec<ScriptDot>> for ScriptAux {
+    fn from(dots: Vec<ScriptDot>) -> Self {
+        let mut state = Self::default();
+        state.set_dots(dots);
+        state
     }
 }
 
@@ -49,14 +60,12 @@ pub struct Bin<'link> {
     /// address layout gives it. A replacing script re-runs these; an INSERT
     /// script keeps the offsets binning already wrote from them.
     pub script_plans: Vec<ScriptSecPlan>,
-    /// Settled script walk order for relocatable output section headers.
-    pub script_order: ScriptOrder,
     /// The merged blocks of script sections, to move where layout's replay
     /// puts them.
     pub script_merge: Vec<ScriptMergeBlock>,
     /// The provisional replay: where each symbol assignment, data command
     /// and fill landed with the sections at the offsets binning assumed.
-    pub script_dots: Vec<ScriptDot>,
+    pub script_aux: ScriptAux,
     pub script_data: Vec<ScriptDataSite>,
     pub script_fills: Vec<ScriptWrite>,
     /// Output sections built from SHF_LINK_ORDER inputs, and the output
@@ -119,9 +128,8 @@ impl<'link> Bin<'link> {
             common_offsets: self.common_offsets.clone(),
             common_sec: self.common_sec,
             script_plans: self.script_plans.clone(),
-            script_order: self.script_order.clone(),
             script_merge: self.script_merge.clone(),
-            script_dots: self.script_dots.clone(),
+            script_aux: self.script_aux.clone(),
             script_data: self.script_data.clone(),
             script_fills: self.script_fills.clone(),
             link_order_targets: self.link_order_targets.clone(),

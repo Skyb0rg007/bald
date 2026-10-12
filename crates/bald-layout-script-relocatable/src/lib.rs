@@ -116,7 +116,8 @@ pub fn assign(
     bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
     let anchors = anchors(&keys);
     let dots: FxHashMap<_, _> = bin
-        .script_dots
+        .script_aux
+        .dots()
         .iter()
         .map(|d| (d.assignment, d.offset))
         .collect();
@@ -142,7 +143,7 @@ pub fn assign(
                 layout: ScriptLayoutInputs {
                     sections: sc,
                     order: &order,
-                    script_dots: &bin.script_dots,
+                    script_dots: bin.script_aux.dots(),
                     object_symbols: &object_symbols,
                     provided_symbols: provided,
                     base: 0,
@@ -188,7 +189,7 @@ pub fn assign(
             }
             bin.script_data = pass.replayed.data;
             bin.script_fills = pass.replayed.fills;
-            bin.script_dots = pass.replayed.dots;
+            bin.script_aux.set_dots(pass.replayed.dots);
             if let Some((section, base)) = common_block
                 && bin.common_sec == Some(section)
             {
@@ -204,9 +205,9 @@ pub fn assign(
                     .enumerate()
                     .any(|(index, section)| section.index() != index)
             {
-                bin.script_order = order.into();
+                bin.script_aux.set_order(order);
             } else {
-                bin.script_order = Default::default();
+                bin.script_aux.set_order(Vec::new());
             }
             return Ok(Symbols {
                 values,

@@ -184,10 +184,10 @@ pub fn plan<'link>(
         .and_then(|index| u32::try_from(index).ok())
         .context("relocatable output section index exceeds u32")?;
     let hidden = bald_output_rel_metadata::hidden_sections(bin);
-    let shndx_of: Vec<u32> = if !bin.script_order.is_empty() {
+    let shndx_of: Vec<u32> = if !bin.script_aux.order().is_empty() {
         let mut indices = vec![0; n_content];
         let mut next = first_section;
-        for section in bin.script_order.iter() {
+        for section in bin.script_aux.order().iter() {
             if !hidden.get(section.index()).copied().unwrap_or(false) {
                 indices[section.index()] = next;
                 next += 1;
@@ -219,7 +219,7 @@ pub fn plan<'link>(
     };
 
     let section_symbol = |output_section: u32| -> Result<u32> {
-        if hidden.is_empty() && bin.script_order.is_empty() {
+        if hidden.is_empty() && bin.script_aux.order().is_empty() {
             return output_section
                 .checked_add(1)
                 .context("relocatable section-symbol index exceeds u32");
