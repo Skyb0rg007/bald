@@ -1765,6 +1765,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-be64",
+ "bald-input-decompress",
  "bald-input-storage",
  "bytemuck",
 ]

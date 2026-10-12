@@ -15,6 +15,7 @@ bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
 bald-input-be64 = { path = "../bald-input-be64" }
+bald-input-decompress = { path = "../bald-input-decompress" }
 bald-input-storage = { path = "../bald-input-storage" }
 
 [lints]

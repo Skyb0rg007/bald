@@ -5,17 +5,29 @@ use bald_input_storage::LinkStorage;
 
 /// Decompress one section's raw file contents. Modern form: an Elf64_Chdr
 /// (ch_type/ch_reserved/ch_size/ch_addralign) followed by a zlib or zstd
-/// stream. Legacy .zdebug_* form: "ZLIB" + big-endian u64 size + zlib stream.
+/// stream, or in a file widened from ELFCLASS32 (`elf32`) the Elf32_Chdr it
+/// kept (ch_type/ch_size/ch_addralign, all 32-bit). Legacy .zdebug_* form:
+/// "ZLIB" + big-endian u64 size + zlib stream.
 pub fn decompress_section<'link>(
     storage: &'link LinkStorage,
     raw: &[u8],
     shdr: &Shdr,
     legacy_zdebug: bool,
+    elf32: bool,
 ) -> Result<(&'link [u8], u64)> {
     if shdr.sh_type == SHT_NOBITS {
         bail!("NOBITS sections cannot be compressed");
     }
-    let (ch_type, size, align, stream) = if shdr.sh_flags & SHF_COMPRESSED != 0 {
+    let (ch_type, size, align, stream) = if shdr.sh_flags & SHF_COMPRESSED != 0 && elf32 {
+        let header = bald_binary_read::FixedRecord::<12>::at(raw, 0)
+            .context("truncated compression header")?;
+        (
+            header.u32_le::<0>(),
+            u64::from(header.u32_le::<4>()),
+            u64::from(header.u32_le::<8>()),
+            &raw[12..],
+        )
+    } else if shdr.sh_flags & SHF_COMPRESSED != 0 {
         let header = bald_binary_read::FixedRecord::<24>::at(raw, 0)
             .context("truncated compression header")?;
         if header.u32_le::<4>() != 0 {
