@@ -301,12 +301,10 @@ fn link_full_scoped<'arg: 'link, 'link>(
     execution: FullLinkExecution<'_>,
     timer: &mut Timer,
 ) -> Result<()> {
-    // Keep the full link in one pool execution context. No jobs are spawned
-    // into this outer scope; it is Rayon's public enter-the-pool operation.
-    // Nested parallel operations can then enqueue directly from a worker
-    // instead of injecting a fresh top-level job and blocking the main thread
-    // at every phase.
-    rayon::scope(|_| {
+    // Caller-owned lanes and nested links already execute as pool workers.
+    // The outer scope spawns no jobs; only outside callers need it to enter
+    // a worker context before the link's own nested parallel operations.
+    let mut run = || {
         link_full(
             input_context,
             diagnostics,
@@ -315,7 +313,12 @@ fn link_full_scoped<'arg: 'link, 'link>(
             execution,
             timer,
         )
-    })
+    };
+    if rayon::current_thread_index().is_some() {
+        run()
+    } else {
+        rayon::scope(|_| run())
+    }
 }
 
 fn link_full<'arg: 'link, 'link>(
