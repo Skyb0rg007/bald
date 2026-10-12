@@ -1,0 +1,185 @@
+//! Input-spec candidates, preserving first-match order across exact and wildcard names.
+
+use bald_symbol_pattern::Pattern;
+use rustc_hash::{FxHashMap, FxHasher};
+use std::hash::Hasher as _;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SpecAt {
+    pub cmd_index: usize,
+    pub item_index: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SpecIndex {
+    exact: Vec<(u64, SpecAt)>,
+    buckets: FxHashMap<u16, Vec<SpecAt>>,
+    always: Vec<SpecAt>,
+}
+
+fn hash(name: &[u8]) -> u64 {
+    let mut h = FxHasher::default();
+    h.write(name);
+    h.finish()
+}
+
+fn bucket_key(name: &[u8]) -> Option<u16> {
+    let head = name.strip_prefix(b".").unwrap_or(name);
+    match (head.first(), head.get(1)) {
+        (Some(&a), Some(&b)) => Some(((a as u16) << 8) | b as u16),
+        _ => None,
+    }
+}
+
+pub fn literal_prefix(pattern: &Pattern) -> &[u8] {
+    if matches!(pattern, Pattern::Any | Pattern::Suffix(_)) {
+        return &[];
+    }
+    let text = pattern.text().as_bytes();
+    let literal = text
+        .iter()
+        .position(|b| matches!(b, b'*' | b'?' | b'[' | b'\\'))
+        .unwrap_or(text.len());
+    &text[..literal]
+}
+
+impl SpecIndex {
+    pub fn add(&mut self, at: SpecAt, patterns: &[Pattern]) {
+        for pattern in patterns {
+            if let Pattern::Exact(name) = pattern {
+                self.exact.push((hash(name.as_bytes()), at));
+                continue;
+            }
+            let prefix = literal_prefix(pattern);
+            match bucket_key(prefix) {
+                Some(key) if prefix.len() >= 3 => self.buckets.entry(key).or_default().push(at),
+                _ => self.always.push(at),
+            }
+        }
+    }
+
+    pub fn finish(&mut self) {
+        self.exact.sort_unstable();
+        self.exact.dedup();
+        for values in self.buckets.values_mut() {
+            values.sort_unstable();
+            values.dedup();
+        }
+        self.always.sort_unstable();
+        self.always.dedup();
+    }
+
+    #[inline]
+    pub fn candidates(&self, name: &[u8]) -> Candidates<'_> {
+        let exact = if self.exact.is_empty() {
+            &[][..]
+        } else {
+            let key = hash(name);
+            let start = self.exact.partition_point(|&(hash, _)| hash < key);
+            let end = start + self.exact[start..].partition_point(|&(hash, _)| hash == key);
+            &self.exact[start..end]
+        };
+        let bucket = bucket_key(name)
+            .and_then(|key| self.buckets.get(&key))
+            .map_or(&[][..], Vec::as_slice);
+        Candidates {
+            exact,
+            bucket,
+            always: &self.always,
+        }
+    }
+}
+
+pub struct Candidates<'a> {
+    exact: &'a [(u64, SpecAt)],
+    bucket: &'a [SpecAt],
+    always: &'a [SpecAt],
+}
+
+impl Iterator for Candidates<'_> {
+    type Item = SpecAt;
+
+    #[inline]
+    fn next(&mut self) -> Option<SpecAt> {
+        let a = self.exact.first().map(|&(_, at)| at);
+        let b = self.bucket.first().copied();
+        let c = self.always.first().copied();
+        let next = match (a, b, c) {
+            (None, None, None) => return None,
+            (Some(at), None, None) | (None, Some(at), None) | (None, None, Some(at)) => at,
+            (Some(a), Some(b), None) | (Some(a), None, Some(b)) | (None, Some(a), Some(b)) => {
+                a.min(b)
+            }
+            (Some(a), Some(b), Some(c)) => a.min(b).min(c),
+        };
+        if a == Some(next) {
+            self.exact = &self.exact[1..];
+        }
+        if b == Some(next) {
+            self.bucket = &self.bucket[1..];
+        }
+        if c == Some(next) {
+            self.always = &self.always[1..];
+        }
+        Some(next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SpecAt, SpecIndex};
+    use bald_symbol_pattern::Pattern;
+
+    #[test]
+    fn exact_and_wildcard_candidates_match_a_document_order_scan() {
+        let patterns: Vec<Vec<Pattern>> = [
+            vec![".debug_case*"],
+            vec![".debug_case17", ".debug_case*"],
+            vec!["*"],
+            vec!["*17"],
+            vec![".text", ".text.*"],
+            vec!["x", "δ", ".debug_case[0-9]"],
+            vec![".debug_*17"],
+            vec!["\\.literal"],
+        ]
+        .into_iter()
+        .map(|names| names.into_iter().map(Pattern::parse).collect())
+        .collect();
+        let mut index = SpecIndex::default();
+        for (cmd_index, patterns) in patterns.iter().enumerate() {
+            index.add(
+                SpecAt {
+                    cmd_index,
+                    item_index: 0,
+                },
+                patterns,
+            );
+        }
+        index.finish();
+        for name in [
+            ".debug_case17",
+            ".debug_case7",
+            ".text",
+            ".text.hot",
+            "x",
+            "δ",
+            ".literal",
+            "unclaimed",
+        ] {
+            let matches = |at: &SpecAt| {
+                patterns[at.cmd_index]
+                    .iter()
+                    .any(|pattern| pattern.matches(name.as_bytes()))
+            };
+            let naive: Vec<_> = (0..patterns.len())
+                .map(|cmd_index| SpecAt {
+                    cmd_index,
+                    item_index: 0,
+                })
+                .filter(matches)
+                .collect();
+            let indexed: Vec<_> = index.candidates(name.as_bytes()).filter(matches).collect();
+            assert_eq!(indexed, naive, "{name}");
+        }
+    }
+}

@@ -1,5 +1,6 @@
 use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
 use bald_script_expr::{Assign, Expr};
+use bald_script_spec_index::{SpecAt, SpecIndex, literal_prefix};
 use bald_symbol_pattern::Pattern;
 
 bald_id::define_u32_id! {
@@ -86,135 +87,39 @@ impl InputSpec {
     }
 }
 
-/// Where one input spec lives in the script: the command that holds it and
-/// its position in that command's body. Document order — which is what
-/// decides which spec claims a section — is the order of this pair.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-struct SpecAt {
-    cmd_index: usize,
-    item_index: usize,
-}
-
-/// An index from a section name to the specs that could match it.
-///
-/// Matching a section against a script means finding the FIRST spec in
-/// document order whose pattern matches. Scanning every spec per section is
-/// what that costs naively — on a 27k-section link with GNU ld's own script
-/// (some 200 specs) it was the largest single cost in the link. Nearly every
-/// pattern is a literal or a `prefix*`, and section names are dotted, so two
-/// bytes past the leading dot separate `.text*` from `.rodata*` from
-/// `.data*`: bucket the specs on those two bytes and a section looks at only
-/// the handful that could possibly claim it. Patterns too short to key on,
-/// and the ones with no literal prefix at all, are candidates for
-/// everything.
-#[derive(Clone, Debug, Default)]
-struct SpecIndex {
-    buckets: rustc_hash::FxHashMap<u16, Vec<SpecAt>>,
-    always: Vec<SpecAt>,
-}
-
-/// The two bytes past a leading dot, as one key. Names shorter than that
-/// have no key and take the always-list path.
-fn bucket_key(name: &[u8]) -> Option<u16> {
-    let head = name.strip_prefix(b".").unwrap_or(name);
-    match (head.first(), head.get(1)) {
-        (Some(&a), Some(&b)) => Some(((a as u16) << 8) | b as u16),
-        _ => None,
-    }
-}
-
-/// The literal bytes a pattern's matches must start with.
-fn literal_prefix(p: &Pattern) -> &[u8] {
-    // A suffix or a bare `*` says nothing about the start of a name.
-    if matches!(p, Pattern::Any | Pattern::Suffix(_)) {
-        return &[];
-    }
-    let text = p.text().as_bytes();
-    let literal = text
-        .iter()
-        .position(|b| matches!(b, b'*' | b'?' | b'[' | b'\\'))
-        .unwrap_or(text.len());
-    &text[..literal]
-}
-
-impl SpecIndex {
-    fn build(commands: &[Command]) -> SpecIndex {
-        let mut idx = SpecIndex::default();
-        let mut add = |at: SpecAt, spec: &InputSpec| {
-            for p in &spec.sections {
-                let prefix = literal_prefix(p);
-                match bucket_key(prefix) {
-                    Some(k) if prefix.len() >= 3 => idx.buckets.entry(k).or_default().push(at),
-                    // A pattern that keys on nothing could match any name.
-                    _ => idx.always.push(at),
+fn spec_index(commands: &[Command]) -> SpecIndex {
+    let mut idx = SpecIndex::default();
+    for (ci, cmd) in commands.iter().enumerate() {
+        match cmd {
+            Command::Discard(specs) => {
+                for (ii, spec) in specs.iter().enumerate() {
+                    idx.add(
+                        SpecAt {
+                            cmd_index: ci,
+                            item_index: ii,
+                        },
+                        &spec.sections,
+                    );
                 }
             }
-        };
-        for (ci, cmd) in commands.iter().enumerate() {
-            match cmd {
-                Command::Discard(specs) => {
-                    for (ii, spec) in specs.iter().enumerate() {
-                        add(
+            Command::Output(os) => {
+                for (ii, c) in os.body.iter().enumerate() {
+                    if let SecCommand::Input(spec) = c {
+                        idx.add(
                             SpecAt {
                                 cmd_index: ci,
                                 item_index: ii,
                             },
-                            spec,
+                            &spec.sections,
                         );
                     }
                 }
-                Command::Output(os) => {
-                    for (ii, c) in os.body.iter().enumerate() {
-                        if let SecCommand::Input(spec) = c {
-                            add(
-                                SpecAt {
-                                    cmd_index: ci,
-                                    item_index: ii,
-                                },
-                                spec,
-                            );
-                        }
-                    }
-                }
-                _ => {}
             }
+            _ => {}
         }
-        // Document order within each bucket, and no duplicates: one spec can
-        // list several patterns that key the same way.
-        for v in idx.buckets.values_mut() {
-            v.sort_unstable();
-            v.dedup();
-        }
-        idx.always.sort_unstable();
-        idx.always.dedup();
-        idx
     }
-
-    /// The specs that could claim this name, in document order.
-    fn candidates(&self, name: &[u8]) -> impl Iterator<Item = SpecAt> + '_ {
-        let bucket = bucket_key(name)
-            .and_then(|k| self.buckets.get(&k))
-            .map(|v| v.as_slice())
-            .unwrap_or(&[]);
-        // Two ordered lists, merged: `always` is empty for almost every real
-        // script, and then this is just the bucket.
-        let (mut i, mut j) = (0usize, 0usize);
-        std::iter::from_fn(move || {
-            let take_bucket = match (bucket.get(i), self.always.get(j)) {
-                (Some(a), Some(b)) => a <= b,
-                (Some(_), None) => true,
-                (None, Some(_)) => false,
-                (None, None) => return None,
-            };
-            if take_bucket {
-                i += 1;
-                Some(bucket[i - 1])
-            } else {
-                j += 1;
-                Some(self.always[j - 1])
-            }
-        })
-    }
+    idx.finish();
+    idx
 }
 
 /// A 64-bit filter over what a set of section patterns can match. The bit
@@ -542,7 +447,7 @@ impl Sections {
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
         let bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
-        let index = SpecIndex::build(&commands);
+        let index = spec_index(&commands);
         let constrained = commands
             .iter()
             .any(|c| matches!(c, Command::Output(os) if os.only_if_write.is_some()));

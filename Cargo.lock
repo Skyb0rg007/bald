@@ -7601,6 +7601,7 @@ dependencies = [
  "bald-id",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-spec-index",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -7611,6 +7612,14 @@ version = "0.1.0"
 dependencies = [
  "bald-script-sections",
  "bald-symbol-pattern",
+]
+
+[[package]]
+name = "bald-script-spec-index"
+version = "0.1.0"
+dependencies = [
+ "bald-symbol-pattern",
+ "rustc-hash",
 ]
 
 [[package]]

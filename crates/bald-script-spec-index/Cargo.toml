@@ -1,0 +1,11 @@
+[package]
+name = "bald-script-spec-index"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true
