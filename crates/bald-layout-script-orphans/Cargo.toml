@@ -1,0 +1,12 @@
+[package]
+name = "bald-layout-script-orphans"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-script-sections = { path = "../bald-script-sections" }
+
+[lints]
+workspace = true

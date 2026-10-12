@@ -145,7 +145,7 @@ pub fn positions(
     // leading data command later gives their host a PROGBITS header.
     let metadata_types: Vec<_> = outsecs
         .iter()
-        .filter(|input| input.backend_metadata && input.size != 0 && input.name.starts_with(b".note"))
+        .filter(|input| input.backend_metadata != 0 && input.size != 0 && input.name.starts_with(b".note"))
         .filter_map(|input| {
             let bald_script_sections::Place::Into { rank, .. } =
                 sc.claim_linker_made(&input.name)?
@@ -185,10 +185,15 @@ pub fn positions(
             return Some(unplaced);
         };
         let o = &outsecs[oi];
-        if let Some((_, sh_type)) = metadata_types.iter().find(|(index, _)| command == *index) {
+        if let Some(sh_type) = o.script_input_type().or_else(|| {
+            metadata_types
+                .iter()
+                .find(|(index, _)| command == *index)
+                .map(|(_, kind)| *kind)
+        }) {
             return Some(Statement {
                 flags: flags_of(o),
-                sh_type: Some(*sh_type),
+                sh_type: Some(sh_type),
                 inputs: true,
             });
         }
@@ -215,6 +220,7 @@ pub fn positions(
     let mut list: Vec<Entry> = (0..commands.len()).map(Entry::Command).collect();
     let mut class_anchor: [Option<Entry>; 7] = [None; 7];
     let mut class_last: [Option<Entry>; 7] = [None; 7];
+    let mut note_group_seen = false;
     for (index, class) in CLASSES.iter().enumerate() {
         if let Some((name, _)) = class.anchor() {
             class_anchor[index] = (commands.iter().enumerate())
@@ -230,20 +236,20 @@ pub fn positions(
         let class = Class::of(o, flags);
         let ci = CLASSES.iter().position(|c| *c == class).unwrap_or(0);
         let entry = Entry::Orphan(oi);
-        if let Some(last) = class_last[ci] {
-            let at = list
-                .iter()
-                .position(|e| *e == last)
-                .map_or(list.len(), |p| p + 1);
-            list.insert(at, entry);
-            class_last[ci] = Some(entry);
-            continue;
-        }
-        let after = class_anchor[ci].or_else(|| {
+        let mut after = class_last[ci].or(class_anchor[ci]).or_else(|| {
             let found = find_by_flags(&list, &statement_of, flags, o.sh_type, true)
                 .or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, false))?;
             Some(found)
         });
+        if o.sh_type == SHT_NOTE && flags & LOAD != 0 {
+            let grouped = note_anchor(&list, &statement_of, outsecs, command_sections, o.align);
+            note_group_seen = grouped.is_some();
+            if let Some(anchor) = grouped {
+                after = anchor;
+            }
+        } else if note_group_seen {
+            after = keep_after_notes(&list, &statement_of, after).unwrap_or(after);
+        }
         let at = insert_after(&list, commands, after, &statement_of);
         list.insert(at, entry);
         class_last[ci] = Some(entry);
@@ -265,6 +271,70 @@ pub fn positions(
         }
     }
     out
+}
+
+// GNU ld's lang_insert_orphan groups loaded notes by descending alignment.
+fn note_anchor(
+    list: &[Entry],
+    statement_of: &impl Fn(Entry) -> Option<Statement>,
+    outsecs: &[OutputSection],
+    command_sections: &[Option<usize>],
+    alignment: u64,
+) -> Option<Option<Entry>> {
+    let mut first = None;
+    let mut previous = None;
+    let mut before_first = None;
+    let mut after = None;
+    for &entry in list {
+        let Some(statement) = statement_of(entry).filter(|statement| statement.sh_type.is_some())
+        else {
+            continue;
+        };
+        if statement.sh_type == Some(SHT_NOTE) && statement.flags & LOAD != 0 {
+            if first.is_none() {
+                first = Some(entry);
+                before_first = previous;
+            }
+            let section = match entry {
+                Entry::Command(command) => command_sections.get(command).copied().flatten(),
+                Entry::Orphan(section) => Some(section),
+            };
+            if section.is_some_and(|section| outsecs[section].align >= alignment) {
+                after = Some(entry);
+            }
+        } else if first.is_some() {
+            break;
+        }
+        previous = Some(entry);
+    }
+    first.map(|_| after.or(before_first))
+}
+
+fn keep_after_notes(
+    list: &[Entry],
+    statement_of: &impl Fn(Entry) -> Option<Statement>,
+    after: Option<Entry>,
+) -> Option<Option<Entry>> {
+    let start = after
+        .and_then(|entry| list.iter().position(|candidate| *candidate == entry))
+        .map_or(0, |index| index + 1);
+    let mut sections = list[start..].iter().filter_map(|entry| {
+        let statement = statement_of(*entry)?;
+        statement.sh_type.is_some().then_some((*entry, statement))
+    });
+    let (first, statement) = sections.next()?;
+    if statement.sh_type != Some(SHT_NOTE) || statement.flags & LOAD == 0 {
+        return None;
+    }
+    Some(Some(
+        sections
+            .filter(|(_, statement)| {
+                statement.sh_type == Some(SHT_NOTE) && statement.flags & LOAD != 0
+            })
+            .map(|(entry, _)| entry)
+            .last()
+            .unwrap_or(first),
+    ))
 }
 
 /// ld's `lang_output_section_find_by_flags`: the last statement of the

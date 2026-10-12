@@ -8229,3 +8229,528 @@ fn explicit_script_addresses_keep_compatible_header_alignment() {
         }
     }
 }
+
+#[test]
+fn rebuilt_notes_obey_wildcard_sort_modes() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    let sorts = [
+        "SORT_BY_NAME(.note.*)",
+        "SORT_BY_ALIGNMENT(.note.*)",
+        "REVERSE(.note.*)",
+        "SORT_BY_ALIGNMENT(SORT_BY_NAME(.note.*))",
+        "SORT_BY_NAME(SORT_BY_ALIGNMENT(.note.*))",
+        "SORT_BY_INIT_PRIORITY(REVERSE(.note.*))",
+    ];
+    for elf32 in [false, true] {
+        for property in [false, true] {
+            let metadata = if property {
+                format!(
+                    ".section .note.gnu.property,\"a\",@note\n.balign {}\n.long 4,{},5\n.asciz \"GNU\"\n.long 0xc0000002,4,3\n{}",
+                    if elf32 { 4 } else { 8 },
+                    if elf32 { 12 } else { 16 },
+                    if elf32 { "" } else { ".long 0\n" }
+                )
+            } else {
+                String::new()
+            };
+            let generated = if property {
+                ".note.gnu.property"
+            } else {
+                ".note.gnu.build-id"
+            };
+            for (aa, za, an, zn) in [
+                (1, 6, ".note.a", ".note.z"),
+                (2, 2, ".note.a", ".note.z"),
+                (3, 3, ".note.a", ".note.z"),
+                (2, 6, ".note.10", ".note.2"),
+            ] {
+                for reverse in [false, true] {
+                    let a = format!(
+                        ".section {an},\"a\",@note\n.p2align {aa}\n.globl anote\nanote: .long 4,4,77\n.asciz \"AAA\"\n.long 0xaaaa\n"
+                    );
+                    let z = format!(
+                        ".section {zn},\"a\",@note\n.p2align {za}\n.globl znote\nznote: .long 4,4,88\n.asciz \"ZZZ\"\n.long 0xbbbb\n"
+                    );
+                    let source = if reverse {
+                        format!(".text\n.globl _start\n_start: ret\n{z}{metadata}{a}")
+                    } else {
+                        format!(".text\n.globl _start\n_start: ret\n{a}{metadata}{z}")
+                    };
+                    let object = t.obj(
+                        "sorted-notes.s",
+                        &source,
+                        if elf32 { &["-m32"] } else { &[] },
+                    );
+                    for partial in [false, true] {
+                        for own in [false, true] {
+                            let host = if own { generated } else { ".host" };
+                            for sort in sorts {
+                                for subalign in [1, 128] {
+                                    for address in [0x9000, 0x9001] {
+                                        let script = write_file(
+                                            &t,
+                                            "sorted-notes.ld",
+                                            format!(
+                                                "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} {address} : SUBALIGN({subalign}) {{ begin = .; *({sort}) end = .; }} .tail : {{ tail = .; BYTE(0x5a); }} /DISCARD/ : {{ *(.data .bss) }} }}"
+                                            ),
+                                        );
+                                        let mut expected = None;
+                                        for (name, linker) in [
+                                            ("gnu-sorted.out", PathBuf::from(ld)),
+                                            (
+                                                "bald-sorted.out",
+                                                bald_test_support_base::bald_executable(),
+                                            ),
+                                        ] {
+                                            let output = t.path(name);
+                                            let mut command = std::process::Command::new(linker);
+                                            if elf32 {
+                                                command.args(["-m", "elf_i386"]);
+                                            }
+                                            if partial {
+                                                command.arg("-r");
+                                            }
+                                            if !property {
+                                                command.arg("--build-id=0x01020304");
+                                            }
+                                            assert_success(
+                                                &command
+                                                    .arg("-T")
+                                                    .arg(&script)
+                                                    .arg(&object)
+                                                    .arg("-o")
+                                                    .arg(&output)
+                                                    .output()
+                                                    .unwrap(),
+                                            );
+                                            let observed = (
+                                                repeated_section_snapshots(&output, host),
+                                                repeated_section_snapshots(&output, ".tail"),
+                                                ["begin", "end", "anote", "znote", "tail"]
+                                                    .map(|name| sym(&output, name)),
+                                            );
+                                            if let Some(reference) = &expected {
+                                                assert_eq!(
+                                                    &observed, reference,
+                                                    "{elf32} {property} {aa} {za} {reverse} {partial} {own} {sort} {subalign} {address}"
+                                                );
+                                            }
+                                            expected = Some(observed);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn metadata_hosts_retain_natural_alignment_and_body_boundaries() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        let object = t.obj("metadata-host-alignment.s", ".text\n.globl _start\n_start: ret\n.section .note.a,\"a\",@note\n.p2align 6\n.globl anote\nanote: .long 4,4,77\n.asciz \"AAA\"\n.long 0xaaaa\n", if elf32 { &["-m32"] } else { &[] });
+        for partial in [false, true] {
+            for own in [false, true] {
+                let host = if own { ".note.gnu.build-id" } else { ".host" };
+                for sort in [".note.*", "SORT_BY_ALIGNMENT(.note.*)", "REVERSE(.note.*)"] {
+                    for subalign in [1, 4, 128] {
+                        for address in [0x9000, 0x9001] {
+                            for prefix in ["", "BYTE(0xa5);"] {
+                                let script = write_file(
+                                    &t,
+                                    "metadata-host-alignment.ld",
+                                    format!(
+                                        "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} {address} : SUBALIGN({subalign}) {{ {prefix} begin = .; *({sort}) end = .; BYTE(0x7b); after = .; }} .tail : {{ tail = .; BYTE(0x5a); }} /DISCARD/ : {{ *(.data .bss) }} }}"
+                                    ),
+                                );
+                                let mut expected = None;
+                                for (name, linker) in [
+                                    ("gnu-aligned.out", PathBuf::from(ld)),
+                                    (
+                                        "bald-aligned.out",
+                                        bald_test_support_base::bald_executable(),
+                                    ),
+                                ] {
+                                    let output = t.path(name);
+                                    let mut command = std::process::Command::new(linker);
+                                    if elf32 {
+                                        command.args(["-m", "elf_i386"]);
+                                    }
+                                    if partial {
+                                        command.arg("-r");
+                                    }
+                                    assert_success(
+                                        &command
+                                            .arg("--build-id=0x01020304")
+                                            .arg("-T")
+                                            .arg(&script)
+                                            .arg(&object)
+                                            .arg("-o")
+                                            .arg(&output)
+                                            .output()
+                                            .unwrap(),
+                                    );
+                                    let observed = (
+                                        repeated_section_snapshots(&output, host),
+                                        repeated_section_snapshots(&output, ".tail"),
+                                        ["begin", "end", "after", "anote", "tail"]
+                                            .map(|name| sym(&output, name)),
+                                    );
+                                    if let Some(reference) = &expected {
+                                        assert_eq!(
+                                            &observed, reference,
+                                            "{elf32} {partial} {own} {sort} {subalign} {address} {prefix}"
+                                        );
+                                    }
+                                    expected = Some(observed);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn loaded_note_orphans_form_alignment_groups() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        for (first, second) in [(2, 6), (6, 2), (4, 4)] {
+            for reverse in [false, true] {
+                let note = |name: &str, symbol: &str, power: u32, kind: u32| {
+                    format!(
+                        ".section {name},\"a\",@note\n.p2align {power}\n.globl {symbol}\n{symbol}: .long 4,4,{kind}\n.asciz \"TAG\"\n.long {kind}\n"
+                    )
+                };
+                let a = note(".orphan.note.a", "orphan_a", first, 71);
+                let b = note(".orphan.note.b", "orphan_b", second, 72);
+                let source = format!(
+                    ".text\n.globl _start\n_start: ret\n.section .rodata.first,\"a\",@progbits\n.byte 0x11\n.section .interp.input,\"a\",@progbits\n.asciz \"/dummy\"\n{}{}{}{}\n.section .orphan.ro,\"a\",@progbits\n.globl orphan_ro\norphan_ro: .byte 0xa8\n.section .orphan.rw,\"aw\",@progbits\n.globl orphan_rw\norphan_rw: .byte 0xb9\n",
+                    note(".note.kept.a", "kept_a", 2, 61),
+                    note(".note.kept.b", "kept_b", 3, 62),
+                    if reverse { &b } else { &a },
+                    if reverse { &a } else { &b }
+                );
+                let object = t.obj(
+                    "note-orphan-groups.s",
+                    &source,
+                    if elf32 { &["-m32"] } else { &[] },
+                );
+                for partial in [false, true] {
+                    for generated in [false, true] {
+                        for prefix in ["", "BYTE(0xa5);"] {
+                            for separated in [false, true] {
+                                for interp in [false, true] {
+                                    let interpreter = if interp {
+                                        ".interp : { *(.interp.input) }"
+                                    } else {
+                                        "/DISCARD/ : { *(.interp.input) }"
+                                    };
+                                    let separator = if separated {
+                                        ".between : { BYTE(0x6e); }"
+                                    } else {
+                                        ""
+                                    };
+                                    let generated_host = if generated {
+                                        format!(
+                                            ".note.gnu.build-id : {{ {prefix} *(.note.gnu.build-id) }}"
+                                        )
+                                    } else {
+                                        String::new()
+                                    };
+                                    let script = write_file(
+                                        &t,
+                                        "note-orphan-groups.ld",
+                                        format!(
+                                            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {interpreter} .rodata : {{ *(.rodata.first) }} .keepa : {{ *(.note.kept.a) }} {separator} .keepb : {{ *(.note.kept.b) }} {generated_host} .tail : {{ BYTE(0x5a); }} /DISCARD/ : {{ *(.data .bss) }} }}"
+                                        ),
+                                    );
+                                    let mut expected = None;
+                                    for (name, linker) in [
+                                        ("gnu-note-groups.out", PathBuf::from(ld)),
+                                        (
+                                            "bald-note-groups.out",
+                                            bald_test_support_base::bald_executable(),
+                                        ),
+                                    ] {
+                                        let output = t.path(name);
+                                        let mut command = std::process::Command::new(linker);
+                                        if elf32 {
+                                            command.args(["-m", "elf_i386"]);
+                                        }
+                                        if partial {
+                                            command.arg("-r");
+                                        }
+                                        if generated {
+                                            command.arg("--build-id=0x01020304");
+                                        }
+                                        assert_success(
+                                            &command
+                                                .arg("-T")
+                                                .arg(&script)
+                                                .arg(&object)
+                                                .arg("-o")
+                                                .arg(&output)
+                                                .output()
+                                                .unwrap(),
+                                        );
+                                        let sections = [
+                                            ".keepa",
+                                            ".keepb",
+                                            ".note.gnu.build-id",
+                                            ".orphan.note.a",
+                                            ".orphan.note.b",
+                                            ".orphan.ro",
+                                            ".orphan.rw",
+                                            ".tail",
+                                            ".between",
+                                            ".interp",
+                                        ]
+                                        .map(|name| repeated_section_snapshots(&output, name));
+                                        let values = [
+                                            "kept_a",
+                                            "kept_b",
+                                            "orphan_a",
+                                            "orphan_b",
+                                            "orphan_ro",
+                                            "orphan_rw",
+                                        ]
+                                        .map(|name| sym(&output, name));
+                                        let observed = (sections, values);
+                                        if let Some(reference) = &expected {
+                                            assert_eq!(
+                                                &observed, reference,
+                                                "{elf32} {first} {second} {reverse} {partial} {generated} {prefix} {separated} {interp}"
+                                            );
+                                        }
+                                        expected = Some(observed);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn reserved_section_names_do_not_create_phantom_backend_storage() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let names = [
+        ".interp",
+        ".got",
+        ".got.plt",
+        ".igot",
+        ".igot.plt",
+        ".plt",
+        ".iplt",
+        ".glink",
+        ".dynamic",
+        ".dynsym",
+        ".dynstr",
+        ".hash",
+        ".gnu.hash",
+        ".gnu.version",
+        ".gnu.version_d",
+        ".gnu.version_r",
+        ".rela.dyn",
+        ".rel.dyn",
+        ".relr.dyn",
+        ".rela.plt",
+        ".rel.plt",
+        ".rela.iplt",
+        ".rel.iplt",
+        ".eh_frame",
+        ".eh_frame_hdr",
+        ".note.gnu.build-id",
+        ".note.gnu.property",
+        ".note.package",
+        ".note.android.memtag",
+    ];
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        for alignment in [1, 64] {
+            let object = t.obj("reserved-storage.s", &format!(".text\n.globl _start\n_start: ret\n.section .payload,\"a\",@progbits\n.balign {alignment}\n.globl raw_begin\nraw_begin: .byte 0xa1,0xb2,0xc3\n"), if elf32 { &["-m32"] } else { &[] });
+            for partial in [false, true] {
+                for name in names {
+                    for prefix in ["", "BYTE(0x5d);"] {
+                        let script = write_file(
+                            &t,
+                            "reserved-storage.ld",
+                            format!(
+                                "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {name} 0x9000 : {{ {prefix} begin = .; *(.payload) end = .; BYTE(0x7b); }} .tail : {{ tail = .; BYTE(0x5a); }} /DISCARD/ : {{ *(.data .bss) }} }}"
+                            ),
+                        );
+                        let mut expected = None;
+                        for (output_name, linker) in [
+                            ("gnu-reserved.out", PathBuf::from(ld)),
+                            (
+                                "bald-reserved.out",
+                                bald_test_support_base::bald_executable(),
+                            ),
+                        ] {
+                            let output = t.path(output_name);
+                            let mut command = std::process::Command::new(linker);
+                            if elf32 {
+                                command.args(["-m", "elf_i386"]);
+                            }
+                            if partial {
+                                command.arg("-r");
+                            }
+                            assert_success(
+                                &command
+                                    .arg("-T")
+                                    .arg(&script)
+                                    .arg(&object)
+                                    .arg("-o")
+                                    .arg(&output)
+                                    .output()
+                                    .unwrap(),
+                            );
+                            // GNU assigns ABI-specific header types/flags to some reserved
+                            // names even without a generated table. Check the requested
+                            // storage and symbol boundaries independently of those defaults.
+                            let storage: Vec<_> = repeated_section_snapshots(&output, name)
+                                .into_iter()
+                                .map(|(_, address, size, _, _, bytes)| (address, size, bytes))
+                                .collect();
+                            let observed = (
+                                storage,
+                                repeated_section_snapshots(&output, ".tail"),
+                                ["begin", "end", "raw_begin", "tail"]
+                                    .map(|name| sym(&output, name)),
+                            );
+                            if let Some(reference) = &expected {
+                                assert_eq!(
+                                    &observed, reference,
+                                    "{elf32} {alignment} {partial} {name} {prefix}"
+                                );
+                            }
+                            expected = Some(observed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rebuilt_input_sorts_preserve_merged_blocks_and_scope_boundaries() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        return;
+    };
+    let mut t = TestDir::new();
+    for elf32 in [false, true] {
+        for reverse in [false, true] {
+            let a = ".section .note.str.a,\"aMS\",@progbits,1\n.asciz \"long-word\"\n";
+            let b = ".section .note.str.b,\"aMS\",@progbits,1\n.asciz \"word\"\n";
+            let source = format!(
+                ".text\n.globl _start\n_start: ret\n{}{}",
+                if reverse { b } else { a },
+                if reverse { a } else { b }
+            );
+            let object = t.obj(
+                "sorted-merged.s",
+                &source,
+                if elf32 { &["-m32"] } else { &[] },
+            );
+            for partial in [false, true] {
+                for own in [false, true] {
+                    let host = if own { ".note.gnu.build-id" } else { ".host" };
+                    for sort in [
+                        ".note.*",
+                        "SORT_BY_ALIGNMENT(.note.*)",
+                        "REVERSE(.note.*)",
+                        "SORT_BY_NAME(SORT_BY_ALIGNMENT(.note.*))",
+                    ] {
+                        for subalign in [1, 4, 16] {
+                            let script = write_file(
+                                &t,
+                                "sorted-merged.ld",
+                                format!(
+                                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} /DISCARD/ : {{ *(.data .bss) }} {host} 0x9000 : SUBALIGN({subalign}) {{ BYTE(0x5d); begin = .; *({sort}) end = .; BYTE(0x7b); after = .; }} .tail : {{ tail = .; BYTE(0x5a); }} }}"
+                                ),
+                            );
+                            let mut expected = None;
+                            for (name, linker) in [
+                                ("gnu-merged-sort.out", PathBuf::from(ld)),
+                                (
+                                    "bald-merged-sort.out",
+                                    bald_test_support_base::bald_executable(),
+                                ),
+                            ] {
+                                let output = t.path(name);
+                                let mut command = std::process::Command::new(linker);
+                                if elf32 {
+                                    command.args(["-m", "elf_i386"]);
+                                }
+                                if partial {
+                                    command.arg("-r");
+                                }
+                                assert_success(
+                                    &command
+                                        .arg("--build-id=0x01020304")
+                                        .arg("-T")
+                                        .arg(&script)
+                                        .arg(&object)
+                                        .arg("-o")
+                                        .arg(&output)
+                                        .output()
+                                        .unwrap(),
+                                );
+                                let observed = (
+                                    repeated_section_snapshots(&output, host),
+                                    repeated_section_snapshots(&output, ".tail"),
+                                    ["begin", "end", "after", "tail"]
+                                        .map(|name| sym(&output, name)),
+                                );
+                                if let Some(reference) = &expected {
+                                    assert_eq!(
+                                        &observed, reference,
+                                        "{elf32} {reverse} {partial} {own} {sort} {subalign}"
+                                    );
+                                }
+                                expected = Some(observed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

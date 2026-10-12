@@ -59,7 +59,7 @@ pub fn configure_ifunc_sections(
     let word = arch.word_size();
     let rel_bytes = arch.reloc_entry_size();
     let iplt_section = outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
-    outsecs.secs[iplt_section.index()].align = 16;
+
     // ppc64 has an address stub and two call stubs per IFUNC.
     outsecs.secs[iplt_section.index()].size = match arch {
         Arch::Ppc64 => bald_elf_ppc64::iplt_size(count),
@@ -70,14 +70,16 @@ pub fn configure_ifunc_sections(
         _ => count * IPLT_ENTRY_SIZE,
     };
 
+    outsecs.secs[iplt_section.index()].set_generated_alignment(16);
     let igot_section = outsecs.get_sec(b".igot", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
-    outsecs.secs[igot_section.index()].align = word;
+
     // An ELFv1 slot is a function descriptor, which the loader fills.
     let slot = match arch {
         Arch::Ppc64V1 => bald_elf_ppc64::V1_DESCRIPTOR,
         _ => word,
     };
     outsecs.secs[igot_section.index()].size = count * slot;
+    outsecs.secs[igot_section.index()].set_generated_alignment(word);
 
     let rela_iplt = if routing.in_jmprel || routing.in_rela_dyn {
         None
@@ -88,8 +90,9 @@ pub fn configure_ifunc_sections(
             (b".rel.iplt".as_slice(), SHT_REL)
         };
         let section_index = outsecs.get_sec(name, SHF_ALLOC, section_type);
-        outsecs.secs[section_index.index()].align = word;
+
         outsecs.secs[section_index.index()].size = count * rel_bytes;
+        outsecs.secs[section_index.index()].set_generated_alignment(word);
         Some(section_index)
     };
     Some(IfuncSections {
@@ -119,8 +122,9 @@ pub fn configure_got_section(
     let index = outsecs.get_sec(b".got", flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[index.index()];
     section.flags |= flags;
-    section.align = 8;
+    let payload_alignment = 8;
     section.size = got.size;
+    section.set_generated_alignment(payload_alignment);
     Some(index)
 }
 

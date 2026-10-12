@@ -107,13 +107,75 @@ pub struct OutputSection {
     pub merged: bool,
     /// The first live description of this name, used by named script expressions.
     pub script_name_primary: bool,
-    /// This section stores a rebuilt metadata payload, rather than script data alone.
-    pub backend_metadata: bool,
-    /// Allocated script inputs consume dot even when INFO suppresses allocation.
-    pub script_allocated_inputs: bool,
+    /// Low six bits: generated alignment log2 plus one; zero without a producer.
+    /// Bit 6: the producer's payload is empty, even if ordinary inputs are hosted.
+    /// High bit: a property payload was originally PROGBITS.
+    pub backend_metadata: u8,
+    /// Bit 0: originally allocated inputs. Bits 1-4: input type; bit 5: known type.
+    pub script_input_policy: u8,
 }
 
 impl OutputSection {
+    pub fn set_metadata_alignment(&mut self, alignment: u64) {
+        self.backend_metadata = (alignment.trailing_zeros() as u8 + 1)
+            | (u8::from(
+                self.name.as_ref() == b".note.gnu.property"
+                    && self.sh_type == bald_elf_types::SHT_PROGBITS,
+            ) << 7);
+        self.align = self.align.max(alignment);
+    }
+
+    pub fn backend_alignment(&self) -> u64 {
+        if self.backend_metadata == 0 {
+            self.align
+        } else {
+            1 << ((self.backend_metadata & 63) - 1)
+        }
+    }
+
+    pub fn set_generated_alignment(&mut self, alignment: u64) {
+        self.set_metadata_alignment(alignment);
+        self.backend_metadata |= u8::from(self.size == 0) << 6;
+    }
+
+    pub fn backend_type(&self) -> u32 {
+        if self.backend_metadata == 0 {
+            return self.sh_type;
+        }
+        match self.name.as_ref() {
+            b".note.gnu.property" if self.backend_metadata & 128 != 0 => {
+                bald_elf_types::SHT_PROGBITS
+            }
+            name if name.starts_with(b".note") => bald_elf_types::SHT_NOTE,
+            b".gnu.attributes" => 0x6fff_fff5,
+            b".riscv.attributes" | b".ARM.attributes" => bald_elf_types::SHT_RISCV_ATTRIBUTES,
+            _ => self.sh_type,
+        }
+    }
+
+    pub fn allocated_script_inputs(&self) -> bool {
+        self.script_input_policy & 1 != 0
+    }
+
+    pub fn remember_script_input_type(&mut self, kind: Option<u32>) {
+        let code = kind
+            .and_then(|kind| SCRIPT_INPUT_TYPES.iter().position(|value| *value == kind))
+            .unwrap_or(if kind.is_some() { 15 } else { 0 });
+        self.script_input_policy =
+            (self.script_input_policy & 1) | ((code as u8) << 1) | (u8::from(kind.is_some()) << 5);
+    }
+
+    pub fn script_input_type(&self) -> Option<u32> {
+        let code = (self.script_input_policy >> 1) & 15;
+        (self.script_input_policy & 32 != 0).then(|| {
+            if code == 15 {
+                self.sh_type
+            } else {
+                SCRIPT_INPUT_TYPES[usize::from(code)]
+            }
+        })
+    }
+
     pub fn script_index(&self) -> Option<usize> {
         self.script_command
             .map(|command| (command.get() - 1) as usize)
@@ -126,6 +188,28 @@ impl OutputSection {
         segment_perm(self.flags)
     }
 }
+
+const SCRIPT_INPUT_TYPES: [u32; 16] = [
+    0,
+    7,
+    1,
+    0x7000_0003,
+    0x6fff_fff5,
+    11,
+    3,
+    5,
+    0x6fff_fff6,
+    0x6fff_ffff,
+    0x6fff_fffd,
+    0x6fff_fffe,
+    4,
+    9,
+    19,
+    6,
+];
+
+#[cfg(target_pointer_width = "64")]
+const _: [(); 88] = [(); std::mem::size_of::<OutputSection>()];
 
 /// The p_flags a section with these sh_flags needs.
 pub fn segment_perm(flags: u64) -> u32 {

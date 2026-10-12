@@ -396,6 +396,6 @@ fn flags_from_name(name: &[u8]) -> u64 {
     }
 }
 pub mod events;
-mod orphan;
+use bald_layout_script_orphans as orphan;
 pub mod rank;
 use rank::section_rank;

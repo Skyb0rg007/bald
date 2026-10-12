@@ -1,0 +1,409 @@
+//! Stable input ordering, including late-created backend sections.
+
+use anyhow::Result;
+use bald_error::InternalErrorExt as _;
+use bald_input_types::FileRef;
+use bald_layout_script_types::{
+    LinkerMade, ScriptInputKey, ScriptItem, ScriptOrderGroup, ScriptSecPlan, SortedInputs,
+};
+use bald_script_sections::FileSort;
+use bald_script_sections::SortKind;
+
+fn source_name<'link>(key: ScriptInputKey, files: &[FileRef<'link>]) -> &'link [u8] {
+    match key {
+        ScriptInputKey::Input(section) => {
+            let file = files[section.file().index()];
+            file.section_name(&file.sections[section.section().index()])
+        }
+        ScriptInputKey::Synthetic(name) => name,
+        ScriptInputKey::Other => b"COMMON",
+    }
+}
+
+fn source_order(key: ScriptInputKey, files: &[FileRef]) -> (usize, usize) {
+    match key {
+        ScriptInputKey::Input(section) => (section.file().index(), section.section().index()),
+        ScriptInputKey::Synthetic(name) => {
+            if matches!(
+                name,
+                b".note.gnu.property"
+                    | b".eh_frame"
+                    | b".riscv.attributes"
+                    | b".ARM.attributes"
+                    | b".gnu.attributes"
+            ) {
+                for (index, file) in files.iter().enumerate() {
+                    if let Some(section) = file
+                        .sections
+                        .iter()
+                        .position(|header| file.section_name(header) == name)
+                    {
+                        return (index, section);
+                    }
+                }
+            }
+            (0, usize::MAX)
+        }
+        ScriptInputKey::Other => (usize::MAX, usize::MAX),
+    }
+}
+
+fn file_order(sort: FileSort, a: &str, b: &str) -> std::cmp::Ordering {
+    if sort == FileSort::None {
+        return std::cmp::Ordering::Equal;
+    }
+    fn split(name: &str) -> (&str, &str) {
+        name.strip_suffix(')')
+            .and_then(|n| n.split_once('('))
+            .unwrap_or((name, name))
+    }
+    let order = split(a).cmp(&split(b));
+    if sort == FileSort::ByNameReverse {
+        order.reverse()
+    } else {
+        order
+    }
+}
+
+fn insert_rebuilt(
+    items: &mut [ScriptItem],
+    group: &mut SortedInputs,
+    files: &[FileRef],
+    made: &[LinkerMade],
+) {
+    for input in made.iter().filter(|input| input.size != 0) {
+        let Some(from) = group
+            .keys
+            .iter()
+            .position(|key| matches!(key, ScriptInputKey::Synthetic(name) if *name == input.name))
+        else {
+            continue;
+        };
+        let key = group.keys[from];
+        let source = source_order(key, files);
+        let rank = bald_script_sections::LINKER_MADE
+            .iter()
+            .position(|(name, _)| *name == input.name)
+            .unwrap_or(usize::MAX);
+        let mut to = 0;
+        for (index, (item, candidate)) in items.iter().zip(&group.keys).enumerate() {
+            if index == from {
+                continue;
+            }
+            let align = match item {
+                ScriptItem::Input { align, .. } | ScriptItem::Merged { align, .. } => *align,
+                ScriptItem::Commons { align, size: 1.. } => *align,
+                ScriptItem::Synthetic { name } => {
+                    let Some(input) = made
+                        .iter()
+                        .find(|input| input.name == *name && input.size != 0)
+                    else {
+                        to += 1;
+                        continue;
+                    };
+                    input.align
+                }
+                _ => {
+                    to += 1;
+                    continue;
+                }
+            };
+            let other_source = source_order(*candidate, files);
+            let order = file_order(
+                group.files,
+                files.get(source.0).map_or("", |file| file.name),
+                files.get(other_source.0).map_or("", |file| file.name),
+            )
+            .then_with(|| {
+                compare_sections(
+                    group.kind,
+                    (input.name, input.align),
+                    (source_name(*candidate, files), align),
+                )
+            })
+            .then_with(|| source.cmp(&other_source))
+            .then_with(|| match candidate {
+                ScriptInputKey::Synthetic(name) => rank.cmp(
+                    &bald_script_sections::LINKER_MADE
+                        .iter()
+                        .position(|(n, _)| n == name)
+                        .unwrap_or(usize::MAX),
+                ),
+                _ => std::cmp::Ordering::Equal,
+            });
+            if order.is_lt() {
+                break;
+            }
+            to += 1;
+        }
+        if to < from {
+            items[to..=from].rotate_right(1);
+            group.keys[to..=from].rotate_right(1);
+        } else if to > from {
+            items[from..=to].rotate_left(1);
+            group.keys[from..=to].rotate_left(1);
+        }
+    }
+}
+
+/// Rebuilt inputs join their actual wildcard's order once their geometry exists.
+#[cold]
+pub fn order(
+    plans: &mut [ScriptSecPlan],
+    files: &[FileRef],
+    made: &[LinkerMade],
+    outsecs: &mut [bald_layout_merge_types::OutputSection],
+) -> Result<()> {
+    for plan in plans.iter_mut().filter(|plan| plan.input_policy & 64 != 0) {
+        for group in &mut plan.order_groups {
+            let ScriptOrderGroup::Sorted(group) = group else {
+                continue;
+            };
+            let items = plan
+                .items
+                .get_mut(group.range.clone())
+                .internal_context("internal error: sorted script input range is invalid")?;
+            if items.len() != group.keys.len() {
+                return Err(bald_error::internal(
+                    "internal error: sorted script source keys do not match the body",
+                ));
+            }
+            if !matches!(
+                group.kind,
+                SortKind::ByInitPriority | SortKind::ByInitPriorityReverse
+            ) {
+                insert_rebuilt(items, group, files, made);
+                continue;
+            }
+            let descriptors: Vec<_> = items
+                .iter()
+                .zip(&group.keys)
+                .map(|(item, key)| {
+                    let source = source_order(*key, files);
+                    let (align, available) = match item {
+                        ScriptItem::Synthetic { name } => made
+                            .iter()
+                            .find(|input| input.name == *name)
+                            .map_or((1, false), |input| (input.align, input.size != 0)),
+                        ScriptItem::Input { align, .. } | ScriptItem::Merged { align, .. } => {
+                            (*align, true)
+                        }
+                        ScriptItem::Commons { align, size } => (*align, *size != 0),
+                        _ => (1, false),
+                    };
+                    (source_name(*key, files), align, available, source)
+                })
+                .collect();
+            let mut indices: Vec<_> = (0..items.len()).collect();
+            indices.sort_by_key(|index| descriptors[*index].3);
+            let compare = |a: &usize, b: &usize| {
+                let (an, aa, active_a, source_a) = descriptors[*a];
+                let (bn, ba, active_b, source_b) = descriptors[*b];
+                active_b.cmp(&active_a).then_with(|| {
+                    if !active_a {
+                        return std::cmp::Ordering::Equal;
+                    }
+                    file_order(
+                        group.files,
+                        files.get(source_a.0).map_or("", |file| file.name),
+                        files.get(source_b.0).map_or("", |file| file.name),
+                    )
+                    .then_with(|| compare_sections(group.kind, (an, aa), (bn, ba)))
+                })
+            };
+            if matches!(
+                group.kind,
+                SortKind::ByInitPriority | SortKind::ByInitPriorityReverse
+            ) {
+                tree_order(&mut indices, compare);
+            } else {
+                indices.sort_by(compare);
+            }
+            let old = items.to_vec();
+            let keys = group.keys.clone();
+            for (to, from) in indices.into_iter().enumerate() {
+                items[to] = old[from].clone();
+                group.keys[to] = keys[from];
+            }
+        }
+        if !plan.noload()
+            && plan
+                .items
+                .iter()
+                .any(|item| matches!(item, ScriptItem::Input { .. } | ScriptItem::Merged { .. }))
+        {
+            let mut data = false;
+            for item in &plan.items {
+                match item {
+                    ScriptItem::Data { .. } => data = true,
+                    ScriptItem::Input { .. }
+                    | ScriptItem::Merged { .. }
+                    | ScriptItem::Commons { size: 1.., .. } => break,
+                    ScriptItem::Synthetic { name }
+                        if made
+                            .iter()
+                            .any(|input| input.name == *name && input.size != 0) =>
+                    {
+                        if name.starts_with(b".note") && *name != b".note.gnu.property" {
+                            outsecs[plan.out_sec.index()].sh_type = if data {
+                                bald_elf_types::SHT_PROGBITS
+                            } else {
+                                bald_elf_types::SHT_NOTE
+                            };
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    remember_types(plans, files, made, outsecs);
+    Ok(())
+}
+
+fn remember_types(
+    plans: &[ScriptSecPlan],
+    files: &[FileRef],
+    made: &[LinkerMade],
+    outsecs: &mut [bald_layout_merge_types::OutputSection],
+) {
+    for plan in plans.iter().filter(|plan| plan.metadata_input_available()) {
+        let output = &mut outsecs[plan.out_sec.index()];
+        let mut data = false;
+        let kind = plan
+            .items
+            .iter()
+            .enumerate()
+            .find_map(|(index, item)| match item {
+                ScriptItem::Input { section, .. } => {
+                    Some(files[section.file().index()].sections[section.section().index()].sh_type)
+                }
+                ScriptItem::Merged { .. } => {
+                    let key = plan.order_groups.iter().find_map(|group| match group {
+                        ScriptOrderGroup::Sorted(group) if group.range.contains(&index) => {
+                            group.keys.get(index - group.range.start)
+                        }
+                        _ => None,
+                    });
+                    Some(match key {
+                        Some(ScriptInputKey::Input(section)) => {
+                            files[section.file().index()].sections[section.section().index()]
+                                .sh_type
+                        }
+                        _ => output.script_input_type().unwrap_or(output.sh_type),
+                    })
+                }
+                ScriptItem::Data { .. } => {
+                    data = true;
+                    None
+                }
+                ScriptItem::Synthetic { name } => made
+                    .iter()
+                    .find(|input| input.name == *name && input.size != 0)
+                    .map(|input| {
+                        if data {
+                            bald_elf_types::SHT_NULL
+                        } else {
+                            input.sh_type
+                        }
+                    }),
+                ScriptItem::Commons { size: 1.., .. } => Some(bald_elf_types::SHT_NOBITS),
+                _ => None,
+            });
+        output.remember_script_input_type(if plan.noload() {
+            Some(output.sh_type)
+        } else {
+            kind
+        });
+    }
+}
+
+/// The constructor priority in a name like `.init_array.00101` — the sort
+/// key `SORT_BY_INIT_PRIORITY` asks for — read as GNU ld reads it: the
+/// number after the last dot, counted down from 65535 for `.ctors.N` and
+/// `.dtors.N`, whose lists ran backwards. A name with no number has none, and
+/// sorts by name instead.
+pub fn init_priority_of(name: &[u8]) -> Option<u32> {
+    let dot = name.iter().rposition(|&b| b == b'.')?;
+    let digits = &name[dot + 1..];
+    if !digits.first()?.is_ascii_digit() {
+        return None;
+    }
+    let value: u64 = std::str::from_utf8(digits).ok()?.parse().ok()?;
+    let value = if dot == 6 && (name.starts_with(b".ctors") || name.starts_with(b".dtors")) {
+        65535u64.wrapping_sub(value)
+    } else {
+        value
+    };
+    u32::try_from(value).ok().filter(|&v| v <= i32::MAX as u32)
+}
+
+/// GNU ld's order between two sections one spec matched (its
+/// `compare_section`); equal ones keep input order.
+pub fn compare_sections(kind: SortKind, a: (&[u8], u64), b: (&[u8], u64)) -> std::cmp::Ordering {
+    let by_name = |reverse: bool| {
+        if reverse { b.0.cmp(a.0) } else { a.0.cmp(b.0) }
+    };
+    // Strictest alignment first, which is what packs the section.
+    let by_alignment = || b.1.cmp(&a.1);
+    let by_priority = |reverse: bool| match (init_priority_of(a.0), init_priority_of(b.0)) {
+        (Some(pa), Some(pb)) => {
+            if reverse { pb.cmp(&pa) } else { pa.cmp(&pb) }.then_with(|| by_name(reverse))
+        }
+        _ => by_name(reverse),
+    };
+    match kind {
+        SortKind::None => std::cmp::Ordering::Equal,
+        SortKind::ByName => by_name(false),
+        SortKind::ByNameReverse => by_name(true),
+        SortKind::ByAlignment => by_alignment(),
+        SortKind::ByNameThenAlignment => by_name(false).then_with(by_alignment),
+        SortKind::ByAlignmentThenName => by_alignment().then_with(|| by_name(false)),
+        // `.init_array.5` runs before `.init_array.10`: the suffix is a
+        // number, and comparing it as text is only right while the compiler
+        // zero-pads it.
+        SortKind::ByInitPriority => by_priority(false),
+        SortKind::ByInitPriorityReverse => by_priority(true),
+    }
+}
+
+/// Order `items` the way GNU ld does: insert each, in input order, into a
+/// binary tree (left when it compares less than a node, right otherwise) and
+/// read the tree back in order. For a total order that is a stable sort; ld's
+/// constructor-priority comparison is not one once numbered and unnumbered
+/// names meet — it falls back to names for those pairs only — and then the
+/// tree is what decides.
+pub fn tree_order<T: Copy>(items: &mut [T], order: impl Fn(&T, &T) -> std::cmp::Ordering) {
+    const NONE: usize = usize::MAX;
+    let mut children = vec![(NONE, NONE); items.len()];
+    for i in 1..items.len() {
+        let mut node = 0;
+        loop {
+            let less = order(&items[i], &items[node]).is_lt();
+            let next = if less {
+                &mut children[node].0
+            } else {
+                &mut children[node].1
+            };
+            if *next == NONE {
+                *next = i;
+                break;
+            }
+            node = *next;
+        }
+    }
+    let mut out = Vec::with_capacity(items.len());
+    let mut stack = Vec::new();
+    let mut node = if items.is_empty() { NONE } else { 0 };
+    while node != NONE || !stack.is_empty() {
+        while node != NONE {
+            stack.push(node);
+            node = children[node].0;
+        }
+        let Some(top) = stack.pop() else { break };
+        out.push(items[top]);
+        node = children[top].1;
+    }
+    items.copy_from_slice(&out);
+}

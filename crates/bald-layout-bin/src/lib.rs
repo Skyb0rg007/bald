@@ -2,15 +2,11 @@
 //! SHF_MERGE fragments, allocate common symbols in .bss, merge program
 //! property notes, and reserve the build-id note. Produces the placements
 //! every later phase keys on.
-
 use bald_layout_bin_ordering as ordering;
 pub mod hosted;
 pub mod rebin;
 mod sframe;
-
 use anyhow::Result;
-use bald_layout_bin_names::discarded_note;
-
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_RISCV_ATTRIBUTES};
 use bald_input_storage::LinkStorage;
@@ -26,6 +22,7 @@ use bald_layout_bin_merge_core::{
 use bald_layout_bin_merge_dedup::{PreDedup, record_and_dedup};
 use bald_layout_bin_merge_finish::{MergeDedupContext, finish_merge_dedup};
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
+use bald_layout_bin_names::discarded_note;
 #[cfg(test)]
 use bald_layout_bin_names::{output_name, output_name_from};
 use bald_layout_bin_types::{Bin, BinCore};
@@ -35,7 +32,6 @@ use bald_layout_script_merge as script_merge;
 use bald_layout_script_types::ScriptItem;
 use bald_layout_types::{MetadataLayout, MetadataSection};
 use bald_resolve_types::{Definition, Resolution};
-
 /// Binning policy needed only by the serial finishing pass.
 #[derive(Clone, Copy)]
 pub struct BinFinishOptions<'a> {
@@ -69,7 +65,6 @@ pub struct BinFinishOptions<'a> {
     /// ARM `--merge-exidx-entries` (GNU ld's default).
     pub arm_merge_exidx: bool,
 }
-
 #[derive(Clone, Copy)]
 pub struct BinInputs<'a, 'link> {
     pub storage: &'link LinkStorage,
@@ -83,7 +78,6 @@ pub struct BinInputs<'a, 'link> {
     pub deletions: &'a Deletions,
     pub merge_roots: Option<&'a [MergeRoot]>,
 }
-
 pub fn bin_sections<'link>(
     inputs: BinInputs<'_, 'link>,
     discarded: &[Option<Vec<bool>>],
@@ -101,7 +95,6 @@ pub fn bin_sections<'link>(
     )?;
     bin_finish(inputs, core)
 }
-
 /// The serial tail of binning, callable concurrently with the relocation
 /// scan (see BinCore).
 pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Result<Bin<'link>> {
@@ -240,7 +233,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         let merge = opts.arm_merge_exidx;
         bald_arm_exidx::reserve(files, &placements, &mut outsecs.secs, merge);
     }
-
     // --- SHF_MERGE dedup: split each mergeable section into fragments
     // (NUL-terminated strings or fixed-size records), keep one copy of each
     // distinct fragment, and record per-input-section offset maps for symbol
@@ -289,7 +281,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             )?,
         };
     }
-
     // --- Allocate common symbols in .bss.
     let mut common_offsets: Vec<(GlobalId, u64)> = Vec::new();
     // -r keeps commons tentative (SHN_COMMON in the output symtab); the
@@ -453,7 +444,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         let sec = outsecs.get_sec(name, 0, sh_type);
         let osec = &mut outsecs.secs[sec.index()];
         osec.flags = bald_layout_bin_names::attribute_flags(&script_plans, sec, osec.flags);
-        osec.align = 1;
+        osec.set_metadata_alignment(1);
         osec.size = attributes.len() as u64;
         Some(MetadataSection::new(sec, attributes))
     };
@@ -468,7 +459,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             // namesz/descsz/type + "GNU\0" + each 4-byte property padded to the
             // class's word: 16 bytes in ELF64, 12 in ELF32.
             let (align, stride) = if opts.elf32 { (4, 12) } else { (8, 16) };
-            osec.align = align;
+            osec.set_metadata_alignment(align);
             osec.size = 16 + gnu_properties.len() as u64 * stride;
             Some(MetadataSection::new(s, gnu_properties))
         };
@@ -499,7 +490,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let build_id = if let Some(bid) = build_id {
         let s = outsecs.get_sec(b".note.gnu.build-id", SHF_ALLOC, SHT_NOTE);
         let osec = &mut outsecs.secs[s.index()];
-        osec.align = 4;
+        osec.set_metadata_alignment(4);
         // namesz(4) descsz(4) type(4) + "GNU\0"(4) + the descriptor, whose
         // descriptor uses its exact size, including an odd-length literal ID.
         osec.size = 16 + bid.len() as u64;
@@ -515,12 +506,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         .map(|json| {
             let s = outsecs.get_sec(b".note.package", SHF_ALLOC, SHT_NOTE);
             let osec = &mut outsecs.secs[s.index()];
-            osec.align = 4;
+            osec.set_metadata_alignment(4);
             // namesz/descsz/type + "FDO\0" + the JSON with its terminator.
             osec.size = 16 + align_up(json.len() as u64 + 1, 4);
             MetadataSection::new(s, json.to_owned())
         });
-
     // --- Android's memory-tagging note: four bytes telling the loader which
     // mode to run this program in, and whether to tag the heap and stack.
     let memtag = opts
@@ -529,14 +519,13 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         .map(|mode| {
             let s = outsecs.get_sec(b".note.android.memtag", SHF_ALLOC, SHT_NOTE);
             let osec = &mut outsecs.secs[s.index()];
-            osec.align = 4;
+            osec.set_metadata_alignment(4);
             // namesz/descsz/type + "Android\0" + the four-byte descriptor.
             osec.size = 12 + 8 + 4;
             let bits =
                 mode.bits() | u32::from(opts.memtag_heap) << 2 | u32::from(opts.memtag_stack) << 3;
             MetadataSection::new(s, bits)
         });
-
     let metadata = MetadataLayout {
         build_id,
         package,
@@ -565,6 +554,17 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     };
 
     bald_layout_bin_names::mark_metadata_storage(&metadata, &mut script_plans, &mut outsecs.secs);
+    if script_plans
+        .iter()
+        .any(|plan| plan.input_policy & (16 | 64) != 0)
+    {
+        bald_layout_script_input_order::order(
+            &mut script_plans,
+            files,
+            &bald_layout_bin_script::linker_made(&outsecs.secs),
+            &mut outsecs.secs,
+        )?;
+    }
 
     // Merge script inputs in place, then provisionally replay at offset zero.
     let pending = script_merge::plan(

@@ -150,6 +150,38 @@ pub struct BlockBases {
     pub linker_contents: Vec<(OutputSectionId, u64, u64)>,
 }
 
+/// Source identity remains available after an ordinary input is merged.
+#[derive(Clone, Copy, Debug)]
+pub enum ScriptInputKey {
+    Input(InputSectionId),
+    Synthetic(&'static [u8]),
+    Other,
+}
+
+#[derive(Clone, Debug)]
+pub struct SortedInputs {
+    pub range: std::ops::Range<usize>,
+    pub kind: bald_script_sections::SortKind,
+    pub files: bald_script_sections::FileSort,
+    pub keys: Vec<ScriptInputKey>,
+}
+
+/// Only explicitly sorted rebuilt-input runs need source-key storage.
+#[derive(Clone, Debug)]
+pub enum ScriptOrderGroup {
+    Unsorted(std::ops::Range<usize>),
+    Sorted(Box<SortedInputs>),
+}
+
+impl ScriptOrderGroup {
+    pub fn range_mut(&mut self) -> &mut std::ops::Range<usize> {
+        match self {
+            Self::Unsorted(range) => range,
+            Self::Sorted(group) => &mut group.range,
+        }
+    }
+}
+
 /// Move the contents the linker makes for output section `name` ahead of
 /// whatever else its body places, behind only its leading symbols and fill
 /// commands: slot-table writers fill their
@@ -161,7 +193,7 @@ pub struct BlockBases {
 /// same items.
 pub fn own_contents_first(
     items: &mut Vec<ScriptItem>,
-    order_groups: &mut [std::ops::Range<usize>],
+    order_groups: &mut [ScriptOrderGroup],
     name: &'static [u8],
 ) {
     if name == b".eh_frame" {
@@ -184,11 +216,17 @@ pub fn own_contents_first(
     items.insert(to, item);
     // Items in `to..from` moved up one.
     for group in order_groups {
-        if (to..=from).contains(&group.start) {
-            group.start += 1;
+        if let ScriptOrderGroup::Sorted(sorted) = group
+            && sorted.range.contains(&from)
+        {
+            sorted.keys.remove(from - sorted.range.start);
         }
-        if to < group.end && group.end <= from {
-            group.end += 1;
+        let range = group.range_mut();
+        if (to..=from).contains(&range.start) {
+            range.start += 1;
+        }
+        if to < range.end && range.end <= from {
+            range.end += 1;
         }
     }
 }
@@ -239,6 +277,7 @@ pub struct ScriptSecPlan {
     /// Bit 3: a property input was available during core binning.
     /// Bit 4: generated notes or attributes can be present.
     /// Bit 5: the output name selects NOTE without a typed input.
+    /// Bit 6: a sorted wildcard contains backend input placeholders.
     pub input_policy: u8,
     /// Allocation before an INFO-like type suppresses it; MEMORY still applies.
     pub memory_eligible: bool,
@@ -251,7 +290,7 @@ pub struct ScriptSecPlan {
     pub subalign: Option<u64>,
     pub items: Vec<ScriptItem>,
     /// Unsorted wildcard/orphan runs that profile ordering may permute.
-    pub order_groups: Vec<std::ops::Range<usize>>,
+    pub order_groups: Vec<ScriptOrderGroup>,
 }
 
 impl ScriptSecPlan {
@@ -273,6 +312,42 @@ impl ScriptSecPlan {
     pub fn kept_inputs(&self) -> bool {
         self.input_policy & 2 != 0
     }
+}
+
+/// New backend sections can become the first input after dynamic shape creation.
+pub fn remember_backend_type(
+    plan: &ScriptSecPlan,
+    output: &mut OutputSection,
+    made: &[LinkerMade],
+) {
+    if plan.noload() {
+        output.remember_script_input_type(Some(output.sh_type));
+        return;
+    }
+    let mut data = false;
+    for item in &plan.items {
+        match item {
+            ScriptItem::Input { .. }
+            | ScriptItem::Merged { .. }
+            | ScriptItem::Commons { size: 1.., .. } => return,
+            ScriptItem::Synthetic { name } => {
+                if let Some(input) = made
+                    .iter()
+                    .find(|input| input.name == *name && input.size != 0)
+                {
+                    output.remember_script_input_type(Some(if data {
+                        bald_elf_types::SHT_NULL
+                    } else {
+                        input.sh_type
+                    }));
+                    return;
+                }
+            }
+            ScriptItem::Data { .. } => data = true,
+            _ => {}
+        }
+    }
+    output.remember_script_input_type(None);
 }
 #[cfg(target_pointer_width = "64")]
 const _: [(); 72] = [(); std::mem::size_of::<ScriptSecPlan>()];
@@ -409,8 +484,8 @@ fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
         merged: false,
         script_command: None,
         script_name_primary: true,
-        backend_metadata: false,
-        script_allocated_inputs: false,
+        backend_metadata: 0,
+        script_input_policy: 0,
     }
 }
 

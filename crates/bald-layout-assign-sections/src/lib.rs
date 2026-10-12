@@ -1,8 +1,5 @@
 //! Output-section ordering, segment construction, and address placement.
-
 use anyhow::{Context, Result};
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -34,7 +31,7 @@ use bald_layout_user_placement as user_placement;
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
-
+use rustc_hash::{FxHashMap, FxHashSet};
 /// Address-assignment policy, snapshotted from the root linker options before
 /// entering this crate.
 #[derive(Clone, Copy)]
@@ -61,7 +58,6 @@ pub struct SectionOptions<'a> {
     /// `--incremental`: executable `.text` sections sit in growth slots.
     pub incremental: bool,
 }
-
 pub(crate) fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
     if program_headers >= u64::from(u16::MAX) {
         return Err(bald_error::unsupported(format!(
@@ -70,7 +66,6 @@ pub(crate) fn validate_elf_program_header_count(program_headers: u64) -> Result<
     }
     Ok(())
 }
-
 fn order_sections(
     diagnostics: &Diagnostics,
     outsecs: &mut [OutputSection],
@@ -123,7 +118,6 @@ fn order_sections(
             }
         }
     }
-
     // The TLS template image must start aligned to the whole segment's
     // alignment (e.g. .tbss may be more aligned than .tdata), or TP-relative
     // offsets computed from align_up(vaddr + memsz, align) would be wrong at
@@ -143,7 +137,6 @@ fn order_sections(
     }
     Ok((order, script_anchors))
 }
-
 fn report_orphans(
     diagnostics: &Diagnostics,
     sc: &Sections,
@@ -177,7 +170,6 @@ fn report_orphans(
     }
     Ok(())
 }
-
 struct AddressInputs<'a, 'opts, 'link> {
     script: Option<&'opts Sections>,
     section_start: &'opts [(String, u64)],
@@ -577,6 +569,17 @@ pub fn prepare<'link>(
                 osec.align = align;
             }
         }
+    }
+    if script_plans
+        .iter()
+        .any(|plan| plan.input_policy & (16 | 64) != 0)
+    {
+        bald_layout_script_input_order::order(
+            &mut script_plans,
+            files,
+            &bald_layout_bin_script::linker_made(&outsecs),
+            &mut outsecs,
+        )?;
     }
     if opts.script.is_some()
         && (metadata.build_id.is_some()

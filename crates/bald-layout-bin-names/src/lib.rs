@@ -849,15 +849,14 @@ pub fn mark_metadata_storage(
         metadata.gnu_property.as_ref().map(|note| note.section),
         metadata.riscv_attributes.as_ref().map(|note| note.section),
     ];
-    for section in sections.into_iter().flatten() {
-        outsecs[section.index()].backend_metadata = true;
+    if sections.iter().any(Option::is_some) {
         for plan in plans.iter_mut() {
             plan.input_policy |= 16;
         }
     }
     for plan in plans {
-        outsecs[plan.out_sec.index()].script_allocated_inputs =
-            plan.items.iter().any(|item| match item {
+        outsecs[plan.out_sec.index()].script_input_policy =
+            u8::from(plan.items.iter().any(|item| match item {
                 bald_layout_script_types::ScriptItem::Input { .. }
                 | bald_layout_script_types::ScriptItem::Merged { .. } => plan.memory_eligible,
                 bald_layout_script_types::ScriptItem::Synthetic { name } => {
@@ -870,7 +869,7 @@ pub fn mark_metadata_storage(
                     allocated
                 }
                 _ => false,
-            });
+            }));
     }
 }
 

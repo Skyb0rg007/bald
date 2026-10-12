@@ -112,6 +112,7 @@ pub fn plan<'link>(
             });
             found[class].members.push((index, section, data));
         }
+        let mut compact = false;
         for mut class in found {
             // ld merges a class in input order, files then sections, into
             // the first of them, wherever the script placed that one.
@@ -119,6 +120,7 @@ pub fn plan<'link>(
             let item = class.members[0].0;
             for &(other, _, _) in &class.members[1..] {
                 gone[other] = true;
+                compact = true;
             }
             let (block, size) = merge(storage, plan.out_sec, &class)?;
             for &(_, section, _) in &class.members {
@@ -144,6 +146,27 @@ pub fn plan<'link>(
             blocks.push(block);
         }
         let mut index = 0;
+        if compact {
+            let mut removed = vec![0; gone.len() + 1];
+            for (index, gone) in gone.iter().enumerate() {
+                removed[index + 1] = removed[index] + usize::from(*gone);
+            }
+            for group in &mut plan.order_groups {
+                if let bald_layout_script_types::ScriptOrderGroup::Sorted(sorted) = group {
+                    let start = sorted.range.start;
+                    let mut key = 0;
+                    sorted.keys.retain(|_| {
+                        let keep = !gone[start + key];
+                        key += 1;
+                        keep
+                    });
+                }
+                let range = group.range_mut();
+                let start = range.start;
+                range.start -= removed[start];
+                range.end -= removed[range.end];
+            }
+        }
         plan.items.retain(|_| {
             index += 1;
             !gone[index - 1]

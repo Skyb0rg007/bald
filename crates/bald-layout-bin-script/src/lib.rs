@@ -5,9 +5,11 @@ use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_names::{empty_output_type, linker_made_type};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
+use bald_layout_script_input_order::{compare_sections, init_priority_of, tree_order};
 use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_types::{
-    LinkerMade, OutSecs, ReplayOut, ScriptItem, ScriptSecPlan, header_align,
+    LinkerMade, OutSecs, ReplayOut, ScriptInputKey, ScriptItem, ScriptOrderGroup, ScriptSecPlan,
+    SortedInputs, header_align,
 };
 use bald_script_sections::{FileSort, InputSpecId, Sections, SortKind};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -53,99 +55,6 @@ impl ContribRank {
             None => None,
         }
     }
-}
-
-/// The constructor priority in a name like `.init_array.00101` — the sort
-/// key `SORT_BY_INIT_PRIORITY` asks for — read as GNU ld reads it: the
-/// number after the last dot, counted down from 65535 for `.ctors.N` and
-/// `.dtors.N`, whose lists ran backwards. A name with no number has none, and
-/// sorts by name instead.
-fn init_priority_of(name: &[u8]) -> Option<u32> {
-    let dot = name.iter().rposition(|&b| b == b'.')?;
-    let digits = &name[dot + 1..];
-    if !digits.first()?.is_ascii_digit() {
-        return None;
-    }
-    let value: u64 = std::str::from_utf8(digits).ok()?.parse().ok()?;
-    let value = if dot == 6 && (name.starts_with(b".ctors") || name.starts_with(b".dtors")) {
-        65535u64.wrapping_sub(value)
-    } else {
-        value
-    };
-    u32::try_from(value).ok().filter(|&v| v <= i32::MAX as u32)
-}
-
-/// GNU ld's order between two sections one spec matched (its
-/// `compare_section`); equal ones keep input order.
-fn compare_sections(kind: SortKind, a: &Contrib<'_>, b: &Contrib<'_>) -> std::cmp::Ordering {
-    let by_name = |reverse: bool| {
-        if reverse {
-            b.name.cmp(a.name)
-        } else {
-            a.name.cmp(b.name)
-        }
-    };
-    // Strictest alignment first, which is what packs the section.
-    let by_alignment = || b.align.cmp(&a.align);
-    let by_priority = |reverse: bool| match (init_priority_of(a.name), init_priority_of(b.name)) {
-        (Some(pa), Some(pb)) => {
-            if reverse { pb.cmp(&pa) } else { pa.cmp(&pb) }.then_with(|| by_name(reverse))
-        }
-        _ => by_name(reverse),
-    };
-    match kind {
-        SortKind::None => std::cmp::Ordering::Equal,
-        SortKind::ByName => by_name(false),
-        SortKind::ByNameReverse => by_name(true),
-        SortKind::ByAlignment => by_alignment(),
-        SortKind::ByNameThenAlignment => by_name(false).then_with(by_alignment),
-        SortKind::ByAlignmentThenName => by_alignment().then_with(|| by_name(false)),
-        // `.init_array.5` runs before `.init_array.10`: the suffix is a
-        // number, and comparing it as text is only right while the compiler
-        // zero-pads it.
-        SortKind::ByInitPriority => by_priority(false),
-        SortKind::ByInitPriorityReverse => by_priority(true),
-    }
-}
-
-/// Order `items` the way GNU ld does: insert each, in input order, into a
-/// binary tree (left when it compares less than a node, right otherwise) and
-/// read the tree back in order. For a total order that is a stable sort; ld's
-/// constructor-priority comparison is not one once numbered and unnumbered
-/// names meet — it falls back to names for those pairs only — and then the
-/// tree is what decides.
-fn tree_order<T: Copy>(items: &mut [T], order: impl Fn(&T, &T) -> std::cmp::Ordering) {
-    const NONE: usize = usize::MAX;
-    let mut children = vec![(NONE, NONE); items.len()];
-    for i in 1..items.len() {
-        let mut node = 0;
-        loop {
-            let less = order(&items[i], &items[node]).is_lt();
-            let next = if less {
-                &mut children[node].0
-            } else {
-                &mut children[node].1
-            };
-            if *next == NONE {
-                *next = i;
-                break;
-            }
-            node = *next;
-        }
-    }
-    let mut out = Vec::with_capacity(items.len());
-    let mut stack = Vec::new();
-    let mut node = if items.is_empty() { NONE } else { 0 };
-    while node != NONE || !stack.is_empty() {
-        while node != NONE {
-            stack.push(node);
-            node = children[node].0;
-        }
-        let Some(top) = stack.pop() else { break };
-        out.push(items[top]);
-        node = children[top].1;
-    }
-    items.copy_from_slice(&out);
 }
 
 /// GNU ld's order between the files of two sections under `SORT(*)`: by
@@ -437,7 +346,8 @@ pub fn apply_script_order(
         let range = ends[rank] as usize..ends[rank + 1] as usize;
         // Sorted files come first; the section order applies within each.
         let order = |a: &Contrib<'_>, b: &Contrib<'_>| {
-            compare_files(files, file_sort, a, b).then_with(|| compare_sections(kind, a, b))
+            compare_files(files, file_sort, a, b)
+                .then_with(|| compare_sections(kind, (a.name, a.align), (b.name, b.align)))
         };
         let bucket = &mut sorted[range];
         let priorities_mix = matches!(
@@ -672,8 +582,27 @@ pub fn apply_script_order(
                     if Some(spec.rank) == common_rank {
                         items.push(ScriptItem::Commons { align: 1, size: 0 });
                     }
-                    if sc.sort_kind(spec.rank) == SortKind::None {
-                        order_groups.push(begin..items.len());
+                    if sc.sort_kind(spec.rank) == SortKind::None
+                        && sc.file_sort(spec.rank) == FileSort::None
+                    {
+                        order_groups.push(ScriptOrderGroup::Unsorted(begin..items.len()));
+                    } else if linker_made.iter().any(|(_, rank)| *rank == spec.rank) {
+                        let keys = items[begin..]
+                            .iter()
+                            .map(|item| match item {
+                                ScriptItem::Input { section, .. } => {
+                                    ScriptInputKey::Input(*section)
+                                }
+                                ScriptItem::Synthetic { name } => ScriptInputKey::Synthetic(name),
+                                _ => ScriptInputKey::Other,
+                            })
+                            .collect();
+                        order_groups.push(ScriptOrderGroup::Sorted(Box::new(SortedInputs {
+                            range: begin..items.len(),
+                            kind: sc.sort_kind(spec.rank),
+                            files: sc.file_sort(spec.rank),
+                            keys,
+                        })));
                     }
                 }
             }
@@ -694,9 +623,13 @@ pub fn apply_script_order(
                 ScriptItem::Input { align, .. } => *align > 1,
                 _ => true,
             });
+        let sorted_backend = order_groups
+            .iter()
+            .any(|group| matches!(group, ScriptOrderGroup::Sorted(_)));
         plans.push(ScriptSecPlan {
             address_sensitive,
-            input_policy: u8::from(os.noload)
+            input_policy: (u8::from(sorted_backend) << 6)
+                | u8::from(os.noload)
                 | (u8::from(kept_inputs) << 1)
                 | property_input_policy
                 | (u8::from(os.name.starts_with(".note")) << 5),
@@ -727,7 +660,8 @@ pub fn apply_script_order(
                 osec.align
                     .max(header_align(c.align, plan.subalign, relocatable, addressed));
         }
-        plan.order_groups.push(begin..plan.items.len());
+        plan.order_groups
+            .push(ScriptOrderGroup::Unsorted(begin..plan.items.len()));
     }
     order_link_order_items(files, link_order_inputs, &mut plans)?;
     Ok(plans)
@@ -834,15 +768,23 @@ pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
         .iter()
         .filter_map(|&(name, _)| {
             let id = outsecs.iter().position(|o| o.name.as_ref() == name)?;
-            if bald_layout_script_types::metadata_name(name) && !outsecs[id].backend_metadata {
+            if outsecs[id].backend_metadata == 0 {
                 return None;
             }
             Some(LinkerMade {
                 name,
                 id: Some(OutputSectionId::from_usize_unchecked(id)),
-                sh_type: outsecs[id].sh_type,
-                size: outsecs[id].size,
-                align: outsecs[id].align,
+                sh_type: if name == b".note.gnu.property" {
+                    outsecs[id].backend_type()
+                } else {
+                    linker_made_type(name)
+                },
+                size: if outsecs[id].backend_metadata & 64 != 0 {
+                    0
+                } else {
+                    outsecs[id].size
+                },
+                align: outsecs[id].backend_alignment(),
                 flags: if name.starts_with(b".note.") {
                     SHF_ALLOC
                 } else {
@@ -863,7 +805,10 @@ pub fn order_profile_inputs(
     movable: impl Fn(InputSectionId) -> bool,
 ) -> Result<()> {
     for plan in plans.iter_mut() {
-        for range in &plan.order_groups {
+        for group in &plan.order_groups {
+            let ScriptOrderGroup::Unsorted(range) = group else {
+                continue;
+            };
             for run in plan.items[range.clone()].split_mut(
                 |item| !matches!(item, ScriptItem::Input { section, .. } if movable(*section)),
             ) {
@@ -962,7 +907,17 @@ pub fn apply_backend_inputs(
             } else {
                 header_align(input.align, plan.subalign, relocatable, addressed)
             });
+            if input.size != 0 && input.name.starts_with(b".note") {
+                host.align = host.align.max(input.align);
+            }
             host.flags |= input.flags;
+            if input.size != 0
+                && input.flags & bald_elf_types::SHF_MERGE == 0
+                && host.flags & bald_elf_types::SHF_MERGE != 0
+            {
+                host.flags &= !(bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS);
+                host.entsize = 0;
+            }
             if input.name == b".note.gnu.property" {
                 host.sh_type = input.sh_type;
             }

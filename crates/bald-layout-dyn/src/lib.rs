@@ -403,16 +403,18 @@ pub fn attach_eh_frame(
     }
     let sec = outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
     let osec = &mut outsecs.secs[sec.index()];
-    osec.align = osec.align.max(8);
+    let payload_alignment = 8;
     osec.size = eh.size;
+    osec.set_generated_alignment(payload_alignment);
     if !hdr {
         return (Some(sec), None);
     }
     let table = outsecs.get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
     let osec = &mut outsecs.secs[table.index()];
-    osec.align = 4;
+    let payload_alignment = 4;
     // version/enc bytes (4) + eh_frame_ptr (4) + fde_count (4) + table.
     osec.size = 12 + eh.fde_count as u64 * 8;
+    osec.set_generated_alignment(payload_alignment);
     (Some(sec), Some(table))
 }
 

@@ -2182,6 +2182,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-assign-state",
  "bald-layout-bin-names",
+ "bald-layout-bin-script",
  "bald-layout-bin-types",
  "bald-layout-builtin-segments",
  "bald-layout-control",
@@ -2189,6 +2190,7 @@ dependencies = [
  "bald-layout-emit-relocs",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-input-order",
  "bald-layout-script-order",
  "bald-layout-script-output",
  "bald-layout-script-pass",
@@ -2298,6 +2300,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-records",
  "bald-layout-script-flags",
+ "bald-layout-script-input-order",
  "bald-layout-script-merge",
  "bald-layout-script-pass",
  "bald-layout-script-types",
@@ -2542,6 +2545,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-flags",
+ "bald-layout-script-input-order",
  "bald-layout-script-replay",
  "bald-layout-script-types",
  "bald-script-dot",
@@ -3052,6 +3056,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-script-input-order"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-layout-script-merge"
 version = "0.1.0"
 dependencies = [
@@ -3081,11 +3098,21 @@ dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-orphans",
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-orphans"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-layout-merge-types",
+ "bald-script-sections",
 ]
 
 [[package]]

@@ -53,8 +53,9 @@ pub fn configure_plt_relocations(
     };
     let rela_plt = outsecs.get_sec(name, SHF_ALLOC, section_type);
     let section = &mut outsecs.secs[rela_plt.index()];
-    section.align = word;
+    let payload_alignment = word;
     section.size = (metadata.plt_syms.len() as u64 + ifunc_count) * rel_bytes;
+    section.set_generated_alignment(payload_alignment);
 
     if metadata.plt_syms.is_empty() {
         return PltLayout {
@@ -79,7 +80,7 @@ pub fn configure_plt_relocations(
     };
     let plt = outsecs.get_sec(code_name, plt_flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[plt.index()];
-    section.align = 16;
+    let payload_alignment = 16;
     // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which
     // is also an import's canonical address, is the ARM code after it.
     let stub = if arch.is_arm() { 4 } else { 0 };
@@ -102,10 +103,11 @@ pub fn configure_plt_relocations(
         plt_entry_size(arch)
     };
     section.size = header_size - stub + plt_count * entry_size;
+    section.set_generated_alignment(payload_alignment);
     section.size += u64::from(arch == Arch::Ppc64) * bald_elf_ppc64::plt_notoc_shift(plt_count);
     // It doubles as the `.got.plt` the other targets keep: DT_PLTGOT names it.
     if sparc {
-        section.align = 256;
+        section.set_generated_alignment(256);
         return PltLayout {
             relocations: Some(rela_plt),
             sections: Some(PltSections {
@@ -126,12 +128,13 @@ pub fn configure_plt_relocations(
         // targets' `.plt` has; ppc64's holds data, not code.
         section.flags = section.flags & !SHF_EXECINSTR | SHF_WRITE;
     }
-    section.align = word;
+    let payload_alignment = word;
     section.size = match arch {
         // Descriptors, not words.
         Arch::Ppc64V1 => bald_elf_ppc64::v1_got_plt_size(plt_count),
         _ => (arch.got_plt_reserved() + plt_count) * word,
     };
+    section.set_generated_alignment(payload_alignment);
     PltLayout {
         relocations: Some(rela_plt),
         sections: Some(PltSections {
@@ -164,7 +167,8 @@ pub fn configure_reserved_got_plt(
     }
     let id = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs.secs[id.index()];
-    section.align = arch.word_size();
+    let payload_alignment = arch.word_size();
     section.size = arch.got_plt_reserved() * arch.word_size();
+    section.set_generated_alignment(payload_alignment);
     Some(id)
 }

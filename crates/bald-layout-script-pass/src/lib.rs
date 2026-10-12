@@ -515,6 +515,7 @@ pub fn prepare_note_types(
         let attributes = plan.items.iter().any(|item| matches!(item, ScriptItem::Synthetic { name }
             if matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")
                 && made.iter().any(|input| input.name == *name)));
+        bald_layout_script_types::remember_backend_type(plan, &mut outsecs[section], &made);
         let saved = (outsecs[section].flags, outsecs[section].sh_type);
         bald_layout_bin_script::apply_backend_inputs(plan, &made, outsecs, script, false);
         if attributes {
