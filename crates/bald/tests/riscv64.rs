@@ -1997,6 +1997,83 @@ int main(void) {
 }
 
 #[test]
+fn alignment_padding_refuses_malformed_runs() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    for target in ["riscv32-linux-gnu", "riscv64-linux-gnu"] {
+        for (name, directives) in [
+            ("negative", ".reloc 0,R_RISCV_ALIGN,-4"),
+            ("large", ".reloc 0,R_RISCV_ALIGN,0x7ffffffe"),
+            ("past-end", ".reloc 8,R_RISCV_ALIGN,30"),
+            ("bad-offset", ".reloc 100,R_RISCV_ALIGN,0"),
+            ("odd-padding", ".reloc 0,R_RISCV_ALIGN,3"),
+            ("odd-offset", ".reloc 1,R_RISCV_ALIGN,2"),
+            ("short", ".reloc 2,R_RISCV_ALIGN,4"),
+            (
+                "overlap",
+                ".reloc 0,R_RISCV_ALIGN,14\n.reloc 2,R_RISCV_ALIGN,6",
+            ),
+        ] {
+            let stem = format!("{target}-{name}");
+            let source = format!(
+                ".option norelax\n.text\n.p2align 4\n.globl _start\n_start:\n\
+                 {directives}\n.rept 8\n nop\n.endr\n"
+            );
+            let object = t.clang(&format!("{stem}.s"), &source, &["-target", target]);
+            let (partial, produced) = t.bald(&format!("{stem}.partial"), &["-r"], &[&object]);
+            if !produced.status.success() {
+                let error = String::from_utf8_lossy(&produced.stderr);
+                assert!(
+                    name == "bad-offset" && error.contains("relocation offset"),
+                    "{error}"
+                );
+            }
+            for (stage, input) in [("direct", &object), ("partial", &partial)] {
+                if stage == "partial" && !produced.status.success() {
+                    continue;
+                }
+                let (_, result) = t.bald(
+                    &format!("{stem}.{stage}"),
+                    &["--relax", "-e", "_start"],
+                    &[input],
+                );
+                let error = String::from_utf8_lossy(&result.stderr);
+                assert!(
+                    !result.status.success()
+                        && (error.contains("R_RISCV_ALIGN")
+                            || name == "bad-offset" && error.contains("relocation offset"))
+                        && !error.contains("panicked"),
+                    "{stem}.{stage}: {error}"
+                );
+            }
+        }
+        // Debug padding is not visited by the executable-section planner.
+        // A deletion elsewhere still makes the writer interpret ALIGN.
+        let object = t.clang(
+            &format!("{target}-debug-padding.s"),
+            ".text\n.globl _start\n_start:\n call leaf\nleaf: ret\n\
+             .section .debug_pad,\"\",@progbits\n\
+             .reloc 0,R_RISCV_ALIGN,-4\n.space 16\n",
+            &["-target", target],
+        );
+        let partial = t.bald_ok(&format!("{target}-debug.partial"), &["-r"], &[&object]);
+        for input in [&object, &partial] {
+            let (_, result) = t.bald("debug.elf", &["--relax", "-e", "_start"], &[input]);
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                !result.status.success()
+                    && error.contains("R_RISCV_ALIGN")
+                    && !error.contains("panicked"),
+                "{target}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn branch_displacements_preserve_halfword_alignment() {
     if !tools() {
         eprintln!("skipping: tools unavailable");

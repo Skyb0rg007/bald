@@ -35,6 +35,7 @@
 //! bald-layout-relax-drift, and the relocation writer refuses any relaxed
 //! instruction whose target the final layout put out of reach.
 
+use anyhow::{Result, anyhow};
 use rayon::prelude::*;
 
 use bald_elf_abi::{Rela, Sym};
@@ -51,7 +52,7 @@ use bald_layout_relax_drift::{Drift, reaches};
 use bald_layout_types::Layout;
 use bald_ragged_table::dense::DenseRange;
 use bald_resolve_types::{Definition, Resolution};
-use bald_riscv_encoding::is_pcrel_hi20;
+use bald_riscv_encoding::{is_pcrel_hi20, padding_alignment};
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
@@ -61,6 +62,11 @@ fn relaxable(relas: &[Rela], i: usize) -> bool {
     relas
         .get(i + 1)
         .is_some_and(|n| n.rtype() == R_RISCV_RELAX && n.r_offset == relas[i].r_offset)
+}
+
+#[cold]
+fn padding_error(name: &str, offset: u64, reason: &str) -> anyhow::Error {
+    anyhow!("{name}: R_RISCV_ALIGN at {offset:#x} has {reason} padding")
 }
 
 fn pcrel_low_label(rela: &Rela, symbols: &[Sym], shndx: usize) -> Option<u64> {
@@ -498,7 +504,7 @@ fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
                     osec: placement.out_sec.output_index(),
                     base: osec.addr + placement.offset,
                 };
-                if let Some(deletions) = section.plan(relas) {
+                if let Some(deletions) = section.plan(relas)? {
                     out.push((
                         InputSectionId::from_usize_unchecked(file_idx, shndx),
                         deletions,
@@ -542,7 +548,8 @@ impl Section<'_, '_, '_> {
         }
     }
 
-    fn plan(&self, relas: &[Rela]) -> Option<SectionDels> {
+    #[inline(never)]
+    fn plan(&self, relas: &[Rela]) -> Result<Option<SectionDels>> {
         let layout = self.layout;
         let (obj, base) = (self.obj, self.base);
         let values = layout.values[self.file_idx];
@@ -556,6 +563,8 @@ impl Section<'_, '_, '_> {
         // register: gp (x3) or tp (x4).
         let mut rebase: Vec<(u32, u8)> = Vec::new();
         let mut deleted = 0u64;
+        let mut padding_end = 0u64;
+        let section_size = obj.section_geometry(self.shndx).0;
         // Repeated accesses often name the same datum; retain one exact
         // symbol/addend result without building another index.
         let mut previous_reach = None;
@@ -706,9 +715,18 @@ impl Section<'_, '_, '_> {
                     // which covers this one, so the choice stands in the
                     // final layout (see bald-layout-relax-drift).
                     let n = rela.r_addend as u64;
-                    let align = (n + 1).next_power_of_two();
+                    let Some(align) = padding_alignment(rela.r_addend, off, section_size) else {
+                        return Err(padding_error(obj.name, off, "invalid"));
+                    };
+                    if off < padding_end || off < deleted {
+                        return Err(padding_error(obj.name, off, "overlapping"));
+                    }
+                    padding_end = off + n;
                     let pos = base + off - deleted;
-                    let keep = pos.next_multiple_of(align) - pos;
+                    let keep = pos.wrapping_neg() & (align - 1);
+                    if keep > n {
+                        return Err(padding_error(obj.name, off, "insufficient"));
+                    }
                     if keep < n {
                         dels.push(((off + keep) as u32, (n - keep) as u32));
                         deleted += n - keep;
@@ -718,18 +736,15 @@ impl Section<'_, '_, '_> {
             }
         }
         if dels.is_empty() {
-            return None;
+            return Ok(None);
         }
         dels.sort_unstable();
-        // `remap` and the image copy both assume the ranges are disjoint,
-        // and `deleted` above counts each byte once.
-        debug_assert!(
-            dels.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0),
-            "relaxation deletions overlap"
-        );
         rebase.sort_unstable();
         rebase.dedup();
-        Some(SectionDels::with_rebase(dels, rebase))
+        // Validate disjoint ranges while building the prefix sums.
+        SectionDels::try_with_rebase(dels, rebase)
+            .map(Some)
+            .ok_or_else(|| padding_error(obj.name, 0, "overlapping or overflowing"))
     }
 }
 
