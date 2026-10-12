@@ -7534,6 +7534,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-number"
+version = "0.1.0"
+
+[[package]]
 name = "bald-script-parse"
 version = "0.1.0"
 dependencies = [
@@ -7550,6 +7554,7 @@ name = "bald-script-parse-expr"
 version = "0.1.0"
 dependencies = [
  "bald-script-expr",
+ "bald-script-number",
  "bald-script-parse-state",
  "bald-script-sections",
  "bald-symbol-pattern",

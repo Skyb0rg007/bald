@@ -563,6 +563,10 @@ impl<'a> ExprParser for Parser<'a> {
         }
         match self.peek() {
             Some(b) if b.is_ascii_digit() => return self.number(),
+            // `$1f` is hex; `$name` is a symbol.
+            Some(b'$') if bald_script_number::scan(&self.src[self.pos..])?.is_some() => {
+                return self.number();
+            }
             None => return Err("expected an expression, found end of script".into()),
             _ => {}
         }
@@ -686,39 +690,10 @@ impl<'a> ExprParser for Parser<'a> {
     fn number(&mut self) -> Result<Expr> {
         self.skip_ws();
         let start = self.pos;
-        let (radix, skip) =
-            if self.src[self.pos..].starts_with(b"0x") || self.src[self.pos..].starts_with(b"0X") {
-                (16, 2)
-            } else {
-                (10, 0)
-            };
-        self.pos += skip;
-        let digits_start = self.pos;
-        while self.pos < self.src.len() && (self.src[self.pos] as char).is_digit(radix) {
-            self.pos += 1;
-        }
-        if self.pos == digits_start {
+        let Some((value, len)) = bald_script_number::scan(&self.src[start..])? else {
             return Err(format!("malformed number {}", self.here()).into());
-        }
-        let text = std::str::from_utf8(&self.src[digits_start..self.pos]).unwrap();
-        // A trailing `K`/`M`/`G` scales; octal is a leading zero, as in C.
-        let mut value = if radix == 10 && text.len() > 1 && text.starts_with('0') {
-            u64::from_str_radix(&text[1..], 8)
-                .map_err(|_| format!("malformed octal number `{text}`"))?
-        } else {
-            u64::from_str_radix(text, radix)
-                .map_err(|_| format!("number `{text}` does not fit in 64 bits"))?
         };
-        let shift = match self.src.get(self.pos) {
-            Some(b'K' | b'k') => 10,
-            Some(b'M' | b'm') => 20,
-            Some(b'G' | b'g') => 30,
-            _ => 0,
-        };
-        if shift != 0 {
-            value <<= shift;
-            self.pos += 1;
-        }
+        self.pos += len;
         if self
             .src
             .get(self.pos)
