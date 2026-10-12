@@ -214,15 +214,16 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
             let oi = oi as u32;
             // A counter can allocate storage only once its address is known.
             // Keep such descriptions in script order throughout convergence.
-            let may_allocate = o
-                .script_index()
-                .and_then(|index| sc.commands.get(index))
-                .is_some_and(|command| {
-                    matches!(command, Command::Output(output)
+            let nonalloc = o.flags & SHF_ALLOC == 0
+                && !o
+                    .script_index()
+                    .and_then(|index| sc.commands.get(index))
+                    .is_some_and(|command| {
+                        matches!(command, Command::Output(output)
                     if !output.nonalloc && output.body.iter().any(|item|
                         matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot())))
-                });
-            let nonalloc = (o.flags & SHF_ALLOC == 0 && !may_allocate) as u8;
+                    });
+            let nonalloc = nonalloc as u8;
             match script_secs
                 .iter()
                 .find(|section| Some(section.command as usize) == o.script_index())

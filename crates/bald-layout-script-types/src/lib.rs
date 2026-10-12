@@ -534,6 +534,7 @@ pub fn metadata_name(name: &[u8]) -> bool {
 }
 
 /// Partial headers retain natural alignment, raising it for addressed inputs.
+#[inline]
 pub fn header_align(natural: u64, subalign: Option<u64>, partial: bool, addressed: bool) -> u64 {
     let forced = subalign.unwrap_or(natural).max(1);
     if partial {

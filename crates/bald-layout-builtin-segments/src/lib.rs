@@ -330,6 +330,7 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
 /// Is `name` placed by `--section-start` and outside GNU ld's default
 /// script? Such an orphan gets a LOAD segment of its own, and what follows
 /// it continues from where the layout was.
+#[inline]
 pub fn orphan_placement(name: &[u8], section_start: &[(String, u64)]) -> bool {
     section_start.iter().any(|(n, _)| n.as_bytes() == name)
         && !bald_script_decls::default_script_section(name)

@@ -557,6 +557,18 @@ pub fn initialize_attribute_hosts(
             continue;
         }
         let saved = output.size;
+        if plan.items.iter().all(|item| {
+            matches!(
+                item,
+                ScriptItem::Symbol { .. } | ScriptItem::Synthetic { .. }
+            )
+        }) {
+            // Input alignment alone cannot allocate attribute storage.
+            output.size = 0;
+            bald_layout_script_types::update_attribute_flags(plan, output, &made, script, 0);
+            output.size = saved;
+            continue;
+        }
         let description = bald_layout_script_types::output_description(script, output);
         let address = description
             .and_then(|description| description.addr.as_ref())

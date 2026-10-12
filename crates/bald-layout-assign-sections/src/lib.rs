@@ -578,11 +578,12 @@ pub fn prepare<'link>(
             }
         }
     }
-    if metadata.build_id.is_some()
-        || metadata.package.is_some()
-        || metadata.memtag.is_some()
-        || metadata.gnu_property.is_some()
-        || metadata.riscv_attributes.is_some()
+    if opts.script.is_some()
+        && (metadata.build_id.is_some()
+            || metadata.package.is_some()
+            || metadata.memtag.is_some()
+            || metadata.gnu_property.is_some()
+            || metadata.riscv_attributes.is_some())
     {
         script::prepare_note_types(opts.script, &script_plans, &mut outsecs);
     }

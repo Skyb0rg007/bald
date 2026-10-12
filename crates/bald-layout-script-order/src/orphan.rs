@@ -123,6 +123,23 @@ pub fn positions(
     fed: &[bool],
 ) -> Vec<Option<(i64, u32)>> {
     let commands = &sc.commands;
+    let script_names = |name: &[u8]| {
+        commands.iter().enumerate().any(|(ci, c)| {
+            matches!(c, Command::Output(os) if os.name.as_bytes() == name) && !sc.dropped(ci)
+        })
+    };
+    let mut orphans = outsecs
+        .iter()
+        .enumerate()
+        .filter(|(_, output)| {
+            output.flags & SHF_ALLOC != 0
+                && !script_names(&output.name)
+                && sc.claim_linker_made(&output.name).is_none()
+        })
+        .peekable();
+    if orphans.peek().is_none() {
+        return vec![None; outsecs.len()];
+    }
     // Rebuilt inputs supply a type during orphan placement, even when a
     // leading data command later gives their host a PROGBITS header.
     let metadata_types: Vec<_> = outsecs
@@ -203,11 +220,6 @@ pub fn positions(
     let mut list: Vec<Entry> = (0..commands.len()).map(Entry::Command).collect();
     let mut class_anchor: [Option<Entry>; 7] = [None; 7];
     let mut class_last: [Option<Entry>; 7] = [None; 7];
-    let script_names = |name: &[u8]| {
-        commands.iter().enumerate().any(|(ci, c)| {
-            matches!(c, Command::Output(os) if os.name.as_bytes() == name) && !sc.dropped(ci)
-        })
-    };
     for (index, class) in CLASSES.iter().enumerate() {
         if let Some((name, _)) = class.anchor() {
             class_anchor[index] = (commands.iter().enumerate())
@@ -218,15 +230,7 @@ pub fn positions(
                 .map(Entry::Command);
         }
     }
-    for (oi, o) in outsecs.iter().enumerate() {
-        // A section a pattern claims is no orphan, the linker's own ones
-        // included.
-        if o.flags & SHF_ALLOC == 0
-            || script_names(&o.name)
-            || sc.claim_linker_made(&o.name).is_some()
-        {
-            continue;
-        }
+    for (oi, o) in orphans {
         let flags = flags_of(o);
         let class = Class::of(o, flags);
         let ci = CLASSES.iter().position(|c| *c == class).unwrap_or(0);
