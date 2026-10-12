@@ -13,6 +13,7 @@ pub struct SpecAt {
 #[derive(Clone, Debug, Default)]
 pub struct SpecIndex {
     exact: Vec<(u64, SpecAt)>,
+    pending_exact: Vec<(u64, Option<u16>, SpecAt)>,
     buckets: FxHashMap<u16, Vec<SpecAt>>,
     always: Vec<SpecAt>,
 }
@@ -47,7 +48,9 @@ impl SpecIndex {
     pub fn add(&mut self, at: SpecAt, patterns: &[Pattern]) {
         for pattern in patterns {
             if let Pattern::Exact(name) = pattern {
-                self.exact.push((hash(name.as_bytes()), at));
+                let prefix = literal_prefix(pattern);
+                let key = (prefix.len() >= 3).then(|| bucket_key(prefix)).flatten();
+                self.pending_exact.push((hash(name.as_bytes()), key, at));
                 continue;
             }
             let prefix = literal_prefix(pattern);
@@ -59,6 +62,20 @@ impl SpecIndex {
     }
 
     pub fn finish(&mut self) {
+        // A short prefix bucket is cheaper to scan than a hash lookup and binary search.
+        let mut counts = FxHashMap::<Option<u16>, usize>::default();
+        for &(_, key, _) in &self.pending_exact {
+            *counts.entry(key).or_default() += 1;
+        }
+        for (hash, key, at) in self.pending_exact.drain(..) {
+            if counts[&key] >= 32 {
+                self.exact.push((hash, at));
+            } else if let Some(key) = key {
+                self.buckets.entry(key).or_default().push(at);
+            } else {
+                self.always.push(at);
+            }
+        }
         self.exact.sort_unstable();
         self.exact.dedup();
         for values in self.buckets.values_mut() {
@@ -101,6 +118,20 @@ impl Iterator for Candidates<'_> {
 
     #[inline]
     fn next(&mut self) -> Option<SpecAt> {
+        if self.exact.is_empty() {
+            let next = match (self.bucket.first(), self.always.first()) {
+                (Some(a), Some(b)) => *a.min(b),
+                (Some(at), None) | (None, Some(at)) => *at,
+                (None, None) => return None,
+            };
+            if self.bucket.first() == Some(&next) {
+                self.bucket = &self.bucket[1..];
+            }
+            if self.always.first() == Some(&next) {
+                self.always = &self.always[1..];
+            }
+            return Some(next);
+        }
         let a = self.exact.first().map(|&(_, at)| at);
         let b = self.bucket.first().copied();
         let c = self.always.first().copied();
@@ -132,7 +163,7 @@ mod tests {
 
     #[test]
     fn exact_and_wildcard_candidates_match_a_document_order_scan() {
-        let patterns: Vec<Vec<Pattern>> = [
+        let mut patterns: Vec<Vec<Pattern>> = [
             vec![".debug_case*"],
             vec![".debug_case17", ".debug_case*"],
             vec!["*"],
@@ -145,6 +176,7 @@ mod tests {
         .into_iter()
         .map(|names| names.into_iter().map(Pattern::parse).collect())
         .collect();
+        patterns.extend((0..64).map(|i| vec![Pattern::parse(&format!(".debug_case{i}"))]));
         let mut index = SpecIndex::default();
         for (cmd_index, patterns) in patterns.iter().enumerate() {
             index.add(
