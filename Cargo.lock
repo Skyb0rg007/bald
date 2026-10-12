@@ -1331,6 +1331,7 @@ dependencies = [
  "bald-input-cache-notes",
  "bald-input-cache-patch",
  "bald-input-cache-state",
+ "bald-input-cache-store",
  "bald-input-name",
  "bald-performance-policy",
  "memmap2",

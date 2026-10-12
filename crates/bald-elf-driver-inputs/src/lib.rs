@@ -378,18 +378,10 @@ pub fn expand_undefined_globs<'link>(
 /// not carry `.deplibs`, and reading an extracted member's request after the
 /// fixpoint would be too late for that library to participate in extraction.
 fn dependent_library_inputs<'link>(
-    enabled: bool,
     command_inputs: &[Input<'_>],
     link_static: bool,
     raw: &[RawInput<'link>],
 ) -> Result<Vec<Input<'static>>> {
-    if !enabled
-        || !raw
-            .iter()
-            .any(|u| matches!(u, RawInput::Object(o) if o.has_deplibs))
-    {
-        return Ok(Vec::new());
-    }
     let mut named: Vec<String> = Vec::new();
     for unit in raw {
         let obj = match unit {
@@ -463,7 +455,17 @@ pub fn append_dependent_libraries<'link>(
     library_directories: &[std::path::PathBuf],
     raw: &mut Vec<RawInput<'link>>,
 ) -> Result<()> {
-    let extra = dependent_library_inputs(enabled, command_inputs, link_static, raw)?;
+    if !enabled
+        || !raw
+            .iter()
+            .any(|u| matches!(u, RawInput::Object(o) if o.has_deplibs))
+    {
+        return Ok(());
+    }
+    // A request is skipped when a direct input already names that library,
+    // so renaming one changes what this link reads.
+    bald_input_cache_state::veto_rename(input_context.cache_recorder());
+    let extra = dependent_library_inputs(command_inputs, link_static, raw)?;
     if extra.is_empty() {
         return Ok(());
     }

@@ -784,8 +784,9 @@ their own sections below.
   with identical bytes still null-links or patches, unless its name can reach
   the output: a renamed shared library, thin archive or linker script, an
   object renamed into or out of `crtbegin*`/`crtend*` (whose `.ctors` and
-  `.dtors` stay out of `.init_array`), or a link with a script input spec
-  naming files, `--exclude-libs`,
+  `.dtors` stay out of `.init_array`), a link whose objects carry `.deplibs`
+  requests (skipped when a direct input names the library), or a link with
+  a script input spec naming files, `--exclude-libs`,
   `--remap-inputs` or `-b binary` inputs, gets a full link.
 - Fast paths are taken only when the result is byte-identical to a full
   relink.
