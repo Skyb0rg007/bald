@@ -314,41 +314,6 @@ impl ScriptSecPlan {
     }
 }
 
-/// New backend sections can become the first input after dynamic shape creation.
-pub fn remember_backend_type(
-    plan: &ScriptSecPlan,
-    output: &mut OutputSection,
-    made: &[LinkerMade],
-) {
-    if plan.noload() {
-        output.remember_script_input_type(Some(output.sh_type));
-        return;
-    }
-    let mut data = false;
-    for item in &plan.items {
-        match item {
-            ScriptItem::Input { .. }
-            | ScriptItem::Merged { .. }
-            | ScriptItem::Commons { size: 1.., .. } => return,
-            ScriptItem::Synthetic { name } => {
-                if let Some(input) = made
-                    .iter()
-                    .find(|input| input.name == *name && input.size != 0)
-                {
-                    output.remember_script_input_type(Some(if data {
-                        bald_elf_types::SHT_NULL
-                    } else {
-                        input.sh_type
-                    }));
-                    return;
-                }
-            }
-            ScriptItem::Data { .. } => data = true,
-            _ => {}
-        }
-    }
-    output.remember_script_input_type(None);
-}
 #[cfg(target_pointer_width = "64")]
 const _: [(); 72] = [(); std::mem::size_of::<ScriptSecPlan>()];
 

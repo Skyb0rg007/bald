@@ -120,8 +120,8 @@ impl OutputSection {
     pub fn set_metadata_alignment(&mut self, alignment: u64) {
         self.backend_metadata = (alignment.trailing_zeros() as u8 + 1)
             | (u8::from(
-                self.name.as_ref() == b".note.gnu.property"
-                    && self.sh_type == bald_elf_types::SHT_PROGBITS,
+                self.sh_type == bald_elf_types::SHT_PROGBITS
+                    && self.name.as_ref() == b".note.gnu.property",
             ) << 7);
         self.align = self.align.max(alignment);
     }
@@ -137,8 +137,9 @@ impl OutputSection {
 
     #[inline]
     pub fn set_generated_alignment(&mut self, alignment: u64) {
-        self.set_metadata_alignment(alignment);
-        self.backend_metadata |= u8::from(self.size == 0) << 6;
+        self.backend_metadata =
+            (alignment.trailing_zeros() as u8 + 1) | (u8::from(self.size == 0) << 6);
+        self.align = self.align.max(alignment);
     }
 
     #[inline]
