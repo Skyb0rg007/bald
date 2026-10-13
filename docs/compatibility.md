@@ -132,7 +132,8 @@ their own sections below.
   changes an object's table relinks in full rather than patching.
 - SHF_LINK_ORDER sections are ordered after the sections they point at (the
   `-fpatchable-function-entry` contract); the output keeps the flag and
-  `sh_link`.
+  `sh_link`. `-r` keeps one such section per section pointed at, as GNU ld
+  and lld do, so a later `--gc-sections` link still drops only dead entries.
 - SHF_EXCLUDE sections are dropped. `.gnu.warning.SYM` is reported as a
   warning, not copied. Legacy `.ctors`/`.dtors` fold into the init/fini
   arrays. `-r` output keeps what a later link needs.
