@@ -77,6 +77,8 @@ struct ExpansionPath<'link> {
     whole_archive: bool,
     binary: bool,
     lazy: bool,
+    /// Under a positional `-Bstatic`.
+    link_static: bool,
 }
 
 struct ExpansionContext<'work, 'link> {
@@ -151,6 +153,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             // --whole-archive over --start-lib: an object the link line
             // says to take unconditionally is not a candidate.
             lazy: input.lazy && !input.whole_archive,
+            link_static: input.link_static,
         })
     };
 
@@ -636,7 +639,7 @@ fn expand_shared_object<'link>(
     static_mode: bool,
 ) -> Result<RawGroup<'link>> {
     if static_mode {
-        bail!("{path}: cannot link a shared object with -static");
+        bail!("attempted static link of dynamic object `{path}`");
     }
     let data = if elf32::needs_transcoding(data) {
         elf32::transcode(storage, path, data)?
@@ -660,6 +663,7 @@ fn expand_input_script<'link>(
     data: &'link [u8],
     as_needed: bool,
     whole_archive: bool,
+    link_static: bool,
     context: &ExpansionContext<'_, 'link>,
     depth: u32,
 ) -> Result<RawGroup<'link>> {
@@ -720,6 +724,7 @@ fn expand_input_script<'link>(
                 whole_archive,
                 binary: false,
                 lazy: false,
+                link_static,
             },
             context,
             depth + 1,
@@ -740,6 +745,7 @@ fn expand_path<'link>(
         dso_name,
         as_needed,
         whole_archive,
+        link_static,
         ..
     } = input;
     if depth > 8 {
@@ -757,7 +763,7 @@ fn expand_path<'link>(
             dso_name,
             as_needed,
             data,
-            context.static_mode,
+            context.static_mode || link_static,
         ),
         Kind::Bitcode => {
             let storage = context.input.storage();
@@ -767,7 +773,15 @@ fn expand_path<'link>(
                 data.len() as u64,
             ))
         }
-        Kind::Unknown => expand_input_script(path, data, as_needed, whole_archive, context, depth),
+        Kind::Unknown => expand_input_script(
+            path,
+            data,
+            as_needed,
+            whole_archive,
+            link_static,
+            context,
+            depth,
+        ),
     }
 }
 

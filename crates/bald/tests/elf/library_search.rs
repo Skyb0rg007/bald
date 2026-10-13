@@ -265,3 +265,64 @@ fn search_skips_incompatible_libraries() {
         }
     }
 }
+
+/// A shared library named directly, or by a script, under a positional
+/// `-Bstatic` is refused as GNU ld and lld refuse it, not linked dynamically.
+#[test]
+fn bstatic_refuses_a_named_shared_library() {
+    if !["clang", "ld.lld"].into_iter().all(available) {
+        eprintln!("skipping: ELF LLVM tools unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let compile = |name: &str, source: &str| {
+        let src = root.join(format!("{name}.c"));
+        let obj = root.join(format!("{name}.o"));
+        std::fs::write(&src, source).unwrap();
+        success(
+            Command::new("clang")
+                .args(["--target=x86_64-linux-gnu", "-fPIC", "-c"])
+                .arg(src)
+                .arg("-o")
+                .arg(&obj),
+        );
+        obj
+    };
+    let main = compile("main", "int foo(void); void _start(void) { foo(); }");
+    let foo = compile("foo", "int foo(void) { return 1; }");
+    let library = root.join("libfoo.so");
+    success(
+        Command::new("ld.lld")
+            .args(["-shared", "-o"])
+            .arg(&library)
+            .arg(&foo),
+    );
+    let script = root.join("foo.ld");
+    std::fs::write(&script, format!("INPUT({})\n", library.display())).unwrap();
+    let link = |flags: &[&str], input: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-o"])
+            .arg(root.join("out"))
+            .arg(&main)
+            .args(flags)
+            .arg(input)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap()
+    };
+    for input in [&library, &script] {
+        let output = link(&["-Bstatic"], input);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success()
+                && stderr.contains(&format!(
+                    "attempted static link of dynamic object `{}`",
+                    library.display()
+                )),
+            "{input:?}: {stderr}"
+        );
+        let output = link(&["-Bstatic", "-Bdynamic"], input);
+        assert!(output.status.success(), "{input:?}");
+    }
+}
