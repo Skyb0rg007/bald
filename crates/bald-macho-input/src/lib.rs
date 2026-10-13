@@ -389,16 +389,21 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                         .with_context(|| format!("{name}: section has a non-UTF-8 segment name"))?;
                     let sectname = name16(&sc.sectname)
                         .with_context(|| format!("{name}: section has a non-UTF-8 section name"))?;
+                    // `aligned(1 << 20)` is real; past 2^31 is not, and as
+                    // ld64.lld does, it is refused rather than clamped.
+                    if sc.align >= 32 {
+                        bail!(
+                            "{name}: alignment {} of section {segname},{sectname} is too large",
+                            sc.align
+                        );
+                    }
                     sections.push(MachoSection {
                         segname: segname.to_string(),
                         sectname: sectname.to_string(),
                         addr: sc.addr,
                         size: sc.size,
                         offset: sc.offset,
-                        // Clamp the alignment exponent: a bogus value (e.g. 63)
-                        // makes `1 << align` overflow the layout's align_up math.
-                        // 15 (32 KiB) is already beyond any real section.
-                        align_pow2: sc.align.min(15),
+                        align_pow2: sc.align,
                         flags: sc.flags,
                         relocs,
                         rewritten: None,

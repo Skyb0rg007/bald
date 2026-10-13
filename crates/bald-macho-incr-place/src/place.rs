@@ -516,7 +516,7 @@ pub fn prepare(
             // New frames take slack while the section is far from the
             // offsets compact unwind can name.
             let need = slot(atom, bald_macho_core::eh_frame_slack(out_secs[out].size));
-            let align = 1u64 << atom.align_pow2.min(16);
+            let align = 1u64 << atom.align_pow2;
             let pinned = defines_external(object, symbols)
                 || (!local_got.is_empty()
                     && (symbols.iter()).any(|&index| {
