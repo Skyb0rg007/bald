@@ -2400,6 +2400,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-layout-zero-to-bss",
  "bald-performance-policy",
  "bald-resolve-types",
  "bald-script-sections",
@@ -3368,6 +3369,18 @@ dependencies = [
  "bald-reloc-scan-ppc32",
  "bald-resolve-types",
  "bald-veneer-calls",
+]
+
+[[package]]
+name = "bald-layout-zero-to-bss"
+version = "0.1.0"
+dependencies = [
+ "bald-arithmetic",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-bin-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
 ]
 
 [[package]]

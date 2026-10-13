@@ -16,7 +16,7 @@ use bald_layout_placement::Deletions;
 /// A section named like a C identifier keeps its contributions together:
 /// `__start_NAME`/`__stop_NAME` bracket one output section, and splitting it
 /// would leave half the array outside the bounds a program walks.
-pub(super) fn split_nobits(core: &mut BinCore<'_>, files: &[FileRef<'_>], deletions: &Deletions) {
+pub fn split_nobits(core: &mut BinCore<'_>, files: &[FileRef<'_>], deletions: &Deletions) {
     let secs = &mut core.outsecs.secs;
     // Each placed input section with the NOBITS-ness of its input header.
     let placed = || {
