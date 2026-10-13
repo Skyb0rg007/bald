@@ -31,6 +31,7 @@ pub struct RelocateInput<'a> {
     /// The local GOT slots that hold a rebased image address (never an
     /// absolute value); only loads through these may be relaxed.
     pub rebased_got: &'a [u64],
+    pub thunks: &'a bald_macho_thunks::BranchThunks,
 }
 
 pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
@@ -48,6 +49,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
         demangle,
         weak_defs,
         rebased_got,
+        thunks,
     } = input;
 
     // Each job copies and patches only its own input section's output range,
@@ -94,6 +96,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
             globals,
             imports,
             demangle,
+            thunks,
         };
         jobs.into_par_iter().try_for_each(
             |(object_index, section_index, placement)| -> Result<()> {

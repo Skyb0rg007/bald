@@ -3912,6 +3912,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-link-synthetics",
  "bald-macho-names",
+ "bald-macho-thunks",
  "rayon",
  "rustc-hash",
 ]
@@ -3974,6 +3975,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-reloc",
  "bald-macho-reloc-target",
+ "bald-macho-thunks",
  "bald-macho-types",
  "bald-macho-unwind",
  "bald-macho-unwind-write",
@@ -4227,6 +4229,7 @@ dependencies = [
  "bald-macho-incr-thunks",
  "bald-macho-link-util",
  "bald-macho-names",
+ "bald-macho-thunks",
  "bald-macho-types",
  "bald-macho-unwind",
  "bald-macho-unwind-write",
@@ -4241,6 +4244,7 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-macho-ids",
  "bald-macho-incr-place",
+ "bald-macho-thunks",
  "bald-macho-types",
  "rustc-hash",
 ]
@@ -4294,6 +4298,7 @@ dependencies = [
  "bald-macho-link-synthetics",
  "bald-macho-patch-snapshot",
  "bald-macho-prepare",
+ "bald-macho-thunks",
  "bald-process-lifetime",
  "rustc-hash",
 ]
@@ -4585,6 +4590,7 @@ dependencies = [
  "bald-macho-loh",
  "bald-macho-names",
  "bald-macho-reloc-target",
+ "bald-macho-thunks",
  "bald-macho-types",
  "rustc-hash",
 ]
@@ -4620,6 +4626,20 @@ dependencies = [
  "bald-name-table",
  "bald-parallel-write",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-thunks"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-encoding",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-macho-names",
+ "bald-macho-types",
  "rustc-hash",
 ]
 

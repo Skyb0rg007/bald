@@ -1017,6 +1017,14 @@ bytes at its address.
   ld64. Not done: an executable's own references to a symbol a dylib exports
   weak are bound to that dylib and not weak-bound, and no ld64 difference
   from that has been found.
+- arm64 branches (`b`, `bl`) that may not reach their targets, in an image
+  whose sections span 128 MiB or more, go through `adrp`/`add`/`br x16`
+  thunks in islands right after the calling atom; later branches to the
+  same target share a thunk while it is in reach, and a call to an import
+  reaches its stub through one. A branch that reaches its target goes there
+  directly. Unlike ld64 the thunks get no symbols. Such an image is never
+  patched or relinked incrementally: each relink is a full link (see
+  [macho-incremental.md](macho-incremental.md)).
 - `-dead_strip` keeps an `S_ATTR_LIVE_SUPPORT` atom only when it refers to
   something live, and then keeps what it refers to, as ld64 does.
 - LTO: see [LLVM LTO (Mach-O and PE)](#llvm-lto-mach-o-and-pe).

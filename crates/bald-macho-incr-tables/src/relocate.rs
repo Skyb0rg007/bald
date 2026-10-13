@@ -80,6 +80,9 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
         weak_defs: &no_weak,
         // The scratch buffer holds no GOT, so GOT loads stay as they are.
         rebased_got: &[],
+        // The recorded image has no thunk islands: a full link with them
+        // records no incremental state.
+        thunks: &bald_macho_thunks::BranchThunks::default(),
     })
     .map_err(|error| error.to_string())?;
     if !mini.thunks.is_empty() {

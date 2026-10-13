@@ -30,6 +30,69 @@ fn check_exit(exe: &Path, want: i32) {
     }
 }
 
+/// Where the branch at `at` ends up: through a `b`/`bl`, then through the
+/// `adrp`/`add`/`br x16` thunk it lands on, if any.
+fn arm64_branch_destination(image: &[u8], at: u64) -> u64 {
+    let word = |at: u64| le32(&read_at_vmaddr(image, at, 4).unwrap(), 0);
+    let branch = word(at);
+    assert_eq!(branch & 0x7c00_0000, 0x1400_0000, "no branch at {at:#x}");
+    let target = at.wrapping_add_signed((i64::from(branch << 6) as i32 as i64) >> 4);
+    let (adrp, add, br) = (word(target), word(target + 4), word(target + 8));
+    if adrp & 0x9f00_001f != 0x9000_0010 || br != 0xd61f_0200 {
+        return target;
+    }
+    let pages = (((adrp >> 5) & 0x7ffff) << 2 | (adrp >> 29) & 3) as i64;
+    let page = (target & !0xfff).wrapping_add_signed((pages << 43) >> 31);
+    page + u64::from((add >> 10) & 0xfff)
+}
+
+/// Branches farther than 128 MiB, across a large zerofill section, go
+/// through `adrp`/`add`/`br` thunks placed after the calling function, one
+/// per target; a call to an import reaches its stub through one too.
+#[test]
+fn arm64_far_branches_go_through_thunks() {
+    let Some(sdk) = link_sdk() else {
+        return;
+    };
+    let t = Md::new();
+    let object = t.cc(
+        "far.s",
+        r"
+.text
+.globl _main
+.p2align 2
+_main:
+  bl _far
+  bl _far
+  mov w0, #0
+  ret
+.zerofill __DATA,__bss,_gap,0x8000000
+.section __FAR,__text,regular,pure_instructions
+.globl _far
+.p2align 2
+_far:
+  bl _puts
+  b _main
+.subsections_via_symbols
+",
+    );
+    let exe = t.link_to_ok("far.out", &[&object], &sdk.libs());
+    let image = std::fs::read(&exe).unwrap();
+    let main = sym_addr(&exe, "_main");
+    let far = sym_addr(&exe, "_far");
+    let stubs = section(&image, "__stubs").unwrap().address;
+    assert!(far - main > 1 << 27, "the test needs a far branch");
+    assert_eq!(arm64_branch_destination(&image, main), far);
+    assert_eq!(arm64_branch_destination(&image, main + 4), far);
+    assert_eq!(
+        le32(&read_at_vmaddr(&image, main, 4).unwrap(), 0) - 1,
+        le32(&read_at_vmaddr(&image, main + 4, 4).unwrap(), 0),
+        "the two calls to _far share a thunk"
+    );
+    assert_eq!(arm64_branch_destination(&image, far), stubs);
+    assert_eq!(arm64_branch_destination(&image, far + 4), main);
+}
+
 /// -dead_strip keeps a `live_support` atom that refers to something live,
 /// and through it what it refers to, as ld64 does; one that refers only to
 /// dead code goes.
