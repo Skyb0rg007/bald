@@ -660,6 +660,7 @@ pub fn finish_link_expanded<'link>(
                 },
                 shared_objects: bald_elf_diagnostics::SharedObjectOptions {
                     check_undefined: !args.elf.linking.allow_shlib_undefined
+                        && !args.elf.linking.unresolved.ignores_shared_libs()
                         && !args.elf.output_kind.is_shared()
                         && !args.elf.output_kind.is_relocatable(),
                     dynamic_linker: &args.elf.layout.dynamic_linker,
@@ -667,6 +668,7 @@ pub fn finish_link_expanded<'link>(
                     rpath_link: &args.elf.dynamic.rpath_link,
                     rpath: &args.common.rpath,
                     gc_sections: args.elf.layout.gc_sections,
+                    warn: args.elf.linking.undef_action == bald_args_elf::UndefAction::Warn,
                 },
                 no_cross_refs: &args.elf.linking.no_cross_refs,
                 map: bald_elf_diagnostics::MapOptions {

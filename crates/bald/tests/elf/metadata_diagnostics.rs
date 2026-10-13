@@ -253,6 +253,15 @@ fn shared_library_undefined_references_are_checked() {
     assert_stderr_has(&out, "undefined reference to `nowhere'");
     let out = link(&["-Wl,--allow-shlib-undefined"], "m2.out");
     assert_success(&out);
+    // An --unresolved-symbols mode that ignores shared libraries waives the
+    // check, and --warn-unresolved-symbols makes it a warning (ld and lld).
+    for mode in ["ignore-all", "ignore-in-shared-libs"] {
+        let out = link(&[&format!("-Wl,--unresolved-symbols={mode}")], "m3.out");
+        assert_success(&out);
+    }
+    let out = link(&["-Wl,--warn-unresolved-symbols"], "m4.out");
+    assert_success(&out);
+    assert_stderr_has(&out, "undefined reference to `nowhere'");
 
     // A library that names its dependency and says where to find it is fine:
     // the check follows DT_NEEDED, with $ORIGIN expanded as the loader does.

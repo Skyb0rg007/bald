@@ -294,7 +294,10 @@ their own sections below.
   zero (mold's executable default); `-z dynamic-undefined-weak` requests the
   default explicitly.
 - Undefined references: error by default; warning under
-  `--warn-unresolved-symbols`; written anyway under `--noinhibit-exec`.
+  `--warn-unresolved-symbols` (a shared library's too); written anyway
+  under `--noinhibit-exec`. `--unresolved-symbols=ignore-all` and
+  `ignore-in-shared-libs` waive the check of the shared libraries' own
+  references.
   `--fatal-warnings` turns warnings into failure with no output.
   `--no-allow-shlib-undefined` is the executable default; the check follows
   DT_NEEDED chains including `$ORIGIN`. A name `-u` leaves undefined is not

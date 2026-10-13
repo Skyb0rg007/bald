@@ -138,6 +138,13 @@ pub enum Unresolved {
     IgnoreInSharedLibs,
 }
 
+impl Unresolved {
+    /// Whether shared libraries' undefined references are left alone.
+    pub fn ignores_shared_libs(self) -> bool {
+        matches!(self, Self::IgnoreAll | Self::IgnoreInSharedLibs)
+    }
+}
+
 /// How a shared library binds references to its own exported symbols.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bsymbolic {

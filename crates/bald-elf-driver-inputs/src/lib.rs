@@ -109,7 +109,9 @@ pub struct DsoSearchPaths<'a> {
 /// set difference: glibc references the dynamic loader's private symbols,
 /// and one library commonly leans on another it names itself. Following the
 /// chain is what keeps the check from reporting things that are perfectly
-/// resolvable, and it is walked only when the check runs.
+/// resolvable, and it is walked only when the check runs. Under `warn`
+/// (`--warn-unresolved-symbols`) what is missing is reported as warnings.
+#[allow(clippy::too_many_arguments)]
 pub fn check_shlib_undefined<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -118,6 +120,7 @@ pub fn check_shlib_undefined<'link>(
     resolution: &resolve::Resolution<'link>,
     retained: &rustc_hash::FxHashSet<&[u8]>,
     gc_sections: bool,
+    warn: bool,
 ) -> Result<()> {
     use std::path::{Path, PathBuf};
 
@@ -326,6 +329,12 @@ pub fn check_shlib_undefined<'link>(
         .collect();
     missing.sort();
     missing.dedup();
+    if warn {
+        for text in missing {
+            diagnostics.warn(format_args!("{text}"));
+        }
+        return Ok(());
+    }
     anyhow::bail!("{}", diagnostics.apply_error_limit(missing).join("\n"));
 }
 

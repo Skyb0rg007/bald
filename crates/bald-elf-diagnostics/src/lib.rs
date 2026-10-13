@@ -42,6 +42,8 @@ pub struct SharedObjectOptions<'a> {
     pub rpath_link: &'a [String],
     pub rpath: &'a [String],
     pub gc_sections: bool,
+    /// `--warn-unresolved-symbols`: a missing name is a warning.
+    pub warn: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -302,6 +304,7 @@ fn check_shared_objects<'link>(
         resolution,
         &retained,
         options.gc_sections,
+        options.warn,
     )
 }
 
