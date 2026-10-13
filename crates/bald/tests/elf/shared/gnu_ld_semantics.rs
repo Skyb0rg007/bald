@@ -84,6 +84,70 @@ fn a_shared_librarys_undefined_reference_extracts_archive_members() {
 }
 
 #[test]
+fn an_unneeded_as_needed_librarys_references_extract_nothing() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // GNU ld drops an --as-needed library nothing before it needs, and its
+    // undefined references with it: they pull in no archive member, which
+    // could then need the dropped library (q0 calls the library's q2). A
+    // library something needs, directly or through a member extracted
+    // before it, keeps extracting what it references.
+    let t = TestDir::new();
+    write(
+        &t,
+        "l.c",
+        "int q0(void);\nint q2(void) { return 2; }\nint l(void) { return q0(); }\n",
+    );
+    write(&t, "a.c", "int q2(void);\nint q0(void) { return q2(); }\n");
+    write(&t, "f.c", "int l(void);\nint foo(void) { return l(); }\n");
+    write(&t, "m.c", "int main(void) { return 0; }\n");
+    write(&t, "ml.c", "int l(void);\nint main(void) { return l(); }\n");
+    write(
+        &t,
+        "mf.c",
+        "int foo(void);\nint main(void) { return foo(); }\n",
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-fPIC", "-c", "l.c", "a.c", "f.c", "m.c", "ml.c", "mf.c"],
+    );
+    with_bald_in_dir(&t, "gcc", &["-shared", "l.o", "-o", "libl.so"]);
+    for (archive, member) in [("liba.a", "a.o"), ("libf.a", "f.o")] {
+        output_ok(
+            Command::new("ar")
+                .current_dir(t.dir.path())
+                .args(["rcs", archive, member]),
+            "ar",
+        );
+    }
+    for (main, expected) in [("m.o", 0), ("ml.o", 2), ("mf.o", 2)] {
+        let mut args = vec![main];
+        if main == "mf.o" {
+            args.push("libf.a");
+        }
+        args.extend([
+            "-Wl,--as-needed",
+            "-L.",
+            "-ll",
+            "-Wl,--no-as-needed",
+            "liba.a",
+            "-o",
+            "prog",
+        ]);
+        with_bald_in_dir(&t, "gcc", &args);
+        let output = Command::new(t.path("prog"))
+            .env("LD_LIBRARY_PATH", t.dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(expected), "{main}");
+        let needed = readelf_stdout(&["-d", "-W"], &t.path("prog")).contains("[libl.so]");
+        assert_eq!(needed, expected != 0, "{main}");
+    }
+}
+
+#[test]
 fn a_shared_definition_read_before_a_reference_keeps_an_earlier_archive_out() {
     if !elf_x86_64_host() {
         return;

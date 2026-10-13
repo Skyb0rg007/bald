@@ -45,6 +45,9 @@ pub struct FileSeed<'link, 'table> {
     pub shadows: Vec<EntryRef<'table>>,
     /// The input is a shared library.
     pub dso: bool,
+    /// The input is a shared library linked --as-needed: its references
+    /// extract members only once something before it needs the library.
+    pub as_needed: bool,
     /// Ascending `queue` positions of references with a non-default
     /// visibility, which only a definition in the output satisfies.
     pub local: Vec<u32>,
@@ -100,6 +103,7 @@ where
                 }
                 ExtractionView::Dso(dso) => {
                     seed.dso = true;
+                    seed.as_needed = dso.as_needed;
                     collect_dso_definitions(name_hash_keys, dso, file_index, lazy, &mut seed);
                     // GNU ld extracts archive members for what a shared
                     // library needs defined, as for an object's references.
@@ -384,4 +388,65 @@ fn collect_dso_definitions<'link, 'table>(
             seed.shadows.push(target);
         }
     }
+}
+
+/// Whether a live input before the --as-needed shared library at `library`
+/// has a strong reference to a name the library defines that no live input
+/// or unconditional library before it defines: GNU ld keeps the library
+/// then, and otherwise drops it with its own references. Only libraries
+/// whose references would extract a member are asked, so this scan of the
+/// earlier inputs is rare.
+#[cold]
+pub fn as_needed_library_demanded<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    library: usize,
+    live: &[bool],
+) -> bool {
+    let ExtractionView::Dso(dso) = files[library].extraction_view() else {
+        return true;
+    };
+    let mut defined = std::collections::HashSet::new();
+    let mut wanted = Vec::new();
+    let mut libraries = Vec::new();
+    let mut note = |name: &'link [u8], reference: bool| {
+        if dso.defs.contains_key(name) {
+            if reference {
+                wanted.push(name);
+            } else {
+                defined.insert(name);
+            }
+        }
+    };
+    for (file, &is_live) in files[..library].iter().zip(live) {
+        if !is_live {
+            continue;
+        }
+        match file.extraction_view() {
+            ExtractionView::Object(object) => {
+                let first_global = object.first_global.min(object.symbols.len());
+                for symbol in &object.symbols[first_global..] {
+                    if symbol.is_undef() && symbol.binding() == STB_WEAK {
+                        continue;
+                    }
+                    note(object.sym_name(symbol), symbol.is_undef());
+                }
+            }
+            ExtractionView::Summary { syms, .. } => {
+                for symbol in syms {
+                    match *symbol {
+                        LazySym::StrongUndef(name) => note(name, true),
+                        LazySym::WeakUndef(_) => {}
+                        LazySym::Common(name) | LazySym::Def(name) | LazySym::StrongDef(name) => {
+                            note(name, false)
+                        }
+                    }
+                }
+            }
+            ExtractionView::Dso(other) if !other.as_needed => libraries.push(other),
+            ExtractionView::Dso(_) => {}
+        }
+    }
+    wanted.into_iter().any(|name| {
+        !defined.contains(name) && !libraries.iter().any(|other| other.defs.contains_key(name))
+    })
 }

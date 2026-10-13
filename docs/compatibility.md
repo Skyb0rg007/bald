@@ -50,6 +50,11 @@ their own sections below.
   lld). A shared library's
   versioned undefined reference
   (`memset@GLIBC_2.2.5`) extracts no archive member, as in GNU ld and lld.
+  An `--as-needed` library's undefined references extract members only once
+  an input before it (an extracted member included) needs a name it
+  defines: GNU ld drops a library nothing needed at its position together
+  with its references (lld instead keeps the library when such a member
+  binds to it).
 - `--start-lib`/`--end-lib` treat objects like archive members (rustc's rlib
   convention); `--whole-archive` overrides them. An archive or shared
   library between them (named or by `-l`) links as it would outside, as in

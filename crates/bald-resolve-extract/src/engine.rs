@@ -5,7 +5,7 @@ use std::cell::Cell;
 use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
-use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
+use bald_resolve_extract_seeds::{FileSeed, as_needed_library_demanded, collect_eager_seeds};
 use bald_resolve_lazy_table::{EntryRef, LazyTable, build_lazy_table};
 use bald_resolve_types::{name_confirm, name_hash};
 
@@ -113,7 +113,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     };
     seed_command_line(storage, name_hash_keys, undefined, want_why, &mut worklist);
     let command_line_seeds = worklist.queue.len();
-    let file_seeds = collect_eager_seeds(
+    let mut file_seeds = collect_eager_seeds(
         name_hash_keys,
         files,
         worklist.lazy,
@@ -121,6 +121,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         !wrap_rename.is_empty(),
         want_why,
     );
+    let mut held = hold_unneeded_libraries(files, &worklist.live, &mut file_seeds);
     let shadows = dso_shadows(name_hash_keys, &lazy, &file_seeds, &lto, &rename);
     // Resolve members once, including shared definitions that shadow their
     // references. The drain then follows entries without extra DSO probes.
@@ -143,20 +144,89 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         &mut worklist.causes,
     );
     drop_defined_command_line_seeds(&mut worklist, command_line_seeds, want_why);
-    drain_with_pipeline(
-        storage,
-        files,
-        &resolved,
-        &rename,
-        want_why,
-        Pipeline {
-            pre,
-            on_parsed,
-            why,
-        },
-        &mut worklist,
-    )?;
-    Ok(worklist.live)
+    let mut why = why;
+    loop {
+        drain_with_pipeline(
+            storage,
+            files,
+            &resolved,
+            &rename,
+            want_why,
+            Pipeline {
+                pre,
+                on_parsed,
+                why: why.as_deref_mut(),
+            },
+            &mut worklist,
+        )?;
+        if !release_needed_libraries(files, &shadows, want_why, &mut held, &mut worklist) {
+            return Ok(worklist.live);
+        }
+    }
+}
+
+/// The references of --as-needed libraries nothing before them needs yet,
+/// by library: GNU ld drops such a library with its references, so they
+/// extract nothing unless an extracted member turns out to need it.
+struct HeldReferences<'link, 'table> {
+    library: usize,
+    seed: FileSeed<'link, 'table>,
+}
+
+fn hold_unneeded_libraries<'link, 'table, T: ExtractionInput<'link>>(
+    files: &[T],
+    live: &[bool],
+    file_seeds: &mut [FileSeed<'link, 'table>],
+) -> Vec<HeldReferences<'link, 'table>> {
+    let mut held = Vec::new();
+    for (library, seed) in file_seeds.iter_mut().enumerate() {
+        if seed.as_needed
+            && !seed.queue.is_empty()
+            && !as_needed_library_demanded(files, library, live)
+        {
+            held.push(HeldReferences {
+                library,
+                seed: FileSeed {
+                    queue: std::mem::take(&mut seed.queue),
+                    names: std::mem::take(&mut seed.names),
+                    ..FileSeed::default()
+                },
+            });
+        }
+    }
+    held
+}
+
+/// Queue the held references of each library a member extracted since now
+/// needs. Returns whether there is more to drain.
+fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
+    files: &[T],
+    shadows: &DsoShadows,
+    want_why: bool,
+    held: &mut Vec<HeldReferences<'link, 'table>>,
+    worklist: &mut Worklist<'link, 'table>,
+) -> bool {
+    if held.is_empty() {
+        return false;
+    }
+    worklist.queue.clear();
+    worklist.causes.clear();
+    held.retain(|library| {
+        if !as_needed_library_demanded(files, library.library, &worklist.live) {
+            return true;
+        }
+        let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
+        for (index, entry) in library.seed.queue.iter().enumerate() {
+            if keeps_seed(entry) && !shadows.hides(entry, library.library) {
+                worklist.queue.push(*entry);
+                if want_why {
+                    worklist.causes.push((library.seed.names[index], referrer));
+                }
+            }
+        }
+        false
+    });
+    !worklist.queue.is_empty()
 }
 
 fn collect_lazy_metadata<'link, T: ExtractionInput<'link>>(
