@@ -6,7 +6,8 @@
 use anyhow::Result;
 use bald_elf_types::{
     R_386_32, R_386_GOT32, R_386_GOT32X, R_386_PLT32, R_386_SIZE32, R_386_TLS_GD, R_386_TLS_GD_32,
-    R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, SHF_ALLOC,
+    R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM,
+    R_386_TLS_LDM_32, SHF_ALLOC,
 };
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
@@ -43,22 +44,25 @@ pub fn apply_site(
         .flatten()
         .map(|ifunc| ifunc_slot(&site, ifunc))
         .transpose()?;
+    let imported = || {
+        layout.dynamic.as_ref().is_some_and(|dynamic| {
+            interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
+        })
+    };
     // The GOT-relative forms name a slot allocated during the scan.
     let got_slot = match rtype {
+        // A TLS descriptor, kept only in a library; an executable relaxes
+        // it to initial-exec for an import, to local-exec (no slot) for its
+        // own thread-local, as the scan decided.
+        R_386_TLS_GOTDESC if layout.shared => Some(slot_of(GotEntry::TlsDesc)?),
+        R_386_TLS_GOTDESC if imported() => Some(slot_of(GotEntry::TpOff)?),
         R_386_GOT32 | R_386_GOT32X => Some(match ifunc {
             Some((slot, _)) => slot,
             None => slot_of(GotEntry::Addr)?,
         }),
         // An executable relaxes `@indntpoff` to local-exec for its own
         // thread-local, as the scan decided: no slot.
-        R_386_TLS_IE
-            if !layout.shared
-                && layout.dynamic.as_ref().is_none_or(|dynamic| {
-                    interposable_gidx(obj, resolution, dynamic.preemptible, target).is_none()
-                }) =>
-        {
-            None
-        }
+        R_386_TLS_IE if !layout.shared && !imported() => None,
         R_386_TLS_IE | R_386_TLS_GOTIE => Some(slot_of(GotEntry::TpOff)?),
         R_386_TLS_IE_32 => Some(slot_of(GotEntry::NegTpOff)?),
         R_386_TLS_GD | R_386_TLS_GD_32 => Some(slot_of(GotEntry::TlsIndex)?),
@@ -128,6 +132,7 @@ pub fn apply_site(
             // PLT, `.got` otherwise — `_GLOBAL_OFFSET_TABLE_`'s address.
             got: layout.got_base as i64,
             got_slot,
+            relax_desc: !layout.shared,
         },
         err,
     )

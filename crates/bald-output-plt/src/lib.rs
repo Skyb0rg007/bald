@@ -2,7 +2,7 @@
 
 use bald_elf_abi::{Elf32RangeError, Rel32, Rela};
 use bald_elf_arch_dynamic::{plt_entry_size, plt0_size, r_jump_slot};
-use bald_elf_types::{Arch, SHF_ALLOC};
+use bald_elf_types::{Arch, R_386_TLS_DESC, SHF_ALLOC};
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::DynsymMap;
@@ -730,6 +730,8 @@ pub fn put_reloc(
             && let Some((outsecs, addends)) = addends
             && let Some(at) = addr_to_offset(outsecs, r.r_offset)
         {
+            // An i386 TLS descriptor's argument is its second word.
+            let at = at + 4 * usize::from(arch == Arch::X86 && r.rtype() == R_386_TLS_DESC);
             addends
                 .0
                 .lock()

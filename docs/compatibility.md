@@ -984,7 +984,11 @@ Linux it adjusts those processes; Bald's own environment is unchanged.
 LE, IE, GD and LD; executables relax GD/LD to LE in both the
 `call ___tls_get_addr@PLT` (with the SIB `lea`, or the base-register one and
 its `nop`) and `-fno-plt` forms (static links need no `___tls_get_addr`);
-shared libraries keep them. `@gottpoff` (`R_386_TLS_IE_32`) slots hold the
+shared libraries keep them. TLS descriptors (`-mtls-dialect=gnu2`:
+`R_386_TLS_GOTDESC`/`R_386_TLS_DESC_CALL`) are kept in shared libraries
+(`R_386_TLS_DESC`, the argument in the descriptor's second word) and relaxed
+in executables to LE, or to IE for an import, as GNU ld and lld do.
+`@gottpoff` (`R_386_TLS_IE_32`) slots hold the
 negated offset (`R_386_TLS_TPOFF32`); an executable relaxes `@indntpoff`
 (`R_386_TLS_IE`) to local-exec for its own thread-local, as GNU ld and lld do,
 and a PIC output refuses it otherwise. `R_386_TLS_LE`/`LE_32` are refused in
