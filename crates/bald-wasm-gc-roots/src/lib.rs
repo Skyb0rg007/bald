@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, bail, ensure};
 use bald_wasm_binary::binary::{blob, name, section, uint};
 use bald_wasm_object::object::Object;
 use hashbrown::HashMap;
@@ -281,12 +281,22 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         if synthesized(&name) {
             continue;
         }
-        exports.insert(
-            bald_wasm_wrap::wrap::export_name(opts, &name),
-            *defs
-                .get(name.as_str())
-                .with_context(|| format!("exported symbol not defined: {name}"))?,
-        );
+        let Some(&r) = defs.get(name.as_str()) else {
+            // wasm-ld 18 holds a missing --export (not the entry) to the
+            // unresolved-symbol policy: ignored, imported or warned about.
+            let report = opts.entry.as_deref() == Some(name.as_str())
+                || !(opts.ignore_undefined || opts.import_dynamic || opts.warn_unresolved);
+            if report {
+                bail!("exported symbol not defined: {name}");
+            }
+            if !(opts.ignore_undefined || opts.import_dynamic) {
+                diagnostics.warn(format_args!(
+                    "symbol exported via --export not found: {name}"
+                ));
+            }
+            continue;
+        };
+        exports.insert(bald_wasm_wrap::wrap::export_name(opts, &name), r);
     }
     for name in opts
         .export_if_defined

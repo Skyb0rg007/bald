@@ -2223,7 +2223,10 @@ calls it; `--unresolved-symbols=import-dynamic` gives non-PIC output
 an exported (empty) `__wasm_apply_data_relocs`. `--export` and
 `--export-if-defined` can name the non-PIC `__stack_pointer`, which
 wasm-ld 18 always defines, and `__indirect_function_table` when the module
-has a table.
+has a table. As in wasm-ld 18, an `--export` naming no definition is left
+out under `--allow-undefined`, `--unresolved-symbols=ignore-all` or
+`import-dynamic`, a warning under `--warn-unresolved-symbols`, and an
+error otherwise.
 `--export-all` exports what wasm-ld 18 defines: always `__wasm_call_ctors`
 (empty if nothing needs it, and then exports are not wrapped to call it);
 for non-PIC output also the table it defines, `__memory_base` (0) and

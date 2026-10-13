@@ -4088,6 +4088,28 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                          [sorted(['_initialize', 'get', 'memory',
                                   *(['__wasm_call_ctors'] if extra else [])]), 1])
 
+    def test_missing_export_follows_the_unresolved_symbol_policy(self):
+        # wasm-ld 18 leaves out a missing --export under --allow-undefined,
+        # ignore-all or import-dynamic, warns under
+        # --warn-unresolved-symbols and fails otherwise.
+        a = self.obj('missing_export', 'int f(int x) { return x + 1; }')
+        for flags, linked in [
+            (['--allow-undefined'], True),
+            (['--allow-undefined', '--unresolved-symbols=report-all'], True),
+            (['--unresolved-symbols=ignore-all'], True),
+            (['--unresolved-symbols=import-dynamic'], True),
+            (['--warn-unresolved-symbols'], True),
+            (['--import-undefined'], False),
+            ([], False),
+        ]:
+            for linker in [BINARY, LLD]:
+                out = self.dir/'missing.wasm'
+                p = run(linker, '--no-entry', '--export=f', '--export=absent', *flags, a, '-o', out, ok=False)
+                self.assertEqual(p.returncode == 0, linked, (flags, linker, p.stderr))
+                if linked:
+                    self.assertEqual(self.execute(out, '["f" in e, "absent" in e]'), [True, False], flags)
+                    self.assertEqual('--warn-unresolved-symbols' in flags, 'absent' in p.stderr, (flags, linker))
+
     def test_debug_frame_base_names_the_stack_pointer(self):
         # Every function's frame base names __stack_pointer, including one
         # from an object whose code never uses the stack: that reference is
