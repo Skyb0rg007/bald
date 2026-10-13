@@ -439,6 +439,12 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         "execute-only" | "norelro-nonalloc" => {
             bail!("-z {kw} is not implemented")
         }
+        // lld's: a Spectre mitigation (retpoline PLT entries), REL rather
+        // than RELA dynamic relocations, no PT_GNU_STACK, and a chosen
+        // tombstone for dead debug references. Each changes the image, and
+        // the first must not be dropped with only a warning.
+        "retpolineplt" | "rel" | "nognustack" => bail!("-z {kw} is not implemented"),
+        s if s.starts_with("dead-reloc-in-nonalloc=") => bail!("-z {s} is not implemented"),
         s if s.starts_with("common-page-size=") => {
             let v = parse_u64(&s["common-page-size=".len()..])
                 .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?;

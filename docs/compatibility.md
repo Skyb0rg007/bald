@@ -769,7 +769,9 @@ their own sections below.
   with `l`, which ld reads as `-l` (`-library=b` is the library `ibrary=b`);
   abbreviations are not accepted. Otherwise, as
   getopt allows, short options take joined values (`-uSYM`, `-RPATH`,
-  `-aarchive`). An unknown `-z` keyword warns and is ignored, and of
+  `-aarchive`). An unknown `-z` keyword warns and is ignored (lld's
+  `-z retpolineplt`, `-z rel`, `-z nognustack` and
+  `-z dead-reloc-in-nonalloc=`, which change the output, are refused), and of
   `-shared`, `-pie` and `-no-pie` the last given wins, both as in GNU ld
   (`-shared -no-pie` links a position-dependent executable). As there,
   `-shared` still makes unresolved symbols ignored when a later `-pie` or
