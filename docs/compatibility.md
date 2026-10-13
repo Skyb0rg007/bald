@@ -2217,8 +2217,9 @@ commands, tests and parity gaps.
 
 As wasm-ld 18 does, PIC output imports `env.__stack_pointer` only when code
 uses it; a shared library's default entry is `__wasm_call_ctors`, so it is
-exported unless `--no-entry`/`--entry` say otherwise, and a PIE exports it
-only when asked; `--unresolved-symbols=import-dynamic` gives non-PIC output
+exported unless `--no-entry`/`--entry` say otherwise, and other output
+exports it only when asked, even when code (a reactor's `_initialize`)
+calls it; `--unresolved-symbols=import-dynamic` gives non-PIC output
 an exported (empty) `__wasm_apply_data_relocs`. `--export` and
 `--export-if-defined` can name the non-PIC `__stack_pointer`, which
 wasm-ld 18 always defines, and `__indirect_function_table` when the module

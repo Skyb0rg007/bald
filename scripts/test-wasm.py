@@ -4076,6 +4076,18 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                 if seen[0] is not None:
                     self.assertIn('__stack_pointer:global', seen[0])
 
+    def test_reactor_initialize_keeps_constructors_hidden(self):
+        # wasm-ld exports __wasm_call_ctors only when asked, even when code
+        # (a reactor's _initialize) calls it.
+        reactor = self.obj('reactor', 'int n; __attribute__((constructor)) static void init(void) { n += 1; }'
+                           'extern void __wasm_call_ctors(void);'
+                           'void _initialize(void) { __wasm_call_ctors(); } int get(void) { return n; }')
+        for extra in [[], ['--export=__wasm_call_ctors']]:
+            self.compare([reactor], ['--export=get', '--export=_initialize', *extra],
+                         '[Object.keys(e).sort(), (e._initialize(), e.get())]',
+                         [sorted(['_initialize', 'get', 'memory',
+                                  *(['__wasm_call_ctors'] if extra else [])]), 1])
+
     def test_debug_frame_base_names_the_stack_pointer(self):
         # Every function's frame base names __stack_pointer, including one
         # from an object whose code never uses the stack: that reference is

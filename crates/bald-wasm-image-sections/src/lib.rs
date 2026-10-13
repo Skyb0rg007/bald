@@ -207,13 +207,14 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     if emit_global_relocs && opts.export_all {
         export_rows.push(("__wasm_apply_global_relocs".into(), 0, global_relocs_id));
     }
-    // As in wasm-ld, PIC output exports its constructors only when asked:
-    // as the entry (a shared library's default), or by name.
+    // As in wasm-ld, output exports its constructors only when asked: as
+    // the entry (a shared library's default), or by name. Code calling
+    // __wasm_call_ctors (a reactor's _initialize) does not export it.
     let ctors = "__wasm_call_ctors";
     let asked = opts.export_all
         || opts.entry.as_deref() == Some(ctors)
         || (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == ctors);
-    if want_ctors && (!opts.pic() || asked) && !export_rows.iter().any(|(n, _, _)| n == ctors) {
+    if want_ctors && asked && !export_rows.iter().any(|(n, _, _)| n == ctors) {
         export_rows.push(("__wasm_call_ctors".into(), 0, ctors_id));
     }
     for name in runtime_exports {
