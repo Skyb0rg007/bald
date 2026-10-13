@@ -332,7 +332,29 @@ pub fn record<'link>(
 /// timestamp change then counts as a content change, which the patch paths
 /// check for themselves. A Debug clang.exe link reads 6 GB of libraries.
 pub fn persist_best_effort(cache: FinalizedCache<'_>, foreground: bool) {
-    let _ = try_persist(cache, foreground);
+    let (cache, pending) = cache.into_parts();
+    if try_persist(cache, pending, foreground).is_err() {
+        disown_output(cache);
+    }
+}
+
+/// Stop the loaded cache vouching for an output it does not describe, when
+/// a rewrite was due but none was stored: zero its argument keys, which
+/// every null and patch proof checks first, before output finalization
+/// stamps this output's identity into it. Its parse tables, keyed by each
+/// input's own identity, stay usable.
+fn disown_output(cache: CacheCommit<'_>) {
+    let file = (cache.cache_path().zip(cache.read().loaded()))
+        .and_then(|(path, loaded)| open_loaded_cache(path, loaded.file));
+    if let Some(file) = file {
+        // The rename key first: alone, it would still admit a rename proof.
+        for patch in [
+            CacheHeader::rename_args_hash_patch(0),
+            CacheHeader::args_hash_patch(0),
+        ] {
+            let _ = write_at(&file, patch.bytes(), patch.offset() as u64);
+        }
+    }
 }
 
 const FOREGROUND_HASH_LIMIT: usize = 4 << 20;
@@ -376,8 +398,11 @@ struct EntryPlan<'r, 'link> {
     patch_len: usize,
 }
 
-fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Result<()> {
-    let (cache, pending) = finalized.into_parts();
+fn try_persist(
+    cache: CacheCommit<'_>,
+    pending: PendingCacheData<'_>,
+    foreground: bool,
+) -> std::io::Result<()> {
     let (Some(path), Some(output_path), Some(name_hash_keys)) = (
         cache.cache_path(),
         cache.output_path(),
@@ -431,7 +456,7 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
     misses.sort_unstable();
     misses.dedup();
     if records.is_empty() && eff_args == 0 {
-        return Ok(());
+        return Err(std::io::Error::other("no cache is worth storing"));
     }
     let count = records.len();
     let incremental = incremental_enabled(read);

@@ -16,5 +16,9 @@ bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-types = { path = "../bald-input-types" }
 
+[dev-dependencies]
+bald-env = { path = "../bald-env" }
+bald-input-storage = { path = "../bald-input-storage" }
+
 [lints]
 workspace = true

@@ -1755,6 +1755,7 @@ name = "bald-input-cache-store"
 version = "0.1.0"
 dependencies = [
  "bald-cache-gc-codec",
+ "bald-env",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -1762,6 +1763,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-storage",
  "bald-input-types",
  "bytemuck",
  "memmap2",
