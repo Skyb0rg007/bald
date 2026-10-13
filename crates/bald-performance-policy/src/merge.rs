@@ -4,6 +4,7 @@
 pub struct MergePolicy {
     large_shards_min_bytes: u64,
     parallel_bin_min_sections: usize,
+    reserve_outputs_min_names: usize,
     whole_dedup_min_sections: usize,
     whole_dedup_max_bytes: u64,
     long_compare_min_fragments: usize,
@@ -17,6 +18,7 @@ pub struct MergePolicy {
 pub const PRODUCTION: MergePolicy = MergePolicy {
     large_shards_min_bytes: 8 << 20,
     parallel_bin_min_sections: 8_192,
+    reserve_outputs_min_names: 256,
     whole_dedup_min_sections: 2_048,
     whole_dedup_max_bytes: 1 << 20,
     long_compare_min_fragments: 8 << 20,
@@ -28,6 +30,13 @@ pub const PRODUCTION: MergePolicy = MergePolicy {
 };
 
 impl MergePolicy {
+    /// Reserve section tables only when one live file already proves a
+    /// wide ordinary output-name set. Scripts can repeat a name by rank.
+    #[inline]
+    pub fn reserve_outputs(self, maximum_file_names: usize) -> bool {
+        maximum_file_names >= self.reserve_outputs_min_names
+    }
+
     /// Whether merge scans record a second fragment hash, which only the
     /// giant-link dedup (`long_compare`) uses. Decided before scanning, from
     /// the archive bytes an archive-parse pipeline will scan, or else from
