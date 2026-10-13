@@ -399,7 +399,10 @@ their own sections below.
   loaded when the command line lacks it, found as named or in the `-L`
   directories, as in GNU ld. A name found nowhere is not an error, unlike
   GNU ld: it can still match archive members. `archive:member`,
-  `archive:` and `:member` select members as GNU ld does.
+  `archive:` and `:member` select members as GNU ld does. A thin
+  archive's member is known by the path it is opened by, the archive's
+  directory joined to its stored name (`sub/deep/f.o` for `deep/f.o` in
+  `sub/libt.a`), so patterns, maps and diagnostics use that path.
 - Sorting as GNU ld sorts: `SORT_BY_NAME`, `SORT_BY_ALIGNMENT`,
   `SORT_BY_INIT_PRIORITY` (`.ctors.N`/`.dtors.N` count down from 65535),
   `SORT_NONE`, `REVERSE`, and their two-level nestings; `SORT(*)`/`REVERSE(*)`

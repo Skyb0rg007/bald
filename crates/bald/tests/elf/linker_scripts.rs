@@ -2502,6 +2502,78 @@ fn a_script_loads_the_files_it_names_that_the_command_line_does_not() {
 }
 
 #[test]
+fn archive_member_patterns_match_thin_members_by_their_path() {
+    if !x86_64_host() {
+        return;
+    }
+    // ld knows a thin archive's member by the path it opens it by, the
+    // archive's directory joined to the stored name, and an
+    // `archive:member` pattern matches that; a regular archive's member is
+    // matched by its stored name. Each expectation is ld's.
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".globl _start\n_start: call f\n call g\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    for name in ["f", "g"] {
+        t.compile(
+            &format!("{name}.s"),
+            &format!(
+                ".section .text.{name},\"ax\"\n.globl {name}\n{name}: ret\n\
+                 .section .note.GNU-stack,\"\",@progbits\n"
+            ),
+            &[],
+        );
+    }
+    std::fs::create_dir_all(t.path("sub/deep")).unwrap();
+    std::fs::rename(t.path("f.o"), t.path("sub/deep/f.o")).unwrap();
+    std::fs::rename(t.path("g.o"), t.path("sub/g.o")).unwrap();
+    output_ok(
+        Command::new("ar")
+            .current_dir(t.path("sub"))
+            .args(["rcT", "libt.a", "deep/f.o"]),
+        "ar",
+    );
+    output_ok(
+        Command::new("ar")
+            .current_dir(t.path("."))
+            .args(["rc", "sub/libr.a", "sub/g.o"]),
+        "ar",
+    );
+    for (pattern, symbol, matched) in [
+        ("*libt.a:sub/deep/f.o", "f", true),
+        ("*libt.a:*/deep/f.o", "f", true),
+        ("*libt.a:deep/f.o", "f", false),
+        ("*libr.a:g.o", "g", true),
+        ("*libr.a:sub/g.o", "g", false),
+    ] {
+        write_file(
+            &t,
+            "s.ld",
+            &format!(
+                "SECTIONS {{ .text 0x400000 : {{ *(.text) }} .t : {{ {pattern}(.text.*) }} \
+                 .o : {{ *(.text.*) }} }}\n"
+            ),
+        );
+        output_ok(
+            Command::new(bald_test_support_base::bald_executable())
+                .current_dir(t.path("."))
+                .args(["-T", "s.ld", "-o", "out", "a.o", "sub/libt.a", "sub/libr.a"]),
+            "bald",
+        );
+        let secs = section_table(&t.path("out"));
+        let in_t = secs.iter().find(|s| s.0 == ".t").map(|s| s.1);
+        assert_eq!(
+            in_t.is_some() && symbol_value(&t.path("out"), symbol) == in_t,
+            matched,
+            "{pattern}: {secs:?}"
+        );
+    }
+}
+
+#[test]
 fn orphans_and_code_sections_merge_like_ld() {
     if !x86_64_host() {
         return;

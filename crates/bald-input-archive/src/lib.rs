@@ -183,7 +183,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
             .checked_add(bsd_name_len)
             .ok_or_else(|| anyhow!("{archive_name}: member offset overflow"))?;
         let size = size.saturating_sub(bsd_name_len);
-        let data = if thin {
+        let (data, name) = if thin {
             // Thin archives store no member data; the name is a path
             // relative to the archive's directory. mmap_input_meta so the
             // member lands in the null-link ledger — thin members are real
@@ -192,13 +192,17 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
                 .parent()
                 .unwrap_or_else(|| Path::new("."))
                 .join(&*name);
-            bald_input_load::mmap_input_meta_hinted(context, &member_path, size)
+            let data = bald_input_load::mmap_input_meta_hinted(context, &member_path, size)
                 .with_context(|| format!("{archive_name}: thin archive member"))?
-                .0
+                .0;
+            // The member is known by the path it was opened by, as ld
+            // knows it, so `archive:member` patterns match `sub/deep/f.o`
+            // for `deep/f.o` in `sub/libt.a`.
+            (data, Cow::Owned(member_path.to_string_lossy().into_owned()))
         } else {
             // Member bytes may be misaligned (ar guarantees only 2-byte
             // alignment); realignment happens in the parallel parse stage.
-            member_body(data, body_start, size, archive_name)?
+            (member_body(data, body_start, size, archive_name)?, name)
         };
         Ok(Member {
             name: join_member_name(
