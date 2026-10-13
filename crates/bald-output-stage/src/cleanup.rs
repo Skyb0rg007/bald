@@ -3,6 +3,73 @@
 
 use std::path::Path;
 
+// The high bit stops new changes once a handler begins cleanup. Each active
+// change blocks the handled signals on its own thread, so a handler on a
+// different thread can wait for file creation and registration to finish.
+#[cfg(unix)]
+static CHANGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(unix)]
+const INTERRUPTING: usize = 1 << (usize::BITS - 1);
+
+/// Keep a working-file mutation and its cleanup registration together.
+/// The guard must stay on the thread whose signal mask it changes.
+pub struct WorkingFileGuard {
+    #[cfg(unix)]
+    previous: libc::sigset_t,
+    _thread: std::marker::PhantomData<*mut ()>,
+}
+
+impl WorkingFileGuard {
+    pub fn new() -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            use std::sync::atomic::Ordering;
+            // SAFETY: both signal sets are initialized before libc reads them.
+            let mut previous = unsafe { std::mem::zeroed() };
+            let mut signals = unsafe { std::mem::zeroed() };
+            // SAFETY: writable signal sets and valid signal numbers.
+            unsafe {
+                libc::sigemptyset(&mut signals);
+                for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGBUS] {
+                    libc::sigaddset(&mut signals, signal);
+                }
+            }
+            // SAFETY: valid signal sets; pthread_sigmask affects this thread.
+            let error = unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &signals, &mut previous) };
+            if error != 0 {
+                return Err(std::io::Error::from_raw_os_error(error));
+            }
+            let guard = Self {
+                previous,
+                _thread: std::marker::PhantomData,
+            };
+            if CHANGES.fetch_add(1, Ordering::AcqRel) & INTERRUPTING != 0 {
+                drop(guard);
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(guard)
+        }
+        #[cfg(not(unix))]
+        Ok(Self {
+            _thread: std::marker::PhantomData,
+        })
+    }
+}
+
+impl Drop for WorkingFileGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            CHANGES.fetch_sub(1, std::sync::atomic::Ordering::Release);
+            // SAFETY: the guard cannot move between threads and restores the
+            // initialized mask saved by new. Pending signals run afterwards.
+            unsafe {
+                libc::pthread_sigmask(libc::SIG_SETMASK, &self.previous, std::ptr::null_mut())
+            };
+        }
+    }
+}
+
 /// Working files to unlink if this process is interrupted. A signal handler
 /// may neither lock nor allocate, so each path is a C string built (and
 /// never freed) when the file is staged, published in a fixed slot.
@@ -80,6 +147,11 @@ pub(crate) fn forget(working: &Path) {
 
 #[cfg(unix)]
 extern "C" fn on_interrupt(signal: libc::c_int) {
+    use std::sync::atomic::Ordering;
+    CHANGES.fetch_or(INTERRUPTING, Ordering::AcqRel);
+    while CHANGES.load(Ordering::Acquire) & !INTERRUPTING != 0 {
+        std::hint::spin_loop();
+    }
     slots::unlink_all();
     // SAFETY: restoring the default action and re-raising are
     // async-signal-safe; the process then dies of the same signal.

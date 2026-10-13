@@ -102,10 +102,7 @@ impl LayoutPrepopulate {
                 let Ok(file) = OpenOptions::new().read(true).write(true).open(path) else {
                     return Ok(None);
                 };
-                if !bald_output_stage::reusable_handle(&file)
-                    || !staging.may_overwrite(&file)
-                    || std::fs::rename(path, &working).is_err()
-                {
+                if !bald_output_stage::reusable_handle(&file) || !staging.may_overwrite(&file) {
                     return Self::fresh(
                         staging,
                         path,
@@ -116,6 +113,21 @@ impl LayoutPrepopulate {
                         allow_tmpfs,
                     );
                 }
+                let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
+                if std::fs::rename(path, &working).is_err() {
+                    drop(change);
+                    return Self::fresh(
+                        staging,
+                        path,
+                        working,
+                        (len, limit),
+                        workers,
+                        reserve,
+                        allow_tmpfs,
+                    );
+                }
+                staging.stage(path, &working);
+                drop(change);
                 (file, true)
             }
             _ => {
@@ -157,18 +169,23 @@ impl LayoutPrepopulate {
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o777);
+        let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
         match options.open(&working) {
-            Ok(file) => Self::prepare(
-                staging,
-                path,
-                working,
-                file,
-                false,
-                span,
-                workers,
-                reserve,
-                allow_tmpfs,
-            ),
+            Ok(file) => {
+                staging.stage(path, &working);
+                drop(change);
+                Self::prepare(
+                    staging,
+                    path,
+                    working,
+                    file,
+                    false,
+                    span,
+                    workers,
+                    reserve,
+                    allow_tmpfs,
+                )
+            }
             Err(_) => Ok(None),
         }
     }
@@ -190,7 +207,6 @@ impl LayoutPrepopulate {
     ) -> Result<Option<Self>> {
         #[cfg(not(target_os = "linux"))]
         let _ = reserve;
-        staging.stage(path, &working);
         let metadata = file.metadata()?;
         let identity = bald_output_stage::file_identity(&file, &metadata);
         let cleanup = || abandon(staging, path, &working, reused, identity);

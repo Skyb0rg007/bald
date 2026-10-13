@@ -661,13 +661,16 @@ pub fn stage_for_patch(
     // A rename refused (a PDB a debugger holds without delete sharing, an
     // unwritable directory) leaves the patch writing in place, as before.
     transaction.ensure_path_untracked(path)?;
+    let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
     if let Some(working) = transaction.staging.working_path(path)
         && std::fs::rename(path, &working).is_ok()
     {
         check_moved(path, &working, file)?;
         transaction.staging.stage(path, &working);
+        drop(change);
         return transaction.track(path, Some(working), file);
     }
+    drop(change);
     transaction.track_opened(path, file)
 }
 
@@ -692,6 +695,7 @@ fn open_staged(
             path.display()
         );
     }
+    let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
     if let Some(metadata) = &existing
         && reuse
         && bald_output_stage::reusable_metadata(metadata, mode == OutputMode::Executable)
@@ -702,6 +706,7 @@ fn open_staged(
     {
         check_moved(path, &working, &file)?;
         transaction.staging.stage(path, &working);
+        drop(change);
         transaction.track(path, Some(working), &file)?;
         return Ok(Some((file, true)));
     }
@@ -717,6 +722,7 @@ fn open_staged(
         return Ok(None);
     };
     transaction.staging.stage(path, &working);
+    drop(change);
     transaction.track(path, Some(working), &file)?;
     Ok(Some((file, false)))
 }
