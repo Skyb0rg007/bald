@@ -54,6 +54,7 @@ pub fn extract<'a>(
         .map(|(object, &slot)| (object.as_ref(), (slot, u64::MAX)))
         .collect();
     let mut summaries = cached_archive_symbols_all(&keyed, names, symbol_cache);
+    let weak_defined = weak_definitions(&objects, &summaries, object_slots, ar_index, names);
     phase("pe-archive-names");
     // A command-line local export is the same liveness root as an embedded
     // `.drectve` export. Forwarders name another DLL and therefore pull no
@@ -89,6 +90,7 @@ pub fn extract<'a>(
             eager.defined.extend([public, indirect]);
         }
         eager.defined.extend(archive_claims.iter().cloned());
+        eager.defined.extend(weak_defined.iter().copied());
         // The entry is a root even if no object references it (test frameworks
         // routinely ship main in a static library).
         eager.undefined.push(names.intern(entry.as_bytes()));
@@ -334,6 +336,49 @@ pub fn extract<'a>(
     }
     phase("pe-archive-extract");
     Ok((objects, imports))
+}
+
+/// The names the input objects' weak externals satisfy for archive
+/// extraction. lld-link pulls no member for a name an object already gives a
+/// weak alias, even when another object references it strongly. Only when
+/// both the strong reference and the defining archive precede the first weak
+/// alias on the command line was the member already queued.
+fn weak_definitions(
+    objects: &[ParsedCoff<'_>],
+    summaries: &[Arc<ArchiveSymbols>],
+    slots: &[usize],
+    definers: &[Option<(usize, u64)>],
+    names: &mut bald_pe_extract_types::names::ArchiveNames<'_>,
+) -> Vec<usize> {
+    // Each weak name's earliest command-line position.
+    let mut first_weak: rustc_hash::FxHashMap<usize, usize> = Default::default();
+    for ((object, symbols), &slot) in objects.iter().zip(summaries).zip(slots) {
+        if symbols.weak_indices.is_empty() {
+            continue;
+        }
+        let ids = symbols.weak_ids.get_or_init(|| {
+            (symbols.weak_indices.iter())
+                .map(|&index| names.intern(object.symbol_name(&object.symbols[index])))
+                .collect()
+        });
+        for &id in ids {
+            first_weak.entry(id).or_insert(slot);
+        }
+    }
+    if first_weak.is_empty() {
+        return Vec::new();
+    }
+    for (symbols, &slot) in summaries.iter().zip(slots) {
+        for id in &symbols.undefined {
+            if let Some(&weak) = first_weak.get(id)
+                && let Some((archive, _)) = definers.get(*id).copied().flatten()
+                && slot.max(archive) < weak
+            {
+                first_weak.remove(id);
+            }
+        }
+    }
+    first_weak.into_keys().collect()
 }
 
 /// A regular COFF archive member's bytes: the members speculation parses.

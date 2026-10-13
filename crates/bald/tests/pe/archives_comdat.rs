@@ -1015,3 +1015,50 @@ fn archive_prefetch_ignores_unused_malformed_members_but_rejects_selected_ones()
         }
     }
 }
+
+/// lld-link pulls no archive member for a name an object already gives a
+/// weak alias, even when another object references it strongly: the alias
+/// resolves it. Only an archive and a strong reference that both precede the
+/// first alias on the command line still bring the member in.
+#[test]
+fn a_weak_alias_keeps_archive_definitions_out_unless_queued_first() {
+    if !tools() || !has("llvm-lib") {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let weak = t.cc(
+        "weak_alias.s",
+        ".text\n.globl fallback\nfallback:\n movl $1, %eax\n ret\n.weak chosen\nchosen = fallback\n",
+    );
+    let user = t.cc(
+        "weak_user.s",
+        ".text\n.globl entry\nentry:\n call chosen\n ret\n",
+    );
+    let strong = t.cc(
+        "weak_strong.s",
+        ".text\n.globl chosen\nchosen:\n movl $0x5a5a5a5a, %eax\n ret\n",
+    );
+    let library = t.llvm_lib("weak_strong.lib", &[&strong]);
+    let marker = 0x5a5a5a5au32.to_le_bytes();
+    let (weak, user, library) = (weak.as_path(), user.as_path(), library.as_path());
+    for (order, pulled) in [
+        ([user, weak, library], false),
+        ([weak, user, library], false),
+        ([library, user, weak], true),
+        ([user, library, weak], true),
+    ] {
+        let mut images = vec![t.link_bald("weak_alias.exe", "entry", &order)];
+        if has("lld-link") {
+            images.push(t.link_lld("weak_alias_lld.exe", "entry", &order));
+        }
+        for image in images {
+            assert_eq!(
+                contains_bytes(&pe_section_bytes(&image, b".text"), &marker),
+                pulled,
+                "{} with inputs {order:?}",
+                image.display()
+            );
+        }
+    }
+}
