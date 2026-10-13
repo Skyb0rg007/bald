@@ -163,9 +163,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             if input.binary {
                 return binary_input(input_context, input.path);
             }
-            if input.lazy {
-                return lazy_object_input(input_context, input.path, prefer_known_len);
-            }
             expand_path(input, &context, 0)
         })
         .collect();
@@ -364,15 +361,17 @@ fn eager_unit<'link>(
 /// needs, which is what an archive member does — and is why rustc's lld
 /// invocations bracket rlib objects this way instead of building archives.
 /// Nothing downstream has to know: the extraction fixpoint already speaks in
-/// members.
-fn lazy_object_input<'link>(
-    input_context: &InputContext<'link>,
+/// members. An archive or shared library there is linked as it would be
+/// anywhere else, as lld does.
+fn lazy_object<'link>(
+    storage: &'link LinkStorage,
     path: &'link str,
-    prefer_known_len: bool,
+    data: &'link [u8],
 ) -> Result<RawGroup<'link>> {
-    let (data, _) = mmap_input_meta_mode(input_context, Path::new(path), prefer_known_len)?;
-    let unit = lazy_unit(input_context.storage(), path, data, 0)?;
-    Ok(RawGroup::One(unit, data.len() as u64))
+    Ok(RawGroup::One(
+        lazy_unit(storage, path, data, 0)?,
+        data.len() as u64,
+    ))
 }
 
 /// One `-b binary` input: the file's bytes, wrapped in an object.
@@ -758,6 +757,7 @@ fn expand_path<'link>(
         as_needed,
         whole_archive,
         link_static,
+        lazy,
         ..
     } = input;
     if depth > 8 {
@@ -766,6 +766,7 @@ fn expand_path<'link>(
     let (data, time) =
         mmap_input_meta_mode(context.input, Path::new(path), context.prefer_known_len)?;
     match detect_kind(data) {
+        Kind::Object | Kind::Bitcode if lazy => lazy_object(context.input.storage(), path, data),
         Kind::Object => expand_object(context.input, path, data, time),
         Kind::Archive => expand_archive(context.input, path, data, false, whole_archive),
         Kind::ThinArchive => expand_archive(context.input, path, data, true, whole_archive),

@@ -920,6 +920,39 @@ fn start_lib_objects_are_taken_only_when_needed() {
     ]);
     let names = static_symbol_names(&exe);
     assert!(names.iter().any(|n| n == "never_called"), "{names:?}");
+
+    // An archive or shared library between them links as it would outside,
+    // as in lld: named, or found by `-l`.
+    let archive = t.archive("libhelper.a", &[&used, &unused], "rcs");
+    t.objects.pop();
+    let dir = t.path("");
+    for args in [
+        vec!["--start-lib", archive.to_str().unwrap(), "--end-lib"],
+        vec![
+            "-L",
+            dir.to_str().unwrap(),
+            "--start-lib",
+            "-lhelper",
+            "--end-lib",
+        ],
+    ] {
+        let exe = t.link_ok(&args);
+        assert_eq!(run(&exe).status.code(), Some(5), "{args:?}");
+        let names = static_symbol_names(&exe);
+        assert!(!names.iter().any(|n| n == "never_called"), "{names:?}");
+    }
+    let pic = t.obj("pic.c", "int helper(void){ return 5; }\n", &["-fPIC"]);
+    let library = t.path("libhelper.so");
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["-shared", "-soname", "libhelper.so", "-o"])
+            .arg(&library)
+            .arg(&pic),
+        "bald -shared",
+    );
+    let exe = t.link_ok(&["--start-lib", library.to_str().unwrap(), "--end-lib"]);
+    let dynamic = readelf_stdout(&["-dW"], &exe);
+    assert!(dynamic.contains("[libhelper.so]"), "{dynamic}");
 }
 
 /// `--unique=PATTERN`: every input section matching the pattern gets an
