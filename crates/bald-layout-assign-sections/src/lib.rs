@@ -545,7 +545,7 @@ pub fn prepare<'link>(
     } = shape;
     // Create relocation output sections before ordering so they receive file
     // offsets and section headers like every other non-allocated section.
-    let emit_reloc_secs = bald_layout_emit_relocs::plan_sections(
+    let (emit_reloc_secs, named) = bald_layout_emit_relocs::plan_sections(
         opts.emit_relocs,
         arch,
         files,
@@ -882,7 +882,7 @@ pub fn prepare<'link>(
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last)| (order[first], order[last]))
         .collect();
-    bald_layout_segments::drop_empty_sections(&outsecs, &mut order, opts.script, || {
+    bald_layout_segments::drop_empty_sections(&outsecs, &mut order, opts.script, &named, || {
         (
             fed_sections(&outsecs, &placements),
             script::kept_backend_inputs(&outsecs, arch, opts.script, &script_plans),

@@ -84,6 +84,33 @@ fn discard_all_omits_local_symbols_but_keeps_the_symbol_table() {
     readelf_ok(&["-rW"], &emitted);
 }
 
+/// A kept record naming an empty section (crtstuff's `.tm_clone_table`)
+/// keeps that section's header for its symbol, as GNU ld does, rather than
+/// pointing at no symbol at all.
+#[test]
+fn emitted_relocations_into_an_empty_section_name_it() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "empty.s",
+        ".section .tm_clone_table,\"aw\",@progbits\n.Ltable:\n\
+         .text\n.globl _start\n_start:\n lea .Ltable(%rip), %rdi\n\
+         mov $60, %eax\n xor %edi, %edi\n syscall\n",
+        &[],
+    );
+    let exe = t.link_ok(&["-q"]);
+    let relocs = readelf_ok(&["-rW"], &exe);
+    let record = relocs
+        .lines()
+        .find(|line| line.contains("R_X86_64_PC32"))
+        .unwrap_or_else(|| panic!("no kept PC32:\n{relocs}"));
+    assert!(record.contains(".tm_clone_table"), "{relocs}");
+    assert!(readelf_ok(&["-SW"], &exe).contains(".tm_clone_table"));
+    assert_eq!(run(&exe).status.code(), Some(0));
+}
+
 #[test]
 fn c_code_with_data_rodata_and_bss() {
     if !x86_64_host() {

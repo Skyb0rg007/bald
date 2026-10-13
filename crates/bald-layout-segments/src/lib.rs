@@ -141,11 +141,13 @@ pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> V
 /// one: a dot marker or a `KEEP` that matched an input. ld's script keeps the constructor
 /// tables, `.init`/`.fini` and `.eh_frame`. They keep their addresses (they
 /// take no room); only their headers go. `fed` says which output sections
-/// input sections landed in, and is asked only when something is empty.
+/// input sections landed in, and is asked only when something is empty;
+/// `named` marks those an `--emit-relocs` record names, which stay.
 pub fn drop_empty_sections(
     outsecs: &[OutputSection],
     order: &mut Vec<OutputSectionId>,
     script: Option<&bald_script_sections::Sections>,
+    named: &[bool],
     fed: impl FnOnce() -> (Vec<bool>, Vec<bool>),
 ) {
     if order.iter().all(|s| outsecs[s.index()].size != 0) {
@@ -190,7 +192,9 @@ pub fn drop_empty_sections(
             }
         }
     };
-    order.retain(|&s| outsecs[s.index()].size != 0 || kept(s));
+    order.retain(|&s| {
+        outsecs[s.index()].size != 0 || named.get(s.index()).copied().unwrap_or(false) || kept(s)
+    });
 }
 
 pub fn validate_section_addresses(
