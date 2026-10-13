@@ -31,6 +31,7 @@ use bald_input_types::RawInput;
 use bald_lto::{GeneratedInputs, InputFdPolicy, LtoPlugin};
 use bald_lto_abi::{
     LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPO_DYN, LDPO_EXEC, LDPO_PIE, LDPO_REL,
+    OnloadFailed,
 };
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions};
 use bald_lto_wrap::redirect_wrapped_references;
@@ -154,7 +155,8 @@ struct PluginSetup<'link> {
 
 /// Configure and load the selected linker plugin, including the GCC wrapper
 /// environment that compiler drivers normally supply on our behalf. `None`
-/// when no plugin was named and every IR input also has machine code.
+/// when no plugin was named and every IR input also has machine code, or
+/// the plugin found for it declined to load.
 fn load_plugin<'link>(
     storage: &'link LinkStorage,
     raw: &[RawInput<'link>],
@@ -263,14 +265,20 @@ fn load_plugin<'link>(
     } else {
         InputFdPolicy::RetainThroughFinish
     };
-    let mut plugin = LtoPlugin::load(
+    let mut plugin = match LtoPlugin::load(
         &plugin_path,
         &options,
         &config.output.display().to_string(),
         config.kind.plugin_type(),
         fd_policy,
         wrap,
-    )?;
+    ) {
+        Ok(plugin) => plugin,
+        // A plugin nobody named may decline the link, as GCC's does under
+        // -fno-use-linker-plugin; GNU ld then links what machine code there is.
+        Err(error) if config.path.is_none() && error.is::<OnloadFailed>() => return Ok(None),
+        Err(error) => return Err(error),
+    };
     if config.save_temps {
         plugin.preserve_temporaries_on_drop();
     }

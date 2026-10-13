@@ -950,7 +950,9 @@ With no `-plugin`, bald finds the compiler's plugin itself (GCC's for GCC IR,
 LLVMgold for bitcode) only when an input is IR with no machine code; fat
 (`-ffat-lto-objects`) objects otherwise link from their machine code, as in
 GNU ld, so `gcc -fno-lto` and `-r` without `-flto` neither compile their IR
-nor turn them slim. Slim IR without a plugin to compile it is an error.
+nor turn them slim. If the plugin found declines to load (GCC's does under
+`-fno-use-linker-plugin`), the link goes on the same way. Slim IR without a
+plugin to compile it is an error.
 
 - IR and native definitions compete as in GNU ld and lld: strong beats
   common beats weak, so a native weak or common definition no longer

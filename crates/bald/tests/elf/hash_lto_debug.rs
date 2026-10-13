@@ -4,7 +4,9 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
-use bald_test_support_base::elf_libc::{build_id_of, glibc_static_available, link_via_gcc};
+use bald_test_support_base::elf_libc::{
+    bald_as_ld, build_id_of, glibc_static_available, link_via_gcc,
+};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_fixtures::{PLAIN, START_EXIT_STATIC_VALUE, TLS_SETUP};
 use bald_test_support_elf::elf_harness::{driver, plain_with, readelf_ok, write_file, x86_64_host};
@@ -891,6 +893,48 @@ fn fat_lto_objects_stay_native_without_a_plugin() {
         "{symbols}"
     );
     assert!(readelf_stdout(&["-SW"], &out).contains(".gnu.lto_"));
+}
+
+#[test]
+fn declining_auto_loaded_lto_plugin_leaves_the_machine_code() {
+    if !x86_64_host() {
+        return;
+    }
+    // GCC's plugin refuses to load under -fno-use-linker-plugin. Like GNU
+    // ld, bald then links what machine code there is (mold's lto-gcc.sh),
+    // and slim IR gets its own diagnostic rather than the plugin's refusal.
+    let mut t = TestDir::new();
+    let Some(fat) = fat_lto_object(&mut t, "fat.c", "int fat(void) { return 42; }\n", &[]) else {
+        return;
+    };
+    let slim = t.obj("slim.c", "int slim(void) { return 1; }\n", &["-flto"]);
+    let output = Command::new(bald_executable())
+        .env("COLLECT_GCC_OPTIONS", "'-fno-use-linker-plugin'")
+        .args(["-shared", "-o"])
+        .arg(t.path("declined.so"))
+        .arg(&fat)
+        .arg(&slim)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("slim.o") && !stderr.contains("onload failed"),
+        "{stderr}"
+    );
+
+    let main = t.path("main.c");
+    std::fs::write(&main, "int main(void) { return 42; }\n").unwrap();
+    let exe = t.path("no-linker-plugin.out");
+    output_ok(
+        Command::new("cc")
+            .arg(format!("-B{}", bald_as_ld(&t).display()))
+            .args(["-flto", "-ffat-lto-objects", "-fno-use-linker-plugin", "-o"])
+            .arg(&exe)
+            .arg(&main),
+        "cc -fno-use-linker-plugin",
+    );
+    assert_eq!(run(&exe).status.code(), Some(42));
 }
 
 #[test]

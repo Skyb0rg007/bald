@@ -16,9 +16,9 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
 
-#[cfg(all(unix, not(all(target_vendor = "apple", target_arch = "aarch64"))))]
-use bald_lto_abi::format_message;
 use bald_lto_abi::{LDPL_ERROR, LDPL_FATAL, LDPL_WARNING, PluginSym};
+#[cfg(all(unix, not(all(target_vendor = "apple", target_arch = "aarch64"))))]
+use bald_lto_abi::{OnloadFailed, format_message};
 use std::{cell::Cell, ptr};
 
 // The GNU plugin ABI is a Unix file-descriptor interface. Windows PE links
@@ -680,7 +680,11 @@ impl<'link> LtoPlugin<'link> {
         });
         plugin.check_errors()?;
         if rc != LDPS_OK {
-            bail!("{path}: onload failed ({rc})");
+            return Err(OnloadFailed {
+                path: path.to_owned(),
+                status: rc,
+            }
+            .into());
         }
         plugin.onload_complete = true;
         if plugin.hooks.claim_file.is_none() {
