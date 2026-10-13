@@ -37,9 +37,11 @@ pub const fn checked_align_up(value: u64, alignment: u64) -> Option<u64> {
     if alignment == 0 {
         return None;
     }
-    match value.checked_add(alignment - 1) {
-        Some(aligned) => Some(aligned / alignment * alignment),
-        None => None,
+    // Add only the missing remainder: adding `alignment - 1` first would
+    // overflow for an already-aligned value near u64::MAX.
+    match value % alignment {
+        0 => Some(value),
+        remainder => value.checked_add(alignment - remainder),
     }
 }
 
@@ -68,6 +70,20 @@ mod tests {
         assert_eq!(checked_align_up(17, 10), Some(20));
         assert_eq!(checked_align_up(17, 0), None);
         assert_eq!(checked_align_up(u64::MAX, 2), None);
+        // The largest multiple of a non-power-of-two alignment is in range.
+        let top = u64::MAX / 10 * 10;
+        assert_eq!(checked_align_up(top, 10), Some(top));
+        assert_eq!(checked_align_up(top - 9, 10), Some(top));
+        assert_eq!(checked_align_up(top + 1, 10), None);
+        assert_eq!(checked_align_up(u64::MAX, u64::MAX), Some(u64::MAX));
+        for value in 0..200 {
+            for alignment in 1..40 {
+                assert_eq!(
+                    checked_align_up(value, alignment),
+                    Some(value.div_ceil(alignment) * alignment)
+                );
+            }
+        }
     }
 
     #[test]
