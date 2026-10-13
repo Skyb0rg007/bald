@@ -1,6 +1,6 @@
 use super::{
     Bsymbolic, BuildId, CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState,
-    ElfLinkState, Path, PathBuf, Result, UndefAction, load_dynamic_list, load_version_script,
+    ElfLinkState, PathBuf, Result, UndefAction, load_dynamic_list, load_version_script,
     parse_address, parse_orphan_handling, parse_section_start, parse_u64, parse_unresolved,
 };
 
@@ -25,8 +25,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // one stat.
         "-R" => {
             let v = next(arg)?.to_string();
-            let path = Path::new(&v);
-            if bald_chroot::resolve(state.common.chroot.as_deref(), path).is_file() {
+            let root = state.common.chroot.as_deref();
+            if bald_args_script::r_is_just_symbols(root, &v, &mut state.common.aux_hash) {
                 state.elf_link.just_symbols.push(v);
             } else {
                 state.common.rpath.push(v);

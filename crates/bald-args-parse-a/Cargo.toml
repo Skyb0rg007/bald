@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-chroot = { path = "../bald-chroot" }
 anyhow.workspace = true
 bald-args-script = { path = "../bald-args-script" }
 bald-args-state = { path = "../bald-args-state" }

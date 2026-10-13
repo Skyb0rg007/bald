@@ -16,6 +16,16 @@ fn chroot<'p, P: AsRef<Path> + ?Sized>(
     bald_chroot::resolve(root, path.as_ref())
 }
 
+/// Whether `-R PATH` names a `--just-symbols` file: ld's rule is one stat,
+/// an existing file is, anything else is an rpath. The answer folds into
+/// `aux_hash`, so creating or removing the file must not reuse a relink
+/// that took the other meaning.
+pub fn r_is_just_symbols(root: Option<&Path>, path: &str, aux_hash: &mut u64) -> bool {
+    let file = chroot(root, path).is_file();
+    *aux_hash = aux_hash.rotate_left(13) ^ fnv1a(path.as_bytes()) ^ u64::from(file);
+    file
+}
+
 pub fn read_symbol_list(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,

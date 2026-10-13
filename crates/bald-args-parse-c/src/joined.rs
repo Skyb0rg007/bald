@@ -220,8 +220,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("-R") && s.len() > 2 => {
             // As for `-R PATH`: an existing file is --just-symbols.
-            let path = std::path::Path::new(&s[2..]);
-            if bald_chroot::resolve(state.common.chroot.as_deref(), path).is_file() {
+            let root = state.common.chroot.as_deref();
+            if bald_args_script::r_is_just_symbols(root, &s[2..], &mut state.common.aux_hash) {
                 state.elf_link.just_symbols.push(s[2..].to_string());
             } else {
                 state.common.rpath.push(s[2..].to_string());
