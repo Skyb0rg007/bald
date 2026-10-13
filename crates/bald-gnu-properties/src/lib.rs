@@ -45,6 +45,11 @@ pub fn merge(
     let mut or_and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)> =
         FxHashMap::default();
     let mut or_props: FxHashMap<u32, u32> = FxHashMap::default();
+    // Virtual COMMON blocks, appended after the objects, carry no notes.
+    let virtual_files = (files.iter().rev())
+        .take_while(|file| file.common_storage.is_some())
+        .count();
+    let files = &files[..files.len() - virtual_files];
     // Per-file feature bits, only when a report asks who lacks them.
     let (feature, reports) = feature_reports(cet, x86, aarch64);
     let report = !reports.is_empty();

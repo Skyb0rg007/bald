@@ -9128,3 +9128,60 @@ fn file_sort_uses_archive_provenance_instead_of_parentheses() {
         }
     }
 }
+
+#[test]
+fn virtual_common_blocks_keep_the_merged_property_note() {
+    if !x86_64_host() {
+        return;
+    }
+    // `*(.bss COMMON)` places each file's COMMON after its own .bss, through
+    // a virtual block per owning file. Those blocks carry no notes and must
+    // not count as objects lacking the IBT/SHSTK property, as GNU ld keeps it.
+    const PROPERTY: &str = ".section .note.gnu.property,\"a\"\n.p2align 3\n.long 4, 16, 5\n\
+        .asciz \"GNU\"\n.long 0xc0000002, 4, 3\n.p2align 3\n";
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        &format!(".text\n.globl _start\n_start: ret\n.bss\n.zero 8\n.comm ca,8,8\n{PROPERTY}"),
+        &[],
+    );
+    t.compile(
+        "b.s",
+        &format!(".text\nret\n.bss\n.zero 4\n.comm cb,16,8\n{PROPERTY}"),
+        &[],
+    );
+    let script = "SECTIONS { .text 0x400000 : { *(.text) } .bss : { *(.bss COMMON) } }";
+    let out = link_ok(&t, "property", script, &[]);
+    let secs = section_table(&out);
+    assert!(
+        secs.iter().any(|(name, ..)| name == ".note.gnu.property"),
+        "{secs:?}"
+    );
+    if let Some(ld) = system_ld() {
+        let gnu = t.path("property-gnu");
+        let script = write_file(&t, "property-gnu.ld", script);
+        assert_success(
+            &std::process::Command::new(ld)
+                .arg("-T")
+                .arg(&script)
+                .args([t.path("a.o"), t.path("b.o")])
+                .arg("-o")
+                .arg(&gnu)
+                .output()
+                .unwrap(),
+        );
+        let gnu_secs = section_table(&gnu);
+        assert!(
+            gnu_secs
+                .iter()
+                .any(|(name, ..)| name == ".note.gnu.property")
+        );
+        for symbol in ["ca", "cb"] {
+            assert_eq!(
+                symbol_value(&out, symbol),
+                symbol_value(&gnu, symbol),
+                "{symbol}"
+            );
+        }
+    }
+}
