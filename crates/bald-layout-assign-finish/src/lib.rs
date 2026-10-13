@@ -244,6 +244,12 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 }
                 _ => false,
             },
+            arm_m_profile: match (arch, &metadata.riscv_attributes) {
+                (Arch::Arm | Arch::ArmBe, Some(attributes)) => {
+                    bald_arm_attributes::is_m_profile(&attributes.value, arch.big_endian())
+                }
+                _ => false,
+            },
         },
         script: ScriptLayout {
             script_writes,

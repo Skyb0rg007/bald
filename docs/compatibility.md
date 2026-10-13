@@ -1776,7 +1776,11 @@ including for `-r` and `--emit-relocs`.
   hints and pre-EABI relocations are refused.
 - **Interworking.** Calls become BL or BLX to match the target state. State-
   changing B/B.W and branches beyond ±16 MiB go through 16-byte thunks (Thumb
-  and ARM entries) in islands planned like aarch64's. Calls to undefined weak
+  and ARM entries) in islands planned like aarch64's. An M-profile core
+  (Cortex-M) has no ARM state, so its thunks are lld's Thumb-only ones:
+  `movw`/`movt`/`bx ip` for ARMv7-M and ARMv8-M, and the `push`/`ldr`/`pop
+  {r0, pc}` sequence for ARMv6-M (PC-relative forms in PIC output). Calls to
+  undefined weak
   symbols become NOPs. A conditional Thumb B.W (`THM_JUMP19`) to an import or
   a preemptible export goes to the PLT entry's Thumb stub, as in GNU ld and
   lld (it has no thunk, so the stub must be within ±1 MiB).

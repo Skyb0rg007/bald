@@ -428,7 +428,7 @@ pub fn plan(
         .collect();
     let stride = match (layout.ppc32.as_ref(), layout.arm) {
         (Some(_), _) => bald_elf_ppc32::THUNK_SIZE,
-        (None, Some(arm)) => arm.thunk_size(),
+        (None, Some(arm)) => arm.style.slot(),
         (None, None) => VENEER_SIZE,
     };
     // Every far branch's target may be reached by a veneer, so each one

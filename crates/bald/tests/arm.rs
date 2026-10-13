@@ -1610,6 +1610,78 @@ fn assert_searchable(image: &Path, name: &str, functions: &[&str]) {
     }
 }
 
+/// Where the first Thumb BL or B.W in `code` at `addr` goes.
+fn thumb_branch_target(addr: u64, code: &[u8]) -> u64 {
+    let halves: Vec<u64> = (code.as_chunks::<2>().0.iter())
+        .map(|&half| u64::from(u16::from_le_bytes(half)))
+        .collect();
+    let at = (halves.windows(2))
+        .position(|pair| pair[0] & 0xf800 == 0xf000 && pair[1] & 0x9000 == 0x9000)
+        .expect("a BL or B.W");
+    let (hi, lo) = (halves[at], halves[at + 1]);
+    let s = (hi >> 10) & 1;
+    let (i1, i2) = (1 ^ ((lo >> 13) & 1) ^ s, 1 ^ ((lo >> 11) & 1) ^ s);
+    let imm = (s << 24) | (i1 << 23) | (i2 << 22) | ((hi & 0x3ff) << 12) | ((lo & 0x7ff) << 1);
+    let site = addr + at as u64 * 2;
+    site.wrapping_add(4)
+        .wrapping_add_signed(((imm << 39) as i64) >> 39)
+}
+
+/// A Cortex-M core has no ARM state, so a thunk that switches to it faults:
+/// a call too far for a branch goes through lld's Thumb-only thunks.
+#[test]
+fn cortex_m_range_thunks_stay_in_thumb_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "__attribute__((section(\".ramfunc\"),noinline)) int fast(int x){ return x*3; }\n\
+                  int _start(void){ return fast(2); }\n";
+    let script = dir.path().join("l.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text 0x08000000 : { *(.text*) } .ramfunc 0x20000000 : { *(.ramfunc) } }\n",
+    )
+    .unwrap();
+    let movw = |opcode: u64, imm: u64| {
+        let hi = opcode | ((imm >> 11) & 1) << 10 | (imm >> 12) & 0xf;
+        let lo = ((imm >> 8) & 7) << 12 | 0x0c00 | (imm & 0xff);
+        [hi as u16, lo as u16].map(u16::to_le_bytes).concat()
+    };
+    for cpu in [
+        "thumbv7m",
+        "thumbv7em",
+        "thumbv8m.main",
+        "thumbv8m.base",
+        "thumbv6m",
+    ] {
+        let Some(object) = bare_object(dir.path(), cpu, "far", source, false) else {
+            return;
+        };
+        let image = dir.path().join(format!("{cpu}.elf"));
+        elf_tools::bald_ok(&image, &["-T", script.to_str().unwrap()], &[&object]);
+        let (start, fast) = (sym_addr(&image, "_start"), sym_addr(&image, "fast") | 1);
+        assert_eq!(fast, 0x2000_0001, "{cpu}");
+        let thunk = thumb_branch_target(start, &elf_tools::read_at_va(&image, start, 16));
+        let expected = if cpu == "thumbv6m" {
+            // push {r0, r1}; ldr r0, [pc, #4]; str r0, [sp, #4]; pop {r0, pc}
+            [0xb403u16, 0x4801, 0x9001, 0xbd01]
+                .map(u16::to_le_bytes)
+                .concat()
+                .into_iter()
+                .chain((fast as u32).to_le_bytes())
+                .collect()
+        } else {
+            // movw ip, #:lower16:fast; movt ip, #:upper16:fast; bx ip
+            [
+                movw(0xf240, fast & 0xffff),
+                movw(0xf2c0, fast >> 16),
+                vec![0x60, 0x47],
+            ]
+            .concat()
+        };
+        let code = elf_tools::read_at_va(&image, thunk, expected.len());
+        assert_eq!(code, expected, "{cpu}: thunk at {thunk:#x}");
+    }
+}
+
 /// The unwind table is sized for exactly the entries it gets: it outgrew
 /// its room ("internal error") when the tables of code a script puts
 /// elsewhere were counted toward it as orphans, and when a thunk's

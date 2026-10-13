@@ -5360,6 +5360,7 @@ name = "bald-output-content"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf-arm",
  "bald-elf-code-fill",
  "bald-elf-types",
  "bald-error",
