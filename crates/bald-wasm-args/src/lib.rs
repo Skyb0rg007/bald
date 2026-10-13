@@ -448,11 +448,14 @@ pub fn parse(
                 opts.strip_debug = true;
             }
             "--strip-debug" | "-S" => opts.strip_debug = true,
+            // As in wasm-ld, a zero size leaves the limit to the layout.
             "--initial-memory" => {
-                opts.initial_memory = Some(value()?.parse().context("invalid initial memory")?)
+                let bytes = value()?.parse().context("invalid initial memory")?;
+                opts.initial_memory = (bytes != 0).then_some(bytes);
             }
             "--max-memory" => {
-                opts.max_memory = Some(value()?.parse().context("invalid maximum memory")?)
+                let bytes = value()?.parse().context("invalid maximum memory")?;
+                opts.max_memory = (bytes != 0).then_some(bytes);
             }
             "-z" => {
                 let v = value()?;

@@ -1955,6 +1955,13 @@ helper:
                                 (['--global-base=0', '--stack-first'], 65536)]:
             self.compare([obj], ['--export=address', *flags], 'e.address()', expected)
 
+    def test_zero_memory_sizes_are_unset(self):
+        # wasm-ld treats a zero initial or maximum memory as unset.
+        obj = self.obj('zero_memory', 'int value = 5; int result(void) { return value; }')
+        limits = [memory_limits(self.link([obj], '--export=result', '--initial-memory=0', '--max-memory=0',
+                                          linker=linker), False) for linker in (BINARY, LLD)]
+        self.assertEqual(limits, [(0, 2, None, 16)] * 2)
+
     def test_fixed_memory_rejects_a_maximum(self):
         # wasm-ld 19 added --no-growable-memory (18 lacks it) and rejects a
         # --max-memory beside it instead of picking one of the two.
@@ -4568,7 +4575,7 @@ console.log(JSON.stringify([i?[i.module,i.name]:null,e?e.name:null]));''',out).s
 
     def test_invalid_options_and_memory(self):
         a = self.obj('a', 'int result(void) { return 42; }')
-        for flag in ('--as-needed', '--initial-memory=1', '--max-memory=0', '--initial-memory=65536', '--global-base=4294967296', '--max-memory=4295032832'):
+        for flag in ('--as-needed', '--initial-memory=1', '--initial-memory=65536', '--global-base=4294967296', '--max-memory=4295032832'):
             p = run(BINARY, '--no-entry', '--export=result', flag, a, '-o', self.dir/'bad.wasm', ok=False)
             self.assertNotEqual(p.returncode, 0)
             self.assertNotIn('panicked', p.stderr)
