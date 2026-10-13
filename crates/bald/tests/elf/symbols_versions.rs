@@ -1825,3 +1825,60 @@ fn default_version_satisfies_a_shared_library_reference() {
     );
     assert_eq!(run(&exe).status.code(), Some(2));
 }
+
+/// An object read after an archive extracts nothing for a name a member
+/// extracted earlier already defines: GNU ld has passed the archive, and in
+/// lld the definition is there before the object. Its reference does not
+/// pull the name's first provider in beside it, and its common symbol does
+/// not pull in a member defining the name.
+#[test]
+fn object_after_an_archive_extracts_nothing_for_names_already_defined() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    const EXIT: &str = " mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    let link = |main: &str, members: &[&str], late: &str, late_first: bool| {
+        let mut t = TestDir::new();
+        t.compile(
+            "main.s",
+            &format!(".text\n.globl _start\n_start:\n{main}{EXIT}"),
+            &[],
+        );
+        let members: Vec<PathBuf> = members
+            .iter()
+            .enumerate()
+            .map(|(index, source)| t.obj(&format!("m{index}.s"), source, &[]))
+            .collect();
+        let members: Vec<&Path> = members.iter().map(PathBuf::as_path).collect();
+        if late_first {
+            t.compile("late.s", late, &[]);
+            t.archive("lib.a", &members, "rcs");
+        } else {
+            t.archive("lib.a", &members, "rcs");
+            t.compile("late.s", late, &[]);
+        }
+        let (exe, out) = t.link(&["-static"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        run(&exe).status.code()
+    };
+    // main pulls in the second member for `a`, which defines q too; late's
+    // q binds to it rather than also extracting the first member.
+    let q = |value: u8| format!(".text\n.globl q\nq:\n mov ${value}, %eax\n ret\n");
+    let second = format!("{}.globl a\na:\n xor %eax, %eax\n ret\n", q(2));
+    let late_q = ".text\n.globl g\ng:\n jmp q\n";
+    assert_eq!(
+        link(" call a\n call g\n", &[&q(1), &second], late_q, false),
+        Some(2)
+    );
+    // late's common c follows the archive: the member defining c stays out.
+    let data_c = ".data\n.globl c\nc:\n .long 5\n";
+    let late_c = ".text\n.comm c,4,4\n.globl get\nget:\n mov c(%rip), %eax\n ret\n";
+    assert_eq!(link(" call get\n", &[data_c], late_c, false), Some(0));
+    // Before the archive, GNU ld still takes the member's real definition.
+    assert_eq!(link(" call get\n", &[data_c], late_c, true), Some(5));
+}

@@ -26,7 +26,11 @@ their own sections below.
   and lld, a reference extracts the first archive member (command-line, then
   member order) that defines its symbol, even when a member another reference
   pulled in later defines it too: a later weak definition loses to it, and a
-  later strong one is a duplicate. Besides `-u`, the entry symbol (`-e`,
+  later strong one is a duplicate. An input read after the archive extracts
+  nothing for a name a member extracted before it already defines (GNU ld
+  has passed the archive; in lld the definition is already there), and its
+  common symbol does not pull in a member defining the name, while one read
+  before the archive does, as in GNU ld. Besides `-u`, the entry symbol (`-e`,
   `ENTRY`, or `_start` for an executable under the built-in layout) and every
   symbol a `--defsym` or script expression reads extract members, as in GNU
   ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`. As in GNU ld,

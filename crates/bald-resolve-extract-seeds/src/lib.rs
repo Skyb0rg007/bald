@@ -105,7 +105,8 @@ where
                     });
                     for &DsoRef { name, .. } in strong {
                         if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
-                            seed.queue.push(QueueEntry::new(target, false));
+                            seed.queue
+                                .push(QueueEntry::reference_from(target, file_index));
                             if want_why {
                                 seed.names.push(name);
                             }
@@ -195,18 +196,14 @@ fn record_object_hit<'link, 'table>(
 ) {
     if symbol.is_undef() {
         if symbol.binding() != STB_WEAK {
-            seed.queue.push(QueueEntry::new(target, false));
+            seed.queue
+                .push(QueueEntry::reference_from(target, file_index));
             if want_why {
                 seed.names.push(name);
             }
         }
     } else if symbol.is_common() {
-        seed.definitions
-            .push(DefinitionSeed::new(target.as_match(), COMMON_DEF));
-        seed.queue.push(QueueEntry::new(target, true));
-        if want_why {
-            seed.names.push(name);
-        }
+        common(file_index, target, name, want_why, seed);
     } else {
         let state = if symbol.binding() == STB_WEAK {
             WEAK_DEF
@@ -238,6 +235,30 @@ fn define<'table>(
     }
 }
 
+/// A common symbol. One before the name's first archive provider may be
+/// upgraded to the member's real definition (GNU ld); one after it is read
+/// after the archive and, as in GNU ld and lld, extracts nothing: it shadows
+/// the provider like any later definition.
+#[inline(always)]
+fn common<'link, 'table>(
+    file_index: usize,
+    target: EntryRef<'table>,
+    name: &'link [u8],
+    want_why: bool,
+    seed: &mut FileSeed<'link, 'table>,
+) {
+    if file_index > target.as_match().member.index() {
+        seed.shadows.push(target);
+        return;
+    }
+    seed.definitions
+        .push(DefinitionSeed::new(target.as_match(), COMMON_DEF));
+    seed.queue.push(QueueEntry::new(target, true));
+    if want_why {
+        seed.names.push(name);
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "summary scanning keeps independent hash, rename, and reporting inputs explicit"
@@ -263,7 +284,8 @@ fn collect_summary_seed<'link, 'table, R>(
         {
             let (hash, confirm) = (name_hash(renamed), name_confirm(name_hash_keys, renamed));
             if let Some(entry) = lazy.entry(hash, confirm, renamed.len()) {
-                seed.queue.push(QueueEntry::new(entry, false));
+                seed.queue
+                    .push(QueueEntry::reference_from(entry, file_index));
                 if want_why {
                     seed.names.push(renamed);
                 }
@@ -283,13 +305,12 @@ fn collect_summary_seed<'link, 'table, R>(
         // A definition raises its state; a strong reference, and a common
         // that a real definition may still upgrade, queues a lookup.
         if upgrade {
-            seed.definitions
-                .push(DefinitionSeed::new(target.as_match(), state));
+            common(file_index, target, name, want_why, seed);
         } else if state != NO_DEF {
             define(file_index, target, state, seed);
-        }
-        if state == NO_DEF || upgrade {
-            seed.queue.push(QueueEntry::new(target, upgrade));
+        } else {
+            seed.queue
+                .push(QueueEntry::reference_from(target, file_index));
             if want_why {
                 seed.names.push(name);
             }
