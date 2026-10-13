@@ -177,9 +177,10 @@ impl RelocScan for Aarch64 {
             | R_AARCH64_MOVW_UABS_G2_NC
             | R_AARCH64_MOVW_UABS_G3 => out.absolute_field(s, self.pic, rtype_name)?,
             // Relative words and adr/adrp reach their target PC-relatively:
-            // a library cannot reach an interposable symbol that way, and
-            // a PIC image cannot reach a fixed address (lld: "cannot refer to absolute
-            // symbol").
+            // a library cannot reach an interposable symbol that way, nor a
+            // PIE an undefined one the loader may bind (GNU ld and lld refuse
+            // both), and a PIC image cannot reach a fixed address (lld:
+            // "cannot refer to absolute symbol").
             R_AARCH64_ADR_PREL_LO21
             | R_AARCH64_LD_PREL_LO19
             | R_AARCH64_ADR_PREL_PG_HI21
@@ -188,7 +189,7 @@ impl RelocScan for Aarch64 {
             | R_AARCH64_PREL32
             | R_AARCH64_PREL16
                 if self.pic
-                    && (shared && s.interposable().is_some()
+                    && ((shared || dso.is_none()) && s.interposable().is_some()
                         || target_is_absolute(
                             s.cx.obj,
                             s.cx.common.resolution,
@@ -339,13 +340,17 @@ impl RelocScan for Aarch64 {
 /// loader may interpose (from a library), or to a fixed address.
 #[cold]
 fn pc_relative_error(s: Site<'_>, shared: bool) -> anyhow::Error {
-    if shared && s.interposable().is_some() {
+    if s.interposable().is_some() {
         return pic_error(
             rtype_name,
             s.cx.obj,
             s.rtype(),
             s.si(),
-            "cannot bind to a preemptible symbol in a shared library",
+            if shared {
+                "cannot bind to a preemptible symbol in a shared library"
+            } else {
+                "cannot bind to an undefined symbol the loader may bind"
+            },
         );
     }
     bald_error::unsupported(format!(

@@ -1506,8 +1506,10 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
   branches to the next instruction); a dynamic executable (including a PIE
   that names its interpreter with `-dynamic-linker` but links no shared
   library) calls it through a PLT entry the loader may bind. An `adrp` to
-  one addresses its own page, as in GNU ld and lld, so it is in range from
-  code at any address.
+  one addresses its own page, and an `adr`, a literal `ldr` or a relative
+  word the place plus the addend, as in GNU ld and lld, so they are in range
+  from code at any address. A PIE whose loader may bind it refuses these
+  PC-relative forms ("recompile with -fPIC"), as both do.
 - **`--fix-cortex-a53-843419`** (passed by Ubuntu's `aarch64-linux-gnu-gcc`)
   works as in lld: each code range of an executable section (between `$x` and
   `$d`; sections without mapping symbols are not scanned) is checked for an
