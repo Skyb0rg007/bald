@@ -853,6 +853,9 @@ pub struct Placement {
     pub out: OutputSectionId,
     pub off: u64,
     pub dropped: bool,
+    /// A selected COMDAT that /OPT:REF collected. Its definitions still
+    /// conflict with other definitions, as lld-link resolves before GC.
+    pub collected: bool,
     /// Symbols stay live, but the representative owns the bytes and relocations.
     pub folded: bool,
 }

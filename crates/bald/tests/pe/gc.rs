@@ -218,3 +218,41 @@ debug_only:
     link(&t, "debug-root.exe", &[&obj], &["--gc-sections"]);
     assert!(fs::metadata(t.path("debug-root.exe")).unwrap().len() < 10_000);
 }
+
+/// A COMDAT that collides with a regular definition is a duplicate even when
+/// /OPT:REF would collect it, in either input order, as lld-link resolves
+/// symbols before collecting sections.
+#[test]
+fn collected_comdat_still_duplicates_a_regular_definition() {
+    if !tools() {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let comdat = t.cc(
+        "comdat.c",
+        "__declspec(selectany) int value = 1;\n\
+         int value_of(void);\nint mainCRTStartup(void) { return value_of(); }\n",
+    );
+    let regular = t.cc(
+        "regular.c",
+        "int value = 2;\nint value_of(void) { return value; }\n",
+    );
+    for objects in [[&regular, &comdat], [&comdat, &regular]] {
+        for gc in ["--gc-sections", "--no-gc-sections"] {
+            let error = run_err(
+                bald("mainCRTStartup", &t.path("dup.exe"))
+                    .arg(gc)
+                    .args(objects),
+            );
+            assert!(error.contains("duplicate symbol `value`"), "{gc}: {error}");
+        }
+        if has("lld-link") {
+            run_err(
+                lld_link("mainCRTStartup", &t.path("lld.exe"))
+                    .arg("/opt:ref")
+                    .args(objects),
+            );
+        }
+    }
+}
