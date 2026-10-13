@@ -375,6 +375,11 @@ fn link_inner(
                 "-r ignores dynamic libraries on the command line"
             ));
         }
+        bald_macho_rel::hide_unexported(
+            &mut objects,
+            macho_args.exported_symbols.as_deref(),
+            macho_args.unexported_symbols.as_deref(),
+        );
         let image = bald_macho_rel::build(
             &mut objects,
             macho_args.platform_version,

@@ -1754,3 +1754,31 @@ fn flat_namespace_binds_by_flat_lookup() {
         assert_eq!(stubs.size, 12, "{format}");
     }
 }
+
+/// `-r` applies `-exported_symbol(s_list)` and `-unexported_symbol(s_list)`:
+/// a global the lists leave out becomes a private extern, as in ld64 -r.
+#[test]
+fn relocatable_output_applies_export_lists() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc(
+        "lib.c",
+        "int keep(void) { return 1; }\nint hide(void) { return 2; }\nint also(void) { return 3; }",
+    );
+    let pext = |flags: &[&str]| {
+        let mut all = vec!["-r", "-arch", "arm64"];
+        all.extend(flags);
+        let path = t.link_to_ok("r.o", &[&object], &all);
+        let mut hidden: Vec<String> = (symbol_table(&std::fs::read(path).unwrap()).into_iter())
+            .filter(|s| s.n_type & 0x11 == 0x11)
+            .map(|s| s.name)
+            .collect();
+        hidden.sort();
+        hidden
+    };
+    assert!(pext(&[]).is_empty());
+    assert_eq!(pext(&["-exported_symbol", "_keep"]), ["_also", "_hide"]);
+    assert_eq!(pext(&["-unexported_symbol", "_hid?"]), ["_hide"]);
+}
