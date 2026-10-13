@@ -343,6 +343,7 @@ impl Security {
 
 pub fn load_config(
     file: &[u8],
+    objects: &[CoffObject<'_>],
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
 ) -> Result<[u64; 2]> {
@@ -365,5 +366,20 @@ pub fn load_config(
         u64::from(size) <= section.size - (def.rva - section.rva),
         "load configuration extends past its section"
     );
+    // As lld-link: the structure must also fit the input section holding it,
+    // or the loader would read whatever the layout put after it.
+    if let Some((object, symbol)) = def.source()
+        && let Some(object) = objects.get(object)
+        && let Some(symbol) = object.symbols.get(symbol)
+        && let Some(chunk) = usize::try_from(symbol.section_number - 1)
+            .ok()
+            .and_then(|index| object.sections.get(index))
+    {
+        ensure!(
+            u64::from(size)
+                <= u64::from(chunk.size_of_raw_data).saturating_sub(symbol.value.into()),
+            "_load_config_used specifies a size larger than its containing section chunk"
+        );
+    }
     Ok([def.rva, u64::from(size)])
 }

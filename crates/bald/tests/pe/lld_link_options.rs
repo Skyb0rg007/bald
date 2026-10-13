@@ -1371,3 +1371,38 @@ fn reproduce_response_replays_with_windows_quoting() {
     );
     assert!(!replay.join("quoted.tar").exists());
 }
+
+/// A load configuration whose Size runs past the input section holding it is
+/// refused, as lld-link refuses it: the image would hand the loader whatever
+/// bytes the layout placed after the structure.
+#[test]
+fn load_config_larger_than_its_section_is_rejected() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    // Later data keeps the output section large enough that only the input
+    // section's bound catches a Size past the 0x100 bytes present.
+    let source = |size: u32| {
+        format!(
+            ".text\n.globl main\nmain:\n ret\n\
+             .section .rdata,\"dr\"\n.globl _load_config_used\n.p2align 3\n\
+             _load_config_used:\n .long {size}\n .fill 0xfc, 1, 0\n\
+             .section .rdata$z,\"dr\"\n .fill 0x100, 1, 0x55\n"
+        )
+    };
+    for (size, valid) in [(0x100, true), (0x140, false)] {
+        let object = t.cc(&format!("config_{size:x}.s"), &source(size));
+        let mut command = bald("main", &t.path("config.exe"));
+        command.arg(&object);
+        if valid {
+            run(&mut command);
+        } else {
+            let error = run_err(&mut command);
+            assert!(
+                error.contains("larger than its containing section chunk"),
+                "{error}"
+            );
+        }
+    }
+}
