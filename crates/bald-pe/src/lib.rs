@@ -51,7 +51,19 @@ impl NativeBackend for Backend {
             incremental: args.elf.linking.incremental,
             strip_debug: args.common.strip_debug,
             strip_all: args.common.strip_all,
+            undefined: &args.elf.dynamic.undefined,
+            wrap: &args.elf.dynamic.wrap,
+            defsyms: &args.elf.dynamic.defsyms,
+            defsym_aliases: &args.elf.dynamic.defsym_aliases,
         };
+        // `--defsym name=expr` (or a name defined twice) is a script
+        // assignment, which a PE link cannot evaluate.
+        if args.elf.script.defsyms_only && args.elf.script.script_sections.is_some() {
+            return Err(bald_error::message(
+                ErrorKind::UnsupportedFeature,
+                "--defsym takes only a number or a symbol name, once per name, in a PE link",
+            ));
+        }
         if let Some(result) = bald_pe_driver_relink::relink::try_relink(
             input_context,
             cache_commit,

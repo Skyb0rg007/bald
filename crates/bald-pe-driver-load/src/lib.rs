@@ -19,7 +19,7 @@ use std::sync::Arc;
 use bald_pe_driver_extract::extract_coff_inputs;
 use bald_pe_extract_types::{
     COMPACT_INPUT_ARENA_BLOCK, COMPACT_INPUT_ARENA_MIN_FILES, CompletedExtraction, ExportRoots,
-    ExtractionCache,
+    ExtractionCache, MemberRewrite,
 };
 
 use bald_pe_driver_paths::inputs::{self, InputMode};
@@ -40,6 +40,10 @@ pub fn load<'link>(
         shared: dll,
         llvm_options,
         options: pe_args,
+        undefined,
+        wrap,
+        defsyms,
+        defsym_aliases,
         ..
     } = *request;
     let mut search_dirs = lib_dirs.to_vec();
@@ -309,6 +313,26 @@ pub fn load<'link>(
         mmap_input(input_context, path)
             .with_context(|| format!("cannot read thin archive member {}", path.display()))
     })?;
+    // `--wrap`: every object's references are renamed before it is read:
+    // the inputs' here, archive members' as their archive is indexed.
+    let rewrite_member: Option<&'link MemberRewrite<'link>> = (!wrap.is_empty()).then(|| {
+        let renames = bald_pe_command_symbols::wrap_renames(wrap, i386);
+        let storage = input_context.storage();
+        let rewrite: &'link MemberRewrite<'link> = storage.retain(move |data: &'link [u8]| {
+            bald_pe_command_symbols::rewrite(data, &renames)
+                .map(|bytes| storage.retain(bytes).as_slice())
+        });
+        rewrite
+    });
+    if let Some(rewrite) = rewrite_member {
+        for data in &mut datas {
+            if coff::is_coff(data)
+                && let Some(renamed) = rewrite(data)
+            {
+                *data = renamed;
+            }
+        }
+    }
     let mut lto = lto::Lto::new(
         input_context,
         pe_args.lto_library.clone(),
@@ -329,11 +353,23 @@ pub fn load<'link>(
             "/include:__delayLoadHelper2".into()
         });
     }
-    for name in inputs::optional_includes(&pe_args.include_optional, &pe_args.include_glob, &datas)?
-    {
+    // GNU `-u` pulls a library member defining the name, as
+    // `/INCLUDEOPTIONAL` does; a name nothing defines stays unreported, as
+    // in GNU ld and lld's MinGW driver.
+    let optional: Vec<String> = pe_args
+        .include_optional
+        .iter()
+        .chain(undefined)
+        .cloned()
+        .collect();
+    for name in inputs::optional_includes(&optional, &pe_args.include_glob, &datas)? {
         command_directives.push(format!("/include:{name}"));
     }
-    if !command_directives.is_empty() {
+    // `--defsym name=other` resolves `name` to `other`.
+    for (name, target) in defsym_aliases {
+        command_directives.push(format!("/alternatename:{name}={target}"));
+    }
+    if !command_directives.is_empty() || !defsyms.is_empty() {
         let machine = pe_args.machine.or_else(|| {
             datas
                 .iter()
@@ -355,10 +391,18 @@ pub fn load<'link>(
         } else {
             IMAGE_FILE_MACHINE_AMD64
         };
-        let data = directives::object(machine, &command_directives)?;
-        paths.insert(0, "<command line>".into());
-        datas.insert(0, input_context.storage().retain(data).as_slice());
-        lazy.insert(0, false);
+        if !command_directives.is_empty() {
+            let data = directives::object(machine, &command_directives)?;
+            paths.insert(0, "<command line>".into());
+            datas.insert(0, input_context.storage().retain(data).as_slice());
+            lazy.insert(0, false);
+        }
+        if !defsyms.is_empty() {
+            let data = bald_pe_command_symbols::absolute_object(machine, defsyms)?;
+            paths.insert(0, "<defsym>".into());
+            datas.insert(0, input_context.storage().retain(data).as_slice());
+            lazy.insert(0, false);
+        }
     }
     timer.phase("pe-load");
     let mut explicit_exports = pe_args.exports.clone();
@@ -367,7 +411,10 @@ pub fn load<'link>(
     }
     // Default-library discovery can revisit extraction. Thin members are real
     // inputs: stage each path once and retain the same bytes for every round.
-    let mut extraction_cache = ExtractionCache::default();
+    let mut extraction_cache = ExtractionCache {
+        rewrite_member,
+        ..ExtractionCache::default()
+    };
     let mut generated_slots: Vec<usize> = Vec::new();
     let mut auto_imports = auto_import::Aliases::default();
     let mut stdcall_fixups = stdcall::Fixups {
@@ -490,7 +537,10 @@ pub fn load<'link>(
                 let bytes = directives::object(objects[0].header.machine, &directives)?;
                 paths.push("<stdcall-fixup>".into());
                 datas.push(input_context.storage().retain(bytes).as_slice());
-                extraction_cache = ExtractionCache::default();
+                extraction_cache = ExtractionCache {
+                    rewrite_member,
+                    ..ExtractionCache::default()
+                };
                 eager_entry_definitions = None;
                 continue;
             }
@@ -506,7 +556,10 @@ pub fn load<'link>(
                 let bytes = directives::object(machine, &directives)?;
                 paths.push("<auto-import>".into());
                 datas.push(input_context.storage().retain(bytes).as_slice());
-                extraction_cache = ExtractionCache::default();
+                extraction_cache = ExtractionCache {
+                    rewrite_member,
+                    ..ExtractionCache::default()
+                };
                 eager_entry_definitions = None;
                 continue;
             }
@@ -541,7 +594,10 @@ pub fn load<'link>(
                 // Replace every selected IR view with an empty symbol table;
                 // definitions now belong to the generated object. Resolve any
                 // runtime calls introduced by code generation on the next pass.
-                extraction_cache = ExtractionCache::default();
+                extraction_cache = ExtractionCache {
+                    rewrite_member,
+                    ..ExtractionCache::default()
+                };
                 eager_entry_definitions = None;
                 timer.phase("pe-lto");
                 continue;

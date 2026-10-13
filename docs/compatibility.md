@@ -1279,6 +1279,14 @@ ones, from COFF objects, import libraries and static archives.
   (`--dynamicbase`, `--heap`, `--pdb`, ...) as unknown flags, as GNU ld's
   ELF emulations do; `--out-implib` stays its CMSE import library.
 - `--subsystem console|windows`.
+- GNU `-u`/`--undefined` pulls the archive member defining the name (a
+  name nothing defines is no error, as in GNU ld and lld's MinGW driver).
+  `--wrap sym` renames each object's undefined `sym` to `__wrap_sym` and
+  `__real_sym` to `sym` before it is read, with i386's leading underscore
+  kept in front as GNU ld does; references inside LLVM bitcode are not
+  renamed. `--defsym name=value` defines an absolute symbol (32-bit, as
+  COFF holds it) and `--defsym name=other` resolves `name` to `other`, as
+  `/ALTERNATENAME` does; any other expression is refused.
 - `/FIXED` omits base relocations on x64. `/DYNAMICBASE:NO` keeps them but
   disables ASLR. ARM64 requires ASLR. `/NXCOMPAT:NO`, `/ALIGN`, `/FILEALIGN`
   set the corresponding header fields. `/CETCOMPAT` emits extended DLL

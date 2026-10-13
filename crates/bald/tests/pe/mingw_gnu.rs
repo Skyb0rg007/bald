@@ -212,3 +212,87 @@ fn resource_objects_merge_into_one_directory() {
         "{error:?}"
     );
 }
+
+/// `-u`, `--wrap` and `--defsym` in a MinGW link, as GNU ld takes them:
+/// `-u` pulls the archive member defining a name (and names nothing
+/// defines are no error), `--wrap` sends undefined references to
+/// `__wrap_` and `__real_` ones to the archive's definition, and
+/// `--defsym` defines an alias and an absolute symbol.
+#[test]
+fn undefined_wrap_and_defsym_options_apply_to_pe() {
+    for arch in ["x86_64", "i686"] {
+        let gcc = format!("{arch}-w64-mingw32-gcc");
+        let ar = format!("{arch}-w64-mingw32-ar");
+        if !have(&gcc) || !have(&ar) {
+            continue;
+        }
+        let c = if arch == "i686" { "_" } else { "" };
+        let t = P::new();
+        compile(
+            &t,
+            &gcc,
+            "member.c",
+            "#include <stdio.h>\n\
+             __attribute__((constructor)) static void c(void) { puts(\"member\"); }\n\
+             int member_fn(void) { return 1; }\nint foo(void) { return 1; }\n",
+            &[],
+        );
+        run(Command::new(&ar)
+            .current_dir(t.dir.path())
+            .args(["rc", "libm.a", "member.o"]));
+        compile(
+            &t,
+            &gcc,
+            "m.c",
+            "#include <stdio.h>\nint __real_foo(void);\n\
+             int __wrap_foo(void) { return 100 + __real_foo(); }\nint foo(void);\n\
+             int ten(void) { return 10; }\nextern int alias_fn(void); extern char abs_sym[];\n\
+             int main() { printf(\"%d %d %#x\\n\", foo(), alias_fn(), (unsigned)(size_t)abs_sym);\n\
+             return 0; }\n",
+            &[],
+        );
+        let alias = format!("-Wl,--defsym,{c}alias_fn={c}ten");
+        let absolute = format!("-Wl,--defsym,{c}abs_sym=0x1234");
+        run(&mut gcc_bald(
+            &gcc,
+            t.dir.path(),
+            &[
+                "m.o",
+                "-L.",
+                "-lm",
+                "-Wl,--wrap,foo",
+                &alias,
+                &absolute,
+                "-Wl,-u,unknown_name",
+                "-o",
+                "m.exe",
+            ],
+        ));
+        assert_eq!(output(&t, "m.exe"), "member\r\n101 10 0x1234\r\n", "{arch}");
+        // Without `-u` nothing pulls the member, and its constructor stays out.
+        compile(&t, &gcc, "e.c", "int main() { return 0; }\n", &[]);
+        let member_fn = format!("-Wl,-u,{c}member_fn");
+        for (args, expected) in [
+            (vec!["e.o", "-L.", "-lm"], ""),
+            (vec!["e.o", "-L.", &member_fn, "-lm"], "member\r\n"),
+        ] {
+            run(&mut gcc_bald(
+                &gcc,
+                t.dir.path(),
+                &[args.as_slice(), &["-o", "e.exe"]].concat(),
+            ));
+            assert_eq!(output(&t, "e.exe"), expected, "{arch}");
+        }
+        let error = gcc_bald(
+            &gcc,
+            t.dir.path(),
+            &["e.o", "-Wl,--defsym,x=main+1", "-o", "x.exe"],
+        )
+        .output()
+        .unwrap();
+        assert!(
+            String::from_utf8_lossy(&error.stderr).contains("--defsym takes only a number"),
+            "{error:?}"
+        );
+    }
+}

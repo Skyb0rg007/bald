@@ -6091,6 +6091,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-command-symbols"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-definition"
 version = "0.1.0"
 dependencies = [
@@ -6199,6 +6208,7 @@ dependencies = [
  "bald-input-probe",
  "bald-input-storage",
  "bald-llvm-lto",
+ "bald-pe-command-symbols",
  "bald-pe-definition",
  "bald-pe-dll-import",
  "bald-pe-driver-directives",

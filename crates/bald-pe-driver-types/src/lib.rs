@@ -74,6 +74,12 @@ pub struct LinkRequest<'view, 'arg> {
     pub strip_debug: bool,
     /// `-s`: no DWARF or COFF symbol table in a GNU-style image.
     pub strip_all: bool,
+    /// GNU `-u`/`--undefined` roots, `--wrap` symbols, and `--defsym`
+    /// absolute values and aliases.
+    pub undefined: &'view [String],
+    pub wrap: &'view [String],
+    pub defsyms: &'view [(String, u64)],
+    pub defsym_aliases: &'view [(String, String)],
 }
 
 impl<'view> LinkRequest<'view, '_> {
