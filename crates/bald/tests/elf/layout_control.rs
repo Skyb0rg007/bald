@@ -676,8 +676,9 @@ fn an_orphan_placed_below_the_image_loads_first() {
 
 /// A named section placed below the image base (`-Ttext`, `-Tdata`, `-Tbss`
 /// under 0x400000) restarts the layout there, and its LOAD, the lowest,
-/// carries the ELF and program headers on the page below it, first in the
-/// file, as GNU ld lays it out. Loaders that find the program headers from
+/// carries the ELF and program headers on the page below it (the text, a
+/// read-only LOAD of their own there), first in the file, as GNU ld lays it
+/// out. Loaders that find the program headers from
 /// the first LOAD (qemu-user, kernels before 5.18) crashed when they stayed
 /// at the base.
 #[test]
@@ -698,10 +699,20 @@ fn a_named_section_below_the_image_carries_the_headers() {
             let l = assert_loads_apart(&exe);
             assert_eq!(section(&exe, name).addr, addr);
             assert_eq!(l[0].offset, 0, "{option}: {l:#x?}");
-            assert!(
-                l[0].vaddr < addr && addr < l[0].vaddr + l[0].memsz,
-                "{option}: {l:#x?}"
-            );
+            if name == ".text" {
+                // Kept off the code under `-z separate-code`, as GNU ld
+                // maps them: a read-only LOAD of their own below it.
+                assert_eq!(
+                    (l[0].flags.as_str(), l[0].vaddr + PAGE),
+                    ("R", addr),
+                    "{option}: {l:#x?}"
+                );
+            } else {
+                assert!(
+                    l[0].vaddr < addr && addr < l[0].vaddr + l[0].memsz,
+                    "{option}: {l:#x?}"
+                );
+            }
             if qemu.exists() {
                 let out = std::process::Command::new(qemu).arg(&exe).output().unwrap();
                 assert_eq!(
@@ -792,6 +803,27 @@ fn headers_below_a_placed_text_follow_the_separation_mode() {
         (l[0].flags.as_str(), l[0].vaddr, l[0].offset),
         ("RE", 0x4f_f000, 0)
     );
+
+    // So below the image after a build-id note, which stays at the base,
+    // and below data placed lower than the base too: they rode in the code's
+    // LOAD, and in the data's on the page below it.
+    for extra in ["--build-id", "-Tdata=0x30000"] {
+        let exe = t.link_ok(&["-static", "-Ttext=0x10000", extra]);
+        let l = assert_loads_apart(&exe);
+        assert_eq!(
+            (l[0].flags.as_str(), l[0].vaddr, l[0].offset),
+            ("R", 0xf000, 0),
+            "{extra}: {l:#x?}"
+        );
+        assert!(l[0].filesz < PAGE, "{extra}: {l:#x?}");
+        assert_eq!(
+            (l[1].flags.as_str(), l[1].vaddr),
+            ("RE", 0x1_0000),
+            "{extra}: {l:#x?}"
+        );
+    }
+    let exe = t.link_ok(&["-static", "-Ttext=0x10000", "-Tdata=0x30000"]);
+    assert_eq!(section(&exe, ".data").addr, 0x3_0000);
 
     for magic in ["-N", "-n"] {
         let exe = t.link_ok(&["-static", magic, "-Ttext=0x100000"]);

@@ -126,16 +126,11 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
     // `-Tdata`, `-Tbss` under the base) restarts the layout there, and its
     // LOAD, the lowest, carries the headers on the page below it: it goes
     // first in the file, and what precedes it in the order resumes after
-    // the headers at the base, as GNU ld lays it out.
+    // the headers at the base, as GNU ld lays it out. A placed first segment
+    // lower still keeps them (`-Ttext=0x10000 -Tdata=0x30000`).
     let (initial_vaddr, initial_off) = (*vaddr, *off);
     let named_low = (!headerless && !low.contains(&true))
-        .then(|| {
-            (1..segments.len())
-                .filter(|&i| !detached[i])
-                .filter_map(|i| Some((placed[i]?, i)))
-                .filter(|&(addr, _)| addr < *base)
-                .min()
-        })
+        .then(|| named_low_segment(&placed, &detached, *base))
         .flatten()
         .filter(|&(addr, _)| align_up(initial_off, page) + (addr & (page - 1)) <= addr)
         .map(|(_, i)| i);
@@ -261,7 +256,8 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                 *base = *vaddr - *off;
             }
             // Apart, the headers' own LOAD maps them below the code instead.
-            let leads_headers = takes_headers && !(headers_apart && placed_first)
+            let carrier = placed_first || named_low == Some(seg_idx);
+            let leads_headers = takes_headers && !(headers_apart && carrier)
                 || (seg_idx == 0 && placed_addr.is_none() && !headerless && !headers_taken);
             // A section aligned beyond the page (`_Alignas(1 << 20)`) keeps that
             // alignment at run time only if p_align says so, and the loader then
@@ -388,8 +384,9 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
 /// as GNU ld maps them under `-z separate-code`, rather than ride in the
 /// code's: the caller says whether the code is kept apart. Only when that
 /// address is the lowest placed, with room for the headers on a page below
-/// it, and nothing else placed below the image, so that the code's segment
-/// is laid out first and takes the headers (see `layout`).
+/// it, so that the code's segment is laid out first and takes the headers
+/// (see `layout`): the first segment, or one placed below the image, which
+/// restarts the layout there (`-Ttext=0x10000` after a build-id note).
 pub fn headers_apart(
     segments: &[Segment],
     outsecs: &[OutputSection],
@@ -398,22 +395,42 @@ pub fn headers_apart(
     base: u64,
     page: u64,
 ) -> bool {
-    let Some(first) = segments.first() else {
+    if !user_placement::segment_addresses(control, segments, outsecs, order).is_empty() {
         return false;
-    };
-    let name = &outsecs[order[first.first].index()].name;
-    let Some(addr) = section_start
-        .iter()
-        .find_map(|(n, addr)| (n.as_bytes() == name.as_ref()).then_some(*addr))
+    }
+    let name = |seg: &Segment| &outsecs[order[seg.first].index()].name;
+    let placed: Vec<Option<u64>> = (segments.iter())
+        .map(|seg| {
+            (section_start.iter())
+                .find_map(|(n, addr)| (n.as_bytes() == name(seg).as_ref()).then_some(*addr))
+        })
+        .collect();
+    let detached: Vec<bool> = (segments.iter().enumerate())
+        .map(|(i, seg)| i > 0 && placed[i].is_some() && orphan_placement(name(seg), section_start))
+        .collect();
+    if (detached.iter().zip(&placed)).any(|(&d, at)| d && at.is_some_and(|at| at < base)) {
+        return false;
+    }
+    let Some((addr, index)) = named_low_segment(&placed, &detached, base)
+        .or_else(|| Some((placed.first().copied().flatten()?, 0)))
     else {
         return false;
     };
-    first.flags & PF_X != 0
+    segments[index].flags & PF_X != 0
         && addr & !(page - 1) >= page
-        && user_placement::segment_addresses(control, segments, outsecs, order).is_empty()
-        && section_start
-            .iter()
-            .all(|&(_, other)| other == addr || other >= addr.max(base))
+        && section_start.iter().all(|&(_, other)| other >= addr)
+}
+
+/// The segment after the first that a `--section-start` below the image
+/// makes the lowest, which restarts the layout there, with its address:
+/// none when the first segment is placed lower still.
+fn named_low_segment(placed: &[Option<u64>], detached: &[bool], base: u64) -> Option<(u64, usize)> {
+    (1..placed.len())
+        .filter(|&i| !detached[i])
+        .filter_map(|i| Some((placed[i]?, i)))
+        .filter(|&(addr, _)| addr < base)
+        .min()
+        .filter(|&(addr, _)| placed[0].is_none_or(|first| first > addr))
 }
 
 /// Is `name` placed by `--section-start` and outside GNU ld's default
