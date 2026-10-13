@@ -558,7 +558,12 @@ pub fn apply_implicit_scripts(
     if append_assignments(&mut sections, assigns) {
         elf.script.defsyms_only = true;
         let starts = &elf.layout.section_start;
-        set_address_overrides(sections.as_mut().unwrap(), starts, common.image_base);
+        set_address_overrides(
+            sections.as_mut().unwrap(),
+            starts,
+            common.image_base,
+            &elf.layout.control,
+        );
     }
     elf.script.script_sections = sections.map(std::sync::Arc::new);
     Ok(())
@@ -599,7 +604,13 @@ fn replace_layout(
             section: String::new(),
         });
     }
-    set_address_overrides(&mut layout, &elf.layout.section_start, common.image_base);
+    let control = &elf.layout.control;
+    set_address_overrides(
+        &mut layout,
+        &elf.layout.section_start,
+        common.image_base,
+        control,
+    );
     if elf.linking.orphan_handling == bald_args_elf::OrphanHandling::Discard {
         layout.set_discard_orphans();
     }
@@ -701,18 +712,34 @@ pub fn load_named_files_first(
     }
 }
 
+/// The whole command line's addresses, for the script it ended with.
+pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
+    if let Some(sections) = state.script.script_sections.as_mut() {
+        let starts = &state.elf_layout.section_start;
+        let control = &state.elf_layout.control;
+        set_address_overrides(sections, starts, state.common.image_base, control);
+    }
+}
+
 /// `-Ttext=` and its kin place their section in a script's layout too, as
 /// ld's address statements do, and name a segment `SEGMENT_START` reads;
-/// `-Ttext-segment=` is that segment for "text-segment".
+/// `-Ttext-segment=` is that segment for "text-segment", and
+/// `-Trodata-segment=`/`-Tldata-segment=` for theirs.
 pub fn set_address_overrides(
     sections: &mut bald_script_sections::Sections,
     starts: &[(String, u64)],
     image_base: Option<u64>,
+    control: &bald_layout_control::LayoutControl,
 ) {
+    let named = [
+        ("text-segment", image_base),
+        ("rodata-segment", control.rodata_segment),
+        ("ldata-segment", control.ldata_segment),
+    ];
     let segments = (starts.iter())
         .filter(|(name, _)| matches!(name.as_str(), ".text" | ".data" | ".bss"))
         .map(|(name, address)| (name[1..].to_string(), *address))
-        .chain(image_base.map(|address| ("text-segment".to_string(), address)))
+        .chain((named.into_iter()).filter_map(|(name, address)| Some((name.to_string(), address?))))
         .collect();
     sections.set_overrides(bald_script_decls::AddressOverrides {
         sections: starts.to_vec(),

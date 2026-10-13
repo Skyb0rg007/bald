@@ -474,6 +474,33 @@ fn empty_sections_keep_declared_segments_intact() {
     );
 }
 
+/// `-Trodata-segment=` and `-Tldata-segment=` are what a script's
+/// `SEGMENT_START("rodata-segment", ...)` and `("ldata-segment", ...)`
+/// read, as in GNU ld.
+#[test]
+fn segment_options_reach_a_scripts_segment_start() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let script = "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) }\n\
+         x_seg = SEGMENT_START(\"rodata-segment\", 0x111000);\n\
+         y_seg = SEGMENT_START(\"ldata-segment\", 0x222000); .data : { *(.data) } }\n";
+    for (name, args, want) in [
+        ("defaults", &[][..], [0x111000, 0x222000]),
+        (
+            "given",
+            &["-Trodata-segment=0x500000", "-Tldata-segment=0x600000"],
+            [0x500000, 0x600000],
+        ),
+    ] {
+        let exe = link_ok(&t, name, script, args);
+        let got = ["x_seg", "y_seg"].map(|symbol| symbol_value(&exe, symbol).unwrap());
+        assert_eq!(got, want, "{name}");
+    }
+}
+
 /// The command line's addresses reach a script's layout as they do ld's:
 /// `-Ttext=`/`-Tdata=`/`-Tbss=` place their section over the script's own
 /// address, `-Ttext-segment=` is what `SEGMENT_START("text-segment", ...)`

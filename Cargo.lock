@@ -315,6 +315,7 @@ dependencies = [
  "bald-chroot",
  "bald-error",
  "bald-input-script",
+ "bald-layout-control",
  "bald-script",
  "bald-script-decls",
  "bald-script-expr",

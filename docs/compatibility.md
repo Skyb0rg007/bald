@@ -585,6 +585,8 @@ their own sections below.
   executable segment; `-z noseparate-code` pads nowhere (the RELRO boundary is
   still padded).
 - `-Trodata-segment=ADDR` places the read-only segment after text.
+  Under a script both are what `SEGMENT_START("rodata-segment", ...)` and
+  `SEGMENT_START("ldata-segment", ...)` read, as in GNU ld.
   `-Tldata-segment=ADDR` places `.lrodata` and `.ldata` in their own segments
   at ADDR; `.lbss` stays after `.bss`, as in GNU ld.
 - x86-64 medium/large-model data stays out of the small-model window, as in
