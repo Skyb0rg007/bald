@@ -1663,3 +1663,41 @@ fn unwind_tables_keep_room_for_what_they_hold() {
         exidx_entries(&image, ".ARM.exidx")
     );
 }
+
+/// STM32CubeIDE's scripts call the unwind table `.ARM`
+/// (`.ARM : { *(.ARM.exidx*) }`): it is sorted, merged and terminated as
+/// `.ARM.exidx` is, where its entries stayed in output-section order, and
+/// without a warning that its inputs describe several output sections.
+#[test]
+fn an_unwind_table_of_another_name_is_completed() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = "extern int g(int);\n\
+             __attribute__((section(\".ramfunc\"),noinline)) int r1(int x){ return g(x)+1; }\n\
+             int f1(int x){ return g(x)*2+r1(x); }\n\
+             __attribute__((section(\".ramfunc\"),noinline)) int r2(int x)\
+             { volatile int a[8]; a[x&7]=x; return g(a[1])+3; }\n\
+             int f2(int x){ volatile int a[4]; a[x&3]=1; return g(a[2]); }\n";
+    let pr = "int g(int x){ return x+5; }\nvoid _start(void){ f1(1); f2(2); for(;;); }\n\
+              void __aeabi_unwind_cpp_pr0(void){} void __aeabi_unwind_cpp_pr1(void){}\n";
+    let pr = format!("int f1(int); int f2(int);\n{pr}");
+    let Some(a) = bare_object(dir.path(), "thumbv7m", "a", a, true) else {
+        return;
+    };
+    let pr = bare_object(dir.path(), "thumbv7m", "pr", &pr, true).unwrap();
+    let script = dir.path().join("l.ld");
+    std::fs::write(
+        &script,
+        "MEMORY { FLASH : ORIGIN = 0x08000000, LENGTH = 1M RAM : ORIGIN = 0x20000000, LENGTH = 64K }\n\
+         SECTIONS {\n\
+         .ramfunc : { *(.ramfunc) } > RAM AT> FLASH\n\
+         .text : { *(.text*) } > FLASH\n\
+         .ARM : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; } > FLASH\n\
+         .ARM.extab : { *(.ARM.extab*) } > FLASH\n}\n",
+    )
+    .unwrap();
+    let image = dir.path().join("a.elf");
+    let out = elf_tools::bald_ok(&image, &["-T", script.to_str().unwrap()], &[&a, &pr]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("several output sections"), "{stderr}");
+    assert_searchable(&image, ".ARM", &["_start", "f1", "f2", "g", "r1", "r2"]);
+}

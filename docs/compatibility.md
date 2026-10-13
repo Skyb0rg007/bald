@@ -1793,7 +1793,9 @@ including for `-r` and `--emit-relocs`.
   after relocation, gets `EXIDX_CANTUNWIND` for undescribed code (range
   thunks included) and a terminating entry, and is merged as
   `--[no-]merge-exidx-entries` says. Tables a script leaves to orphan
-  placement (`.ARM.exidx.ramfunc`) join `.ARM.exidx`, as in lld. `PT_ARM_EXIDX` and
+  placement (`.ARM.exidx.ramfunc`) join `.ARM.exidx`, as in lld. A table a
+  script names otherwise (STM32CubeIDE's `.ARM`) is completed the same way.
+  `PT_ARM_EXIDX` and
   `__exidx_start`/`__exidx_end` are provided. Under `--gc-sections` index
   entries live with their code; `-r` keeps `sh_link`.
 - **Flags and attributes.** Inputs must be EABI5; BE8 inputs are refused

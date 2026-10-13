@@ -480,8 +480,8 @@ pub fn apply_link_order(
             let target_sec = targets.next();
             let mixed = target_sec.is_some_and(|first| targets.any(|t| t != first));
             // ARM's unwind table is sorted by address once addresses are
-            // known (`bald_arm_exidx`): describing code in several output
-            // sections, it names the first, as lld does.
+            // known (`bald_arm_exidx`), whatever its name: describing code
+            // in several output sections, it names the first, as lld does.
             const SHT_ARM_EXIDX: u32 = 0x7000_0001;
             let exidx = outsecs.secs[out_idx.index()].sh_type == SHT_ARM_EXIDX;
             if mixed && !exidx {
