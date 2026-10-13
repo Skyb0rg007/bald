@@ -73,7 +73,8 @@ their own sections below.
   clears it: 0, or 1 in `.debug_ranges`, with an `--emit-relocs` record of
   type NONE. An allocated section's reference to a global whose section
   `/DISCARD/` removed is an error ("defined in discarded section"), as in
-  GNU ld and lld. A debug-info kernel's DWARF sections are byte-identical to
+  GNU ld and lld; under `--noinhibit-exec` it is reported and the output
+  is written anyway, as in GNU ld. A debug-info kernel's DWARF sections are byte-identical to
   ld's. `--discard-none` is accepted but `.L` locals stay out of `.symtab`.
 - glibc 2.39 builds with bald, configures exactly as with GNU ld, and its
   test suite gives the same results (5,277 passes; the remaining failures

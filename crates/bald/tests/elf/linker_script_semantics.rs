@@ -2693,22 +2693,29 @@ fn script_discarded_global_definitions_refuse_live_references() {
         "discard-global.ld",
         "SECTIONS { /DISCARD/ : { *discard-global-callee.o(*) } .text : { *(.text*) } }",
     );
-    let result = std::process::Command::new(bald_test_support_base::bald_executable())
-        .arg("-T")
-        .arg(script)
-        .arg(caller)
-        .arg(callee)
-        .arg("-o")
-        .arg(t.path("discard-global.out"))
-        .output()
-        .unwrap();
-    assert!(!result.status.success());
-    let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(
-        stderr.contains("`g' referenced in section `.text.s'")
-            && stderr.contains("defined in discarded section `.text.g'"),
-        "{stderr}"
-    );
+    // --noinhibit-exec reports the reference and writes the output anyway,
+    // as GNU ld does.
+    for noinhibit in [false, true] {
+        let output = t.path(&format!("discard-global-{noinhibit}.out"));
+        let result = std::process::Command::new(bald_test_support_base::bald_executable())
+            .arg("-T")
+            .arg(&script)
+            .arg(&caller)
+            .arg(&callee)
+            .args(noinhibit.then_some("--noinhibit-exec"))
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.success(), noinhibit);
+        assert_eq!(output.exists(), noinhibit);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("`g' referenced in section `.text.s'")
+                && stderr.contains("defined in discarded section `.text.g'"),
+            "{stderr}"
+        );
+    }
 }
 
 #[test]

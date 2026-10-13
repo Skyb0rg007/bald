@@ -6,7 +6,6 @@ use bald_resolve_run as resolve_run;
 use bald_resolve_types as resolve_types;
 use bald_script_expr::Assign;
 use bald_script_sections::{Command, SecCommand, Sections};
-use bald_timing::Timer;
 use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -61,7 +60,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub resolve: ResolveOptions<'a>,
     pub gc: GcOptions<'a>,
     pub pre_layout: PreLayoutOptions<'a>,
-    pub timer: &'a mut Timer,
+    pub timer: &'a mut bald_timing::Timer,
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub undefined: &'a [String],
@@ -352,6 +351,7 @@ pub fn run<'link>(
     }
     bald_elf_section_edits::check_script_discarded_references(
         diagnostics,
+        resolve.undef_action == UndefAction::ReportOnly,
         resolve.script.filter(|_| !resolve.relocatable),
         files,
         &discarded,

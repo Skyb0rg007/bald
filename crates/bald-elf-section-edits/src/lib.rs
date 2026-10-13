@@ -110,9 +110,12 @@ pub fn discard_common(
 /// GNU ld and lld refuse it; this does too, in GNU ld's words. `.eh_frame`
 /// and `.gcc_except_table` are exempt as in GNU ld. A script without a
 /// `/DISCARD/` returns at once, and the relocations are read only when a
-/// winning definition really sits in a discarded section.
+/// winning definition really sits in a discarded section. Under
+/// `--noinhibit-exec` (`report_only`) each is reported and the link goes on
+/// to write its output, as GNU ld's does.
 pub fn check_script_discarded_references(
     diagnostics: &bald_args_diagnostics::Diagnostics,
+    report_only: bool,
     script: Option<&Sections>,
     files: &[FileRef<'_>],
     discarded: &[Option<Vec<bool>>],
@@ -154,7 +157,8 @@ pub fn check_script_discarded_references(
     if !resolution.globals.par_iter().any(defined_in_gone) {
         return Ok(());
     }
-    files.par_iter().enumerate().try_for_each(|(fi, file)| -> Result<()> {
+    let reports = files.par_iter().enumerate().map(|(fi, file)| -> Result<Vec<String>> {
+        let mut reports = Vec::new();
         for (si, section) in file.sections.iter().enumerate() {
             let name = file.section_name(section);
             if section.sh_flags & SHF_ALLOC == 0
@@ -186,7 +190,7 @@ pub fn check_script_discarded_references(
                 {
                     let owner = &files[r.file.index()];
                     let target = owner.sym_real_section(r.sym.index()).unwrap();
-                    return Err(bald_error::invalid_invocation(format!(
+                    let text = format!(
                         "`{}' referenced in section `{}' of {}: defined in discarded section `{}' of {}",
                         diagnostics.symbol(global.name),
                         String::from_utf8_lossy(name),
@@ -195,12 +199,20 @@ pub fn check_script_discarded_references(
                             owner.section_name(&owner.sections[target.index()])
                         ),
                         owner.name,
-                    )));
+                    );
+                    if !report_only {
+                        return Err(bald_error::invalid_invocation(text));
+                    }
+                    reports.push(text);
                 }
             }
         }
-        Ok(())
-    })
+        Ok(reports)
+    });
+    for text in reports.collect::<Result<Vec<_>>>()?.into_iter().flatten() {
+        eprintln!("bald: error: {text} (--noinhibit-exec: writing the output anyway)");
+    }
+    Ok(())
 }
 
 /// `--zero-to-bss`: give every writable data section that holds nothing but
