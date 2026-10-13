@@ -78,6 +78,8 @@ pub fn read_remap_file(
 
 pub struct LinkerScriptState<'a, 'arg> {
     pub sections: &'a mut Option<bald_script_sections::Sections>,
+    /// The INSERT scripts `sections` came from, which another joins.
+    pub insert_text: &'a mut String,
     pub entry: &'a mut Option<String>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
     pub aux_hash: &'a mut u64,
@@ -189,8 +191,26 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         included.borrow_mut().push(fnv1a(text.as_bytes()));
         Ok(text)
     };
-    let script = bald_script::parse_linking(&text, Some(&load), state.linker_version)
+    let mut script = bald_script::parse_linking(&text, Some(&load), state.linker_version)
         .with_context(|| format!("failed to parse linker script {path}"))?;
+    let inserting = |sections: &bald_script_sections::Sections| {
+        sections
+            .insert()
+            .is_some_and(|insert| !insert.section.is_empty())
+    };
+    let mut text = text;
+    if !state.insert_text.is_empty()
+        && state.sections.as_ref().is_some_and(inserting)
+        && script.sections.as_ref().is_some_and(inserting)
+    {
+        // GNU ld applies each script's INSERTs in turn: the scripts read
+        // as one, each INSERT moving the commands since the last.
+        text = format!("{}\n{text}", state.insert_text);
+        let joined = bald_script::parse_linking(&text, Some(&load), state.linker_version)
+            .with_context(|| format!("failed to parse linker script {path}"))?;
+        script.sections = joined.sections;
+        *state.sections = None;
+    }
     state.aux_files.extend(included_files.into_inner());
     for h in included.into_inner() {
         *state.aux_hash = state.aux_hash.rotate_left(9) ^ h;
@@ -200,6 +220,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         if state.sections.is_some() {
             bail!("{path}: a second linker script with a SECTIONS command");
         }
+        *state.insert_text = if inserting(&new) { text } else { String::new() };
         *state.sections = Some(new);
     }
     if let Some(e) = script.entry {
@@ -384,7 +405,7 @@ pub fn ordered_defsym_assignments(
         *sections = Some(Sections::from_parsed(
             Vec::new(),
             Vec::new(),
-            None,
+            Vec::new(),
             vec![],
             vec![],
             vec![],
@@ -463,8 +484,9 @@ fn append_assignments(sections: &mut Option<Sections>, assigns: Vec<Assign>) -> 
         let insert = bald_script_decls::Insert {
             after: true,
             section: String::new(),
+            end: 0,
         };
-        Sections::from_parsed(Vec::new(), Vec::new(), Some(insert), vec![], vec![], vec![])
+        Sections::from_parsed(Vec::new(), Vec::new(), vec![insert], vec![], vec![], vec![])
     });
     let ids = sections.commands.iter().flat_map(|command| match command {
         Command::Assign(assign) => vec![assign.id.get()],
@@ -598,10 +620,11 @@ fn replace_layout(
         layout = wrapped.unwrap_or_else(|| unreachable!());
     }
     elf.script.defsyms_only = false;
-    if layout.insert.is_none() && only_adds_sections(&layout) {
-        layout.insert = Some(bald_script_decls::Insert {
+    if layout.inserts.is_empty() && only_adds_sections(&layout) {
+        layout.inserts.push(bald_script_decls::Insert {
             after: true,
             section: String::new(),
+            end: layout.commands.len(),
         });
     }
     let control = &elf.layout.control;

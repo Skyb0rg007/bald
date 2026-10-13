@@ -19,7 +19,7 @@ fn sections(pattern: &str) -> Sections {
     Sections::from_parsed(
         vec![Command::Discard(vec![spec])],
         vec![(false, SortKind::None, FileSort::None)],
-        None,
+        Vec::new(),
         vec![],
         vec![],
         vec![],

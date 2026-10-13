@@ -419,7 +419,7 @@ pub struct Sections {
     /// Per-spec flags: KEEP, section order and file order.
     spec_flags: Vec<(bool, SortKind, FileSort)>,
     /// Insert descriptions into the built-in layout, or replace it when absent.
-    pub insert: Option<Insert>,
+    pub inserts: Vec<Insert>,
     regions: Vec<MemoryRegion>,
     /// REGION_ALIAS names share the same MEMORY cursor.
     aliases: Vec<(String, String)>,
@@ -506,7 +506,7 @@ impl Sections {
     pub fn from_parsed(
         commands: Vec<Command>,
         spec_flags: Vec<(bool, SortKind, FileSort)>,
-        insert: Option<Insert>,
+        inserts: Vec<Insert>,
         regions: Vec<MemoryRegion>,
         aliases: Vec<(String, String)>,
         phdrs: Vec<PhdrDecl>,
@@ -519,7 +519,7 @@ impl Sections {
         Self {
             commands,
             spec_flags,
-            insert,
+            inserts,
             regions,
             aliases,
             phdrs,
@@ -554,7 +554,7 @@ impl Sections {
     /// `/DISCARD/`, as ld's patterns claim the sections of its internal input.
     /// None when nothing claims it, or a description of its own name does.
     pub fn claim_linker_made(&self, name: &[u8]) -> Option<Place<'_>> {
-        if self.insert.is_some() {
+        if !self.inserts.is_empty() {
             return None;
         }
         let &(_, flags) = LINKER_MADE.iter().find(|(n, _)| *n == name)?;
@@ -866,7 +866,27 @@ impl Sections {
 
     /// `INSERT AFTER|BEFORE`, when the script only adds to the layout.
     pub fn insert(&self) -> Option<&Insert> {
-        self.insert.as_ref()
+        self.inserts.first()
+    }
+
+    /// Each `INSERT` with the commands it moves; the last takes any after it.
+    pub fn insert_groups(&self) -> impl Iterator<Item = (&Insert, std::ops::Range<usize>)> {
+        let last = self.inserts.len().saturating_sub(1);
+        let ends = self.inserts.iter().enumerate().map(move |(i, insert)| {
+            (
+                insert,
+                if i == last {
+                    self.commands.len()
+                } else {
+                    insert.end.min(self.commands.len())
+                },
+            )
+        });
+        ends.scan(0, |start, (insert, end)| {
+            let range = (*start).min(end)..end;
+            *start = end;
+            Some((insert, range))
+        })
     }
 
     /// The `MEMORY` regions the script declares.

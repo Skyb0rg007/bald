@@ -676,9 +676,11 @@ fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
         "BEFORE" => false,
         other => return Err(format!("INSERT expects AFTER or BEFORE, got `{other}`").into()),
     };
-    acc.insert = Some(Insert {
+    // Each INSERT moves the commands since the previous one.
+    acc.inserts.push(Insert {
         after,
         section: parser.word()?,
+        end: acc.commands.len(),
     });
     parser.eat(";");
     Ok(())

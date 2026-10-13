@@ -343,6 +343,9 @@ pub struct ScriptState {
     pub script_position: Option<usize>,
     /// `script_sections` holds only `--defsym` expressions, no `-T` script.
     pub defsyms_only: bool,
+    /// The `-T` scripts behind `script_sections` when they INSERT: a
+    /// further INSERT script is read as their continuation.
+    pub insert_text: String,
 }
 
 pub struct OptimizationState {

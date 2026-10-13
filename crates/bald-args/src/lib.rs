@@ -610,6 +610,7 @@ fn build_elf_args(
         force_group_allocation: _,
         script_position: _,
         defsyms_only,
+        insert_text: _,
     } = script;
     let OptimizationState {
         unique_orphans,

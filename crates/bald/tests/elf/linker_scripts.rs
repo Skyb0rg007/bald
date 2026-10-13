@@ -1562,6 +1562,50 @@ fn linker_script_insert_adds_to_the_built_in_layout() {
     assert!(find(&secs, ".text").1 < find(&secs, ".data").1);
 }
 
+/// Every INSERT counts, as in GNU ld: each moves the commands since the
+/// previous one, whether they share a script or come in `-T` scripts of
+/// their own.
+#[test]
+fn linker_script_inserts_each_move_their_own_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "ins.s",
+        ".globl _start\n_start: call mt\nret\n.section .mytext,\"ax\"\nmt: ret\n\
+         .section .mydata,\"aw\"\n.quad 7\n.data\n.quad 1\n",
+        &[],
+    );
+    let data = "SECTIONS { .mydata : { md_start = .; *(.mydata) } } INSERT AFTER .data;\n";
+    let text = "SECTIONS { .mytext : { mt_start = .; *(.mytext) } } INSERT BEFORE .text;\n";
+    let one = write_file(&t, "one.ld", &format!("{data}{text}"));
+    let (first, second) = (write_file(&t, "d.ld", data), write_file(&t, "t.ld", text));
+    for args in [
+        vec!["-T", one.to_str().unwrap()],
+        vec![
+            "-T",
+            first.to_str().unwrap(),
+            "-T",
+            second.to_str().unwrap(),
+        ],
+    ] {
+        let exe = t.link_ok(&args);
+        let secs = section_table(&exe);
+        let at = |name: &str| secs.iter().position(|s| s.0 == name).unwrap();
+        assert_eq!(at(".mytext") + 1, at(".text"), "{args:?}: {secs:?}");
+        assert_eq!(at(".data") + 1, at(".mydata"), "{args:?}: {secs:?}");
+        assert_eq!(
+            symbol_value(&exe, "mt_start"),
+            Some(find(&secs, ".mytext").1)
+        );
+        assert_eq!(
+            symbol_value(&exe, "md_start"),
+            Some(find(&secs, ".mydata").1)
+        );
+    }
+}
+
 /// Every allocated note must be inside a PT_NOTE: at runtime notes are
 /// reachable only through the program headers.
 #[test]
