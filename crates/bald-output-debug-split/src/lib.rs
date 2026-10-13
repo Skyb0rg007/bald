@@ -64,6 +64,8 @@ struct Image {
     ehdr: Vec<u8>,
     phdrs: Vec<Phdr>,
     shdrs: Vec<Shdr>,
+    /// The section-name table, which `rewrite` replaces.
+    shstrndx: usize,
 }
 
 fn parse(data: &[u8]) -> Result<Image> {
@@ -170,6 +172,7 @@ fn parse(data: &[u8]) -> Result<Image> {
         ehdr: data[..EHDR_SIZE].to_vec(),
         phdrs,
         shdrs,
+        shstrndx: e_shstrndx,
     })
 }
 
@@ -253,11 +256,18 @@ fn rewrite(
     if extra.is_some_and(|(name, _)| name.contains(&0)) {
         bail!("ELF extra-section name contains a NUL byte");
     }
+    // The image's own .shstrtab gives way to the fresh one appended below.
     let verdicts: Vec<Verdict> = image
         .shdrs
         .iter()
         .enumerate()
-        .map(|(i, sh)| verdict(i, sh))
+        .map(|(i, sh)| {
+            if i == image.shstrndx {
+                Verdict::Drop
+            } else {
+                verdict(i, sh)
+            }
+        })
         .collect();
     // Old index -> new index. Section 0 is always kept.
     let mut new_index = vec![0u32; image.shdrs.len()];

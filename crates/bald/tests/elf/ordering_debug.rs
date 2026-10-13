@@ -705,6 +705,14 @@ fn separate_debug_file_is_a_debuglink_gdb_can_follow() {
             .filter(|l| !l.contains("program interpreter"))
             .collect();
         assert!(complaints.is_empty(), "{}: {complaints:?}", file.display());
+        // The rewrite's fresh name table replaces the image's own.
+        let headers = readelf_stdout(&["-S", "-W"], file);
+        assert_eq!(
+            headers.matches(" .shstrtab ").count(),
+            1,
+            "{}: {headers}",
+            file.display()
+        );
     }
 
     // The debuglink names the file and carries its CRC.
