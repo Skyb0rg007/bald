@@ -441,7 +441,7 @@ pub fn apply_section<'link, const BE: bool>(
         let off = mapped as usize;
         // Every field is at most 8 bytes: only near the end does its width
         // matter.
-        if dst.len().saturating_sub(8) < off
+        if dst.len() < off.saturating_add(8)
             && off
                 .checked_add(width(rtype, deleted, || {
                     layout.deletions.deleted_at(job.section, rela.r_offset + 4)
