@@ -84,8 +84,20 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         let (maps, literal) = {
             let mut literal = HashSet::new();
             let mut names = vec![None; imports.len() + function_count as usize];
+            // Like wasm-ld, an imported function is named after its symbol,
+            // not after an explicit import name.
             for (i, (import, _)) in imports.iter().enumerate() {
                 names[i] = Some(Cow::Borrowed(import.name));
+            }
+            for r in &symbols {
+                let sym = &objects[r.0].symbols[r.1];
+                if sym.kind == 0
+                    && sym.undefined()
+                    && let Some(&index) = values.get(r)
+                    && (index as usize) < imports.len()
+                {
+                    names[index as usize] = Some(Cow::Borrowed(sym.name));
+                }
             }
             let literal_functions = if let Some(pool) = archive_pool.as_deref().filter(|pool| {
                 functions.len() >= 4096
@@ -114,6 +126,13 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 )
             };
             literal.extend(literal_functions.into_iter().map(|index| (1, index)));
+            // wasm-ld shows the `main` that takes arguments as `main`, even
+            // without --demangle.
+            for name in names.iter_mut().flatten() {
+                if name == crate::metadata::MAIN_ARGC_ARGV {
+                    *name = Cow::Borrowed("main");
+                }
+            }
             for (index, (r, _)) in weak_functions.iter().enumerate() {
                 names[weak_start as usize + index] = Some(objects[r.0].symbols[r.1].name.into());
             }

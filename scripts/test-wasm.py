@@ -1178,6 +1178,54 @@ end_function
                 out=self.link([obj],'--export=_Z3fooi',strip,linker=linker)
                 self.assertEqual(self.execute(out,"WebAssembly.Module.customSections(m,'name').length"),count)
 
+    def function_names(self, path):
+        """Return the function subsection of the module's name section."""
+        for kind, payload in wasm_sections(path.read_bytes()):
+            length, pos = read_leb(payload, 0)
+            if kind != 0 or payload[pos:pos + length] != b'name':
+                continue
+            pos += length
+            while pos < len(payload):
+                subsection = payload[pos]
+                size, pos = read_leb(payload, pos + 1)
+                end = pos + size
+                if subsection == 1:
+                    names = {}
+                    count, pos = read_leb(payload, pos)
+                    for _ in range(count):
+                        index, pos = read_leb(payload, pos)
+                        length, pos = read_leb(payload, pos)
+                        names[index] = payload[pos:pos + length].decode()
+                        pos += length
+                    return names
+                pos = end
+        return {}
+
+    def test_display_names_demangle_only_mangled_symbols(self):
+        # Like wasm-ld, only `_Z` names are demangled: `f` and `St` are also
+        # Itanium type codes, not `float` and `std`. An imported function is
+        # named after its symbol rather than its import name, and the `main`
+        # that takes arguments is shown as `main` even with --no-demangle.
+        obj = self.obj('display_names', '''
+__attribute__((import_module("m"), import_name("realname"))) int alias(int);
+__attribute__((noinline)) int i(int x) { return x + 1; }
+__attribute__((noinline)) int f(int x) { return x * 3; }
+__attribute__((noinline)) int Pc(int x) { return x * 5; }
+__attribute__((noinline)) int St(int x) { return x * 7; }
+int main(int argc, char **argv) { return i(argc) + f(2) + Pc(3) + St(4) + alias(argc); }''')
+        expected = {'alias', 'i', 'f', 'Pc', 'St', 'main'}
+        for flags in ([], ['--no-demangle']):
+            names = {}
+            for linker in (BINARY, LLD):
+                out = self.link([obj], '--export=__main_argc_argv', *flags, linker=linker)
+                names[linker] = self.function_names(out)
+                self.assertEqual(set(names[linker].values()), expected, (linker, flags))
+            self.assertEqual(names[BINARY], names[LLD], flags)
+            map_file = self.dir / 'display-names.map'
+            self.link([obj], '--export=__main_argc_argv', f'--Map={map_file}', *flags)
+            symbols = set(re.findall(r':\((\w+)\)$', map_file.read_text(), re.M))
+            self.assertLessEqual(expected - {'alias'}, symbols, flags)
+
     def test_exception_reference_function_type(self):
         def section(kind,body):return bytes([kind,len(body)])+body
         def string(s):return bytes([len(s)])+s.encode()

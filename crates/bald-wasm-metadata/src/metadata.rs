@@ -49,8 +49,24 @@ pub fn append(
     }
 }
 
+/// The symbol of a `main` that takes `argc` and `argv`.
+pub const MAIN_ARGC_ARGV: &str = "__main_argc_argv";
+
+/// Whether `symbol` is an Itanium C++ name. Like wasm-ld, only these are
+/// demangled: a short C name such as `f` or `St` is also a valid type
+/// encoding and would otherwise be shown as `float` or `std`.
+fn mangled(symbol: &str) -> bool {
+    symbol.starts_with("_Z")
+}
+
+/// The name wasm-ld shows for `symbol`. It calls the `main` that takes
+/// arguments by its source name, with or without demangling.
 pub fn display_name(symbol: &str, demangle: bool) -> Cow<'_, str> {
+    if symbol == MAIN_ARGC_ARGV {
+        return Cow::Borrowed("main");
+    }
     if demangle
+        && mangled(symbol)
         && let Some(name) = cpp_demangle::Symbol::new(symbol)
             .ok()
             .and_then(|s| s.demangle().ok())
@@ -63,6 +79,7 @@ pub fn display_name(symbol: &str, demangle: bool) -> Cow<'_, str> {
 fn append_display_name(output: &mut Vec<u8>, symbol: &str, demangle: bool, scratch: &mut String) {
     scratch.clear();
     if demangle
+        && mangled(symbol)
         && let Ok(parsed) = cpp_demangle::Symbol::new(symbol)
         && parsed
             .structured_demangle(scratch, &Default::default())
@@ -258,10 +275,21 @@ mod tests {
     }
 
     #[test]
+    fn only_mangled_names_are_demangled() {
+        for symbol in ["i", "f", "Pc", "St", "Z1fv"] {
+            assert_eq!(display_name(symbol, true), symbol);
+        }
+        assert_eq!(display_name("_Z1fv", true), "f()");
+        assert_eq!(display_name(MAIN_ARGC_ARGV, false), "main");
+    }
+
+    #[test]
     fn scratch_rendering_matches_owned_names() {
         let symbols = [
             "plain",
             "",
+            "f",
+            "St",
             "☃",
             "_Z1fv",
             "_Znot_valid",

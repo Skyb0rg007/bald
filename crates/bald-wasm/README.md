@@ -266,8 +266,10 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   function-pointer table, and input limits are kept.
 - **Names and stripping.** Module, function, global, table and data names are
   emitted unless `--strip-all` is given; `--soname=NAME` sets the module name.
-  `--strip-debug` removes DWARF and keeps names. C++ names are demangled;
-  `--no-demangle` stops new demangling but keeps explicit input names. Ordinary
+  `--strip-debug` removes DWARF and keeps names. C++ (`_Z`) names are
+  demangled; `--no-demangle` stops new demangling but keeps explicit input
+  names. As in wasm-ld, imported functions are named after their symbols and
+  `__main_argc_argv` is shown as `main`. Ordinary
   custom sections survive stripping. `--keep-section=NAME` (including
   `producers` and `target_features`) keeps synthesized metadata under
   `--strip-all`.
