@@ -61,8 +61,9 @@ release or loader works.
   LLD 18 and LLVM 22 drop them. `test_local_no_strip_retention_policy` locks
   this in; this is why demangler dump methods survive in the exception
   workload.
-- **Shared memory64 maximum.** Defaults to 16 GiB, matching LLD 18, rather
-  than a specification maximum that engines reject.
+- **Shared memory64 maximum.** Defaults to 16 GiB in PIC modules, matching
+  LLD 18, rather than a specification maximum that engines reject. As in
+  LLD, static shared memory without `--max-memory` keeps its initial size.
 - **Compressed memory64 with retained relocations.** Both reference linkers
   emit unreadable relocations here, so the case is checked against bald's
   reader and runtime results. LLD 18 also crashes when compressing the shared

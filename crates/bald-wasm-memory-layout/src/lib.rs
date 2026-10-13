@@ -269,16 +269,20 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
             "maximum memory too large, cannot be greater than {max_bytes}"
         );
     }
+    // Shared memory needs a maximum. Like wasm-ld, a PIC module allows the
+    // whole address space and a static one stays at its initial size.
     let maximum = if opts.no_growable_memory {
         Some(initial)
+    } else if !opts.shared_memory || opts.max_memory.is_some() {
+        opts.max_memory.map(|n| n / opts.page_size)
+    } else if opts.pic() {
+        Some(if memory64 {
+            (1u64 << 34) / opts.page_size
+        } else {
+            max_pages
+        })
     } else {
-        opts.max_memory
-            .map(|n| n / opts.page_size)
-            .or(opts.shared_memory.then_some(if memory64 {
-                (1u64 << 34) / opts.page_size
-            } else {
-                max_pages
-            }))
+        Some(initial)
     };
     ensure!(
         maximum.is_none_or(|n| n >= initial),

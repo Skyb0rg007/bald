@@ -1898,13 +1898,15 @@ helper:
                 ['--page-size=1','--max-memory=4294967296'],
                 ['--page-size=1','--initial-memory=4294967296','--no-growable-memory'],
             ]),
+            # Only PIC shared memory has an implicit maximum below the
+            # initial size; static shared memory keeps its initial size.
             (True, [
-                ['--shared-memory','--initial-memory=17179934720'],
-                ['--shared-memory','--initial-heap=17179869184'],
+                ['--experimental-pic','-pie','--shared-memory','--initial-memory=17179934720'],
+                ['--experimental-pic','-pie','--shared-memory','--initial-heap=17179869184'],
             ]),
         ]:
             obj=self.obj('memory_limits_'+str(wide),'int result(void){return 42;}',
-                '-matomics','-mbulk-memory',*(['--target=wasm64'] if wide else []))
+                '-matomics','-mbulk-memory',*(['--target=wasm64','-fPIC'] if wide else []))
             for flags in variants:
                 for imported in [False,True]:
                     with self.subTest(wide=wide,flags=flags,imported=imported):
@@ -1919,7 +1921,7 @@ helper:
 
         # The implicit wasm64 shared maximum itself remains valid. Validate
         # without instantiating, so this test allocates no 16 GiB memory.
-        out=self.link([obj],'--export=result','--shared-memory','--initial-memory=17179869184')
+        out=self.link([obj],'--experimental-pic','-pie','--export=result','--shared-memory','--initial-memory=17179869184')
         self.assertEqual(run(NODE,*MEMORY64_NODE_FLAGS,'-e',
             'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',out).stdout.strip(),'true')
 
@@ -1961,6 +1963,22 @@ helper:
         limits = [memory_limits(self.link([obj], '--export=result', '--initial-memory=0', '--max-memory=0',
                                           linker=linker), False) for linker in (BINARY, LLD)]
         self.assertEqual(limits, [(0, 2, None, 16)] * 2)
+
+    def test_implicit_shared_memory_maximum_matches_wasm_ld(self):
+        # Without --max-memory, wasm-ld caps static shared memory at its
+        # initial size and lets PIC shared memory span the address space.
+        static = self.obj('shared_maximum', 'int value = 5; int result(void) { return value; }',
+                          '-matomics', '-mbulk-memory')
+        pic = self.obj('shared_maximum_pic', 'int value = 5; int result(void) { return value; }',
+                       '-matomics', '-mbulk-memory', '-fPIC')
+        for objects, flags, imported in [
+                ([static], ['--export=result'], False),
+                ([static], ['--export=result', '--import-memory', '--initial-memory=262144'], True),
+                ([pic], ['--experimental-pic', '-pie', '--import-memory'], True)]:
+            with self.subTest(flags=flags):
+                limits = [memory_limits(self.link(objects, '--shared-memory', *flags, linker=linker), imported)[2]
+                          for linker in (BINARY, LLD)]
+                self.assertEqual(limits[0], limits[1])
 
     def test_fixed_memory_rejects_a_maximum(self):
         # wasm-ld 19 added --no-growable-memory (18 lacks it) and rejects a
