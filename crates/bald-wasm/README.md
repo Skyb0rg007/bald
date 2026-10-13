@@ -264,7 +264,9 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   `--noinhibit-exec` warns on duplicate strong definitions and keeps the last.
   `--start-lib`/`--end-lib` make native or bitcode files lazy.
 - **Features.** `--features=LIST`, `--extra-features=LIST` and
-  `--[no-]check-features` apply in final and partial links.
+  `--[no-]check-features` apply in final and partial links. As in wasm-ld,
+  a final link imports or exports a mutable global only with the
+  `mutable-globals` feature.
 - **Data.** Compatible data segments merge; `--no-merge-data-segments` keeps
   section names. `-O1` (default) shares identical strings and suffixes in
   mergeable data and DWARF string sections; `-O0` disables it. Defined static

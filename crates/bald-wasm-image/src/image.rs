@@ -206,6 +206,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     })?;
     let output_global_count = bald_wasm_image_sections::emit(bald_wasm_image_sections::Input {
         active: &active,
+        features: &features,
         synthetic_globals,
         stack_top,
         memory64,

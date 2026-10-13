@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Input<'ctx, 'a> {
     pub active: &'ctx Vec<bool>,
+    pub features: &'ctx BTreeMap<String, u8>,
     pub synthetic_globals: Vec<(String, bool)>,
     pub stack_top: u64,
     pub memory64: bool,
@@ -42,6 +43,7 @@ pub struct Input<'ctx, 'a> {
 pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     let Input {
         active,
+        features,
         synthetic_globals,
         stack_top,
         memory64,
@@ -237,6 +239,30 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             (3, global_imports.len() as u32 + synthetic_global_ids[&name])
         };
         export_rows.push((name, kind, index));
+    }
+    // As in wasm-ld, a mutable global crosses the module boundary only
+    // with the mutable-globals feature. GOT entries are the loader's ABI.
+    if opts.check_features && !features.contains_key("mutable-globals") {
+        for import in global_imports {
+            ensure!(
+                import.ty & 0x100 == 0 || import.module.starts_with("GOT."),
+                "mutable global imported but 'mutable-globals' feature not present in inputs: `{}`. \
+                 Use --no-check-features to suppress.",
+                import.name
+            );
+        }
+        for (n, _, index) in export_rows.iter().filter(|(_, kind, _)| *kind == 3) {
+            let index = *index as usize;
+            let ty = match global_imports.get(index) {
+                Some(import) => import.ty,
+                None => globals[index - global_imports.len()].0,
+            };
+            ensure!(
+                ty & 0x100 == 0,
+                "mutable global exported but 'mutable-globals' feature not present in inputs: `{n}`. \
+                 Use --no-check-features to suppress."
+            );
+        }
     }
     let output_global_count = global_imports.len() + globals.len();
     if !globals.is_empty() {

@@ -1425,6 +1425,25 @@ int main(int argc, char **argv) { return i(argc) + f(2) + Pc(3) + St(4) + alias(
         out = self.link([obj], '--shared-memory', '--no-growable-memory', '--export=get')
         self.assertEqual(self.execute(out, '(() => { try { e.memory.grow(1); return false; } catch (_) { return true; } })()'), True)
 
+    def test_mutable_global_imports_and_exports_need_the_feature(self):
+        # As in wasm-ld, without mutable-globals no mutable global may be
+        # imported or exported; --extra-features or --no-check-features allow it.
+        source = self.dir/'mutable_import.s'
+        source.write_text('.globaltype foo, i32\n.globl get\nget:\n  .functype get () -> (i32)\n'
+                          '  global.get foo\n  end_function\n.import_module foo, env\n.import_name foo, foo\n')
+        imported = source.with_suffix('.o')
+        run(CLANG, '--target=wasm32', '-c', source, '-o', imported)
+        exported = self.obj('mutable_export', 'void g(int *); int f(void) { int x[4]; g(x); return x[0]; }', '-mcpu=mvp')
+        for obj, flags, message in [
+                (imported, ['--export=get'], 'mutable global imported'),
+                (exported, ['--export=f', '--export=__stack_pointer', '--allow-undefined'], 'mutable global exported')]:
+            for linker in (BINARY, LLD):
+                p = run(linker, '--no-entry', *flags, obj, '-o', self.dir/'mutable.wasm', ok=False)
+                self.assertNotEqual(p.returncode, 0, linker)
+                self.assertIn(message + " but 'mutable-globals' feature not present in inputs", p.stderr)
+                for allow in ['--extra-features=mutable-globals', '--no-check-features']:
+                    self.link([obj], *flags, allow, linker=linker)
+
     def test_shared_memory_assembly_feature_policy(self):
         source = self.dir/'helper.s'
         source.write_text("""

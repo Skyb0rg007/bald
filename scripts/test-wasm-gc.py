@@ -493,7 +493,8 @@ class GcTests(unittest.TestCase):
             str(output)], text=True).strip()
         self.assertEqual(valid, 'false')
         obj = self.object('mutable-expression', [STRUCT, func(results=[I32])], [('result', 1, Body().op(b'\x41\x2a').end())], global_imports=[('seed', I32 + b'\x01')], elements=[b'\x05' + ref(0) + b'\x01\x23\x00\xfb\x00\x00\x0b'])
-        self.link([obj], '--export=result', '--allow-undefined')
+        # Importing a mutable global needs the mutable-globals feature.
+        self.link([obj], '--export=result', '--allow-undefined', '--extra-features=mutable-globals')
         valid = subprocess.check_output([NODE, *NODE_FLAGS, '-e',
             'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',
             str(output)], text=True).strip()
