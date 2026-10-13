@@ -814,6 +814,10 @@ fn finish_parse<'arg>(
     if !state.input_stack.is_empty() {
         bail!("--push-state has no matching --pop-state");
     }
+    // The kept records would name symbols the stripped table no longer has.
+    if state.optimization.emit_relocs && state.common.strip_all && !state.common.relocatable {
+        bail!("--strip-all and --emit-relocs may not be used together");
+    }
     state.elf_link.keep_shared_unresolved(&state.common);
     let FinalizedPaths {
         auxiliary_files: aux_files,

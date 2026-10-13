@@ -992,8 +992,9 @@ follows the surviving copy) and PLT-routed calls; `.symtab` gains the
 undefined entries imported calls need; each `.rela.*` has SHF_INFO_LINK with
 `sh_link`/`sh_info` set. A record naming an empty section (crtstuff's
 `.tm_clone_table`) keeps that section's header for its symbol, as GNU ld
-does. A fuzzer checks every emitted record against the bytes at its
-address.
+does. Combined with `-s`/`--strip-all` it is refused, as lld refuses it
+(outside `-r`). A fuzzer checks every emitted record against the bytes at
+its address.
 
 ## Mach-O
 
