@@ -1299,7 +1299,12 @@ ones, from COFF objects, import libraries and static archives.
   `mt.exe` on Windows, or `llvm-cvtres` and `llvm-mt` elsewhere. The
   `/MANIFESTINPUT` merge is kept beside the relink cache under a digest of
   its inputs, so an unchanged relink neither reruns the merger nor loses its
-  null-link and patch proofs.
+  null-link and patch proofs. In a GNU-style link, the `.rsrc` directories
+  of precompiled resource objects (windres, cvtres) merge with each other
+  and with `.res` inputs into one directory, as GNU ld and lld's MinGW mode
+  merge them; a resource defined twice is lld's "duplicate resource" error
+  (`/FORCE:MULTIPLERES` keeps the first). An lld-link-style link takes one
+  resource object alone and refuses more, as lld-link does.
 - `/MANIFEST` writes the generated manifest (UAC settings and
   `/MANIFESTDEPENDENCY` values from the command line and objects) beside
   the image, or to `/MANIFESTFILE`, for a later `mt.exe` step, as CMake's

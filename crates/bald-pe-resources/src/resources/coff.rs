@@ -7,14 +7,23 @@ use std::collections::BTreeMap;
 
 use bald_binary_read::{read_u16_le as u16_at, read_u32_le as u32_at};
 
-type Languages<'a> = BTreeMap<u16, &'a [u8]>;
+type Languages<'a> = BTreeMap<u16, (&'a [u8], u32)>;
 // Strings precede integer IDs in PE resource directories.
-#[derive(Eq, PartialEq, Ord, PartialOrd)]
-enum Name {
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) enum Name {
     String(Vec<u16>),
     Id(u16),
 }
 type Names<'a> = BTreeMap<Name, Languages<'a>>;
+
+/// One resource: its type, name and language path, payload and code page.
+pub(super) struct Resource<'a> {
+    pub typ: Name,
+    pub name: Name,
+    pub language: u16,
+    pub data: &'a [u8],
+    pub codepage: u32,
+}
 
 fn name(bytes: &[u8], at: &mut usize) -> Option<Name> {
     let first = u16_at(bytes, *at)?;
@@ -88,71 +97,98 @@ fn entry(out: &mut [u8], at: usize, id: u16, offset: usize, child: bool) -> Opti
     Some(())
 }
 
+/// The resources of a `.res` file, or `None` unless it is one this
+/// converter handles (default metadata only).
+fn res_resources(bytes: &[u8]) -> Option<Vec<Resource<'_>>> {
+    // The canonical null resource header distinguishes .res from COFF.
+    if bytes.get(..32)?
+        != [
+            0, 0, 0, 0, 32, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0,
+        ]
+    {
+        return None;
+    }
+    let mut resources = Vec::new();
+    let mut at = 32;
+    while at < bytes.len() {
+        let size = u32_at(bytes, at)? as usize;
+        let header_size = u32_at(bytes, at.checked_add(4)?)? as usize;
+        let start = at.checked_add(header_size)?;
+        let header = bytes.get(at..start)?;
+        let mut pos = 8;
+        let typ = name(header, &mut pos)?;
+        let name = name(header, &mut pos)?;
+        pos = align4(pos)?;
+        if pos.checked_add(16)? != header.len()
+            || u32_at(header, pos)? != 0
+            || u32_at(header, pos + 8)? != 0
+            || u32_at(header, pos + 12)? != 0
+        {
+            return None;
+        }
+        let language = u16_at(header, pos + 6)?;
+        let end = start.checked_add(size)?;
+        let data = bytes.get(start..end)?;
+        resources.push(Resource {
+            typ,
+            name,
+            language,
+            data,
+            codepage: 0,
+        });
+        at = align4(end)?;
+        if at > bytes.len() && end != bytes.len() {
+            return None;
+        }
+    }
+    Some(resources)
+}
+
 /// Each repeated resource key keeps its first definition and adds a
 /// description, naming both inputs as lld-link does, to `duplicates`.
-pub(super) fn object(
-    inputs: &[Vec<u8>],
+/// `precompiled` (the trees of COFF objects, by object name) come before
+/// the `.res` `inputs`, as lld-link merges them.
+pub(super) fn object<'a>(
+    inputs: &'a [Vec<u8>],
     names: &[std::path::PathBuf],
+    precompiled: Vec<(String, Vec<Resource<'a>>)>,
     machine: u16,
     timestamp: u32,
     duplicates: &mut Vec<String>,
 ) -> Option<Vec<u8>> {
-    let mut types: BTreeMap<Name, Names<'_>> = BTreeMap::new();
-    let mut owners: BTreeMap<String, usize> = BTreeMap::new();
+    let mut sources = precompiled;
     for (input, bytes) in inputs.iter().enumerate() {
-        // The canonical null resource header distinguishes .res from COFF.
-        if bytes.get(..32)?
-            != [
-                0, 0, 0, 0, 32, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0,
-            ]
-        {
-            return None;
-        }
-        let mut at = 32;
-        while at < bytes.len() {
-            let size = u32_at(bytes, at)? as usize;
-            let header_size = u32_at(bytes, at.checked_add(4)?)? as usize;
-            let start = at.checked_add(header_size)?;
-            let header = bytes.get(at..start)?;
-            let mut pos = 8;
-            let typ = name(header, &mut pos)?;
-            let name = name(header, &mut pos)?;
-            pos = align4(pos)?;
-            if pos.checked_add(16)? != header.len()
-                || u32_at(header, pos)? != 0
-                || u32_at(header, pos + 8)? != 0
-                || u32_at(header, pos + 12)? != 0
-            {
-                return None;
-            }
-            let language = u16_at(header, pos + 6)?;
-            let end = start.checked_add(size)?;
-            let data = bytes.get(start..end)?;
+        let name = names
+            .get(input)
+            .map_or_else(String::new, |path| path.display().to_string());
+        sources.push((name, res_resources(bytes)?));
+    }
+    let mut types: BTreeMap<Name, Names<'_>> = BTreeMap::new();
+    let mut owners: BTreeMap<String, String> = BTreeMap::new();
+    for (source, resources) in sources {
+        for resource in resources {
             let key = format!(
-                "type {}/name {}/language {language}",
-                describe(&typ),
-                describe(&name)
+                "type {}/name {}/language {}",
+                describe(&resource.typ),
+                describe(&resource.name),
+                resource.language
             );
-            let languages = types.entry(typ).or_default().entry(name).or_default();
-            if let std::collections::btree_map::Entry::Vacant(slot) = languages.entry(language) {
-                slot.insert(data);
-                owners.insert(key, input);
+            let languages = types
+                .entry(resource.typ)
+                .or_default()
+                .entry(resource.name)
+                .or_default();
+            if let std::collections::btree_map::Entry::Vacant(slot) =
+                languages.entry(resource.language)
+            {
+                slot.insert((resource.data, resource.codepage));
+                owners.insert(key, source.clone());
             } else {
-                let name = |index: usize| {
-                    names
-                        .get(index)
-                        .map_or_else(String::new, |path| path.display().to_string())
-                };
                 duplicates.push(format!(
-                    "duplicate resource: {key}, in {} and in {}",
-                    name(owners[&key]),
-                    name(input)
+                    "duplicate resource: {key}, in {} and in {source}",
+                    owners[&key],
                 ));
-            }
-            at = align4(end)?;
-            if at > bytes.len() && end != bytes.len() {
-                return None;
             }
         }
     }
@@ -195,8 +231,8 @@ pub(super) fn object(
                 name,
                 name_dir,
             )?;
-            for (li, (&language, &data)) in languages.iter().enumerate() {
-                leaves.push((name_dir + 16 + li * 8, language, data));
+            for (li, (&language, &(data, codepage))) in languages.iter().enumerate() {
+                leaves.push((name_dir + 16 + li * 8, language, data, codepage));
             }
         }
     }
@@ -213,11 +249,12 @@ pub(super) fn object(
     }
     resource.resize(align4(resource.len())?, 0);
     let mut data_entries = Vec::with_capacity(leaves.len());
-    for (at, language, data) in leaves {
+    for (at, language, data, codepage) in leaves {
         let offset = resource.len();
         resource.resize(offset.checked_add(16)?, 0);
         entry(&mut resource, at, language, offset, false)?;
         put32(&mut resource, offset + 4, u32::try_from(data.len()).ok()?);
+        put32(&mut resource, offset + 8, codepage);
         data_entries.push((offset, data));
     }
     for &(at, data) in &data_entries {
@@ -319,7 +356,7 @@ mod tests {
     /// `super::object` for unnamed inputs, `None` on a duplicate resource.
     fn object(inputs: &[Vec<u8>], machine: u16, timestamp: u32) -> Option<Vec<u8>> {
         let mut duplicates = Vec::new();
-        let object = super::object(inputs, &[], machine, timestamp, &mut duplicates);
+        let object = super::object(inputs, &[], Vec::new(), machine, timestamp, &mut duplicates);
         object.filter(|_| duplicates.is_empty())
     }
 

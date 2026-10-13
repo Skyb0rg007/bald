@@ -146,3 +146,69 @@ fn dlltool_delay_import_libraries_keep_their_tables_in_order() {
         assert_eq!(output(&t, "m.exe"), "22 5\r\n", "{arch}");
     }
 }
+
+/// windres objects each carry a whole `.rsrc` directory. Several merge
+/// into one tree, as GNU ld and lld's MinGW mode merge them, instead of
+/// the first directory hiding the rest; a resource defined twice is
+/// lld's error, and lld-link-style links refuse the merge as lld-link does.
+#[test]
+fn resource_objects_merge_into_one_directory() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    let windres = "x86_64-w64-mingw32-windres";
+    if !have(gcc) || !have(windres) {
+        return;
+    }
+    let t = P::new();
+    for (name, text) in [("a", "1 \"one\""), ("b", "33 \"thirty-three\"")] {
+        std::fs::write(
+            t.path(&format!("{name}.rc")),
+            format!("STRINGTABLE {{ {text} }}\n"),
+        )
+        .unwrap();
+        run(Command::new(windres).current_dir(t.dir.path()).args([
+            &format!("{name}.rc"),
+            "-o",
+            &format!("{name}.o"),
+        ]));
+    }
+    compile(
+        &t,
+        gcc,
+        "m.c",
+        "#include <windows.h>\n#include <stdio.h>\nint main() { char b[64];\n\
+         int one = LoadStringA(0, 1, b, 64); printf(\"1:%s \", one ? b : \"-\");\n\
+         int other = LoadStringA(0, 33, b, 64); printf(\"33:%s\\n\", other ? b : \"-\");\n\
+         return 0; }\n",
+        &[],
+    );
+    run(&mut gcc_bald(
+        gcc,
+        t.dir.path(),
+        &["m.o", "a.o", "b.o", "-o", "m.exe"],
+    ));
+    assert_eq!(output(&t, "m.exe"), "1:one 33:thirty-three\r\n");
+    let error = gcc_bald(gcc, t.dir.path(), &["m.o", "a.o", "a.o", "-o", "d.exe"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&error.stderr)
+            .contains("duplicate resource: type 6/name 1/language 1033, in a.o and in a.o"),
+        "{error:?}"
+    );
+    let error = Command::new(bald_executable())
+        .current_dir(t.dir.path())
+        .args([
+            "/entry:main",
+            "/subsystem:console",
+            "/out:l.exe",
+            "a.o",
+            "b.o",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&error.stderr)
+            .contains("b.o: more than one resource obj file not allowed, already got a.o"),
+        "{error:?}"
+    );
+}

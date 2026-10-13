@@ -117,7 +117,7 @@ pub fn finish<'link>(
     let mut warnings = load_warnings;
     let resource_data = resources::build(
         &resource_paths,
-        &objects,
+        &mut objects,
         pe_args,
         machine,
         dll,
@@ -127,11 +127,6 @@ pub fn finish<'link>(
     let function_pad_min = lld_options::function_padding(&mut objects, pe_args, machine)?;
     timer.phase("pe-resources");
     if let Some(data) = &resource_data {
-        ensure!(
-            !objects.iter().any(|object| (0..object.sections.len())
-                .any(|si| object.section_name_at(si).starts_with(b".rsrc"))),
-            "cannot merge precompiled COFF resources with .res inputs"
-        );
         objects.push(coff::CoffObject::parse("<resources>", data)?);
     }
     // Spare initializer-table entries a patch may give a new static

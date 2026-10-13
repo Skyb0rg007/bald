@@ -2,15 +2,19 @@
 //! Extended resource metadata uses the SDK/MSVC converter (LLVM elsewhere),
 //! and explicit manifest inputs still use the SDK XML merger.
 mod coff;
+mod tree;
 
 use anyhow::{Context, Result, ensure};
 use bald_args_pe::PeArgs;
 use bald_coff::CoffObject;
 use std::{path::PathBuf, process::Command};
 
+/// The `.res` `files`, the embedded manifest and, when there is more than
+/// one resource input, the trees of resource objects (whose `.rsrc`
+/// sections it then discards) as one COFF object.
 pub fn build(
     files: &[PathBuf],
-    objects: &[CoffObject<'_>],
+    objects: &mut [CoffObject<'_>],
     opts: &PeArgs,
     machine: u16,
     dll: bool,
@@ -21,13 +25,30 @@ pub fn build(
         opts.manifest_embed || opts.manifest_inputs.is_empty(),
         "/MANIFESTINPUT requires /MANIFEST:EMBED"
     );
-    if files.is_empty() && !opts.manifest_embed {
+    let resource_objects = objects.iter().filter(|o| tree::has_resources(o)).count();
+    // A lone resource object links as it is; several, or one with `.res`
+    // inputs or a manifest, merge into one tree as lld's MinGW mode does.
+    let merge = resource_objects > 1
+        || (resource_objects == 1 && (!files.is_empty() || opts.manifest_embed));
+    if merge && opts.lld_link {
+        // lld-link outside MinGW mode refuses the merge.
+        let mut names = objects
+            .iter()
+            .filter(|o| tree::has_resources(o))
+            .map(|o| o.name.as_str());
+        let first = names.next().unwrap_or_default();
+        let second = names
+            .next()
+            .unwrap_or("internal .obj file created from .res files");
+        anyhow::bail!("{second}: more than one resource obj file not allowed, already got {first}");
+    }
+    if files.is_empty() && !opts.manifest_embed && !merge {
         return Ok(None);
     }
     // The direct manifest path never touches the filesystem. In particular,
     // creating and deleting a temporary directory can cost more than emitting
     // this small COFF object on Windows.
-    let temp = (!files.is_empty() || !opts.manifest_inputs.is_empty())
+    let temp = (!files.is_empty() || !opts.manifest_inputs.is_empty() || merge)
         .then(tempfile::tempdir)
         .transpose()
         .context("cannot create resource conversion directory")?;
@@ -35,7 +56,7 @@ pub fn build(
     if opts.manifest_embed {
         let id = opts.manifest_id.unwrap_or(if dll { 2 } else { 1 });
         let xml = default_manifest(objects, opts)?;
-        if files.is_empty() && opts.manifest_inputs.is_empty() {
+        if files.is_empty() && opts.manifest_inputs.is_empty() && !merge {
             return Ok(Some(manifest_object(
                 xml.as_bytes(),
                 id,
@@ -53,7 +74,7 @@ pub fn build(
         if !opts.manifest_inputs.is_empty() {
             manifest = merge_manifests(&manifest, &default, &merged, opts, cache)?;
         }
-        if files.is_empty() {
+        if files.is_empty() && !merge {
             return Ok(Some(manifest_object(
                 &manifest,
                 id,
@@ -69,10 +90,20 @@ pub fn build(
         .iter()
         .map(std::fs::read)
         .collect::<std::io::Result<Vec<_>>>()?;
+    let mut precompiled = Vec::new();
+    if merge {
+        for object in objects.iter_mut() {
+            if tree::has_resources(object) {
+                let resources = tree::take(object)?;
+                precompiled.push((object.name.clone(), resources));
+            }
+        }
+    }
     let mut duplicates = Vec::new();
     let object = coff::object(
         &resource_inputs,
         &inputs,
+        precompiled,
         machine,
         opts.timestamp,
         &mut duplicates,
@@ -87,6 +118,10 @@ pub fn build(
     if let Some(object) = object {
         return Ok(Some(object));
     }
+    ensure!(
+        !merge,
+        "cannot merge precompiled COFF resources with .res inputs that need cvtres"
+    );
     let output = temp
         .as_ref()
         .expect("resource files need a conversion directory")
