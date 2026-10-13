@@ -1,0 +1,110 @@
+//! Relocation targets nothing resolves, found before relocations apply.
+
+use crate::symbols::{ImportAddresses, Symbols};
+use anyhow::{Result, bail};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_pe_write_prepare::Prepared;
+use bald_pe_write_reloc::{RelocTargetContext, resolve_target};
+use rustc_hash::FxHashSet;
+
+/// Report the relocation targets no definition, import or alias resolves.
+/// Live sections' references are checked as relocations apply; this checks
+/// them only for `force` (`/FORCE:UNRESOLVED`), which warns and defines each
+/// as absolute zero, as lld-link does. An lld-link-style link (`lld_link`)
+/// checks the COMDATs /OPT:REF collected as well: lld-link resolves symbols
+/// before it collects anything, so what such a COMDAT refers to must be
+/// defined too, there or in another collected COMDAT.
+pub fn report<'a>(
+    objects: &'a [CoffObject<'a>],
+    prepared: &Prepared<'a>,
+    symbols: &mut Symbols<'a>,
+    imports: &ImportAddresses,
+    (force, lld_link): (bool, bool),
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    if !force && !lld_link {
+        return Ok(());
+    }
+    for (name, object) in unresolved(objects, prepared, symbols, imports, (force, lld_link)) {
+        let message = format!(
+            "undefined symbol `{}` referenced by {}",
+            String::from_utf8_lossy(name),
+            objects[object].name
+        );
+        if !force {
+            bail!("{message}");
+        }
+        warnings.push(message);
+        symbols.absolutes.insert(name, 0);
+    }
+    Ok(())
+}
+
+/// Each unresolved target with the first object referencing it, in input
+/// order, from the live sections and/or the collected COMDATs.
+fn unresolved<'a>(
+    objects: &'a [CoffObject<'a>],
+    prepared: &Prepared<'a>,
+    symbols: &Symbols<'a>,
+    imports: &ImportAddresses,
+    (live, collected): (bool, bool),
+) -> Vec<(&'a [u8], usize)> {
+    let mut seen = FxHashSet::default();
+    let mut missing = Vec::new();
+    let collected_names: FxHashSet<&[u8]> = (objects.iter().enumerate())
+        .filter(|_| collected)
+        .flat_map(|(object_index, object)| {
+            let placements = &prepared.placements[object_index];
+            (object.symbols.iter())
+                .filter(|symbol| {
+                    symbol.section_number > 0
+                        && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && (placements.get(symbol.section_number as usize - 1))
+                            .is_some_and(|placement| placement.collected)
+                })
+                .map(|symbol| object.symbol_name(symbol))
+        })
+        .collect();
+    for (object_index, object) in objects.iter().enumerate() {
+        let context = RelocTargetContext {
+            absolutes: &symbols.absolutes,
+            definitions: &symbols.definitions,
+            alternate_names: &prepared.alternate_by_source,
+            coff_weak: &prepared.coff_weak_by_source,
+            local_rvas: &symbols.local_rvas[object_index],
+            placements: &prepared.placements[object_index],
+            import_slot_rvas: &imports.slots,
+            thunk_rvas: &imports.thunks,
+        };
+        for (section, placement) in prepared.placements[object_index].iter().enumerate() {
+            let scanned = if placement.dropped {
+                collected && placement.collected
+            } else {
+                live && !placement.folded
+            };
+            if !scanned {
+                continue;
+            }
+            for reloc in object.relocs(section) {
+                let Some(symbol) = object.symbols.get(reloc.symbol.index()) else {
+                    continue;
+                };
+                // A collected COMDAT's own definitions have no address.
+                if placement.collected
+                    && (symbol.section_number != 0
+                        || collected_names.contains(object.symbol_name(symbol)))
+                {
+                    continue;
+                }
+                if resolve_target(object, symbol, reloc.symbol, &context).is_err() {
+                    let name = object.symbol_name(symbol);
+                    if seen.insert(name) {
+                        missing.push((name, object_index));
+                    }
+                }
+            }
+        }
+    }
+    missing
+}

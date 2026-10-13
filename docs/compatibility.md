@@ -1267,7 +1267,10 @@ ones, from COFF objects, import libraries and static archives.
   typeinfo) as `ANY`, as lld's MinGW mode does.
 - **GC.** `--gc-sections` (`/OPT:REF`) drops unreachable COMDAT code and data
   with their unwind and debug contributions. Entry points, exports,
-  `/INCLUDE` roots and TLS metadata stay live.
+  `/INCLUDE` roots and TLS metadata stay live. In an lld-link-style link,
+  what a collected COMDAT refers to must still be defined (or
+  `/FORCE:UNRESOLVED` warns), as lld-link resolves symbols before
+  `/OPT:REF`; a GNU-style link, like GNU ld, checks only what it keeps.
 - **ICF.** `/OPT:ICF` (`--icf=all`) folds identical functions and compatible
   unwind data by bytes and relocation graph, keeping symbol and debug aliases.
   `--icf=safe` (`/OPT:SAFEICF`) uses Clang's `.llvm_addrsig` to keep
