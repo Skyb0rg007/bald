@@ -97,7 +97,7 @@ fn reached_names_expand_once_without_consuming_unreached_names() {
         let taken = not_taken(names.len());
         let taker = graph::Taken {
             definitions: &definitions,
-            taken: &taken,
+            taken: Some(&taken),
         };
         let live = reachable(&objects, &object_names, &taker, &edges, roots, false);
         // "shared" is defined in sections 3 and 2 here and once in the

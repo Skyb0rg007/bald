@@ -30,6 +30,52 @@ fn check_exit(exe: &Path, want: i32) {
     }
 }
 
+/// -dead_strip keeps a `live_support` atom that refers to something live,
+/// and through it what it refers to, as ld64 does; one that refers only to
+/// dead code goes.
+#[test]
+fn dead_strip_keeps_live_support_atoms_that_refer_to_live_code() {
+    let Some(sdk) = link_sdk() else {
+        return;
+    };
+    let t = Md::new();
+    let object = t.cc(
+        "support.s",
+        r"
+.text
+.globl _main
+.p2align 2
+_main: ret
+.globl _deadfn
+_deadfn: ret
+_kept_by_support: ret
+.section __DATA,__ls,regular,live_support
+_ls: .quad _main
+  .quad _kept_by_support
+_ls2: .quad _deadfn
+.subsections_via_symbols
+",
+    );
+    let exe = t.link_to_ok("support.out", &[&object], &sdk.with(&["-dead_strip"]));
+    let symbols = nm(&exe);
+    for kept in ["_ls", "_kept_by_support", "_main"] {
+        assert!(
+            symbols
+                .lines()
+                .any(|line| line.ends_with(&format!(" {kept}"))),
+            "{kept} was stripped:\n{symbols}"
+        );
+    }
+    for dropped in ["_ls2", "_deadfn"] {
+        assert!(
+            !symbols
+                .lines()
+                .any(|line| line.ends_with(&format!(" {dropped}"))),
+            "{dropped} survived:\n{symbols}"
+        );
+    }
+}
+
 /// -dead_strip removes unreachable code but keeps the exception tables,
 /// which only the unwind records reach.
 #[test]

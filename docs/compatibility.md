@@ -1017,6 +1017,8 @@ bytes at its address.
   ld64. Not done: an executable's own references to a symbol a dylib exports
   weak are bound to that dylib and not weak-bound, and no ld64 difference
   from that has been found.
+- `-dead_strip` keeps an `S_ATTR_LIVE_SUPPORT` atom only when it refers to
+  something live, and then keeps what it refers to, as ld64 does.
 - LTO: see [LLVM LTO (Mach-O and PE)](#llvm-lto-mach-o-and-pe).
 
 ## PE/COFF
