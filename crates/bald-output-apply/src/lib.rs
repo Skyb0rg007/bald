@@ -425,10 +425,7 @@ fn apply_relocations_arch<
                 }))
         {
             if unallocated {
-                match (!layout.debug_twins.is_empty())
-                    .then(|| bald_output_apply_routing::kept_twin(obj, layout, job, sym_idx))
-                    .flatten()
-                {
+                match bald_output_apply_routing::kept_twin(obj, layout, job, sym_idx) {
                     Some(twin) => value = twin,
                     None => a = tombstone,
                 }

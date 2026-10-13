@@ -161,6 +161,9 @@ pub fn kept_twin(
     job: &Job,
     sym_idx: usize,
 ) -> Option<u64> {
+    if layout.debug_twins.is_empty() {
+        return None;
+    }
     let section = obj.sym_real_section(sym_idx)?;
     let twin = layout
         .debug_twins
