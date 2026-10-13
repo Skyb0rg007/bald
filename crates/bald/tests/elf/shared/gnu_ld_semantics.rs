@@ -629,7 +629,8 @@ fn raw_output_formats_write_what_gnu_ld_writes() {
 
 /// A PC-relative reference to an absolute symbol would resolve to the load
 /// address plus its value in a PIE or shared library: GNU ld, lld and mold
-/// refuse it. A position-dependent executable, or a GOT load, is fine.
+/// refuse it, for a local symbol as for a global. A position-dependent
+/// executable, or a GOT load, is fine.
 #[test]
 fn pc_relative_reference_to_absolute_symbol_is_refused_in_pic_output() {
     if !elf_x86_64_host() {
@@ -642,9 +643,22 @@ fn pc_relative_reference_to_absolute_symbol_is_refused_in_pic_output() {
         ".text\n.globl f\nf: leaq abs1(%rip), %rax\nret\n.globl abs1\n.hidden abs1\nabs1 = 0x5000\n",
         &[],
     );
+    // A local one too, as `.set` makes it (the assembler would fold an
+    // instruction's reference to it, so the record is spelled out).
+    let local = t.obj(
+        "local.s",
+        ".text\n.globl f\nf: .byte 0x48, 0x8d, 0x05\n.reloc ., R_X86_64_PC32, abs1-4\n\
+         .long 0\nret\n.set abs1, 0x5000\n",
+        &[],
+    );
     let got = t.obj(
         "got.s",
         ".text\n.globl f\nf: movq abs1@GOTPCREL(%rip), %rax\nret\n.globl abs1\nabs1 = 0x5000\n",
+        &[],
+    );
+    let local_got = t.obj(
+        "local_got.s",
+        ".text\n.globl f\nf: movq abs1@GOTPCREL(%rip), %rax\nret\n.set abs1, 0x5000\n",
         &[],
     );
     let link = |mode: &str, object: &Path| {
@@ -656,16 +670,20 @@ fn pc_relative_reference_to_absolute_symbol_is_refused_in_pic_output() {
             .unwrap()
     };
     for mode in ["-pie", "-shared"] {
-        let refused = link(mode, &direct);
-        let stderr = String::from_utf8_lossy(&refused.stderr);
-        assert!(
-            !refused.status.success()
-                && stderr.contains("R_X86_64_PC32 cannot refer to absolute symbol `abs1`"),
-            "{mode}: {stderr}"
-        );
+        for object in [&direct, &local] {
+            let refused = link(mode, object);
+            let stderr = String::from_utf8_lossy(&refused.stderr);
+            assert!(
+                !refused.status.success()
+                    && stderr.contains("R_X86_64_PC32 cannot refer to absolute symbol `abs1`"),
+                "{mode} {object:?}: {stderr}"
+            );
+        }
         assert_success(&link(mode, &got));
+        assert_success(&link(mode, &local_got));
     }
     assert_success(&link("-no-pie", &direct));
+    assert_success(&link("-no-pie", &local));
 }
 
 /// A call, or a PLT- or GOT-relative offset, to an absolute symbol bound

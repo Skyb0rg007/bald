@@ -12,7 +12,7 @@ use bald_elf_types::{
     R_X86_64_GOTPCRELX, R_X86_64_GOTTPOFF, R_X86_64_NONE, R_X86_64_PC8, R_X86_64_PC16,
     R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_PLTOFF64, R_X86_64_REX_GOTPCRELX,
     R_X86_64_SIZE32, R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL, R_X86_64_TLSGD, R_X86_64_TLSLD,
-    R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_EXECINSTR, SHF_WRITE,
+    R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_EXECINSTR, SHF_WRITE, STT_FILE,
 };
 use bald_elf_x86_64::rtype_name;
 use bald_input_types::{
@@ -477,7 +477,10 @@ impl X86<'_> {
                     | R_X86_64_GOTOFF64
                     | R_X86_64_PLTOFF64
             )
-            && absolute_global(s.flags)
+            && match s.gidx {
+                Some(_) => absolute_global(s.flags),
+                None => s.cx.obj.symbols.get(s.si).is_some_and(|sym| sym.is_abs()),
+            }
         {
             return Err(absolute_pc_error(rtype_name, s.cx.obj, s.rtype, s.si));
         }
@@ -687,12 +690,20 @@ pub fn scan_file_x86_64(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     let cx = FileCx::new(inputs, file, object);
+    // A local absolute symbol (`.set`) is checked in this file's PIC scan
+    // too. Every object has an absolute STT_FILE, which nothing relocates
+    // against.
+    let has_absolute = options.has_absolute
+        || options.pie
+            && object.symbols[..object.first_global.min(object.symbols.len())]
+                .iter()
+                .any(|sym| sym.is_abs() && sym.sym_type() != STT_FILE);
     let scan = X86 {
         options,
         classes: &RCLASS[options.pie as usize][inputs.shared as usize][(options.has_interposable
             || inputs.has_ifuncs
-            || options.has_absolute && options.pie)
-            as usize][options.no_reloc_overflow as usize][options.has_absolute as usize],
+            || has_absolute && options.pie)
+            as usize][options.no_reloc_overflow as usize][has_absolute as usize],
     };
     // A fully static link has no interposable symbol, so no scan can record
     // an import: only then is the repeat filter worth its table.

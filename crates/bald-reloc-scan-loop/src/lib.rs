@@ -232,6 +232,16 @@ impl Site<'_> {
         self.gidx().map_or(0, |g| self.cx.global_flags[g.index()])
     }
 
+    /// Whether the symbol is a local `SHN_ABS` one: a fixed number.
+    #[inline(always)]
+    fn absolute_local(&self) -> bool {
+        self.cx
+            .obj
+            .symbols
+            .get(self.si())
+            .is_some_and(|s| s.is_abs())
+    }
+
     /// The global, if a shared library defines it.
     #[inline(always)]
     pub fn dso(&self) -> Option<GlobalId> {
@@ -276,7 +286,11 @@ impl Site<'_> {
     /// the target's relocation-name table.
     #[inline(always)]
     pub fn not_absolute(&self, name: fn(u32) -> String) -> Result<()> {
-        if self.cx.common.pic && absolute_global(self.flags()) {
+        let absolute = match self.gidx() {
+            Some(g) => absolute_global(self.cx.global_flags[g.index()]),
+            None => self.absolute_local(),
+        };
+        if self.cx.common.pic && absolute {
             return Err(absolute_pc_error(
                 name,
                 self.cx.obj,
@@ -302,6 +316,14 @@ impl Site<'_> {
     #[inline(always)]
     pub fn pc_relative_dso(&self, name: fn(u32) -> String) -> Result<Option<GlobalId>> {
         let Some(g) = self.gidx() else {
+            if self.cx.common.pic && self.absolute_local() {
+                return Err(absolute_pc_error(
+                    name,
+                    self.cx.obj,
+                    self.rtype(),
+                    self.si(),
+                ));
+            }
             return Ok(None);
         };
         let flags = self.cx.global_flags[g.index()];
