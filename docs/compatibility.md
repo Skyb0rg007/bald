@@ -385,7 +385,8 @@ their own sections below.
   unwind-rule equivalence (FDEs compared without their trailing
   `DW_CFA_nop` padding, paired by their offset in the section, and with the
   LSDA and personality they name), verifies final classes and drops
-  duplicate FDEs; `all` also folds read-only data. As in lld, a section's
+  duplicate FDEs; `all` also folds read-only data, and either mode folds
+  `.data.rel.ro` (RELRO, read-only once relocated) as lld does. As in lld, a section's
   address is significant when any input's `SHT_LLVM_ADDRSIG` names a symbol
   in it, when an input without that table names one, or when it defines an
   exported symbol; a table whose `sh_link` is not the symbol table (`ld -r`,
