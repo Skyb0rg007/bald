@@ -244,6 +244,30 @@ fn executable_stack_and_rwx_segments_are_reported() {
         !out.status.success(),
         "--error-rwx-segments must fail the link"
     );
+    // A PHDRS command decides the LOADs written, and so what is checked:
+    // code and data on one page in two LOADs are no RWX segment, and one
+    // LOAD declared RWX is, whatever the sections in it.
+    for (flags, rwx) in [
+        ("FLAGS(5); data PT_LOAD FLAGS(6)", false),
+        ("FLAGS(7)", true),
+    ] {
+        let data = if rwx { ":text" } else { ":data" };
+        std::fs::write(
+            &script,
+            format!(
+                "PHDRS {{ text PT_LOAD {flags}; }}\nSECTIONS {{ . = 0x400000;\n\
+                 .text : {{ *(.text*) }} :text\n.data : {{ *(.data*) }} {data} }}\n"
+            ),
+        )
+        .unwrap();
+        let (_, out) = t2.link(&["-T", &sc, "--error-rwx-segments"]);
+        assert_eq!(
+            !out.status.success(),
+            rwx,
+            "{flags}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
 
 /// `--ignore-unresolved-symbol` excuses one name, and `--verbose` reports

@@ -870,6 +870,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-dynamic",
+ "bald-elf-abi",
  "bald-elf-driver-inputs",
  "bald-elf-reports",
  "bald-elf-types",

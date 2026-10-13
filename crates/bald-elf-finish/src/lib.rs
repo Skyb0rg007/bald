@@ -690,6 +690,7 @@ pub fn finish_link_expanded<'link>(
             script_regions: &layout.script.script_regions,
             stack_exec: layout.image.stack_exec,
             segments: &layout.image.segments,
+            script_phdrs: layout.script.script_phdrs.as_deref(),
             dynamic: layout.dynamic.info.as_ref(),
             link_warnings: &layout.sections.link_warnings,
             map: bald_elf_reports::MapLayout {
