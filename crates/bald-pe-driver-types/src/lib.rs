@@ -29,7 +29,7 @@ use bald_pe_write_plan::IcfMode;
 
 /// `/SUBSYSTEM:WINDOWS` (or GNU's `gui`) rather than a console image.
 pub fn is_gui_subsystem(subsystem: Option<&str>) -> bool {
-    subsystem.is_some_and(|s| s.eq_ignore_ascii_case("windows") || s.eq_ignore_ascii_case("gui"))
+    subsystem.is_some_and(|s| subsystem_id(s) == Some(2))
 }
 
 /// The subsystem number a `/SUBSYSTEM` (or GNU `--subsystem`) name selects.
@@ -39,14 +39,16 @@ pub fn subsystem_id(name: &str) -> Option<u16> {
         "windows" | "gui" => 2,
         "console" => 3,
         "posix" => 7,
-        "windowsce" => 9,
+        "windowsce" | "wince" => 9,
         "efi_application" => 10,
         "efi_boot_service_driver" => 11,
         "efi_runtime_driver" => 12,
         "efi_rom" => 13,
         "xbox" => 14,
         "boot_application" => 16,
-        _ => return None,
+        // GNU `--subsystem` numbers, which `parse_pe_subsystem` writes in
+        // decimal.
+        number => return number.parse().ok(),
     })
 }
 

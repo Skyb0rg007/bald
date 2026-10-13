@@ -244,12 +244,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 /// --subsystem <name>[:major[.minor]] selects the Windows PE subsystem and
 /// can set its optional-header version in one form.
 fn set_subsystem(pe: &mut PeArgs, value: &str) -> Result<()> {
-    let (name, version) = parse_pe_subsystem(value)?;
+    let (name, major, minor) = parse_pe_subsystem(value)?;
     pe.subsystem = Some(name);
-    if let Some(version) = version {
-        pe.subsystem_version = version;
-        pe.gnu_explicit |=
-            bald_args_pe::explicit::SUBSYSTEM_MAJOR | bald_args_pe::explicit::SUBSYSTEM_MINOR;
+    // ld sets only the parts given: `windows:6` keeps the default minor.
+    if let Some(major) = major {
+        pe.subsystem_version.0 = major;
+        pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MAJOR;
+    }
+    if let Some(minor) = minor {
+        pe.subsystem_version.1 = minor;
+        pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MINOR;
     }
     Ok(())
 }

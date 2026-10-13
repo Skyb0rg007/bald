@@ -24,7 +24,7 @@ use bald_pe_extract_types::{
 
 use bald_pe_driver_paths::inputs::{self, InputMode};
 use bald_pe_driver_paths::{DefaultLibraryCache, load_unique_inputs, next_pe_default_library};
-use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem};
+use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem, subsystem_id};
 use bald_pe_write_plan::{SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 pub fn load<'link>(
     input_context: &InputContext<'link>,
@@ -496,7 +496,17 @@ pub fn load<'link>(
             // libraries: pulling mainCRTStartup for a wmain application
             // otherwise creates an unresolved reference to main.
             let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
-            let startup = if is_gui_subsystem(subsystem)
+            // GNU ld's entries for `--subsystem native`, `posix` and `wince`.
+            let gnu = subsystem
+                .filter(|_| !pe_args.lld_link)
+                .and_then(subsystem_id);
+            let startup = if gnu == Some(1) {
+                "NtProcessStartup"
+            } else if gnu == Some(7) {
+                "__PosixProcessStartup"
+            } else if gnu == Some(9) {
+                "WinMainCRTStartup"
+            } else if is_gui_subsystem(subsystem)
                 || (lld_link_inference && infer_subsystem(dll, mains) == Some(SUBSYSTEM_GUI))
             {
                 if !mains[2] && mains[3] {

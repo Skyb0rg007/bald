@@ -351,6 +351,54 @@ fn subsystem_selection() {
         header_field(&gui, "Subsystem").contains("GUI"),
         "--subsystem windows should be GUI"
     );
+
+    // GNU ld's names and numbers (C syntax), with the version parts given;
+    // `windows:6` keeps the default minor version.
+    for (value, subsystem, version) in [
+        ("wince", "IMAGE_SUBSYSTEM_WINDOWS_CE_GUI (0x9)", ("5", "2")),
+        ("9", "IMAGE_SUBSYSTEM_WINDOWS_CE_GUI (0x9)", ("5", "2")),
+        ("0x10", "0x10", ("5", "2")),
+        ("07:4.1", "IMAGE_SUBSYSTEM_POSIX_CUI (0x7)", ("4", "1")),
+        ("xbox", "IMAGE_SUBSYSTEM_XBOX (0xE)", ("5", "2")),
+        ("native", "IMAGE_SUBSYSTEM_NATIVE (0x1)", ("5", "2")),
+        ("windows:6", "IMAGE_SUBSYSTEM_WINDOWS_GUI (0x2)", ("6", "2")),
+        (
+            "efi_application",
+            "IMAGE_SUBSYSTEM_EFI_APPLICATION (0xA)",
+            ("5", "2"),
+        ),
+    ] {
+        let exe = t.path("sub.exe");
+        run(bald("entry", &exe).args(["--subsystem", value]).arg(&o));
+        assert_eq!(header_field(&exe, "Subsystem"), subsystem, "{value}");
+        let actual = (
+            header_field(&exe, "MajorSubsystemVersion"),
+            header_field(&exe, "MinorSubsystemVersion"),
+        );
+        assert_eq!((actual.0.as_str(), actual.1.as_str()), version, "{value}");
+    }
+    for value in ["bogus", "70000", "gui"] {
+        let error = run_err(
+            bald("entry", &t.path("bad.exe"))
+                .args(["--subsystem", value])
+                .arg(&o),
+        );
+        assert!(
+            error.contains(&format!("invalid subsystem type {value}")),
+            "{error}"
+        );
+    }
+    // Without -e, `native` and `posix` take GNU ld's startup names.
+    for (value, startup) in [
+        ("native", "NtProcessStartup"),
+        ("posix", "__PosixProcessStartup"),
+    ] {
+        let o = t.cc("n.c", &format!("int {startup}(void) {{ return 0; }}\n"));
+        run(Command::new(bald_test_support_base::bald_executable())
+            .args(["--no-fork", "-m", "i386pep", "--subsystem", value, "-o"])
+            .arg(t.path("n.exe"))
+            .arg(&o));
+    }
 }
 
 /// GNU PE controls must populate the optional header and drive layout, not be

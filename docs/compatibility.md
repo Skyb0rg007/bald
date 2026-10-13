@@ -1278,7 +1278,13 @@ ones, from COFF objects, import libraries and static archives.
   `-enable-stdcall-fixup`), as ld's do. An ELF link refuses them
   (`--dynamicbase`, `--heap`, `--pdb`, ...) as unknown flags, as GNU ld's
   ELF emulations do; `--out-implib` stays its CMSE import library.
-- `--subsystem console|windows`.
+- `--subsystem <name|number>[:major[.minor]]` takes GNU ld's names
+  (`native`, `windows`, `console`, `posix`, `wince`, `xbox`), lld-link's
+  (`efi_application`, `efi_rom`, ...), or a number below 65536 in C
+  syntax, and sets only the version parts given; anything else is GNU ld's
+  "invalid subsystem type" (a malformed version is an error, where GNU ld
+  warns). Without `-e`, `native`, `posix` and `wince` take GNU ld's entries
+  (`NtProcessStartup`, `__PosixProcessStartup`, `WinMainCRTStartup`).
 - GNU `-u`/`--undefined` pulls the archive member defining the name (a
   name nothing defines is no error, as in GNU ld and lld's MinGW driver).
   `--wrap sym` renames each object's undefined `sym` to `__wrap_sym` and
