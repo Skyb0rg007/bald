@@ -18,7 +18,6 @@ rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
-bald-comdat-twins = { path = "../bald-comdat-twins" }
 bald-layout-assign-state = { path = "../bald-layout-assign-state" }
 bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
 bald-layout-types = { path = "../bald-layout-types" }

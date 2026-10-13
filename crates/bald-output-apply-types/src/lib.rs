@@ -252,7 +252,7 @@ pub struct RelocationLayout<'a, 'link> {
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
     /// Discarded debug COMDAT members and their kept twins.
-    pub debug_twins: &'a FxHashMap<InputSectionId, InputSectionId>,
+    pub debug_twins: &'a std::sync::OnceLock<FxHashMap<InputSectionId, InputSectionId>>,
     pub merge: &'a [FragMap<'link>],
     pub values: &'a [&'link [SymbolValue]],
     pub merge_sym: &'a [&'link [bool]],

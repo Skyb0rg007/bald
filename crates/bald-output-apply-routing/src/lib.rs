@@ -3,8 +3,9 @@
 //! was relaxed, and whether a reference into a discarded section is allowed. Both run only on uncommon paths, so they live apart from the
 //! loop they would otherwise crowd.
 
-use bald_elf_types::Arch;
+use bald_elf_types::{Arch, SHF_ALLOC, SHT_PROGBITS};
 use bald_input_types::{GlobalId, InputSectionId, ObjectFile};
+use bald_layout_placement::DROPPED;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_resolve_types::Resolution;
 
@@ -161,13 +162,23 @@ pub fn kept_twin(
     job: &Job,
     sym_idx: usize,
 ) -> Option<u64> {
-    if layout.debug_twins.is_empty() {
-        return None;
-    }
     let section = obj.sym_real_section(sym_idx)?;
-    let twin = layout
-        .debug_twins
-        .get(&InputSectionId::new(job.section.file(), section))?;
+    let twins = layout.debug_twins.get_or_init(|| {
+        let placements = layout.placements;
+        bald_comdat_twins::twins(
+            layout.files,
+            |obj, shndx| {
+                let header = &obj.sections[shndx];
+                header.sh_type == SHT_PROGBITS && header.sh_flags & SHF_ALLOC == 0
+            },
+            |fi, shndx| {
+                placements[fi]
+                    .get(shndx)
+                    .is_none_or(|p| p.out_sec == DROPPED)
+            },
+        )
+    });
+    let twin = twins.get(&InputSectionId::new(job.section.file(), section))?;
     let placement = layout.placements[twin.file().index()][twin.section().index()];
     let output = &layout.outsecs[placement.out_sec.output_section()?.index()];
     Some(output.addr + placement.offset + obj.symbols[sym_idx].st_value)

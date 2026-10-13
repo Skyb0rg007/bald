@@ -4,13 +4,13 @@ use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
 use bald_elf_abi::Sym;
-use bald_elf_types::{Arch, SHF_ALLOC, SHT_PROGBITS};
+use bald_elf_types::Arch;
 use bald_input_types::{FileRef, InputSymbolId, SymbolValue};
 use bald_layout_assign_state::{
     PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSynthetic,
 };
 use bald_layout_assign_symbols::section_sym_value;
-use bald_layout_placement::{DROPPED, Deletions};
+use bald_layout_placement::Deletions;
 use bald_layout_records::NoteSegment;
 use bald_layout_types::{
     DynamicState, GotTarget, ImageLayout, Layout, OutputRelocationSection, RelocationLayout,
@@ -217,21 +217,6 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             )
         })
         .collect();
-    // A debug reference into a discarded COMDAT copy of a debug section
-    // resolves against the kept copy, as in GNU ld; offset 0, the
-    // tombstone, would name the first unit's contents instead.
-    let debug_twins = bald_comdat_twins::twins(
-        files,
-        |obj, shndx| {
-            let header = &obj.sections[shndx];
-            header.sh_type == SHT_PROGBITS && header.sh_flags & SHF_ALLOC == 0
-        },
-        |fi, shndx| {
-            placements[fi]
-                .get(shndx)
-                .is_none_or(|p| p.out_sec == DROPPED)
-        },
-    );
     Ok(Layout {
         target: TargetLayout {
             arch,
@@ -270,7 +255,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             outsecs,
             order,
             placements,
-            debug_twins,
+            debug_twins: std::sync::OnceLock::new(),
             icf_folded,
             merge,
             merge_inputs,

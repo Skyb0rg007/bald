@@ -8,7 +8,6 @@
 //! only the kept copy is still in the output.
 
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
-use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 /// Each discarded member that `wanted` selects, mapped to the member of the
@@ -25,9 +24,11 @@ pub fn twins<'link>(
     if files.iter().all(|obj| obj.comdat_groups.is_empty()) {
         return found;
     }
-    // Few groups hold a wanted member; find them in parallel.
+    // Few groups hold a wanted member. The scan is sequential: it runs
+    // lazily from inside parallel relocation jobs, which must not wait on
+    // the pool.
     let candidates: Vec<Vec<usize>> = files
-        .par_iter()
+        .iter()
         .map(|&obj| {
             (0..obj.comdat_groups.len())
                 .filter(|&gi| {

@@ -659,7 +659,6 @@ name = "bald-comdat-twins"
 version = "0.1.0"
 dependencies = [
  "bald-input-types",
- "rayon",
  "rustc-hash",
 ]
 
@@ -2159,7 +2158,6 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arm-attributes",
- "bald-comdat-twins",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
@@ -5135,11 +5133,13 @@ name = "bald-output-apply-routing"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-comdat-twins",
  "bald-elf-abi",
  "bald-elf-s390x",
  "bald-elf-types",
  "bald-i386-tls",
  "bald-input-types",
+ "bald-layout-placement",
  "bald-output-apply-m68k",
  "bald-output-apply-sh4",
  "bald-output-apply-types",
