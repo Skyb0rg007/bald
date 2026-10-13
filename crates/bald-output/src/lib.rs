@@ -598,6 +598,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         offsets: name_offsets,
         symtab: symtab_name,
         strtab: strtab_name,
+        symtab_shndx: shndx_name,
         shstrtab: shstrtab_name,
     } = bald_output_tail::section_names(
         &layout.sections.outsecs,
@@ -715,7 +716,10 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         }
     }
     let strtab_off = symtab_off + symtab_size;
-    let shstrtab_off = strtab_off + strtab_size;
+    let symbol_count = symtab_size / sym_size(layout.target.arch);
+    let shndx =
+        bald_output_tail::ShndxTable::after(shndx_name, strtab_off + strtab_size, symbol_count);
+    let shstrtab_off = shndx.map_or(strtab_off + strtab_size, |table| table.end());
     // -z nosectionheader asked for an image with nothing after its last
     // section: no header table, and (since nothing could name them without
     // one) no `.shstrtab` either. `strip` is implied with it, so the symbol
@@ -726,7 +730,9 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     } else {
         (
             align_up(shstrtab_off + shstrtab.len() as u64, 8),
-            layout.sections.order.len() as u64 + if symbol_tables { 4 } else { 2 },
+            layout.sections.order.len() as u64
+                + if symbol_tables { 4 } else { 2 }
+                + u64::from(shndx.is_some()),
         )
     };
     let total_size = if no_shdrs {
@@ -815,6 +821,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
                 name_offsets: &name_offsets,
                 symtab_name,
                 strtab_name,
+                symtab_shndx: shndx,
                 shstrtab_name,
             },
             shnum,

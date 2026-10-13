@@ -11,7 +11,7 @@ use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolV
 use bald_layout_assign_state::{PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::prep::GlobalPrep;
 use bald_layout_assign_symbols::{PrefetchStage, section_sym_value};
-use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC};
+use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_section};
 use bald_layout_types::{CopyRelocation, GotTarget};
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Global, Resolution};
@@ -78,7 +78,7 @@ pub struct GlobalResolveContext<'a, 'link> {
     gnu_unique: bool,
     emit_relocs: bool,
     deletions: &'a Deletions,
-    by_addr: Vec<(u64, u64, u16)>,
+    by_addr: Vec<(u64, u64, u32)>,
     absolute_syms: FxHashSet<Vec<u8>>,
     rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
     shared: bool,
@@ -111,7 +111,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         // their addresses are offsets into the thread image, not places.
         // Only when there is a symbol table to put them in: `sec_shndx` is
         // empty under `-s`.
-        let mut by_addr: Vec<(u64, u64, u16)> = layout
+        let mut by_addr: Vec<(u64, u64, u32)> = layout
             .sections
             .order
             .iter()
@@ -186,7 +186,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .unwrap_or((0, 0))
     }
 
-    fn section_of_value(&self, value: u64) -> Option<u16> {
+    fn section_of_value(&self, value: u64) -> Option<u32> {
         let at = self.by_addr.partition_point(|&(addr, _, _)| addr <= value);
         let below = &self.by_addr[..at];
         // Inside one, first. Then the one that ENDS here — `_end` is the
@@ -223,18 +223,22 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
     }
 
-    fn script_symbol_shndx(&self, name: &[u8], value: u64) -> u16 {
-        let by_value = || self.section_of_value(value).unwrap_or(SHN_ABS);
+    /// `(st_shndx, extended index)`, as `symbol_section` pairs them.
+    fn script_symbol_shndx(&self, name: &[u8], value: u64) -> (u16, u32) {
+        let by_value = || {
+            self.section_of_value(value)
+                .map_or((SHN_ABS, 0), symbol_section)
+        };
         match self.symbols.script_sym_sections.get(name) {
-            Some(SymbolSection::Section(bald_script_expr::SectionRef::Undefined)) => SHN_UNDEF,
-            Some(SymbolSection::Absolute) => SHN_ABS,
+            Some(SymbolSection::Section(bald_script_expr::SectionRef::Undefined)) => (SHN_UNDEF, 0),
+            Some(SymbolSection::Absolute) => (SHN_ABS, 0),
             Some(SymbolSection::Section(section) | SymbolSection::DotIn(section)) => self
                 .section_index(section)
                 .and_then(|index| self.prep.sec_shndx.get(index).copied())
                 .filter(|&shndx| shndx != 0)
-                .unwrap_or_else(by_value),
+                .map_or_else(by_value, symbol_section),
             Some(SymbolSection::Dot) => by_value(),
-            None if self.absolute_syms.contains(name) => SHN_ABS,
+            None if self.absolute_syms.contains(name) => (SHN_ABS, 0),
             None => by_value(),
         }
     }
@@ -339,8 +343,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 if !self.prep.emit_symtab {
                     None
                 } else {
-                    let shndx = if symbol.is_abs() {
-                        SHN_ABS
+                    let (shndx, index) = if symbol.is_abs() {
+                        (SHN_ABS, 0)
                     } else {
                         let (_, placement) = placed.with_context(|| {
                             format!(
@@ -351,16 +355,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         if placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC {
                             return Ok(None);
                         }
-                        if placement.out_sec == MERGE_SEC {
+                        symbol_section(if placement.out_sec == MERGE_SEC {
                             let fragment = &merge[placement.merge_map().index()];
                             self.prep.sec_shndx[fragment.outsec.index()]
                         } else {
                             self.prep.sec_shndx[placement.out_sec.output_index()]
-                        }
+                        })
                     };
                     Some(GlobalOut {
                         symbol: Sym {
-                            st_name: 0,
+                            st_name: index,
                             st_info: plain_binding(symbol.st_info, self.gnu_unique),
                             st_other: global.visibility()
                                 | (symbol.st_other & self.prep.other_mask),
@@ -388,10 +392,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
             Definition::Common { size, .. } => self.prep.emit_symtab.then_some(GlobalOut {
                 symbol: Sym {
-                    st_name: 0,
+                    st_name: self.prep.common_shndx.1,
                     st_info: (STB_GLOBAL << 4) | STT_OBJECT,
                     st_other: global.visibility(),
-                    st_shndx: self.prep.common_shndx,
+                    st_shndx: self.prep.common_shndx.0,
                     st_value: global.value.resolved_value(),
                     st_size: size,
                 },
@@ -529,7 +533,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let original = self
                     .rejected
                     .get(&GlobalId::from_usize_unchecked(global_index));
-                let shndx = self.script_symbol_shndx(global.name, value);
+                let (shndx, index) = self.script_symbol_shndx(global.name, value);
                 let emit = shndx != SHN_UNDEF
                     || original.is_some_and(|o| {
                         (!o.hidden && o.original.is_some() && self.shared)
@@ -541,7 +545,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     });
                 (self.prep.emit_symtab && emit).then(|| GlobalOut {
                     symbol: Sym {
-                        st_name: 0,
+                        st_name: index,
                         st_info: (original.map_or(STB_GLOBAL, |o| {
                             bald_script_rejected::binding(
                                 o,
@@ -601,12 +605,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     + placement.offset
                     + offset;
                 global.value = SymbolValue::resolved(value);
+                let (shndx, index) =
+                    symbol_section(self.prep.sec_shndx[placement.out_sec.output_index()]);
                 return Ok(Some(FastGlobalOut {
                     symbol: Sym {
-                        st_name: 0,
+                        st_name: index,
                         st_info: plain_binding(symbol.st_info, self.gnu_unique),
                         st_other: global.visibility() | (symbol.st_other & self.prep.other_mask),
-                        st_shndx: self.prep.sec_shndx[placement.out_sec.output_index()],
+                        st_shndx: shndx,
                         st_value: if symbol.sym_type() == STT_TLS {
                             value.wrapping_sub(self.prep.tls_vaddr)
                         } else {

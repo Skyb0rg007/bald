@@ -94,8 +94,12 @@ pub fn write_symbols<'link>(
 ) -> Result<Vec<Sym>> {
     let output_ranges = validate_output_ranges(out.len(), &layout, &dynamic, interp_path.len())?;
 
-    // Output section index (in the section header table) per outsec.
-    let sec_shndx = bald_layout_segments::header_indices(layout.outsecs, layout.order);
+    // Output section index (in the section header table) per outsec;
+    // SHN_XINDEX past the reserved range, with no table to say more.
+    let sec_shndx: Vec<u16> = bald_layout_segments::header_indices(layout.outsecs, layout.order)
+        .into_iter()
+        .map(|index| bald_layout_placement::symbol_section(index).0)
+        .collect();
     let bss_shndx = layout
         .outsecs
         .iter()

@@ -15,8 +15,10 @@ pub struct GlobalPrep {
     pub gp_addr: Option<u64>,
     pub emit_symtab: bool,
     pub record_origins: bool,
-    pub sec_shndx: Vec<u16>,
-    pub common_shndx: u16,
+    /// Header indices: see `bald_layout_placement::symbol_section`.
+    pub sec_shndx: Vec<u32>,
+    /// The commons' `(st_shndx, extended index)`.
+    pub common_shndx: (u16, u32),
     pub tls_vaddr: u64,
     /// st_other bits beyond visibility that travel from a definition to its
     /// output symbol: ppc64's local entry point, which a debugger or a later
@@ -169,10 +171,10 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     };
     let common_shndx = if emit_symtab {
         common_sec
-            .map(|section| sec_shndx[section.index()])
-            .unwrap_or(SHN_ABS)
+            .map(|section| bald_layout_placement::symbol_section(sec_shndx[section.index()]))
+            .unwrap_or((SHN_ABS, 0))
     } else {
-        SHN_ABS
+        (SHN_ABS, 0)
     };
     let tls_vaddr = tls.map(|t| t.vaddr).unwrap_or(0);
     GlobalPrep {

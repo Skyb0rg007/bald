@@ -227,6 +227,86 @@ fn relocatable_output_past_65k_sections_uses_extended_indices() {
     assert_eq!(run(&t.path("big.out")).status.code(), Some(0));
 }
 
+/// A final link past SHN_LORESERVE output sections: `.symtab` names a
+/// symbol in a high section with SHN_XINDEX and its `.symtab_shndx` entry,
+/// where it used to take a clamped index in the reserved range (SHN_ABS,
+/// SHN_COMMON, ...), and `.dynsym`, which has no such table, says
+/// SHN_XINDEX, as lld writes it, rather than a reserved value the loader
+/// read as absolute.
+#[test]
+fn final_link_past_65k_sections_uses_extended_symbol_indices() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
+        return;
+    }
+    let t = TestDir::new();
+    let count = 66_000;
+    let mut asm = String::with_capacity(count * 64);
+    for i in 0..count {
+        asm.push_str(&format!(
+            ".section sec{i},\"a\",@progbits\n.globl o{i}\no{i}:\n.byte {}\n",
+            i & 0xff
+        ));
+    }
+    asm.push_str(
+        ".text\n.globl _start\n_start:\nmovzbl o65999(%rip), %edi\nmovl $60, %eax\nsyscall\n",
+    );
+    std::fs::write(t.path("many.s"), asm).unwrap();
+    let assembled = Command::new("as")
+        .args(["-o", "many.o", "many.s"])
+        .current_dir(t.dir.path())
+        .output()
+        .unwrap();
+    assert!(assembled.status.success());
+    for (out, args) in [
+        ("exe", &["-static"][..]),
+        ("lib.so", &["-shared", "-Bsymbolic"][..]),
+    ] {
+        let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(args)
+            .arg("-o")
+            .arg(t.path(out))
+            .arg(t.path("many.o"))
+            .output()
+            .unwrap();
+        assert!(
+            linked.status.success(),
+            "{}",
+            String::from_utf8_lossy(&linked.stderr)
+        );
+    }
+    assert_eq!(run(&t.path("exe")).status.code(), Some(65_999 & 0xff));
+    for (out, table) in [("exe", "-s"), ("lib.so", "--dyn-syms")] {
+        let sections = readelf_stdout(&["-SW"], &t.path(out));
+        let index: std::collections::HashMap<&str, u64> = sections
+            .lines()
+            .filter_map(|line| {
+                let (number, rest) = line.trim_start().strip_prefix('[')?.split_once(']')?;
+                Some((rest.split_whitespace().next()?, number.trim().parse().ok()?))
+            })
+            .collect();
+        let symbols = readelf_stdout(&["-W", table], &t.path(out));
+        let mut high = 0;
+        for line in symbols.lines() {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let Some(number) = fields.last().and_then(|name| name.strip_prefix('o')) else {
+                continue;
+            };
+            let Some(&section) = index.get(format!("sec{number}").as_str()) else {
+                continue;
+            };
+            let expected = if section < 0xff00 || table == "-s" {
+                section.to_string()
+            } else {
+                "RSV[0xffff]".to_string()
+            };
+            high += usize::from(section >= 0xff00);
+            assert_eq!(fields[6], expected, "{out}: {line}");
+        }
+        assert!(high > 0, "{out}: no symbol past SHN_LORESERVE");
+    }
+}
+
 #[test]
 fn relocatable_output_keeps_init_priority_section_names() {
     if !elf_x86_64_host() || !glibc_static_available() {

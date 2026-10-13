@@ -116,12 +116,14 @@ fn empty_segment(flags: u32, pos: usize) -> Segment {
 /// `order` (plus the null header), or — for a section with no header of its
 /// own, emptied out or lying inside another — the allocated section around
 /// or below its address, as ld moves the symbols of a section it removes.
-pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<u16> {
-    let mut indices = vec![0u16; outsecs.len()];
+/// Past 65279 sections an index no longer fits `st_shndx`: see
+/// `bald_layout_placement::symbol_section`.
+pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<u32> {
+    let mut indices = vec![0u32; outsecs.len()];
     for (position, &section) in order.iter().enumerate() {
-        indices[section.index()] = u16::try_from(position + 1).unwrap_or(u16::MAX);
+        indices[section.index()] = u32::try_from(position + 1).unwrap_or(u32::MAX);
     }
-    let mut by_addr: Vec<(u64, u64, u16)> = order
+    let mut by_addr: Vec<(u64, u64, u32)> = order
         .iter()
         .map(|&s| (&outsecs[s.index()], indices[s.index()]))
         .filter(|(o, _)| o.flags & SHF_ALLOC != 0)

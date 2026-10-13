@@ -33,6 +33,20 @@ pub const fn sym_size(arch: bald_elf_types::Arch) -> u64 {
     if arch.is_32bit() { 16 } else { 24 }
 }
 
+/// The `st_shndx` of a symbol in the section with header index `index`,
+/// paired with what its `.symtab_shndx` entry holds: the index itself, or
+/// `SHN_XINDEX` and the index for one past `SHN_LORESERVE`, whose values
+/// are reserved. A static symbol record carries the pair as its `st_shndx`
+/// and, until the table is written and names it, its `st_name`; `.dynsym`
+/// has no such table and takes `SHN_XINDEX` alone, as lld writes it.
+#[inline]
+pub fn symbol_section(index: u32) -> (u16, u32) {
+    match u16::try_from(index) {
+        Ok(shndx) if shndx < bald_elf_types::SHN_LORESERVE => (shndx, index),
+        _ => (bald_elf_types::SHN_XINDEX, index),
+    }
+}
+
 /// Either a real output section or a non-output placement state.
 ///
 /// A transparent wrapper keeps `Placement` ABI- and cache-identical while

@@ -493,6 +493,7 @@ fn claim_veneers<'link>(
         if let Some(veneer) = veneers.get(name) {
             sym.st_value = veneer.st_value;
             sym.st_shndx = veneer.st_shndx;
+            sym.st_name = veneer.st_name;
             sym.st_size = veneer.st_size;
             claimed.insert(*name);
         }

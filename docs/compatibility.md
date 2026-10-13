@@ -237,6 +237,10 @@ their own sections below.
   without shared libraries (every `-static` one), which has no `.dynsym`:
   it roots nothing for `--gc-sections` and keeps no LTO definition. A
   static PIE honours it.
+- Past 65,279 output sections, `-r` and final links alike use extended
+  section numbering: a `.symtab` symbol in a higher section says
+  SHN_XINDEX and `.symtab_shndx` holds its index; `.dynsym`, which has no
+  such table, says SHN_XINDEX alone, as lld writes it.
 - Shared libraries (`-shared`): DT_SONAME, transitive DT_NEEDED, weak imports
   bound to 0. Exports are interposable by default (LD_PRELOAD and cross-DSO
   overrides behave as with GNU ld). `-Bsymbolic`/`-Bsymbolic-functions`
