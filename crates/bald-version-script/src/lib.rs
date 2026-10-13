@@ -204,15 +204,17 @@ impl VersionScript {
         if self.nodes.len() > 1 && self.nodes.iter().any(|node| node.name.is_none()) {
             return Err("anonymous version tag cannot be combined with other version tags".into());
         }
-        for (index, node) in self.nodes.iter().enumerate() {
-            let earlier = &self.nodes[..index];
-            let named = |name: &str| earlier.iter().any(|n| n.name.as_deref() == Some(name));
-            if let Some(name) = node.name.as_deref().filter(|name| named(name)) {
+        // The names of the nodes so far, so each check is a lookup rather
+        // than a scan: scripts with tens of thousands of nodes exist.
+        let mut earlier: FxHashSet<&str> = FxHashSet::default();
+        for node in &self.nodes {
+            if let Some(name) = node.name.as_deref().filter(|name| earlier.contains(name)) {
                 return Err(format!("duplicate version tag `{name}'").into());
             }
-            if let Some(parent) = node.parent.as_deref().filter(|parent| !named(parent)) {
+            if let Some(parent) = node.parent.as_deref().filter(|p| !earlier.contains(p)) {
                 return Err(format!("unable to find version dependency `{parent}'").into());
             }
+            earlier.extend(node.name.as_deref());
         }
         // A pattern's identity: its text, wildcard-ness and language. GNU ld
         // compares each node with the nodes before it, so a name may be
@@ -823,5 +825,28 @@ mod tests {
         // Readers reuse the remembered answer; another table ignores it.
         assert_eq!(vs.classify_global(&globals, 1, b"a", false), None);
         assert_eq!(vs.classify_global(&[0u8; 2], 1, b"a", false), node(0));
+    }
+
+    #[test]
+    fn many_chained_nodes_validate_quickly() {
+        // Each node names the one before it; the checks once scanned every
+        // earlier node, which took seconds at this size.
+        let count = 50_000;
+        let mut text = String::from("V0 { global: s0; };\n");
+        for i in 1..count {
+            text.push_str(&format!("V{i} {{ global: s{i}; }} V{};\n", i - 1));
+        }
+        let start = std::time::Instant::now();
+        let vs = VersionScript::parse(&text).unwrap();
+        assert_eq!(vs.nodes.len(), count);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        text.push_str("V7 { global: dup; };\n");
+        let error = VersionScript::parse(&text).unwrap_err().to_string();
+        assert!(error.contains("duplicate version tag `V7'"), "{error}");
+        let error = VersionScript::parse("A { } B;").unwrap_err().to_string();
+        assert!(
+            error.contains("unable to find version dependency `B'"),
+            "{error}"
+        );
     }
 }
