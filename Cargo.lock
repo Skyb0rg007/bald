@@ -5558,6 +5558,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-io",
  "bald-output-patch-validate",
+ "bald-sha256",
  "bald-x86-features",
  "bytemuck",
  "memmap2",

@@ -557,7 +557,10 @@ pub fn validate_patch_plan<'a>(
                 .context("build-id descriptor offset exceeds address space")?;
             let len =
                 usize::try_from(descriptor.len).context("build-id length exceeds address space")?;
-            if len == 0 || len > bald_layout_types::BUILD_ID_LEN {
+            if len == 0
+                || (len > bald_layout_types::BUILD_ID_LEN
+                    && len != bald_layout_types::SHA256_BUILD_ID_LEN)
+            {
                 anyhow::bail!("invalid build-id descriptor length");
             }
             let end = checked_end(start, len, map.len(), "build-id descriptor")?;

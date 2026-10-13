@@ -218,7 +218,7 @@ fn add_gdb_index_in_place(
             .with_context(|| format!("cannot update the ELF header in {}", output.display()))?;
     }
     if let Some(build_id) = build_id {
-        let (descriptor, len) = (build_id.descriptor as u64, build_id.len);
+        let descriptor = build_id.descriptor as u64;
         // SAFETY: as above; every write to the file is finished.
         let image = unsafe { memmap2::MmapOptions::new().map(&file) }
             .with_context(|| format!("cannot map {} to rehash it", output.display()))?;
@@ -227,7 +227,7 @@ fn add_gdb_index_in_place(
         drop(image);
         file.seek(SeekFrom::Start(descriptor))
             .context("cannot seek to the build ID")?;
-        file.write_all(&digest[..len])
+        file.write_all(&digest)
             .with_context(|| format!("cannot update the build ID in {}", output.display()))?;
     }
     Ok(())

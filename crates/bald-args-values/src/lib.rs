@@ -239,8 +239,12 @@ pub fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
                 .collect();
             Some(BuildId::Hex(bytes))
         }
-        // sha1 / fast / tree / anything else: a 20-byte content hash.
-        _ => Some(BuildId::Hash(20)),
+        // lld's lengths: its `tree` is sha1, and `fast` an 8-byte hash.
+        "sha1" | "tree" => Some(BuildId::Hash(20)),
+        "fast" => Some(BuildId::Hash(8)),
+        // As mold: a real SHA-256 of the output.
+        "sha256" => Some(BuildId::Hash(32)),
+        other => bail!("unknown --build-id style: {other}"),
     })
 }
 

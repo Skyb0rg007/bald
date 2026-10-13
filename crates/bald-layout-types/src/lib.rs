@@ -977,3 +977,6 @@ pub struct Layout<'link> {
 
 /// Length of the build-id descriptor in bytes (160-bit, like GNU ld's sha1).
 pub const BUILD_ID_LEN: usize = 20;
+
+/// `--build-id=sha256`'s descriptor, a real SHA-256 of the output.
+pub const SHA256_BUILD_ID_LEN: usize = 32;

@@ -293,7 +293,10 @@ their own sections below.
   `--defsym name=value` (and a `--just-symbols` definition) is exported as
   `SHN_ABS` the same way, as GNU ld does.
 - `-z relro`, `-z now` (PT_GNU_RELRO, in static executables too, with the TLS
-  template `.tdata` leading the region as in GNU ld and lld), `--build-id`,
+  template `.tdata` leading the region as in GNU ld and lld), `--build-id`
+  (`sha1`/`tree` 20 bytes, `md5` and `uuid` 16, `fast` 8 as in lld, `0x...`,
+  and `sha256` a real SHA-256 as in mold; another style is an error, as in
+  lld),
   `-z defs`/`--no-undefined`, `-init`/`-fini`, `-z max-page-size`.
 - Under `--gc-sections` a name only collected code referenced is no import:
   it stays out of `.dynsym`, and an `--as-needed` library nothing live uses

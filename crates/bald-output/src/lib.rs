@@ -241,7 +241,8 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     let boundary_chunk = symtab_off as usize / DIGEST_CHUNK;
     let hash_id = boundary_chunk > 1
         && layout.metadata.build_id.as_ref().is_some_and(|metadata| {
-            matches!(&metadata.value, bald_args_elf::BuildId::Hash(_))
+            matches!(&metadata.value, bald_args_elf::BuildId::Hash(n)
+                if *n <= bald_layout_types::BUILD_ID_LEN)
                 && !layout.sections.outsecs[metadata.section.index()].is_nobits()
         })
         && rayon::current_num_threads() >= 8
@@ -496,7 +497,12 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
         bald_args_elf::BuildId::Hash(_) => bald_cache_metadata_types::BuildIdKind::Hash,
         _ => bald_cache_metadata_types::BuildIdKind::Hex,
     };
-    let descriptor_len = build_id.len().min(bald_layout_types::BUILD_ID_LEN);
+    let sha256 = build_id.verbatim().is_none() && build_id.len() > bald_layout_types::BUILD_ID_LEN;
+    let descriptor_len = if sha256 {
+        build_id.len()
+    } else {
+        build_id.len().min(bald_layout_types::BUILD_ID_LEN)
+    };
     cache::record_build_id(
         cache,
         bald_cache_metadata_types::BuildIdRecord::new(
@@ -508,6 +514,18 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
     match build_id.verbatim() {
         Some(bytes) => {
             out[descriptor..descriptor + bytes.len()].copy_from_slice(bytes);
+        }
+        // SHA-256 is one serial pass over the finished image.
+        None if sha256 => {
+            let digest = bald_output_patch::build_id_bytes(out, descriptor_len);
+            if let Some(retain) = retain {
+                let _ = retain.set(bald_output_patch::RetainedBuildId {
+                    partials: Vec::new(),
+                    descriptor,
+                    len: descriptor_len,
+                });
+            }
+            out[descriptor..descriptor + descriptor_len].copy_from_slice(&digest);
         }
         None => {
             let chunks = out.len().div_ceil(DIGEST_CHUNK);
