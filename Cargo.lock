@@ -8260,6 +8260,7 @@ dependencies = [
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-shared",
+ "hashbrown 0.15.5",
  "rayon",
 ]
 

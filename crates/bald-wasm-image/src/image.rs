@@ -97,6 +97,18 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         weak_start,
     } = input;
     let resolution_cache = resolution_cache.freeze();
+    // PIC imports __memory_base, __table_base and a used __stack_pointer
+    // from env; other links define the linker's globals after the imports.
+    let synthetic_global_indices: hashbrown::HashMap<String, u64> = (global_imports.iter())
+        .enumerate()
+        .filter(|(_, import)| import.module == "env")
+        .map(|(index, import)| (import.name.to_owned(), index as u64))
+        .chain(
+            synthetic_global_ids
+                .iter()
+                .map(|(name, &id)| (name.clone(), global_imports.len() as u64 + u64::from(id))),
+        )
+        .collect();
     let patcher = bald_wasm_image_patch::Context {
         opts,
         objects,
@@ -116,6 +128,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         weak_start,
         tls_id,
         signature_stub_ids: &signature_stub_ids,
+        synthetic_global_indices: &synthetic_global_indices,
     };
     let resolve = |r| patcher.resolve(r);
     let mut compressed_bodies = Vec::new();

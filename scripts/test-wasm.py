@@ -4076,6 +4076,25 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                 if seen[0] is not None:
                     self.assertIn('__stack_pointer:global', seen[0])
 
+    def test_debug_frame_base_names_the_stack_pointer(self):
+        # Every function's frame base names __stack_pointer, including one
+        # from an object whose code never uses the stack: that reference is
+        # not live, but must not fall back to its addend (global 0) when
+        # the stack pointer is another global, here a PIC import after the
+        # base globals.
+        leaf = self.obj('fb_leaf', 'int g; int leaf(void) { return g + 1; }', '-g', '-fPIC')
+        framed = self.obj('fb_framed', 'int frame(int i) { volatile char b[64]; b[i] = i; return b[i]; }',
+                          '-g', '-fPIC')
+        out = self.link([leaf, framed], '--shared', '--export-all')
+        imports = json.loads(run(NODE, '-e', 'console.log(JSON.stringify(WebAssembly.Module.imports('
+                                 'new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))'
+                                 ').filter(i => i.kind == "global").map(i => i.name)))', out).stdout)
+        stack_pointer = imports.index('__stack_pointer')
+        self.assertNotEqual(stack_pointer, 0)
+        bases = re.findall(r'DW_AT_frame_base\s+\(DW_OP_WASM_location 0x3 (0x[0-9a-f]+)',
+                           run('llvm-dwarfdump', '--debug-info', out).stdout)
+        self.assertEqual([int(base, 16) for base in bases], [stack_pointer] * 2)
+
     def test_memory64_data_function_pointers_and_stack(self):
         self.node_flags = MEMORY64_NODE_FLAGS
         a = self.obj('a', '''
