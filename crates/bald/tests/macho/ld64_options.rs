@@ -1825,3 +1825,41 @@ fn objc_image_info_is_merged() {
     let error = ld64_link_err(&t, &[&swift, &other_swift, &main, &stub], &[]);
     assert!(error.contains("Swift version mismatch"), "{error}");
 }
+
+/// Order-file lines may name an architecture and an object before the
+/// symbol; only those prefixes are skipped, so `-[Foo bar:]`-style names
+/// keep their colons, as ld64.lld reads them.
+#[test]
+fn order_file_prefixes() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let main = t.cc(
+        "main.c",
+        "int a(void) { return 1; }\nint b(void) { return 2; }\nint c(void) { return 3; }\n\
+         int m(void) __asm__(\"-[Foo bar:]\");\nint m(void) { return 4; }\n\
+         int main(void) { return a() + b() + c() + m(); }",
+    );
+    let order = t.path("order.txt");
+    std::fs::write(
+        &order,
+        "x86_64:_b\n-[Foo bar:]\narm64:main.o:_c\nlib.a(x.o):_a\n",
+    )
+    .unwrap();
+    let (exe, output) = ld64_link(
+        &t,
+        "arm64",
+        "a.out",
+        &[&main, &stub],
+        &["-order_file", order.to_str().unwrap()],
+    );
+    assert_success(&output, "bald");
+    let symbols = symbol_table(&std::fs::read(exe).unwrap());
+    let [a, b, c, m] = ["_a", "_b", "_c", "-[Foo bar:]"].map(|name| {
+        (symbols.iter())
+            .find(|symbol| symbol.name == name)
+            .map(|symbol| symbol.n_value)
+            .unwrap()
+    });
+    assert!(m < c && c < a && a < b, "{m:#x} {c:#x} {a:#x} {b:#x}");
+}
