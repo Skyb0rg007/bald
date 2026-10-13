@@ -2036,6 +2036,46 @@ fn i386_gotoff_references_to_ifuncs_agree_with_data_or_are_refused() {
     }
 }
 
+/// A PC-relative reference to the image's own IFUNC can likewise only be
+/// its `.iplt` stub, while a PIC image's data words take the resolver's
+/// answer: refused there, as by GNU ld, for every width.
+#[test]
+fn i386_pc_relative_references_to_ifuncs_are_refused_in_pic() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    for (rtype, word) in [
+        ("R_386_PC32", ".long"),
+        ("R_386_PC16", ".word"),
+        ("R_386_PC8", ".byte"),
+    ] {
+        let mut t = T::new();
+        t.cc(
+            "ifunc.s",
+            &format!(
+                ".text\n.globl _start\n_start: ret\n\
+                 .globl ifn\n.hidden ifn\n.type ifn, @gnu_indirect_function\nifn: ret\n\
+                 .data\n.long ifn\n{word} ifn - .\n"
+            ),
+            true,
+        );
+        // A narrower field cannot reach `.iplt` from `.data` at all.
+        if word == ".long" {
+            t.link_ok("fixed", &["-static"]);
+        }
+        for kind in ["-pie", "-shared"] {
+            let (_, out) = t.link("pic", &[kind]);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success()
+                    && stderr.contains(&format!("{rtype} against STT_GNU_IFUNC symbol `ifn`")),
+                "{kind}: {stderr}"
+            );
+        }
+    }
+}
+
 /// Non-PIC code calls an import with a plain R_386_PC32, which in an
 /// executable lands on a PLT entry. A PIE's PLT entries jump through %ebx,
 /// which only PIC callers set up, so the program would crash (bald used to

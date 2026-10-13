@@ -999,9 +999,9 @@ writable data, as with GNU ld; only an executable's read-only reference gets
 a canonical PLT entry or a copy. For the same reason a PIC image's pointer
 to its own IFUNC, in data or in a GOT slot, is the resolver's answer
 (`R_386_IRELATIVE` at the word; a GOT load reuses the `.igot` slot), as with
-GNU ld, rather than the canonical `.iplt` stub; an `R_386_GOTOFF` to it,
-which only the stub could satisfy, is refused there, as by GNU ld (lld
-makes the stub the address everywhere). Non-PIC code's PC-relative
+GNU ld, rather than the canonical `.iplt` stub; an `R_386_GOTOFF` or
+`R_386_PC32`/`PC16`/`PC8` to it, which only the stub could satisfy, is
+refused there, as by GNU ld (lld makes the stub the address everywhere). Non-PIC code's PC-relative
 (`R_386_PC32`/`PC16`/`PC8`) or `R_386_GOTOFF` reference to a shared library's
 function is refused in a PIE ("symbol 'f' cannot be preempted; recompile with
 -fPIE", as by lld), since the PLT entry it would land on needs %ebx; GNU ld,

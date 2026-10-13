@@ -51,11 +51,12 @@ fn narrow_pic_error(obj: &ObjectFile, rtype: u32, si: usize) -> anyhow::Error {
 
 #[cold]
 #[inline(never)]
-fn gotoff_ifunc_error(s: Site<'_>) -> anyhow::Error {
+fn relative_ifunc_error(s: Site<'_>, rtype: u32) -> anyhow::Error {
     bald_error::unsupported(format!(
-        "{}: relocation R_386_GOTOFF against STT_GNU_IFUNC symbol `{}` isn't supported in a \
+        "{}: relocation {} against STT_GNU_IFUNC symbol `{}` isn't supported in a \
          position-independent output",
         s.cx.obj.name,
+        bald_elf_i386::rtype_name(rtype),
         s.symbol_name()
     ))
 }
@@ -116,16 +117,16 @@ impl RelocScan for I386 {
                 ));
             }
             R_386_TLS_LE | R_386_TLS_LE_32 => s.local_exec(bald_elf_i386::rtype_name)?,
-            // A GOT-relative address of this image's own IFUNC can only be
-            // its `.iplt` stub, which in a PIC image jumps through %ebx, so
-            // its words take the resolver's answer instead and the two
-            // would differ: refused, as by GNU ld.
-            R_386_GOTOFF
+            // A PC- or GOT-relative address of this image's own IFUNC can
+            // only be its `.iplt` stub, which in a PIC image jumps through
+            // %ebx, so its words take the resolver's answer instead and the
+            // two would differ: refused, as by GNU ld.
+            R_386_GOTOFF | R_386_PC32 | R_386_PC16 | R_386_PC8
                 if s.cx.common.pic
                     && ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target())
                         .is_some() =>
             {
-                return Err(gotoff_ifunc_error(*s));
+                return Err(relative_ifunc_error(*s, rtype));
             }
             R_386_SIZE32 => out.size_word(s),
             // Relative to the PC, or to the GOT, which moves with the image
