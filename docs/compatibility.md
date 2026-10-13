@@ -1048,6 +1048,10 @@ its address.
   diagnostics.
 - `-demangle` applies to undefined and duplicate C++ symbols in final and
   partial links.
+- Text stubs (`.tbd`) are read in TAPI versions 1 to 4 (YAML) and 5 (JSON).
+  The exports of a stub's inlined libraries bind to the stub's own install
+  name, which re-exports them; ld64.lld binds them to the inlined library
+  and loads it too.
 - An input renamed with identical bytes null-links only when the debug map
   does not name it; one whose `N_OSO` (or `N_SO`) path the output holds is
   relinked so the debug map names the new path, as ld64 writes it.

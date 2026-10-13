@@ -1529,3 +1529,50 @@ fn export_patterns_are_globs() {
         ["_a_fx", "_a_fxy", "_bar_one"]
     );
 }
+
+/// A TBD version 5 stub is JSON: its install name, versions and exports
+/// (including an inlined library's) link like the YAML forms'.
+#[test]
+fn json_text_stubs_link() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let tbd = t.path("libv5.tbd");
+    std::fs::write(
+        &tbd,
+        r#"{
+  "tapi_tbd_version": 5,
+  "main_library": {
+    "target_info": [ { "target": "arm64-macos" }, { "target": "x86_64-macos" } ],
+    "install_names": [ { "name": "/usr/lib/libv5.dylib" } ],
+    "current_versions": [ { "version": "1.2.3" } ],
+    "compatibility_versions": [ { "version": "1.1" } ],
+    "reexported_libraries": [ { "names": [ "/usr/lib/libv5inner.dylib" ] } ],
+    "exported_symbols": [ { "data": { "global": [ "_v5_data" ] }, "text": { "global": [ "_v5_fn" ] } } ]
+  },
+  "libraries": [ {
+    "install_names": [ { "name": "/usr/lib/libv5inner.dylib" } ],
+    "exported_symbols": [ { "text": { "global": [ "_v5_inner" ] } } ]
+  } ]
+}"#,
+    )
+    .unwrap();
+    let main = t.cc(
+        "main.c",
+        "extern int v5_fn(void), v5_inner(void), v5_data;\n\
+         int main(void) { return v5_fn() + v5_inner() + v5_data; }",
+    );
+    let (path, output) = ld64_link(&t, "arm64", "a.out", &[&main, &tbd, &stub], &[]);
+    assert_success(&output, "bald");
+    let headers = private_headers(&path);
+    assert!(headers.contains("/usr/lib/libv5.dylib"), "{headers}");
+    assert!(
+        headers.contains("current version 1.2.3")
+            && headers.contains("compatibility version 1.1.0"),
+        "{headers}"
+    );
+    let fixups = fixups_text(&path);
+    for name in ["_v5_fn", "_v5_inner", "_v5_data"] {
+        assert!(fixups.contains(name), "{name}: {fixups}");
+    }
+}

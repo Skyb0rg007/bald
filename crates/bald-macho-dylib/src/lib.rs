@@ -6,6 +6,8 @@ use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 use std::path::Path;
 
+mod tbd_v5;
+
 use bald_macho_fat::{fat_slice, is_fat};
 use bald_macho_read::{array_bounds, filetype, load_commands, read_at, validate_string_table};
 use bald_macho_types::{
@@ -325,7 +327,7 @@ pub fn is_tbd(data: &[u8]) -> bool {
     let Ok(s) = std::str::from_utf8(head) else {
         return false;
     };
-    s.trim_start().starts_with("--- !tapi-tbd")
+    s.trim_start().starts_with("--- !tapi-tbd") || tbd_v5::is_json_tbd(data)
 }
 
 pub fn parse_tbd_bytes(
@@ -550,6 +552,9 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> Result<MachoDylib> {
+    if tbd_v5::is_json_tbd(text.as_bytes()) {
+        return tbd_v5::parse::<EXPORTS>(text, arch, keep);
+    }
     // v4 targets are "<arch>-<platform>"; v2/v3 archs are bare arch names.
     let arch_matches = |entries: &str| -> bool {
         match arch {
