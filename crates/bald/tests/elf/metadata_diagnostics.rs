@@ -765,6 +765,25 @@ fn no_documented_option_of_another_linker_is_an_unknown_flag() {
     assert!(checked > 100, "only {checked} options checked");
 }
 
+/// gold's `--debug` and the driver's `-fuse-ld` take a separate value,
+/// which is not an input file.
+#[test]
+fn compatibility_options_consume_their_separate_values() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("cv.s", ".globl _start\n_start:\n ret\n", &[]);
+    for args in [["--debug", "files"], ["-fuse-ld", "gold"]] {
+        let (_, out) = t.link(&args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 /// GNU ld's ELF emulations know none of its PE emulation's options: an
 /// ELF link refuses `--dynamicbase` and its kind by name.
 #[test]
