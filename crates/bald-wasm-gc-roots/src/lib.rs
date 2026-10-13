@@ -328,15 +328,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     if opts.shared_memory && opts.export_all {
         runtime_exports.extend(runtime_names.map(str::to_owned));
     }
-    let mut queue: Vec<Ref> = exports
-        .values()
-        .copied()
-        .chain(
-            opts.undefined
-                .iter()
-                .filter_map(|name| defs.get(name.as_str()).copied()),
-        )
-        .collect();
+    // As in wasm-ld, -u only extracts archive members: it does not keep the
+    // symbol alive for garbage collection.
+    let mut queue: Vec<Ref> = exports.values().copied().collect();
     let dtors = defs.get("__wasm_call_dtors").copied();
     if let Some(r) = dtors {
         ensure!(

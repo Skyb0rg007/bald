@@ -1702,6 +1702,20 @@ helper:
         run(AR, 'rcs', archive, d, c, b)
         self.compare([a, archive], ['--export=result'], 'e.result()', 42)
 
+    def test_undefined_option_extracts_without_rooting(self):
+        # As in wasm-ld, -u NAME extracts the archive member that defines
+        # NAME but does not keep NAME alive for garbage collection.
+        caller = self.obj('u_caller', 'int result(void) { return 42; }')
+        member = self.obj('u_member', 'int helper(void) { return 7; } '
+            '__attribute__((export_name("extracted"))) int extracted(void) { return 21; }')
+        archive = self.dir/'u.a'
+        run(AR, 'rcs', archive, member)
+        for inputs in ([caller, archive], [caller, member]):
+            for linker in (BINARY, LLD):
+                out = self.link(inputs, '--export=result', '-u', 'helper', linker=linker)
+                self.assertEqual(self.execute(out, '[e.result(), e.extracted()]'), [42, 21], (linker, inputs))
+                self.assertNotIn('helper', self.function_names(out).values(), (linker, inputs))
+
     def test_archive_member_order_with_multiple_unresolved_symbols(self):
         caller = self.obj('caller', 'extern int a(void),b(void),chosen(void); int result(void){return a()+b()+chosen();}')
         a = self.obj('first', '__attribute__((weak,noinline)) int chosen(void){return 21;} int a(void){return 21;}')

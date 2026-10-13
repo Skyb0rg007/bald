@@ -242,7 +242,8 @@ are rejected. Dynamic TLS requires `--shared-memory`.
 - Imported or exported memory; imported, exported or growable table32/table64
   function tables; table base; stack-first layout; explicit stack, data and heap
   bounds; linker-defined layout and section boundary symbols.
-- Explicit, conditional and dynamic exports; forced archive references;
+- Explicit, conditional and dynamic exports; forced archive references (`-u`
+  extracts a member but, as in wasm-ld, does not keep the symbol alive);
   Emscripten JS stub dependencies and `EM_JS`; Rust `.rlib` metadata; Clang
   and Rust driver argument conventions.
 - Full LTO and ThinLTO, including mixed native/bitcode archives, LLVM backend
