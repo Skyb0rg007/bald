@@ -315,6 +315,7 @@ pub fn load<'link>(
         pe_args.lto_cache.clone(),
         llvm_options,
         pe_args.lto_adapter.clone(),
+        !pe_args.lld_link,
     );
     let mut command_directives = pe_args.directives.clone();
     if let Some(definition) = &module_definition {

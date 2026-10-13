@@ -48,6 +48,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         cache: Option<PathBuf>,
         backend: &[String],
         worker: Option<PathBuf>,
+        mingw: bool,
     ) -> Self {
         Self {
             context,
@@ -58,7 +59,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             generated_data: Default::default(),
             selected_native: Vec::new(),
             visible: Default::default(),
-            comdats: Default::default(),
+            comdats: crate::comdat::Selection {
+                mingw,
+                ..Default::default()
+            },
             session: None,
             inputs: FxHashMap::default(),
             summaries: FxHashMap::default(),

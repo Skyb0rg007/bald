@@ -27,7 +27,7 @@ pub fn plan_with_security_timed<'a>(
             objects.iter().map(comdat_info).collect::<Result<_>>()?
         };
     phase("pe-comdat-info");
-    let mut comdat_kept = select_comdats(objects, &comdat_info)?;
+    let mut comdat_kept = select_comdats(objects, &comdat_info, !discovery.lld_link)?;
     phase("pe-comdat-select");
     // What selection kept, to tell collected COMDATs from rejected ones.
     let selected = gc.is_some().then(|| comdat_kept.clone());

@@ -9,6 +9,8 @@ use std::collections::VecDeque;
 #[derive(Default)]
 pub struct Selection {
     pub native: FxHashMap<usize, VecDeque<Vec<Option<bool>>>>,
+    /// A GNU-style (MinGW) link: see `select_comdats`.
+    pub mingw: bool,
 }
 impl Selection {
     pub fn select(
@@ -32,7 +34,7 @@ impl Selection {
             .iter()
             .map(comdat_info)
             .collect::<Result<Vec<_>>>()?;
-        let kept = select_comdats(&objects, &roles)?;
+        let kept = select_comdats(&objects, &roles, self.mingw)?;
         self.native.clear();
         for (i, object) in native.iter().enumerate() {
             self.native

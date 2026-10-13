@@ -1204,7 +1204,10 @@ ones, from COFF objects, import libraries and static archives.
   `.refptr` pointers). Auto-import links reuse unchanged outputs and rebuild
   after input changes.
 - **COMDAT** selection `ANY`, `NODUPLICATES`, `SAME_SIZE`, `EXACT_MATCH`,
-  `LARGEST`; associative `.pdata`/`.xdata` follow the leader.
+  `LARGEST`; associative `.pdata`/`.xdata` follow the leader. Mixed `ANY`
+  and `LARGEST` copies merge as `LARGEST`, as lld-link merges them; a
+  GNU-style link also merges `SAME_SIZE` with `ANY` (GCC's and clang's
+  typeinfo) as `ANY`, as lld's MinGW mode does.
 - **GC.** `--gc-sections` (`/OPT:REF`) drops unreachable COMDAT code and data
   with their unwind and debug contributions. Entry points, exports,
   `/INCLUDE` roots and TLS metadata stay live.
