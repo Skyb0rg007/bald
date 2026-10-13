@@ -5,11 +5,18 @@ use bald_args_state::ParseState;
 use std::path::{Path, PathBuf};
 
 /// For an lld-link-style link, before side-output paths are derived from the
-/// output's: without `/OUT`, the output is named after the first input
-/// (`main.obj` links `main.exe`), and a DLL gets an import library beside it
-/// unless `/NOIMPLIB` is given.
+/// output's: without `/OUT`, the output is named after the first input, in
+/// the working directory (`dir/main.obj` links `main.exe`, or `main.sys`
+/// with `/DRIVER`), and a DLL gets an import library beside it unless
+/// `/NOIMPLIB` is given.
 pub fn apply(state: &mut ParseState<'_>) {
-    let extension = if state.common.shared { "dll" } else { "exe" };
+    let extension = if state.common.shared {
+        "dll"
+    } else if state.pe.driver {
+        "sys"
+    } else {
+        "exe"
+    };
     if state.common.output == Path::new("a.out")
         && let Some(first) = state
             .input
@@ -20,7 +27,10 @@ pub fn apply(state: &mut ParseState<'_>) {
                 _ => None,
             })
     {
-        state.common.output = first.with_extension(extension);
+        let mut name = first.file_stem().unwrap_or_default().to_owned();
+        name.push(".");
+        name.push(extension);
+        state.common.output = name.into();
     }
     if state.common.shared && !state.pe.no_implib && state.pe.out_implib.is_none() {
         state.pe.out_implib = Some(state.common.output.with_extension("lib"));
@@ -57,15 +67,21 @@ mod tests {
     #[test]
     fn output_and_import_library_follow_lld_link() {
         let mut state = ParseState::default();
-        state.input.push_file("dir/first.obj");
+        state.input.push_file("dir/first.o.obj");
         state.input.push_file("second.obj");
         state.common.shared = true;
         apply(&mut state);
-        assert_eq!(state.common.output, Path::new("dir/first.dll"));
+        assert_eq!(state.common.output, Path::new("first.o.dll"));
         assert_eq!(
             state.pe.out_implib.as_deref(),
-            Some(Path::new("dir/first.lib"))
+            Some(Path::new("first.o.lib"))
         );
+
+        let mut state = ParseState::default();
+        state.input.push_file("dir/kernel.obj");
+        state.pe.driver = true;
+        apply(&mut state);
+        assert_eq!(state.common.output, Path::new("kernel.sys"));
 
         let mut state = ParseState::default();
         state.input.push_file("main.obj");
