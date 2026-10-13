@@ -348,12 +348,19 @@ fn tar_append(tar: &mut Vec<u8>, name: &str, data: &[u8]) {
         header(tar, rest, prefix, data.len(), b'0');
     } else {
         // GNU long name: the name is the payload of an 'L' record, and the
-        // real header follows with a truncated stand-in.
+        // real header follows with a truncated stand-in, cut on a character
+        // boundary so a non-ASCII path cannot split a UTF-8 sequence.
         let mut long = name.as_bytes().to_vec();
         long.push(0);
         header(tar, "././@LongLink", "", long.len(), b'L');
         body(tar, &long);
-        header(tar, &name[..100], "", data.len(), b'0');
+        header(
+            tar,
+            &name[..name.floor_char_boundary(100)],
+            "",
+            data.len(),
+            b'0',
+        );
     }
     body(tar, data);
 }
@@ -398,5 +405,17 @@ mod tests {
         };
         let stored = stored_path(Path::new("missing/../gone.o"), &cwd);
         assert!(stored.ends_with("gone.o"), "{stored}");
+    }
+
+    #[test]
+    fn long_non_ascii_names_use_a_gnu_long_name_record() {
+        // No '/' to split at, and a multi-byte character straddles byte 100.
+        let name = format!("{}{}", "a".repeat(99), "é".repeat(80));
+        let mut tar = Vec::new();
+        tar_append(&mut tar, &name, b"data");
+        assert_eq!(&tar[..13], b"././@LongLink");
+        assert_eq!(&tar[512..512 + name.len()], name.as_bytes());
+        let stand_in = &tar[1024..1124];
+        assert_eq!(stand_in, format!("{}\0", "a".repeat(99)).as_bytes());
     }
 }
