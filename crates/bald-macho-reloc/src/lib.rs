@@ -12,7 +12,7 @@ use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_loh::{relocation_field, relocation_field32};
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{
-    RelocTargetContext, own_reloc_target, reloc_target, section_in_addr,
+    RelocTargetContext, check_literal_target, own_reloc_target, reloc_target, section_in_addr,
 };
 use bald_macho_types::{
     ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26,
@@ -329,6 +329,7 @@ pub fn apply_relocs_arm64(
                     section_in_addr(objects, oi, r)
                 };
                 let mut output = relocation_field(out, field, r.field_width(), &obj.name)?;
+                check_literal_target(objects, oi, r, i128::from(output.read_signed()))?;
                 // A 4-byte field's addend is signed, as lld reads it.
                 let implicit = output.read_signed().cast_unsigned().wrapping_sub(baseline);
                 let mut v = s.wrapping_add(implicit);
@@ -539,6 +540,7 @@ pub fn apply_relocs_x86_64(
                 // Non-extern fields hold the target's in-object address; rebase.
                 // A 4-byte field's addend is signed, as lld reads it.
                 let field_value = output.read_signed().cast_unsigned();
+                check_literal_target(objects, oi, r, i128::from(output.read_signed()))?;
                 let implicit = if r.is_extern() {
                     field_value // extern: addend is in the field
                 } else {
@@ -596,6 +598,7 @@ pub fn apply_relocs_x86_64(
                     let next_pc_in =
                         i128::from(sec.addr) + i128::from(r.r_address) + 4 + i128::from(extra);
                     let target_in = i128::from(addend) + next_pc_in;
+                    check_literal_target(objects, oi, r, target_in)?;
                     let sec_base = i128::from(section_in_addr(objects, oi, r));
                     let sec_out = i128::from(reloc_target(&target_context, oi, r)?);
                     let target_out = sec_out + (target_in - sec_base);

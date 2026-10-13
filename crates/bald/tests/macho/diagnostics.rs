@@ -644,6 +644,52 @@ fn section_based_got_relocation_is_an_error() {
     );
 }
 
+/// A section-based relocation into `__cstring` must point inside it: with
+/// the section's address moved past the string, ld64.lld refuses the
+/// object, where resolving it wrapped to an address before the section.
+/// x86-64 names a local label's section, both from a pointer and from
+/// `leaq`.
+#[test]
+fn section_based_literal_relocation_outside_the_section_is_an_error() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    for (kind, code, data) in [
+        ("unsigned", "retq", "_p: .quad L_str"),
+        ("signed", "leaq L_str(%rip), %rax\n retq", "_p: .quad 0"),
+    ] {
+        let o = t.cc_for(
+            "x86_64-apple-macos11",
+            &format!("cs-{kind}.s"),
+            &format!(
+                ".section __TEXT,__text\n.globl _main\n_main: {code}\n\
+                 .section __TEXT,__cstring,cstring_literals\n.asciz \"pad\"\n\
+                 L_str: .asciz \"hi\"\n.data\n.globl _p\n{data}\n"
+            ),
+        );
+        let flags = ["-static", "-e", "_main", "-arch", "x86_64"];
+        t.link_to_ok(&format!("cs-{kind}.out"), &[&o], &flags);
+        // section_64: the address follows the two 16-byte names.
+        let mut bytes = std::fs::read(&o).unwrap();
+        let header = (bytes.windows(10))
+            .position(|name| name == b"__cstring\0")
+            .expect("no __cstring header");
+        let addr = u64::from_le_bytes(bytes[header + 32..header + 40].try_into().unwrap());
+        bytes[header + 32..header + 40].copy_from_slice(&(addr + 0x100).to_le_bytes());
+        let bad = t.path(&format!("cs-bad-{kind}.o"));
+        std::fs::write(&bad, bytes).unwrap();
+        let (_, output) = t.link_to(&format!("cs-bad-{kind}.out"), &[&bad], &flags);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success()
+                && error.contains("(__cstring): offset is outside the section"),
+            "{kind}: a relocation before __cstring linked:\n{error}"
+        );
+    }
+}
+
 /// A 4-byte absolute field takes what fits 32 bits, signed on arm64 and
 /// unsigned on x86-64, as lld checks; anything else was truncated. Its
 /// addend is signed, so a small negative one still fits.
