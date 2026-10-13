@@ -926,6 +926,24 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                 p = run(linker, mode, '--no-entry', '--export-table', obj, '-o', self.dir/'table.wasm', ok=False)
                 self.assertIn('-shared/-pie is incompatible with --export-table', p.stderr, (mode, linker))
 
+    def test_shared_memory_default_maximum_matches_wasm_ld(self):
+        # Without --max-memory, wasm-ld fixes a non-PIC module's shared
+        # memory at its initial size and lets PIC output grow to the limit.
+        obj = self.obj('shared_max', 'int value = 42; int get(void) { return value; }',
+                       '-matomics', '-mbulk-memory')
+        pic = self.obj('shared_max_pic', 'int value = 42; int get(void) { return value; }',
+                       '-matomics', '-mbulk-memory', '-fPIC')
+        for source, flags, imported in [
+            (obj, [], False), (obj, ['--import-memory'], True), (obj, ['--initial-memory=262144'], False),
+            (pic, ['--pie', '--no-entry'], False), (pic, ['--shared'], True),
+        ]:
+            limits = [memory_limits(self.link([source], '--shared-memory', '--export=get', *flags,
+                                              linker=linker), imported)
+                      for linker in (BINARY, LLD)]
+            self.assertEqual(limits[0], limits[1], flags)
+            if source == obj:
+                self.assertEqual(limits[0][1], limits[0][2], flags)
+
     def dependency_names(self, path, subsection=2):
         raw=path.read_bytes();pos=9
         def leb():

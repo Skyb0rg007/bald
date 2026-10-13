@@ -271,14 +271,25 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     }
     let maximum = if opts.no_growable_memory {
         Some(initial)
+    } else if let Some(bytes) = opts.max_memory {
+        Some(bytes / page)
+    } else if opts.shared_memory {
+        // Shared memory needs a maximum. wasm-ld lets PIC output grow to the
+        // limit (16 GiB for memory64), and fixes anything else at its
+        // initial size, which must fit that limit too.
+        let limit = if memory64 {
+            (1u64 << 34) / page
+        } else {
+            max_pages
+        };
+        ensure!(
+            initial <= limit,
+            "initial memory too large, cannot be greater than {}",
+            limit.saturating_mul(page)
+        );
+        Some(if opts.pic() { limit } else { initial })
     } else {
-        opts.max_memory
-            .map(|n| n / opts.page_size)
-            .or(opts.shared_memory.then_some(if memory64 {
-                (1u64 << 34) / opts.page_size
-            } else {
-                max_pages
-            }))
+        None
     };
     ensure!(
         maximum.is_none_or(|n| n >= initial),
