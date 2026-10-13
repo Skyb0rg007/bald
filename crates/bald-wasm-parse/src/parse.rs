@@ -610,10 +610,10 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                         .data
                                         .get(index as usize)
                                         .context("invalid data symbol segment")?;
+                                    // Like LLVM's reader, bound only the offset:
+                                    // assembly may give a symbol a larger size.
                                     ensure!(
-                                        offset
-                                            .checked_add(size)
-                                            .is_some_and(|end| end <= d.bytes.len() as u64),
+                                        offset <= d.bytes.len() as u64,
                                         "data symbol out of bounds"
                                     );
                                 }

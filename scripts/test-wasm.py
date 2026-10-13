@@ -1869,6 +1869,16 @@ helper:
         a = self.obj('a', 'int value = 42;')
         self.compare([a], ['--export=value', '--initial-memory=196608'], '[new Int32Array(e.memory.buffer)[e.value.value/4], e.memory.buffer.byteLength]', [42, 196608])
 
+    def test_data_symbol_size_may_pass_its_segment(self):
+        # LLVM's reader bounds a data symbol's offset, not its size, and
+        # assembly can declare a size its segment does not hold.
+        source = self.dir/'sized.s'
+        source.write_text('.globl first,second\n.section .data,"",@\nfirst:\n.int32 7\n.size first,8\n'
+                          'second:\n.size second,4\n')
+        obj = source.with_suffix('.o')
+        run(CLANG, '--target=wasm32', '-c', source, '-o', obj)
+        self.compare([obj], ['--export=first', '--export=second'], 'e.second.value - e.first.value', 4)
+
     def test_default_entry_is_exported(self):
         a = self.obj('a', 'int _start(void) { return 42; }')
         out = self.dir / 'entry.wasm'
