@@ -183,6 +183,8 @@ pub const ARM64_RELOC_AUTHENTICATED_POINTER: u8 = 11;
 /// and lldb read them to find debug info in the original objects.
 pub const N_GSYM: u8 = 0x20;
 pub const N_FUN: u8 = 0x24;
+/// File-static data, named with its address.
+pub const N_STSYM: u8 = 0x26;
 /// Brackets one function in a debug map: `N_BNSYM` before its `N_FUN` pair
 /// and `N_ENSYM` after, both carrying the function's address. ld64's own
 /// reader needs them: it crashes on a `-r` output with `N_FUN` entries but

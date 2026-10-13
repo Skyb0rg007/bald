@@ -154,6 +154,36 @@ fn the_debug_map_names_thin_archive_members_by_their_stored_name() {
     );
 }
 
+/// File-static data gets an N_STSYM in the debug map, as ld64 and ld64.lld
+/// write it, and external data an N_GSYM: without the N_STSYM dsymutil
+/// drops the static variable from the dSYM.
+#[test]
+fn the_debug_map_names_static_data() {
+    if !bald_test_support_macho::macho::have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
+        return;
+    }
+    let sdk = Sdk::or_stand_in();
+    let t = Md::new();
+    let main = t.cc_with(
+        "m.c",
+        "static int svar = 5;\nint gvar = 6;\n\
+         int main(void){ return svar + gvar; }\n",
+        &["-g"],
+    );
+    let exe = t.link_to_ok("stsym.out", &[&main], &sdk.libs());
+    let partial = t.link_to_ok("stsym.o", &[&main], &["-r"]);
+    for image in [exe, partial] {
+        let stabs: Vec<(u8, String)> = symbol_table(&std::fs::read(&image).unwrap())
+            .into_iter()
+            .filter(|s| s.n_type & 0xe0 != 0)
+            .map(|s| (s.n_type, s.name))
+            .collect();
+        assert!(stabs.contains(&(0x26, "_svar".into())), "{stabs:?}");
+        assert!(stabs.contains(&(0x20, "_gvar".into())), "{stabs:?}");
+    }
+}
+
 #[test]
 fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions() {
     let Some(sdk) = native_sdk() else {

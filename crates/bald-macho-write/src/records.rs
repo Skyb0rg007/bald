@@ -8,7 +8,7 @@ use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
 use bald_macho_types::{
-    N_ABS, N_EXT, N_FUN, N_GSYM, N_OSO, N_PEXT, N_SECT, N_SO, N_WEAK_DEF, Nlist64,
+    N_ABS, N_EXT, N_FUN, N_GSYM, N_OSO, N_PEXT, N_SECT, N_SO, N_STSYM, N_WEAK_DEF, Nlist64,
     S_ATTR_PURE_INSTRUCTIONS,
 };
 
@@ -213,8 +213,14 @@ fn debug_section<'data>(
                 0,
                 end.saturating_sub(value),
             ));
-        } else if object.symbols[symbol_id.index()].is_ext() {
-            events.push(symbol(Name::Named(name), N_GSYM, output_section, address));
+        } else {
+            // File-static data is N_STSYM, so dsymutil keeps its variables.
+            let n_type = if object.symbols[symbol_id.index()].is_ext() {
+                N_GSYM
+            } else {
+                N_STSYM
+            };
+            events.push(symbol(Name::Named(name), n_type, output_section, address));
         }
     }
     Ok(())

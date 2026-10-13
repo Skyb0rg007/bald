@@ -14,10 +14,10 @@ use bald_macho_types::{
     ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, BuildVersionCommand, DysymtabCommand,
     LC_BUILD_VERSION, LC_DYSYMTAB, LC_LINKER_OPTION, LC_SEGMENT_64, LC_SYMTAB, MH_MAGIC_64,
     MH_OBJECT, MH_SUBSECTIONS_VIA_SYMBOLS, MachHeader64, N_BNSYM, N_ENSYM, N_FUN, N_GSYM, N_OSO,
-    N_SO, N_UNDF, Nlist64, RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, Section64, SegmentCommand64,
-    SymtabCommand, VM_PROT_EXECUTE, VM_PROT_READ, VM_PROT_WRITE, X86_64_RELOC_BRANCH,
-    X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
-    X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_UNSIGNED, to_name16,
+    N_SO, N_STSYM, N_UNDF, Nlist64, RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, Section64,
+    SegmentCommand64, SymtabCommand, VM_PROT_EXECUTE, VM_PROT_READ, VM_PROT_WRITE,
+    X86_64_RELOC_BRANCH, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2,
+    X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_UNSIGNED, to_name16,
 };
 
 /// One merged output section.
@@ -223,8 +223,9 @@ pub fn append_debug_map(
                     syms.push(stab(N_FUN, name, n_sect, 0, addr));
                     syms.push(stab(N_FUN, 0, 0, 0, end.saturating_sub(value)));
                     syms.push(stab(N_ENSYM, 0, n_sect, 0, addr));
-                } else if sym.is_ext() {
-                    syms.push(stab(N_GSYM, name, n_sect, 0, addr));
+                } else {
+                    let n_type = if sym.is_ext() { N_GSYM } else { N_STSYM };
+                    syms.push(stab(n_type, name, n_sect, 0, addr));
                 }
             }
         }
