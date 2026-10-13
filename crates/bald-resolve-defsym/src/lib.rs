@@ -46,7 +46,9 @@ pub fn resolve_defsym_aliases<'link>(
                     continue;
                 };
                 let made = matches!(definition, Definition::LinkerDefined);
-                if rank == RANK_UNDEF && !made {
+                // `-r` makes no symbols, so an alias of one names nothing
+                // (GNU ld and lld refuse it).
+                if rank == RANK_UNDEF && (!made || relocatable) {
                     unresolved.push(index);
                     continue;
                 }

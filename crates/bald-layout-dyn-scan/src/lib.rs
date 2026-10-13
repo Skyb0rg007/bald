@@ -256,9 +256,14 @@ pub fn scan_prepare(
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
                     matches!(g.visibility(), 0 | 3)
                 }
+                // A `--defsym` alias of a symbol the linker makes is a
+                // definition the command line asked for, which GNU ld and
+                // lld export.
                 Definition::LinkerDefined
                     if bald_resolve_types::start_stop_suffix(g.name).is_some()
-                        || script_defined.contains(g.name) =>
+                        || script_defined.contains(g.name)
+                        || (resolution.linker_aliases.iter())
+                            .any(|&(alias, _)| alias == g.name) =>
                 {
                     matches!(g.visibility(), 0 | 3)
                 }

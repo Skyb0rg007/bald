@@ -342,7 +342,9 @@ their own sections below.
   `SHN_ABS` the same way, as GNU ld does.
 - A `--defsym` alias may name a symbol the linker makes (`a=__start_foo`,
   `__stop_foo`, `__ehdr_start`, `_end`, ...) though nothing else names it,
-  and takes its value, as in GNU ld. Under `--gc-sections` a
+  and takes its value, as in GNU ld; a shared library exports it, as GNU
+  ld and lld do, and `-r`, which makes no such symbols, refuses it (both
+  refuse it). Under `--gc-sections` a
   `__start_`/`__stop_` target keeps the sections it bounds (GNU ld and lld
   refuse the link). An expression reading one (`a=__start_foo+8`, or a
   script assignment) is not supported yet. An alias of a COMMON is the

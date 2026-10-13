@@ -2005,3 +2005,52 @@ fn defsym_alias_shares_a_common_and_is_global() {
         .unwrap_or_else(|| panic!("{symbols}"));
     assert!(f2.contains(" FUNC    GLOBAL "), "{symbols}");
 }
+
+/// A shared library exports a `--defsym` alias of a symbol the linker
+/// makes, as GNU ld and lld do, so a program can use it; `-r` makes no such
+/// symbols, so there an alias of one is refused rather than left undefined.
+#[test]
+fn defsym_alias_of_a_linker_made_symbol_is_exported() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let interpreter = "/lib64/ld-linux-x86-64.so.2";
+    if !Path::new(interpreter).exists() {
+        eprintln!("skipping: x86-64 ELF interpreter not available");
+        return;
+    }
+    let mut lib = TestDir::new();
+    lib.compile(
+        "l.s",
+        ".text\n.globl g\ng:\n ret\n.section foo,\"aw\"\n.quad 1, 2\n",
+        &[],
+    );
+    for target in ["__start_foo", "_end"] {
+        let library = lib.link_ok(&["-shared", &format!("--defsym=a={target}")]);
+        let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
+        assert!(
+            dynsyms.lines().any(|line| line.ends_with(" a")),
+            "{target}: {dynsyms}"
+        );
+    }
+    let library = lib.link_ok(&["-shared", "--defsym=a=__start_foo"]);
+    let library = library.display().to_string();
+    let mut t = TestDir::new();
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n mov a@GOTPCREL(%rip), %rax\n xor %edi, %edi\n \
+         test %rax, %rax\n setne %dil\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let exe = t.link_ok(&["-dynamic-linker", interpreter, &library]);
+    assert_eq!(run(&exe).status.code(), Some(1));
+
+    let (_, out) = t.link(&["-r", "--defsym=a=_end"]);
+    assert!(!out.status.success(), "-r left an alias of _end undefined");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("_end"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
