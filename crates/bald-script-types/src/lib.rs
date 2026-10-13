@@ -51,4 +51,7 @@ pub struct Script {
     /// `SEARCH_DIR(...)` paths.
     pub search_dirs: Vec<String>,
     pub sections: Option<Sections>,
+    /// What the script does that GNU ld warns about, for the caller to
+    /// report.
+    pub warnings: Vec<String>,
 }

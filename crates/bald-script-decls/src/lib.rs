@@ -58,6 +58,14 @@ impl MemoryAttributes {
         Ok(Self { accept, reject })
     }
 
+    /// The attributes of both lists, as a redeclared region has.
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            accept: self.accept | other.accept,
+            reject: self.reject | other.reject,
+        }
+    }
+
     /// Does an output section with these properties satisfy the filter?
     pub fn matches(
         self,

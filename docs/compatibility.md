@@ -491,7 +491,9 @@ their own sections below.
   rules: a section with no `AT`, `AT>` or address that runs in the same
   region as the one before it inherits its load region, and otherwise keeps
   the address-to-load-address difference of the last section in its region,
-  rounded up to its alignment. `objcopy -O binary` images are byte-identical
+  rounded up to its alignment. A region declared twice is GNU ld's warning:
+  the later `ORIGIN` and `LENGTH` apply, and both attribute lists (lld
+  refuses the script). `objcopy -O binary` images are byte-identical
   to GNU ld's; a fuzzer compares against ld.
 - `PHDRS` (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`, `:NONE`); `BYTE`/`SHORT`/`LONG`/`QUAD`
   and `=fill`; `DATA_SEGMENT_ALIGN`/`DATA_SEGMENT_RELRO_END`/`DATA_SEGMENT_END`.

@@ -1016,6 +1016,33 @@ fn memory_regions_read_earlier_regions() {
     assert_eq!(data.1, 0x410000);
 }
 
+/// A MEMORY region declared twice is GNU ld's warning, and the second
+/// ORIGIN and LENGTH are the ones it uses (lld refuses the script).
+#[test]
+fn memory_region_redeclaration_warns_and_takes_the_last() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let (exe, out) = link(
+        &t,
+        "dupm",
+        "MEMORY { ROM (rx) : ORIGIN = 0x400000, LENGTH = 1M }\n\
+         MEMORY { ROM (rx) : ORIGIN = 0x800000, LENGTH = 1M }\n\
+         SECTIONS { .text : { *(.text*) } > ROM }\n",
+        &[],
+    );
+    assert_success(&out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("warning: ") && stderr.contains("redeclaration of memory region `ROM`"),
+        "{stderr}"
+    );
+    let text = section_table(&exe);
+    assert_eq!(text.iter().find(|s| s.0 == ".text").unwrap().1, 0x800000);
+}
+
 fn check_relocatable_object_reference(source: &str, expected: i32) {
     if !x86_64_host() {
         return;

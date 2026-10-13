@@ -361,6 +361,8 @@ pub struct ScriptState {
     /// The `-T` scripts behind `script_sections` when they INSERT: a
     /// further script is read as their continuation.
     pub insert_text: InsertScripts,
+    /// Warnings the `-T` scripts raised, not yet reported.
+    pub warnings: Vec<String>,
 }
 
 /// The text of the INSERT scripts read so far, and of the files they

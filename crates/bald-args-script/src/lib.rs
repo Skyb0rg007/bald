@@ -98,6 +98,8 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub inputs: &'a mut Vec<Input<'arg>>,
     /// The link's `--chroot`, under which absolute names are read.
     pub root: Option<&'a Path>,
+    /// Warnings the scripts raised, reported once the command line is read.
+    pub warnings: &'a mut Vec<String>,
 }
 
 /// Positional input flags in effect where the script appeared.
@@ -200,6 +202,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let mut script = bald_script::parse_linking(&text, Some(&load), state.linker_version)
         .with_context(|| format!("failed to parse linker script {path}"))?;
     let mut includes = texts.take();
+    (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
     state.aux_files.extend(included_files.take());
     for text in &includes {
         *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());

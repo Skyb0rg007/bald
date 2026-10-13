@@ -281,6 +281,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             no_cross_refs: &mut state.elf_link.no_cross_refs,
             inputs: &mut state.input.inputs,
             root: state.common.chroot.as_deref(),
+            warnings: &mut state.script.warnings,
         },
         ScriptInputMode {
             as_needed: state.input.as_needed,
