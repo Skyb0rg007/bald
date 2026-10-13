@@ -1610,3 +1610,52 @@ fn upward_libraries_are_dependencies() {
         assert!(headers.contains(name), "{name}: {headers}");
     }
 }
+
+/// `_objc_msgSend$<selector>` calls on x86-64 get ld64.lld's 13-byte
+/// selector stubs: load the selector reference into %rsi and jump through
+/// `_objc_msgSend`'s GOT slot.
+#[test]
+fn x86_64_objc_selector_stubs() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let objc = t.path("libobjc.tbd");
+    std::fs::write(
+        &objc,
+        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\n\
+         install-name: '/usr/lib/libobjc.A.dylib'\nexports:\n\
+         \x20 - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ _objc_msgSend ]\n...\n",
+    )
+    .unwrap();
+    let calls = t.cc_for(
+        "x86_64-apple-macos11",
+        "calls.s",
+        ".globl _main\n_main:\n  pushq %rbp\n  callq \"_objc_msgSend$alpha\"\n\
+         \x20 callq \"_objc_msgSend$beta:with:\"\n  popq %rbp\n  retq\n",
+    );
+    let image = ld64_link_ok(&t, "x86_64", "a.out", &[&calls, &objc, &stub], &[]);
+    let stubs = section(&image, "__objc_stubs").expect("__objc_stubs");
+    assert_eq!(stubs.size, 26);
+    let selrefs = section(&image, "__objc_selrefs").expect("__objc_selrefs");
+    let got = section(&image, "__got").expect("__got");
+    let at = stubs.file_offset as usize;
+    for index in 0..2u64 {
+        let code = &image[at + 13 * index as usize..][..13];
+        assert_eq!(code[..3], [0x48, 0x8b, 0x35], "{code:x?}");
+        assert_eq!(code[7..9], [0xff, 0x25], "{code:x?}");
+        let stub = stubs.address + 13 * index;
+        let target = |end: u64, field: usize| {
+            (stub + end).wrapping_add_signed(i64::from(le32(code, field) as i32))
+        };
+        let selref = target(7, 3);
+        assert!(
+            (selrefs.address..selrefs.address + selrefs.size).contains(&selref),
+            "{selref:#x}"
+        );
+        let slot = target(13, 9);
+        assert!(
+            (got.address..got.address + got.size).contains(&slot),
+            "{slot:#x}"
+        );
+    }
+}

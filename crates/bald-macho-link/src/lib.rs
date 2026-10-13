@@ -173,6 +173,7 @@ pub fn link<'link>(
         local_got_names: &local_got_names,
         commons: &commons,
         stub_size,
+        arch,
         cu_entry_count,
         cu_lsda_count,
         personality_count: pers_names.len(),

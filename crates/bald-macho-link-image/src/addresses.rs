@@ -7,7 +7,7 @@ use bald_macho_reloc_target::final_addr;
 use rustc_hash::FxHashMap;
 
 use bald_macho_ids::{InputSymbolId, OutputSectionId};
-use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
+use bald_macho_link_synthetics::SyntheticSections;
 use bald_macho_names::{NameId, NameTable, diagnostic_symbol};
 
 pub struct AddressRequest<'a> {
@@ -121,9 +121,10 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
         }
     }
     for (index, name) in objc_stub_names.iter().enumerate() {
-        imports
-            .objc_stub
-            .insert(*name, objc_stubs + (index * OBJC_STUB_SIZE) as u64);
+        imports.objc_stub.insert(
+            *name,
+            objc_stubs + (index * synthetic.objc_stub_size) as u64,
+        );
     }
     for (index, name) in got_names.iter().enumerate() {
         imports.got.insert(*name, got + (index * 8) as u64);
