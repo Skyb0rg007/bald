@@ -373,3 +373,47 @@ fn an_unresolved_weak_branch_does_not_exempt_a_local_zero_symbol() {
         );
     }
 }
+
+/// A PIE that names its interpreter but links no shared library still has a
+/// loader, which may bind an undefined weak function: the call goes through
+/// a PLT entry with a JUMP_SLOT for it, as GNU ld and lld link it, where it
+/// became a NOP (AArch64) or a call to 0 (x86-64). `-z
+/// nodynamic-undefined-weak` and a static PIE still settle it to zero.
+#[test]
+fn a_pie_with_an_interpreter_lets_the_loader_bind_weak_calls() {
+    for (target, call, loader) in [
+        ("aarch64", "bl wf", "/lib/ld-linux-aarch64.so.1"),
+        ("x86_64", "call wf@PLT", "/lib64/ld-linux-x86-64.so.2"),
+    ] {
+        let Some(t) = Fixture::new(target) else {
+            continue;
+        };
+        let object = t.assembly(
+            "call",
+            &format!(".weak wf\n.text\n.globl f\nf:\n{call}\nret\n"),
+        );
+        for (extra, dynamic) in [
+            (&[][..], true),
+            (&["-z", "nodynamic-undefined-weak"], false),
+        ] {
+            let flags = [&["-e", "f", "-pie", "-dynamic-linker", loader][..], extra].concat();
+            let out = t.link("pie", &[&object], &flags);
+            assert!(out.status.success(), "{target}: {out:?}");
+            let relocations = readelf_stdout(&["-rW"], &t.path("pie"));
+            assert_eq!(
+                relocations.contains("JUMP_SLOT") && relocations.contains("wf"),
+                dynamic,
+                "{target} {extra:?}:\n{relocations}"
+            );
+            assert!(readelf_stdout(&["-lW"], &t.path("pie")).contains("INTERP"));
+        }
+        let flags = ["-e", "f", "-pie", "--no-dynamic-linker"];
+        let out = t.link("static-pie", &[&object], &flags);
+        assert!(out.status.success(), "{target}: {out:?}");
+        let relocations = readelf_stdout(&["-rW"], &t.path("static-pie"));
+        assert!(
+            !relocations.contains("JUMP_SLOT"),
+            "{target}:\n{relocations}"
+        );
+    }
+}

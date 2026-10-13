@@ -267,6 +267,9 @@ pub struct LayoutArgs {
     pub gc_sections: bool,
     /// PT_INTERP contents for dynamic executables.
     pub dynamic_linker: String,
+    /// The command line named the interpreter, rather than leaving the
+    /// default: a PIE then gets it without shared libraries too.
+    pub dynamic_linker_given: bool,
     /// Executable stack: Some(true/false) forces it; None auto-detects from
     /// input .note.GNU-stack sections (default non-executable).
     pub execstack: Option<bool>,

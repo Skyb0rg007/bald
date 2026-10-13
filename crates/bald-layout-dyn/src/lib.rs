@@ -46,6 +46,10 @@ pub struct DynamicOutputOptions<'a> {
     pub shared: bool,
     pub pie: bool,
     pub interp: &'a str,
+    /// A PIE whose interpreter the command line named: it gets PT_INTERP,
+    /// and the loader binds its undefined weak symbols, even without shared
+    /// libraries, as in GNU ld and lld. Otherwise such a PIE is static.
+    pub pie_loader: bool,
     pub hash_style: bald_args_elf::HashStyle,
     pub android_relr_tags: bool,
     pub mark_plt: bool,

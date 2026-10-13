@@ -436,6 +436,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     };
     let dynamic = DynamicOptions {
         interp: &args.elf.layout.dynamic_linker,
+        interp_given: args.elf.layout.dynamic_linker_given,
         android_relr_tags: args.elf.optimization.android_relr_tags,
         dt_flags_1: args.elf.linking.z_flags.dt_flags_1,
         gnu_flags_1: args.elf.linking.z_flags.gnu_flags_1,

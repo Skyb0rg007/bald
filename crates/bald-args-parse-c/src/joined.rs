@@ -39,7 +39,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_link.sysroot = Some(PathBuf::from(&s["--sysroot=".len()..]))
         }
         s if s.starts_with("-dynamic-linker=") => {
-            state.elf_layout.dynamic_linker = s["-dynamic-linker=".len()..].to_string()
+            state.elf_layout.dynamic_linker = s["-dynamic-linker=".len()..].to_string();
+            state.elf_layout.dynamic_linker_given = true;
         }
         s if s.starts_with("-o") && s.len() > 2 => state.common.output = PathBuf::from(&s[2..]),
         s if s.starts_with("-e") && s.len() > 2 && !s.starts_with("--") => {

@@ -74,9 +74,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // The default: locals are kept unless -X/-x says otherwise.
         "--discard-none" => {}
         // ld's other spelling for --dynamic-linker.
-        "-I" => state.elf_layout.dynamic_linker = next("-I")?.to_string(),
+        "-I" => {
+            state.elf_layout.dynamic_linker = next("-I")?.to_string();
+            state.elf_layout.dynamic_linker_given = true;
+        }
         s if s.starts_with("-I") && s.len() > 2 => {
-            state.elf_layout.dynamic_linker = s[2..].to_string()
+            state.elf_layout.dynamic_linker = s[2..].to_string();
+            state.elf_layout.dynamic_linker_given = true;
         }
         // The format this link would write. bald takes the architecture
         // from the objects, which are not open yet, so this is the
@@ -188,7 +192,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-plugin" => state.elf_link.plugin = Some(next("-plugin")?.to_string()),
         "--sysroot" => state.elf_link.sysroot = Some(PathBuf::from(next(arg)?)),
         "-dynamic-linker" | "--dynamic-linker" => {
-            state.elf_layout.dynamic_linker = next(arg)?.to_string()
+            state.elf_layout.dynamic_linker = next(arg)?.to_string();
+            state.elf_layout.dynamic_linker_given = true;
         }
         // Relaxation, on by default on riscv64 and off everywhere else
         // because nothing else relaxes.

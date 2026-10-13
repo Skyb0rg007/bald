@@ -69,7 +69,12 @@ pub(super) fn configure_dynamic_sections(
     let nsym = (metadata.dynsyms.len() + metadata.copy_aliases.len()) as u64 + 1;
     let word = opts.arch.word_size();
 
-    let interp = configure_interpreter(outsecs, plan.has_dsos, opts.shared, opts.interp);
+    let interp = configure_interpreter(
+        outsecs,
+        plan.has_dsos || opts.pie_loader,
+        opts.shared,
+        opts.interp,
+    );
     let symbols =
         configure_symbol_tables(&metadata, outsecs, nsym, word, opts.arch, opts.hash_style);
     let versions = configure_version_sections(&metadata, outsecs, nsym, word);

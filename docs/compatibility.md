@@ -1503,9 +1503,11 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
   references.
 - **Undefined weak symbols.** A `b`/`bl` to one that no PLT entry stands
   in for (a static or static-pie link) becomes a NOP, as in GNU ld (lld
-  branches to the next instruction); a dynamic executable calls it through
-  a PLT entry the loader may bind. An `adrp` to one addresses its own page,
-  as in GNU ld and lld, so it is in range from code at any address.
+  branches to the next instruction); a dynamic executable (including a PIE
+  that names its interpreter with `-dynamic-linker` but links no shared
+  library) calls it through a PLT entry the loader may bind. An `adrp` to
+  one addresses its own page, as in GNU ld and lld, so it is in range from
+  code at any address.
 - **`--fix-cortex-a53-843419`** (passed by Ubuntu's `aarch64-linux-gnu-gcc`)
   works as in lld: each code range of an executable section (between `$x` and
   `$d`; sections without mapping symbols are not scanned) is checked for an
