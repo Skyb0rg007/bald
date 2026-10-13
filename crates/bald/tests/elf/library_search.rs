@@ -178,3 +178,90 @@ fn indirect_search_paths_and_dynamic_tags() {
             .arg("@response.txt"),
     );
 }
+
+/// As in GNU ld, `-l` passes over a library built for another target (an
+/// archive by its first object) and keeps searching.
+#[test]
+fn search_skips_incompatible_libraries() {
+    if !["clang", "ld.lld", "llvm-ar"].into_iter().all(available) {
+        eprintln!("skipping: ELF LLVM tools unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let compile = |name: &str, target: &str, source: &str| {
+        let src = root.join(format!("{name}.c"));
+        let obj = root.join(format!("{name}.o"));
+        std::fs::write(&src, source).unwrap();
+        success(
+            Command::new("clang")
+                .arg(format!("--target={target}"))
+                .args(["-fPIC", "-c"])
+                .arg(src)
+                .arg("-o")
+                .arg(&obj),
+        );
+        obj
+    };
+    let main = "int foo(void); void _start(void) { foo(); }";
+    let foo = "int foo(void) { return 1; }";
+    let (main32, main64) = (
+        compile("main32", "i386-linux-gnu", main),
+        compile("main64", "x86_64-linux-gnu", main),
+    );
+    let (foo32, foo64) = (
+        compile("foo32", "i386-linux-gnu", foo),
+        compile("foo64", "x86_64-linux-gnu", foo),
+    );
+    // l32 holds both kinds of 32-bit library, l64 a 64-bit archive only.
+    for directory in ["l32", "l64"] {
+        std::fs::create_dir(root.join(directory)).unwrap();
+    }
+    success(
+        Command::new("ld.lld")
+            .args(["-m", "elf_i386", "-shared", "-o"])
+            .arg(root.join("l32/libfoo.so"))
+            .arg(&foo32),
+    );
+    for (archive, object) in [("l32/libfoo.a", &foo32), ("l64/libfoo.a", &foo64)] {
+        success(
+            Command::new("llvm-ar")
+                .arg("rcs")
+                .arg(root.join(archive))
+                .arg(object),
+        );
+    }
+    let (l32, l64) = (root.join("l32"), root.join("l64"));
+    for (main, dirs, library, skipped) in [
+        (
+            &main64,
+            [&l32, &l64],
+            "-lfoo",
+            &["l32/libfoo.so", "l32/libfoo.a"][..],
+        ),
+        (&main64, [&l32, &l64], "-l:libfoo.a", &["l32/libfoo.a"]),
+        (&main32, [&l64, &l32], "-lfoo", &["l64/libfoo.a"]),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-o"])
+            .arg(root.join("out"))
+            .arg(main)
+            .args(dirs.map(|dir| format!("-L{}", dir.display())))
+            .arg(library)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{library}: {stderr}");
+        for skipped in skipped {
+            let path = root.join(skipped);
+            assert!(
+                stderr.contains(&format!(
+                    "skipping incompatible {} when searching for {library}",
+                    path.display()
+                )),
+                "{stderr}"
+            );
+        }
+    }
+}

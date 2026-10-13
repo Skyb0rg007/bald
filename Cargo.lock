@@ -1827,6 +1827,7 @@ name = "bald-input-libsearch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-ar",
  "bald-chroot",
  "bald-input-cache-state",
  "bald-input-load",

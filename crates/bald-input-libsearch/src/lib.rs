@@ -7,13 +7,18 @@
 //! opened there, so only listed candidates are confirmed with the original
 //! probe. Listing a large system directory costs about a millisecond, so
 //! the few libraries of an ordinary link keep probing directly.
+//!
+//! As in GNU ld, a found library built for another target is skipped and
+//! the search goes on. Only its ELF header (an archive's first object's)
+//! is read.
 
 use anyhow::{Result, bail};
 use bald_input_cache_state as cache;
 use bald_input_load::InputContext;
 use rustc_hash::FxHashSet;
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -41,9 +46,62 @@ fn miss(input_context: &InputContext<'_>, path: PathBuf) -> Result<PathBuf, Path
     Err(path)
 }
 
+/// The ELF class, byte order and machine an output is built for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Target([u8; 4]);
+
+impl Target {
+    /// The target an ELF object or shared object header names.
+    pub fn of(header: &[u8]) -> Option<Self> {
+        let e_type = header.get(16..18)?;
+        let elf = header.starts_with(b"\x7fELF") && matches!(e_type, [1 | 3, 0] | [0, 1 | 3]);
+        elf.then(|| Self([header[4], header[5], header[18], header[19]]))
+    }
+
+    /// The target of the file at `path`: an object's, or an archive's
+    /// first object member's. `None` for anything else (a linker script,
+    /// bitcode, a thin archive) or an unreadable file.
+    fn of_file(path: &Path) -> Option<Self> {
+        let mut file = std::fs::File::open(path).ok()?;
+        let mut head = [0u8; 20];
+        file.read_exact(&mut head).ok()?;
+        if !head.starts_with(bald_ar::ARCHIVE_MAGIC) {
+            return Self::of(&head);
+        }
+        // Past the symbol and long-name tables, a few members at most.
+        let mut offset = 8u64;
+        for _ in 0..4 {
+            let mut header = [0u8; 60];
+            file.seek(SeekFrom::Start(offset)).ok()?;
+            file.read_exact(&mut header).ok()?;
+            let member = bald_ar::Header::at(&header, 0).ok()?;
+            let size = bald_ar::decimal_field(member.size_field())? as u64;
+            let mut name = member.name_field().to_vec();
+            // A BSD long name precedes the member's bytes.
+            if let Some(len) = name.strip_prefix(b"#1/") {
+                let len = bald_ar::decimal_field(len).filter(|&len| len <= 4096)?;
+                let mut long = vec![0u8; len];
+                file.read_exact(&mut long).ok()?;
+                name = long;
+            }
+            let special = name.starts_with(b"/ ")
+                || name.starts_with(b"// ")
+                || name.starts_with(b"/SYM64/")
+                || name.starts_with(b"__.SYMDEF");
+            if !special {
+                file.read_exact(&mut head).ok()?;
+                return Self::of(&head);
+            }
+            offset = bald_ar::next_member(offset as usize + 60, size as usize)? as u64;
+        }
+        None
+    }
+}
+
 /// The `-L` directories of one link, each listed lazily and at most once.
 pub struct LibrarySearch<'a> {
     dirs: &'a [PathBuf],
+    target: Option<Target>,
     listings: Vec<OnceLock<Option<FxHashSet<OsString>>>>,
     probes: Vec<AtomicUsize>,
 }
@@ -52,13 +110,43 @@ impl<'a> LibrarySearch<'a> {
     pub fn new(dirs: &'a [PathBuf]) -> Self {
         Self {
             dirs,
+            target: None,
             listings: dirs.iter().map(|_| OnceLock::new()).collect(),
             probes: dirs.iter().map(|_| AtomicUsize::new(0)).collect(),
         }
     }
 
+    /// Skip libraries built for anything but `target`.
+    pub fn with_target(mut self, target: Option<Target>) -> Self {
+        self.target = target;
+        self
+    }
+
+    pub fn target(&self) -> Option<Target> {
+        self.target
+    }
+
     pub fn dirs(&self) -> &'a [PathBuf] {
         self.dirs
+    }
+
+    /// Whether a library found for `-l<name>` suits the output; GNU ld
+    /// says so when it does not, and searches on.
+    fn compatible(&self, input_context: &InputContext<'_>, path: &Path, name: &str) -> bool {
+        let Some(target) = self.target else {
+            return true;
+        };
+        let found = Target::of_file(&input_context.resolve(path));
+        if found.is_none_or(|found| found == target) {
+            return true;
+        }
+        eprintln!(
+            "bald: skipping incompatible {} when searching for -l{name}",
+            path.display()
+        );
+        // Replacing it may make it compatible: it is a dependency.
+        let _ = bald_input_load::record_file_probe(input_context, path);
+        false
     }
 
     /// Probe `dirs[index]/file`, skipping the stat when the directory listing
@@ -104,7 +192,9 @@ impl<'a> LibrarySearch<'a> {
     ) -> Result<PathBuf> {
         if let Some(exact) = name.strip_prefix(':') {
             for index in 0..self.dirs.len() {
-                if let Ok(path) = self.candidate(input_context, index, exact) {
+                if let Ok(path) = self.candidate(input_context, index, exact)
+                    && self.compatible(input_context, &path, name)
+                {
                     return Ok(path);
                 }
             }
@@ -112,10 +202,15 @@ impl<'a> LibrarySearch<'a> {
         }
         let (shared, archive) = (format!("lib{name}.so"), format!("lib{name}.a"));
         for index in 0..self.dirs.len() {
-            if !static_mode && let Ok(so) = self.candidate(input_context, index, &shared) {
+            if !static_mode
+                && let Ok(so) = self.candidate(input_context, index, &shared)
+                && self.compatible(input_context, &so, name)
+            {
                 return Ok(so);
             }
-            if let Ok(a) = self.candidate(input_context, index, &archive) {
+            if let Ok(a) = self.candidate(input_context, index, &archive)
+                && self.compatible(input_context, &a, name)
+            {
                 return Ok(a);
             }
         }

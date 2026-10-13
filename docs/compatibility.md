@@ -29,7 +29,10 @@ their own sections below.
   later strong one is a duplicate. Besides `-u`, the entry symbol (`-e`,
   `ENTRY`, or `_start` for an executable under the built-in layout) and every
   symbol a `--defsym` or script expression reads extract members, as in GNU
-  ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`.
+  ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`. As in GNU ld,
+  `-l` skips a library whose ELF class, byte order or machine (an
+  archive's first object's) differs from the first ELF input's ("skipping
+  incompatible") and keeps searching.
 - An object, or a shared library linked unconditionally (not under
   `--as-needed`), that defines a name after an archive providing it keeps
   the member out for references read after it, which bind to it: GNU ld

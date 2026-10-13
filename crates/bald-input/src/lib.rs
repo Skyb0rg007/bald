@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use bald_input_libsearch::{LibrarySearch, probe};
+use bald_input_libsearch::{LibrarySearch, Target, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
 use bald_input_parse::{parse_object, parse_object_or_lto};
 use bald_input_scan::{MemberScan, is_bitcode, scan_member_retained};
@@ -97,7 +97,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     // Library search probes the filesystem. Resolution and expansion share
     // one parallel pass, so opening files never waits on the slowest `-l`
     // lookup; failures surface in command-line order in the flatten below.
-    let libraries = LibrarySearch::new(lib_dirs);
+    let libraries = LibrarySearch::new(lib_dirs).with_target(library_target(input_context, inputs));
     let context = ExpansionContext {
         input: input_context,
         libraries: &libraries,
@@ -204,6 +204,26 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         units: out,
         object_bytes: object_bytes.saturating_sub(removed),
         scripts,
+    })
+}
+
+/// The target `-l` libraries must suit: the first directly named ELF
+/// file's. Searches without one take whatever they find.
+fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Option<Target> {
+    if !inputs
+        .iter()
+        .any(|input| matches!(input.kind, InputKind::Lib(_)))
+    {
+        return None;
+    }
+    inputs.iter().find_map(|input| {
+        let InputKind::File(path) = &input.kind else {
+            return None;
+        };
+        let mut head = [0u8; 20];
+        let mut file = std::fs::File::open(input_context.resolve(Path::new(&**path))).ok()?;
+        std::io::Read::read_exact(&mut file, &mut head).ok()?;
+        Target::of(&head)
     })
 }
 
@@ -660,7 +680,7 @@ fn expand_input_script<'link>(
             dirs = (context.libraries.dirs().iter().cloned())
                 .chain(script.search_dirs.iter().map(PathBuf::from))
                 .collect::<Vec<_>>();
-            libraries = LibrarySearch::new(&dirs);
+            libraries = LibrarySearch::new(&dirs).with_target(context.libraries.target());
             searched = ExpansionContext {
                 libraries: &libraries,
                 ..*context
