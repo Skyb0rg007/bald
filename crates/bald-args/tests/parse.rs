@@ -390,6 +390,14 @@ fn bstatic_bdynamic_is_positional() {
     // -static remains the global mode and marks every -l static.
     let c = ok(&["-static", "-lz"]);
     assert!(c.elf.linking.static_mode);
+    assert!(c.common.inputs[0].link_static);
+    // ... when it comes first, as in GNU ld; after an input it is a
+    // positional -Bstatic, which -Bdynamic ends.
+    let e = ok(&["a.o", "-static", "-lx", "-Bdynamic", "-ly"]);
+    assert!(!e.common.inputs[0].link_static);
+    assert!(e.common.inputs[1].link_static);
+    assert!(!e.common.inputs[2].link_static);
+    assert!(!e.elf.linking.static_mode);
     // HP-UX's -a, joined as getopt allows.
     let d = ok(&["-aarchive", "-lx", "-ashared", "-ly"]);
     assert!(d.common.inputs[0].link_static);

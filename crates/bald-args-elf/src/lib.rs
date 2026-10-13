@@ -371,7 +371,8 @@ pub struct ContentOptions {
 /// Input selection and symbol-resolution controls.
 #[derive(Clone)]
 pub struct LinkingArgs {
-    /// Forbid shared objects; prefer .a in -l search.
+    /// `-static` ahead of every input: forbid shared objects; prefer .a in
+    /// -l search.
     pub static_mode: bool,
     /// What an undefined reference does: fail (the default),
     /// `--warn-unresolved-symbols`, or `--noinhibit-exec`.

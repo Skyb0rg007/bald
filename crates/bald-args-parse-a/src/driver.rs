@@ -101,10 +101,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--help" => {
             return Ok(ParseAction::Print(PrintRequest::Help));
         }
-        "-static" | "--static" => state.elf_layout.static_mode = true,
-        // Positional library-search toggles (GNU ld / Solaris ld spellings).
-        // Unlike -static these don't force the whole link static — they only
-        // steer subsequent -l between lib<name>.a and lib<name>.so.
+        // GNU ld's -static ahead of every input makes the whole link static:
+        // no shared library links, even after a -Bdynamic. After an input
+        // it is a positional -Bstatic, which a later -Bdynamic ends.
+        "-static" | "--static" => {
+            state.elf_layout.static_mode |= state.input.inputs.is_empty();
+            state.input.link_static = true;
+        }
+        // Positional library-search toggles (GNU ld / Solaris ld spellings):
+        // they steer the inputs after them between lib<name>.a and
+        // lib<name>.so, and refuse a shared library named under -Bstatic.
         "-Bstatic" | "-dn" | "-non_shared" => state.input.link_static = true,
         "-Bdynamic" | "-dy" | "-call_shared" => state.input.link_static = false,
         // Also undoes ld64's -no_pie. -pie, -no-pie and -shared each undo

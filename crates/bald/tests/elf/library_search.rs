@@ -270,7 +270,7 @@ fn search_skips_incompatible_libraries() {
 /// `-Bstatic` is refused as GNU ld and lld refuse it, not linked dynamically.
 #[test]
 fn bstatic_refuses_a_named_shared_library() {
-    if !["clang", "ld.lld"].into_iter().all(available) {
+    if !["clang", "ld.lld", readelf()].into_iter().all(available) {
         eprintln!("skipping: ELF LLVM tools unavailable");
         return;
     }
@@ -324,6 +324,27 @@ fn bstatic_refuses_a_named_shared_library() {
         );
         let output = link(&["-Bstatic", "-Bdynamic"], input);
         assert!(output.status.success(), "{input:?}");
+        // After an input, GNU ld's -static is a positional -Bstatic too:
+        // refused under it, linked dynamically after a -Bdynamic ends it.
+        let output = link(&["-static"], input);
+        assert!(!output.status.success(), "{input:?}");
+        let output = link(&["-static", "-Bdynamic"], input);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{input:?}: {stderr}");
+        let dynamic = success(Command::new(readelf()).arg("-dW").arg(root.join("out")));
+        assert!(dynamic.contains("libfoo.so"), "{input:?}: {dynamic}");
+        // Ahead of every input it makes the whole link static, as in GNU ld.
+        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-o"])
+            .arg(root.join("out"))
+            .arg("-static")
+            .arg(&main)
+            .arg("-Bdynamic")
+            .arg(input)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{input:?}");
     }
 }
 
