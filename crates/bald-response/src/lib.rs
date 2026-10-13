@@ -269,15 +269,22 @@ impl Arguments {
         };
         let data = decode_response(bytes)
             .with_context(|| format!("cannot decode {}", self.text(argument)))?;
-        // A command line all in a response file (`bald @link.rsp`): the first
-        // one read decides, by whether it names an lld-link output.
-        if std::mem::take(&mut self.quoting_open) {
-            self.windows_quoting = data
-                .split_ascii_whitespace()
-                .any(|token| names_lld_link_output(token.as_bytes()));
-        }
         let buffer = self.buffers.len();
         self.buffers.push(data);
+        // A command line all in a response file (`bald @link.rsp`): the first
+        // one read decides, by whether it names an lld-link output. The
+        // option is looked for among the file's tokens as Windows quoting
+        // reads them: rustc writes `"/out:a b.exe"` for a path with a space.
+        if std::mem::take(&mut self.quoting_open) {
+            let decoded = self.decoded.len();
+            let spans = self.tokenize_windows_response(buffer)?;
+            self.windows_quoting =
+                (spans.iter()).any(|&span| names_lld_link_output(self.text(span).as_bytes()));
+            if self.windows_quoting {
+                return self.expand_all(spans, response_depth + 1);
+            }
+            self.decoded.truncate(decoded);
+        }
         let spans = if self.windows_quoting {
             self.tokenize_windows_response(buffer)?
         } else {
@@ -576,6 +583,24 @@ mod tests {
         }
         std::fs::remove_file(link).unwrap();
         std::fs::remove_file(gnu).unwrap();
+    }
+
+    /// rustc quotes an lld-link output path with a space in it; the quoted
+    /// option still picks Windows quoting, so backslashes survive.
+    #[test]
+    fn quoted_lld_link_output_picks_windows_quoting() {
+        let link = response_file(r#""/out:a b.exe" /entry:main x\y.obj "-OUT:c d.exe""#);
+        let mut arguments = Arguments {
+            quoting_open: true,
+            ..Arguments::default()
+        };
+        let spans = arguments.push_joined(&[format!("@{}", link.display())]);
+        arguments.expand_all(spans, 0).unwrap();
+        assert_eq!(
+            arguments.iter().collect::<Vec<_>>(),
+            ["/out:a b.exe", "/entry:main", r"x\y.obj", "-OUT:c d.exe"]
+        );
+        std::fs::remove_file(link).unwrap();
     }
 
     #[test]
