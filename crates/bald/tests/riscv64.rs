@@ -2343,3 +2343,72 @@ fn undefined_weak_references_from_high_code_resolve_to_zero() {
         }
     }
 }
+
+/// A `lui` (or `lui`/`add tp`) can feed a low part in another section: a
+/// hot/cold split jumps to the cold part with the register still live. The
+/// high part may only go if every low part for the symbol, in any of the
+/// file's sections, is rewritten with it — as GNU ld relaxes them all, or,
+/// when one of them cannot be relaxed, none.
+#[test]
+fn split_low_parts_relax_with_their_high_part_or_not_at_all() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    for (name, cold_relax, relaxed) in [("split", "", true), ("pinned", ".option norelax", false)] {
+        let t = R::new();
+        let source = format!(
+            r#"
+.option relax
+.section .sdata,"aw",@progbits
+.globl var
+.p2align 2
+var: .word 41
+.section .tbss,"awT",@nobits
+.p2align 2
+.globl tv
+tv: .zero 4
+.section .text.hot,"ax",@progbits
+.globl _start
+_start:
+.option push
+.option norelax
+1: auipc gp, %pcrel_hi(__global_pointer$)
+addi gp, gp, %pcrel_lo(1b)
+.option pop
+lui a5, %hi(var)
+lw a0, %lo(var)(a5)
+lui a4, %tprel_hi(tv)
+add a4, a4, tp, %tprel_add(tv)
+lw a2, %tprel_lo(tv)(a4)
+j cold
+.section .text.unlikely,"ax",@progbits
+.globl cold
+cold:
+{cold_relax}
+lw a1, %lo(var)(a5)
+lw a3, %tprel_lo(tv)(a4)
+li a7, 93
+ecall
+"#
+        );
+        let o = t.clang(&format!("{name}.s"), &source, &["-march=rv64gc"]);
+        let exe = t.link_ok(&format!("{name}.elf"), "_start", &[&o], &[]);
+        let hot = objdump(&exe, "_start");
+        let cold = sym_addr(&exe, "cold");
+        let (var_access, tls_access) = (insn_at(&exe, cold), insn_at(&exe, cold + 4));
+        let base = |insn: u32| (insn >> 15) & 0x1f;
+        assert_eq!(hot.contains("\tlui\t"), !relaxed, "{name}:\n{hot}");
+        if relaxed {
+            let gp = sym_addr(&exe, "__global_pointer$") as i64;
+            assert_eq!(base(var_access), 3, "{name}: cold access is not off gp");
+            assert_eq!((gp + lo_i(var_access)) as u64, sym_addr(&exe, "var"));
+            assert_eq!(base(tls_access), 4, "{name}: cold access is not off tp");
+            assert_eq!(lo_i(tls_access) as u64, sym_addr(&exe, "tv"));
+        } else {
+            assert_eq!(base(var_access), 15, "{name}: cold access lost a5");
+            assert_eq!(base(tls_access), 14, "{name}: cold access lost a4");
+            assert!(hot.contains("\tadd\ta4, a4, tp"), "{name}:\n{hot}");
+        }
+    }
+}

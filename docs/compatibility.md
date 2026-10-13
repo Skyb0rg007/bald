@@ -1553,6 +1553,9 @@ BRANCH/JAL and compressed forms, RELATIVE, ADD/SUB/SET; TLS LE, IE, GD
   `lui`/`add tp`, and `gp`-relative access within 2 KB of
   `__global_pointer$` drops `lui`/`auipc` (only when the link defines
   `__global_pointer$`). `--no-relax` and `--no-relax-gp` disable them.
+  The `lui`/`add tp` forms are decided per symbol over all of an object's
+  code: a high part goes only when every low part naming that symbol, in
+  any of the object's sections (a hot/cold split), is rewritten with it.
 - Relaxation is planned once on the unrelaxed layout, as in mold, reserving
   the bytes a distance can still grow (up to the largest section alignment
   in between, or a page across segments). Script-pinned, absolute and
