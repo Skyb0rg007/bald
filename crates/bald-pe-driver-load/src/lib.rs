@@ -441,6 +441,13 @@ pub fn load<'link>(
             &mut lto,
             &mut |name| timer.phase(name),
         )?;
+        if let Some(object) = objects.iter().find(|object| is_gcc_lto_slim(object)) {
+            bail!(
+                "{}: GCC LTO (-flto) input, but no linker plugin is available for PE: \
+                 recompile without -flto or with -ffat-lto-objects",
+                object.name
+            );
+        }
         // GNU ld takes no image settings from `.drectve`: its /ENTRY,
         // /SUBSYSTEM, /STACK and /RELEASE are unrecognized there.
         settings = if pe_args.lld_link {
@@ -857,4 +864,15 @@ fn i386_entry(entry: &str, defaulted: bool, dll: bool, lld_link: bool) -> String
         _ if entry.starts_with('?') => entry.to_owned(),
         _ => format!("_{entry}"),
     }
+}
+
+/// A GCC `-flto` object without `-ffat-lto-objects`: GIMPLE in `.gnu.lto_*`
+/// sections, no code, and GCC's `__gnu_lto_slim` marker. Only objects with
+/// such sections have their symbols searched.
+fn is_gcc_lto_slim(object: &coff::CoffObject<'_>) -> bool {
+    (0..object.sections.len()).any(|index| object.section_name_at(index).starts_with(b".gnu.lto_"))
+        && object
+            .symbols
+            .iter()
+            .any(|symbol| object.symbol_name(symbol) == b"__gnu_lto_slim")
 }

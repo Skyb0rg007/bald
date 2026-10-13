@@ -333,3 +333,29 @@ fn executables_export_all_symbols() {
         "EXPORTS\n  main @1\n  plugin_api @2\n"
     );
 }
+
+/// A GCC `-flto` object holds only GIMPLE, which bald cannot compile for
+/// PE: it is reported as such rather than read as an empty object (and the
+/// link failing on an undefined entry). Fat LTO objects link from their
+/// machine code.
+#[test]
+fn gcc_lto_objects_are_reported() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    if !have(gcc) {
+        return;
+    }
+    let t = P::new();
+    let source = "#include <stdio.h>\nint main() { puts(\"lto\"); return 0; }\n";
+    compile(&t, gcc, "m.c", source, &["-flto"]);
+    let error = gcc_bald(gcc, t.dir.path(), &["m.o", "-o", "m.exe"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&error.stderr)
+            .contains("m.o: GCC LTO (-flto) input, but no linker plugin is available for PE"),
+        "{error:?}"
+    );
+    compile(&t, gcc, "m.c", source, &["-flto", "-ffat-lto-objects"]);
+    run(&mut gcc_bald(gcc, t.dir.path(), &["m.o", "-o", "m.exe"]));
+    assert_eq!(output(&t, "m.exe"), "lto\r\n");
+}

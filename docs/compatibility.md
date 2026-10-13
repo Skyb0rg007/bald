@@ -1484,6 +1484,10 @@ and data exports, rebasing).
 - Clang bitcode links on PE x64/ARM64 and Mach-O, including lazy regular and
   thin archives, mixed native objects, exports, compiler-requested libraries
   and CodeView debug info. MSVC `/GL` objects are not LLVM bitcode.
+- GCC `-flto` MinGW objects (GIMPLE in `.gnu.lto_*` sections, marked
+  `__gnu_lto_slim`) need GCC's linker plugin, which bald drives only for
+  ELF: a PE link reports them as IR inputs without an available plugin.
+  `-ffat-lto-objects` objects link from their machine code.
 - PE and direct Mach-O links default to the installed libLTO selected by
   `cargo build`. PE falls back to the compiler's libLTO beside tools on `PATH`
   if that SDK is no longer installed; `--lto-library PATH`
