@@ -8,12 +8,22 @@ use bald_resolve_types::{
     start_stop_target,
 };
 
+/// The `--defsym alias=target` pairs, and whether the link is `-r`.
+#[derive(Clone, Copy)]
+pub struct DefsymAliases<'a> {
+    pub aliases: &'a [(String, String)],
+    pub relocatable: bool,
+}
+
 /// Resolve --defsym alias chains to a fixed point after all direct values are
 /// installed. Unresolved and cyclic chains become stable diagnostics.
 pub fn resolve_defsym_aliases<'link>(
     storage: &'link LinkStorage,
     name_hash_keys: &NameHashKeys,
-    aliases: &[(String, String)],
+    DefsymAliases {
+        aliases,
+        relocatable,
+    }: DefsymAliases<'_>,
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
     start_stop_defined: &mut Vec<GlobalId>,
@@ -40,13 +50,21 @@ pub fn resolve_defsym_aliases<'link>(
                     unresolved.push(index);
                     continue;
                 }
+                // A COMMON gets its one slot at layout: an alias of it is
+                // worth that address then, as an alias of a symbol the
+                // linker makes is, rather than a second COMMON.
+                let common = !relocatable && matches!(definition, Definition::Common { .. });
                 let name = arena.aligned_copy(alias.as_bytes());
                 let index = intern_extra(shards, globals, name_hash_keys, name);
-                if made {
+                if made || common {
                     linker_aliases.push((name, arena.aligned_copy(target.as_bytes())));
                 }
                 let global = &mut globals[index.index()];
-                global.def = definition;
+                global.def = if common {
+                    Definition::LinkerDefined
+                } else {
+                    definition
+                };
                 global.value = value;
                 global.rank = RANK_STRONG;
                 if matches!(definition, Definition::LinkerDefined)

@@ -1979,3 +1979,29 @@ fn default_version_unifies_with_common_hidden_and_defsym_names() {
     let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
     assert_eq!(dynsyms.matches(" foo@@V2").count(), 1, "{dynsyms}");
 }
+
+/// A `--defsym` alias of a COMMON is the COMMON's one slot, not a second
+/// one, and an alias of a weak definition is GLOBAL, as in GNU ld and lld.
+#[test]
+fn defsym_alias_shares_a_common_and_is_global() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n lea q0(%rip), %rax\n lea q2(%rip), %rcx\n \
+         xor %edi, %edi\n cmp %rax, %rcx\n sete %dil\n mov $60, %eax\n syscall\n\
+         .comm q0,4,4\n.weak f0\n.type f0,@function\nf0:\n ret\n",
+        &[],
+    );
+    let exe = t.link_ok(&["-static", "--defsym=q2=q0", "--defsym=f2=f0"]);
+    assert_eq!(run(&exe).status.code(), Some(1));
+    let symbols = readelf_stdout(&["-sW"], &exe);
+    let f2 = symbols
+        .lines()
+        .find(|line| line.ends_with(" f2"))
+        .unwrap_or_else(|| panic!("{symbols}"));
+    assert!(f2.contains(" FUNC    GLOBAL "), "{symbols}");
+}

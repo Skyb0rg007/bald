@@ -844,7 +844,10 @@ pub fn resolve_finish<'link>(
     let linker_aliases = bald_resolve_defsym::resolve_defsym_aliases(
         storage,
         name_hash_keys,
-        defsym_aliases,
+        bald_resolve_defsym::DefsymAliases {
+            aliases: defsym_aliases,
+            relocatable,
+        },
         &mut shards,
         &mut globals,
         &mut start_stop_defined,

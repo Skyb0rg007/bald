@@ -249,7 +249,7 @@ pub fn write_symbols<'link>(
                 } else {
                     g.value.resolved_value()
                 };
-                let mut info = plain_binding(sym.st_info, layout.gnu_unique);
+                let mut info = g.defined_info(plain_binding(sym.st_info, layout.gnu_unique));
                 // An IFUNC this module binds itself exports the address its
                 // own references use — its `.iplt` stub, or ppc64 ELFv1's
                 // `.igot` descriptor — which another module must call as a

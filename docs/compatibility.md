@@ -345,7 +345,9 @@ their own sections below.
   and takes its value, as in GNU ld. Under `--gc-sections` a
   `__start_`/`__stop_` target keeps the sections it bounds (GNU ld and lld
   refuse the link). An expression reading one (`a=__start_foo+8`, or a
-  script assignment) is not supported yet.
+  script assignment) is not supported yet. An alias of a COMMON is the
+  COMMON's one slot, and an alias of a weak definition is GLOBAL (GNU ld
+  and lld).
 - `-z relro`, `-z now` (PT_GNU_RELRO, in static executables too, with the TLS
   template `.tdata` leading the region as in GNU ld and lld), `--build-id`
   (`sha1`/`tree` 20 bytes, `md5` and `uuid` 16, `fast` 8 as in lld, `0x...`,

@@ -150,7 +150,7 @@ pub fn assign_addresses<'link>(
     } else {
         Vec::new()
     };
-    let resolve_context = GlobalResolveContext::new(
+    let mut resolve_context = GlobalResolveContext::new(
         files,
         &layout,
         &symbols,
@@ -166,6 +166,9 @@ pub fn assign_addresses<'link>(
         },
         &deletions,
     );
+    if !resolution.linker_aliases.is_empty() {
+        resolve_context.settle_alias_targets(resolution)?;
+    }
     // Reuse the compact record path during repeated RISC-V and LoongArch
     // assignment too. Its ordinary-section fast path applies the shared
     // relaxation remapper; special definitions retain the general resolver.
