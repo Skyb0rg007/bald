@@ -2412,3 +2412,43 @@ ecall
         }
     }
 }
+
+/// An object without `Tag_RISCV_stack_align` imposes no stack alignment, as
+/// in GNU ld and lld: it links beside one asking for 8 (RVE) or 32, and a
+/// `-r` of tagless objects writes no tag. Explicit values must still agree.
+#[test]
+fn a_missing_stack_alignment_attribute_imposes_none() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let object = |name: &str, attribute: &str| {
+        let source = format!("{attribute}\n.text\n.globl {name}\n{name}: ret\n");
+        t.clang(&format!("{name}.s"), &source, &["-march=rv64gc"])
+    };
+    let plain = object("plain", "");
+    let eight = object("eight", ".attribute stack_align, 8");
+    let wide = object("wide", ".attribute stack_align, 32");
+    let sixteen = object("sixteen", ".attribute stack_align, 16");
+    // GNU readelf prints `Tag_RISCV_stack_align: 8-bytes`, llvm-readelf
+    // `Description: Stack alignment is 8-bytes`.
+    let stack_align = |image: &Path| {
+        readelf_stdout(&["-A"], image)
+            .lines()
+            .find(|line| line.contains("stack_align: ") || line.contains("Stack alignment is "))
+            .map(str::to_owned)
+    };
+    for (name, other, want) in [("eight", &eight, "8-bytes"), ("wide", &wide, "32-bytes")] {
+        let exe = t.link_ok(name, "plain", &[&plain, other], &[]);
+        let found = stack_align(&exe);
+        assert!(
+            found.as_ref().is_some_and(|line| line.contains(want)),
+            "{name}: {found:?}"
+        );
+    }
+    let partial = t.link_ok("partial.o", "plain", &[&plain], &["-r"]);
+    assert_eq!(stack_align(&partial), None);
+    let (_, conflict) = t.link("conflict", "plain", &[&eight, &sixteen]);
+    assert!(!conflict.status.success(), "8 and 16 were accepted");
+}

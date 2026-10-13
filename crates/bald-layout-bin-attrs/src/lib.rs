@@ -132,12 +132,9 @@ fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttribute
     if !parsed.saw_riscv {
         bail!(".riscv.attributes has no mandatory riscv vendor subsection");
     }
-    // RV64I's specified default. Making it explicit ensures an object that
-    // omits the default still conflicts with one requesting another value.
-    parsed
-        .file
-        .entry(4)
-        .or_insert(RiscvAttributeValue::Integer(16));
+    // A missing Tag_RISCV_stack_align imposes no constraint, as in GNU ld
+    // and lld: RVE objects use 4 or 8, and a compiler can raise it to 32,
+    // and either may meet objects whose assembler wrote no tag at all.
     Ok(parsed)
 }
 
