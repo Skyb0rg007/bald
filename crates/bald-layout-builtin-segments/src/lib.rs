@@ -221,15 +221,30 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                 }
             }
             let seg = &mut segments[seg_idx];
+            // A placed first segment (`-Ttext` with nothing ahead of the
+            // code), the lowest, carries the headers as GNU ld maps them:
+            // on its own page when they fit below the code there, on the
+            // page below it otherwise, rather than at an unmapped base.
+            let placed_first = visit == 0
+                && seg_idx == 0
+                && placed_addr
+                    .is_some_and(|addr| placed.iter().flatten().all(|&other| other >= addr));
             // An address below the layout so far restarts it there, as GNU ld
             // does for `-Ttext=0x7c00`: what follows is laid out after it, and
             // an actual overlap is the section-address check's to report.
             if let Some(addr) = placed_addr {
-                *off = align_up(*off, page) + (addr & (page - 1));
+                let in_page = addr & (page - 1);
+                *off = if placed_first && !headerless && in_page >= *off {
+                    in_page
+                } else {
+                    align_up(*off, page) + in_page
+                };
                 *vaddr = addr;
             }
             let takes_headers = visit == 0
-                && (low[seg_idx] || rotation.is_some_and(|(first, _)| first == seg_idx))
+                && (low[seg_idx]
+                    || rotation.is_some_and(|(first, _)| first == seg_idx)
+                    || placed_first)
                 && !headerless
                 && *off <= *vaddr;
             if takes_headers {
@@ -284,7 +299,11 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                     section.offset = *off;
                     continue;
                 }
-                let this_relro = relro_enabled && in_relro(section, now);
+                // An empty one (a static `.got` that only anchors
+                // `_GLOBAL_OFFSET_TABLE_`) starts no run either, as the
+                // program-header count planned.
+                let this_relro =
+                    relro_enabled && in_relro(section, now) && (section.size > 0 || prev_relro);
                 if prev_relro && !this_relro {
                     let aligned = align_up(*vaddr, page);
                     *off += aligned - *vaddr;
