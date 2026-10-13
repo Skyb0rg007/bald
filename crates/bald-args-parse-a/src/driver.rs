@@ -187,7 +187,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let spec = next("-filelist")?;
             let paths = bald_args_macho::read_filelist(spec)
                 .map_err(|error| anyhow::anyhow!("-filelist {spec}: {error}"))?;
+            // The command line names only the list, so the inputs it holds
+            // fold into the relink cache's argument identity.
             for path in paths {
+                let hash = &mut state.common.aux_hash;
+                *hash = hash.rotate_left(17) ^ bald_args_values::fnv1a(path.as_bytes());
                 state.input.push(InputKind::File(path.into()));
             }
         }

@@ -1150,6 +1150,24 @@ fn sectcreate_edits_relink() {
     p.relink(&inputs, "122\n");
 }
 
+/// `-filelist` names inputs the command line does not: naming another
+/// object there must relink, as a scratch link reads the list.
+#[test]
+fn filelist_edits_relink() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    let offset_o = p.object("offset.c", &offset(2));
+    let other = p.object("other.c", &offset(3));
+    let list = p.t.path("list");
+    std::fs::write(&list, format!("{}\n", offset_o.display())).unwrap();
+    let inputs: [&Path; 4] = [&main, &scale_o, Path::new("-filelist"), &list];
+    p.relink(&inputs, "122\n");
+    p.settle();
+    std::fs::write(&list, format!("{}\n", other.display())).unwrap();
+    p.relink(&inputs, "121\n");
+}
+
 /// Each exported name and its address, by name.
 fn exports(image: &Path) -> Vec<(String, u64)> {
     let mut exports: Vec<(String, u64)> = (exports_text(image).lines())
