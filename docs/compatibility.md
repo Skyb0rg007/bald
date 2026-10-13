@@ -1597,6 +1597,9 @@ GLOB_DAT, RELATIVE); shared objects; TLS variant 1 (LE, IE, and GD via
 TLSDESC, kept in shared objects and relaxed to LE/IE in executables); IFUNC
 (`.iplt`, IRELATIVE); range-extension veneers for calls beyond ±128 MB in
 thunk islands distributed through `.text`, so `.text` size is unbounded.
+An island after a script's last input section goes before the section's
+trailing commands (`. = ALIGN(8); _etext = .;`), as GNU ld places its
+stubs; the same holds for 32-bit ARM's thunks.
 
 - **GOT relaxation** (as lld and mold): an `adrp`/`ldr` GOT load
   (`R_AARCH64_ADR_GOT_PAGE` then `R_AARCH64_LD64_GOT_LO12_NC` on the next

@@ -1682,6 +1682,58 @@ fn cortex_m_range_thunks_stay_in_thumb_state() {
     }
 }
 
+/// Thunks after a script's last input section go before its trailing
+/// assignments, as GNU ld places its stubs: `_etext` ended ahead of them.
+/// And a group between two input sections moves the second along, where
+/// replaying the script put it back on top of the group.
+#[test]
+fn thunks_sit_among_a_scripts_input_sections() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "__attribute__((section(\".text.c\"),noinline)) int far(int x){ return x*3; }\n\
+                  __attribute__((section(\".text.start\"))) int _start(void){ return far(2); }\n";
+    let Some(object) = bare_object(dir.path(), "thumbv7m", "calls", source, false) else {
+        return;
+    };
+    let filler = elf_tools::clang_object(
+        &dir.path().join("filler.s"),
+        ".section .text.b,\"ax\",%progbits\n.p2align 2\n.globl filler\nfiller:\n\
+         .fill 5242880, 4, 0xdeadbeef\n",
+        &["--target=thumbv7m-none-eabi"],
+    );
+    let link = |name: &str, script: &str, inputs: &[&Path]| {
+        let path = dir.path().join(format!("{name}.ld"));
+        std::fs::write(&path, script).unwrap();
+        let image = dir.path().join(format!("{name}.elf"));
+        elf_tools::bald_ok(&image, &["-T", path.to_str().unwrap()], inputs);
+        let start = sym_addr(&image, "_start") & !1;
+        let thunk = thumb_branch_target(start, &elf_tools::read_at_va(&image, start, 16));
+        assert_eq!(
+            elf_tools::read_at_va(&image, thunk + 8, 2),
+            [0x60, 0x47],
+            "{name}: no bx ip at {thunk:#x}"
+        );
+        (image, thunk)
+    };
+    let (image, thunk) = link(
+        "trailing",
+        "SECTIONS { .text 0x08000000 : { *(.text.start) . = ALIGN(16); _etext = .; }\n\
+         .far 0x0a000000 : { *(.text.c) } }\n",
+        &[&object],
+    );
+    assert!(thunk + 10 <= sym_addr(&image, "_etext"), "{thunk:#x}");
+    let (image, thunk) = link(
+        "between",
+        "SECTIONS { .text 0x08000000 : { *(.text.start) *(.text.b) *(.text.c) _etext = .; } }\n",
+        &[&object, &filler],
+    );
+    let filler = sym_addr(&image, "filler");
+    assert!(thunk + 10 <= filler, "{thunk:#x} {filler:#x}");
+    assert_eq!(
+        elf_tools::read_at_va(&image, filler, 4),
+        0xdead_beefu32.to_le_bytes()
+    );
+}
+
 /// The unwind table is sized for exactly the entries it gets: it outgrew
 /// its room ("internal error") when the tables of code a script puts
 /// elsewhere were counted toward it as orphans, and when a thunk's
