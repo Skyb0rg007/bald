@@ -16,7 +16,7 @@
 use anyhow::{Context, Result, bail};
 use bald_elf_types::{Arch, R_AARCH64_PREL32, R_X86_64_PC32};
 use bald_input_types::{FileRef, InputSectionId, SymbolId, SymbolValue};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{DROPPED, Placement};
 use rayon::prelude::*;
 
@@ -26,11 +26,17 @@ const F_FDE_SORTED: u8 = 1;
 const F_FRAME_POINTER: u8 = 2;
 const HEADER: usize = 28;
 const FDE: usize = 20;
+/// An FDE whose FREs repeat every `rep` bytes of its function.
+const FDE_PCMASK: u8 = 0x10;
+/// An FRE info byte: CFA from the stack pointer, at one 1-byte offset.
+const CFA_SP: u8 = 0x03;
 
 /// The merged table's contents, but for addresses.
 #[derive(Clone, Debug)]
 pub struct Plan {
     fdes: Vec<Fde>,
+    /// FDEs for code the linker made: the PLT.
+    synthetic: Vec<Synthetic>,
     /// The ABI and the fixed CFA and RA offsets, which every input shares.
     abi: [u8; 3],
     /// Every input says its functions keep a frame pointer.
@@ -54,9 +60,70 @@ struct Fde {
     addend: i64,
 }
 
+/// An FDE for linker-made code, `size` bytes at `offset` in `section`.
+#[derive(Clone, Copy, Debug)]
+struct Synthetic {
+    section: OutputSectionId,
+    offset: u64,
+    size: u32,
+    /// The FDE's info byte and repetition size.
+    info: u8,
+    rep: u8,
+    /// Its FREs: start offset, info byte and CFA offset each.
+    fres: &'static [u8],
+}
+
 impl Plan {
     pub fn size(&self) -> u64 {
-        (HEADER + self.fdes.len() * FDE) as u64 + self.fre_bytes
+        (HEADER + (self.fdes.len() + self.synthetic.len()) * FDE) as u64 + self.fre_bytes
+    }
+
+    /// Describe an x86-64 `.plt` of `size` bytes, its header `header` bytes
+    /// and its entries `entry` bytes, as GNU ld does: one FDE for the
+    /// header, entered with the lazy entry's push done, and one whose FREs
+    /// repeat for every entry. An IBT PLT's entries push nothing; its header
+    /// pushes twice.
+    pub fn add_x86_64_plt(
+        &mut self,
+        section: OutputSectionId,
+        size: u64,
+        header: u64,
+        entry: u64,
+        ibt: bool,
+    ) {
+        const PLT0: &[u8] = &[0, CFA_SP, 16, 6, CFA_SP, 24];
+        const IBT_PLT0: &[u8] = &[0, CFA_SP, 8, 6, CFA_SP, 16, 12, CFA_SP, 24];
+        const PLTN: &[u8] = &[0, CFA_SP, 8, 11, CFA_SP, 16];
+        const IBT_PLTN: &[u8] = &[0, CFA_SP, 8];
+        let (Ok(header_size), Ok(entries), Ok(rep)) = (
+            u32::try_from(header),
+            u32::try_from(size.saturating_sub(header)),
+            u8::try_from(entry),
+        ) else {
+            return;
+        };
+        let (plt0, pltn) = if ibt {
+            (IBT_PLT0, IBT_PLTN)
+        } else {
+            (PLT0, PLTN)
+        };
+        for (offset, size, info, rep, fres) in [
+            (0, header_size, 0, 0, plt0),
+            (header, entries, FDE_PCMASK, rep, pltn),
+        ] {
+            if size == 0 {
+                continue;
+            }
+            self.fre_bytes += fres.len() as u64;
+            self.synthetic.push(Synthetic {
+                section,
+                offset,
+                size,
+                info,
+                rep,
+                fres,
+            });
+        }
     }
 }
 
@@ -138,6 +205,7 @@ pub fn plan(
         };
         let plan = merged.get_or_insert_with(|| Plan {
             fdes: Vec::new(),
+            synthetic: Vec::new(),
             abi: input.abi,
             frame_pointer: true,
             fre_bytes: 0,
@@ -288,11 +356,13 @@ fn table(
 }
 
 /// Write `plan`'s table into `out` at `section`, each FDE's function start
-/// resolved through `values` (final symbol values by file and symbol).
+/// resolved through `values` (final symbol values by file and symbol), and
+/// the linker-made code's through `outsecs`.
 pub fn write(
     out: &mut [u8],
     plan: &Plan,
     section: &OutputSection,
+    outsecs: &[OutputSection],
     files: &[FileRef],
     values: &[&[SymbolValue]],
 ) -> Result<()> {
@@ -308,6 +378,10 @@ pub fn write(
             Ok((value.wrapping_add_signed(fde.addend), index))
         })
         .collect::<Result<Vec<_>>>()?;
+    starts.extend(plan.synthetic.iter().enumerate().map(|(index, fde)| {
+        let start = outsecs[fde.section.index()].addr + fde.offset;
+        (start, plan.fdes.len() + index)
+    }));
     starts.par_sort_unstable();
     if plan.fre_bytes > u64::from(u32::MAX) {
         bail!(".sframe FREs exceed 4 GiB");
@@ -316,8 +390,11 @@ pub fn write(
     let u32_bytes = |v: u32| if be { v.to_be_bytes() } else { v.to_le_bytes() };
     let base = section.offset as usize;
     let table = &mut out[base..base + plan.size() as usize];
-    let num_fres: u32 = plan.fdes.iter().map(|fde| fde.num_fres).sum();
-    let fre_start = HEADER + plan.fdes.len() * FDE;
+    let synthetic_fres = plan.synthetic.iter().map(|fde| fde.fres.len() as u32 / 3);
+    let num_fres =
+        plan.fdes.iter().map(|fde| fde.num_fres).sum::<u32>() + synthetic_fres.sum::<u32>();
+    let fdes = plan.fdes.len() + plan.synthetic.len();
+    let fre_start = HEADER + fdes * FDE;
     let magic = if be {
         MAGIC.to_be_bytes()
     } else {
@@ -334,19 +411,16 @@ pub fn write(
     table[4..7].copy_from_slice(&plan.abi);
     table[7] = 0; // no auxiliary header
     for (at, value) in [
-        (8, plan.fdes.len() as u32),
+        (8, fdes as u32),
         (12, num_fres),
         (16, plan.fre_bytes as u32),
         (20, 0),
-        (24, (plan.fdes.len() * FDE) as u32),
+        (24, (fdes * FDE) as u32),
     ] {
         table[at..at + 4].copy_from_slice(&u32_bytes(value));
     }
     let mut fre_at = 0usize;
     for (k, &(start, index)) in starts.iter().enumerate() {
-        let fde = &plan.fdes[index];
-        let input =
-            files[fde.section.file().index()].section_bytes(fde.section.section().index())?;
         let relative = i32::try_from(start as i64 - section.addr as i64)
             .ok()
             .with_context(|| {
@@ -357,6 +431,20 @@ pub fn write(
             })?;
         let at = HEADER + k * FDE;
         table[at..at + 4].copy_from_slice(&u32_bytes(relative as u32));
+        let Some(fde) = plan.fdes.get(index) else {
+            let fde = &plan.synthetic[index - plan.fdes.len()];
+            let num_fres = fde.fres.len() as u32 / 3;
+            table[at + 4..at + 8].copy_from_slice(&u32_bytes(fde.size));
+            table[at + 8..at + 12].copy_from_slice(&u32_bytes(fre_at as u32));
+            table[at + 12..at + 16].copy_from_slice(&u32_bytes(num_fres));
+            table[at + 16..at + 20].copy_from_slice(&[fde.info, fde.rep, 0, 0]);
+            let to = fre_start + fre_at;
+            table[to..to + fde.fres.len()].copy_from_slice(fde.fres);
+            fre_at += fde.fres.len();
+            continue;
+        };
+        let input =
+            files[fde.section.file().index()].section_bytes(fde.section.section().index())?;
         // Function size, then (rewritten) FRE offset and count, then the
         // info, repetition-size and padding bytes.
         table[at + 4..at + 8].copy_from_slice(&input[fde.at + 4..fde.at + 8]);

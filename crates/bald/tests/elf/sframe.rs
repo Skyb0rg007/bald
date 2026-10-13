@@ -109,6 +109,63 @@ fn sframe_tables_merge_into_one_sorted_table() {
     }
 }
 
+/// The FDE starting at `address`: its size, FRE count, info byte and
+/// repetition size.
+fn fde_at(image: &Path, address: u64) -> Option<(u32, u32, u8, u8)> {
+    let (base, offset, size) = sframe_section(image)?;
+    let file = std::fs::read(image).unwrap();
+    let table = &file[offset..offset + size];
+    let word = |at: usize| u32::from_le_bytes(table[at..at + 4].try_into().unwrap());
+    let fdes = 28 + table[7] as usize + word(20) as usize;
+    (0..word(8) as usize).map(|i| fdes + i * 20).find_map(|at| {
+        let start = base.wrapping_add_signed(i64::from(word(at) as i32));
+        (start == address).then(|| (word(at + 4), word(at + 12), table[at + 16], table[at + 17]))
+    })
+}
+
+/// The PLT the link writes is described as GNU ld describes its own: an
+/// FDE for the header, and one whose FREs repeat for every entry.
+#[test]
+fn the_plt_has_fdes_like_gnu_ld_gives_it() {
+    let mut t = TestDir::new();
+    if !gsframe(&t) {
+        eprintln!("skipping: the assembler does not emit SFrame");
+        return;
+    }
+    let source = "#include <stdio.h>\nint main(void) { puts(\"sframe\"); return 0; }\n";
+    let plain = compile(&mut t, "plain.c", source, &["-fcf-protection=none"]);
+    let ibt = compile(&mut t, "ibt.c", source, &["-fcf-protection=full"]);
+    for (name, object, flags, header, header_fres) in [
+        ("lazy", &plain, &["-Wl,-z,lazy"][..], 16, 2),
+        ("now", &plain, &["-Wl,-z,now"], 16, 2),
+        ("ibtplt", &plain, &["-Wl,-z,ibtplt"], 32, 3),
+        ("ibt", &ibt, &[], 32, 3),
+    ] {
+        let (exe, _) = link(&t, name, &[object], flags);
+        let sections = readelf_stdout(&["-SW"], &exe);
+        let row = sections
+            .lines()
+            .find(|line| line.contains(" .plt "))
+            .unwrap();
+        let cols: Vec<&str> = row.split_once(']').unwrap().1.split_whitespace().collect();
+        let plt = u64::from_str_radix(cols[2], 16).unwrap();
+        let size = u32::from_str_radix(cols[4], 16).unwrap();
+        assert_eq!(
+            fde_at(&exe, plt),
+            Some((header, header_fres, 0, 0)),
+            "{name}: the PLT header"
+        );
+        let entry_fres = if header == 32 { 1 } else { 2 };
+        assert_eq!(
+            fde_at(&exe, plt + u64::from(header)),
+            Some((size - header, entry_fres, 0x10, 16)),
+            "{name}: the PLT entries"
+        );
+        let (_, starts) = fde_starts(&exe);
+        assert!(starts.is_sorted(), "{name}: {starts:x?}");
+    }
+}
+
 #[test]
 fn gc_and_icf_drop_the_fdes_of_dead_and_folded_functions() {
     let mut t = TestDir::new();
