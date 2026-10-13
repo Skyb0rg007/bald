@@ -509,6 +509,31 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
         assert!(!out.status.success(), "-z {keyword}");
         assert_stderr_has(&out, "is not implemented");
     }
+    // An executable, a PIE included, takes none of the flags that describe
+    // a library being loaded, as GNU ld drops them.
+    let flags = [
+        "-z",
+        "initfirst",
+        "-z",
+        "nodelete",
+        "-z",
+        "nodlopen",
+        "-z",
+        "now",
+    ];
+    let (pie, out) = t2.link(&[&["-pie"], &flags[..]].concat());
+    assert!(out.status.success());
+    let dynamic = readelf_stdout(&["-dW"], &pie);
+    let flags_1 = (dynamic.lines())
+        .find(|l| l.contains("(FLAGS_1)"))
+        .unwrap_or_default();
+    assert!(
+        flags_1.contains("NOW") && flags_1.contains("PIE"),
+        "{dynamic}"
+    );
+    for absent in ["INITFIRST", "NODELETE", "NOOPEN"] {
+        assert!(!flags_1.contains(absent), "{dynamic}");
+    }
 }
 
 /// `--orphan-handling` reports a section the script never named — the check

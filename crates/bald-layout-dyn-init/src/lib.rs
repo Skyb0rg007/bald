@@ -1,7 +1,10 @@
 //! The lifecycle and flag entries of `.dynamic`: DT_INIT, DT_FINI and
 //! their arrays, and DT_FLAGS/DT_FLAGS_1.
 
-use bald_elf_types::{Arch, DF_1_NOW, DF_1_PIE, DF_BIND_NOW, DF_STATIC_TLS, DF_SYMBOLIC};
+use bald_elf_types::{
+    Arch, DF_1_INITFIRST, DF_1_NODELETE, DF_1_NOOPEN, DF_1_NOW, DF_1_PIE, DF_BIND_NOW,
+    DF_STATIC_TLS, DF_SYMBOLIC,
+};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{GotEntry, GotTable};
@@ -100,6 +103,12 @@ pub fn configure_dynamic_flags(
     {
         flags |= DF_STATIC_TLS;
     }
+    // `-z initfirst`, `-z nodelete` and `-z nodlopen` describe a library
+    // being loaded: GNU ld drops them from an executable, a PIE included.
+    let dt_flags_1 = match shared {
+        true => dt_flags_1,
+        false => dt_flags_1 & !(DF_1_INITFIRST | DF_1_NODELETE | DF_1_NOOPEN),
+    };
     let flags_1 = (u64::from(pie && !shared) * DF_1_PIE)
         | (u64::from(flags & DF_BIND_NOW != 0) * DF_1_NOW)
         | dt_flags_1;
