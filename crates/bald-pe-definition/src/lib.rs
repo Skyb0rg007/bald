@@ -10,6 +10,8 @@ use anyhow::{Context, Result, bail, ensure};
 pub struct ModuleDefinition {
     /// `LIBRARY` or `NAME` argument, used as the export-directory/import name.
     pub name: Option<String>,
+    /// Whether `name` is a `LIBRARY`'s (a DLL's) rather than a `NAME`'s.
+    pub library: bool,
     /// Nonzero values override command-line/default PE settings, matching
     /// lld-link's field-by-field application of module definitions.
     pub image_base: Option<u64>,
@@ -20,6 +22,23 @@ pub struct ModuleDefinition {
     pub exports: Vec<String>,
     /// Section attributes translated to the shared /SECTION grammar.
     pub directives: Vec<String>,
+}
+
+impl ModuleDefinition {
+    /// The DLL name `name` gives the import library: lld-link's import
+    /// name takes `.dll` (for a DLL) or `.exe` without an extension; GNU
+    /// ld's, which names the export directory too, loses any directory and
+    /// takes `.dll` for a `LIBRARY` or `.exe` for a `NAME` (def_image_name).
+    pub fn image_name(&self, gnu: bool, dll: bool) -> Option<String> {
+        let name = self.name.as_deref()?;
+        let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        let name = if gnu { base } else { name };
+        if base.contains('.') {
+            return Some(name.to_owned());
+        }
+        let dll = if gnu { self.library } else { dll };
+        Some(format!("{name}{}", if dll { ".dll" } else { ".exe" }))
+    }
 }
 
 #[derive(Debug)]
@@ -339,6 +358,7 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
                     );
                 }
                 result.name = Some(name);
+                result.library = is_keyword(&tokens[0], "LIBRARY");
             }
             continue;
         }
@@ -411,6 +431,23 @@ mod tests {
                 "value,DATA",
             ]
         );
+    }
+
+    /// The import name lld-link and GNU ld give `LIBRARY mylib` and the like.
+    #[test]
+    fn image_names_take_each_linkers_default_extension() {
+        let name = |text: &str, gnu, dll| {
+            parse_module_definition("api.def", text.as_bytes())
+                .unwrap()
+                .image_name(gnu, dll)
+        };
+        assert_eq!(name("LIBRARY mylib\n", false, true).unwrap(), "mylib.dll");
+        assert_eq!(name("NAME prog\n", false, false).unwrap(), "prog.exe");
+        assert_eq!(name("LIBRARY a.b\n", false, true).unwrap(), "a.b");
+        assert_eq!(name("LIBRARY d/x\n", false, true).unwrap(), "d/x.dll");
+        assert_eq!(name("LIBRARY d/x\n", true, false).unwrap(), "x.dll");
+        assert_eq!(name("NAME d\\x\n", true, true).unwrap(), "x.exe");
+        assert_eq!(name("EXPORTS f\n", true, true), None);
     }
 
     #[test]

@@ -73,15 +73,19 @@ pub fn finish<'link>(
     directives::validate(&objects)?;
     let mut excluded_symbols = pe_args.excluded_symbols.clone();
     directives::excluded_symbols(&objects, &mut excluded_symbols);
-    let dll_name = module_definition
+    // The import library's DLL name: a `LIBRARY` or `NAME`'s, or the
+    // output's. lld-link's export directory names the output regardless.
+    let output_name = output.file_name().map(|name| name.to_string_lossy());
+    let output_name = output_name.map_or_else(|| "a.dll".to_string(), |name| name.into_owned());
+    let import_name = module_definition
         .as_ref()
-        .and_then(|definition| definition.name.clone())
-        .or_else(|| {
-            output
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| "a.dll".to_string());
+        .and_then(|definition| definition.image_name(!pe_args.lld_link, dll))
+        .unwrap_or_else(|| output_name.clone());
+    let dll_name = if pe_args.lld_link {
+        output_name
+    } else {
+        import_name.clone()
+    };
     // lld-link: `.drectve` /SUBSYSTEM replaces the command line's.
     let subsystem = match settings.subsystem(pe_args.subsystem.as_deref()) {
         Some(name) => subsystem_id(name).unwrap_or(SUBSYSTEM_CONSOLE),
@@ -476,7 +480,7 @@ pub fn finish<'link>(
         bald_output_io::write_artifact(
             path,
             &if pe_args.lld_link {
-                lld_link_import_library(opts.machine, &opts.dll_name, &linked.exports)?
+                lld_link_import_library(opts.machine, &import_name, &linked.exports)?
             } else {
                 import_library(opts.machine, &opts.dll_name, &linked.exports)?
             },

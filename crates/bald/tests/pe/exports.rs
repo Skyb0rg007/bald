@@ -2,7 +2,8 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, contains_bytes, has, header_field, hex, readobj, run, run_err, tools,
+    P, assert_runs_42, bald_as_lld_link, contains_bytes, has, header_field, hex, readobj, run,
+    run_err, tools,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -532,6 +533,60 @@ fn module_definition_exports_match_lld_and_bind_at_runtime() {
          }\n",
         &implib,
     );
+}
+
+/// A `LIBRARY` name without an extension takes `.dll`. lld-link's import
+/// library names that DLL while its export directory names the output;
+/// GNU ld's export directory and import library both name the `LIBRARY`.
+#[test]
+fn extensionless_library_names_take_dll() {
+    if !tools() || !has("lld-link") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("library_name.c", "int answer(void){ return 42; }\n");
+    let definition = t.path("library_name.def");
+    std::fs::write(&definition, "LIBRARY mylib\nEXPORTS answer\n").unwrap();
+    let dll_name = |image: &Path| {
+        let headers = run(Command::new("llvm-objdump").arg("-p").arg(image));
+        let line = headers.lines().find(|line| line.contains("DLL name:"));
+        line.unwrap_or_else(|| panic!("{headers}"))
+            .trim()
+            .to_owned()
+    };
+    let lld_link = |linker: &mut Command, name: &str| {
+        run(linker
+            .args(["/dll", "/noentry", "/nodefaultlib"])
+            .arg(format!("/def:{}", definition.display()))
+            .arg(format!("/out:{}", t.path(&format!("{name}.dll")).display()))
+            .arg(format!(
+                "/implib:{}",
+                t.path(&format!("{name}.lib")).display()
+            ))
+            .arg(&object));
+        let library = std::fs::read(t.path(&format!("{name}.lib"))).unwrap();
+        assert!(contains_bytes(&library, b"answer\0mylib.dll\0"), "{name}");
+        dll_name(&t.path(&format!("{name}.dll")))
+    };
+    assert_eq!(
+        lld_link(&mut bald_as_lld_link(t.dir.path()), "bald"),
+        "DLL name: bald.dll"
+    );
+    assert_eq!(
+        lld_link(&mut Command::new("lld-link"), "lld"),
+        "DLL name: lld.dll"
+    );
+    let gnu = t.path("gnu.dll");
+    let gnu_implib = t.path("gnu.lib");
+    run(bald_dll(&gnu)
+        .arg("--out-implib")
+        .arg(&gnu_implib)
+        .arg(&definition)
+        .arg(&object));
+    assert_eq!(dll_name(&gnu), "DLL name: mylib.dll");
+    let library = std::fs::read(&gnu_implib).unwrap();
+    assert!(contains_bytes(&library, b"answer\0mylib.dll\0"));
 }
 
 /// `/EXPORT` is a PE image feature, not a DLL-only feature. Executables may
