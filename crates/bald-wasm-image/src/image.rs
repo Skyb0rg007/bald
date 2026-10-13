@@ -4,6 +4,7 @@ use bald_wasm_binary::Ref;
 use bald_wasm_binary::binary::{blob, name, section, uint};
 use bald_wasm_image_layout::layout::Image;
 use bald_wasm_output::output::Linked;
+use bald_wasm_resolution::link::function_type_index;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -385,6 +386,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             for (_, r) in constructors {
                 body.push(0x10);
                 uint(&mut body, values[&r].try_into()?);
+                // Like wasm-ld, drop whatever a constructor returns.
+                let ty = objects[r.0].type_info.function(function_type_index(objects, r)?)?;
+                body.extend(ty.results().iter().map(|_| 0x1a));
             }
             body.push(0x0b);
             blob(&mut tail, &body);

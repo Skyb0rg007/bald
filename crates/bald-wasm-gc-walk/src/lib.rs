@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 use bald_wasm_gc_types::{Live, Prepared};
 use bald_wasm_object::object::{Chunk, Object};
 use bald_wasm_reachability::reachability;
-use bald_wasm_select::select::{add_export, function_signature_is};
+use bald_wasm_resolution::link::function_type_index;
+use bald_wasm_select::select::add_export;
 
 /// Queue the symbols a live chunk references; type-index relocations are not edges.
 fn push_relocs(queue: &mut Vec<(usize, usize)>, object: &Object<'_>, oi: usize, chunk: &Chunk<'_>) {
@@ -149,9 +150,15 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 continue;
             }
             let r = resolve((i, si));
+            // wasm-ld drops a constructor's results but cannot pass arguments.
             ensure!(
-                function_signature_is(&objects, r, &[])?,
-                "constructor must have type () -> ()"
+                objects[r.0]
+                    .type_info
+                    .function(function_type_index(&objects, r)?)?
+                    .params()
+                    .is_empty(),
+                "constructor functions cannot take arguments: {}",
+                objects[r.0].symbols[r.1].name
             );
             constructors.push((priority, r));
             queue.push(r);

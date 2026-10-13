@@ -8362,6 +8362,7 @@ dependencies = [
  "bald-wasm-object",
  "bald-wasm-output",
  "bald-wasm-patch",
+ "bald-wasm-resolution",
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-shared",

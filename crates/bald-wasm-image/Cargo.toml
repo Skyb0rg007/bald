@@ -11,6 +11,7 @@ bald-wasm-image-code = { path = "../bald-wasm-image-code" }
 bald-wasm-image-patch = { path = "../bald-wasm-image-patch" }
 bald-wasm-patch = { path = "../bald-wasm-patch" }
 bald-wasm-image-layout = { path = "../bald-wasm-image-layout" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 bald-wasm-image-prefix = { path = "../bald-wasm-image-prefix" }
 bald-wasm-finish = { path = "../bald-wasm-finish" }
 bald-wasm-shared = { path = "../bald-wasm-shared" }

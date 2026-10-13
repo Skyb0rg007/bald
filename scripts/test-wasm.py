@@ -1855,6 +1855,16 @@ helper:
         a = self.obj('a', 'volatile int x; __attribute__((constructor)) void init(void) { x+=42; } int result(void) { return x; }')
         self.compare([a], ['--export=result', '--export=__wasm_call_ctors'], '(e.__wasm_call_ctors(), e.result())', 42)
 
+    def test_constructor_results_are_dropped(self):
+        # wasm-ld drops what a constructor returns; only arguments are errors.
+        a = self.obj('ctor_result', 'volatile int x; __attribute__((constructor)) int init(void) { x+=42; return x; } int result(void) { return x; }')
+        self.compare([a], ['--export=result', '--export=__wasm_call_ctors'], '(e.__wasm_call_ctors(), e.result())', 42)
+        b = self.obj('ctor_argument', '__attribute__((constructor)) void init(int y) { (void)y; }')
+        for linker in (BINARY, LLD):
+            p = run(linker, '--no-entry', b, '-o', self.dir/'ctor.wasm', ok=False)
+            self.assertNotEqual(p.returncode, 0, linker)
+            self.assertIn('constructor functions cannot take arguments: init', p.stderr, linker)
+
     def test_data_export_and_initial_memory(self):
         a = self.obj('a', 'int value = 42;')
         self.compare([a], ['--export=value', '--initial-memory=196608'], '[new Int32Array(e.memory.buffer)[e.value.value/4], e.memory.buffer.byteLength]', [42, 196608])
