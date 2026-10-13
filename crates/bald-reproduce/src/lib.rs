@@ -325,8 +325,7 @@ fn tar_append(tar: &mut Vec<u8>, name: &str, data: &[u8]) {
         block[100..108].copy_from_slice(b"0000644\0");
         block[108..116].copy_from_slice(b"0000000\0");
         block[116..124].copy_from_slice(b"0000000\0");
-        let size_field = format!("{size:011o}\0");
-        block[124..136].copy_from_slice(size_field.as_bytes());
+        size_field(&mut block[124..136], size);
         block[136..148].copy_from_slice(b"00000000000\0");
         block[148..156].copy_from_slice(b"        ");
         block[156] = kind;
@@ -363,6 +362,19 @@ fn tar_append(tar: &mut Vec<u8>, name: &str, data: &[u8]) {
         );
     }
     body(tar, data);
+}
+
+/// Eleven octal digits hold sizes below 8 GiB; a larger member uses the GNU
+/// base-256 form (high bit set, big-endian binary), which tar readers accept.
+fn size_field(field: &mut [u8], size: usize) {
+    let size = size as u64;
+    if size < 1 << 33 {
+        field.copy_from_slice(format!("{size:011o}\0").as_bytes());
+    } else {
+        field.fill(0);
+        field[4..].copy_from_slice(&size.to_be_bytes());
+        field[0] = 0x80;
+    }
 }
 
 /// ustar splits a path at a `/` so that the tail fits in 100 bytes and the
@@ -405,6 +417,15 @@ mod tests {
         };
         let stored = stored_path(Path::new("missing/../gone.o"), &cwd);
         assert!(stored.ends_with("gone.o"), "{stored}");
+    }
+
+    #[test]
+    fn sizes_of_8_gib_and_more_use_base_256() {
+        let mut field = [0u8; 12];
+        size_field(&mut field, (1 << 33) - 1);
+        assert_eq!(&field, b"77777777777\0");
+        size_field(&mut field, (1 << 33) + 5);
+        assert_eq!(field, [0x80, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5]);
     }
 
     #[test]
