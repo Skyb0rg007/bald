@@ -78,6 +78,8 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
         optimize_hints: mini.thunks.is_empty(),
         demangle: false,
         weak_defs: &no_weak,
+        // The scratch buffer holds no GOT, so GOT loads stay as they are.
+        rebased_got: &[],
     })
     .map_err(|error| error.to_string())?;
     if !mini.thunks.is_empty() {

@@ -159,6 +159,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                         optimize_hints: context.policies.optimize_hints,
                         demangle: context.policies.demangle,
                         weak_defs: context.dynamic.weak_defs,
+                        rebased_got: &fixups.local_got_rebases,
                     })?;
                     write_unwind(UnwindInput {
                         arch: config.arch,

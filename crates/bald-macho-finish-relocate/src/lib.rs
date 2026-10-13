@@ -28,6 +28,9 @@ pub struct RelocateInput<'a> {
     /// Exported weak definitions dyld may coalesce; their local GOT slots
     /// are weak-bound.
     pub weak_defs: &'a FxHashSet<NameId>,
+    /// The local GOT slots that hold a rebased image address (never an
+    /// absolute value); only loads through these may be relaxed.
+    pub rebased_got: &'a [u64],
 }
 
 pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
@@ -44,6 +47,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
         optimize_hints,
         demangle,
         weak_defs,
+        rebased_got,
     } = input;
 
     // Each job copies and patches only its own input section's output range,
@@ -126,12 +130,15 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
             .filter(|(name, _)| weak_defs.contains(name))
             .map(|(_, &address)| address)
             .collect();
+        let rebased_slots: FxHashSet<u64> = (rebased_got.iter().copied())
+            .filter(|address| !weak_slots.contains(address))
+            .collect();
         apply_optimization_hints_arm64(
             output,
             sections,
             placements,
             objects,
-            &weak_slots,
+            &rebased_slots,
             parallel,
         );
     }
