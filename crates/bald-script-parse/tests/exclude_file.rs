@@ -57,3 +57,39 @@ fn scoped_exclusions_stay_listed() {
     assert_eq!(spec.exclude.len(), 1);
     assert_eq!(spec.exclude_scope, [1]);
 }
+
+/// EXCLUDE_FILE may sit inside a sort keyword, before the pattern it
+/// covers, as GNU ld's grammar allows; around a file pattern it excludes
+/// files from the whole spec.
+#[test]
+fn exclude_file_inside_a_sort_keyword() {
+    for body in [
+        "*(SORT(EXCLUDE_FILE(*aa.o) .text.*))",
+        "KEEP(*(SORT_BY_ALIGNMENT(EXCLUDE_FILE(*aa.o) .text.*)))",
+        "*(SORT_BY_NAME(SORT_BY_ALIGNMENT(EXCLUDE_FILE(*aa.o) .text.*)))",
+        "*(SORT_NONE(EXCLUDE_FILE(*aa.o) .text.*))",
+        "*(.data.rel.* SORT(EXCLUDE_FILE(*aa.o) .text.*))",
+        "SORT(EXCLUDE_FILE(*aa.o) *)(.text.*)",
+    ] {
+        assert_eq!(
+            place(body, "aa.o", b".text.f").as_deref(),
+            Some(".y"),
+            "{body}"
+        );
+        assert_eq!(
+            place(body, "b.o", b".text.f").as_deref(),
+            Some(".x"),
+            "{body}"
+        );
+    }
+    assert_eq!(
+        place(
+            "*(.data.rel.* SORT(EXCLUDE_FILE(*aa.o) .text.*))",
+            "aa.o",
+            b".data.rel.f"
+        )
+        .as_deref(),
+        Some(".x")
+    );
+    assert!(parse("SECTIONS { .x : { *(SORT(EXCLUDE_FILE(*aa.o))) } }").is_err());
+}

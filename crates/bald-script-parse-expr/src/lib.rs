@@ -231,7 +231,7 @@ impl<'a> ExprParser for Parser<'a> {
                 // SORT_BY_NAME(file)(sections): the files are put in order,
                 // and the section order applies within each one.
                 let (chain, names) = sort_group(self, w)?;
-                let [pattern] = names.as_slice() else {
+                let [(pattern, exclude)] = names.as_slice() else {
                     return Err(format!(
                         "{} around a file name takes exactly one pattern {}",
                         chain[0],
@@ -240,6 +240,7 @@ impl<'a> ExprParser for Parser<'a> {
                     .into());
                 };
                 spec.file = Pattern::parse(pattern);
+                spec.exclude.extend(exclude.iter().cloned());
                 spec.file_sort = file_sort_of(&chain)?;
                 self.st.spec_flags[InputSpecId::from_u32(rank).index()].2 = spec.file_sort;
             } else {
@@ -274,11 +275,13 @@ impl<'a> ExprParser for Parser<'a> {
                         self.st.spec_flags[InputSpecId::from_u32(rank).index()].1 = kind;
                     }
                     let exclude = std::mem::take(&mut exclude);
-                    for name in names {
+                    for (name, inner) in names {
                         if name == "COMMON" {
                             spec.common = true;
                         } else {
-                            spec.push_section(Pattern::parse(&name), exclude.clone());
+                            let mut exclude = exclude.clone();
+                            exclude.extend(inner);
+                            spec.push_section(Pattern::parse(&name), exclude);
                         }
                     }
                 }
@@ -745,17 +748,24 @@ fn is_sort_keyword(word: &str) -> bool {
 }
 
 /// `SORT_BY_NAME(REVERSE(a b))`, with the cursor on the `(` after `outer`:
-/// the wrapping keywords, outermost first, and the names inside them.
-fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<(Vec<String>, Vec<String>)> {
+/// the wrapping keywords, outermost first, and the names inside them, each
+/// with the files an `EXCLUDE_FILE(...)` before it excludes.
+fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
     let mut chain = vec![outer];
     p.expect("(")?;
     let mut depth = 1usize;
     let mut names = Vec::new();
+    let mut exclude = Vec::new();
     loop {
         p.skip_ws();
         if p.eat(")") {
             depth -= 1;
             if depth == 0 {
+                if !exclude.is_empty() {
+                    return Err(
+                        format!("EXCLUDE_FILE without a pattern after it {}", p.here()).into(),
+                    );
+                }
                 return Ok((chain, names));
             }
             continue;
@@ -764,8 +774,12 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<(Vec<String>, Vec<Str
             continue;
         }
         let word = p.wild_word()?;
+        if word == "EXCLUDE_FILE" {
+            exclude.extend(p.input_exclusions()?);
+            continue;
+        }
         if is_sort_keyword(&word) && p.peek() == Some(b'(') {
-            if !names.is_empty() {
+            if !names.is_empty() || !exclude.is_empty() {
                 return Err(format!("`{word}(` after a pattern {}", p.here()).into());
             }
             p.expect("(")?;
@@ -773,9 +787,13 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<(Vec<String>, Vec<Str
             chain.push(word);
             continue;
         }
-        names.push(word);
+        names.push((word, std::mem::take(&mut exclude)));
     }
 }
+
+/// The wrapping sort keywords and the names inside them, as `sort_group`
+/// reads them.
+type SortGroup = (Vec<String>, Vec<(String, Vec<Pattern>)>);
 
 /// The section order a chain of sort keywords asks for, with GNU ld's
 /// grammar: two levels at most, and REVERSE only around a name or
