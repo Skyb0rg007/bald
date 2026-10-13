@@ -891,6 +891,15 @@ fn unnamed_pdbs_follow_each_linker() {
         .args(["/out:sub/l.exe"])
         .arg(&object));
     assert!(t.path("sub/l.pdb").exists());
+    // lld-link records the PDB's absolute path, its `.` components removed.
+    let expected = format!("PDBFileName: {}", t.path("sub/l.pdb").display());
+    assert_eq!(record(&t.path("sub/l.exe")), expected);
+    run(bald_as_lld_link(t.dir.path())
+        .current_dir(t.dir.path())
+        .args(["/entry:start", "/subsystem:console", "/debug"])
+        .args(["/out:sub/l.exe", "/pdb:./sub/./l.pdb"])
+        .arg(&object));
+    assert_eq!(record(&t.path("sub/l.exe")), expected);
 }
 
 /// GNU ld reads `SOURCE_DATE_EPOCH` for `--insert-timestamp` with strtoll:

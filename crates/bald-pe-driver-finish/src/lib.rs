@@ -242,18 +242,11 @@ pub fn finish<'link>(
         subsystem_version: header.subsystem_version,
         type_server_dir: output.parent().map(std::path::Path::to_path_buf),
         pdb_path: pe_args.pdb.as_ref().map(|path| {
-            pe_args.pdb_alt_path.as_ref().map_or_else(
-                || path.to_string_lossy().into_owned(),
-                |pattern| {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    pattern
-                        .replace("%_PDB%", &name)
-                        .replace("%_pdb%", &name)
-                        .replace(
-                            "%_EXT%",
-                            &output.extension().unwrap_or_default().to_string_lossy(),
-                        )
-                },
+            lld_options::pdb_record_path(
+                path,
+                pe_args.pdb_alt_path.as_deref(),
+                output,
+                pe_args.lld_link,
             )
         }),
         pdb_page_size: pe_args.pdb_page_size,
