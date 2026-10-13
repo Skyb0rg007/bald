@@ -892,6 +892,49 @@ fn pdb_publics_truncate_overlong_names() {
     }
 }
 
+/// x86 objects describe frame-pointer-omitted frames in DEBUG_S_FRAMEDATA:
+/// the PDB carries them, by RVA, in the New FPO stream debuggers unwind
+/// with, as lld-link writes it.
+#[test]
+fn i386_pdbs_carry_new_fpo_frame_data() {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "i686-pc-windows-msvc",
+        "fpo.c",
+        "int __stdcall mix(int *p, int n) { int s = 0; for (int i = 0; i < n; i++)\n\
+         s += p[i] * (s | 1); return s; }\n\
+         int entry(void) { int v[3] = {1, 2, 3}; return mix(v, 3); }\n",
+        &["-O2", "-g", "-gcodeview"],
+    );
+    let fpo = |command: &mut Command, name: &str| {
+        let pdb = t.path(&format!("{name}.pdb"));
+        run(command
+            .args([
+                "/entry:entry",
+                "/subsystem:console",
+                "/debug",
+                "/nodefaultlib",
+            ])
+            .args(["/machine:x86", "/safeseh:no"])
+            .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
+            .arg(format!("/pdb:{}", pdb.display()))
+            .arg(&object));
+        pdbutil(&["dump", "-fpo"], &pdb)
+    };
+    let bald = fpo(&mut bald_as_lld_link(t.dir.path()), "bald");
+    assert!(
+        bald.contains("$T0 .raSearch = $eip $T0 ^ = $esp $T0 4 + ="),
+        "{bald}"
+    );
+    if has("lld-link") {
+        assert_eq!(bald, fpo(&mut Command::new("lld-link"), "lld"));
+    }
+}
+
 /// An unnamed PDB: GNU ld's `--pdb=` writes the output's base name with
 /// `.pdb` in the working directory and records just that name; lld-link's
 /// `/pdb:` is its default, beside the output.

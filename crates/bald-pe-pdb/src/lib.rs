@@ -152,6 +152,7 @@ pub fn write_pdb_with_prepared_types_timed(
                 codeview_symbols: vec![bald_pdb_linker::symbols(machine, &environment, image)?],
                 symbol_names: Vec::new(),
                 inlinee_indices: Vec::new(),
+                frame_data: Vec::new(),
                 c13: Vec::new(),
                 c13_patches: Vec::new(),
                 checksum_names: Vec::new(),
@@ -235,6 +236,24 @@ pub fn write_pdb_with_prepared_types_timed(
     streams.push(indexes.publics);
     streams.push(indexes.records);
     streams.push(section_headers);
+    // x86 frame data, as lld-link's New FPO stream: by RVA, each frame
+    // program a /names ID.
+    let mut frames = Vec::new();
+    for (frame, program) in modules.iter().flat_map(|module| &module.frame_data) {
+        let id = name_ids
+            .get(program.as_str())
+            .context("FPO program not in /names")?;
+        let mut frame = *frame;
+        frame[20..24].copy_from_slice(&id.to_le_bytes());
+        frames.push(frame);
+    }
+    frames.sort_by_key(|frame| u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]));
+    let new_fpo = (!frames.is_empty())
+        .then(|| u16::try_from(streams.len()))
+        .transpose()?;
+    if new_fpo.is_some() {
+        streams.push(frames.concat());
+    }
     streams[3] = dbi_stream(
         machine,
         &all_modules,
@@ -246,6 +265,7 @@ pub fn write_pdb_with_prepared_types_timed(
             section_map,
             contributions,
             linker_pdb: options.linker.map(|environment| environment.pdb),
+            new_fpo,
         },
     )?;
     let named = injected::add(options.injected_sources, &name_ids, &mut streams)?;
@@ -275,6 +295,8 @@ struct DbiExtra<'a> {
     contributions: &'a [Contribution],
     /// The PDB path the last module, `* Linker *`, names in the EC table.
     linker_pdb: Option<&'a str>,
+    /// The New FPO stream, for an image with x86 frame data.
+    new_fpo: Option<u16>,
 }
 
 fn dbi_stream(
@@ -378,10 +400,10 @@ fn dbi_stream(
     for i in 0..11 {
         push16(
             &mut out,
-            if i == 5 && !extra.section_map.is_empty() {
-                extra.global_index + 3
-            } else {
-                u16::MAX
+            match i {
+                5 if !extra.section_map.is_empty() => extra.global_index + 3,
+                9 => extra.new_fpo.unwrap_or(u16::MAX),
+                _ => u16::MAX,
             },
         );
     }
@@ -462,6 +484,7 @@ fn build_names_with_extra<'a>(
                 .sources
                 .iter()
                 .chain(module.symbol_names.iter().map(|(_, _, name)| name))
+                .chain(module.frame_data.iter().map(|(_, program)| program))
         })
         .chain(extra)
     {
@@ -542,6 +565,7 @@ pub fn fuzz_decoders(data: &[u8]) {
         codeview_symbols: vec![data.to_vec()],
         symbol_names: Vec::new(),
         inlinee_indices: Vec::new(),
+        frame_data: Vec::new(),
         c13: Vec::new(),
         c13_patches: Vec::new(),
         checksum_names: Vec::new(),
@@ -620,6 +644,7 @@ mod tests {
                 codeview_symbols: vec![vec![10, 0, 8, 17, 0, 16, 0, 0, b'T', 0, 0, 0]],
                 symbol_names: vec![],
                 inlinee_indices: vec![],
+                frame_data: Vec::new(),
                 c13: vec![],
                 c13_patches: Vec::new(),
                 checksum_names: vec![],
@@ -689,6 +714,7 @@ mod tests {
                 codeview_symbols: vec![],
                 symbol_names: vec![],
                 inlinee_indices: vec![],
+                frame_data: Vec::new(),
                 c13: vec![],
                 c13_patches: Vec::new(),
                 checksum_names: vec![],
@@ -776,6 +802,7 @@ mod tests {
             codeview_symbols: Vec::new(),
             symbol_names: Vec::new(),
             inlinee_indices: Vec::new(),
+            frame_data: Vec::new(),
             c13: Vec::new(),
             c13_patches: Vec::new(),
             checksum_names: Vec::new(),
@@ -800,6 +827,7 @@ mod tests {
             codeview_symbols: Vec::new(),
             symbol_names: Vec::new(),
             inlinee_indices: Vec::new(),
+            frame_data: Vec::new(),
             c13: vec![0; 3],
             c13_patches: Vec::new(),
             checksum_names: vec![(1, "source.c".to_string())],
@@ -822,6 +850,7 @@ mod tests {
             codeview_symbols: Vec::new(),
             symbol_names: Vec::new(),
             inlinee_indices: Vec::new(),
+            frame_data: Vec::new(),
             c13: vec![0; 4],
             c13_patches: Vec::new(),
             checksum_names: vec![(usize::MAX, "source.c".to_string())],

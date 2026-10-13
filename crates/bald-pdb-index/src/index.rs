@@ -470,6 +470,7 @@ mod tests {
             codeview_symbols: vec![],
             symbol_names: vec![],
             inlinee_indices: vec![],
+            frame_data: Vec::new(),
             c13: vec![],
             c13_patches: Vec::new(),
             checksum_names: vec![],

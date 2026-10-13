@@ -191,6 +191,7 @@ fn collect_pdb_module<'a>(
         codeview_symbols: Vec::new(),
         symbol_names: Vec::new(),
         inlinee_indices: Vec::new(),
+        frame_data: Vec::new(),
         c13: Vec::new(),
         c13_patches: Vec::new(),
         checksum_names: Vec::new(),
@@ -497,6 +498,27 @@ fn append_c13_records(
             append_symbols(data, strings, module)?;
             continue;
         }
+        if kind == 0xf5 {
+            // DEBUG_S_FRAMEDATA: the relocated RVA of the function, when the
+            // size says it is there, and records relative to it.
+            let (base, records) = match data.len() % 32 {
+                0 => (0, data),
+                4 => (
+                    read_u32_le(data, 0).context("truncated frame data")?,
+                    &data[4..],
+                ),
+                _ => bail!("truncated CodeView frame data"),
+            };
+            for record in records.as_chunks::<32>().0 {
+                let mut frame = *record;
+                let rva = u32::from_le_bytes(frame[..4].try_into()?).wrapping_add(base);
+                frame[..4].copy_from_slice(&rva.to_le_bytes());
+                let program = u32::from_le_bytes(frame[20..24].try_into()?) as usize;
+                let program = String::from_utf8_lossy(c13_string(strings, program)).into_owned();
+                module.frame_data.push((frame, program));
+            }
+            continue;
+        }
         if kind != 0xf2 && kind != 0xf4 && kind != 0xf6 {
             continue;
         }
@@ -762,6 +784,7 @@ mod tests {
             codeview_symbols: Vec::new(),
             symbol_names: Vec::new(),
             inlinee_indices: Vec::new(),
+            frame_data: Vec::new(),
             c13: Vec::new(),
             c13_patches: Vec::new(),
             checksum_names: Vec::new(),
