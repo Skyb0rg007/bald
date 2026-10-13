@@ -254,6 +254,33 @@ fn missing_library_candidate_appearing_invalidates_null() {
 }
 
 #[test]
+fn a_newer_winsysroot_toolset_invalidates_null() {
+    if !tools() {
+        return;
+    }
+    // /winsysroot searches the highest MSVC version it finds, which the
+    // command line does not name: installing a newer one must relink.
+    let t = P::new();
+    let o = t.cc(
+        "entry.c",
+        "int value(void); int entry(void){return value();}",
+    );
+    let old = t.cc("old.c", "int value(void){return 30;}");
+    let new = t.cc("new.c", "int value(void){return 40;}");
+    let tools = t.path("root/VC/Tools/MSVC");
+    fs::create_dir_all(tools.join("14.30.0/lib/x64")).unwrap();
+    t.llvm_ar("root/VC/Tools/MSVC/14.30.0/lib/x64/foo.lib", &[&old]);
+    let root = format!("/winsysroot:{}", t.path("root").display());
+    let args = [root.as_str(), "foo.lib"];
+    assert!(!null(&link(&t, &o, &args)));
+    assert!(null(&link(&t, &o, &args)));
+    fs::create_dir_all(tools.join("14.40.0/lib/x64")).unwrap();
+    t.llvm_ar("root/VC/Tools/MSVC/14.40.0/lib/x64/foo.lib", &[&new]);
+    assert!(!null(&link(&t, &o, &args)));
+    equal_to_scratch(&t, &o, &args);
+}
+
+#[test]
 fn code_edit_patches_image_and_pdb_identically_to_full_link() {
     if !tools() {
         return;
