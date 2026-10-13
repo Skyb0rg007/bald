@@ -9,6 +9,7 @@ rustc-hash.workspace = true
 rayon.workspace = true
 bald-chroot = { path = "../bald-chroot" }
 bald-output-io = { path = "../bald-output-io" }
+bald-response = { path = "../bald-response" }
 
 [lints]
 workspace = true

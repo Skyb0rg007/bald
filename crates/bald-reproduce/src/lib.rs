@@ -111,6 +111,13 @@ pub fn write(
     // pointed at the copy in the tar. A `-L` directory is rewritten the same
     // way, so a `-l` still finds what the link found.
     let mut response = String::new();
+    // The replay, `bald @response.txt`, reads the file with Windows quoting on
+    // Windows or when it names an lld-link output, whatever --rsp-quoting the
+    // original link chose.
+    let windows = cfg!(windows)
+        || argv
+            .iter()
+            .any(|arg| bald_response::names_lld_link_output(arg.as_bytes()));
     let mut skip_value = false;
     let mut skip_reproduce_value = false;
     for arg in argv {
@@ -170,6 +177,10 @@ pub fn write(
             if *arg == "--reproduce" {
                 skip_reproduce_value = true;
             }
+            continue;
+        }
+        // lld-link's spellings, `/reproduce:` and `/linkrepro:`, in any case.
+        if windows && lld_link_reproduce(arg) {
             continue;
         }
         // The archive holds every file at its logical path, so the replay
@@ -238,12 +249,7 @@ pub fn write(
     }
 
     // Response tokens are separate lines, but whitespace within a path is not
-    // a token separator. Preserve it under the replay's selected quoting mode.
-    let windows = argv.iter().fold(cfg!(windows), |mode, arg| match *arg {
-        "--rsp-quoting=windows" => true,
-        "--rsp-quoting=posix" => false,
-        _ => mode,
-    });
+    // a token separator. Quote for the replay's tokenizer (see `windows`).
     let fixed = fixed
         .lines()
         .map(|line| {
@@ -392,6 +398,19 @@ fn split_tar_name(name: &str) -> Option<(&str, &str)> {
         }
     }
     best
+}
+
+
+/// `/reproduce:file` or `/linkrepro:dir`, with `/` or `-`, in any case.
+fn lld_link_reproduce(arg: &str) -> bool {
+    let Some(option) = arg.strip_prefix(['/', '-']) else {
+        return false;
+    };
+    ["reproduce:", "linkrepro:"].iter().any(|name| {
+        option
+            .get(..name.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+    })
 }
 
 #[cfg(test)]

@@ -437,8 +437,10 @@ impl Arguments {
     }
 }
 
-/// `/out:` or `-out:`, in any case: an lld-link command line.
-fn names_lld_link_output(text: &[u8]) -> bool {
+/// `/out:` or `-out:`, in any case: an lld-link command line. A command
+/// line all in a response file is read with Windows quoting when it holds
+/// one, so a writer of such files quotes by the same test.
+pub fn names_lld_link_output(text: &[u8]) -> bool {
     text.len() >= 5
         && (text[..5].eq_ignore_ascii_case(b"/out:") || text[..5].eq_ignore_ascii_case(b"-out:"))
 }

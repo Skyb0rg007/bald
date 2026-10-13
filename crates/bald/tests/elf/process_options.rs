@@ -149,6 +149,36 @@ fn repro_writes_a_reproducer_beside_the_output() {
     }
 }
 
+/// The replay `bald @response.txt` tokenizes in bald's default mode, so a
+/// link run with `--rsp-quoting=windows` must not write a Windows-quoted
+/// response file: GNU rules would drop the backslash in this soname.
+#[test]
+fn repro_response_quoting_matches_the_replay() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let bar = t.obj("bar.s", BAR, &[]);
+    let dir = t.dir.path().to_owned();
+    let args = ["-shared", "-soname", r"lib\bar.so", bar.to_str().unwrap()];
+    let tar = dir.join("q.tar");
+    let mut first = vec!["--rsp-quoting=windows", "-o", "first.so"];
+    first.extend(args);
+    let reproduce = format!("--reproduce={}", tar.display());
+    first.push(&reproduce);
+    assert_success(&bald(&dir, &first));
+    let unpacked = dir.join("unpacked");
+    untar(&tar, &unpacked);
+    let replay = unpacked.join("q");
+    assert_success(&bald(&replay, &["@response.txt", "-o", "again.so"]));
+    assert_eq!(
+        std::fs::read(dir.join("first.so")).unwrap(),
+        std::fs::read(replay.join("again.so")).unwrap(),
+        "the replay is a different library"
+    );
+}
+
 /// `bald -run CMD`: a compiler driver's exec of its linker runs bald. The
 /// proof is bald's own answers — its version banner and its --perf phases,
 /// which the GNU linker would reject.

@@ -1336,3 +1336,36 @@ fn reproduce_and_full_path_response_files() {
         .arg(&exe));
     assert!(dir.join("repro.tar").is_file());
 }
+
+/// The replay `bald @response.txt` reads an lld-link response file with
+/// Windows quoting, so /REPRODUCE quotes for it: GNU quoting would double
+/// the backslash in this output name. The replay writes no archive itself.
+#[cfg(unix)]
+#[test]
+fn reproduce_response_replays_with_windows_quoting() {
+    let Some(Inputs { t, exe, .. }) = inputs() else {
+        return;
+    };
+    run(bald_as_lld_link(t.dir.path())
+        .current_dir(t.dir.path())
+        .args(["/entry:main", "/nodefaultlib", r"/out:x\y.exe"])
+        .arg("/reproduce:quoted.tar")
+        .arg(&exe));
+    let unpacked = t.path("unpacked");
+    fs::create_dir(&unpacked).unwrap();
+    run(Command::new("tar")
+        .arg("xf")
+        .arg(t.path("quoted.tar"))
+        .arg("-C")
+        .arg(&unpacked));
+    let replay = unpacked.join("quoted");
+    run(Command::new(bald_executable())
+        .current_dir(&replay)
+        .arg("@response.txt"));
+    assert_eq!(
+        fs::read(t.path(r"x\y.exe")).unwrap(),
+        fs::read(replay.join(r"x\y.exe")).unwrap(),
+        "the replay is a different image"
+    );
+    assert!(!replay.join("quoted.tar").exists());
+}
