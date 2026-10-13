@@ -4,6 +4,7 @@ use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf_types::{Arch, SHF_INFO_LINK, SHT_REL, SHT_RELA};
+use bald_folded_sections::FoldedSections;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
@@ -18,7 +19,7 @@ pub fn plan_sections(
     files: &[FileRef],
     placements: &[&mut [Placement]],
     outsecs: &mut Vec<OutputSection>,
-    deletions: &Deletions,
+    (deletions, folded): (&Deletions, &FoldedSections),
     plans: &[bald_layout_script_types::ScriptSecPlan],
 ) -> Result<(Vec<OutputRelocationPlan>, Vec<bool>)> {
     if !enabled {
@@ -39,11 +40,14 @@ pub fn plan_sections(
             let Some(output_section) = placement.out_sec.output_section() else {
                 continue;
             };
-            if noload.contains(&output_section) {
+            // An ICF-folded copy's records would describe the
+            // representative's bytes a second time; lld drops them.
+            let input = InputSectionId::from_usize_unchecked(fi, shndx);
+            if noload.contains(&output_section) || folded.contains(&input) {
                 continue;
             }
             let relas = obj.relas_for(shndx)?;
-            let count = match deletions.section(InputSectionId::from_usize_unchecked(fi, shndx)) {
+            let count = match deletions.section(input) {
                 None => relas.len(),
                 Some(section) => relas
                     .iter()
