@@ -962,6 +962,14 @@ pub fn gc_finish<'link>(
         {
             late_roots.push(InputSectionId::new(r.file, x));
         }
+        // A marker named so (`--defsym a=__start_foo`) keeps its sections.
+        if let Some(markers) = &start_stop
+            && let Some(at) = resolution
+                .lookup_idx(name.as_bytes())
+                .and_then(|g| markers.marker(g))
+        {
+            late_roots.extend(&markers.targets[at as usize]);
+        }
     }
     let GcEarly {
         pre,

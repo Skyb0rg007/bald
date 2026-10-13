@@ -563,7 +563,8 @@ fn resolve_defsym_aliases<'link>(
     globals: &mut Vec<Global<'link>>,
     start_stop_defined: &mut Vec<GlobalId>,
     errors: &mut Vec<String>,
-) {
+) -> Vec<(&'link [u8], &'link [u8])> {
+    let mut linker_aliases = Vec::new();
     storage.with_arena(|arena| {
         let mut pending: Vec<usize> = (0..aliases.len()).collect();
         while !pending.is_empty() {
@@ -571,20 +572,24 @@ fn resolve_defsym_aliases<'link>(
             let mut unresolved = Vec::new();
             for index in pending {
                 let (alias, target) = &aliases[index];
-                let target = lookup_gidx(shards, name_hash_keys, target.as_bytes()).map(|target| {
+                let found = lookup_gidx(shards, name_hash_keys, target.as_bytes()).map(|target| {
                     let global = &globals[target.index()];
                     (global.def, global.value, global.rank)
                 });
-                let Some((definition, value, rank)) = target else {
+                let Some((definition, value, rank)) = found else {
                     unresolved.push(index);
                     continue;
                 };
-                if rank == RANK_UNDEF {
+                let made = matches!(definition, Definition::LinkerDefined);
+                if rank == RANK_UNDEF && !made {
                     unresolved.push(index);
                     continue;
                 }
                 let name = arena.aligned_copy(alias.as_bytes());
                 let index = intern_extra(shards, globals, name_hash_keys, name);
+                if made {
+                    linker_aliases.push((name, arena.aligned_copy(target.as_bytes())));
+                }
                 let global = &mut globals[index.index()];
                 global.def = definition;
                 global.value = value;
@@ -607,6 +612,7 @@ fn resolve_defsym_aliases<'link>(
             pending = unresolved;
         }
     });
+    linker_aliases
 }
 
 /// Confirm unresolved candidates are actually relocation-referenced, then
@@ -849,6 +855,14 @@ pub fn resolve_finish<'link>(
             undefined: undefined_names,
         },
     );
+    // A name the linker makes (`__start_foo`, `_end`) exists once named; an
+    // alias names its target, which then binds like a reference.
+    storage.with_arena(|arena| {
+        for (_, target) in defsym_aliases {
+            let target = arena.aligned_copy(target.as_bytes());
+            intern_extra(&mut shards, &mut globals, name_hash_keys, target);
+        }
+    });
     undefined.extend((merged_len..globals.len()).map(GlobalId::from_usize_unchecked));
 
     // `-r` keeps every name as it came, as GNU ld does: a reference to foo
@@ -888,7 +902,7 @@ pub fn resolve_finish<'link>(
             phys_start_stop,
         },
     );
-    resolve_defsym_aliases(
+    let linker_aliases = resolve_defsym_aliases(
         storage,
         name_hash_keys,
         defsym_aliases,
@@ -927,6 +941,7 @@ pub fn resolve_finish<'link>(
         shards,
         start_stop_defined,
         start_stop_renamed,
+        linker_aliases,
         has_common,
         undefined_tail: globals.len(),
         undefined,

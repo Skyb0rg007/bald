@@ -304,6 +304,12 @@ their own sections below.
   GLOB_DAT; only a fixed value (`x = 0x1000;`) is `SHN_ABS`, as in lld.
   `--defsym name=value` (and a `--just-symbols` definition) is exported as
   `SHN_ABS` the same way, as GNU ld does.
+- A `--defsym` alias may name a symbol the linker makes (`a=__start_foo`,
+  `__stop_foo`, `__ehdr_start`, `_end`, ...) though nothing else names it,
+  and takes its value, as in GNU ld. Under `--gc-sections` a
+  `__start_`/`__stop_` target keeps the sections it bounds (GNU ld and lld
+  refuse the link). An expression reading one (`a=__start_foo+8`, or a
+  script assignment) is not supported yet.
 - `-z relro`, `-z now` (PT_GNU_RELRO, in static executables too, with the TLS
   template `.tdata` leading the region as in GNU ld and lld), `--build-id`
   (`sha1`/`tree` 20 bytes, `md5` and `uuid` 16, `fast` 8 as in lld, `0x...`,

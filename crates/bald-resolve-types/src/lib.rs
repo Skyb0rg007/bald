@@ -360,6 +360,9 @@ pub struct Resolution<'link> {
     /// mold's `--start-stop` markers whose suffix is not their section's
     /// name: `(suffix, output section name)`. Empty without the option.
     pub start_stop_renamed: Vec<(&'link [u8], &'link [u8])>,
+    /// `--defsym` aliases of a name the linker makes (`a=__start_foo`),
+    /// with that name: each is worth its target's value once laid out.
+    pub linker_aliases: Vec<(&'link [u8], &'link [u8])>,
     /// True when at least one regular definition is tentative COMMON. Dynamic
     /// dependency selection uses this to keep its uncommon positional-common
     /// scan completely off ordinary links.

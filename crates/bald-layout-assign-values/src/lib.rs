@@ -83,6 +83,7 @@ pub struct GlobalResolveContext<'a, 'link> {
     rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
     shared: bool,
     relocation_needed: &'a [bool],
+    linker_aliases: &'a [(&'a [u8], &'a [u8])],
 }
 
 #[derive(Clone, Copy)]
@@ -93,6 +94,8 @@ pub struct GlobalResolvePolicy<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     pub gnu_unique: bool,
     pub emit_relocs: bool,
+    /// See `Resolution::linker_aliases`.
+    pub linker_aliases: &'a [(&'a [u8], &'a [u8])],
 }
 
 impl<'a, 'link> GlobalResolveContext<'a, 'link> {
@@ -140,6 +143,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             rejected: policy.rejected,
             shared: policy.shared,
             relocation_needed: policy.relocation_needed,
+            linker_aliases: policy.linker_aliases,
             files,
             layout,
             symbols,
@@ -149,6 +153,60 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             deletions,
             by_addr,
             absolute_syms,
+        }
+    }
+
+    /// What a name the linker makes is worth. A script assignment outranks
+    /// its built-in meaning: a script that says `_end = 0x8000;` means it.
+    /// A `--defsym` alias of one is worth what its target is.
+    fn linker_value(&self, mut name: &'a [u8]) -> u64 {
+        for _ in 0..=self.linker_aliases.len() {
+            if let Some(&value) = self.symbols.script_syms.get(name) {
+                return value;
+            }
+            match self.linker_aliases.iter().find(|(alias, _)| *alias == name) {
+                Some(&(_, target)) => name = target,
+                None => break,
+            }
+        }
+        match name {
+            b"__ehdr_start" | b"__executable_start" | b"__dso_handle" => self.layout.image.base,
+            b"_edata" | b"edata" => self.prep.file_backed_end,
+            b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
+            b"__bss_start" => self.prep.bss_start,
+            b"_end" | b"end" => self.prep.image_end,
+            b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
+            b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
+            b"__global_pointer$" => self.prep.gp_anchor,
+            b".TOC." => self.layout.synthetic.got_addr + 0x8000,
+            // GNU ld's: 32 KiB into `.sdata`, the reach of r13's
+            // signed displacements. mold's 0 without one.
+            b"_SDA_BASE_" => match self.array_bounds(b".sdata").0 {
+                0 => 0,
+                sdata => sdata + 0x8000,
+            },
+            b"_DYNAMIC" => self.array_bounds(b".dynamic").0,
+            b"__init_array_start" => self.init_array_bounds(b".init_array").0,
+            b"__init_array_end" => self.init_array_bounds(b".init_array").1,
+            b"__fini_array_start" => self.init_array_bounds(b".fini_array").0,
+            b"__fini_array_end" => self.init_array_bounds(b".fini_array").1,
+            b"__preinit_array_start" => self.init_array_bounds(b".preinit_array").0,
+            b"__preinit_array_end" => self.init_array_bounds(b".preinit_array").1,
+            b"__exidx_start" => self.array_bounds(b".ARM.exidx").0,
+            b"__exidx_end" => self.array_bounds(b".ARM.exidx").1,
+            b"__rela_iplt_start" | b"__rel_iplt_start" => self.symbols.rela_iplt_bounds.0,
+            b"__rela_iplt_end" | b"__rel_iplt_end" => self.symbols.rela_iplt_bounds.1,
+            name if name.starts_with(b"__start_") => {
+                self.array_bounds(&name[b"__start_".len()..]).0
+            }
+            name if name.starts_with(b"__stop_") => self.array_bounds(&name[b"__stop_".len()..]).1,
+            name if name.starts_with(b"__phys_start_") => {
+                self.load_bounds(&name[b"__phys_start_".len()..]).0
+            }
+            name if name.starts_with(b"__phys_stop_") => {
+                self.load_bounds(&name[b"__phys_stop_".len()..]).1
+            }
+            _ => unreachable!(),
         }
     }
 
@@ -477,57 +535,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 })
             }
             Definition::LinkerDefined => {
-                // A script assignment outranks the built-in meaning of a
-                // name: a script that says `_end = 0x8000;` means it.
-                let value = if let Some(&value) = self.symbols.script_syms.get(global.name) {
-                    value
-                } else {
-                    match global.name {
-                        b"__ehdr_start" | b"__executable_start" | b"__dso_handle" => {
-                            self.layout.image.base
-                        }
-                        b"_edata" | b"edata" => self.prep.file_backed_end,
-                        b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
-                        b"__bss_start" => self.prep.bss_start,
-                        b"_end" | b"end" => self.prep.image_end,
-                        b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
-                        b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
-                        b"__global_pointer$" => self.prep.gp_anchor,
-                        b".TOC." => self.layout.synthetic.got_addr + 0x8000,
-                        // GNU ld's: 32 KiB into `.sdata`, the reach of r13's
-                        // signed displacements. mold's 0 without one.
-                        b"_SDA_BASE_" => match self.array_bounds(b".sdata").0 {
-                            0 => 0,
-                            sdata => sdata + 0x8000,
-                        },
-                        b"_DYNAMIC" => self.array_bounds(b".dynamic").0,
-                        b"__init_array_start" => self.init_array_bounds(b".init_array").0,
-                        b"__init_array_end" => self.init_array_bounds(b".init_array").1,
-                        b"__fini_array_start" => self.init_array_bounds(b".fini_array").0,
-                        b"__fini_array_end" => self.init_array_bounds(b".fini_array").1,
-                        b"__preinit_array_start" => self.init_array_bounds(b".preinit_array").0,
-                        b"__preinit_array_end" => self.init_array_bounds(b".preinit_array").1,
-                        b"__exidx_start" => self.array_bounds(b".ARM.exidx").0,
-                        b"__exidx_end" => self.array_bounds(b".ARM.exidx").1,
-                        b"__rela_iplt_start" | b"__rel_iplt_start" => {
-                            self.symbols.rela_iplt_bounds.0
-                        }
-                        b"__rela_iplt_end" | b"__rel_iplt_end" => self.symbols.rela_iplt_bounds.1,
-                        name if name.starts_with(b"__start_") => {
-                            self.array_bounds(&name[b"__start_".len()..]).0
-                        }
-                        name if name.starts_with(b"__stop_") => {
-                            self.array_bounds(&name[b"__stop_".len()..]).1
-                        }
-                        name if name.starts_with(b"__phys_start_") => {
-                            self.load_bounds(&name[b"__phys_start_".len()..]).0
-                        }
-                        name if name.starts_with(b"__phys_stop_") => {
-                            self.load_bounds(&name[b"__phys_stop_".len()..]).1
-                        }
-                        _ => unreachable!(),
-                    }
-                };
+                let value = self.linker_value(global.name);
                 reserved_check(global.name, value)?;
                 global.value = SymbolValue::resolved(value);
                 let original = self

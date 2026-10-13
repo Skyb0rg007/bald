@@ -943,6 +943,56 @@ fn defsym_expressions_keep_what_they_read_under_gc_sections() {
     assert_ne!(sym(&exe, "aliased"), 0);
 }
 
+/// A `--defsym` alias may name a symbol the linker makes, which nothing
+/// else references, as GNU ld allows: `__start_`/`__stop_` markers,
+/// `__ehdr_start`, `_end` and the like, through another alias too. Under
+/// `--gc-sections` the marker keeps the sections it bounds, as an alias
+/// keeps what it reads.
+#[test]
+fn defsym_aliases_name_linker_made_symbols() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "m.s",
+        ".text\n.globl _start\n_start: ret\n\
+         .section foo,\"aw\"\n.quad 1\n.quad 2\n.data\n.quad 3\n.bss\n.zero 8\n",
+        &[],
+    );
+    let names = [
+        ("a", "__start_foo"),
+        ("b", "__stop_foo"),
+        ("c", "_end"),
+        ("d", "__ehdr_start"),
+        ("e", "etext"),
+        ("f", "__bss_start"),
+        ("g", "_edata"),
+        ("h", "a"),
+    ];
+    let defsyms: Vec<String> = (names.iter())
+        .map(|(alias, target)| format!("--defsym={alias}={target}"))
+        .collect();
+    for gc in [false, true] {
+        let mut args: Vec<&str> = defsyms.iter().map(String::as_str).collect();
+        if gc {
+            args.push("--gc-sections");
+        }
+        let exe = t.link_ok(&args);
+        let secs = section_table(&exe);
+        let foo = secs.iter().find(|s| s.0 == "foo").expect("foo kept");
+        assert_eq!(sym(&exe, "a"), foo.1, "gc={gc}");
+        assert_eq!(sym(&exe, "b"), foo.1 + 16, "gc={gc}");
+        for (alias, target) in names {
+            assert_eq!(
+                sym(&exe, alias),
+                sym(&exe, target),
+                "gc={gc}: {alias}={target}"
+            );
+        }
+    }
+}
+
 /// A MEMORY region may start where an earlier one ends, as in ld and lld.
 #[test]
 fn memory_regions_read_earlier_regions() {

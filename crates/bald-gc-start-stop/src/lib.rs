@@ -97,7 +97,8 @@ impl<'a> StartStop<'a> {
         self.names.is_empty()
     }
 
-    fn marker(&self, gi: GlobalId) -> Option<u32> {
+    /// The index in `targets` of what a marker global selects.
+    pub fn marker(&self, gi: GlobalId) -> Option<u32> {
         if self.filter & 1u64 << (gi.index() % 64) == 0 {
             return None;
         }
