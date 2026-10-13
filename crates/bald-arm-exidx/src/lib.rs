@@ -7,15 +7,16 @@
 //! `.ARM.extab` record. The search needs the entries sorted by address and
 //! believes an entry covers everything up to the next one, so, as GNU ld
 //! does, the link adds a CANTUNWIND entry for every piece of code no input
-//! describes (hand-written assembly, mostly) and one after the end of the
-//! text; without them a PC in such code would be unwound with its
-//! neighbour's instructions.
+//! describes (hand-written assembly, mostly, and the linker's own thunks)
+//! and one after the end of the text; without them a PC in such code would
+//! be unwound with its neighbour's instructions.
 //!
 //! GNU ld also drops an entry that says nothing the one before did not: a
 //! CANTUNWIND after a CANTUNWIND, and under `--merge-exidx-entries` (its
 //! default) an inline description equal to the previous one.
 //!
-//! Layout reserves the room ([`reserve`]) before addresses are known, and
+//! Layout reserves the room ([`reserve`], [`reserve_thunks`]) before
+//! addresses are known, and
 //! the inputs' entries are copied into the table where layout placed them,
 //! so the table keeps at least their room. Once they are relocated,
 //! [`finish`] rewrites it sorted, complete and merged, repeating its last
@@ -183,18 +184,30 @@ pub fn reserve(
     outsecs[exidx].size += (kept + 1).saturating_sub(copied) * 8;
 }
 
+/// Grow the table by an entry for each of `groups` groups of thunks the
+/// link inserts between the code: [`finish`] says no thunk can be unwound
+/// through, which takes at most one entry a group.
+pub fn reserve_thunks(outsecs: &mut [OutputSection], groups: usize) {
+    if let Some(exidx) = exidx_section(outsecs) {
+        outsecs[exidx].size += groups as u64 * 8;
+    }
+}
+
 fn prel31(word: u32, at: u64) -> u64 {
     at.wrapping_add((((word << 1) as i32) >> 1) as i64 as u64)
 }
 
 /// Rewrite the relocated table in `out` (indexed by file offset) sorted by
-/// address and completed with the entries [`reserve`] made room for. Its
-/// words are data, big-endian (`big`) in an armeb image.
+/// address and completed with the entries [`reserve`] and
+/// [`reserve_thunks`] made room for, CANTUNWIND for `thunks` (their
+/// addresses) among them. Its words are data, big-endian (`big`) in an
+/// armeb image.
 pub fn finish(
     out: &mut [u8],
     files: &[FileRef],
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
+    thunks: &[u64],
     big: bool,
     merge: bool,
 ) -> Result<()> {
@@ -251,9 +264,8 @@ pub fn finish(
     entries.extend(
         uncovered(files, placements, outsecs)
             .iter()
-            .map(|&(output, offset)| {
-                (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None, false)
-            }),
+            .map(|&(output, offset)| (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None, false))
+            .chain((thunks.iter()).map(|&thunk| (thunk & !1, EXIDX_CANTUNWIND, None, false))),
     );
     let text_end = outsecs
         .iter()

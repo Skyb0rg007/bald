@@ -9,13 +9,14 @@
 //! skips cleanly when the toolchain or the emulator is missing.
 
 use bald_test_support_base::cross::{Cross, Ld};
+use bald_test_support_base::elf_tools;
 use bald_test_support_base::elf_tools::sym_addr;
 use bald_test_support_dynamic::elf_cross_dynamic::{
     cross_cxx_exceptions, cross_dso_polymorphism, interpose_intra_dso_call,
     nopie_dynamic_lazy_binding,
 };
 use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn setup() -> Option<Cross> {
@@ -1538,4 +1539,127 @@ fn code_padding_is_zero_as_in_gnu_ld() {
             assert_ne!(text_word(&t, &out, text + 8), 0, "{out}: ab");
         }
     }
+}
+
+/// `source` compiled by clang for the bare-metal `cpu` (`thumbv7m`), which
+/// needs no sysroot, with unwind tables or not, or `None` (skipping)
+/// without clang.
+fn bare_object(dir: &Path, cpu: &str, name: &str, source: &str, unwind: bool) -> Option<PathBuf> {
+    if !elf_tools::available("clang") {
+        eprintln!("skipping: no clang");
+        return None;
+    }
+    let target = format!("--target={cpu}-none-eabi");
+    let tables = if unwind {
+        "-funwind-tables"
+    } else {
+        "-fno-unwind-tables"
+    };
+    let flags = [&target, "-O2", "-ffreestanding", tables];
+    let src = dir.join(format!("{name}.{cpu}.c"));
+    Some(elf_tools::clang_object(&src, source, &flags))
+}
+
+/// The function each entry of the unwind table in output section `name`
+/// describes, and whether it says CANTUNWIND.
+fn exidx_entries(image: &Path, name: &str) -> Vec<(u64, bool)> {
+    let headers = elf_tools::readelf_stdout(&["-S", "-W"], image);
+    let (addr, offset, size) = headers
+        .lines()
+        .filter_map(|line| line.split_once(']'))
+        .map(|(_, rest)| rest.split_whitespace().collect::<Vec<_>>())
+        .find(|fields| fields[0] == name)
+        .map(|fields| {
+            let hex = |field: &str| usize::from_str_radix(field, 16).unwrap();
+            (hex(fields[2]) as u64, hex(fields[3]), hex(fields[4]))
+        })
+        .unwrap_or_else(|| panic!("no {name}: {headers}"));
+    let table = std::fs::read(image).unwrap()[offset..offset + size].to_vec();
+    (table.as_chunks::<8>().0.iter().enumerate())
+        .map(|(i, entry)| {
+            let word = |at: usize| u32::from_le_bytes(entry[at..at + 4].try_into().unwrap());
+            let offset = (((word(0) << 1) as i32) >> 1) as i64;
+            let at = addr + i as u64 * 8;
+            (at.wrapping_add_signed(offset) & 0xffff_ffff, word(4) == 1)
+        })
+        .collect()
+}
+
+/// A table the unwinder can binary-search: ascending, ending in CANTUNWIND
+/// past the code, with an entry that can unwind each of `functions` where
+/// the search lands, the last at or before it. That may be an earlier
+/// function's: `--merge-exidx-entries` (ld's default) drops an entry equal
+/// to the one before.
+fn assert_searchable(image: &Path, name: &str, functions: &[&str]) {
+    let entries = exidx_entries(image, name);
+    assert!(
+        entries.windows(2).all(|pair| pair[0].0 <= pair[1].0),
+        "{name} unsorted: {entries:#x?}"
+    );
+    assert!(
+        entries.last().unwrap().1,
+        "{name} unterminated: {entries:#x?}"
+    );
+    for function in functions {
+        let addr = sym_addr(image, function) & !1;
+        let found = entries.iter().rev().find(|&&(at, _)| at <= addr);
+        assert!(
+            found.is_some_and(|&(_, cant)| !cant),
+            "{function} at {addr:#x} found {found:#x?}: {entries:#x?}"
+        );
+    }
+}
+
+/// The unwind table is sized for exactly the entries it gets: it outgrew
+/// its room ("internal error") when the tables of code a script puts
+/// elsewhere were counted toward it as orphans, and when a thunk's
+/// CANTUNWIND entry had none.
+#[test]
+fn unwind_tables_keep_room_for_what_they_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "__attribute__((section(\".ramfunc\"),noinline)) int fast(int x){ return x*3; }\n\
+                  int _start(void){ return fast(2); }\n\
+                  void __aeabi_unwind_cpp_pr0(void){}\n";
+    let scripts = [
+        "MEMORY { FLASH : ORIGIN = 0x08000000, LENGTH = 64K \
+         RAM : ORIGIN = 0x20000000, LENGTH = 20K }\n\
+         SECTIONS { .text : { *(.text*) _etext = .; } > FLASH \
+         .ramfunc : { *(.ramfunc) } > RAM AT> FLASH }\n",
+        "SECTIONS { .text 0x08000000 : { *(.text*) } .ramfunc 0x08100000 : { *(.ramfunc) } }\n",
+    ];
+    for cpu in ["thumbv6m", "thumbv7m", "thumbv7em", "thumbv8m.main"] {
+        let Some(object) = bare_object(dir.path(), cpu, "orphan", source, true) else {
+            return;
+        };
+        for (i, script) in scripts.iter().enumerate() {
+            let path = dir.path().join(format!("{i}.ld"));
+            std::fs::write(&path, script).unwrap();
+            let image = dir.path().join(format!("{cpu}.{i}.elf"));
+            elf_tools::bald_ok(&image, &["-T", path.to_str().unwrap()], &[&object]);
+            assert_searchable(&image, ".ARM.exidx", &["_start", "fast"]);
+        }
+    }
+    // ARM code 128 MiB away: the thunk to it gets a CANTUNWIND entry.
+    let source = "volatile int g;\n\
+                  __attribute__((section(\".far\"),noinline)) void far(int x)\
+                  { volatile int a[4]; a[x&3]=x; g=a[1]; }\n\
+                  int _start(void){ far(3); return g; }\n\
+                  void __aeabi_unwind_cpp_pr0(void){}\n";
+    let object = bare_object(dir.path(), "armv7a", "veneer", source, true).unwrap();
+    let script = dir.path().join("v.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { . = 0x10000; .text : { *(.text*) } . = 0x8000000; .far : { *(.far) } }\n",
+    )
+    .unwrap();
+    let image = dir.path().join("veneer.elf");
+    elf_tools::bald_ok(&image, &["-T", script.to_str().unwrap()], &[&object]);
+    assert_searchable(&image, ".ARM.exidx", &["_start", "far"]);
+    let start = sym_addr(&image, "_start");
+    assert!(
+        (exidx_entries(&image, ".ARM.exidx").iter())
+            .any(|&(at, cant)| cant && start < at && at < 0x800_0000),
+        "{:#x?}",
+        exidx_entries(&image, ".ARM.exidx")
+    );
 }

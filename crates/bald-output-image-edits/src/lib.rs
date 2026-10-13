@@ -77,7 +77,10 @@ impl ImageEdits {
             let big = layout.target.arch.big_endian();
             let merge = layout.target.arm.merge_exidx;
             let (placements, outsecs) = (&sections.placements, &sections.outsecs);
-            bald_arm_exidx::finish(out, files, placements, outsecs, big, merge)?;
+            let thunks: Vec<u64> = (layout.relocations.veneers.iter())
+                .map(|veneer| veneer.address)
+                .collect();
+            bald_arm_exidx::finish(out, files, placements, outsecs, &thunks, big, merge)?;
         }
         if self.arm_be8 {
             let sections = &layout.sections;

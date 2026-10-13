@@ -1790,8 +1790,10 @@ including for `-r` and `--emit-relocs`.
   descriptors kept in shared libraries (`R_ARM_TLS_DESC`, synthesized
   trampoline) and relaxed to IE/LE in executables.
 - **Unwinding.** `.ARM.exidx`/`.ARM.extab` are collected; the index is sorted
-  after relocation, gets `EXIDX_CANTUNWIND` for undescribed code and a
-  terminating entry, and is merged as `--[no-]merge-exidx-entries` says. `PT_ARM_EXIDX` and
+  after relocation, gets `EXIDX_CANTUNWIND` for undescribed code (range
+  thunks included) and a terminating entry, and is merged as
+  `--[no-]merge-exidx-entries` says. Tables a script leaves to orphan
+  placement (`.ARM.exidx.ramfunc`) join `.ARM.exidx`, as in lld. `PT_ARM_EXIDX` and
   `__exidx_start`/`__exidx_end` are provided. Under `--gc-sections` index
   entries live with their code; `-r` keeps `sh_link`.
 - **Flags and attributes.** Inputs must be EABI5; BE8 inputs are refused

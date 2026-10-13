@@ -2123,6 +2123,7 @@ dependencies = [
  "bald-aarch64-errata-types",
  "bald-args-diagnostics",
  "bald-arm-a8",
+ "bald-arm-exidx",
  "bald-bb-jumps",
  "bald-branch-chain",
  "bald-dynamic",

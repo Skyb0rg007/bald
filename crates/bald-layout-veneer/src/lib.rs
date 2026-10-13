@@ -91,6 +91,12 @@ pub struct Islands {
 }
 
 impl Islands {
+    /// How many groups hold thunks.
+    pub fn groups(&self) -> usize {
+        let counts = self.sections.iter().flat_map(|section| &section.counts);
+        counts.filter(|&&count| count > 0).count()
+    }
+
     /// Each of a group's thunks' offsets from the group at `base`, in slot
     /// order, and the slots they take.
     fn slot_offsets(&self, base: u64, targets: &[u64]) -> (Vec<u64>, usize) {

@@ -479,7 +479,12 @@ pub fn apply_link_order(
             let mut targets = keyed.iter().filter(|key| !key.0).map(|key| key.1.0);
             let target_sec = targets.next();
             let mixed = target_sec.is_some_and(|first| targets.any(|t| t != first));
-            if mixed {
+            // ARM's unwind table is sorted by address once addresses are
+            // known (`bald_arm_exidx`): describing code in several output
+            // sections, it names the first, as lld does.
+            const SHT_ARM_EXIDX: u32 = 0x7000_0001;
+            let exidx = outsecs.secs[out_idx.index()].sh_type == SHT_ARM_EXIDX;
+            if mixed && !exidx {
                 diagnostics.warn(format_args!(
                     "{name}: its SHF_LINK_ORDER sections point into several output sections"
                 ));
