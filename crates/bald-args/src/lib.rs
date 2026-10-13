@@ -290,6 +290,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
             &state.input.lib_dirs,
             state.elf_link.sysroot.as_deref(),
             state.common.chroot.as_deref(),
+            &mut state.common.aux_hash,
         );
     }
     // RELR records only word-aligned places; R_X86_64_32 fields need not be.

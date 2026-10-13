@@ -2484,6 +2484,21 @@ fn a_script_loads_the_files_it_names_that_the_command_line_does_not() {
     let secs = section_table(&t.path("out"));
     assert_eq!(symbol_value(&t.path("out"), "b_sym"), Some(find(&secs, ".b").1));
     assert_eq!(symbol_value(&t.path("out"), "c_sym"), Some(find(&secs, ".c").1));
+    // A c.o created as named now comes first in the search: a cached relink
+    // must find it as a fresh link does, not keep lib/c.o.
+    t.compile(
+        "c.s",
+        ".section .text.c,\"ax\"\n.globl c_sym\nc_sym: nop\n ret\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    output_ok(
+        Command::new(bald_test_support_base::bald_executable())
+            .current_dir(t.path("."))
+            .args(["-T", "s.ld", "-Llib", "-o", "out", "a.o"]),
+        "bald",
+    );
+    assert_eq!(find(&section_table(&t.path("out")), ".c").2, 2);
 }
 
 #[test]

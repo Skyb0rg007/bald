@@ -630,7 +630,9 @@ fn only_adds_sections(layout: &Sections) -> bool {
 /// of some inputs (`position` of them) loads the files its specs name
 /// before them. A named file the command line does not give at all is
 /// loaded there too, found as ld finds it: as named, then in each library
-/// directory.
+/// directory. Which candidate the search found, if any, folds into
+/// `aux_hash`: creating or removing a file earlier on that path changes the
+/// link, so the relink cache must not reuse the old output.
 pub fn load_named_files_first(
     position: usize,
     sections: &Sections,
@@ -638,6 +640,7 @@ pub fn load_named_files_first(
     lib_dirs: &[PathBuf],
     sysroot: Option<&Path>,
     root: Option<&Path>,
+    aux_hash: &mut u64,
 ) {
     let mut next = position;
     for name in sections.named_files() {
@@ -665,6 +668,10 @@ pub fn load_named_files_first(
                             bald_args_values::expand_sysroot_path(dir, sysroot).join(name)
                         }))
                         .find(|path| chroot(root, path).is_file());
+                let resolution = found.as_deref().map_or(0, |path| {
+                    fnv1a(path.as_os_str().as_encoded_bytes()) | 1
+                });
+                *aux_hash = aux_hash.rotate_left(11) ^ fnv1a(name.as_bytes()) ^ resolution;
                 // ld fails on a name it cannot find; bald's patterns match
                 // archive members by name too, so it keeps matching instead.
                 let Some(path) = found else { continue };
