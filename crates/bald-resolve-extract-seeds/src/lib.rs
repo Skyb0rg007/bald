@@ -43,6 +43,9 @@ pub struct FileSeed<'link, 'table> {
     /// Entries this input defines after their first archive provider: a
     /// reference read after the input binds to it rather than extracting.
     pub shadows: Vec<EntryRef<'table>>,
+    /// The same from an --as-needed shared library: only a reference that
+    /// LTO code generation added binds to it.
+    pub codegen_shadows: Vec<EntryRef<'table>>,
     /// The input is a shared library.
     pub dso: bool,
     /// The input is a shared library linked --as-needed: its references
@@ -380,12 +383,16 @@ fn collect_dso_definitions<'link, 'table>(
         // A later DSO does not suppress an earlier archive's provider, only
         // the references that follow it. GNU ld drops an --as-needed
         // library's definitions until something before it needs one, so
-        // only a library linked unconditionally does that.
+        // only a library linked unconditionally does that for ordinary
+        // references. A library call LTO code generation adds is read after
+        // every input and binds to either, as in lld.
         if file_index < target.as_match().member.index() {
             seed.definitions
                 .push(DefinitionSeed::new(target.as_match(), REAL_DEF));
         } else if !dso.as_needed {
             seed.shadows.push(target);
+        } else {
+            seed.codegen_shadows.push(target);
         }
     }
 }

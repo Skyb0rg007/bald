@@ -35,20 +35,26 @@ struct DsoShadows {
     lto_objects: Range<usize>,
     /// Entries the IR referenced itself; those keep the objects' position.
     lto_references: FxHashSet<usize>,
+    /// Entries an --as-needed shared library defines after their first
+    /// archive provider, which only a reference codegen added binds to.
+    /// Filled only when there are LTO objects.
+    codegen: FxHashSet<usize>,
 }
 
 impl DsoShadows {
     /// Whether a plain reference from input `file` binds to a later input.
     #[inline]
     fn hides(&self, entry: &QueueEntry<'_>, file: usize) -> bool {
-        if self.first.is_empty() || entry.upgrade_common {
+        if (self.first.is_empty() && self.codegen.is_empty()) || entry.upgrade_common {
             return false;
         }
         let key = entry.entry.key();
-        let Some(&library) = self.first.get(&key) else {
-            return false;
-        };
-        library < file || (self.lto_objects.contains(&file) && !self.lto_references.contains(&key))
+        let added_by_codegen =
+            || self.lto_objects.contains(&file) && !self.lto_references.contains(&key);
+        match self.first.get(&key) {
+            Some(&library) => library < file || added_by_codegen(),
+            None => self.codegen.contains(&key) && added_by_codegen(),
+        }
     }
 
     /// Whether a non-default-visibility reference from input `file` binds to
@@ -334,8 +340,13 @@ where
                 shadows.regular.entry(entry.key()).or_insert(file_index);
             }
         }
+        if lto.count != 0 {
+            shadows
+                .codegen
+                .extend(file.codegen_shadows.iter().map(|entry| entry.key()));
+        }
     }
-    if shadows.first.is_empty() || lto.count == 0 {
+    if (shadows.first.is_empty() && shadows.codegen.is_empty()) || lto.count == 0 {
         return shadows;
     }
     shadows.lto_objects = lto.start..lto.start + lto.count;

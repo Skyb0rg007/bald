@@ -366,6 +366,66 @@ fn library_calls_lto_adds_bind_to_shared_libraries_like_ir_references_do_not() {
 }
 
 #[test]
+fn library_calls_lto_adds_bind_to_as_needed_shared_libraries() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+    // Codegen lowers the 128-bit division to a __divti3 call. As in lld,
+    // that reference binds to libgcc_s.so, linked --as-needed, rather than
+    // extracting an earlier archive's __divti3, whose COMDAT copy of
+    // bump()::cnt loses to the LTO object's internalized one.
+    let t = TestDir::new();
+    let bdir = bald_as_ld(&t);
+    std::fs::write(
+        t.path("uniq.h"),
+        "inline int bump() { static int cnt; return ++cnt; }\n",
+    )
+    .unwrap();
+    let include = format!("-I{}", t.dir.path().display());
+    let main = compile_with(
+        &t,
+        "clang",
+        &["-O2", "-flto", "-xc++", &include],
+        "main.cc",
+        "#include \"uniq.h\"\nvolatile long long lo = 21, d = 7;\n\
+         int main() { bump(); __int128 a = lo, b = d; return a / b == 3 ? 0 : 1; }\n",
+    );
+    let util = compile_with(
+        &t,
+        "clang",
+        &["-O2", "-xc++", &include],
+        "util.cc",
+        "#include \"uniq.h\"\nextern \"C\" __int128 __divti3(__int128 a, __int128 b) \
+         { return (long long)a / (long long)b + bump(); }\n",
+    );
+    output_ok(
+        Command::new("ar")
+            .arg("crs")
+            .arg(t.path("libutil.a"))
+            .arg(&util),
+        "ar",
+    );
+    let exe = t.path("divti3.out");
+    output_ok(
+        with_bald("clang", &t)
+            .arg(format!("-fuse-ld={}", bdir.join("ld").display()))
+            .args(["-O2", "-flto", "-o"])
+            .arg(&exe)
+            .arg(&main)
+            .arg(t.path("libutil.a"))
+            .args(["-Wl,--as-needed", "-lgcc_s", "-Wl,--no-as-needed"]),
+        "clang LTO link",
+    );
+    assert_eq!(Command::new(&exe).status().unwrap().code(), Some(0));
+    assert!(readelf_stdout(&["-d", "-W"], &exe).contains("[libgcc_s.so.1]"));
+}
+
+#[test]
 fn lto_objects_take_the_first_ir_files_place_in_constructor_order() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");

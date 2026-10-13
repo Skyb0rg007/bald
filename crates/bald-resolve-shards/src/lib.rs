@@ -782,8 +782,11 @@ pub fn resolve_mid<'link>(
                         // violation), this file's own references are left
                         // pointing at nothing: count the lost definition as a
                         // reference, so an unresolved name is an error rather
-                        // than a silent zero, as with ld, lld and mold.
-                        if g.strong_ref.is_none() && sym.binding() != STB_WEAK {
+                        // than a silent zero, as with ld, lld and mold. A
+                        // weak copy counts too: GNU ld refuses a reference
+                        // to one whose group lost to an LTO object that
+                        // internalized the name.
+                        if g.strong_ref.is_none() {
                             g.strong_ref = Some(StrongReference::File(
                                 FileId::from_usize_unchecked(file_idx),
                             ));

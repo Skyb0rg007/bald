@@ -65,7 +65,10 @@ their own sections below.
 - `.deplibs` (`#pragma comment(lib, ...)`) names resolve like `-l`, are
   appended before extraction, and are skipped when already on the command
   line. `--no-dependent-libraries` disables this.
-- COMDAT group deduplication; `.gnu.linkonce.*` deduplicates by name.
+- COMDAT group deduplication; `.gnu.linkonce.*` deduplicates by name. A
+  name defined only in a discarded copy, weak or strong (an LTO object's
+  winning group may hold it as an internalized local), is undefined: a
+  relocation against it is an error, as in GNU ld, never a silent zero.
 - Weak, common, duplicate and undefined symbol semantics with batched
   diagnostics.
 - SHF_MERGE deduplication, `--gc-sections` (a COMDAT group is kept or
@@ -945,7 +948,8 @@ inputs without an available plugin are an error.
   ld (lld appends them), so `.init_array` and other section contents follow
   GNU ld's order. References that code generation adds (library calls such
   as `memset`) are read after every input, as GNU ld's rescan and lld read
-  them: they bind to a shared library defining the name rather than
+  them: they bind to a shared library defining the name, one linked
+  `--as-needed` included (as in lld, which then needs it), rather than
   extracting an earlier archive's member; the IR's own references extract
   what they did before the plugin ran.
 - An IR definition a shared library on the line references (strongly or
