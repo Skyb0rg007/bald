@@ -214,16 +214,23 @@ fn clang_tls_section_relative_relocations_match_lld() {
     }
 }
 
-/// The high SECREL addend is already in 4 KiB units, unlike the symbol's
-/// byte offset. Verify both the encoded instruction and its executed result.
+/// The high SECREL immediate is a byte addend, as LLVM's assembler writes it:
+/// lld-link adds it to the section offset before taking the high 12 bits.
+/// Verify both the encoded instruction and its executed result.
 #[test]
-fn arm64_high_section_relative_addends_use_page_units() {
+fn arm64_high_section_relative_addends_are_byte_offsets() {
     if !tools() || !has("lld-link") {
         return;
     }
     let t = P::new();
-    for (offset, addend) in [(0x5120, 1), (0x5fff, 2), (0x6000, 3)] {
-        let expected = (offset >> 12) + addend;
+    for (offset, addend) in [
+        (0x5120, 1),
+        (0x5fff, 2),
+        (0x6000, 3),
+        (0x2ff8, 0x10),
+        (0x2000, 0xff0),
+    ] {
+        let expected = (offset + addend) >> 12;
         let object = t.cc_target(
             "aarch64-pc-windows-msvc",
             &format!("high_{offset:x}_{addend}.s"),
