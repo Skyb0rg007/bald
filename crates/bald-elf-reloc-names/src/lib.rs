@@ -57,6 +57,7 @@ fn aarch64_name(rtype: u32) -> Option<&'static str> {
         R_AARCH64_MOVW_UABS_G2,
         R_AARCH64_MOVW_UABS_G2_NC,
         R_AARCH64_MOVW_UABS_G3,
+        R_AARCH64_LD_PREL_LO19,
         R_AARCH64_ADR_PREL_LO21,
         R_AARCH64_ADR_PREL_PG_HI21,
         R_AARCH64_ADR_PREL_PG_HI21_NC,

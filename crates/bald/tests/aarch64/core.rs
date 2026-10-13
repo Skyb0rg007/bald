@@ -690,3 +690,50 @@ fn adrp_to_an_unresolved_weak_symbol_addresses_its_own_page() {
         assert_eq!((insn_at(&image, start + 4) >> 10) & 0xfff, 0, "{name}");
     }
 }
+
+#[test]
+fn literal_loads_reach_their_target_within_a_megabyte() {
+    // `ldr x0, label` (R_AARCH64_LD_PREL_LO19, -mcmodel=tiny): a signed
+    // word offset from P in ±1 MiB. Farther or misaligned targets are
+    // refused.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let object = t.cc(
+        "lit.s",
+        " .text\n .globl _start\n_start: ldr x0, d\n ldr w1, d\n ret\n\
+         .data\n .p2align 3\n .globl d\nd: .quad 1\n",
+    );
+    let image = t.path("lit");
+    bald_ok(&image, &["-e", "_start"], &[&object]);
+    let (start, d) = (sym_addr(&image, "_start"), sym_addr(&image, "d"));
+    for at in [start, start + 4] {
+        let imm19 = i64::from((insn_at(&image, at) >> 5) & 0x7_ffff);
+        assert_eq!(at as i64 + ((imm19 << 45) >> 43), d as i64, "{at:#x}");
+    }
+    for (name, data, error) in [
+        ("far", ".zero 0x100000\n", "out of ±1MB range"),
+        ("odd", ".byte 0\n", "not 4-byte aligned"),
+    ] {
+        let object = t.cc(
+            &format!("{name}.s"),
+            &format!(
+                " .text\n .globl _start\n_start: ldr x0, d\n ret\n\
+                 .data\n .p2align 3\n{data} .globl d\nd: .quad 1\n"
+            ),
+        );
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-e", "_start", "-o"])
+            .arg(t.path(name))
+            .arg(&object)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(error),
+            "{name}: {stderr}"
+        );
+    }
+}
