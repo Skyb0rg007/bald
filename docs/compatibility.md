@@ -50,7 +50,9 @@ their own sections below.
 - COMDAT group deduplication; `.gnu.linkonce.*` deduplicates by name.
 - Weak, common, duplicate and undefined symbol semantics with batched
   diagnostics.
-- SHF_MERGE deduplication, `--gc-sections`, IFUNC/IRELATIVE, `.eh_frame`
+- SHF_MERGE deduplication, `--gc-sections` (a `__start_`/`__stop_`
+  reference keeps its sections only from a kept section, as in GNU ld),
+  IFUNC/IRELATIVE, `.eh_frame`
   rebuild and `.eh_frame_hdr` (by default; under a replacing script only
   with `--eh-frame-hdr`, as in ld). `.eh_frame` always ends in one zero
   terminator, as mold writes it, even without `crtend.o` to supply one.

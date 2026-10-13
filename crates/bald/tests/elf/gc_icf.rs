@@ -317,6 +317,44 @@ _start: call live
     assert_eq!(size, "000010", "{meta}");
 }
 
+/// A `__start_`/`__stop_` reference keeps the sections it selects only
+/// from a section that is itself kept, as in GNU ld: a dead function's
+/// reference keeps nothing.
+#[test]
+fn gc_start_stop_references_count_only_from_live_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let source = |reference: &str| {
+        format!(
+            ".globl _start\n_start: {reference}\nret\n\
+             .section myset,\"a\"\n.quad 1\n\
+             .section .text.dead,\"ax\"\nlea __start_myset(%rip), %rax\nret\n"
+        )
+    };
+    for (reference, args, kept) in [
+        ("nop", &[][..], false),
+        ("lea __stop_myset(%rip), %rax", &[], true),
+        (
+            "lea __stop_myset(%rip), %rax",
+            &["-z", "nostart-stop-gc"],
+            true,
+        ),
+    ] {
+        let mut t = TestDir::new();
+        t.compile("ss.s", &source(reference), &[]);
+        let mut all = vec!["--gc-sections"];
+        all.extend_from_slice(args);
+        let exe = t.link_ok(&all);
+        let sections = readelf_stdout(&["-SW"], &exe);
+        assert_eq!(
+            sections.contains(" myset "),
+            kept,
+            "{reference} {args:?}:\n{sections}"
+        );
+    }
+}
+
 #[test]
 fn shared_lib_keeps_local_dynamic_tls() {
     if !x86_64_host() {

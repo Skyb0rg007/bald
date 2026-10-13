@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER, STT_OBJECT};
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
+use bald_gc_start_stop::StartStop;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
@@ -866,16 +867,11 @@ pub fn gc_finish<'link>(
         start_stop_gc,
         script,
     } = inputs;
-    // Resolve records the (rare) start/stop encapsulation globals as it
-    // defines them, so this reads a short list instead of scanning every
-    // global in the link.
-    let start_stop_roots: Vec<&[u8]> = resolution
-        .start_stop_defined
-        .iter()
-        .map(|&gi| &resolution.globals[gi.index()])
-        .filter(|g| !start_stop_gc && matches!(g.def, Definition::LinkerDefined))
-        .filter_map(|g| bald_resolve_types::start_stop_target(g.name))
-        .collect();
+    // `__start_`/`__stop_` markers keep the sections they select through
+    // the references a live section makes (ld's `-z nostart-stop-gc`), or,
+    // where they are exported, outright, as GNU ld keeps an export's section.
+    let start_stop = (!start_stop_gc).then(|| StartStop::new(files, resolution));
+    let start_stop = start_stop.filter(|markers| !markers.is_empty());
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)
     } else {
@@ -888,59 +884,30 @@ pub fn gc_finish<'link>(
     if let Some(sc) = script {
         late_roots.extend(script_keep_roots(files, sc));
     }
-    if !start_stop_roots.is_empty() {
-        let ssr = &start_stop_roots;
-        // The parse measured every section's name: a length no start/stop
-        // name has rules the section out from the dense length table alone,
-        // without reading its header or name.
-        let mut lengths = 0u64;
-        for name in ssr {
-            lengths |= 1u64 << name.len().min(63);
+    let mut start_stop_edges = None;
+    if let Some(markers) = &start_stop {
+        if keep_exported {
+            late_roots.extend(markers.targets.iter().flatten());
+        } else {
+            let mut group = ArmedFdeGroup {
+                fdes: Vec::new(),
+                lsdas: Vec::new(),
+            };
+            let mut starts = Vec::with_capacity(markers.targets.len());
+            for targets in &markers.targets {
+                starts.push(group.lsdas.len() as u32);
+                group.lsdas.extend(targets);
+            }
+            for (func, name) in markers.referrers(files, resolution, &early.pre) {
+                let name = name as usize;
+                group.fdes.push(Fde {
+                    func,
+                    lsda_start: starts[name],
+                    lsda_len: markers.targets[name].len() as u32,
+                });
+            }
+            start_stop_edges = Some(group);
         }
-        let may_match = |length: Option<usize>| {
-            length.is_none_or(|length| lengths & 1u64 << length.min(63) != 0)
-        };
-        late_roots.extend(
-            files
-                .par_iter()
-                .enumerate()
-                .flat_map_iter(|(fi, obj)| {
-                    // The length test, then SHF_ALLOC from the dense class
-                    // table: the unmeasured relocation and symbol tables pass
-                    // the length test and are never allocated.
-                    let candidate = move |si: usize| {
-                        let shdr = obj.sections.get(si)?;
-                        (obj.sec_name_lens
-                            .get(si)
-                            .is_none_or(|length| may_match(length.get()))
-                            && obj
-                                .sec_class
-                                .get(si)
-                                .map_or(shdr.sh_flags & SHF_ALLOC != 0, |class| class.alloc()))
-                        .then_some(shdr)
-                    };
-                    // Sparse candidates defeat the hardware prefetcher: each
-                    // section's test runs `AHEAD` sections early, prefetching
-                    // a candidate's header, and its result waits in a ring.
-                    const AHEAD: usize = 8;
-                    let mut ring = [false; AHEAD];
-                    for (si, slot) in ring.iter_mut().enumerate() {
-                        *slot = candidate(si).inspect(|shdr| prefetch_read(*shdr)).is_some();
-                    }
-                    (0..obj.sections.len()).filter_map(move |si| {
-                        let ahead = candidate(si + AHEAD);
-                        if let Some(shdr) = ahead {
-                            prefetch_read(shdr);
-                        }
-                        let here = std::mem::replace(&mut ring[si % AHEAD], ahead.is_some());
-                        let shdr = obj.sections.get(si).filter(|_| here)?;
-                        (shdr.sh_flags & SHF_LINK_ORDER == 0
-                            && ssr.contains(&obj.section_name(shdr)))
-                        .then_some(InputSectionId::from_usize_unchecked(fi, si))
-                    })
-                })
-                .collect::<Vec<_>>(),
-        );
     }
     // The entry may have been defined by the finish tail (e.g. a --defsym
     // alias copying a section definition) — cheap to re-check.
@@ -960,9 +927,13 @@ pub fn gc_finish<'link>(
         live,
         mut worklist,
         targets,
-        fdes,
+        mut fdes,
     } = early;
     let mut changed = false;
+    if let Some(group) = start_stop_edges.filter(|group| !group.fdes.is_empty()) {
+        fdes.groups.push(group);
+        changed = true;
+    }
     for section in late_roots {
         if live.mark(section) {
             worklist.push(section);

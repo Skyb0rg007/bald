@@ -1026,6 +1026,7 @@ dependencies = [
  "bald-elf-types",
  "bald-gc-mark",
  "bald-gc-pre",
+ "bald-gc-start-stop",
  "bald-gc-why-live",
  "bald-icf",
  "bald-icf-types",
@@ -1380,6 +1381,7 @@ dependencies = [
  "bald-elf-types",
  "bald-gc-edges",
  "bald-gc-pre",
+ "bald-gc-start-stop",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -1410,6 +1412,19 @@ dependencies = [
  "bald-script-sections",
  "bald-section-class",
  "bald-x86-features",
+ "rayon",
+]
+
+[[package]]
+name = "bald-gc-start-stop"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-gc-edges",
+ "bald-gc-pre",
+ "bald-input-types",
+ "bald-parallel-write",
+ "bald-resolve-types",
  "rayon",
 ]
 

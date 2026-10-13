@@ -1,0 +1,222 @@
+//! `__start_SEC`/`__stop_SEC` under `--gc-sections`: which sections the
+//! linker-defined markers select, and which sections refer to them.
+//!
+//! GNU ld keeps the sections a marker selects when a section it keeps
+//! refers to the marker (`-z nostart-stop-gc`, its default): a reference is
+//! an edge from the referring section, not a root, so a dead section's
+//! reference keeps nothing.
+
+use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER};
+use bald_gc_edges::GcEdgeTarget;
+use bald_gc_pre::GcPre;
+use bald_input_types::{FileRef, GlobalId, InputSectionId};
+use bald_parallel_write::prefetch_read;
+use bald_resolve_types::{Definition, Resolution};
+use rayon::prelude::*;
+
+/// The linker-defined markers and what they select.
+pub struct StartStop<'a> {
+    /// Marker globals, sorted, with the index of the section name each
+    /// selects in `names`.
+    markers: Vec<(GlobalId, u32)>,
+    /// One bit per marker's global index modulo 64, to rule symbols out
+    /// before the search.
+    filter: u64,
+    names: Vec<&'a [u8]>,
+    /// Per name, the input sections it selects.
+    pub targets: Vec<Vec<InputSectionId>>,
+}
+
+/// The markers the link defined itself, each with the index of the section
+/// name it selects in the names that come with them.
+fn defined_markers<'a>(resolution: &Resolution<'a>) -> (Vec<(GlobalId, u32)>, Vec<&'a [u8]>) {
+    // Resolve records the (rare) start/stop encapsulation globals as it
+    // defines them, so this reads a short list instead of scanning every
+    // global in the link.
+    let mut names: Vec<&[u8]> = Vec::new();
+    let mut markers: Vec<(GlobalId, u32)> = Vec::new();
+    for &gi in &resolution.start_stop_defined {
+        let global = &resolution.globals[gi.index()];
+        if !matches!(global.def, Definition::LinkerDefined) {
+            continue;
+        }
+        let Some(name) = bald_resolve_types::start_stop_target(global.name) else {
+            continue;
+        };
+        let index = names.iter().position(|n| *n == name).unwrap_or_else(|| {
+            names.push(name);
+            names.len() - 1
+        });
+        markers.push((gi, index as u32));
+    }
+    (markers, names)
+}
+
+/// Leave the markers whose sections were all collected undefined (weak),
+/// as GNU ld does: nothing live refers to them.
+pub fn unbracket_collected(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+    resolution: &mut Resolution,
+) {
+    let (markers, names) = defined_markers(resolution);
+    if markers.is_empty() {
+        return;
+    }
+    let mut live = vec![false; names.len()];
+    for (name, section) in selected(files, &names, true) {
+        let (file, index) = (section.file().index(), section.section().index());
+        live[name] |= !discarded[file].as_ref().is_some_and(|mask| mask[index]);
+    }
+    for (gi, name) in markers {
+        if !live[name as usize] {
+            resolution.globals[gi.index()].def = Definition::WeakUndef;
+        }
+    }
+}
+
+impl<'a> StartStop<'a> {
+    /// The markers the link defined itself, and the sections they select.
+    pub fn new(files: &[FileRef], resolution: &Resolution<'a>) -> Self {
+        let (mut markers, names) = defined_markers(resolution);
+        markers.sort_unstable_by_key(|&(gi, _)| gi.index());
+        let filter = (markers.iter()).fold(0, |bits, (gi, _)| bits | 1u64 << (gi.index() % 64));
+        let mut targets = vec![Vec::new(); names.len()];
+        for (index, section) in selected(files, &names, false) {
+            targets[index].push(section);
+        }
+        Self {
+            markers,
+            filter,
+            names,
+            targets,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    fn marker(&self, gi: GlobalId) -> Option<u32> {
+        if self.filter & 1u64 << (gi.index() % 64) == 0 {
+            return None;
+        }
+        let at = (self.markers).binary_search_by_key(&gi.index(), |(g, _)| g.index());
+        at.ok().map(|at| self.markers[at].1)
+    }
+
+    /// Each allocated section that refers to a marker, with the name its
+    /// marker selects.
+    pub fn referrers(
+        &self,
+        files: &[FileRef],
+        resolution: &Resolution,
+        pre: &GcPre,
+    ) -> Vec<(InputSectionId, u32)> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        (files.par_iter().enumerate())
+            .flat_map_iter(|(fi, obj)| {
+                // The dense indices the file's edges give its referenced
+                // markers: the rank of their bits in `referenced`.
+                let globals = resolution.file_globals.get(fi).map_or(&[][..], |g| &g[..]);
+                let mut dense: Vec<(u32, u32)> = Vec::new();
+                let mut rank = 0u32;
+                for (word_index, &word) in pre.referenced[fi].iter().enumerate() {
+                    let mut bits = word;
+                    while bits != 0 {
+                        let symbol = word_index * 64 + bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        let name = (symbol.checked_sub(obj.first_global))
+                            .and_then(|local| globals.get(local))
+                            .and_then(|&gi| self.marker(gi));
+                        if let Some(name) = name {
+                            dense.push((rank, name));
+                        }
+                        rank += 1;
+                    }
+                }
+                let mut found = Vec::new();
+                if dense.is_empty() {
+                    return found;
+                }
+                let graph = &pre.per_file[fi];
+                let offsets = graph.offsets();
+                for si in 0..graph.section_count() {
+                    let edges = &graph.edges()[offsets[si] as usize..offsets[si + 1] as usize];
+                    let section = InputSectionId::from_usize_unchecked(fi, si);
+                    for edge in edges {
+                        if let GcEdgeTarget::Global(index) = edge.target()
+                            && let Some(&(_, name)) =
+                                dense.iter().find(|&&(d, _)| d as usize == index)
+                        {
+                            found.push((section, name));
+                        }
+                    }
+                }
+                found
+            })
+            .collect()
+    }
+}
+
+/// The allocated sections named as `names` are, as (name index, section):
+/// what their markers select. A SHF_LINK_ORDER section hangs off another
+/// instead, as in lld, and counts only with `link_order`.
+fn selected(files: &[FileRef], names: &[&[u8]], link_order: bool) -> Vec<(usize, InputSectionId)> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    // The parse measured every section's name: a length no start/stop
+    // name has rules the section out from the dense length table alone,
+    // without reading its header or name.
+    let mut lengths = 0u64;
+    for name in names {
+        lengths |= 1u64 << name.len().min(63);
+    }
+    let may_match =
+        |length: Option<usize>| length.is_none_or(|length| lengths & 1u64 << length.min(63) != 0);
+    files
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(fi, obj)| {
+            // The length test, then SHF_ALLOC from the dense class
+            // table: the unmeasured relocation and symbol tables pass
+            // the length test and are never allocated.
+            let candidate = move |si: usize| {
+                let shdr = obj.sections.get(si)?;
+                (obj.sec_name_lens
+                    .get(si)
+                    .is_none_or(|length| may_match(length.get()))
+                    && obj
+                        .sec_class
+                        .get(si)
+                        .map_or(shdr.sh_flags & SHF_ALLOC != 0, |class| class.alloc()))
+                .then_some(shdr)
+            };
+            // Sparse candidates defeat the hardware prefetcher: each
+            // section's test runs `AHEAD` sections early, prefetching
+            // a candidate's header, and its result waits in a ring.
+            const AHEAD: usize = 8;
+            let mut ring = [false; AHEAD];
+            for (si, slot) in ring.iter_mut().enumerate() {
+                *slot = candidate(si).inspect(|shdr| prefetch_read(*shdr)).is_some();
+            }
+            (0..obj.sections.len()).filter_map(move |si| {
+                let ahead = candidate(si + AHEAD);
+                if let Some(shdr) = ahead {
+                    prefetch_read(shdr);
+                }
+                let here = std::mem::replace(&mut ring[si % AHEAD], ahead.is_some());
+                let shdr = obj.sections.get(si).filter(|_| here)?;
+                if !link_order && shdr.sh_flags & SHF_LINK_ORDER != 0 {
+                    return None;
+                }
+                let name = obj.section_name(shdr);
+                let index = names.iter().position(|n| *n == name)?;
+                Some((index, InputSectionId::from_usize_unchecked(fi, si)))
+            })
+        })
+        .collect()
+}

@@ -25,6 +25,7 @@ bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-gc-mark = { path = "../bald-gc-mark" }
 bald-gc-pre = { path = "../bald-gc-pre" }
+bald-gc-start-stop = { path = "../bald-gc-start-stop" }
 bald-gc-why-live = { path = "../bald-gc-why-live" }
 bald-icf = { path = "../bald-icf" }
 bald-dynamic = { path = "../bald-dynamic" }
