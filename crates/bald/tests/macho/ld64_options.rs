@@ -1782,3 +1782,46 @@ fn relocatable_output_applies_export_lists() {
     assert_eq!(pext(&["-exported_symbol", "_keep"]), ["_also", "_hide"]);
     assert_eq!(pext(&["-unexported_symbol", "_hid?"]), ["_hide"]);
 }
+
+/// Every input's `__objc_imageinfo` becomes one 8-byte record, final link
+/// or `-r`: class properties only if all inputs have them, and the Swift
+/// version the Swift inputs agree on, as ld64.lld merges them.
+#[test]
+fn objc_image_info_is_merged() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let info = |name: &str, flags: u32| {
+        t.cc(
+            name,
+            &format!(
+                ".section __DATA,__objc_imageinfo,regular,no_dead_strip\n\
+                 .long 0\n.long {flags}\n.text\n.globl _f{flags}\n_f{flags}:\n  ret\n"
+            ),
+        )
+    };
+    let main = t.cc("main.c", "int main(void) { return 0; }");
+    let properties = info("a.s", 0x40);
+    let swift = info("b.s", 0x540);
+    let plain = info("c.s", 0);
+    let other_swift = info("d.s", 0x640);
+    let merged = |inputs: &[&Path], relocatable: bool| {
+        let image = if relocatable {
+            std::fs::read(t.link_to_ok("r.o", inputs, &["-r", "-arch", "arm64"])).unwrap()
+        } else {
+            let mut all = inputs.to_vec();
+            all.push(&main);
+            all.push(&stub);
+            ld64_link_ok(&t, "arm64", "a.out", &all, &[])
+        };
+        let info = section(&image, "__objc_imageinfo").expect("__objc_imageinfo");
+        assert_eq!(info.size, 8);
+        le32(&image, info.file_offset as usize + 4)
+    };
+    for relocatable in [false, true] {
+        assert_eq!(merged(&[&properties, &swift], relocatable), 0x540);
+        assert_eq!(merged(&[&properties, &swift, &plain], relocatable), 0x500);
+    }
+    let error = ld64_link_err(&t, &[&swift, &other_swift, &main, &stub], &[]);
+    assert!(error.contains("Swift version mismatch"), "{error}");
+}

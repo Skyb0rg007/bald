@@ -3737,6 +3737,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-types",
  "bald-macho-atoms",
+ "bald-macho-coalesce",
  "bald-macho-core",
  "bald-macho-driver-dylibs",
  "bald-macho-driver-load",

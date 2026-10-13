@@ -368,6 +368,7 @@ fn link_inner(
             .with_context(|| format!("cannot write -object_path_lto {}", path.display()))?;
     }
 
+    bald_macho_coalesce::merge_objc_image_info(&mut objects).map_err(anyhow::Error::msg)?;
     // A partial link does not bind against dylibs and has a separate writer.
     if relocatable {
         if explicit_dylibs > 0 {
