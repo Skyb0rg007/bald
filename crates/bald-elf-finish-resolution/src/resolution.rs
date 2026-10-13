@@ -350,6 +350,13 @@ pub fn run<'link>(
             &mut resolution,
         )?;
     }
+    bald_elf_section_edits::check_script_discarded_references(
+        diagnostics,
+        resolve.script.filter(|_| !resolve.relocatable),
+        files,
+        &discarded,
+        &resolution,
+    )?;
     resolve_run::diagnose_live_undefined(
         diagnostics,
         &mut resolution,

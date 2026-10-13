@@ -71,7 +71,9 @@ their own sections below.
 - A non-allocated section's reference to a discarded section (by a
   script's `/DISCARD/`, `--gc-sections` or a COMDAT group) is cleared as ld
   clears it: 0, or 1 in `.debug_ranges`, with an `--emit-relocs` record of
-  type NONE. A debug-info kernel's DWARF sections are byte-identical to
+  type NONE. An allocated section's reference to a global whose section
+  `/DISCARD/` removed is an error ("defined in discarded section"), as in
+  GNU ld and lld. A debug-info kernel's DWARF sections are byte-identical to
   ld's. `--discard-none` is accepted but `.L` locals stay out of `.symtab`.
 - glibc 2.39 builds with bald, configures exactly as with GNU ld, and its
   test suite gives the same results (5,277 passes; the remaining failures

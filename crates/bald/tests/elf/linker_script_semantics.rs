@@ -2670,6 +2670,47 @@ fn discarded_local_references_in_live_inputs_remain_errors() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("defined in discarded section"));
 }
 
+/// A live reference to a global whose section `/DISCARD/` removed is an
+/// error, as in GNU ld and lld, not a silent address zero.
+#[test]
+fn script_discarded_global_definitions_refuse_live_references() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let caller = t.obj(
+        "discard-global-caller.s",
+        ".section .text.s,\"ax\"\n.globl _start\n_start: call g\n",
+        &[],
+    );
+    let callee = t.obj(
+        "discard-global-callee.s",
+        ".section .text.g,\"ax\"\n.globl g\ng: ret\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "discard-global.ld",
+        "SECTIONS { /DISCARD/ : { *discard-global-callee.o(*) } .text : { *(.text*) } }",
+    );
+    let result = std::process::Command::new(bald_test_support_base::bald_executable())
+        .arg("-T")
+        .arg(script)
+        .arg(caller)
+        .arg(callee)
+        .arg("-o")
+        .arg(t.path("discard-global.out"))
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("`g' referenced in section `.text.s'")
+            && stderr.contains("defined in discarded section `.text.g'"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn insert_nonallocated_bodies_replay_at_their_actual_addresses() {
     if !x86_64_host() {
