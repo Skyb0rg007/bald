@@ -1699,16 +1699,19 @@ helper:
             middle=self.obj('middle','extern int last(void); int middle(void){return last();}',*flags)
             last=self.obj('last','int last(void){return 42;}',*flags)
             unused=self.obj('unused','extern int missing(void); int unused(void){return missing();}',*flags)
+            # As in wasm-ld, an unterminated --start-lib runs to the end.
             for linker in [BINARY,LLD]:
-                for partial in [False,True]:
+                for partial,end in [(False,['--end-lib']),(True,['--end-lib']),(False,[]),(True,[])]:
                     out=self.dir/'startlib.wasm'
-                    inputs=[entry,'--start-lib',unused,middle,last,'--end-lib']
+                    inputs=[entry,'--start-lib',unused,middle,last,*end]
                     if partial:
                         combined=self.dir/'startlib.o'
                         run(linker,'-r',*inputs,'-o',combined)
                         inputs=[combined]
                     run(linker,'--no-entry','--export=result',*inputs,'-o',out)
                     self.assertEqual(self.execute(out,'e.result()'),42)
+        for linker in [BINARY,LLD]:
+            self.assertIn('stray --end-lib',run(linker,entry,'--end-lib','-o',self.dir/'stray.wasm',ok=False).stderr)
 
     def test_lazy_archive_transitive_and_unused_member(self):
         a = self.obj('a', 'extern int middle(void); int result(void) { return middle(); }')

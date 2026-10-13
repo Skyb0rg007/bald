@@ -438,7 +438,7 @@ pub fn parse(
                 start_lib = Some(opts.inputs.len());
             }
             "--end-lib" => {
-                let start = start_lib.take().context("--end-lib without --start-lib")?;
+                let start = start_lib.take().context("stray --end-lib")?;
                 opts.lazy_inputs.extend(start..opts.inputs.len());
             }
             "--whole-archive" => whole = true,
@@ -496,7 +496,10 @@ pub fn parse(
             _ => opts.inputs.push((arg.into(), whole)),
         }
     }
-    ensure!(start_lib.is_none(), "missing --end-lib");
+    // As in wasm-ld, an unterminated --start-lib runs to the end.
+    if let Some(start) = start_lib {
+        opts.lazy_inputs.extend(start..opts.inputs.len());
+    }
     input_modes.resize(opts.inputs.len(), static_libraries);
     opts.gc = explicit_gc.unwrap_or(!opts.relocatable);
     opts.merge_data_segments = explicit_merge_data_segments.unwrap_or(!opts.relocatable);
