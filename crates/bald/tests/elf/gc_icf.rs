@@ -355,6 +355,35 @@ fn gc_start_stop_references_count_only_from_live_sections() {
     }
 }
 
+/// `--gc-sections` keeps or drops a COMDAT group whole, as GNU ld and lld
+/// do: a reference to one member keeps the others.
+#[test]
+fn gc_keeps_comdat_groups_whole() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "g.s",
+        ".globl _start\n_start: call gf\nret\n\
+         .section .text.gf,\"axG\",@progbits,grp,comdat\n.globl gf\ngf: ret\n\
+         .section .data.gd,\"awG\",@progbits,grp,comdat\n.quad 7\n\
+         .section .text.unrelated,\"ax\"\nur: ret\n",
+        &[],
+    );
+    let exe = t.link_ok(&["--gc-sections"]);
+    let sections = readelf_stdout(&["-SW"], &exe);
+    assert!(
+        sections.contains(" .data "),
+        "the group's data was collected:\n{sections}"
+    );
+    let symbols = readelf_stdout(&["-sW"], &exe);
+    assert!(
+        !symbols.contains(" ur\n"),
+        "an unreferenced section was kept"
+    );
+}
+
 #[test]
 fn shared_lib_keeps_local_dynamic_tls() {
     if !x86_64_host() {

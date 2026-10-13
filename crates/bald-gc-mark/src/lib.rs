@@ -296,6 +296,7 @@ pub struct GcEarly<'link> {
     live: Live,
     worklist: Vec<InputSectionId>,
     targets: Vec<&'link [GcTarget]>,
+    rings: Vec<Vec<u32>>,
     fdes: ArmedFdes,
 }
 
@@ -331,10 +332,16 @@ const _: [(); 8] = [(); std::mem::size_of::<GcTarget>()];
 struct GcGraphView<'a, 'link> {
     files: &'a [GcFileEdges<'link>],
     targets: &'a [&'link [GcTarget]],
+    rings: &'a [Vec<u32>],
 }
 
 impl<'a, 'link> GcGraphView<'a, 'link> {
-    fn new(pre: &'a GcPre<'link>, targets: &'a [&'link [GcTarget]], files: &[FileRef]) -> Self {
+    fn new(
+        pre: &'a GcPre<'link>,
+        targets: &'a [&'link [GcTarget]],
+        rings: &'a [Vec<u32>],
+        files: &[FileRef],
+    ) -> Self {
         assert_eq!(pre.per_file.len(), files.len());
         assert_eq!(targets.len(), files.len());
         for (graph, file) in pre.per_file.iter().zip(files) {
@@ -343,6 +350,7 @@ impl<'a, 'link> GcGraphView<'a, 'link> {
         Self {
             files: &pre.per_file,
             targets,
+            rings,
         }
     }
 
@@ -535,6 +543,7 @@ where
         .collect();
     // The cache's pages are released off the critical path.
     rayon::spawn(move || drop(cache));
+    let rings = files.par_iter().map(|obj| group_ring(obj)).collect();
     for &section in &pre.pinned {
         if live.mark(section) {
             worklist.push(section);
@@ -545,8 +554,28 @@ where
         live,
         worklist,
         targets,
+        rings,
         fdes: ArmedFdes::default(),
     }
+}
+
+/// A COMDAT group lives or dies as a unit, as in GNU ld and lld: each
+/// member's slot names the next member, round the group, so marking one
+/// marks them all. Empty for a file without groups; `u32::MAX` outside one.
+fn group_ring(obj: &FileRef) -> Vec<u32> {
+    if obj.comdat_groups.is_empty() {
+        return Vec::new();
+    }
+    let mut next = vec![u32::MAX; obj.sections.len()];
+    for group in obj.comdat_groups {
+        let members = group.members;
+        for (index, member) in members.iter().enumerate() {
+            if let Some(slot) = next.get_mut(member.index()) {
+                *slot = members[(index + 1) % members.len()].get();
+            }
+        }
+    }
+    next
 }
 
 fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSectionId> {
@@ -617,6 +646,17 @@ fn expand_pre(
             // Direct edges are section indices in the file being walked.
             GcEdgeTarget::Local(section) => InputSectionId::new(file, section),
         };
+        if live.mark(t) {
+            out.push(t);
+        }
+    }
+    if let Some(&next) = graph
+        .rings
+        .get(file.index())
+        .and_then(|r| r.get(section.section().index()))
+        && next != u32::MAX
+    {
+        let t = InputSectionId::new(file, SectionId::from_u32(next));
         if live.mark(t) {
             out.push(t);
         }
@@ -723,10 +763,11 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
         live,
         worklist,
         targets,
+        rings,
         fdes,
     } = early;
     let pre: &GcPre = pre;
-    let graph = GcGraphView::new(pre, targets, files);
+    let graph = GcGraphView::new(pre, targets, rings, files);
     let (armed, ()) = rayon::join(
         || {
             let tof = |file: FileId, symbol: SymbolId| -> Option<InputSectionId> {
@@ -927,6 +968,7 @@ pub fn gc_finish<'link>(
         live,
         mut worklist,
         targets,
+        rings,
         mut fdes,
     } = early;
     let mut changed = false;
@@ -941,7 +983,7 @@ pub fn gc_finish<'link>(
         }
     }
     if changed {
-        let graph = GcGraphView::new(&pre, &targets, files);
+        let graph = GcGraphView::new(&pre, &targets, &rings, files);
         drain_pre(graph, &live, &mut worklist);
         fde_fixpoint(graph, &live, &fdes, &mut worklist);
     }
