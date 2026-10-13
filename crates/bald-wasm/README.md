@@ -55,6 +55,9 @@ Explicitly named imports (`import_name`, as WASI calls use) and functions
 provided by JS stub libraries are always allowed. An import module alone
 (`import_module` without `import_name`) only names where an allowed import comes
 from; as in wasm-ld, the function still needs one of the policies below.
+All references to a function share one import, so conflicting import modules
+or names are errors ("import module mismatch for symbol"), as in wasm-ld;
+distinct symbols share an import when its module, name and type agree.
 Undefined globals, tables and tags are imported under `--allow-undefined`,
 `--unresolved-symbols=ignore-all` with `--import-undefined`, or
 `--warn-unresolved-symbols` with it (with a warning); like wasm-ld 18,

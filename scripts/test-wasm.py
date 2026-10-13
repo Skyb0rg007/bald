@@ -1713,6 +1713,38 @@ helper:
             out = self.link([a], '--export=result', '--unresolved-symbols=ignore-all', linker=linker)
             self.assertEqual(self.function_imports(out), [], linker)
 
+    def test_import_attributes_are_per_symbol(self):
+        # Like wasm-ld, every reference to a function shares its one import,
+        # so conflicting import modules or names are errors rather than
+        # separate imports.
+        def importer(name, attributes, export, symbol='foo'):
+            return self.obj(name, f'{attributes} int {symbol}(int); '
+                f'__attribute__((export_name("{export}"))) int {export}(void) {{ return {symbol}(1); }}')
+        m1x = importer('m1x', '__attribute__((import_module("m1"), import_name("x")))', 'a')
+        m2x = importer('m2x', '__attribute__((import_module("m2"), import_name("x")))', 'b')
+        m1y = importer('m1y', '__attribute__((import_module("m1"), import_name("y")))', 'b')
+        plain = importer('plain', '', 'b')
+        for inputs, message in [([m1x, m2x], 'import module mismatch for symbol: foo'),
+                                ([m2x, m1x], 'import module mismatch for symbol: foo'),
+                                ([m1x, m1y], 'import name mismatch for symbol: foo'),
+                                ([m1x, plain], 'import module mismatch for symbol: foo')]:
+            for linker in (BINARY, LLD):
+                p = run(linker, '--no-entry', '--allow-undefined', *inputs, '-o', self.dir/'mismatch.wasm', ok=False)
+                self.assertNotEqual(p.returncode, 0, (linker, inputs))
+                self.assertIn(message, p.stderr, (linker, inputs))
+        # A reference without an explicit name takes the one given elsewhere.
+        # Symbols share an import only when its module, name and type agree.
+        module_only = importer('m1only', '__attribute__((import_module("m1")))', 'b')
+        same = importer('same', '__attribute__((import_module("m1"), import_name("x")))', 'c', 'bar')
+        wide = self.obj('wide', '__attribute__((import_module("m1"), import_name("x"))) long long baz(long long); '
+            '__attribute__((export_name("d"))) int d(void) { return baz(1); }')
+        for inputs in ([module_only, m1x, same, wide], [m1x, module_only, same, wide]):
+            for linker in (BINARY, LLD):
+                out = self.link(inputs, '--allow-undefined', linker=linker)
+                self.assertEqual(self.function_imports(out), ['m1.x', 'm1.x'], (linker, inputs))
+                names = self.function_names(out)
+                self.assertEqual(sorted([names[0], names[1]]), ['baz', 'foo'], (linker, inputs))
+
     def test_pic_ignore_all_imports_undefined_functions(self):
         # A loader may still supply an ignored function, so PIC links import
         # it rather than linking a trap.

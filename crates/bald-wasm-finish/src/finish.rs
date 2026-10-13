@@ -85,10 +85,8 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             let mut literal = HashSet::new();
             let mut names = vec![None; imports.len() + function_count as usize];
             // Like wasm-ld, an imported function is named after its symbol,
-            // not after an explicit import name.
-            for (i, (import, _)) in imports.iter().enumerate() {
-                names[i] = Some(Cow::Borrowed(import.name));
-            }
+            // not after an explicit import name; the first symbol names an
+            // import that several share.
             for r in &symbols {
                 let sym = &objects[r.0].symbols[r.1];
                 if sym.kind == 0
@@ -96,8 +94,11 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     && let Some(&index) = values.get(r)
                     && (index as usize) < imports.len()
                 {
-                    names[index as usize] = Some(Cow::Borrowed(sym.name));
+                    names[index as usize].get_or_insert(Cow::Borrowed(sym.name));
                 }
+            }
+            for (name, (import, _)) in names.iter_mut().zip(&imports) {
+                name.get_or_insert(Cow::Borrowed(import.name));
             }
             let literal_functions = if let Some(pool) = archive_pool.as_deref().filter(|pool| {
                 functions.len() >= 4096
