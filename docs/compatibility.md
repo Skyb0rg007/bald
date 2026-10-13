@@ -261,6 +261,12 @@ their own sections below.
   without shared libraries (every `-static` one), which has no `.dynsym`:
   it roots nothing for `--gc-sections` and keeps no LTO definition. A
   static PIE honours it.
+- An executable exports a definition a linked shared library defines or
+  references, through the version script as any export: the script's node
+  versions it and `local:` keeps it out (as in lld; GNU ld refuses a
+  `local:` one a library references). A library's reference to a
+  definition `--exclude-libs` hides is an error unless
+  `--allow-shlib-undefined` (as in lld; GNU ld refuses it either way).
 - Past 65,279 output sections, `-r` and final links alike use extended
   section numbering: a `.symtab` symbol in a higher section says
   SHN_XINDEX and `.symtab_shndx` holds its index; `.dynsym`, which has no

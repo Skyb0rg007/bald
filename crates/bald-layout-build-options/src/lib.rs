@@ -254,6 +254,7 @@ where
             pie_loader: pie_loader(opts),
             script: opts.script.sections,
             gc_sections: opts.sections.gc_sections,
+            allow_shlib_undefined: opts.dynamic.allow_shlib_undefined,
         },
     };
     BuildOptions {

@@ -64,6 +64,9 @@ pub struct ScanPrepareOptions<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     /// `--gc-sections`: only relocations in live sections make imports.
     pub gc_sections: bool,
+    /// `--allow-shlib-undefined`: an executable leaves what its shared
+    /// libraries need to the loader.
+    pub allow_shlib_undefined: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -157,6 +160,7 @@ pub fn scan_prepare(
         pie_loader,
         script,
         gc_sections: _,
+        allow_shlib_undefined,
     } = opts;
     // A script's assignments define symbols as an object would, and ld
     // exports them alike: `g = 5;` in a shared library's script is in
@@ -398,7 +402,17 @@ pub fn scan_prepare(
     // binding is unaffected — these names never enter `preemptible`.
     if !shared && !export_dynamic && !dsos.is_empty() {
         let mut seen: FxHashSet<GlobalId> = exports.iter().copied().collect();
-        let mut consider = |gidx: GlobalId| {
+        let mut consider = |mut gidx: GlobalId| {
+            // A plain name `foo@@V` answers is only that definition's lookup
+            // alias: the versioned global is the one to export.
+            if let Definition::Section(r) = resolution.globals[gidx.index()].def
+                && files[r.file.index()].versioned_globals
+                && let Some(&canonical) = (r.sym.index())
+                    .checked_sub(files[r.file.index()].first_global)
+                    .and_then(|index| resolution.file_globals[r.file.index()].get(index))
+            {
+                gidx = canonical;
+            }
             if !seen.insert(gidx) {
                 return;
             }
@@ -417,9 +431,27 @@ pub fn scan_prepare(
                 }
                 _ => false,
             };
-            if exported_vis {
-                exports.push(gidx);
+            if !exported_vis {
+                return;
             }
+            // A version script binds these as it binds any export: its node
+            // versions the name, so a library asking for its own `foo@V`
+            // is not handed this one, and `local:` keeps the name in (as
+            // lld does; GNU ld refuses the link).
+            if let Some(script) = version_script {
+                let Some(version) =
+                    script.classify_global(&resolution.globals, gidx.index(), g.name, false)
+                else {
+                    return;
+                };
+                if let bald_version_script::ExportVersion::Node(node) = version {
+                    export_node.insert(resolution.globals.len(), gidx.index(), node);
+                }
+            }
+            if let Some((version, default)) = split_symver(g.name).1 {
+                explicit_ver.insert(gidx, (version.to_vec(), default));
+            }
+            exports.push(gidx);
         };
         // Nearly every DSO name misses the regular-definition table. Probe
         // them all in parallel, then admit the hits serially in DSO order,
@@ -436,6 +468,40 @@ pub fn scan_prepare(
         };
         for gidx in found.into_iter().flatten() {
             consider(gidx);
+        }
+    }
+
+    // A shared library's strong reference that no shared library answers
+    // cannot bind to what --exclude-libs keeps out of an executable's
+    // .dynsym: lld refuses the link (GNU ld too, even under
+    // --allow-shlib-undefined) rather than leave the loader to fail.
+    if !shared && !allow_shlib_undefined && !exclude_libs.is_empty() {
+        for dso in dsos {
+            for reference in &dso.refs {
+                if reference.kind != bald_dynamic::DsoRefKind::Strong
+                    || (dsos.iter()).any(|other| other.defs.contains_key(reference.name))
+                {
+                    continue;
+                }
+                let Some(g) = resolution.lookup(reference.name) else {
+                    continue;
+                };
+                if let Definition::Section(r) = g.def
+                    && let obj = &files[r.file.index()]
+                    && archive_member_is_excluded(
+                        obj.name,
+                        obj.origin.archive_name_len(),
+                        exclude_libs,
+                    )
+                {
+                    anyhow::bail!(
+                        "non-exported symbol '{}' in '{}' is referenced by DSO '{}'",
+                        String::from_utf8_lossy(g.name),
+                        obj.name,
+                        dso.name
+                    );
+                }
+            }
         }
     }
 
