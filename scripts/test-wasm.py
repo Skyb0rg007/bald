@@ -1741,6 +1741,30 @@ helper:
         run(AR, 'rcs', archive, d, c, b)
         self.compare([a, archive], ['--export=result'], 'e.result()', 42)
 
+    def test_archive_member_constructors_need_a_live_definition(self):
+        # As in wasm-ld, a member extracted only for dead code contributes no
+        # constructors; --whole-archive or a live definition from the member
+        # keeps them.
+        lib = self.obj('ctor_lib', 'int def_fn(void); int lib_func(void) { return 1; } '
+                       'int unused_lib_func(void) { return def_fn(); }')
+        ctor = self.obj('ctor_member', 'extern void hook(int); int def_fn(void) { return 2; } '
+                        '__attribute__((constructor)) static void init(void) { hook(99); }')
+        archive = self.dir / 'libctors.a'
+        run(AR, 'rcs', archive, lib, ctor)
+        imports = '(()=>{globalThis.calls=[];return {env:{hook:v=>calls.push(v)}}})()'
+        for source, flags, expected in [
+                ('int lib_func(void); int result(void) { return lib_func(); }', [archive], [1, []]),
+                ('int lib_func(void); int result(void) { return lib_func(); }',
+                 ['--whole-archive', archive, '--no-whole-archive'], [1, [99]]),
+                ('int lib_func(void), def_fn(void); int result(void) { return lib_func() + def_fn(); }',
+                 [archive], [3, [99]])]:
+            main = self.obj('ctor_main', source)
+            for linker in (BINARY, LLD):
+                out = self.link([main, *flags], '--export=result', '--export=__wasm_call_ctors',
+                                '--allow-undefined', linker=linker)
+                self.assertEqual(self.execute(out, '(e.__wasm_call_ctors(), [e.result(), calls])', imports),
+                                 expected, (linker, flags))
+
     def test_undefined_option_extracts_without_rooting(self):
         # As in wasm-ld, -u NAME extracts the archive member that defines
         # NAME but does not keep NAME alive for garbage collection.

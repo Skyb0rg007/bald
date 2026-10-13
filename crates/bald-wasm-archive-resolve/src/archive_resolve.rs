@@ -315,12 +315,13 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 } else {
                     // A selected member can introduce an earlier dependency than
                     // another cached member. Consume errors only when selected.
-                    let object = parsed_members
+                    let mut object = parsed_members
                         .remove(&index)
                         .unwrap_or_else(|| {
                             parse::parse_for_link(opts, member.name.to_owned(), member.bytes)
                         })
                         .with_context(|| member.name.to_owned())?;
+                    object.lazy = true;
                     reports::parsed(opts, &object);
                     if object.comdats.is_empty() && opts.wrap.is_empty() {
                         // The provider scan already interned these exact native

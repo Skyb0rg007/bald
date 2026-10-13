@@ -156,6 +156,10 @@ pub struct Custom<'a> {
 pub struct Object<'a> {
     /// The object file's bytes as read; empty for synthesized objects.
     pub file: &'a [u8],
+    /// Extracted from an archive or `--start-lib` group: like wasm-ld, the
+    /// garbage collector roots its constructors and retained segments only
+    /// once one of its definitions is live.
+    pub lazy: bool,
     pub relocations: Relocations,
     pub direct_calls: std::sync::OnceLock<Vec<bool>>,
     pub initializer_symbols: std::sync::OnceLock<hashbrown::HashMap<(u8, u32), usize>>,

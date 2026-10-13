@@ -20,6 +20,25 @@ fn push_relocs(queue: &mut Vec<(usize, usize)>, object: &Object<'_>, oi: usize, 
     );
 }
 
+/// Queue an object's constructors and mark its retained segments live.
+fn root_file(
+    queue: &mut Vec<(usize, usize)>,
+    live_data: &mut Reachable,
+    object: &Object<'_>,
+    oi: usize,
+) {
+    for &(_, si) in &object.constructors {
+        if !object.discarded(&object.symbols[si]) {
+            queue.push((oi, si));
+        }
+    }
+    for (di, d) in object.data.iter().enumerate() {
+        if d.retain && !d.discarded && live_data.insert((oi, di)) {
+            push_relocs(queue, object, oi, d);
+        }
+    }
+}
+
 pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     let Prepared {
         linker_names,
@@ -70,7 +89,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     );
     let mut live_globals = BTreeSet::new();
     let mut live_tags = BTreeSet::new();
-    let mut constructors = Vec::new();
+    let mut pending = Vec::new();
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in o.symbols.iter().enumerate() {
             if s.kind == 3 || o.discarded(s) {
@@ -145,23 +164,14 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 }
             }
         }
-        for &(priority, si) in &o.constructors {
-            if o.discarded(&o.symbols[si]) {
-                continue;
-            }
-            let r = resolve((i, si));
-            // wasm-ld drops a constructor's results but cannot pass arguments.
-            ensure!(
-                objects[r.0]
-                    .type_info
-                    .function(function_type_index(&objects, r)?)?
-                    .params()
-                    .is_empty(),
-                "constructor functions cannot take arguments: {}",
-                objects[r.0].symbols[r.1].name
-            );
-            constructors.push((priority, r));
-            queue.push(r);
+        // An archive member's constructors and retained segments wait until
+        // one of its definitions is live, as in wasm-ld.
+        let defer = opts.gc && o.lazy;
+        if defer && (!o.constructors.is_empty() || o.data.iter().any(|d| d.retain)) {
+            pending.push(i);
+        }
+        if !defer {
+            root_file(&mut queue, &mut live_data, o, i);
         }
         if !opts.gc {
             for (ci, c) in o.code.iter().enumerate() {
@@ -188,10 +198,12 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 push_relocs(&mut queue, o, i, global);
             }
         }
-        for (di, d) in o.data.iter().enumerate() {
-            if (!opts.gc || d.retain) && !d.discarded {
-                live_data.insert((i, di));
-                push_relocs(&mut queue, o, i, d);
+        if !opts.gc {
+            for (di, d) in o.data.iter().enumerate() {
+                if !d.discarded {
+                    live_data.insert((i, di));
+                    push_relocs(&mut queue, o, i, d);
+                }
             }
         }
     }
@@ -233,71 +245,113 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             bald_wasm_resolution::link::resolve(&objects, &defs, r)
         })
     };
-    while let Some(r) = queue.pop() {
-        let r = resolve(r);
-        if !live_symbols.insert(r) {
-            continue;
-        }
-        let o = &objects[r.0];
-        let s = &o.symbols[r.1];
-        if s.undefined() {
-            continue;
-        }
-        ensure!(
-            !o.discarded(s),
-            "reference to discarded COMDAT local symbol {}",
-            s.name
-        );
-        if r.0 == synthetic_object
-            && let Some(section) = section_bounds.get(s.name)
-        {
-            for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-                for (di, name) in object.data_names.iter().enumerate() {
-                    let chunk = &object.data[di];
-                    if name == section && !chunk.discarded && live_data.insert((oi, di)) {
-                        push_relocs(&mut queue, object, oi, chunk);
-                    }
-                }
-            }
-        }
-        if s.common() || s.absolute() {
-            continue;
-        }
-        let chunk = match s.kind {
-            0 => {
-                let ci = s.index as usize - o.imports.len();
-                if !live_code.insert((r.0, ci)) {
-                    continue;
-                }
-                &o.code[ci]
-            }
-            1 => {
-                let di = s.index as usize;
-                if !live_data.insert((r.0, di)) {
-                    continue;
-                }
-                &o.data[di]
-            }
-            4 => {
-                live_tags.insert((r.0, s.index as usize - o.tag_imports.len()));
+    let mut promoted = vec![false; objects.len()];
+    loop {
+        while let Some(r) = queue.pop() {
+            let r = resolve(r);
+            if !live_symbols.insert(r) {
                 continue;
             }
-            2 => {
-                let gi = s.index as usize - o.globals.len();
-                if !live_globals.insert((r.0, gi)) {
-                    continue;
-                }
-                for reference in &o.global_refs[gi] {
-                    if reference.kind != 6 {
-                        queue.push((r.0, o.initializer_symbol(reference)?));
+            let o = &objects[r.0];
+            let s = &o.symbols[r.1];
+            if s.undefined() {
+                continue;
+            }
+            ensure!(
+                !o.discarded(s),
+                "reference to discarded COMDAT local symbol {}",
+                s.name
+            );
+            if r.0 == synthetic_object
+                && let Some(section) = section_bounds.get(s.name)
+            {
+                for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+                    for (di, name) in object.data_names.iter().enumerate() {
+                        let chunk = &object.data[di];
+                        if name == section && !chunk.discarded && live_data.insert((oi, di)) {
+                            push_relocs(&mut queue, object, oi, chunk);
+                        }
                     }
                 }
-                &o.defined_globals[gi]
             }
-            5 => continue,
-            _ => bail!("unsupported live symbol {}", s.name),
-        };
-        push_relocs(&mut queue, o, r.0, chunk);
+            if s.common() || s.absolute() {
+                continue;
+            }
+            let chunk = match s.kind {
+                0 => {
+                    let ci = s.index as usize - o.imports.len();
+                    if !live_code.insert((r.0, ci)) {
+                        continue;
+                    }
+                    &o.code[ci]
+                }
+                1 => {
+                    let di = s.index as usize;
+                    if !live_data.insert((r.0, di)) {
+                        continue;
+                    }
+                    &o.data[di]
+                }
+                4 => {
+                    live_tags.insert((r.0, s.index as usize - o.tag_imports.len()));
+                    continue;
+                }
+                2 => {
+                    let gi = s.index as usize - o.globals.len();
+                    if !live_globals.insert((r.0, gi)) {
+                        continue;
+                    }
+                    for reference in &o.global_refs[gi] {
+                        if reference.kind != 6 {
+                            queue.push((r.0, o.initializer_symbol(reference)?));
+                        }
+                    }
+                    &o.defined_globals[gi]
+                }
+                5 => continue,
+                _ => bail!("unsupported live symbol {}", s.name),
+            };
+            push_relocs(&mut queue, o, r.0, chunk);
+        }
+        // A deferred archive member with a live definition roots the rest.
+        let waiting = pending.len();
+        pending.retain(|&oi| {
+            let o = &objects[oi];
+            let live = (o.symbols.iter().enumerate())
+                .any(|(si, s)| !s.undefined() && live_symbols.contains(&(oi, si)));
+            if live {
+                promoted[oi] = true;
+                root_file(&mut queue, &mut live_data, o, oi);
+            }
+            !live
+        });
+        if pending.len() == waiting {
+            break;
+        }
+    }
+    // Constructors run in input order within a priority, as in wasm-ld.
+    let mut constructors = Vec::new();
+    for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        if opts.gc && o.lazy && !promoted[i] {
+            continue;
+        }
+        for &(priority, si) in &o.constructors {
+            if o.discarded(&o.symbols[si]) {
+                continue;
+            }
+            let r = resolve((i, si));
+            // wasm-ld drops a constructor's results but cannot pass arguments.
+            ensure!(
+                objects[r.0]
+                    .type_info
+                    .function(function_type_index(&objects, r)?)?
+                    .params()
+                    .is_empty(),
+                "constructor functions cannot take arguments: {}",
+                objects[r.0].symbols[r.1].name
+            );
+            constructors.push((priority, r));
+        }
     }
     if opts.shared {
         // Live public weak definitions must remain available to the loader,
