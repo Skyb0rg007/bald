@@ -11,11 +11,91 @@ static CHANGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 #[cfg(unix)]
 const INTERRUPTING: usize = 1 << (usize::BITS - 1);
 
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod mask {
+    pub type Mask = libc::c_ulong;
+    const BLOCKED: Mask = (1 << (libc::SIGINT - 1))
+        | (1 << (libc::SIGTERM - 1))
+        | (1 << (libc::SIGHUP - 1))
+        | (1 << (libc::SIGBUS - 1));
+
+    pub fn block() -> std::io::Result<Mask> {
+        let mut previous = 0;
+        // SAFETY: these Linux ABIs use an eight-byte kernel signal set. Both
+        // pointers address initialized masks, and only this thread changes.
+        let result = unsafe {
+            libc::syscall(
+                libc::SYS_rt_sigprocmask,
+                libc::SIG_BLOCK,
+                &BLOCKED,
+                &mut previous,
+                8usize,
+            )
+        };
+        if result == -1 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(previous)
+        }
+    }
+    pub fn restore(previous: &Mask) {
+        // SAFETY: restore this thread's previously saved kernel signal set.
+        unsafe {
+            libc::syscall(
+                libc::SYS_rt_sigprocmask,
+                libc::SIG_SETMASK,
+                previous,
+                std::ptr::null_mut::<Mask>(),
+                8usize,
+            );
+        }
+    }
+}
+
+#[cfg(all(
+    unix,
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))
+))]
+mod mask {
+    pub type Mask = libc::sigset_t;
+    pub fn block() -> std::io::Result<Mask> {
+        // SAFETY: both sets are initialized before libc reads them.
+        let mut previous = unsafe { std::mem::zeroed() };
+        let mut signals = unsafe { std::mem::zeroed() };
+        // SAFETY: writable signal sets and valid signal numbers.
+        unsafe {
+            libc::sigemptyset(&mut signals);
+            for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGBUS] {
+                libc::sigaddset(&mut signals, signal);
+            }
+        }
+        // SAFETY: pthread_sigmask affects this thread and saves its old mask.
+        let error = unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &signals, &mut previous) };
+        if error == 0 {
+            Ok(previous)
+        } else {
+            Err(std::io::Error::from_raw_os_error(error))
+        }
+    }
+    pub fn restore(previous: &Mask) {
+        // SAFETY: restore this thread's initialized saved mask.
+        unsafe {
+            libc::pthread_sigmask(libc::SIG_SETMASK, previous, std::ptr::null_mut());
+        }
+    }
+}
+
 /// Keep a working-file mutation and its cleanup registration together.
 /// The guard must stay on the thread whose signal mask it changes.
 pub struct WorkingFileGuard {
     #[cfg(unix)]
-    previous: libc::sigset_t,
+    previous: mask::Mask,
     _thread: std::marker::PhantomData<*mut ()>,
 }
 
@@ -24,23 +104,8 @@ impl WorkingFileGuard {
         #[cfg(unix)]
         {
             use std::sync::atomic::Ordering;
-            // SAFETY: both signal sets are initialized before libc reads them.
-            let mut previous = unsafe { std::mem::zeroed() };
-            let mut signals = unsafe { std::mem::zeroed() };
-            // SAFETY: writable signal sets and valid signal numbers.
-            unsafe {
-                libc::sigemptyset(&mut signals);
-                for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGBUS] {
-                    libc::sigaddset(&mut signals, signal);
-                }
-            }
-            // SAFETY: valid signal sets; pthread_sigmask affects this thread.
-            let error = unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &signals, &mut previous) };
-            if error != 0 {
-                return Err(std::io::Error::from_raw_os_error(error));
-            }
             let guard = Self {
-                previous,
+                previous: mask::block()?,
                 _thread: std::marker::PhantomData,
             };
             if CHANGES.fetch_add(1, Ordering::AcqRel) & INTERRUPTING != 0 {
@@ -61,11 +126,7 @@ impl Drop for WorkingFileGuard {
         #[cfg(unix)]
         {
             CHANGES.fetch_sub(1, std::sync::atomic::Ordering::Release);
-            // SAFETY: the guard cannot move between threads and restores the
-            // initialized mask saved by new. Pending signals run afterwards.
-            unsafe {
-                libc::pthread_sigmask(libc::SIG_SETMASK, &self.previous, std::ptr::null_mut())
-            };
+            mask::restore(&self.previous);
         }
     }
 }
@@ -333,6 +394,53 @@ mod tests {
         let pid = child.id();
         child.wait().unwrap();
         pid
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn nested_working_guards_preserve_and_restore_the_callers_signal_mask() {
+        fn current() -> libc::sigset_t {
+            // SAFETY: query into an initialized signal set without changing it.
+            unsafe {
+                let mut set = std::mem::zeroed();
+                assert_eq!(
+                    libc::pthread_sigmask(libc::SIG_SETMASK, std::ptr::null(), &mut set),
+                    0
+                );
+                set
+            }
+        }
+        let original = current();
+        let mut wanted = original;
+        // SAFETY: initialized sets; SIGUSR1 is valid and this changes our thread.
+        unsafe {
+            libc::sigaddset(&mut wanted, libc::SIGUSR1);
+            assert_eq!(
+                libc::pthread_sigmask(libc::SIG_SETMASK, &wanted, std::ptr::null_mut()),
+                0
+            );
+        }
+        let outer = super::WorkingFileGuard::new().unwrap();
+        let inner = super::WorkingFileGuard::new().unwrap();
+        drop(inner);
+        let during = current();
+        drop(outer);
+        let after = current();
+        // SAFETY: restore the test thread's original initialized set first.
+        unsafe {
+            libc::pthread_sigmask(libc::SIG_SETMASK, &original, std::ptr::null_mut());
+        }
+        // SAFETY: these valid signal numbers inspect initialized sets.
+        unsafe {
+            assert_eq!(libc::sigismember(&during, libc::SIGTERM), 1);
+            assert_eq!(libc::sigismember(&during, libc::SIGUSR1), 1);
+            for signal in 1..=31 {
+                assert_eq!(
+                    libc::sigismember(&after, signal),
+                    libc::sigismember(&wanted, signal)
+                );
+            }
+        }
     }
 
     #[test]
