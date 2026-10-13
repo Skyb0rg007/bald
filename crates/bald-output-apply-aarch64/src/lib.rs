@@ -73,6 +73,24 @@ pub fn short_branch(
     Ok(())
 }
 
+/// A B/BL to an undefined weak symbol that no PLT entry stands in for
+/// becomes a NOP, as in GNU ld (AAELF64 lets the linker treat it as one, or
+/// as a branch to the next instruction, which is what lld writes). A call a
+/// general-dynamic rewrite replaced is left as it wrote it.
+pub fn unresolved_weak_branch(
+    dst: &mut [u8],
+    off: usize,
+    err: &dyn Fn(&str) -> Error,
+) -> Result<()> {
+    if off.checked_add(4).is_none_or(|end| end > dst.len()) {
+        return Err(err("has out-of-bounds offset"));
+    }
+    if !tlsgd::replaced_call(read32(dst, off)) {
+        write32(dst, off, 0xd503_201f); // nop
+    }
+    Ok(())
+}
+
 /// Values used to apply one AArch64 relocation.
 ///
 /// The arithmetic fields follow the ELF ABI notation: `symbol` is S,

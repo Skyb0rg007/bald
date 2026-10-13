@@ -92,6 +92,14 @@ pub(super) fn apply_aarch64<const BE: bool>(
     // The caller has resolved preemptible PLT targets. Calls beyond the
     // architectural branch range route through a layout-created veneer.
     let branch = matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26);
+    // A branch to an undefined weak symbol nothing bound — no PLT entry
+    // took it, so it is still zero — goes nowhere, as in GNU ld and lld.
+    if branch
+        && symbol == 0
+        && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some()
+    {
+        return aarch64::unresolved_weak_branch(dst, off, &err_ctx);
+    }
     let (mut branch_symbol, mut branch_addend) = (symbol, addend);
     let in_branch_range = |target: u64| {
         let distance = (target as i64).wrapping_sub(place);

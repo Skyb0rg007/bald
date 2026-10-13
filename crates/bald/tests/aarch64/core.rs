@@ -619,3 +619,49 @@ fn text_relocations_are_refused_without_z_notext() {
         assert!(dynamic.contains("(TEXTREL)"), "{mode}: {dynamic}");
     }
 }
+
+fn insn_at(image: &std::path::Path, address: u64) -> u32 {
+    u32::from_le_bytes(read_at_va(image, address, 4).try_into().unwrap())
+}
+
+#[test]
+fn branches_to_unresolved_weak_symbols_become_nops() {
+    // A B/BL to an undefined weak symbol with no PLT entry to stand in for
+    // it goes nowhere (AAELF64; GNU ld writes a NOP, lld a branch to the
+    // next instruction) rather than to address zero. A dynamic executable
+    // still routes the call through a PLT entry the loader may bind.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let object = t.cc(
+        "weak.s",
+        " .weak wf\n .text\n .globl _start\n_start: bl wf\n b wf\n ret\n",
+    );
+    for (name, flags) in [
+        ("static", &[][..]),
+        ("static-pie", &["-pie", "--no-dynamic-linker"][..]),
+    ] {
+        let image = t.path(name);
+        bald_ok(&image, &[&["-e", "_start"], flags].concat(), &[&object]);
+        let start = sym_addr(&image, "_start");
+        for at in [start, start + 4] {
+            assert_eq!(insn_at(&image, at), 0xd503_201f, "{name}: {at:#x}");
+        }
+    }
+    let library = t.cc("lib.s", " .text\n .globl other\nother: ret\n");
+    let shared = t.path("libother.so");
+    bald_ok(&shared, &["-shared"], &[&library]);
+    let image = t.path("pie");
+    bald_ok(
+        &image,
+        &["-pie", "-e", "_start", "--dynamic-linker", "/lib/ld.so"],
+        &[&object, &shared],
+    );
+    let dis = objdump(&image, "_start");
+    assert!(
+        dis.contains("bl\t") && dis.contains("<wf@plt>"),
+        "pie:\n{dis}"
+    );
+}

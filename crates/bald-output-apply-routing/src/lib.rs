@@ -4,7 +4,7 @@
 //! loop they would otherwise crowd.
 
 use bald_elf_types::Arch;
-use bald_input_types::ObjectFile;
+use bald_input_types::{GlobalId, ObjectFile};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_resolve_types::Resolution;
 
@@ -64,17 +64,30 @@ pub fn weak_call_plt(
         }
         _ => false,
     };
-    if dynamic.shared || !call || sym_idx < obj.first_global {
+    if dynamic.shared || !call {
         return None;
     }
-    let global = resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
+    let global = undefined_weak(obj, resolution, job, sym_idx)?;
+    dynamic
+        .plt_addr(layout.outsecs, global)
+        .map(|address| address as i64)
+}
+
+/// The global behind `sym_idx` when it is an undefined weak symbol.
+#[cold]
+pub fn undefined_weak(
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    job: &Job,
+    sym_idx: usize,
+) -> Option<GlobalId> {
+    let global = resolution.file_globals[job.section.file().index()]
+        [sym_idx.checked_sub(obj.first_global)?];
     matches!(
         resolution.globals[global.index()].def,
         bald_resolve_types::Definition::WeakUndef
     )
-    .then(|| dynamic.plt_addr(layout.outsecs, global))
-    .flatten()
-    .map(|address| address as i64)
+    .then_some(global)
 }
 
 /// Whether the scan relaxed this i386 GD/LD sequence to local-exec: in an

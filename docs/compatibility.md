@@ -1492,6 +1492,10 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
   non-preemptible, non-IFUNC, non-absolute symbol becomes `adrp`/`add` with
   no GOT slot. A symbol any other reference needs a slot for keeps it for all
   references.
+- **Undefined weak symbols.** A `b`/`bl` to one that no PLT entry stands
+  in for (a static or static-pie link) becomes a NOP, as in GNU ld (lld
+  branches to the next instruction); a dynamic executable calls it through
+  a PLT entry the loader may bind.
 - **`--fix-cortex-a53-843419`** (passed by Ubuntu's `aarch64-linux-gnu-gcc`)
   works as in lld: each code range of an executable section (between `$x` and
   `$d`; sections without mapping symbols are not scanned) is checked for an
