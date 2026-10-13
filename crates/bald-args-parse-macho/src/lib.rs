@@ -60,8 +60,18 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-syslibroot" => state.macho.syslibroot = Some(PathBuf::from(next("-syslibroot")?)),
         "-dead_strip" => state.macho.dead_strip = true,
         "-demangle" => state.macho.demangle = true,
-        // Driver defaults that bald already follows.
-        "-dynamic" | "-no_dead_strip_inits_and_terms" => {}
+        // Driver defaults that bald already follows. Imports are bound at
+        // load time, none lazily, and -r keeps private externs.
+        "-dynamic"
+        | "-no_dead_strip_inits_and_terms"
+        | "-bind_at_load"
+        | "-keep_private_externs" => {}
+        // How a common symbol meets a dylib's definition: the object's
+        // common is used, as ld64's default (`ignore_dylibs`) has it.
+        "-commons" => match next(arg)? {
+            "ignore_dylibs" | "use_dylibs" | "error" => {}
+            other => bail!("-commons: unknown treatment {other}"),
+        },
         // ld64 deduplicates identical unobservable functions at -O1 and
         // above; clang passes -no_deduplicate at -O0.
         "-no_deduplicate" => state.macho.deduplicate = Some(false),
@@ -157,6 +167,20 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let real = next(arg)?.to_string();
             let as_ = next(arg)?.to_string();
             state.macho.aliases.push((real, as_));
+        }
+        // The same pairs from a file, one `<symbol> <alias>` per line.
+        "-alias_list" => {
+            for line in read_name_list(state.common, arg, next(arg)?, 15)? {
+                let mut fields = line.split_whitespace();
+                let (Some(real), Some(alias), None) = (fields.next(), fields.next(), fields.next())
+                else {
+                    bail!("-alias_list: expected `<symbol> <alias>`, got `{line}`");
+                };
+                state
+                    .macho
+                    .aliases
+                    .push((real.to_string(), alias.to_string()));
+            }
         }
         // -segprot <segment> <maxprot> <initprot>: override a segment's
         // protections, each spelled as some of "rwx" (or "-"/"none").

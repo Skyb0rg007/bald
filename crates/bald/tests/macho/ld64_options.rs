@@ -1898,3 +1898,36 @@ fn old_deployment_targets_get_version_min() {
     assert_eq!(version("10.13"), (true, false));
     assert_eq!(version("10.14"), (false, true));
 }
+
+/// ld64 options bald follows already are accepted: `-bind_at_load`,
+/// `-keep_private_externs`, `-commons <treatment>`; `-alias_list` reads
+/// `-alias` pairs from a file.
+#[test]
+fn bind_at_load_commons_and_alias_list() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let main = t.cc("main.c", POINTERS);
+    let base = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &[]);
+    for option in [
+        &["-bind_at_load"][..],
+        &["-keep_private_externs"],
+        &["-commons", "ignore_dylibs"],
+    ] {
+        let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], option);
+        assert!(image == base, "{option:?} changed the output");
+    }
+    let list = t.path("aliases.txt");
+    std::fs::write(&list, "# comment\n_main _other_main\n").unwrap();
+    let image = ld64_link_ok(
+        &t,
+        "arm64",
+        "a.out",
+        &[&main, &stub],
+        &["-alias_list", list.to_str().unwrap()],
+    );
+    let symbols = symbol_table(&image);
+    let address = |name: &str| symbols.iter().find(|s| s.name == name).map(|s| s.n_value);
+    assert!(address("_other_main").is_some());
+    assert_eq!(address("_other_main"), address("_main"));
+}
