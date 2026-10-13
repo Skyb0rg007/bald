@@ -149,7 +149,10 @@ through the loader's GOT; local and hidden addresses use the module bases. A
 start function initializes local GOT entries at instantiation. The data fixup
 recomputes stored pointers, so calling it twice does not add the base twice.
 Full/ThinLTO and partial-link inputs are supported, with legacy memory64/table32
-and table64 ABIs.
+and table64 ABIs. As in wasm-ld, `--initial-memory`, `--max-memory` and
+`--initial-heap` set the limits of the imported memory, whose minimum covers
+the data; stack and table layout options are accepted but allocate nothing,
+and `--export-table` is rejected for shared and PIE output alike.
 
 As in wasm-ld 19 and later, shared and PIE links report undefined symbols
 under the same policies as any other link. Pass

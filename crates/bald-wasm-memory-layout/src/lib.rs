@@ -221,14 +221,16 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
         .checked_add(opts.initial_heap)
         .context("linear memory overflow")?;
     let pages = memory_bytes.div_ceil(opts.page_size);
+    // Like wasm-ld, a shared library asks for memory that holds its data and
+    // initial heap too.
     let initial = opts
         .initial_memory
         .map(|n| n / opts.page_size)
-        .unwrap_or(if opts.shared { 0 } else { pages });
+        .unwrap_or(pages);
     ensure!(
         opts.initial_memory
             .is_none_or(|n| n.is_multiple_of(opts.page_size))
-            && (opts.shared || initial >= pages),
+            && initial >= pages,
         "initial memory must be page-aligned and cover data and stack"
     );
     ensure!(

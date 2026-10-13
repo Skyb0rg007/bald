@@ -544,28 +544,19 @@ pub fn parse(
             "PIC output does not support partial links"
         );
         ensure!(
-            opts.global_base.is_none_or(|base| base == 0) && opts.table_base == 1,
+            opts.global_base.is_none_or(|base| base == 0) && matches!(opts.table_base, 0 | 1),
             "PIC output uses loader-provided memory and table bases"
         );
+        // As in wasm-ld, the loader owns the table, while memory limits and
+        // the initial heap still apply to the memory the module asks for.
         ensure!(
-            opts.stack_size.is_multiple_of(16),
-            "stack size must be a multiple of 16"
+            !opts.export_table,
+            "-shared/-pie is incompatible with --export-table"
         );
         if opts.shared {
             ensure!(
                 opts.export_memory.is_none(),
                 "--export-memory is incompatible with --shared"
-            );
-            ensure!(
-                !opts.stack_first
-                    && opts.initial_memory.is_none()
-                    && (opts.shared_memory || opts.max_memory.is_none())
-                    && opts.initial_heap == 0
-                    && opts.stack_size == 65536
-                    && !opts.export_table
-                    && !opts.no_growable_memory
-                    && !opts.growable_table,
-                "shared output does not support final memory/table layout options"
             );
             opts.import_memory
                 .get_or_insert_with(|| ("env".into(), "memory".into()));

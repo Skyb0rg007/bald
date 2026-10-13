@@ -129,6 +129,43 @@ def wasm_sections(data):
         pos += size
 
 
+def memory_limits(path, imported):
+    """Return ``(flags, minimum, maximum, page exponent)`` of the module's memory."""
+    for kind, payload in wasm_sections(path.read_bytes()):
+        if kind != (2 if imported else 5):
+            continue
+        count, pos = read_leb(payload, 0)
+        for _ in range(count if imported else 0):
+            for _ in range(2):
+                length, pos = read_leb(payload, pos)
+                pos += length
+            kind = payload[pos]
+            pos += 1
+            if kind == 2:
+                break
+            if kind == 1:
+                flags, pos = read_leb(payload, pos + 1)
+                for _ in range(2 if flags & 1 else 1):
+                    _, pos = read_leb(payload, pos)
+            elif kind in (0, 4):
+                _, pos = read_leb(payload, pos + (kind == 4))
+            elif kind == 3:
+                pos += 2
+            else:
+                raise AssertionError(kind)
+        else:
+            if imported:
+                break
+        flags, pos = read_leb(payload, pos)
+        minimum, pos = read_leb(payload, pos)
+        maximum = read_leb(payload, pos)[0] if flags & 1 else None
+        if flags & 1:
+            pos = read_leb(payload, pos)[1]
+        exponent = read_leb(payload, pos)[0] if flags & 8 else 16
+        return flags, minimum, maximum, exponent
+    raise AssertionError('missing memory')
+
+
 class WasmTests(unittest.TestCase):
     def setUp(self):
         self.node_flags = []
@@ -868,6 +905,26 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         self.assertNotEqual(result.returncode,0)
         self.assertIn('-fPIC',result.stderr)
         self.assertEqual(out.read_bytes(),b'previous')
+
+    def test_shared_memory_layout_options_match_wasm_ld(self):
+        # wasm-ld applies memory limits and the initial heap to the memory a
+        # shared library imports and accepts the stack and table options the
+        # loader makes moot, but neither PIC mode can export the table.
+        obj = self.obj('shared_layout', 'int value = 42; int get(void) { return value; }', '-fPIC')
+        for flags in [[], ['--max-memory=131072'], ['--initial-memory=131072'],
+                      ['--initial-memory=131072', '--max-memory=196608'], ['-z', 'stack-size=131072'],
+                      ['--stack-first'], ['--initial-heap=131072'],
+                      ['--initial-heap=131072', '--max-memory=196608'], ['--growable-table']]:
+            limits = [memory_limits(self.link([obj], '--shared', '--export=get', *flags, linker=linker), True)
+                      for linker in (BINARY, LLD)]
+            self.assertEqual(limits[0], limits[1], flags)
+            if flags[:1] == ['--initial-heap=131072']:
+                # The heap follows the data's page.
+                self.assertEqual(limits[0][1], 3, flags)
+        for mode in ['--shared', '--pie']:
+            for linker in (BINARY, LLD):
+                p = run(linker, mode, '--no-entry', '--export-table', obj, '-o', self.dir/'table.wasm', ok=False)
+                self.assertIn('-shared/-pie is incompatible with --export-table', p.stderr, (mode, linker))
 
     def dependency_names(self, path, subsection=2):
         raw=path.read_bytes();pos=9
@@ -1807,34 +1864,6 @@ helper:
                         [42,['hello']])
 
     def test_custom_memory_page_size(self):
-        def memory_limits(path, imported):
-            b=path.read_bytes();p=8
-            def u():
-                nonlocal p
-                n=shift=0
-                while True:
-                    v=b[p];p+=1;n|=(v&127)<<shift
-                    if v<128:return n
-                    shift+=7
-            def string():
-                nonlocal p
-                n=u();v=b[p:p+n];p+=n;return v
-            while p<len(b):
-                section=b[p];p+=1;n=u();end=p+n
-                if section==(2 if imported else 5):
-                    count=u()
-                    if imported:
-                        for _ in range(count):
-                            string();string();kind=b[p];p+=1
-                            if kind==2:break
-                            if kind==0:u()
-                            elif kind==3:p+=2
-                            else:raise AssertionError(kind)
-                    flags=u();minimum=u();maximum=u() if flags&1 else None
-                    exponent=u() if flags&8 else 16
-                    return flags,minimum,maximum,exponent
-                p=end
-            raise AssertionError('missing memory')
         for wide in [False,True]:
             obj=self.obj('small_pages','int result(void){return 42;}',*(['--target=wasm64'] if wide else []))
             for linker in [BINARY]+([LLD] if '--page-size' in run(LLD,'--help').stdout else []):
