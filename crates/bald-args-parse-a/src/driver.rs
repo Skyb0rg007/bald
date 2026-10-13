@@ -107,6 +107,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-static" | "--static" => {
             state.elf_layout.static_mode |= state.input.inputs.is_empty();
             state.input.link_static = true;
+            state.macho.static_executable = true;
         }
         // Positional library-search toggles (GNU ld / Solaris ld spellings):
         // they steer the inputs after them between lib<name>.a and

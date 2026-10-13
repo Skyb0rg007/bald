@@ -10,6 +10,8 @@ pub struct MachoArgs {
     pub warn_unused_dylibs: bool,
     pub warn_duplicate_libraries: bool,
     pub bundle: bool,
+    /// ld64's `-static`, wherever it appears: a static executable.
+    pub static_executable: bool,
     pub objc_load: bool,
     pub undefined_dynamic: bool,
     pub flat_namespace: bool,
@@ -147,6 +149,7 @@ impl Default for MachoArgs {
             warn_unused_dylibs: false,
             warn_duplicate_libraries: false,
             bundle: false,
+            static_executable: false,
             objc_load: false,
             undefined_dynamic: false,
             flat_namespace: false,

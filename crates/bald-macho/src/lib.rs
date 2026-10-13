@@ -53,7 +53,7 @@ impl NativeBackend for Backend {
             llvm_options: &args.common.llvm_options,
             options: &args.macho,
             undefined: &args.elf.dynamic.undefined,
-            static_executable: args.elf.linking.static_mode,
+            static_executable: args.macho.static_executable,
             widen_pool: pool::allows_automatic_route(
                 execution.runtime.workers,
                 args.common.threads,
