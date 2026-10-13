@@ -535,6 +535,12 @@ impl Sections {
         }
     }
 
+    /// The same commands reordered, as INSERT moves them into a script.
+    pub fn replace_commands(&mut self, commands: Vec<Command>) {
+        self.index = spec_index(&commands);
+        self.commands = commands;
+    }
+
     /// Which output section an input section belongs to, or None when the
     /// script names nothing that matches it (an orphan, placed by the
     /// linker's own rules).
