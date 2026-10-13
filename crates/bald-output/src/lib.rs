@@ -135,6 +135,28 @@ pub struct WriteRequest<'a, 'link> {
     pub defer_close: bool,
 }
 
+// A single worker cannot steal either side. Keep Rayon's panic contract
+// while avoiding its deque and latch coordination for these writer jobs.
+#[inline]
+fn write_join<A, B, X, Y>(serial: bool, first: A, second: B) -> (X, Y)
+where
+    A: FnOnce() -> X + Send,
+    B: FnOnce() -> Y + Send,
+    X: Send,
+    Y: Send,
+{
+    if !serial {
+        return rayon::join(first, second);
+    }
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(first)) {
+        Ok(value) => (value, second()),
+        Err(error) => {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(second));
+            std::panic::resume_unwind(error)
+        }
+    }
+}
+
 struct SymbolMetadata {
     n_locals: usize,
     local_bytes: Vec<usize>,
@@ -237,6 +259,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         mode,
         population,
     } = request;
+    let serial = rayon::current_num_threads() == 1;
     let symtab_off = tail_plan.symbols.symtab_off;
     let shoff = tail_plan.sections.shoff;
     let shnum = tail_plan.shnum;
@@ -372,16 +395,18 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             tail,
         )
     };
-    let ((content_res, dyn_eh_res, content_partials), tail_partials) = rayon::join(
+    let ((content_res, dyn_eh_res, content_partials), tail_partials) = write_join(
+        serial,
         || {
             // What the image edits learn from the inputs overlaps the copy.
             let ((mut content_res, dyn_eh_res), prepared) = if image_edits.any() {
-                rayon::join(
-                    || rayon::join(content_side, dyn_eh_side),
+                write_join(
+                    serial,
+                    || write_join(serial, content_side, dyn_eh_side),
                     || Some(image_edits.prepare(files, resolution, layout)),
                 )
             } else {
-                (rayon::join(content_side, dyn_eh_side), None)
+                (write_join(serial, content_side, dyn_eh_side), None)
             };
             // SAFETY: the tail arm writes only at or past `symtab_off`.
             let content = unsafe { content_view.as_mut_slice() };
@@ -643,7 +668,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     let (metadata, open_plan) = if tiny_metadata {
         (metadata_job(), open_job())
     } else {
-        rayon::join(metadata_job, open_job)
+        write_join(rayon::current_num_threads() == 1, metadata_job, open_job)
     };
     let SymbolMetadata {
         n_locals,
@@ -897,6 +922,28 @@ mod tests {
     use bald_output_binary::binary_image_span;
     #[cfg(windows)]
     use bald_output_io::open_output;
+
+    #[test]
+    fn serial_writer_join_runs_the_second_job_and_preserves_the_first_panic() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        for second_panics in [false, true] {
+            let ran = AtomicBool::new(false);
+            let result = std::panic::catch_unwind(|| {
+                super::write_join::<_, _, (), ()>(
+                    true,
+                    || panic!("first"),
+                    || {
+                        ran.store(true, Ordering::Relaxed);
+                        if second_panics {
+                            panic!("second");
+                        }
+                    },
+                )
+            });
+            assert!(ran.load(Ordering::Relaxed));
+            assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&"first"));
+        }
+    }
 
     #[test]
     fn binary_image_span_rejects_wrapped_lma() {
