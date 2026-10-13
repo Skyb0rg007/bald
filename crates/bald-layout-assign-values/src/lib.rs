@@ -4,7 +4,7 @@ use rustc_hash::FxHashSet;
 
 use bald_elf_abi::Sym;
 use bald_elf_types::{
-    SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK,
+    Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK,
     STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
 use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolValue};
@@ -506,7 +506,18 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 global.value = SymbolValue::ZERO;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
                     let global_id = GlobalId::from_usize_unchecked(global_index);
-                    if let Some(address) = dynamic.plt_addr(outsecs, global_id) {
+                    // A weak import's plain x86 PLT entry in an executable
+                    // is only for its calls (which route there as an undefined weak one's
+                    // do); its address is the loader's answer, so 0 here,
+                    // as when the --as-needed library defining it is left
+                    // out.
+                    let calls_only = weak
+                        && !dynamic.metadata.shared
+                        && matches!(dynamic.metadata.arch, Arch::X86_64 | Arch::X86)
+                        && !dynamic.metadata.canonical_plts.contains(&global_id);
+                    if let Some(address) =
+                        (dynamic.plt_addr(outsecs, global_id)).filter(|_| !calls_only)
+                    {
                         global.value = SymbolValue::resolved(address);
                     } else if let Some(copy) = dynamic
                         .metadata

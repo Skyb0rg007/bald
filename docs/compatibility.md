@@ -355,6 +355,9 @@ their own sections below.
 - Under `--gc-sections` a name only collected code referenced is no import:
   it stays out of `.dynsym`, and an `--as-needed` library nothing live uses
   is not needed (lld; GNU ld drops the symbol but keeps the library).
+- Weak references alone do not make an `--as-needed` library needed; when
+  nothing else does, they stay unbound as if nothing defined them, and a
+  weak `name@VER` only that library provides is an error (GNU ld and lld).
 - Undefined weak references are left for the loader (in `.dynsym`) whenever
   there is one, as GNU ld does; a word in writable data naming one is a
   symbolic relocation the loader fills, as in lld (ppc64's `.toc` words for

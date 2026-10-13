@@ -74,7 +74,8 @@ pub fn weak_call_plt(
         .map(|address| address as i64)
 }
 
-/// The global behind `sym_idx` when it is an undefined weak symbol.
+/// The global behind `sym_idx` when it is an undefined weak symbol, or a
+/// weak import whose address is left to the loader (value 0).
 #[cold]
 pub fn undefined_weak(
     obj: &ObjectFile<'_>,
@@ -84,10 +85,14 @@ pub fn undefined_weak(
 ) -> Option<GlobalId> {
     let global = resolution.file_globals[job.section.file().index()]
         [sym_idx.checked_sub(obj.first_global)?];
-    matches!(
-        resolution.globals[global.index()].def,
-        bald_resolve_types::Definition::WeakUndef
-    )
+    let global_ref = &resolution.globals[global.index()];
+    match global_ref.def {
+        bald_resolve_types::Definition::WeakUndef => true,
+        bald_resolve_types::Definition::Dynamic { weak: true, .. } => {
+            global_ref.value.resolved_value() == 0
+        }
+        _ => false,
+    }
     .then_some(global)
 }
 

@@ -82,3 +82,59 @@ fn weak_undefined_words_bind_at_run_time_in_a_pie() {
         "{output:?}"
     );
 }
+
+/// Only weak references to what an --as-needed library defines leave it
+/// out, and those references unbound: a non-PIE's address test reads zero
+/// and its call goes through a PLT entry the loader fills, as in GNU ld
+/// and lld. A weak `name@VER` has no library to record its version against
+/// then, which is an error (GNU ld and lld refuse it too).
+#[test]
+fn weak_references_to_an_unneeded_library_stay_unbound() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let interpreter = "/lib64/ld-linux-x86-64.so.2";
+    if !Path::new(interpreter).exists() {
+        eprintln!("skipping: x86-64 ELF interpreter not available");
+        return;
+    }
+    let mut lib = TestDir::new();
+    let script = lib.path("l.map");
+    std::fs::write(&script, "V2 { global: f; };\n").unwrap();
+    lib.compile("l.s", ".text\n.globl f\n.type f,@function\nf:\n ret\n", &[]);
+    let script = format!("--version-script={}", script.display());
+    let library = lib.link_ok(&["-shared", &script]).display().to_string();
+    let mut t = TestDir::new();
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n xor %edi, %edi\n mov $f, %eax\n test %eax, %eax\n \
+         jz 1f\n mov $1, %edi\n call f\n1:\n mov $60, %eax\n syscall\n.weak f\n",
+        &[],
+    );
+    let exe = t.link_ok(&[
+        "-no-pie",
+        "-dynamic-linker",
+        interpreter,
+        "--as-needed",
+        &library,
+        "--no-as-needed",
+    ]);
+    assert!(!readelf_stdout(&["-d"], &exe).contains("NEEDED"));
+    assert_eq!(run(&exe).status.code(), Some(0));
+
+    let mut t = TestDir::new();
+    t.compile(
+        "g.s",
+        ".text\n.globl g\ng:\n mov f_v2@GOTPCREL(%rip), %rax\n ret\n.weak f_v2\n\
+         .symver f_v2,f@V2\n",
+        &[],
+    );
+    let (_, out) = t.link(&["-shared", "--as-needed", &library, "--no-as-needed"]);
+    assert!(!out.status.success(), "left weak f@V2 unversioned");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("undefined symbol: f@V2"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
