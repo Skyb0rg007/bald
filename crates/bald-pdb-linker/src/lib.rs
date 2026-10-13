@@ -31,6 +31,21 @@ pub fn symbols(machine: u16, environment: &Environment<'_>, image: &[u8]) -> Res
     out.extend_from_slice(b"LLVM Linker\0");
     finish_symbol_record(&mut out, record)?;
     // S_ENVBLOCK: a reserved byte, then name/value strings and an empty one.
+    // A command line too long for one record (0xFF00 bytes) is cut short.
+    let fixed = 4
+        + 1
+        + [environment.cwd, environment.exe, environment.pdb]
+            .iter()
+            .map(|value| value.len() + 5)
+            .sum::<usize>()
+        + 6;
+    let mut command_len = environment
+        .command
+        .len()
+        .min(0xff00usize.saturating_sub(fixed));
+    while !environment.command.is_char_boundary(command_len) {
+        command_len -= 1;
+    }
     let record = begin_symbol_record(&mut out, 0x113d);
     out.push(0);
     for field in [
@@ -41,7 +56,7 @@ pub fn symbols(machine: u16, environment: &Environment<'_>, image: &[u8]) -> Res
         "pdb",
         environment.pdb,
         "cmd",
-        environment.command,
+        &environment.command[..command_len],
     ] {
         out.extend_from_slice(field.as_bytes());
         out.push(0);
@@ -204,6 +219,17 @@ mod tests {
             at += len;
         }
         assert_eq!(kinds, [0x113c, 0x113d]);
+        // A command line past the record limit is cut to fill it exactly.
+        let command = "/x".repeat(40_000);
+        let long = Environment {
+            command: &command,
+            ..environment
+        };
+        let bytes = symbols(0x8664, &long, &[]).unwrap();
+        let at = usize::from(u16::from_le_bytes([bytes[0], bytes[1]])) + 2;
+        assert_eq!(u16::from_le_bytes([bytes[at], bytes[at + 1]]), 0xfefe);
+        assert_eq!(bytes.len(), at + 0xff00);
+        assert!(bytes.ends_with(b"x/x/\0\0"));
         let names = ec_names("/w/a.pdb");
         assert_eq!(&names[12..22], b"\0/w/a.pdb\0");
     }
