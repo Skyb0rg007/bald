@@ -745,8 +745,14 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     let mut jobs = FxHashMap::default();
     for _ in 0..njobs {
         fits(off, 16)?;
+        // A job names one of this object's sections: the patch indexes the
+        // per-section tables with it.
+        let section = SectionId::from_u32(rd_u32(blob, off)?);
+        if section.index() >= nsec {
+            return None;
+        }
         jobs.insert(
-            SectionId::from_u32(rd_u32(blob, off)?),
+            section,
             (rd_u64(blob, off + 8)?, u64::from(rd_u32(blob, off + 4)?)),
         );
         off += 16;
@@ -944,6 +950,11 @@ mod tests {
         plan.encode_into(&mut exact).unwrap();
         let decoded = decode_patch_blob(&exact).unwrap();
         assert_eq!(decoded.shdr_hash, fingerprint.shdr_hash);
+        // A corrupt job naming a section the object lacks is no cache.
+        let job = plan.layout.jobs;
+        let mut corrupt = exact.clone();
+        corrupt[job..job + 4].copy_from_slice(&1u32.to_le_bytes());
+        assert!(decode_patch_blob(&corrupt).is_none());
         assert_eq!(
             decoded
                 .relocation_snapshot(SectionId::from_u32(0))
