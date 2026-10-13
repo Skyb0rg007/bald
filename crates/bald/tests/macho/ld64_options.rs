@@ -1695,3 +1695,62 @@ fn objects_for_another_arch_are_skipped() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("has architecture arm64"), "{stderr}");
 }
+
+/// `-flat_namespace` binds every import by flat lookup (ordinal -2) in both
+/// fixup formats, and a flat-namespace dylib reaches its own exports
+/// through bound slots so another image can interpose them, as ld64.lld.
+#[test]
+fn flat_namespace_binds_by_flat_lookup() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let main = t.cc(
+        "main.c",
+        "int printf(const char *, ...);\nint main(void) { return printf(\"x\"); }",
+    );
+    let lib = t.cc(
+        "lib.c",
+        "int g(void) { return 7; }\nint gv = 3;\nint *pgv(void) { return &gv; }\n\
+         int f(void) { return g(); }",
+    );
+    for format in ["-fixup_chains", "-no_fixup_chains"] {
+        let (exe, output) = ld64_link(
+            &t,
+            "arm64",
+            "a.out",
+            &[&main, &stub],
+            &["-flat_namespace", format],
+        );
+        assert_success(&output, "bald");
+        let fixups = fixups_text(&exe);
+        assert!(
+            fixups
+                .lines()
+                .any(|l| l.contains("flat-namespace") && l.contains("_printf"))
+                || fixups.contains("lib_ordinal = -2 (flat-namespace)"),
+            "{format}: {fixups}"
+        );
+        assert!(!fixups.contains("(libSystem)"), "{format}: {fixups}");
+        let (dylib, output) = ld64_link(
+            &t,
+            "arm64",
+            "libf.dylib",
+            &[&lib, &stub],
+            &[
+                "-dylib",
+                "-install_name",
+                "/x/libf.dylib",
+                "-flat_namespace",
+                format,
+            ],
+        );
+        assert_success(&output, "bald");
+        let fixups = fixups_text(&dylib);
+        assert!(fixups.contains("_g"), "{format}: {fixups}");
+        assert!(fixups.contains("flat-namespace"), "{format}: {fixups}");
+        // The call from f to g goes through g's stub.
+        let image = std::fs::read(&dylib).unwrap();
+        let stubs = section(&image, "__stubs").expect("__stubs");
+        assert_eq!(stubs.size, 12, "{format}");
+    }
+}

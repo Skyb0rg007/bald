@@ -1077,6 +1077,11 @@ its address.
   ld64. Not done: an executable's own references to a symbol a dylib exports
   weak are bound to that dylib and not weak-bound, and no ld64 difference
   from that has been found.
+- `-flat_namespace` binds every import by flat lookup, in both fixup
+  formats. A flat-namespace dylib reaches its own exported definitions as
+  ld64.lld does, through a stub, a GOT slot or a pointer bound by flat
+  lookup, so another image can interpose them; unlike ld64.lld, a stub's
+  slot is bound at load time rather than lazily.
 - arm64 branches (`b`, `bl`) that may not reach their targets, in an image
   whose sections span 128 MiB or more, go through `adrp`/`add`/`br x16`
   thunks in islands right after the calling atom; later branches to the
