@@ -462,8 +462,11 @@ fn empty_sections_keep_declared_segments_intact() {
     );
     let phdrs = readelf_ok(&["-lW"], &exe);
     let line = |kind: &str| {
-        let line = phdrs.lines().filter(|l| l.trim_start().starts_with(kind));
-        line.last().unwrap().split_whitespace().collect::<Vec<_>>()
+        let mut line = phdrs.lines().filter(|l| l.trim_start().starts_with(kind));
+        line.next_back()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
     };
     let (tls, data) = (line("TLS"), line("LOAD"));
     assert_eq!((tls[4], tls[5]), ("0x000004", "0x000004"), "{phdrs}");

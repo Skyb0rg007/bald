@@ -1579,7 +1579,7 @@ fn linker_script_inserts_each_move_their_own_sections() {
     );
     let data = "SECTIONS { .mydata : { md_start = .; *(.mydata) } } INSERT AFTER .data;\n";
     let text = "SECTIONS { .mytext : { mt_start = .; *(.mytext) } } INSERT BEFORE .text;\n";
-    let one = write_file(&t, "one.ld", &format!("{data}{text}"));
+    let one = write_file(&t, "one.ld", format!("{data}{text}"));
     let (first, second) = (write_file(&t, "d.ld", data), write_file(&t, "t.ld", text));
     for args in [
         vec!["-T", one.to_str().unwrap()],
