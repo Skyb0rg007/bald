@@ -172,7 +172,9 @@ their own sections below.
   without displacing this link's definitions. Little-endian files only.
 - Non-regular outputs (`-o /dev/null`, FIFOs, character devices) are written
   through a private temporary file and streamed into the path, never renamed
-  over it.
+  over it; so is a path whose symbolic links pass through `/proc`
+  (`/dev/stdout`). An output that is a symbolic link to a regular file
+  replaces the file it names and keeps the link, as GNU ld writes through it.
 
 ### Relocations and TLS (x86-64)
 

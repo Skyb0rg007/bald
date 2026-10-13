@@ -27,8 +27,13 @@ pub struct Redirect {
 /// directory, point the link at a temporary file instead and return where
 /// the bytes belong. A redirected link keeps the relink cache off: the
 /// cache proves reuse by the output's identity.
+/// A symbolic link to a regular file is followed instead: the link writes
+/// its target, whose replacement leaves the link itself in place, as GNU ld
+/// writes through it.
 pub fn redirect(output: &mut PathBuf) -> Option<Redirect> {
     if !is_special(output) {
+        let (target, _) = follow_links(output);
+        *output = target;
         return None;
     }
     // Unique among this process's links, which may start in one nanosecond.
@@ -68,8 +73,35 @@ fn is_null(_: &Path) -> bool {
 
 /// An existing path that is neither a regular file nor a directory: a
 /// device, FIFO or socket, which must be written through, never replaced.
+/// So is a path whose links pass through `/proc` (`/dev/stdout`,
+/// `/proc/self/fd/1`): it names a file this process holds open, which may
+/// be regular (a shell's `> file`) but is the open file's, not a name's.
 pub fn is_special(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir())
+    follow_links(path).1
+        || std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir())
+}
+
+/// The path `path`'s symbolic links lead to, and whether they pass through
+/// `/proc`, whose links are not followed: they name open files, not paths.
+fn follow_links(path: &Path) -> (PathBuf, bool) {
+    let mut path = path.to_owned();
+    // The kernel's limit on links followed in one lookup.
+    for _ in 0..40 {
+        if !std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_symlink()) {
+            break;
+        }
+        if path.starts_with("/proc") {
+            return (path, true);
+        }
+        let Ok(target) = std::fs::read_link(&path) else {
+            break;
+        };
+        path = match path.parent() {
+            Some(parent) => parent.join(target),
+            None => target,
+        };
+    }
+    (path, false)
 }
 
 impl Redirect {
@@ -91,12 +123,14 @@ impl Redirect {
     }
 }
 
-/// Write the contents of `from` through the path `to`.
+/// Write the contents of `from` through the path `to`, truncating a regular
+/// file it reaches, as GNU ld's `fopen("w")` does.
 pub fn copy_into(from: &Path, to: &Path) -> Result<()> {
     let mut source = std::fs::File::open(from)
         .with_context(|| format!("cannot read linked output {}", from.display()))?;
     let mut sink = std::fs::OpenOptions::new()
         .write(true)
+        .truncate(true)
         .open(to)
         .with_context(|| format!("cannot open output {}", to.display()))?;
     std::io::copy(&mut source, &mut sink)
