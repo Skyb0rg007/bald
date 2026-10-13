@@ -109,6 +109,10 @@ pub fn version_min_command(platform: u32, minos: u32) -> Option<u32> {
         2 => (0x25, 0x000c_0000), // LC_VERSION_MIN_IPHONEOS before 12
         3 => (0x2f, 0x000c_0000), // LC_VERSION_MIN_TVOS before 12
         4 => (0x30, 0x0005_0000), // LC_VERSION_MIN_WATCHOS before 5
+        // Simulators share their device's command, with later cutoffs.
+        7 => (0x25, 0x000d_0000), // iOS simulator before 13
+        8 => (0x2f, 0x000d_0000), // tvOS simulator before 13
+        9 => (0x30, 0x0006_0000), // watchOS simulator before 6
         _ => return None,
     };
     (minos < first_build_version).then_some(command)
@@ -588,6 +592,25 @@ mod name_tests {
 
         let packed = to_name16("123456789012345é");
         assert_eq!(name16(&packed), Some("123456789012345"));
+    }
+}
+
+#[cfg(test)]
+mod version_min_tests {
+    use super::version_min_command;
+
+    /// ld64.lld's cutoffs: a simulator takes its device's LC_VERSION_MIN_*
+    /// command, up to iOS and tvOS 13 and watchOS 6.
+    #[test]
+    fn simulators_get_their_device_command() {
+        assert_eq!(version_min_command(7, 0x000b_0000), Some(0x25));
+        assert_eq!(version_min_command(7, 0x000c_0000), Some(0x25));
+        assert_eq!(version_min_command(7, 0x000d_0000), None);
+        assert_eq!(version_min_command(8, 0x000b_0000), Some(0x2f));
+        assert_eq!(version_min_command(8, 0x000d_0000), None);
+        assert_eq!(version_min_command(9, 0x0005_0000), Some(0x30));
+        assert_eq!(version_min_command(9, 0x0006_0000), None);
+        assert_eq!(version_min_command(2, 0x000c_0000), None);
     }
 }
 
