@@ -158,7 +158,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     &outsecs[output_section.index()].name,
                 )?;
                 for rela in obj.relas_for(shndx)? {
-                    if sec_dels.is_some_and(|sd| sd.erased(rela.r_offset)) {
+                    if sec_dels.is_some_and(|sd| !sd.emits_record(rela.r_offset)) {
                         continue;
                     }
                     let r_offset = match sec_dels {

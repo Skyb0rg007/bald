@@ -214,6 +214,16 @@ impl SectionDels {
         }) || self.rebased(off).is_some()
     }
 
+    /// Whether `--emit-relocs` keeps the record at `off`: one `erased` does
+    /// not describe, except a riscv64 `%tprel_lo` rebased onto `tp` (x4).
+    /// Its immediate is still `%tprel_lo` of the symbol, so the record
+    /// describes the rewritten access exactly; GNU ld writes it as its
+    /// internal TPREL_I/TPREL_S, lld as the TPREL_LO12 it was.
+    #[inline]
+    pub fn emits_record(&self, off: u64) -> bool {
+        !self.erased(off) || self.rebased(off) == Some(4)
+    }
+
     /// The base register the low part at input offset `off` now reads from,
     /// if relaxation rebased it.
     #[inline]

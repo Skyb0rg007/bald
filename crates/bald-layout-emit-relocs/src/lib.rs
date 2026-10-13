@@ -47,7 +47,7 @@ pub fn plan_sections(
                 None => relas.len(),
                 Some(section) => relas
                     .iter()
-                    .filter(|rela| !section.erased(rela.r_offset))
+                    .filter(|rela| section.emits_record(rela.r_offset))
                     .count(),
             };
             if count != 0 {
