@@ -27,16 +27,16 @@ pub struct Streams {
 pub fn name(record: &[u8], at: usize) -> Result<&[u8]> {
     Ok(&record[at..cstring_end(record, at)? - 1])
 }
-/// An S_PUB32 or S_PROCREF record: 14 fixed bytes, the name, and a NUL,
-/// padded to 4.
+/// The part of `name` an S_PUB32 or S_PROCREF record holds: as lld-link
+/// does, a longer name is cut so the record stays within CodeView's
+/// 0xFF00-byte limit. Hashes and lookups still take the whole name.
+pub fn record_name(name: &[u8]) -> &[u8] {
+    &name[..name.len().min(0xff00 - 14 - 1)]
+}
+/// An S_PUB32 or S_PROCREF record: 14 fixed bytes, the name (`record_name`),
+/// and a NUL, padded to 4.
 pub fn named_record_size(name: &[u8]) -> Result<usize> {
-    let size = name
-        .len()
-        .checked_add(18)
-        .context("PDB symbol record size overflow")?
-        & !3;
-    u16::try_from(size - 2).context("CodeView symbol record is too large")?;
-    Ok(size)
+    Ok((record_name(name).len() + 18) & !3)
 }
 pub fn compare(a: &[u8], b: &[u8], both_ascii: bool) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| {
@@ -296,7 +296,8 @@ pub fn build(
         put32(out, 4, if p.function { 2 } else { 0 });
         put32(out, 8, p.offset);
         out[12..14].copy_from_slice(&p.section.to_le_bytes());
-        out[14..14 + p.name.len()].copy_from_slice(p.name);
+        let name = record_name(p.name);
+        out[14..14 + name.len()].copy_from_slice(name);
     });
     plans.par_iter().enumerate().for_each(|(module, plan)| {
         for (entry, offset, size) in plan {
@@ -309,7 +310,8 @@ pub fn build(
                 out[2..4].copy_from_slice(&kind.to_le_bytes());
                 out[8..12].copy_from_slice(&entry.offset.to_le_bytes());
                 out[12..14].copy_from_slice(&((module + 1) as u16).to_le_bytes());
-                out[14..14 + entry.name.len()].copy_from_slice(entry.name);
+                let name = record_name(entry.name);
+                out[14..14 + name.len()].copy_from_slice(name);
             } else {
                 out.copy_from_slice(entry.record);
             }

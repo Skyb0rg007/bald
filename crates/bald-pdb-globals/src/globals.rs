@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use bald_codeview_types::{numeric_end, u16_at, u32_at};
 use bald_pdb_index::index::{
-    GlobalRecord, compare, global_records, name, named_record_size, scope_free_records,
+    GlobalRecord, compare, global_records, name, named_record_size, record_name, scope_free_records,
 };
 use bald_pdb_model::{hash_string_v1, push32, put32};
 use rayon::prelude::*;
@@ -247,7 +247,8 @@ pub fn replace_procedures(
         record[2..4].copy_from_slice(&kind.to_le_bytes());
         record[8..12].copy_from_slice(&r.offset.to_le_bytes());
         record[12..14].copy_from_slice(&imod.to_le_bytes());
-        record[14..14 + r.name.len()].copy_from_slice(r.name);
+        let name = record_name(r.name);
+        record[14..14 + name.len()].copy_from_slice(name);
         global.extend_from_slice(&record);
         added.push((r.name, offset));
     }
@@ -365,7 +366,8 @@ pub fn replace_publics(
             .copy_from_slice(&u32::from(if public.function { 2u8 } else { 0 }).to_le_bytes());
         record[8..12].copy_from_slice(&public.offset.to_le_bytes());
         record[12..14].copy_from_slice(&public.section.to_le_bytes());
-        record[14..14 + public.name.len()].copy_from_slice(public.name);
+        let name = record_name(public.name);
+        record[14..14 + name.len()].copy_from_slice(name);
         global.extend_from_slice(&record);
         added.push((public.name, offset));
     }

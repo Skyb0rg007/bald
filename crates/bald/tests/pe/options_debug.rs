@@ -856,6 +856,42 @@ fn pdb_public_function_flags_follow_each_linker() {
     }
 }
 
+/// A public too long for one CodeView record (64 KiB at most) keeps its
+/// first 65265 bytes, as lld-link writes it, rather than failing the link.
+#[test]
+fn pdb_publics_truncate_overlong_names() {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let long = format!("long_{}", "x".repeat(70_000));
+    let object = t.cc(
+        "long.s",
+        &format!(".text\n.globl entry\nentry:\nret\n.globl {long}\n{long}:\nret\n"),
+    );
+    let publics = |command: &mut Command, name: &str| {
+        let pdb = t.path(&format!("{name}.pdb"));
+        run(command
+            .args([
+                "/entry:entry",
+                "/subsystem:console",
+                "/debug",
+                "/nodefaultlib",
+            ])
+            .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
+            .arg(format!("/pdb:{}", pdb.display()))
+            .arg(&object));
+        pdbutil(&["dump", "--publics", "--public-extras"], &pdb)
+    };
+    let bald = publics(&mut bald_as_lld_link(t.dir.path()), "bald");
+    let record = format!("S_PUB32 [size = 65280] `long_{}`", "x".repeat(65260));
+    assert!(bald.contains(&record), "{}", &bald[..bald.len().min(400)]);
+    if has("lld-link") {
+        assert_eq!(bald, publics(&mut Command::new("lld-link"), "lld"));
+    }
+}
+
 /// An unnamed PDB: GNU ld's `--pdb=` writes the output's base name with
 /// `.pdb` in the working directory and records just that name; lld-link's
 /// `/pdb:` is its default, beside the output.

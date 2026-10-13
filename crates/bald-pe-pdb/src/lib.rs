@@ -761,7 +761,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_oversized_codeview_symbol_records() {
+    fn truncates_public_names_past_the_record_limit() {
         let name = vec![b'x'; usize::from(u16::MAX)];
         let module = Module {
             name: "object.o".to_string(),
@@ -781,11 +781,13 @@ mod tests {
             checksum_names: Vec::new(),
             sources: Vec::new(),
         };
-        let error = build_pdb([0; 16], 0x8664, &[module]).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("symbol record is too large"),
-            "{error}"
-        );
+        // lld-link's S_PUB32 holds the name's first 65265 bytes: a record of
+        // 0xFF00 bytes, its length field 0xFEFE.
+        let pdb = build_pdb([0; 16], 0x8664, &[module]).unwrap();
+        let record = [0xfe, 0xfe, 0x0e, 0x11, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0];
+        let at = pdb.windows(14).position(|w| w == record).unwrap();
+        assert!(pdb[at + 14..at + 14 + 65265].iter().all(|&b| b == b'x'));
+        assert_eq!(pdb[at + 14 + 65265], 0);
     }
 
     #[test]
