@@ -746,6 +746,95 @@ fn separate_debug_file_is_a_debuglink_gdb_can_follow() {
     }
 }
 
+/// gcc -g3 puts each header's macros in a COMDAT group (`wm4.*`) that a
+/// unit's `DW_MACRO_import` names. Importers of a discarded copy name the
+/// kept copy of the same group, as GNU ld resolves them, never offset 0
+/// (the first unit's own macros), whether linked or partially linked.
+#[test]
+fn macro_imports_name_the_kept_copy_of_their_group() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if Command::new("llvm-dwarfdump")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipping: llvm-dwarfdump not available");
+        return;
+    }
+    let mut t = TestDir::new();
+    std::fs::write(
+        t.path("m.h"),
+        "#define MACRO_COMMON 7\n#define MACRO_TWICE(x) ((x) * 2)\n",
+    )
+    .unwrap();
+    let flags = [
+        "-g3",
+        "-gdwarf-5",
+        "-O0",
+        "-ffreestanding",
+        "-fno-pic",
+        "-fno-asynchronous-unwind-tables",
+    ];
+    t.compile(
+        "ma.c",
+        &format!("#define MACRO_A 42\n#include \"m.h\"\n{HELPER_START}"),
+        &flags,
+    );
+    t.compile(
+        "mb.c",
+        "#include \"m.h\"\nint other(int x) { return MACRO_TWICE(x) + MACRO_COMMON; }\n",
+        &flags,
+    );
+    let exe = t.link_ok(&[]);
+    let partial = t.path("partial.o");
+    let relinked = t.path("relinked");
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["-r", "-o"])
+            .arg(&partial)
+            .args(&t.objects),
+        "bald -r",
+    );
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .arg("-o")
+            .arg(&relinked)
+            .arg(&partial),
+        "bald",
+    );
+    for file in [&exe, &relinked] {
+        let dump = output_ok(
+            Command::new("llvm-dwarfdump")
+                .arg("--debug-macro")
+                .arg(file),
+            "llvm-dwarfdump",
+        );
+        let dump = String::from_utf8_lossy(&dump.stdout);
+        let hex = |s: &str| u64::from_str_radix(s.trim().trim_start_matches("0x"), 16).unwrap();
+        let units: Vec<u64> = dump
+            .lines()
+            .filter_map(|l| l.strip_suffix(':').filter(|l| l.starts_with("0x")))
+            .map(hex)
+            .collect();
+        let imports: Vec<u64> = dump
+            .lines()
+            .filter_map(|l| l.split("import offset:").nth(1))
+            .map(hex)
+            .collect();
+        assert!(!imports.is_empty(), "{}: {dump}", file.display());
+        for import in imports {
+            assert!(
+                import != 0 && units.contains(&import),
+                "{}: import of {import:#x}\n{dump}",
+                file.display()
+            );
+        }
+    }
+}
+
 /// A split partial link moves each debug section's relocations with it.
 #[test]
 fn separate_debug_file_takes_the_debug_relocations_with_it() {

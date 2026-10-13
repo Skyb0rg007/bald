@@ -4,7 +4,7 @@
 //! loop they would otherwise crowd.
 
 use bald_elf_types::Arch;
-use bald_input_types::{GlobalId, ObjectFile};
+use bald_input_types::{GlobalId, InputSectionId, ObjectFile};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_resolve_types::Resolution;
 
@@ -149,4 +149,23 @@ pub fn discarded_target(
         obj.name,
         String::from_utf8_lossy(section),
     )
+}
+
+/// Where a debug reference into a discarded COMDAT copy of a debug section
+/// lands: the same place in the kept copy, as GNU ld resolves it, rather
+/// than the tombstone, which in `.debug_macro` is the first unit's offset.
+#[cold]
+pub fn kept_twin(
+    obj: &ObjectFile<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    job: &Job,
+    sym_idx: usize,
+) -> Option<u64> {
+    let section = obj.sym_real_section(sym_idx)?;
+    let twin = layout
+        .debug_twins
+        .get(&InputSectionId::new(job.section.file(), section))?;
+    let placement = layout.placements[twin.file().index()][twin.section().index()];
+    let output = &layout.outsecs[placement.out_sec.output_section()?.index()];
+    Some(output.addr + placement.offset + obj.symbols[sym_idx].st_value)
 }

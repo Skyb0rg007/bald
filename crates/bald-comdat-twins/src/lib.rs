@@ -1,0 +1,78 @@
+//! The kept twin of a discarded COMDAT group member.
+//!
+//! GNU ld resolves a debug section's reference into a member of a discarded
+//! group against the same-named member of the copy of that group it kept,
+//! when both are the same size (`_bfd_elf_check_kept_section`). gcc's
+//! `.debug_macro` groups (`wm4.*`) depend on it: a unit's
+//! `DW_MACRO_import` names an offset in the shared header's macros, and
+//! only the kept copy is still in the output.
+
+use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+
+/// Each discarded member that `wanted` selects, mapped to the member of the
+/// group's surviving copy with the same name and size. Groups are the same
+/// group when their signatures are, the identity COMDAT election uses, and
+/// the first copy in file order is the one that survived; `dropped` says
+/// which sections the link discarded.
+pub fn twins<'link>(
+    files: &[FileRef<'link>],
+    wanted: impl Fn(FileRef<'link>, usize) -> bool + Sync,
+    dropped: impl Fn(usize, usize) -> bool + Sync,
+) -> FxHashMap<InputSectionId, InputSectionId> {
+    let mut found = FxHashMap::default();
+    if files.iter().all(|obj| obj.comdat_groups.is_empty()) {
+        return found;
+    }
+    // Few groups hold a wanted member; find them in parallel.
+    let candidates: Vec<Vec<usize>> = files
+        .par_iter()
+        .map(|&obj| {
+            (0..obj.comdat_groups.len())
+                .filter(|&gi| {
+                    obj.comdat_groups[gi]
+                        .members
+                        .iter()
+                        .any(|m| m.index() < obj.sections.len() && wanted(obj, m.index()))
+                })
+                .collect()
+        })
+        .collect();
+    let mut kept: FxHashMap<(u64, u32), (usize, &'link [SectionId])> = FxHashMap::default();
+    for (fi, groups) in candidates.iter().enumerate() {
+        let obj = files[fi];
+        for &gi in groups {
+            let group = &obj.comdat_groups[gi];
+            let &mut (kf, kept_members) = kept
+                .entry((group.confirm, group.sig_len))
+                .or_insert((fi, group.members));
+            if kf == fi {
+                continue;
+            }
+            let survivor = files[kf];
+            for &member in group.members {
+                let m = member.index();
+                if m >= obj.sections.len() || !wanted(obj, m) || !dropped(fi, m) {
+                    continue;
+                }
+                let name = obj.section_name(&obj.sections[m]);
+                let size = obj.section_geometry(m).0;
+                let twin = kept_members.iter().find(|k| {
+                    let k = k.index();
+                    k < survivor.sections.len()
+                        && !dropped(kf, k)
+                        && survivor.section_name(&survivor.sections[k]) == name
+                        && survivor.section_geometry(k).0 == size
+                });
+                if let Some(&twin) = twin {
+                    found.insert(
+                        InputSectionId::new(FileId::from_usize_unchecked(fi), member),
+                        InputSectionId::new(FileId::from_usize_unchecked(kf), twin),
+                    );
+                }
+            }
+        }
+    }
+    found
+}

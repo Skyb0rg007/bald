@@ -76,7 +76,12 @@ their own sections below.
 - A non-allocated section's reference to a discarded section (by a
   script's `/DISCARD/`, `--gc-sections` or a COMDAT group) is cleared as ld
   clears it: 0, or 1 in `.debug_ranges`, with an `--emit-relocs` record of
-  type NONE. An allocated section's reference to a global whose section
+  type NONE. The exception is a reference into a discarded COMDAT copy of
+  a debug section (gcc -g3's `wm4.*` `.debug_macro` groups): as in GNU ld,
+  it names the same-named, same-sized member of the kept copy of that
+  group, where 0 would name the first unit's own macros. Under `-r`,
+  references to discarded group members go to the kept copy of the same
+  group (by signature, not by section name). An allocated section's reference to a global whose section
   `/DISCARD/` removed is an error ("defined in discarded section"), as in
   GNU ld and lld; under `--noinhibit-exec` it is reported and the output
   is written anyway, as in GNU ld. A debug-info kernel's DWARF sections are byte-identical to

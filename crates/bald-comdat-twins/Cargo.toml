@@ -1,0 +1,12 @@
+[package]
+name = "bald-comdat-twins"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-types = { path = "../bald-input-types" }
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

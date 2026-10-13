@@ -764,6 +764,9 @@ pub struct SectionLayout<'link> {
     pub order: Vec<OutputSectionId>,
     /// placements[file][shndx]
     pub placements: Vec<&'link mut [Placement]>,
+    /// Discarded COMDAT members of debug sections -> the kept copy's
+    /// member, which debug references into them resolve against.
+    pub debug_twins: FxHashMap<InputSectionId, InputSectionId>,
     /// --icf: sections folded into a representative. Their placements
     /// ALIAS the representative's (symbol values resolve there), so the
     /// copy-job builder must skip them — the representative writes the

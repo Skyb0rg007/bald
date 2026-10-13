@@ -380,7 +380,7 @@ fn apply_relocations_arch<
         // a fragment-map lookup. Select that load order once per job. Ordinary
         // links retain the value-first loop; the large-fragment loop avoids a
         // value load and its deferred-value check on the merge-majority path.
-        let (value, is_merge) =
+        let (mut value, is_merge) =
             merge::symbol_value::<MERGE_FIRST>(obj, values, merge_sym, sym_idx)?;
         let mut a = rela.r_addend;
         if !A64
@@ -425,7 +425,13 @@ fn apply_relocations_arch<
                 }))
         {
             if unallocated {
-                a = tombstone;
+                match (!layout.debug_twins.is_empty())
+                    .then(|| bald_output_apply_routing::kept_twin(obj, layout, job, sym_idx))
+                    .flatten()
+                {
+                    Some(twin) => value = twin,
+                    None => a = tombstone,
+                }
             } else {
                 bald_output_apply_routing::discarded_target(obj, shndx, sym_idx, rela.r_offset)?;
             }

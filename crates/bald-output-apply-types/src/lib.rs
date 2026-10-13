@@ -251,6 +251,8 @@ pub struct RelocationLayout<'a, 'link> {
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
+    /// Discarded debug COMDAT members and their kept twins.
+    pub debug_twins: &'a FxHashMap<InputSectionId, InputSectionId>,
     pub merge: &'a [FragMap<'link>],
     pub values: &'a [&'link [SymbolValue]],
     pub merge_sym: &'a [&'link [bool]],
@@ -303,6 +305,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             arch: layout.target.arch,
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
+            debug_twins: &layout.sections.debug_twins,
             merge: &layout.sections.merge,
             values: &layout.symbols.values,
             merge_sym: &layout.symbols.merge_sym,
