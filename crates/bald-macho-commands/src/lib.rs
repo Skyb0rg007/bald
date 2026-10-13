@@ -771,7 +771,7 @@ mod tests {
                 flat_namespace: false,
                 compatibility_version: None,
                 current_version: None,
-                platform_version: (1, 0, 0),
+                platform_version: (1, 11 << 16, 11 << 16),
                 dylib_uses: Vec::new(),
                 weak_defines: false,
                 binds_to_weak: false,
