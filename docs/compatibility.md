@@ -30,12 +30,14 @@ their own sections below.
   `ENTRY`, or `_start` for an executable under the built-in layout) and every
   symbol a `--defsym` or script expression reads extract members, as in GNU
   ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`.
-- A shared library linked unconditionally (not under `--as-needed`) that
-  defines a name after an archive providing it keeps the member out for
-  references read after the library, which bind to it: GNU ld scans the
-  archive only at its position, and lld lets the shared definition replace
-  the lazy one. A reference read before the library still extracts the
-  member. A shared library's versioned undefined reference
+- An object, or a shared library linked unconditionally (not under
+  `--as-needed`), that defines a name after an archive providing it keeps
+  the member out for references read after it, which bind to it: GNU ld
+  scans the archive only at its position, and lld lets the later definition
+  replace the lazy one. A reference read before it still extracts the
+  member, whose definition then beats a later object's weak one (the first
+  of two weak definitions or COMDAT copies wins) or collides with a strong
+  one, as in GNU ld and lld. A shared library's versioned undefined reference
   (`memset@GLIBC_2.2.5`) extracts no archive member, as in GNU ld and lld.
 - `--start-lib`/`--end-lib` treat objects like archive members (rustc's rlib
   convention); `--whole-archive` overrides them.
@@ -69,7 +71,9 @@ their own sections below.
 - A non-allocated section's reference to a discarded section (by a
   script's `/DISCARD/`, `--gc-sections` or a COMDAT group) is cleared as ld
   clears it: 0, or 1 in `.debug_ranges`, with an `--emit-relocs` record of
-  type NONE. A debug-info kernel's DWARF sections are byte-identical to
+  type NONE. An allocated section's reference to a global whose section
+  `/DISCARD/` removed is an error ("defined in discarded section"), as in
+  GNU ld and lld. A debug-info kernel's DWARF sections are byte-identical to
   ld's. `--discard-none` is accepted but `.L` locals stay out of `.symtab`.
 - glibc 2.39 builds with bald, configures exactly as with GNU ld, and its
   test suite gives the same results (5,277 passes; the remaining failures
@@ -90,7 +94,8 @@ their own sections below.
   warning), and a default-visibility IFUNC in a shared
   library is preemptible and exported as an IFUNC. Also: every note in a
   `.note.gnu.property` section counts; `-F` is `--filter` for ELF; `-z defs`
-  allows weak and `--unresolved-symbols=ignore-all` undefined references; a
+  allows weak and (in either order) `--unresolved-symbols=ignore-all`
+  undefined references; a
   copy relocation against a library's protected variable is an error;
   `-z mark-plt` (DT_X86_64_PLT/PLTSZ/PLTENT, JUMP_SLOT addends naming the
   PLT entry, GLIBC_2.36 on libc); `-z start-stop-gc`; a shared library's
@@ -127,7 +132,8 @@ their own sections below.
   changes an object's table relinks in full rather than patching.
 - SHF_LINK_ORDER sections are ordered after the sections they point at (the
   `-fpatchable-function-entry` contract); the output keeps the flag and
-  `sh_link`.
+  `sh_link`. `-r` keeps one such section per section pointed at, as GNU ld
+  and lld do, so a later `--gc-sections` link still drops only dead entries.
 - SHF_EXCLUDE sections are dropped. `.gnu.warning.SYM` is reported as a
   warning, not copied. Legacy `.ctors`/`.dtors` fold into the init/fini
   arrays. `-r` output keeps what a later link needs.
@@ -224,15 +230,19 @@ their own sections below.
   overrides behave as with GNU ld). `-Bsymbolic`/`-Bsymbolic-functions`
   (DF_SYMBOLIC) bind directly; `-Bsymbolic-non-weak[-functions]` leave weak
   definitions interposable, and `-Bno-symbolic` cancels an earlier one (the
-  last wins, as in lld).
+  last wins, as in lld). The `-functions` forms bind only STT_FUNC, as in
+  lld: an IFUNC stays interposable and is exported as an IFUNC, so its
+  address agrees across modules (GNU ld binds it directly).
 - Dynamic lists: `--dynamic-list`, `--dynamic-list-data`,
   `--dynamic-list-cpp-new`, `--dynamic-list-cpp-typeinfo`,
-  `--export-dynamic-symbol[-list]`. A library binds unlisted exports directly
+  `--export-dynamic-symbol[-list]`, with `extern "C++"` entries matched
+  against demangled names. A library binds unlisted exports directly
   and keeps listed ones interposable; an executable adds exactly the listed
   symbols to `.dynsym`.
 - Symbol versioning: verneed/`.gnu.version` imports; `.symver` definitions
   (`@@` default and `@` non-default) exported under the base name with correct
-  versym/verdef; `--version-script` (filtering and verdef); linker-script
+  versym/verdef, an executable's `foo@@V` satisfying a shared library's
+  plain `foo` reference; `--version-script` (filtering and verdef); linker-script
   `VERSION { ... }`. `--default-symver` versions every export the version
   script leaves unversioned with the soname (the script still hides what it
   hides). As in GNU ld, a version script reaches a `.symver` name
@@ -278,8 +288,9 @@ their own sections below.
   GLOB_DAT; only a fixed value (`x = 0x1000;`) is `SHN_ABS`, as in lld.
   `--defsym name=value` (and a `--just-symbols` definition) is exported as
   `SHN_ABS` the same way, as GNU ld does.
-- `-z relro`, `-z now` (PT_GNU_RELRO), `--build-id`, `-z defs`/`--no-undefined`,
-  `-init`/`-fini`, `-z max-page-size`.
+- `-z relro`, `-z now` (PT_GNU_RELRO, in static executables too, with the TLS
+  template `.tdata` leading the region as in GNU ld and lld), `--build-id`,
+  `-z defs`/`--no-undefined`, `-init`/`-fini`, `-z max-page-size`.
 - Under `--gc-sections` a name only collected code referenced is no import:
   it stays out of `.dynsym`, and an `--as-needed` library nothing live uses
   is not needed (lld; GNU ld drops the symbol but keeps the library).
@@ -290,7 +301,13 @@ their own sections below.
   zero (mold's executable default); `-z dynamic-undefined-weak` requests the
   default explicitly.
 - Undefined references: error by default; warning under
-  `--warn-unresolved-symbols`; written anyway under `--noinhibit-exec`.
+  `--warn-unresolved-symbols` (a shared library's too); written anyway
+  under `--noinhibit-exec`. `--unresolved-symbols=ignore-all` and
+  `ignore-in-shared-libs` waive the check of the shared libraries' own
+  references; of those and `--(no-)allow-shlib-undefined` the last given
+  decides it, as in GNU ld. `-z defs` instead yields to
+  `--unresolved-symbols=ignore-all` given anywhere (GNU ld lets the later
+  of the two win).
   `--fatal-warnings` turns warnings into failure with no output.
   `--no-allow-shlib-undefined` is the executable default; the check follows
   DT_NEEDED chains including `$ORIGIN`. A name `-u` leaves undefined is not
@@ -393,10 +410,25 @@ their own sections below.
   `KEEP`, `EXCLUDE_FILE`, `*(COMMON)`, `(NOLOAD)`, `ONLY_IF_RO`/`ONLY_IF_RW`,
   `/DISCARD/`, and `SPECIAL` (GNU's ppc32 scripts describe `.got` and `.plt`
   once per PLT ABI; as ld does for the secure PLT, the first pair is kept). `INSERT AFTER/BEFORE` adds sections to bald's default layout.
+- A file an input description names without wildcards (`foo.o(.text)`) is
+  loaded when the command line lacks it, found as named or in the `-L`
+  directories, as in GNU ld. A name found nowhere is not an error, unlike
+  GNU ld: it can still match archive members. `archive:member`,
+  `archive:` and `:member` select members as GNU ld does. A thin
+  archive's member is known by the path it is opened by, the archive's
+  directory joined to its stored name (`sub/deep/f.o` for `deep/f.o` in
+  `sub/libt.a`), so patterns, maps and diagnostics use that path.
 - Sorting as GNU ld sorts: `SORT_BY_NAME`, `SORT_BY_ALIGNMENT`,
   `SORT_BY_INIT_PRIORITY` (`.ctors.N`/`.dtors.N` count down from 65535),
   `SORT_NONE`, `REVERSE`, and their two-level nestings; `SORT(*)`/`REVERSE(*)`
   order the files, by archive then member name, before the sections in each.
+- Numbers as GNU ld reads them: `0x`/`$` hex, a leading `0` for octal,
+  the `h`, `o`, `d`, `b`, `x` radix suffixes and `K`/`M` multipliers.
+  Two of ld's lexer quirks are not copied. A word made only of hex
+  digits, with or without a suffix (`abc`, `abch`, `ffh`), is a number
+  to ld (`abc` is 0, `abch` 0xabc) and a symbol to bald, so such symbol
+  names still work. An octal literal with an 8 or 9 in it (`019`) is an
+  error rather than ld's value of its leading octal digits (1).
 - `ASCIZ "string"` (ld's `\n`, `\r`, `\t` and octal escapes) and
   `LINKER_VERSION`, which writes `bald <version>` when
   `--enable-linker-version` precedes the script and nothing otherwise, as in
@@ -782,8 +814,11 @@ their own sections below.
   `--retain-symbols-file`, call-graph and remap files) are part of the
   command identity by content. A direct input renamed to a same-length path
   with identical bytes still null-links or patches, unless its name can reach
-  the output: a renamed shared library, thin archive or linker script, or a
-  link with a script input spec naming files, `--exclude-libs`,
+  the output: a renamed shared library, thin archive or linker script, an
+  object renamed into or out of `crtbegin*`/`crtend*` (whose `.ctors` and
+  `.dtors` stay out of `.init_array`), a link whose objects carry `.deplibs`
+  requests (skipped when a direct input names the library), or a link with
+  a script input spec naming files, `--exclude-libs`,
   `--remap-inputs` or `-b binary` inputs, gets a full link.
 - Fast paths are taken only when the result is byte-identical to a full
   relink.
@@ -803,7 +838,9 @@ their own sections below.
   `--print-symbol-counts`, `--print-symbol-order`, `-y`, `--trace`,
   `--why-live`, `--cref`, `--print-dependencies`, `--print-gc-sections`,
   `--print-memory-usage`, `--verbose`; Mach-O `-t` and `-why_load`) always
-  link in full.
+  link in full. A PE `--insert-timestamp` stamp is part of the proof: under
+  `SOURCE_DATE_EPOCH` a relink takes the fast paths while the value holds,
+  and a clock stamp moves every second, so those links are in effect full.
 - **Shape-preserving patches** (x86-64, AArch64 and riscv64). A changed object
   with identical section table, symbols, relocations and merge/eh_frame
   content is patched in place: new bytes are copied to their slots, relocation
@@ -953,8 +990,11 @@ Keeps input relocations, rewritten against output sections and symbols.
 Records survive `--gc-sections`, string merging (a fragment's relocation
 follows the surviving copy) and PLT-routed calls; `.symtab` gains the
 undefined entries imported calls need; each `.rela.*` has SHF_INFO_LINK with
-`sh_link`/`sh_info` set. A fuzzer checks every emitted record against the
-bytes at its address.
+`sh_link`/`sh_info` set. A record naming an empty section (crtstuff's
+`.tm_clone_table`) keeps that section's header for its symbol, as GNU ld
+does. Combined with `-s`/`--strip-all` it is refused, as lld refuses it
+(outside `-r`). A fuzzer checks every emitted record against the bytes at
+its address.
 
 ## Mach-O
 
@@ -995,6 +1035,16 @@ bytes at its address.
   ld64. Not done: an executable's own references to a symbol a dylib exports
   weak are bound to that dylib and not weak-bound, and no ld64 difference
   from that has been found.
+- arm64 branches (`b`, `bl`) that may not reach their targets, in an image
+  whose sections span 128 MiB or more, go through `adrp`/`add`/`br x16`
+  thunks in islands right after the calling atom; later branches to the
+  same target share a thunk while it is in reach, and a call to an import
+  reaches its stub through one. A branch that reaches its target goes there
+  directly. Unlike ld64 the thunks get no symbols. Such an image is never
+  patched or relinked incrementally: each relink is a full link (see
+  [macho-incremental.md](macho-incremental.md)).
+- `-dead_strip` keeps an `S_ATTR_LIVE_SUPPORT` atom only when it refers to
+  something live, and then keeps what it refers to, as ld64 does.
 - LTO: see [LLVM LTO (Mach-O and PE)](#llvm-lto-mach-o-and-pe).
 
 ## PE/COFF
@@ -2185,9 +2235,16 @@ commands, tests and parity gaps.
 
 As wasm-ld 18 does, PIC output imports `env.__stack_pointer` only when code
 uses it; a shared library's default entry is `__wasm_call_ctors`, so it is
-exported unless `--no-entry`/`--entry` say otherwise, and a PIE exports it
-only when asked; `--unresolved-symbols=import-dynamic` gives non-PIC output
-an exported (empty) `__wasm_apply_data_relocs`.
+exported unless `--no-entry`/`--entry` say otherwise, and other output
+exports it only when asked, even when code (a reactor's `_initialize`)
+calls it; `--unresolved-symbols=import-dynamic` gives non-PIC output
+an exported (empty) `__wasm_apply_data_relocs`. `--export` and
+`--export-if-defined` can name the non-PIC `__stack_pointer`, which
+wasm-ld 18 always defines, and `__indirect_function_table` when the module
+has a table. As in wasm-ld 18, an `--export` naming no definition is left
+out under `--allow-undefined`, `--unresolved-symbols=ignore-all` or
+`import-dynamic`, a warning under `--warn-unresolved-symbols`, and an
+error otherwise.
 `--export-all` exports what wasm-ld 18 defines: always `__wasm_call_ctors`
 (empty if nothing needs it, and then exports are not wrapped to call it);
 for non-PIC output also the table it defines, `__memory_base` (0) and

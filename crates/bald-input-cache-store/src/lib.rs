@@ -14,8 +14,7 @@ use bald_input_cache_state::{
     CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
     append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
     incremental_enabled, mark_cache_stale, null_allowed, push_record, record_settled_output,
-    set_recent_fast_relink_best_effort, set_record_gcpre, settle_output_best_effort,
-    settled_output,
+    set_recent_fast_relink_best_effort, set_record_gcpre, settled_output,
 };
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_cache, probe_hash};
 use bald_input_name::{NoteTime, note_time};
@@ -83,6 +82,30 @@ pub fn settle_output_before_release(cache: CacheCommit<'_>) {
         && md.is_file()
     {
         record_settled_output(cache, CacheOutputIdentity::of(&md, identity));
+    }
+}
+
+/// Make the output's mtime final BEFORE recording its stat. Where the
+/// server stamps mtime when data arrives (network and FUSE filesystems),
+/// mmap-dirtied pages move it again at WRITEBACK, up to dirty_expire
+/// (~30 s) after the link, which would silently expire the recorded stat;
+/// there the dirty pages are synced first. Local filesystems stamp mtime at
+/// the write fault, and syncing a multi-GB output there cost seconds per
+/// link for nothing. Then give it a precise timestamp: the kernel's coarse
+/// write timestamp can otherwise survive a subsequent write within the same
+/// tick. Errors are ignored: a moved mtime just means the fast path re-arms
+/// on the next link.
+pub fn settle_output_best_effort(cache: CacheCommit<'_>) {
+    if settled_output(cache.read()).is_some() {
+        return;
+    }
+    if let Some(out) = cache.output_path()
+        && let Ok(file) = std::fs::File::open(out)
+    {
+        if mtime_moves_at_writeback(&file) {
+            let _ = file.sync_data();
+        }
+        let _ = touch_modified(out);
     }
 }
 

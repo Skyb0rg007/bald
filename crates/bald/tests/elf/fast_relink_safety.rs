@@ -341,6 +341,51 @@ fn renamed_inputs_whose_names_reach_the_output_relink() {
     )
     .unwrap();
     assert_rename_relinks(&mut t, &["-T", script.to_str().unwrap()], "a.o", "b.o");
+
+    // `.ctors` folds into `.init_array` except in crtbegin/crtend, whose
+    // list terminators keep their own section: renaming into or out of that
+    // set reroutes it.
+    for (from, to) in [("legacy.o", "crtend.o"), ("crtend.o", "legacy.o")] {
+        let mut t = fast_objects();
+        t.compile(
+            &from.replace(".o", ".s"),
+            ".section .ctors,\"aw\",@progbits\n.quad 0x1122334455667788\n",
+            &[],
+        );
+        assert_rename_relinks(&mut t, &[], from, to);
+    }
+}
+
+/// A `.deplibs` request is skipped when a direct input already names that
+/// library, so renaming the library puts the request back: the relink must
+/// search for it as a clean link does, not reuse the output.
+#[test]
+fn renaming_a_library_a_deplibs_request_names_relinks() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = fast_objects();
+    t.compile(
+        "deps.s",
+        ".section .deplibs,\"MS\",@0x6fff4c04,1\n.asciz \"foo\"\n",
+        &[],
+    );
+    let member = t.compile("x.s", ".globl x_value\nx_value: ret\n", &[]);
+    t.objects.retain(|object| *object != member);
+    let (from, to) = (t.path("libfoo.a"), t.path("libbar.a"));
+    output_ok(Command::new("ar").arg("rc").arg(&from).arg(&member), "ar");
+    t.objects.push(from.clone());
+    let args = ["--no-fork", "--stats"];
+    let (_, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    std::fs::rename(&from, &to).unwrap();
+    *t.objects.last_mut().unwrap() = to;
+    let (_, out) = t.link(&args);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("cannot find -lfoo"),
+        "{stderr}"
+    );
 }
 
 #[test]

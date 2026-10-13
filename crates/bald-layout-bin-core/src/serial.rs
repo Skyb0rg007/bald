@@ -94,7 +94,16 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 }
             }
         }
-        for (shndx, shdr) in obj.sections.iter().enumerate() {
+        // Under -r a SHF_LINK_ORDER section bins after the one it describes:
+        // each output section it names keeps its own, as in ld and lld.
+        let deferred = |&i: &usize| relocatable && obj.sections[i].sh_flags & SHF_LINK_ORDER != 0;
+        let count = obj.sections.len();
+        let mut link_order_secs = rustc_hash::FxHashMap::default();
+        for shndx in (0..count)
+            .filter(|i| !deferred(i))
+            .chain((0..count).filter(deferred))
+        {
+            let shdr = &obj.sections[shndx];
             let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
             // Every placement starts out DROPPED; only kept sections write one.
             if name_irrelevant_type(shdr.sh_type) || comdat_dropped {
@@ -236,6 +245,18 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 || opts.unique.as_ref().is_some_and(|p| p.matches(in_name))
             {
                 outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type)
+            } else if let Some(target) = (deferred(&shndx) && rank.spec().is_none())
+                .then(|| {
+                    file_placements
+                        .get(shdr.sh_link as usize)?
+                        .out_sec
+                        .output_section()
+                })
+                .flatten()
+            {
+                *link_order_secs
+                    .entry((name, target))
+                    .or_insert_with(|| outsecs.add_another(name, shdr.sh_flags, shdr.sh_type))
             } else {
                 match rank.spec().and_then(|spec| bindings.command(spec)) {
                     Some(command) => {

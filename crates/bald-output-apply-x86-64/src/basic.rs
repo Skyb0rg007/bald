@@ -98,7 +98,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         }
         Kind::Absolute16 => {
             let v = s.wrapping_add(a);
-            if v as u64 > u16::MAX as u64 {
+            if !(-0x8000..0x1_0000).contains(&v) {
                 return Err(reloc_err(
                     obj,
                     rtype,
@@ -122,7 +122,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         }
         Kind::Absolute8 => {
             let v = s.wrapping_add(a);
-            if v as u64 > u8::MAX as u64 {
+            if !(-0x80..0x100).contains(&v) {
                 return Err(reloc_err(
                     obj,
                     rtype,

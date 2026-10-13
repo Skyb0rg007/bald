@@ -182,6 +182,11 @@ pub fn link<'link>(
     if opts.header.incremental {
         bald_macho_core::add_incremental_sections(&mut out_secs);
     }
+    let thunks = if arch == bald_macho_core::Arch::Arm64 {
+        bald_macho_thunks::plan(&objects, &object_names, &mut out_secs, &mut placements)?
+    } else {
+        bald_macho_thunks::BranchThunks::default()
+    };
     let ImageLayout {
         text_out,
         data_out,
@@ -305,7 +310,9 @@ pub fn link<'link>(
     // A patch could grow or move a section or segment while its section$ or
     // segment$ bounds keep their recorded addresses: such images relink in
     // full.
-    let record_patch = opts.record_patch && section_boundaries.is_empty();
+    // Nor can a patch keep branch-thunk islands: an image with them relinks
+    // in full.
+    let record_patch = opts.record_patch && section_boundaries.is_empty() && thunks.is_empty();
     let section_offsets = record_patch.then(|| PatchSource::offsets(&out_secs));
     let incremental = (record_patch && opts.header.incremental)
         .then(|| (PatchSource::sections(&out_secs), imports.clone()));
@@ -381,6 +388,7 @@ pub fn link<'link>(
             got_sec: synthetic.got,
             got_addr: bald_macho_link_image::addresses::section_addr(&out_secs, synthetic.got),
             tlvp_addr: bald_macho_link_image::addresses::section_addr(&out_secs, synthetic.tlvp),
+            thunks,
         },
         image: FinishImage {
             out: image,

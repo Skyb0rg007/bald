@@ -100,6 +100,13 @@ fn u32_at<const BE: bool>(d: &[u8], o: usize) -> Result<u32> {
     Ok(if BE { v.swap_bytes() } else { v })
 }
 
+/// An SHF_COMPRESSED section's content behind its Elf32_Chdr, inflated;
+/// `None` when it does not inflate, which the parser reports in its turn.
+fn inflate<const BE: bool>(raw: &[u8]) -> Option<Vec<u8>> {
+    let (ch_type, size) = (u32_at::<BE>(raw, 0).ok()?, u32_at::<BE>(raw, 4).ok()?);
+    bald_input_decompress::inflate(ch_type, size.into(), raw.get(12..)?).ok()
+}
+
 /// Widen a 32-bit ELF file into the 64-bit one bald reads, whole or
 /// (`summary`) for an archive member's symbol scan.
 fn widen<'link>(
@@ -348,11 +355,17 @@ fn widen_in<'link, const BE: bool>(
                 let stride = if h[1] == SHT_REL { 8 } else { 12 };
                 // The section these relocations apply to, whose bytes hold
                 // the addends.
-                let target = headers
-                    .get(h[7] as usize)
-                    .map(content)
-                    .transpose()?
-                    .unwrap_or(&[]);
+                let target_header = headers.get(h[7] as usize);
+                let mut target = target_header.map(content).transpose()?.unwrap_or(&[]);
+                // A compressed section (-gz) holds its addends in the
+                // inflated bytes. RELA's are in the record, except SH-4's.
+                let inflated;
+                if (stride == 8 || sh_addends)
+                    && target_header.is_some_and(|t| u64::from(t[2]) & SHF_COMPRESSED != 0)
+                {
+                    inflated = inflate::<BE>(target).unwrap_or_default();
+                    target = &inflated;
+                }
                 for (e, d) in raw.chunks_exact(stride).zip(dst.as_chunks_mut::<24>().0) {
                     let r_offset = u32_at::<BE>(e, 0)?;
                     let info = u32_at::<BE>(e, 4)?;

@@ -9,3 +9,6 @@ bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-script-parse = { path = "../bald-script-parse" }

@@ -2062,3 +2062,79 @@ fn i386_narrow_absolute_fields_are_refused_in_pic_output() {
         t.link_ok("fixed", &["-Ttext=0x1010", "-Tdata=0x40"]);
     }
 }
+
+/// An ELFCLASS32 object's compressed debug sections carry a 12-byte
+/// Elf32_Chdr, which widening keeps: read as an Elf64_Chdr, the size word
+/// was the reserved field and the input was refused. Their REL addends are
+/// in the inflated bytes, not the header and stream. Both a compiler's
+/// `-gz=zlib` output and bald's own `--compress-debug-sections=zlib` read
+/// back, for i386 and 32-bit Arm alike.
+#[test]
+fn elf32_compressed_debug_sections_are_read() {
+    if !bald_test_support_base::elf_tools::available("clang") {
+        eprintln!("skipping: no clang");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("m.c");
+    // Enough DWARF that compressing it pays: bald keeps a section whose
+    // compressed form would not be smaller.
+    let functions: String = (0..64)
+        .map(|i| format!("int compressed_fn{i}(int x) {{ return x + {i}; }}\n"))
+        .collect();
+    std::fs::write(&source, functions).unwrap();
+    let bald = |emulation: &str, args: &[&str], input: &Path, output: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", emulation, "-r"])
+            .args(args)
+            .arg(input)
+            .arg("-o")
+            .arg(output)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{emulation} {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    for (target, emulation) in [
+        ("i386-linux-gnu", "elf_i386"),
+        ("armv7-linux-gnueabihf", "armelf_linux_eabi"),
+    ] {
+        let object = dir.path().join(format!("{target}.o"));
+        let cc = Command::new("clang")
+            .arg(format!("--target={target}"))
+            .args(["-c", "-g", "-gz=zlib", "-o"])
+            .arg(&object)
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            cc.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        let has_debug_info =
+            |path: &Path| readelf_stdout(&["--debug-dump=info"], path).contains("compressed_fn");
+        let partial = dir.path().join(format!("{target}-r.o"));
+        bald(emulation, &[], &object, &partial);
+        assert!(has_debug_info(&partial), "{target}");
+        let compressed = dir.path().join(format!("{target}-z.o"));
+        bald(
+            emulation,
+            &["--compress-debug-sections=zlib"],
+            &object,
+            &compressed,
+        );
+        assert!(
+            readelf_stdout(&["-SW"], &compressed)
+                .lines()
+                .any(|line| line.contains(".debug_info ") && line.contains(" C ")),
+            "{target}"
+        );
+        let again = dir.path().join(format!("{target}-rz.o"));
+        bald(emulation, &[], &compressed, &again);
+        assert!(has_debug_info(&again), "{target}");
+    }
+}

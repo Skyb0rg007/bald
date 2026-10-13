@@ -49,8 +49,13 @@ pub struct InputSpec {
     pub rank: InputSpecId,
     /// The file the sections must come from (`*` for any).
     pub file: Pattern,
-    /// `EXCLUDE_FILE(...)`: files this spec skips.
+    /// `EXCLUDE_FILE(...)`: files this spec skips, every one of them.
     pub exclude: Vec<Pattern>,
+    /// For each `exclude` pattern, the index of the section pattern it
+    /// applies to (`*(EXCLUDE_FILE(a.o) .text .data)` excludes `a.o` from
+    /// `.text` alone), or [`WHOLE_SPEC`] for one before the file pattern.
+    /// Empty when every exclusion applies to the whole spec.
+    pub exclude_scope: Vec<u32>,
     pub sections: Vec<Pattern>,
     /// `*(COMMON)`: this spec also claims allocated common symbols.
     pub common: bool,
@@ -58,6 +63,9 @@ pub struct InputSpec {
     pub keep: bool,
     /// `SORT...(...)`: how the matched sections are ordered.
     pub sort: SortKind,
+    /// `SORT_NONE(...)` around the section patterns: input order, which
+    /// `--sort-section` must leave alone.
+    pub sort_none: bool,
     /// `SORT(file)(...)`: how the files they come from are ordered.
     pub file_sort: FileSort,
     /// `INPUT_SECTION_FLAGS(...)`: flags an input section must have, and
@@ -68,24 +76,59 @@ pub struct InputSpec {
 
 impl InputSpec {
     fn matches(&self, file: &str, section: &[u8], flags: u64) -> bool {
-        self.matches_flags(flags) && self.matches_section(section) && self.matches_file(file)
+        self.matches_flags(flags) && self.matches_section(file, section) && self.matches_file(file)
     }
 
+    /// Whether the file is one this spec takes sections from, before its
+    /// section patterns' own exclusions.
     pub fn matches_file(&self, file: &str) -> bool {
-        if self.exclude.iter().any(|p| file_match(p, file)) {
-            return false;
+        let excluded = if self.exclude_scope.is_empty() {
+            self.exclude.iter().any(|p| file_match(p, file))
+        } else {
+            self.scoped_excludes(WHOLE_SPEC)
+                .any(|p| file_match(p, file))
+        };
+        !excluded && file_match(&self.file, file)
+    }
+
+    /// Whether the spec takes this section of this file, whatever its flags.
+    pub fn takes(&self, file: &str, section: &[u8]) -> bool {
+        self.matches_section(file, section) && self.matches_file(file)
+    }
+
+    /// Add a section pattern, with the `EXCLUDE_FILE` list just before it.
+    pub fn push_section(&mut self, pattern: Pattern, exclude: Vec<Pattern>) {
+        if !exclude.is_empty() && self.exclude_scope.is_empty() {
+            self.exclude_scope = vec![WHOLE_SPEC; self.exclude.len()];
         }
-        file_match(&self.file, file)
+        let index = self.sections.len() as u32;
+        self.exclude_scope
+            .extend(std::iter::repeat_n(index, exclude.len()));
+        self.exclude.extend(exclude);
+        self.sections.push(pattern);
+    }
+
+    fn scoped_excludes(&self, scope: u32) -> impl Iterator<Item = &Pattern> {
+        (self.exclude.iter().zip(&self.exclude_scope))
+            .filter(move |&(_, &s)| s == scope)
+            .map(|(p, _)| p)
     }
 
     pub fn matches_flags(&self, flags: u64) -> bool {
         flags & self.want_flags == self.want_flags && flags & self.reject_flags == 0
     }
 
-    fn matches_section(&self, sec: &[u8]) -> bool {
-        self.sections.iter().any(|p| p.matches(sec))
+    fn matches_section(&self, file: &str, sec: &[u8]) -> bool {
+        if self.exclude_scope.is_empty() {
+            return self.sections.iter().any(|p| p.matches(sec));
+        }
+        (self.sections.iter().zip(0u32..))
+            .any(|(p, i)| p.matches(sec) && !self.scoped_excludes(i).any(|e| file_match(e, file)))
     }
 }
+
+/// The [`InputSpec::exclude_scope`] of an exclusion for the whole spec.
+pub const WHOLE_SPEC: u32 = u32::MAX;
 
 fn spec_index(commands: &[Command]) -> SpecIndex {
     let mut idx = SpecIndex::default();
@@ -158,6 +201,9 @@ fn file_match(pat: &Pattern, file: &str) -> bool {
     if pat.matches(file.as_bytes()) {
         return true;
     }
+    if pat.text().contains(':') {
+        return archive_match(&pat.expression(), file);
+    }
     let mut candidates: Vec<&str> = Vec::new();
     if let Some((archive, member)) = file.split_once('(') {
         candidates.push(archive);
@@ -175,6 +221,25 @@ fn file_match(pat: &Pattern, file: &str) -> bool {
         .iter()
         .chain(extra.iter())
         .any(|c| pat.matches(c.as_bytes()))
+}
+
+/// GNU ld's `archive:member` file pattern, either half a glob: `archive:`
+/// takes every member of the archive, and `:file` a file in no archive.
+/// Like ld, it matches the archive by the path the link opened it by.
+fn archive_match(spec: &str, file: &str) -> bool {
+    let Some((archive_spec, member_spec)) = spec.split_once(':') else {
+        return false;
+    };
+    let (archive, member) = match file.split_once('(') {
+        Some((archive, member)) => (Some(archive), member.trim_end_matches(')')),
+        None => (None, file),
+    };
+    let glob = |spec: &str, name: &str| Pattern::parse(spec).matches(name.as_bytes());
+    (member_spec.is_empty() || glob(member_spec, member))
+        && match archive {
+            Some(archive) => !archive_spec.is_empty() && glob(archive_spec, archive),
+            None => archive_spec.is_empty(),
+        }
 }
 
 /// A command inside an output section's body.

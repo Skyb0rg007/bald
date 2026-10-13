@@ -51,8 +51,17 @@ pub fn exe_identity() -> Option<[u64; 3]> {
 /// native worker discovery depends on the search environment even with an
 /// explicit libLTO (file probes cover installation and replacement), so it
 /// is mixed in. PE PDB module names include input paths, so the only renames
-/// a PE relink accepts are those its stable input names hide.
-pub fn native_relink_hashes(hashes: ArgumentHashes, coff: bool, lib_env: bool) -> [u64; 3] {
+/// a PE relink accepts are those its stable input names hide. `timestamp` is
+/// the PE TimeDateStamp the link writes: GNU `--insert-timestamp` takes it
+/// from `SOURCE_DATE_EPOCH` or the clock, not the command line, and a relink
+/// keeps the old stamp, so a new one must miss (a clock stamp moves every
+/// second, so those links are in effect always full).
+pub fn native_relink_hashes(
+    hashes: ArgumentHashes,
+    coff: bool,
+    lib_env: bool,
+    timestamp: u32,
+) -> [u64; 3] {
     let mut keys = [
         hashes.strict,
         if coff { hashes.stable } else { hashes.rename },
@@ -78,6 +87,9 @@ pub fn native_relink_hashes(hashes: ArgumentHashes, coff: bool, lib_env: bool) -
             keys.iter_mut().for_each(|key| hash_byte(key, b));
         }
         keys.iter_mut().for_each(|key| hash_byte(key, 0));
+    }
+    for b in timestamp.to_le_bytes() {
+        keys.iter_mut().for_each(|key| hash_byte(key, b));
     }
     keys
 }
@@ -193,5 +205,14 @@ mod tests {
         let plain = hash(&a, false);
         assert_eq!((plain.strict, plain.rename), (ha.strict, ha.rename));
         assert_eq!((plain.stable, plain.churn), (0, 0));
+    }
+
+    #[test]
+    fn native_identities_follow_the_written_timestamp() {
+        let hashes = argument_hashes(&["-o", "out.exe"], std::iter::empty(), None, 0, true);
+        let [first, second] =
+            [100, 300].map(|stamp| native_relink_hashes(hashes, true, false, stamp));
+        assert!((0..3).all(|key| first[key] != second[key]));
+        assert_eq!(first, native_relink_hashes(hashes, true, false, 100));
     }
 }

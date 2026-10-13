@@ -343,6 +343,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-byte-search"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "memchr",
+]
+
+[[package]]
 name = "bald-cache-codec"
 version = "0.1.0"
 dependencies = [
@@ -555,6 +563,7 @@ dependencies = [
  "bald-input-cache-notes",
  "bald-input-cache-patch",
  "bald-input-cache-state",
+ "bald-input-cache-store",
  "bald-input-name",
  "bald-performance-policy",
  "memmap2",
@@ -772,6 +781,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-be64",
+ "bald-input-decompress",
  "bald-input-storage",
  "bytemuck",
 ]
@@ -815,10 +825,15 @@ name = "bald-input-name"
 version = "0.1.0"
 dependencies = [
  "bald-rustc-unit-name",
+ "bald-x86-features",
  "getrandom",
  "libc",
  "windows-sys",
 ]
+
+[[package]]
+name = "bald-input-origin"
+version = "0.1.0"
 
 [[package]]
 name = "bald-input-parse"
@@ -826,6 +841,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-byte-search",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",
@@ -846,7 +862,6 @@ dependencies = [
  "bald-parallel-write",
  "bald-section-class",
  "bytemuck",
- "memchr",
  "rustc-hash",
 ]
 
@@ -879,6 +894,7 @@ name = "bald-input-scan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-byte-search",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",
@@ -890,7 +906,6 @@ dependencies = [
  "bald-input-types",
  "bald-llvm-irsymtab",
  "bald-parallel-write",
- "memchr",
 ]
 
 [[package]]
@@ -927,6 +942,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-name",
+ "bald-input-origin",
  "bald-input-relocations",
  "bald-input-script",
  "bald-input-storage",
@@ -942,6 +958,7 @@ version = "0.1.0"
 dependencies = [
  "bald-itanium-demangle-ast",
  "bald-itanium-demangle-expr",
+ "bald-itanium-demangle-modern",
  "bald-itanium-demangle-print",
 ]
 
@@ -954,7 +971,17 @@ name = "bald-itanium-demangle-expr"
 version = "0.1.0"
 dependencies = [
  "bald-itanium-demangle-ast",
+ "bald-itanium-demangle-modern",
  "bald-itanium-demangle-parse",
+]
+
+[[package]]
+name = "bald-itanium-demangle-modern"
+version = "0.1.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
+ "bald-itanium-demangle-parse",
+ "bald-itanium-demangle-print",
 ]
 
 [[package]]
@@ -1453,6 +1480,7 @@ dependencies = [
  "bald-env",
  "bald-input-storage",
  "bald-output-stage",
+ "bald-performance-policy",
  "bald-pool-policy",
  "bald-pool-topology",
  "bald-process-lifetime",
@@ -1535,6 +1563,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-number"
+version = "0.1.0"
+
+[[package]]
 name = "bald-script-parse"
 version = "0.1.0"
 dependencies = [
@@ -1551,6 +1583,7 @@ name = "bald-script-parse-expr"
 version = "0.1.0"
 dependencies = [
  "bald-script-expr",
+ "bald-script-number",
  "bald-script-parse-state",
  "bald-script-sections",
  "bald-symbol-pattern",
@@ -1588,6 +1621,7 @@ dependencies = [
  "bald-id",
  "bald-script-decls",
  "bald-script-expr",
+ "bald-script-spec-index",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -1598,6 +1632,14 @@ version = "0.1.0"
 dependencies = [
  "bald-script-sections",
  "bald-symbol-pattern",
+]
+
+[[package]]
+name = "bald-script-spec-index"
+version = "0.1.0"
+dependencies = [
+ "bald-symbol-pattern",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1619,6 +1661,9 @@ dependencies = [
 [[package]]
 name = "bald-sha256"
 version = "0.1.0"
+dependencies = [
+ "bald-x86-features",
+]
 
 [[package]]
 name = "bald-special-output"
@@ -1659,10 +1704,10 @@ dependencies = [
 name = "bald-version-script"
 version = "0.1.0"
 dependencies = [
+ "bald-byte-search",
  "bald-error",
  "bald-itanium-demangle",
  "bald-symbol-pattern",
- "memchr",
  "rustc-hash",
 ]
 
@@ -2045,6 +2090,7 @@ dependencies = [
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-shared",
+ "hashbrown 0.15.5",
  "rayon",
 ]
 
@@ -2703,6 +2749,13 @@ dependencies = [
  "bald-wasm-parse",
  "bald-wasm-resolution",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-x86-features"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

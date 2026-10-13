@@ -187,6 +187,13 @@ fn directive_object(machine: u16, data: &[u8]) -> Result<Vec<u8>> {
     out[40..44].copy_from_slice(&60u32.to_le_bytes());
     out[56..60].copy_from_slice(&0x0010_0a00u32.to_le_bytes());
     out.extend_from_slice(data);
+    // An absolute @feat.00 with bit 0 marks the object, which has no code,
+    // as /SAFESEH-compatible, as compilers mark every i386 object.
+    out[12..16].copy_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(b"@feat.00");
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&(-1i16).to_le_bytes());
+    out.extend_from_slice(&[0, 0, 3, 0]);
     out.extend_from_slice(&4u32.to_le_bytes());
     Ok(out)
 }

@@ -16,6 +16,7 @@ bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
+bald-macho-thunks = { path = "../bald-macho-thunks" }
 
 [lints]
 workspace = true

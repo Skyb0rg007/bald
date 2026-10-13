@@ -103,9 +103,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             )?;
             state.elf_dynamic.dynamic_list_explicit = true;
         }
-        s if s.starts_with("--unresolved-symbols=") => {
-            state.elf_link.unresolved = parse_unresolved(&s["--unresolved-symbols=".len()..])?
-        }
+        s if s.starts_with("--unresolved-symbols=") => state
+            .elf_link
+            .set_unresolved(parse_unresolved(&s["--unresolved-symbols=".len()..])?),
         "--no-undefined-version" => state.elf_dynamic.no_undefined_version = true,
         "--undefined-version" => state.elf_dynamic.no_undefined_version = false,
         "--wrap" => state.elf_dynamic.wrap.push(next(arg)?.to_string()),
@@ -151,8 +151,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // report: both keep linking, and this one says the error text
         // stands.
         "--noinhibit-exec" => state.elf_link.undef_action = UndefAction::ReportOnly,
-        "--allow-shlib-undefined" => state.elf_link.allow_shlib_undefined = true,
-        "--no-allow-shlib-undefined" => state.elf_link.allow_shlib_undefined = false,
+        "--allow-shlib-undefined" => state.elf_link.set_allow_shlib_undefined(true),
+        "--no-allow-shlib-undefined" => state.elf_link.set_allow_shlib_undefined(false),
         s if s.starts_with("--orphan-handling=") => {
             state.elf_link.orphan_handling =
                 parse_orphan_handling(&s["--orphan-handling=".len()..])?

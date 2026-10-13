@@ -18,6 +18,7 @@ bald-macho-incr-place = { path = "../bald-macho-incr-place" }
 bald-macho-incr-state = { path = "../bald-macho-incr-state" }
 bald-macho-link-util = { path = "../bald-macho-link-util" }
 bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-thunks = { path = "../bald-macho-thunks" }
 bald-macho-unwind = { path = "../bald-macho-unwind" }
 bald-macho-unwind-write = { path = "../bald-macho-unwind-write" }
 memmap2.workspace = true

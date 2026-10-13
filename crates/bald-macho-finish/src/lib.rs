@@ -87,6 +87,7 @@ pub struct FinishFixups {
     pub got_sec: Option<OutputSectionId>,
     pub got_addr: u64,
     pub tlvp_addr: u64,
+    pub thunks: bald_macho_thunks::BranchThunks,
 }
 
 pub struct FinishImage {
@@ -159,6 +160,8 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                         optimize_hints: context.policies.optimize_hints,
                         demangle: context.policies.demangle,
                         weak_defs: context.dynamic.weak_defs,
+                        rebased_got: &fixups.local_got_rebases,
+                        thunks: &fixups.thunks,
                     })?;
                     write_unwind(UnwindInput {
                         arch: config.arch,

@@ -2,6 +2,7 @@ use super::*;
 use bald_input_name::NameHashContext;
 use bald_input_types::LoadedFile;
 use bald_input_types::MemberUnit;
+use bald_resolve_lazy_table::raise_definition_state;
 
 /// Members resolved on demand, as small archive sets are, match the eager
 /// parallel resolution large ones take, --wrap renaming included.

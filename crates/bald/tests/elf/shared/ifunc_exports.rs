@@ -5,6 +5,17 @@ use super::*;
 /// the loader runs for every module, so addresses agree across them.
 #[test]
 fn an_ifunc_a_library_calls_stays_preemptible() {
+    check_preemptible_ifunc(&[]);
+}
+
+/// -Bsymbolic-functions binds STT_FUNC only, as in lld: an IFUNC keeps the
+/// loader-mediated binding, so its address still agrees across modules.
+#[test]
+fn bsymbolic_functions_leaves_an_ifunc_preemptible() {
+    check_preemptible_ifunc(&["-Wl,-Bsymbolic-functions"]);
+}
+
+fn check_preemptible_ifunc(flags: &[&str]) {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
@@ -23,7 +34,9 @@ fn an_ifunc_a_library_calls_stays_preemptible() {
     let library = t.path("libifunc_export.so");
     output_ok(
         with_bald("gcc", &t)
-            .args(["-O2", "-fPIC", "-shared", "-o"])
+            .args(["-O2", "-fPIC", "-shared"])
+            .args(flags)
+            .arg("-o")
             .arg(&library)
             .arg(&lib_src),
         "gcc",

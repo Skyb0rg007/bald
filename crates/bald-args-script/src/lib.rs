@@ -302,12 +302,9 @@ pub fn load_dynamic_list(
         .with_context(|| format!("cannot read dynamic list {path}"))?;
     // The null-link fast path must relink when the content changes.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
-    let patterns =
-        bald_version_script::DynamicList::parse_file(&text).with_context(|| path.to_string())?;
-    let list = list.get_or_insert_with(Default::default);
-    for pattern in patterns {
-        list.add(pattern);
-    }
+    list.get_or_insert_with(Default::default)
+        .add_file(&text)
+        .with_context(|| path.to_string())?;
     Ok(())
 }
 
@@ -628,17 +625,68 @@ fn only_adds_sections(layout: &Sections) -> bool {
 
 /// ld loads the inputs in its statement walk's order: a `-T` script ahead
 /// of some inputs (`position` of them) loads the files its specs name
-/// before them.
-pub fn load_named_files_first(position: usize, sections: &Sections, inputs: &mut Vec<Input<'_>>) {
+/// before them. A named file the command line does not give at all is
+/// loaded there too, found as ld finds it: as named, then in each library
+/// directory. Which candidate the search found, if any, folds into
+/// `aux_hash`: creating or removing a file earlier on that path changes the
+/// link, so the relink cache must not reuse the old output.
+pub fn load_named_files_first(
+    position: usize,
+    sections: &Sections,
+    inputs: &mut Vec<Input<'_>>,
+    lib_dirs: &[PathBuf],
+    sysroot: Option<&Path>,
+    root: Option<&Path>,
+    aux_hash: &mut u64,
+) {
     let mut next = position;
     for name in sections.named_files() {
-        let found = inputs[next..].iter().position(
+        let found = inputs.iter().position(
             |input| matches!(&input.kind, InputKind::File(path) if path.as_ref() == name),
         );
-        if let Some(found) = found {
-            let input = inputs.remove(next + found);
-            inputs.insert(next, input);
-            next += 1;
+        match found {
+            // Loaded already, ahead of the script.
+            Some(found) if found < next => {}
+            Some(found) => {
+                let input = inputs.remove(found);
+                inputs.insert(next, input);
+                next += 1;
+            }
+            // bald's patterns match a name without a directory against base
+            // names too, so an input by another path already answers it.
+            None if inputs.iter().any(|input| {
+                matches!(&input.kind, InputKind::File(path)
+                    if path.strip_suffix(name).is_some_and(|dir| dir.ends_with('/')))
+            }) => {}
+            None => {
+                let found =
+                    std::iter::once(PathBuf::from(name))
+                        .chain((lib_dirs.iter()).map(|dir| {
+                            bald_args_values::expand_sysroot_path(dir, sysroot).join(name)
+                        }))
+                        .find(|path| chroot(root, path).is_file());
+                let resolution = found
+                    .as_deref()
+                    .map_or(0, |path| fnv1a(path.as_os_str().as_encoded_bytes()) | 1);
+                *aux_hash = aux_hash.rotate_left(11) ^ fnv1a(name.as_bytes()) ^ resolution;
+                // ld fails on a name it cannot find; bald's patterns match
+                // archive members by name too, so it keeps matching instead.
+                let Some(path) = found else { continue };
+                inputs.insert(
+                    next,
+                    Input {
+                        kind: InputKind::File(path.to_string_lossy().into_owned().into()),
+                        direct: false,
+                        as_needed: false,
+                        weak: false,
+                        whole_archive: false,
+                        link_static: false,
+                        binary: false,
+                        lazy: false,
+                    },
+                );
+                next += 1;
+            }
         }
     }
 }

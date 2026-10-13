@@ -149,6 +149,15 @@ pub(crate) fn apply(
             Err(err("is out of range"))
         }
     };
+    // A plain data field takes a signed or an unsigned value (GNU ld's
+    // complain_overflow_bitfield, lld's checkIntUInt).
+    let either = |v: i64, bits: u32| {
+        if fits_signed(v, bits) || fits_unsigned(v, bits) {
+            Ok(v)
+        } else {
+            Err(err("is out of range"))
+        }
+    };
     let signed = |v: i64, bits: u32| {
         if fits_signed(v, bits) {
             Ok(v)
@@ -165,11 +174,11 @@ pub(crate) fn apply(
     };
     match rtype {
         R_390_64 => put(dst, off, 8, (s + a) as u64),
-        R_390_8 => put(dst, off, 1, unsigned(s + a, 8)? as u64),
+        R_390_8 => put(dst, off, 1, either(s + a, 8)? as u64),
         R_390_12 => put12(dst, off, unsigned(s + a, 12)?),
-        R_390_16 => put(dst, off, 2, unsigned(s + a, 16)? as u64),
+        R_390_16 => put(dst, off, 2, either(s + a, 16)? as u64),
         R_390_20 => put20(dst, off, signed(s + a, 20)?),
-        R_390_32 => put(dst, off, 4, unsigned(s + a, 32)? as u64),
+        R_390_32 => put(dst, off, 4, either(s + a, 32)? as u64),
         R_390_PC16 => put(dst, off, 2, signed(s + a - p, 16)? as u64),
         R_390_PC32 | R_390_PLT32 => put(dst, off, 4, signed(s + a - p, 32)? as u64),
         R_390_PC64 | R_390_PLT64 => put(dst, off, 8, (s + a - p) as u64),
@@ -329,6 +338,26 @@ mod tests {
         // Odd distances cannot be expressed in halfwords.
         let mut odd = [0xc0, 0xe5, 0, 0, 0, 0];
         assert!(apply(&mut odd, input(R_390_PC32DBL, 0x2001, 2, 0x1002), &err).is_err());
+    }
+
+    #[test]
+    fn data_fields_take_signed_or_unsigned_values() {
+        let err = |what: &str| anyhow::anyhow!("{what}");
+        for (rtype, bits) in [(R_390_8, 8), (R_390_16, 16), (R_390_32, 32)] {
+            let width = bits / 8;
+            let (low, high) = (-(1i64 << (bits - 1)), (1i64 << bits) - 1);
+            for value in [low - 1, low, -1, high, high + 1] {
+                let mut word = [0; 6];
+                let result = apply(&mut word, input(rtype, value, 0, 0), &err);
+                if (low..=high).contains(&value) {
+                    result.unwrap();
+                    let field = &word[2..2 + width];
+                    assert_eq!(field, &(value as u64).to_be_bytes()[8 - width..]);
+                } else {
+                    assert!(result.is_err(), "{rtype}: {value}");
+                }
+            }
+        }
     }
 
     #[test]

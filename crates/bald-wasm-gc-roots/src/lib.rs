@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, bail, ensure};
 use bald_wasm_binary::binary::{blob, name, section, uint};
 use bald_wasm_object::object::Object;
 use hashbrown::HashMap;
@@ -9,6 +9,7 @@ use bald_wasm_binary::Ref;
 use bald_wasm_gc_types::{LiveInputs, Prepared};
 use bald_wasm_resolution::link::resolve;
 use bald_wasm_select::select::{add_export, function_signature_is, recover_signature_mismatches};
+use bald_wasm_types::table_type::INDIRECT;
 
 pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, 'a>> {
     let LiveInputs {
@@ -259,7 +260,11 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         } else if name == "__wasm_call_ctors" {
             want_ctors = true;
             true
-        } else if opts.shared_memory && runtime_names.contains(&name) {
+        } else if (opts.shared_memory && runtime_names.contains(&name))
+            // wasm-ld always defines a non-PIC stack pointer, and the
+            // indirect function table whenever the module has one.
+            || (!opts.pic() && matches!(name, "__stack_pointer" | INDIRECT))
+        {
             runtime_exports.insert(name.to_owned());
             true
         } else {
@@ -276,12 +281,22 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         if synthesized(&name) {
             continue;
         }
-        exports.insert(
-            bald_wasm_wrap::wrap::export_name(opts, &name),
-            *defs
-                .get(name.as_str())
-                .with_context(|| format!("exported symbol not defined: {name}"))?,
-        );
+        let Some(&r) = defs.get(name.as_str()) else {
+            // wasm-ld 18 holds a missing --export (not the entry) to the
+            // unresolved-symbol policy: ignored, imported or warned about.
+            let report = opts.entry.as_deref() == Some(name.as_str())
+                || !(opts.ignore_undefined || opts.import_dynamic || opts.warn_unresolved);
+            if report {
+                bail!("exported symbol not defined: {name}");
+            }
+            if !(opts.ignore_undefined || opts.import_dynamic) {
+                diagnostics.warn(format_args!(
+                    "symbol exported via --export not found: {name}"
+                ));
+            }
+            continue;
+        };
+        exports.insert(bald_wasm_wrap::wrap::export_name(opts, &name), r);
     }
     for name in opts
         .export_if_defined

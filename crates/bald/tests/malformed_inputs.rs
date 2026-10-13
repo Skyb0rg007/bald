@@ -243,3 +243,68 @@ fn unsupported_machines_are_refused_naming_the_supported_ones() {
         );
     }
 }
+
+/// A RISC-V or LoongArch relocation whose field runs past the end of its
+/// section: the offset alone was checked, so an 8-byte R_RISCV_64 two bytes
+/// before the end panicked slicing the output, and so did an 8-byte field at
+/// offset 0 of a section shorter than 8 bytes.
+#[test]
+fn relocation_field_past_its_section_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, target, emulation, rtype, data, expected) in [
+        (
+            "tail",
+            "riscv64-linux-gnu",
+            "elf64lriscv",
+            "R_RISCV_64",
+            ".word 0",
+            "relocation offset 0x2 is outside its 4-byte section",
+        ),
+        (
+            "short",
+            "riscv64-linux-gnu",
+            "elf64lriscv",
+            "R_RISCV_64",
+            ".half 0",
+            "relocation offset 0x0 is outside its 2-byte section",
+        ),
+        (
+            "la-short",
+            "loongarch64-linux-gnu",
+            "elf64loongarch",
+            "R_LARCH_64",
+            ".half 0",
+            "relocation offset 0x0 is outside its 2-byte section",
+        ),
+    ] {
+        let source = dir.path().join(format!("{name}.s"));
+        std::fs::write(
+            &source,
+            format!(
+                ".text\n.globl _start\n_start: nop\n.data\n{data}\n.reloc .-2, {rtype}, _start\n"
+            ),
+        )
+        .unwrap();
+        let object = dir.path().join(format!("{name}.o"));
+        let Ok(assembled) = Command::new("clang")
+            .arg(format!("--target={target}"))
+            .arg("-c")
+            .arg(&source)
+            .arg("-o")
+            .arg(&object)
+            .status()
+        else {
+            eprintln!("skipping: no clang");
+            return;
+        };
+        assert!(assembled.success());
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", emulation, "-e", "_start", "-o"])
+            .arg(dir.path().join("out"))
+            .arg(&object)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        assert_rejected(&out, expected);
+    }
+}

@@ -105,6 +105,104 @@ pub fn discard_common(
     })
 }
 
+/// A live allocated section's relocation against a global whose defining
+/// section a script's `/DISCARD/` removed would otherwise resolve to zero.
+/// GNU ld and lld refuse it; this does too, in GNU ld's words. `.eh_frame`
+/// and `.gcc_except_table` are exempt as in GNU ld. A script without a
+/// `/DISCARD/` returns at once, and the relocations are read only when a
+/// winning definition really sits in a discarded section.
+pub fn check_script_discarded_references(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    script: Option<&Sections>,
+    files: &[FileRef<'_>],
+    discarded: &[Option<Vec<bool>>],
+    resolution: &Resolution<'_>,
+) -> Result<()> {
+    let Some(script) = script.filter(|script| {
+        script
+            .commands
+            .iter()
+            .any(|command| matches!(command, bald_script_sections::Command::Discard(_)))
+    }) else {
+        return Ok(());
+    };
+    let dropped = |fi: usize, si: usize| discarded[fi].as_ref().is_some_and(|mask| mask[si]);
+    let gone: Vec<Vec<bool>> = files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, file)| {
+            if file.common_storage {
+                return Vec::new();
+            }
+            let sections = file.sections.iter().enumerate();
+            sections
+                .map(|(si, shdr)| {
+                    !name_irrelevant_type(shdr.sh_type)
+                        && !dropped(fi, si)
+                        && script.place(file.name, file.section_name(shdr), shdr.sh_flags)
+                            == Some(Place::Discard)
+                })
+                .collect()
+        })
+        .collect();
+    let defined_in_gone = |global: &bald_resolve_types::Global| match global.def {
+        Definition::Section(r) => files[r.file.index()]
+            .sym_real_section(r.sym.index())
+            .is_some_and(|section| gone[r.file.index()].get(section.index()) == Some(&true)),
+        _ => false,
+    };
+    if !resolution.globals.par_iter().any(defined_in_gone) {
+        return Ok(());
+    }
+    files.par_iter().enumerate().try_for_each(|(fi, file)| -> Result<()> {
+        for (si, section) in file.sections.iter().enumerate() {
+            let name = file.section_name(section);
+            if section.sh_flags & SHF_ALLOC == 0
+                || dropped(fi, si)
+                || gone[fi].get(si) == Some(&true)
+                || is_eh_frame_section(name)
+                || name == b".gcc_except_table"
+                || (section.sh_flags & SHF_LINK_ORDER != 0
+                    && gone[fi].get(section.sh_link as usize) == Some(&true))
+                || bald_layout_script_flags::input_relocations_discarded(
+                    script,
+                    file.name,
+                    name,
+                    section.sh_flags,
+                )
+            {
+                continue;
+            }
+            for relocation in file.relas_for(si)? {
+                let Some(local) = (relocation.sym() as usize).checked_sub(file.first_global) else {
+                    continue;
+                };
+                let Some(&id) = resolution.file_globals[fi].get(local) else {
+                    continue;
+                };
+                let global = &resolution.globals[id.index()];
+                if let Definition::Section(r) = global.def
+                    && defined_in_gone(global)
+                {
+                    let owner = &files[r.file.index()];
+                    let target = owner.sym_real_section(r.sym.index()).unwrap();
+                    return Err(bald_error::invalid_invocation(format!(
+                        "`{}' referenced in section `{}' of {}: defined in discarded section `{}' of {}",
+                        diagnostics.symbol(global.name),
+                        String::from_utf8_lossy(name),
+                        file.name,
+                        String::from_utf8_lossy(
+                            owner.section_name(&owner.sections[target.index()])
+                        ),
+                        owner.name,
+                    )));
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
 /// `--zero-to-bss`: give every writable data section that holds nothing but
 /// zero bytes and is not relocated the type `SHT_NOBITS`, so the output keeps
 /// its address range without storing it. A compiler puts zero-initialized

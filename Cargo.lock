@@ -1331,6 +1331,7 @@ dependencies = [
  "bald-input-cache-notes",
  "bald-input-cache-patch",
  "bald-input-cache-state",
+ "bald-input-cache-store",
  "bald-input-name",
  "bald-performance-policy",
  "memmap2",
@@ -1352,6 +1353,7 @@ dependencies = [
  "bald-fast-relink-cache",
  "bald-fast-relink-plan",
  "bald-input-cache-state",
+ "bald-layout-bin-names",
  "bald-script-sections",
  "bald-symbol-pattern",
 ]
@@ -1763,6 +1765,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-be64",
+ "bald-input-decompress",
  "bald-input-storage",
  "bytemuck",
 ]
@@ -2005,6 +2008,7 @@ version = "0.1.0"
 dependencies = [
  "bald-itanium-demangle-ast",
  "bald-itanium-demangle-expr",
+ "bald-itanium-demangle-modern",
  "bald-itanium-demangle-print",
  "ruzstd",
 ]
@@ -2018,7 +2022,17 @@ name = "bald-itanium-demangle-expr"
 version = "0.1.0"
 dependencies = [
  "bald-itanium-demangle-ast",
+ "bald-itanium-demangle-modern",
  "bald-itanium-demangle-parse",
+]
+
+[[package]]
+name = "bald-itanium-demangle-modern"
+version = "0.1.0"
+dependencies = [
+ "bald-itanium-demangle-ast",
+ "bald-itanium-demangle-parse",
+ "bald-itanium-demangle-print",
 ]
 
 [[package]]
@@ -2386,6 +2400,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-layout-zero-to-bss",
  "bald-performance-policy",
  "bald-resolve-types",
  "bald-script-sections",
@@ -3357,6 +3372,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-zero-to-bss"
+version = "0.1.0"
+dependencies = [
+ "bald-arithmetic",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-bin-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+]
+
+[[package]]
 name = "bald-link-lto"
 version = "0.1.0"
 dependencies = [
@@ -3898,6 +3925,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-link-synthetics",
  "bald-macho-names",
+ "bald-macho-thunks",
  "rayon",
  "rustc-hash",
 ]
@@ -3960,6 +3988,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-reloc",
  "bald-macho-reloc-target",
+ "bald-macho-thunks",
  "bald-macho-types",
  "bald-macho-unwind",
  "bald-macho-unwind-write",
@@ -4213,6 +4242,7 @@ dependencies = [
  "bald-macho-incr-thunks",
  "bald-macho-link-util",
  "bald-macho-names",
+ "bald-macho-thunks",
  "bald-macho-types",
  "bald-macho-unwind",
  "bald-macho-unwind-write",
@@ -4227,6 +4257,7 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-macho-ids",
  "bald-macho-incr-place",
+ "bald-macho-thunks",
  "bald-macho-types",
  "rustc-hash",
 ]
@@ -4280,6 +4311,7 @@ dependencies = [
  "bald-macho-link-synthetics",
  "bald-macho-patch-snapshot",
  "bald-macho-prepare",
+ "bald-macho-thunks",
  "bald-process-lifetime",
  "rustc-hash",
 ]
@@ -4571,6 +4603,7 @@ dependencies = [
  "bald-macho-loh",
  "bald-macho-names",
  "bald-macho-reloc-target",
+ "bald-macho-thunks",
  "bald-macho-types",
  "rustc-hash",
 ]
@@ -4606,6 +4639,20 @@ dependencies = [
  "bald-name-table",
  "bald-parallel-write",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-thunks"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-encoding",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-macho-names",
+ "bald-macho-types",
  "rustc-hash",
 ]
 
@@ -7325,9 +7372,6 @@ name = "bald-resolve-extract"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-dynamic",
- "bald-elf-abi",
- "bald-elf-types",
  "bald-error",
  "bald-input-materialize",
  "bald-input-name",
@@ -7336,6 +7380,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-resolve-extract-drain",
+ "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",
@@ -7356,6 +7401,22 @@ dependencies = [
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-extract-seeds"
+version = "0.1.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-input-name",
+ "bald-input-types",
+ "bald-resolve-extract-drain",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
+ "bald-resolve-types",
+ "rayon",
 ]
 
 [[package]]
@@ -7535,6 +7596,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-number"
+version = "0.1.0"
+
+[[package]]
 name = "bald-script-parse"
 version = "0.1.0"
 dependencies = [
@@ -7543,6 +7608,7 @@ dependencies = [
  "bald-script-parse-expr",
  "bald-script-parse-state",
  "bald-script-parse-top",
+ "bald-script-sections",
  "bald-script-types",
 ]
 
@@ -7551,6 +7617,7 @@ name = "bald-script-parse-expr"
 version = "0.1.0"
 dependencies = [
  "bald-script-expr",
+ "bald-script-number",
  "bald-script-parse-state",
  "bald-script-sections",
  "bald-symbol-pattern",
@@ -7611,6 +7678,7 @@ dependencies = [
 name = "bald-script-sort-section"
 version = "0.1.0"
 dependencies = [
+ "bald-script-parse",
  "bald-script-sections",
  "bald-symbol-pattern",
 ]
@@ -8206,6 +8274,7 @@ dependencies = [
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-shared",
+ "hashbrown 0.15.5",
  "rayon",
 ]
 

@@ -8,6 +8,7 @@ bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-incr-place = { path = "../bald-macho-incr-place" }
+bald-macho-thunks = { path = "../bald-macho-thunks" }
 rustc-hash.workspace = true
 
 [lints]

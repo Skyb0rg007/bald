@@ -48,6 +48,10 @@ fresh room.
   lists, Swift records, interposing, thread variables, literal pools) get
   none: a change there links in full.
 * `__unwind_info` is reserved for more entries than it holds.
+* An arm64 image that needs branch-range thunk islands (one whose code
+  may span more than 128 MiB) records no state, nor does a same-size
+  patch snapshot: the islands sit between atoms where a patch would place
+  or grow code, so every relink of such an image is a full link.
 * `__stubs` and `__got` always exist and keep a quarter of their entries
   (at least 64) free, named `INDIRECT_SYMBOL_LOCAL` in the indirect table.
 * LINKEDIT puts the string table first, padded with zeros (an eighth of

@@ -7,7 +7,8 @@ use bald_input_cache_format::{
 use bald_input_cache_io::{open_loaded_cache, stat_id, stat_path, touch_modified, write_at};
 use bald_input_cache_notes::note_stamp_field_offset;
 use bald_input_cache_patch::{PatchMode, PatchPlan};
-use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed, settle_output_best_effort};
+use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed};
+use bald_input_cache_store::settle_output_best_effort;
 use bald_input_name::{NoteTime, note_time};
 
 /// Accept a null-relink proof, apply its cache bookkeeping, and make the link

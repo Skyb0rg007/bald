@@ -11,20 +11,8 @@ use rustc_hash::FxHashMap;
 /// A branch from `at` to `target`: `b`, or `adrp`, `add` and `br` through
 /// x16, which a call may clobber.
 pub fn code(at: u64, target: u64) -> Vec<u8> {
-    let distance = target as i64 - at as i64;
-    let words: [u32; 3] = if (-(1 << 27)..(1 << 27)).contains(&distance) {
-        let imm26 = ((distance >> 2) as u32) & 0x03ff_ffff;
-        [0x1400_0000 | imm26, 0xd420_0000, 0xd420_0000]
-    } else {
-        let pages = ((target & !0xfff) as i64 - (at & !0xfff) as i64) >> 12;
-        [
-            bald_aarch64_encoding::patch_adr(0x9000_0010, pages),
-            0x9100_0210 | (((target & 0xfff) as u32) << 10),
-            0xd61f_0200,
-        ]
-    };
-    debug_assert_eq!(words.len() as u64 * 4, THUNK_SIZE);
-    words.iter().flat_map(|word| word.to_le_bytes()).collect()
+    const _: () = assert!(bald_macho_thunks::THUNK_SIZE == THUNK_SIZE);
+    bald_macho_thunks::code(at, target).to_vec()
 }
 
 /// Send each changed object's references to a thunked function it defines

@@ -100,17 +100,17 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 continue;
             }
             let r = dynamic_definition.unwrap_or_else(|| resolve((i, si)));
-            if export {
+            // wasm-ld exports a function with an explicit export name only
+            // under that name, which the export-section scan below adds.
+            let renamed = s.kind == 0 && o.exports.iter().any(|&(_, index)| index == s.index);
+            if export && !renamed {
                 add_export(
                     &mut exports,
                     bald_wasm_wrap::wrap::output_name(opts, s.name).into(),
                     r,
                 )?;
-                queue.push(r);
             }
-            if keep {
-                queue.push(r);
-            }
+            queue.push(r);
         }
         // Explicit export indices include imported functions. Preserve the
         // first matching alias, including symbols skipped by the root scan.

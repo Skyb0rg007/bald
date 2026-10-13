@@ -830,6 +830,12 @@ fn prepare<'link>(
     );
     let core = core?;
     let scan_prepare = scan_prepare?;
+    if bin_finish.gc_sections
+        && !scan_options.prepare.shared
+        && !scan_options.prepare.export_dynamic
+    {
+        scan_prepare.check_collected_exports(files, resolution, discarded, inputs.folds)?;
+    }
     let flags: Vec<u64> = core.outsecs.secs.iter().map(|s| s.flags).collect();
     let views: Vec<(usize, usize)> = core
         .placements

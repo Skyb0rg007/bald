@@ -129,7 +129,7 @@ pub fn compute_with_edges(
         object_names,
         &graph::Taken {
             definitions: &definitions,
-            taken: &taken,
+            taken: Some(&taken),
         },
         &edges,
         roots,
@@ -204,12 +204,37 @@ fn reachable(
         dependencies
     };
     let mut frontier: Vec<AtomId> = roots.into_iter().filter(|root| claim(root)).collect();
-    while !frontier.is_empty() {
-        frontier = if frontier.len() < 64 {
-            frontier.iter().flat_map(expand).collect()
-        } else {
-            frontier.par_iter().flat_map_iter(expand).collect()
-        };
+    // A live_support atom lives only once it refers to something live, as
+    // ld64 decides: retry the unreached ones until none joins.
+    let mut support = roots::live_support(objects);
+    let probe = graph::Taken {
+        definitions: definitions.definitions,
+        taken: None,
+    };
+    let is_marked = |atom: &AtomId| {
+        marks[starts[atom.object().index()] + atom.section().index()].load(Ordering::Relaxed)
+    };
+    loop {
+        while !frontier.is_empty() {
+            frontier = if frontier.len() < 64 {
+                frontier.iter().flat_map(expand).collect()
+            } else {
+                frontier.par_iter().flat_map_iter(expand).collect()
+            };
+        }
+        support.retain(|atom| !is_marked(atom));
+        frontier = (support.iter())
+            .filter(|atom| {
+                let mut references = edges[atom.object().index()][atom.section().index()].clone();
+                graph::add_dependencies(objects, **atom, &probe, object_names, &mut references);
+                references.iter().any(is_marked)
+            })
+            .copied()
+            .collect();
+        if frontier.is_empty() {
+            break;
+        }
+        frontier.retain(|atom| claim(atom));
     }
     LiveSections {
         sections: RaggedTable::from_fn(edges.iter().map(|row| row.len()), |object, section| {
