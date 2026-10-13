@@ -58,6 +58,10 @@ pub fn fork_early_exit(output: &std::path::Path) -> Option<i32> {
             libc::close(fds[1]);
             return None;
         }
+        // An ignored SIGCHLD, inherited from a build tool, has the kernel
+        // reap the child itself: waitpid would fail and leave `status` zero,
+        // reporting a failed link as success.
+        libc::signal(libc::SIGCHLD, libc::SIG_DFL);
         let pid = libc::fork();
         if pid < 0 {
             libc::close(fds[0]);
@@ -213,4 +217,41 @@ pub fn notify_parent(fd: i32) -> std::io::Result<()> {
 #[inline]
 pub fn notify_parent(_fd: i32) -> std::io::Result<()> {
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::process::CommandExt as _;
+
+    const CHILD: &str = "BALD_TEST_FORK_EARLY_EXIT_CHILD";
+
+    // A build tool that ignores SIGCHLD passes that disposition on through
+    // exec, and the kernel then reaps the link process itself: the waiting
+    // parent cannot read its exit status. A failed link must not exit 0.
+    #[test]
+    fn failed_link_fails_when_sigchld_is_ignored() {
+        if std::env::var_os(CHILD).is_some() {
+            if super::fork_early_exit(std::path::Path::new("/nonexistent/out")).is_some() {
+                // SAFETY: the forked link process fails without notifying.
+                unsafe { libc::_exit(3) };
+            }
+            return;
+        }
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "tests::failed_link_fails_when_sigchld_is_ignored",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1");
+        // SAFETY: signal is async-signal-safe.
+        unsafe {
+            command.pre_exec(|| {
+                libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+                Ok(())
+            });
+        }
+        assert_eq!(command.status().unwrap().code(), Some(3));
+    }
 }
