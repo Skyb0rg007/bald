@@ -264,6 +264,12 @@ pub struct PeOptions {
     pub safe_seh: bool,
     /// A COFF symbol table at the end of the image, as GNU ld writes one.
     pub coff_symbols: bool,
+    /// GNU `-x`: that table without the inputs' local symbols.
+    pub discard_local_symbols: bool,
+    /// GNU `--retain-symbols-file`: the only names that table lists.
+    pub retain_symbols: Option<Vec<Vec<u8>>>,
+    /// GNU `-N`: `.text` writable.
+    pub writable_text: bool,
     /// Define GNU ld's PE script and emulation symbols (see
     /// `bald_pe_gnu_symbols`).
     pub gnu_symbols: bool,
@@ -365,6 +371,9 @@ impl Default for PeOptions {
             call_graph_order: Vec::new(),
             safe_seh: false,
             coff_symbols: false,
+            discard_local_symbols: false,
+            retain_symbols: None,
+            writable_text: false,
             gnu_symbols: false,
             no_seh: false,
             guard_cf: false,

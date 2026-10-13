@@ -35,17 +35,30 @@ pub struct Inputs<'a> {
     /// lld-link's table: the linker's own symbols only where an input
     /// refers to them (it lists the symbols of its input files).
     pub referenced_only: bool,
+    /// GNU `-x`: no local (static) symbols.
+    pub discard_locals: bool,
+    /// GNU `--retain-symbols-file`: only these names.
+    pub retain: Option<&'a [Vec<u8>]>,
 }
 
 /// Symbol records being written, with their string table.
-struct Table {
+struct Table<'a> {
     records: Vec<u8>,
     strings: Vec<u8>,
     count: u32,
+    /// `--retain-symbols-file`'s names; the rest are left out.
+    retain: Option<FxHashSet<&'a [u8]>>,
 }
 
-impl Table {
+impl Table<'_> {
     fn push(&mut self, name: &[u8], value: u64, section: i16, kind: u16, class: u8) {
+        if self
+            .retain
+            .as_ref()
+            .is_some_and(|keep| !keep.contains(name))
+        {
+            return;
+        }
         let mut record = [0u8; 18];
         if name.len() <= 8 {
             record[..name.len()].copy_from_slice(name);
@@ -79,6 +92,7 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>) {
         records: Vec::new(),
         strings: vec![0u8; 4],
         count: 0,
+        retain: (inputs.retain).map(|names| names.iter().map(Vec::as_slice).collect()),
     };
     if inputs.symbols {
         symbols(inputs, &mut table);
@@ -87,6 +101,7 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>) {
         records,
         mut strings,
         count,
+        ..
     } = table;
     let long_names: Vec<usize> = (0..inputs.order.len())
         .filter(|&k| inputs.outsecs[inputs.order[k].index()].name.len() > 8)
@@ -118,7 +133,7 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>) {
 
 /// The inputs' named symbols where they stand in the image, then the
 /// linker's: its own definitions, absolute values and import entries.
-fn symbols(inputs: &Inputs<'_>, table: &mut Table) {
+fn symbols(inputs: &Inputs<'_>, table: &mut Table<'_>) {
     const IMAGE_SYM_ABSOLUTE: i16 = -1;
     const FUNCTION: u16 = 0x20;
     let mut listed: FxHashSet<&[u8]> = FxHashSet::default();
@@ -132,7 +147,8 @@ fn symbols(inputs: &Inputs<'_>, table: &mut Table) {
             // Section symbols, labels and compiler temporaries start with
             // `.` or `$`. Auxiliary records are not copied.
             if symbol.section_number <= 0
-                || !(class == IMAGE_SYM_CLASS_EXTERNAL || class == IMAGE_SYM_CLASS_STATIC)
+                || !(class == IMAGE_SYM_CLASS_EXTERNAL
+                    || class == IMAGE_SYM_CLASS_STATIC && !inputs.discard_locals)
             {
                 continue;
             }

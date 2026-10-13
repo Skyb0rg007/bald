@@ -981,6 +981,65 @@ fn gnu_build_id_writes_a_codeview_record() {
     );
 }
 
+/// GNU ld's `-x` leaves the inputs' local symbols out of the COFF symbol
+/// table, `--retain-symbols-file` lists only the names it holds, and `-N`
+/// makes `.text` writable.
+#[test]
+fn gnu_discard_retain_and_omagic_apply_to_pe() {
+    if !tools() || !has("llvm-nm") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "m.c",
+        "static int __attribute__((noinline, used)) local(int x) { return x * 7; }\n\
+         int global(int x) { return local(x); }\n\
+         int start(void) { return global(6); }\n",
+        &["-O1"],
+    );
+    fs::write(t.path("keep.txt"), "global\n").unwrap();
+    let image = t.path("x.exe");
+    let link = |flags: &[&str]| {
+        run(bald("start", &image)
+            .args(["-m", "i386pep"])
+            .args(flags)
+            .arg(&object));
+        run(Command::new("llvm-nm").arg(&image))
+    };
+    let named = |symbols: &str, name: &str| {
+        (symbols.lines()).any(|line| line.split_whitespace().last() == Some(name))
+    };
+    let symbols = link(&[]);
+    assert!(
+        named(&symbols, "local") && named(&symbols, "start"),
+        "{symbols}"
+    );
+    for flag in ["-x", "--discard-all"] {
+        let symbols = link(&[flag]);
+        assert!(
+            !named(&symbols, "local") && named(&symbols, "global") && named(&symbols, "start"),
+            "{flag}: {symbols}"
+        );
+    }
+    let keep = format!("--retain-symbols-file={}", t.path("keep.txt").display());
+    let symbols = link(&[&keep]);
+    assert_eq!(symbols.lines().count(), 1, "{symbols}");
+    assert!(named(&symbols, "global"), "{symbols}");
+    let text_flags = |flags: &[&str]| {
+        link(flags);
+        let sections = readobj(&["--sections"], &image);
+        let text = sections.split("Name: .text").nth(1).unwrap().to_owned();
+        text.split("Section {")
+            .next()
+            .unwrap()
+            .contains("IMAGE_SCN_MEM_WRITE")
+    };
+    assert!(!text_flags(&[]));
+    assert!(text_flags(&["-N"]) && text_flags(&["--omagic"]));
+}
+
 /// An incremental relink stamps the `SOURCE_DATE_EPOCH` it runs under, as a
 /// full link would: unchanged inputs and an in-place edit alike.
 #[test]

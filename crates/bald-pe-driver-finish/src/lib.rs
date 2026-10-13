@@ -54,6 +54,9 @@ pub fn finish<'link>(
         strip_all,
         inputs,
         gnu_build_id,
+        discard_locals,
+        retain_symbols,
+        omagic,
         ..
     } = request;
     let LoadedInputs {
@@ -306,6 +309,11 @@ pub fn finish<'link>(
         } else {
             !strip_all
         },
+        discard_local_symbols: !pe_args.lld_link && discard_locals,
+        retain_symbols: retain_symbols
+            .filter(|_| !pe_args.lld_link)
+            .map(<[_]>::to_vec),
+        writable_text: !pe_args.lld_link && omagic,
         no_seh: i386 && pe_args.no_seh,
         guard_longjmp: pe_args.guard_longjmp,
         guard_ehcont: pe_args.guard_ehcont,

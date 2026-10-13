@@ -85,6 +85,11 @@ pub struct LinkRequest<'view, 'arg> {
     /// GNU `--build-id`: a CodeView record without a PDB, as GNU ld writes
     /// it; the GUID the style fixes (`0x<hex>`, `uuid`), else a hash.
     pub gnu_build_id: Option<Option<[u8; 16]>>,
+    /// GNU `-x`, `--retain-symbols-file` and `-N`: no local symbols in the
+    /// COFF symbol table, only the listed names in it, a writable `.text`.
+    pub discard_locals: bool,
+    pub retain_symbols: Option<&'view [Vec<u8>]>,
+    pub omagic: bool,
 }
 
 impl<'view> LinkRequest<'view, '_> {

@@ -1401,7 +1401,10 @@ image ends with a COFF symbol table, so `nm`, `addr2line` and gdb read the
 image as they read GNU ld's (gdb resolves the same lines and breakpoints):
 the inputs' named function and data symbols (an external one only where
 resolution chose it), then the linker's own definitions, import thunks and
-`__imp_` slots. `-S` drops the DWARF, `-s` the symbol table too.
+`__imp_` slots. `-S` drops the DWARF, `-s` the symbol table too; `-x`
+leaves the local symbols out of it and `--retain-symbols-file` keeps only
+the names listed, as in GNU ld. GNU `-N` makes `.text` writable, as GNU
+ld's PE emulation does.
 lld-link-style links apply `/DEBUG` values in order, as lld-link does:
 `/DEBUG` (`FULL`, `GHASH`, `NOGHASH`; `FASTLINK` warns and means `FULL`)
 writes a PDB and keeps the DWARF, `DWARF` keeps the DWARF and writes the

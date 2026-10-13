@@ -175,6 +175,14 @@ fn link_output<'a>(
         )
     };
     phase("pe-sections");
+    // GNU ld's `-N`: a `.text` the program may write.
+    if opts.writable_text {
+        for section in &mut prepared.outsecs {
+            if section.name == b".text" {
+                section.chars |= bald_coff_types::IMAGE_SCN_MEM_WRITE;
+            }
+        }
+    }
     let mut security = security::reserve(objects, &mut prepared, opts)?;
     let pseudo_relocs = pseudo_reloc::reserve(objects, &mut prepared, opts)?;
     if opts.incremental
@@ -369,6 +377,8 @@ fn link_output<'a>(
             import_thunks: &import_addresses.thunks,
             symbols: opts.coff_symbols,
             referenced_only: !opts.gnu_symbols,
+            discard_locals: opts.discard_local_symbols,
+            retain: opts.retain_symbols.as_deref(),
         },
     );
     image::finish(&mut file, opts, &prepared, &symbols, &mut warnings);

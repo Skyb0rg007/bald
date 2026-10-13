@@ -57,6 +57,9 @@ impl NativeBackend for Backend {
             defsyms: &args.elf.dynamic.defsyms,
             defsym_aliases: &args.elf.dynamic.defsym_aliases,
             gnu_build_id: args.elf.layout.build_id.as_ref().map(gnu_build_id_guid),
+            discard_locals: args.common.discard_locals,
+            retain_symbols: args.elf.linking.retain_symbols.as_deref(),
+            omagic: args.elf.layout.magic == bald_args_elf::Magic::OMagic,
         };
         // `--defsym name=expr` (or a name defined twice) is a script
         // assignment, which a PE link cannot evaluate.
