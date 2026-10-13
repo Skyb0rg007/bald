@@ -1684,6 +1684,46 @@ fn linker_script_inserts_into_a_later_full_script() {
     assert!(!out.status.success());
 }
 
+/// An INSERT script may place its sections in the MEMORY regions and PHDRS
+/// segments of the full script read after it, as GNU ld and lld allow; read
+/// without one, its `:segment` has no PHDRS command to name.
+#[test]
+fn linker_script_insert_uses_a_later_scripts_phdrs() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "insm.s",
+        ".globl _start\n_start: ret\n.data\n.quad 1\n.section .foo,\"ax\"\nnop\n",
+        &[],
+    );
+    let insert = write_file(
+        &t,
+        "insm.ld",
+        "SECTIONS { .foo : { *(.foo) } > ROM :text } INSERT AFTER .text;\n",
+    );
+    let full = write_file(
+        &t,
+        "fullm.ld",
+        "MEMORY { ROM (rx) : ORIGIN = 0x10000, LENGTH = 64K\n\
+         RAM (rw) : ORIGIN = 0x80000, LENGTH = 64K }\n\
+         PHDRS { text PT_LOAD; data PT_LOAD; }\n\
+         SECTIONS { .text : { *(.text) } > ROM :text\n\
+         .data : { *(.data) } > RAM :data }\n",
+    );
+    let (insert, full) = (insert.to_str().unwrap(), full.to_str().unwrap());
+    let exe = t.link_ok(&["-T", insert, "-T", full]);
+    let secs = section_table(&exe);
+    assert_eq!(find(&secs, ".text").1, 0x10000, "{secs:?}");
+    assert_eq!(find(&secs, ".foo").1, 0x10001, "{secs:?}");
+    assert_eq!(find(&secs, ".data").1, 0x80000, "{secs:?}");
+    let (_, out) = t.link(&["-T", insert]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("needs a PHDRS command"), "{stderr}");
+}
+
 /// Every allocated note must be inside a PT_NOTE: at runtime notes are
 /// reachable only through the program headers.
 #[test]

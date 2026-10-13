@@ -258,6 +258,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         sections.set_common_page_size(size);
     }
     bald_args_script::apply_address_overrides(state);
+    bald_args_script::check_insert_phdrs(state.script.script_sections.as_ref())?;
     match (
         state.elf_link.orphan_handling,
         state.script.script_sections.as_mut(),

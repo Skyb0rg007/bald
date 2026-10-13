@@ -28,6 +28,12 @@ impl Acc {
                     if name == "NONE" && !declared {
                         continue;
                     }
+                    // An INSERT script may name the segments of a full
+                    // script read after it; the arguments check the
+                    // script that is left without one.
+                    if self.phdrs.is_empty() && !self.inserts.is_empty() {
+                        continue;
+                    }
                     if self.phdrs.is_empty() {
                         return Err(format!(
                             "{}: `:{name}` needs a PHDRS command declaring the segments",

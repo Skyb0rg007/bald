@@ -862,6 +862,26 @@ fn retarget_named_file(sections: &mut Sections, name: &str, path: &str) {
     }
 }
 
+/// An INSERT script with no full script after it to declare its segments:
+/// a `:name` there has no PHDRS command to name (the parser left this
+/// check to the end of the command line).
+pub fn check_insert_phdrs(sections: Option<&Sections>) -> Result<()> {
+    let Some(sections) = sections.filter(|sections| sections.phdrs().is_empty()) else {
+        return Ok(());
+    };
+    for command in &sections.commands {
+        if let Command::Output(os) = command
+            && let Some(name) = os.phdrs.iter().find(|name| *name != "NONE")
+        {
+            bail!(
+                "{}: `:{name}` needs a PHDRS command declaring the segments",
+                os.name
+            );
+        }
+    }
+    Ok(())
+}
+
 /// The whole command line's addresses, for the script it ended with.
 pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
     if let Some(sections) = state.script.script_sections.as_mut() {

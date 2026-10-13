@@ -460,7 +460,8 @@ their own sections below.
   once per PLT ABI; as ld does for the secure PLT, the first pair is kept). `INSERT AFTER/BEFORE` adds sections to bald's default layout;
   each INSERT moves the commands since the previous one, in one script or
   across several `-T` scripts, as in GNU ld. INSERT scripts ahead of a
-  script with a full `SECTIONS` command insert into its layout instead.
+  script with a full `SECTIONS` command insert into its layout instead,
+  and may name its `MEMORY` regions and `PHDRS` segments.
 - A file an input description names without wildcards (`foo.o(.text)`) is
   loaded when the command line lacks it, found as named or in the `-L`
   directories, with the input modes in force at the end of the command line, as
