@@ -722,10 +722,25 @@ pub const R_AARCH64_TLSGD_MOVW_G0_NC: u32 = 516;
 pub const R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21: u32 = 541;
 pub const R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC: u32 = 542;
 // TLS local-exec: the TP-relative offset is a link-time constant patched
-// directly into ADD immediates (hi/lo 12-bit halves).
+// directly into MOVZ/MOVK, ADD or load/store immediates.
+pub const R_AARCH64_TLSLE_MOVW_TPREL_G2: u32 = 544;
+pub const R_AARCH64_TLSLE_MOVW_TPREL_G1: u32 = 545;
+pub const R_AARCH64_TLSLE_MOVW_TPREL_G1_NC: u32 = 546;
+pub const R_AARCH64_TLSLE_MOVW_TPREL_G0: u32 = 547;
+pub const R_AARCH64_TLSLE_MOVW_TPREL_G0_NC: u32 = 548;
 pub const R_AARCH64_TLSLE_ADD_TPREL_HI12: u32 = 549;
 pub const R_AARCH64_TLSLE_ADD_TPREL_LO12: u32 = 550;
 pub const R_AARCH64_TLSLE_ADD_TPREL_LO12_NC: u32 = 551;
+pub const R_AARCH64_TLSLE_LDST8_TPREL_LO12: u32 = 552;
+pub const R_AARCH64_TLSLE_LDST8_TPREL_LO12_NC: u32 = 553;
+pub const R_AARCH64_TLSLE_LDST16_TPREL_LO12: u32 = 554;
+pub const R_AARCH64_TLSLE_LDST16_TPREL_LO12_NC: u32 = 555;
+pub const R_AARCH64_TLSLE_LDST32_TPREL_LO12: u32 = 556;
+pub const R_AARCH64_TLSLE_LDST32_TPREL_LO12_NC: u32 = 557;
+pub const R_AARCH64_TLSLE_LDST64_TPREL_LO12: u32 = 558;
+pub const R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC: u32 = 559;
+pub const R_AARCH64_TLSLE_LDST128_TPREL_LO12: u32 = 570;
+pub const R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC: u32 = 571;
 // TLS general-dynamic via TLSDESC: an adrp/ldr/add/blr sequence that loads
 // a 16-byte descriptor's address, kept in shared objects and relaxed to
 // initial- or local-exec in executables.

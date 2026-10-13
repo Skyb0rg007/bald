@@ -17,9 +17,9 @@ use bald_elf_types::{
     R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12,
     R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21,
     R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
-    R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, R_AARCH64_TLSLE_ADD_TPREL_HI12,
-    R_AARCH64_TLSLE_ADD_TPREL_LO12, R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TSTBR14,
-    SHF_WRITE,
+    R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC,
+    R_AARCH64_TLSLE_LDST128_TPREL_LO12, R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC,
+    R_AARCH64_TLSLE_MOVW_TPREL_G2, R_AARCH64_TSTBR14, SHF_WRITE,
 };
 use bald_input_types::{FileId, ObjectFile, SymbolId};
 use bald_layout_placement::Placement;
@@ -225,10 +225,11 @@ impl RelocScan for Aarch64 {
                 out.import(dso, ImportKind::Direct);
             }
             // Local-exec TLS: the thread pointer offset is fixed only in
-            // the executable.
-            R_AARCH64_TLSLE_ADD_TPREL_HI12
-            | R_AARCH64_TLSLE_ADD_TPREL_LO12
-            | R_AARCH64_TLSLE_ADD_TPREL_LO12_NC
+            // the executable. The range is every MOVW, ADD and LDST form but
+            // the 128-bit loads, numbered apart.
+            R_AARCH64_TLSLE_MOVW_TPREL_G2..=R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC
+            | R_AARCH64_TLSLE_LDST128_TPREL_LO12
+            | R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC
                 if shared =>
             {
                 return Err(pic_error(
@@ -239,9 +240,9 @@ impl RelocScan for Aarch64 {
                     "cannot be used in a shared library",
                 ));
             }
-            R_AARCH64_TLSLE_ADD_TPREL_HI12
-            | R_AARCH64_TLSLE_ADD_TPREL_LO12
-            | R_AARCH64_TLSLE_ADD_TPREL_LO12_NC => s.local_exec(rtype_name)?,
+            R_AARCH64_TLSLE_MOVW_TPREL_G2..=R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC
+            | R_AARCH64_TLSLE_LDST128_TPREL_LO12
+            | R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC => s.local_exec(rtype_name)?,
             R_AARCH64_NONE
             | R_AARCH64_PREL64
             | R_AARCH64_PREL32
