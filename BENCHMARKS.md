@@ -463,6 +463,13 @@ with simultaneous 95% bounds and A/A equivalence controls.
 
 ### ELF cross-links on macOS
 
+A [2026-10-13 M4 screening refresh](scripts/results/elf-macos-m4-2026-10-13/README.md)
+compares the current plain release Bald build with Homebrew Mold 2.41.0
+and LLD 23.1.0 on x86-64 and AArch64 synthetic corpora. Across static,
+PIE and shared links, Mold/Bald is 2.45–2.84 and LLD/Bald is 2.13–2.81.
+This is a screening result with console summaries, not the canonical
+scorecard. The tables below retain the earlier macOS campaign.
+
 Homebrew Mold 2.41 has no Mach-O backend but runs on macOS as an ELF
 cross-linker. `scripts/bench-cross-elf.py`, same host, 11 rounds of fresh
 `--no-fork` links with `BALD_CACHE=0` and default thread policies. Synthetic
