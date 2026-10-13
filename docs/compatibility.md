@@ -75,7 +75,11 @@ their own sections below.
   dropped whole; a `__start_`/`__stop_` reference keeps its sections only
   from a kept section, as in GNU ld), IFUNC/IRELATIVE, `.eh_frame`
   rebuild and `.eh_frame_hdr` (by default; under a replacing script only
-  with `--eh-frame-hdr`, as in ld). `.eh_frame` always ends in one zero
+  with `--eh-frame-hdr`, as in ld). Unlike GNU ld, whose default is
+  `--ld-generated-unwind-info`, bald writes no `.eh_frame` FDEs for the PLT
+  or other linker-made code, as lld does not (the option is accepted, and
+  the x86-64 `.sframe` does describe the PLT): an unwinder stepping through
+  a PLT stub finds no CFI there. `.eh_frame` always ends in one zero
   terminator, as mold writes it, even without `crtend.o` to supply one.
   On every target an absolute personality or LSDA pointer to an import
   (non-PIC code's CIE) gets a canonical PLT entry or copy in an executable.

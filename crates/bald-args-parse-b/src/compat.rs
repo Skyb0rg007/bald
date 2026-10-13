@@ -25,10 +25,15 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // threshold on architectures with no small data, the driver's own
         // -fuse-ld/-flto leaking through, debug flags ld also ignores.
         | "-g" | "-Qy"
-        | "--ld-generated-unwind-info" | "--map-whole-files" | "--no-map-whole-files"
+        | "--map-whole-files" | "--no-map-whole-files"
         | "--no-ctf-variables"
         | "--no-print-map-locals"
         | "--no-print-map-discarded" => {}
+        // GNU ld's default, which bald does not follow: it writes no
+        // `.eh_frame` FDEs for the PLT (as lld, whose PLT has none either;
+        // the x86-64 `.sframe` does describe it). Accepted for the command
+        // lines that spell the default out; docs/compatibility.md says so.
+        "--ld-generated-unwind-info" => {}
         s if s.starts_with("--max-cache-size=")
             || s.starts_with("-flto")
             || s.starts_with("-fuse-ld=")
