@@ -470,7 +470,7 @@ pub fn finish<'link>(
     if let Some(path) = &pe_args.output_def {
         bald_output_io::write_artifact(
             path,
-            &definition_file(&opts.dll_name, &linked.exports),
+            &definition_file(dll.then_some(opts.dll_name.as_str()), &linked.exports),
             output_transaction,
         )
         .with_context(|| format!("cannot create definition file {}", path.display()))?;

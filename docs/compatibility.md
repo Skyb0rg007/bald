@@ -1256,7 +1256,9 @@ ones, from COFF objects, import libraries and static archives.
   which rustc emits for MinGW targets. Explicit exports override filters. Archive
   filtering covers regular and thin archives; LLVM bitcode selected from an
   excluded archive is rejected because LTO loses its source identity (use
-  symbol exclusions or explicit exports).
+  symbol exclusions or explicit exports). On an executable, as in GNU ld
+  and lld's MinGW driver, it gives the image an export table of its own
+  symbols, and `--output-def` lists them without a `LIBRARY` line.
 - `--output-def` and `--out-implib` write a definition file and a
   short-import library. `/EXPORT:public=target,@ordinal` keeps sparse
   ordinals; `NONAME` exports bind by ordinal; `DATA`/`PRIVATE` carry into the

@@ -57,9 +57,6 @@ pub fn load<'link>(
     // have no entry point; an executable defaults to the CRT entry. Compute
     // this before archive extraction because an entry living in a library is
     // itself a reachability root even when no relocation names it.
-    if !dll && (pe_args.output_def.is_some() || pe_args.export_all_symbols) {
-        bail!("--output-def and --export-all-symbols require -shared/--dll");
-    }
     let mut warnings = Vec::new();
     let side_outputs = request.side_outputs();
     for (i, side) in side_outputs.iter().enumerate() {

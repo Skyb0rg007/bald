@@ -296,3 +296,40 @@ fn undefined_wrap_and_defsym_options_apply_to_pe() {
         );
     }
 }
+
+/// `--export-all-symbols` and `--output-def` on an executable, as GNU ld
+/// and lld's MinGW driver take them: the image exports its own symbols
+/// (the CRT's excluded) for plugins to find, and the definition file lists
+/// them without a LIBRARY line.
+#[test]
+fn executables_export_all_symbols() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    if !have(gcc) {
+        return;
+    }
+    let t = P::new();
+    compile(
+        &t,
+        gcc,
+        "m.c",
+        "#include <stdio.h>\n#include <windows.h>\nint plugin_api(void) { return 7; }\n\
+         int main() { printf(\"%d\\n\", GetProcAddress(GetModuleHandleA(0), \"plugin_api\") != 0);\n\
+         return 0; }\n",
+        &[],
+    );
+    run(&mut gcc_bald(
+        gcc,
+        t.dir.path(),
+        &[
+            "m.o",
+            "-Wl,--export-all-symbols,--output-def,m.def",
+            "-o",
+            "m.exe",
+        ],
+    ));
+    assert_eq!(output(&t, "m.exe"), "1\r\n");
+    assert_eq!(
+        std::fs::read_to_string(t.path("m.def")).unwrap(),
+        "EXPORTS\n  main @1\n  plugin_api @2\n"
+    );
+}
