@@ -226,7 +226,9 @@ their own sections below.
   overrides behave as with GNU ld). `-Bsymbolic`/`-Bsymbolic-functions`
   (DF_SYMBOLIC) bind directly; `-Bsymbolic-non-weak[-functions]` leave weak
   definitions interposable, and `-Bno-symbolic` cancels an earlier one (the
-  last wins, as in lld).
+  last wins, as in lld). The `-functions` forms bind only STT_FUNC, as in
+  lld: an IFUNC stays interposable and is exported as an IFUNC, so its
+  address agrees across modules (GNU ld binds it directly).
 - Dynamic lists: `--dynamic-list`, `--dynamic-list-data`,
   `--dynamic-list-cpp-new`, `--dynamic-list-cpp-typeinfo`,
   `--export-dynamic-symbol[-list]`. A library binds unlisted exports directly

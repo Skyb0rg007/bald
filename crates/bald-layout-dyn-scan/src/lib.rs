@@ -449,6 +449,11 @@ pub fn scan_prepare(
         bsymbolic,
         bald_args_elf::Bsymbolic::NonWeak | bald_args_elf::Bsymbolic::NonWeakFunctions
     );
+    let ifunc_interposable = dynamic_list.is_none()
+        && matches!(
+            bsymbolic,
+            bald_args_elf::Bsymbolic::Functions | bald_args_elf::Bsymbolic::NonWeakFunctions
+        );
     let listed = |gidx: GlobalId, is_data: bool| {
         (dynamic_data && is_data)
             || dynamic_list
@@ -476,9 +481,13 @@ pub fn scan_prepare(
             // An IFUNC is interposable like any default-visibility export, as
             // in GNU ld: the library reaches it through its GOT and exports
             // the resolver; only a protected one binds here.
-            let _ = is_ifunc;
             if is_protected {
                 return false;
+            }
+            // -Bsymbolic-functions binds STT_FUNC only, as in lld: an IFUNC
+            // stays interposable so its address is the same in every module.
+            if is_ifunc && ifunc_interposable {
+                return true;
             }
             // --dynamic-list-data names data symbols, which is STT_OBJECT and
             // COMMON — not merely "everything that is not a function".
