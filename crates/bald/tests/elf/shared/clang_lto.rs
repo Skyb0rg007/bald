@@ -603,3 +603,39 @@ fn foreign_target_bitcode_is_refused_before_codegen() {
         assert!(left.is_empty(), "{target}: left {left:?}");
     }
 }
+
+#[test]
+fn gcc_ir_offered_to_llvmgold_names_the_plugin_it_needs() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+    // clang hands bald LLVMgold, which declines GCC's IR: the error names
+    // what would compile it, not a missing LTO capability.
+    let t = TestDir::new();
+    let gcc_ir = compile_with(
+        &t,
+        "gcc",
+        &["-flto"],
+        "gcc-ir.c",
+        "int main(void){return 0;}\n",
+    );
+    let output = Command::new("clang")
+        .arg(format!("--ld-path={}", bald_executable().display()))
+        .arg("-flto")
+        .arg(&gcc_ir)
+        .arg("-o")
+        .arg(t.path("gcc-ir.out"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("liblto_plugin") && !stderr.contains("does not run LTO"),
+        "{stderr}"
+    );
+}
