@@ -178,6 +178,11 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         t => t,
                     };
                     let si = SymbolId::from_u32(rela.sym()).index();
+                    // Non-alloc (debug) relocations are exempt from parse-time
+                    // symbol validation; check here.
+                    if si >= obj.symbols.len() {
+                        anyhow::bail!("{}: relocation references bad symbol index {si}", obj.name);
+                    }
                     // A non-allocated section's reference to a discarded
                     // section is cleared, and its record made NONE, as ld
                     // does; a global counts once nothing else defined it.

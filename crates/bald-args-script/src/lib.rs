@@ -16,6 +16,16 @@ fn chroot<'p, P: AsRef<Path> + ?Sized>(
     bald_chroot::resolve(root, path.as_ref())
 }
 
+/// Whether `-R PATH` names a `--just-symbols` file: ld's rule is one stat,
+/// an existing file is, anything else is an rpath. The answer folds into
+/// `aux_hash`, so creating or removing the file must not reuse a relink
+/// that took the other meaning.
+pub fn r_is_just_symbols(root: Option<&Path>, path: &str, aux_hash: &mut u64) -> bool {
+    let file = chroot(root, path).is_file();
+    *aux_hash = aux_hash.rotate_left(13) ^ fnv1a(path.as_bytes()) ^ u64::from(file);
+    file
+}
+
 pub fn read_symbol_list(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,
@@ -68,6 +78,8 @@ pub fn read_remap_file(
 
 pub struct LinkerScriptState<'a, 'arg> {
     pub sections: &'a mut Option<bald_script_sections::Sections>,
+    /// The INSERT scripts `sections` came from, which another joins.
+    pub insert_text: &'a mut String,
     pub entry: &'a mut Option<String>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
     pub aux_hash: &'a mut u64,
@@ -179,8 +191,26 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         included.borrow_mut().push(fnv1a(text.as_bytes()));
         Ok(text)
     };
-    let script = bald_script::parse_linking(&text, Some(&load), state.linker_version)
+    let mut script = bald_script::parse_linking(&text, Some(&load), state.linker_version)
         .with_context(|| format!("failed to parse linker script {path}"))?;
+    let inserting = |sections: &bald_script_sections::Sections| {
+        sections
+            .insert()
+            .is_some_and(|insert| !insert.section.is_empty())
+    };
+    let mut text = text;
+    if !state.insert_text.is_empty()
+        && state.sections.as_ref().is_some_and(inserting)
+        && script.sections.as_ref().is_some_and(inserting)
+    {
+        // GNU ld applies each script's INSERTs in turn: the scripts read
+        // as one, each INSERT moving the commands since the last.
+        text = format!("{}\n{text}", state.insert_text);
+        let joined = bald_script::parse_linking(&text, Some(&load), state.linker_version)
+            .with_context(|| format!("failed to parse linker script {path}"))?;
+        script.sections = joined.sections;
+        *state.sections = None;
+    }
     state.aux_files.extend(included_files.into_inner());
     for h in included.into_inner() {
         *state.aux_hash = state.aux_hash.rotate_left(9) ^ h;
@@ -190,6 +220,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         if state.sections.is_some() {
             bail!("{path}: a second linker script with a SECTIONS command");
         }
+        *state.insert_text = if inserting(&new) { text } else { String::new() };
         *state.sections = Some(new);
     }
     if let Some(e) = script.entry {
@@ -374,7 +405,7 @@ pub fn ordered_defsym_assignments(
         *sections = Some(Sections::from_parsed(
             Vec::new(),
             Vec::new(),
-            None,
+            Vec::new(),
             vec![],
             vec![],
             vec![],
@@ -453,8 +484,9 @@ fn append_assignments(sections: &mut Option<Sections>, assigns: Vec<Assign>) -> 
         let insert = bald_script_decls::Insert {
             after: true,
             section: String::new(),
+            end: 0,
         };
-        Sections::from_parsed(Vec::new(), Vec::new(), Some(insert), vec![], vec![], vec![])
+        Sections::from_parsed(Vec::new(), Vec::new(), vec![insert], vec![], vec![], vec![])
     });
     let ids = sections.commands.iter().flat_map(|command| match command {
         Command::Assign(assign) => vec![assign.id.get()],
@@ -548,7 +580,12 @@ pub fn apply_implicit_scripts(
     if append_assignments(&mut sections, assigns) {
         elf.script.defsyms_only = true;
         let starts = &elf.layout.section_start;
-        set_address_overrides(sections.as_mut().unwrap(), starts, common.image_base);
+        set_address_overrides(
+            sections.as_mut().unwrap(),
+            starts,
+            common.image_base,
+            &elf.layout.control,
+        );
     }
     elf.script.script_sections = sections.map(std::sync::Arc::new);
     Ok(())
@@ -583,13 +620,20 @@ fn replace_layout(
         layout = wrapped.unwrap_or_else(|| unreachable!());
     }
     elf.script.defsyms_only = false;
-    if layout.insert.is_none() && only_adds_sections(&layout) {
-        layout.insert = Some(bald_script_decls::Insert {
+    if layout.inserts.is_empty() && only_adds_sections(&layout) {
+        layout.inserts.push(bald_script_decls::Insert {
             after: true,
             section: String::new(),
+            end: layout.commands.len(),
         });
     }
-    set_address_overrides(&mut layout, &elf.layout.section_start, common.image_base);
+    let control = &elf.layout.control;
+    set_address_overrides(
+        &mut layout,
+        &elf.layout.section_start,
+        common.image_base,
+        control,
+    );
     if elf.linking.orphan_handling == bald_args_elf::OrphanHandling::Discard {
         layout.set_discard_orphans();
     }
@@ -691,18 +735,34 @@ pub fn load_named_files_first(
     }
 }
 
+/// The whole command line's addresses, for the script it ended with.
+pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
+    if let Some(sections) = state.script.script_sections.as_mut() {
+        let starts = &state.elf_layout.section_start;
+        let control = &state.elf_layout.control;
+        set_address_overrides(sections, starts, state.common.image_base, control);
+    }
+}
+
 /// `-Ttext=` and its kin place their section in a script's layout too, as
 /// ld's address statements do, and name a segment `SEGMENT_START` reads;
-/// `-Ttext-segment=` is that segment for "text-segment".
+/// `-Ttext-segment=` is that segment for "text-segment", and
+/// `-Trodata-segment=`/`-Tldata-segment=` for theirs.
 pub fn set_address_overrides(
     sections: &mut bald_script_sections::Sections,
     starts: &[(String, u64)],
     image_base: Option<u64>,
+    control: &bald_layout_control::LayoutControl,
 ) {
+    let named = [
+        ("text-segment", image_base),
+        ("rodata-segment", control.rodata_segment),
+        ("ldata-segment", control.ldata_segment),
+    ];
     let segments = (starts.iter())
         .filter(|(name, _)| matches!(name.as_str(), ".text" | ".data" | ".bss"))
         .map(|(name, address)| (name[1..].to_string(), *address))
-        .chain(image_base.map(|address| ("text-segment".to_string(), address)))
+        .chain((named.into_iter()).filter_map(|(name, address)| Some((name.to_string(), address?))))
         .collect();
     sections.set_overrides(bald_script_decls::AddressOverrides {
         sections: starts.to_vec(),

@@ -4,6 +4,7 @@ use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_MOVW_UABS_G0, R_AARCH64_MOVW_UABS_G0_NC,
     R_AARCH64_MOVW_UABS_G1, R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2,
     R_AARCH64_MOVW_UABS_G2_NC, R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64,
+    R_AARCH64_TLSLE_MOVW_TPREL_G0, R_AARCH64_TLSLE_MOVW_TPREL_G0_NC, R_AARCH64_TLSLE_MOVW_TPREL_G1,
 };
 
 fn input(rtype: u32, value: i64) -> ApplyInput {
@@ -103,5 +104,30 @@ fn checked_movw_uabs_forms_reject_values_beyond_their_group() {
                 assert_eq!(run(checked).unwrap(), insn);
             }
         }
+    }
+}
+
+#[test]
+fn checked_tprel_movw_picks_movz_or_movn_by_sign() {
+    let err = |s: &str| anyhow::anyhow!(s.to_owned());
+    // movn x0, #0 and movk x0, #0: what the assembler writes.
+    let (movn, movk) = (0x9280_0000u32, 0xf280_0000u32);
+    for (rtype, insn, value, want) in [
+        (R_AARCH64_TLSLE_MOVW_TPREL_G0, movn, 0x1234, 0xd282_4680),
+        (R_AARCH64_TLSLE_MOVW_TPREL_G0, movn, -0x10, 0x9280_01e0),
+        (R_AARCH64_TLSLE_MOVW_TPREL_G1, movn, -0x1_0000, 0x9280_0000),
+        (R_AARCH64_TLSLE_MOVW_TPREL_G0_NC, movk, -0x10, 0xf29f_fe00),
+    ] {
+        let mut bytes = insn.to_le_bytes();
+        apply::<false>(&mut bytes, input(rtype, value), &err).unwrap();
+        assert_eq!(u32::from_le_bytes(bytes), want, "{rtype} {value:#x}");
+    }
+    for (rtype, value) in [
+        (R_AARCH64_TLSLE_MOVW_TPREL_G0, 0x1_0000),
+        (R_AARCH64_TLSLE_MOVW_TPREL_G0, -0x1_0001),
+        (R_AARCH64_TLSLE_MOVW_TPREL_G1, 1 << 32),
+    ] {
+        let mut bytes = movn.to_le_bytes();
+        assert!(apply::<false>(&mut bytes, input(rtype, value), &err).is_err());
     }
 }

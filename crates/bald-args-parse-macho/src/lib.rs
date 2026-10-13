@@ -172,6 +172,11 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let seg = next(arg)?.to_string();
             let sect = next(arg)?.to_string();
             let path = PathBuf::from(next(arg)?);
+            // Its bytes are the section, so the relink cache must see an
+            // edit. They are read again when the section is built, where
+            // an unreadable file fails.
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            state.common.aux_hash = state.common.aux_hash.rotate_left(15) ^ fnv1a(&bytes);
             state.macho.sectcreate.push((seg, sect, path));
         }
         "-exported_symbols_list" => {

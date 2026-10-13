@@ -2,7 +2,7 @@ mod driver;
 mod elf;
 mod reporting;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use bald_args_common::{Input, InputKind};

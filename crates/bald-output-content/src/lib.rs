@@ -259,9 +259,10 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 layout.linker_contents,
             )?;
             if let Some(sframe) = layout.sframe {
-                let section = &layout.relocation.outsecs[sframe.section.index()];
+                let outsecs = layout.relocation.outsecs;
+                let section = &outsecs[sframe.section.index()];
                 let (files, values) = (copy.inputs.files, layout.relocation.values);
-                bald_sframe::write(output, &sframe.value, section, files, values)?;
+                bald_sframe::write(output, &sframe.value, section, outsecs, files, values)?;
             }
             Ok(())
         },

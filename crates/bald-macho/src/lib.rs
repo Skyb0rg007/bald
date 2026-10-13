@@ -48,7 +48,7 @@ impl NativeBackend for Backend {
             rpaths: &args.common.rpath,
             init: args.common.init.as_deref(),
             map_file: args.common.map_file.as_deref(),
-            trace: args.common.trace,
+            trace: args.common.trace != 0,
             why_load: args.macho.why_load,
             llvm_options: &args.common.llvm_options,
             options: &args.macho,

@@ -741,6 +741,44 @@ fn huge_archive_keeps_raw_members_lazy() {
     );
 }
 
+/// `-t` names each input as GNU ld 2.42 does: an archive once by its own
+/// name, and under `-t -t` each member it extracted as `(archive)member`.
+#[test]
+fn trace_names_inputs_and_extracted_members() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.compile(
+        "main.c",
+        &format!("{EXIT_HELPERS} extern int wanted(void); void _start(void) {{ exit(wanted()); }}"),
+        PLAIN,
+    );
+    let unused = t.obj("unused.c", "int unrelated(void) { return 1; }", PLAIN);
+    let used = t.obj("used.c", "int wanted(void) { return 8; }", PLAIN);
+    let archive = t.archive("liblazy.a", &[&unused, &used], "rcs");
+    let (main, archive) = (main.display(), archive.display());
+    for (flags, expected) in [
+        (&["-t"][..], format!("{main}\n{archive}\n")),
+        (
+            &["--trace", "-t"],
+            format!("{main}\n{archive}\n({archive})used.o\n"),
+        ),
+        (
+            &["-t", "-t", "--whole-archive"],
+            format!("{main}\n{archive}\n({archive})unused.o\n({archive})used.o\n"),
+        ),
+    ] {
+        let (_, output) = t.link(flags);
+        assert!(output.status.success(), "{flags:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{flags:?}"
+        );
+    }
+}
+
 #[test]
 fn archive_circular_deps_without_groups() {
     if !x86_64_host() {

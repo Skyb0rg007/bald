@@ -178,3 +178,223 @@ fn indirect_search_paths_and_dynamic_tags() {
             .arg("@response.txt"),
     );
 }
+
+/// As in GNU ld, `-l` passes over a library built for another target (an
+/// archive by its first object) and keeps searching.
+#[test]
+fn search_skips_incompatible_libraries() {
+    if !["clang", "ld.lld", "llvm-ar"].into_iter().all(available) {
+        eprintln!("skipping: ELF LLVM tools unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let compile = |name: &str, target: &str, source: &str| {
+        let src = root.join(format!("{name}.c"));
+        let obj = root.join(format!("{name}.o"));
+        std::fs::write(&src, source).unwrap();
+        success(
+            Command::new("clang")
+                .arg(format!("--target={target}"))
+                .args(["-fPIC", "-c"])
+                .arg(src)
+                .arg("-o")
+                .arg(&obj),
+        );
+        obj
+    };
+    let main = "int foo(void); void _start(void) { foo(); }";
+    let foo = "int foo(void) { return 1; }";
+    let (main32, main64) = (
+        compile("main32", "i386-linux-gnu", main),
+        compile("main64", "x86_64-linux-gnu", main),
+    );
+    let (foo32, foo64) = (
+        compile("foo32", "i386-linux-gnu", foo),
+        compile("foo64", "x86_64-linux-gnu", foo),
+    );
+    // l32 holds both kinds of 32-bit library, l64 a 64-bit archive only.
+    for directory in ["l32", "l64"] {
+        std::fs::create_dir(root.join(directory)).unwrap();
+    }
+    success(
+        Command::new("ld.lld")
+            .args(["-m", "elf_i386", "-shared", "-o"])
+            .arg(root.join("l32/libfoo.so"))
+            .arg(&foo32),
+    );
+    for (archive, object) in [("l32/libfoo.a", &foo32), ("l64/libfoo.a", &foo64)] {
+        success(
+            Command::new("llvm-ar")
+                .arg("rcs")
+                .arg(root.join(archive))
+                .arg(object),
+        );
+    }
+    let (l32, l64) = (root.join("l32"), root.join("l64"));
+    for (main, dirs, library, skipped) in [
+        (
+            &main64,
+            [&l32, &l64],
+            "-lfoo",
+            &["l32/libfoo.so", "l32/libfoo.a"][..],
+        ),
+        (&main64, [&l32, &l64], "-l:libfoo.a", &["l32/libfoo.a"]),
+        (&main32, [&l64, &l32], "-lfoo", &["l64/libfoo.a"]),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-o"])
+            .arg(root.join("out"))
+            .arg(main)
+            .args(dirs.map(|dir| format!("-L{}", dir.display())))
+            .arg(library)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{library}: {stderr}");
+        for skipped in skipped {
+            let path = root.join(skipped);
+            assert!(
+                stderr.contains(&format!(
+                    "skipping incompatible {} when searching for {library}",
+                    path.display()
+                )),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+/// A shared library named directly, or by a script, under a positional
+/// `-Bstatic` is refused as GNU ld and lld refuse it, not linked dynamically.
+#[test]
+fn bstatic_refuses_a_named_shared_library() {
+    if !["clang", "ld.lld"].into_iter().all(available) {
+        eprintln!("skipping: ELF LLVM tools unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let compile = |name: &str, source: &str| {
+        let src = root.join(format!("{name}.c"));
+        let obj = root.join(format!("{name}.o"));
+        std::fs::write(&src, source).unwrap();
+        success(
+            Command::new("clang")
+                .args(["--target=x86_64-linux-gnu", "-fPIC", "-c"])
+                .arg(src)
+                .arg("-o")
+                .arg(&obj),
+        );
+        obj
+    };
+    let main = compile("main", "int foo(void); void _start(void) { foo(); }");
+    let foo = compile("foo", "int foo(void) { return 1; }");
+    let library = root.join("libfoo.so");
+    success(
+        Command::new("ld.lld")
+            .args(["-shared", "-o"])
+            .arg(&library)
+            .arg(&foo),
+    );
+    let script = root.join("foo.ld");
+    std::fs::write(&script, format!("INPUT({})\n", library.display())).unwrap();
+    let link = |flags: &[&str], input: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-o"])
+            .arg(root.join("out"))
+            .arg(&main)
+            .args(flags)
+            .arg(input)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap()
+    };
+    for input in [&library, &script] {
+        let output = link(&["-Bstatic"], input);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success()
+                && stderr.contains(&format!(
+                    "attempted static link of dynamic object `{}`",
+                    library.display()
+                )),
+            "{input:?}: {stderr}"
+        );
+        let output = link(&["-Bstatic", "-Bdynamic"], input);
+        assert!(output.status.success(), "{input:?}");
+    }
+}
+
+/// A script's `INPUT(-lfoo)` is searched like the command line's: under the
+/// `-Bstatic` in force where the script is read it takes the archive, and a
+/// shared library without DT_SONAME is recorded as `libfoo.so`, as GNU ld
+/// records it, not by the path the search found.
+#[test]
+fn script_library_follows_bstatic_and_records_its_name() {
+    if !["clang", "ld.lld", "llvm-ar", readelf()]
+        .into_iter()
+        .all(available)
+    {
+        eprintln!("skipping: ELF LLVM tools unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let lib = root.join("lib");
+    std::fs::create_dir(&lib).unwrap();
+    let compile = |name: &str, source: &str| {
+        let src = root.join(format!("{name}.c"));
+        let obj = root.join(format!("{name}.o"));
+        std::fs::write(&src, source).unwrap();
+        success(
+            Command::new("clang")
+                .args(["--target=x86_64-linux-gnu", "-fPIC", "-c"])
+                .arg(src)
+                .arg("-o")
+                .arg(&obj),
+        );
+        obj
+    };
+    let main = compile("main", "int real(void); void _start(void) { real(); }");
+    let real = compile("real", "int real(void) { return 1; }");
+    success(
+        Command::new("ld.lld")
+            .args(["-shared", "-o"])
+            .arg(lib.join("libreal.so"))
+            .arg(&real),
+    );
+    success(
+        Command::new("llvm-ar")
+            .arg("rcs")
+            .arg(lib.join("libreal.a"))
+            .arg(&real),
+    );
+    let script = root.join("real.ld");
+    std::fs::write(&script, "INPUT(-lreal)\n").unwrap();
+    for (flags, needed) in [(&[][..], Some("[libreal.so]")), (&["-Bstatic"], None)] {
+        let out = root.join("out");
+        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-o"])
+            .arg(&out)
+            .arg(&main)
+            .arg(format!("-L{}", lib.display()))
+            .args(flags)
+            .arg(&script)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{flags:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let tags = success(Command::new(readelf()).arg("-d").arg(&out));
+        let recorded = tags
+            .lines()
+            .find(|line| line.contains("(NEEDED)"))
+            .and_then(|line| line.split_whitespace().last());
+        assert_eq!(recorded, needed, "{flags:?}: {tags}");
+    }
+}

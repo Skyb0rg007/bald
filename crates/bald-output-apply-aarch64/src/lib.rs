@@ -16,15 +16,20 @@ use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC,
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
     R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_JUMP26,
-    R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_LDST8_ABS_LO12_NC,
-    R_AARCH64_LDST16_ABS_LO12_NC, R_AARCH64_LDST32_ABS_LO12_NC, R_AARCH64_LDST64_ABS_LO12_NC,
-    R_AARCH64_LDST128_ABS_LO12_NC, R_AARCH64_MOVW_UABS_G0, R_AARCH64_MOVW_UABS_G0_NC,
-    R_AARCH64_MOVW_UABS_G1, R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2,
-    R_AARCH64_MOVW_UABS_G2_NC, R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE, R_AARCH64_PREL16,
-    R_AARCH64_PREL32, R_AARCH64_PREL64, R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21,
-    R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
-    R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, R_AARCH64_TLSLE_ADD_TPREL_HI12,
-    R_AARCH64_TLSLE_ADD_TPREL_LO12, R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TSTBR14,
+    R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15,
+    R_AARCH64_LDST8_ABS_LO12_NC, R_AARCH64_LDST16_ABS_LO12_NC, R_AARCH64_LDST32_ABS_LO12_NC,
+    R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_LDST128_ABS_LO12_NC, R_AARCH64_MOVW_UABS_G0,
+    R_AARCH64_MOVW_UABS_G0_NC, R_AARCH64_MOVW_UABS_G1, R_AARCH64_MOVW_UABS_G1_NC,
+    R_AARCH64_MOVW_UABS_G2, R_AARCH64_MOVW_UABS_G2_NC, R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE,
+    R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64, R_AARCH64_TLSDESC_ADD_LO12,
+    R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12,
+    R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
+    R_AARCH64_TLSLE_ADD_TPREL_HI12, R_AARCH64_TLSLE_ADD_TPREL_LO12,
+    R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TLSLE_LDST8_TPREL_LO12,
+    R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC, R_AARCH64_TLSLE_LDST128_TPREL_LO12,
+    R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC, R_AARCH64_TLSLE_MOVW_TPREL_G0,
+    R_AARCH64_TLSLE_MOVW_TPREL_G0_NC, R_AARCH64_TLSLE_MOVW_TPREL_G1,
+    R_AARCH64_TLSLE_MOVW_TPREL_G1_NC, R_AARCH64_TLSLE_MOVW_TPREL_G2, R_AARCH64_TSTBR14,
 };
 use bald_output_apply_util::{read32, write32};
 
@@ -70,6 +75,37 @@ pub fn short_branch(
         off,
         (instruction & !mask) | ((displacement as u32) << 3 & mask),
     );
+    Ok(())
+}
+
+/// A checked signed MOVW field: a MOVZ (or MOVN) is made MOVZ for a
+/// non-negative value and MOVN of its complement for a negative one. A MOVK
+/// keeps its opcode and takes the bits as they are.
+fn signed_movw(insn: u32, v: i64, shift: u32) -> u32 {
+    if insn & (3 << 29) == 3 << 29 {
+        patch(insn, 5, 16, (v >> shift) as u32)
+    } else if v < 0 {
+        patch(insn & !(1 << 30), 5, 16, (!v >> shift) as u32)
+    } else {
+        patch(insn | (1 << 30), 5, 16, (v >> shift) as u32)
+    }
+}
+
+/// A B/BL to an undefined weak symbol that no PLT entry stands in for
+/// becomes a NOP, as in GNU ld (AAELF64 lets the linker treat it as one, or
+/// as a branch to the next instruction, which is what lld writes). A call a
+/// general-dynamic rewrite replaced is left as it wrote it.
+pub fn unresolved_weak_branch(
+    dst: &mut [u8],
+    off: usize,
+    err: &dyn Fn(&str) -> Error,
+) -> Result<()> {
+    if off.checked_add(4).is_none_or(|end| end > dst.len()) {
+        return Err(err("has out-of-bounds offset"));
+    }
+    if !tlsgd::replaced_call(read32(dst, off)) {
+        write32(dst, off, 0xd503_201f); // nop
+    }
     Ok(())
 }
 
@@ -163,6 +199,17 @@ pub fn apply<const BE: bool>(
             }
             write32(dst, off, patch_adr(read32(dst, off), v));
         }
+        // LDR (literal): a 19-bit word offset from P at bits 23:5.
+        R_AARCH64_LD_PREL_LO19 => {
+            let v = sa - p;
+            if v & 3 != 0 {
+                return Err(err("LD_PREL_LO19 target is not 4-byte aligned"));
+            }
+            if !(-(1 << 20)..(1 << 20)).contains(&v) {
+                return Err(err("LD_PREL_LO19 out of ±1MB range"));
+            }
+            patch_at(dst, off, 5, 19, (v >> 2) as u32);
+        }
         // ADRP: 4KB-page offset from P's page. _NC skips the range check.
         R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC => {
             let v = (pg(sa) - pg(p)) >> 12;
@@ -223,6 +270,47 @@ pub fn apply<const BE: bool>(
                 return Err(err("TLS local-exec offset out of 12-bit range"));
             }
             patch_at(dst, off, 10, 12, (v & 0xfff) as u32);
+        }
+        // The same offset built by MOVZ/MOVN and MOVK (`-mtls-size=32/48`).
+        // As AAELF64 has it the checked forms are signed: a negative offset
+        // turns a MOVZ into a MOVN of the inverted bits, as in lld.
+        R_AARCH64_TLSLE_MOVW_TPREL_G2..=R_AARCH64_TLSLE_MOVW_TPREL_G0_NC => {
+            let v = sa - tp;
+            let (shift, bits) = match rtype {
+                R_AARCH64_TLSLE_MOVW_TPREL_G2 => (32, Some(48)),
+                R_AARCH64_TLSLE_MOVW_TPREL_G1 => (16, Some(32)),
+                R_AARCH64_TLSLE_MOVW_TPREL_G1_NC => (16, None),
+                R_AARCH64_TLSLE_MOVW_TPREL_G0 => (0, Some(16)),
+                _ => (0, None),
+            };
+            let insn = read32(dst, off);
+            let insn = match bits {
+                Some(bits) if !(-(1i64 << bits)..(1i64 << bits)).contains(&v) => {
+                    return Err(err("TLS local-exec offset out of range for MOVW"));
+                }
+                Some(_) => signed_movw(insn, v, shift),
+                None => patch(insn, 5, 16, (v >> shift) as u32),
+            };
+            write32(dst, off, insn);
+        }
+        // And into a load/store's scaled 12-bit offset. The checked forms
+        // (even numbers) also require 0 <= offset < 4096.
+        R_AARCH64_TLSLE_LDST8_TPREL_LO12..=R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC
+        | R_AARCH64_TLSLE_LDST128_TPREL_LO12
+        | R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC => {
+            let v = sa - tp;
+            let scale = if rtype >= R_AARCH64_TLSLE_LDST128_TPREL_LO12 {
+                4
+            } else {
+                (rtype - R_AARCH64_TLSLE_LDST8_TPREL_LO12) / 2
+            };
+            if rtype & 1 == 0 && !(0..(1i64 << 12)).contains(&v) {
+                return Err(err("TLS local-exec offset out of 12-bit range"));
+            }
+            if v & ((1 << scale) - 1) != 0 {
+                return Err(err("TLS local-exec offset is not aligned for the access"));
+            }
+            patch_at(dst, off, 10, 12, ((v & 0xfff) >> scale) as u32);
         }
         // TLS general-dynamic (TLSDESC). A shared library keeps the four
         // instructions, pointing them at the 16-byte descriptor the loader

@@ -510,6 +510,18 @@ pub fn start_stop_spells(section: &[u8], suffix: &[u8]) -> bool {
         })
 }
 
+/// Is `name` the IRELATIVE table's bound in the spelling of the other
+/// record form? GNU ld and lld define `__rela_iplt_*` where the records
+/// are RELA and `__rel_iplt_*` where they are REL, and leave the other
+/// undefined, so a weak reference to it reads 0.
+pub fn is_other_iplt_bound(name: &[u8], rela: bool) -> bool {
+    if rela {
+        matches!(name, b"__rel_iplt_start" | b"__rel_iplt_end")
+    } else {
+        matches!(name, b"__rela_iplt_start" | b"__rela_iplt_end")
+    }
+}
+
 pub fn is_linker_defined(name: &[u8]) -> bool {
     matches!(
         name,
@@ -539,7 +551,7 @@ pub fn is_linker_defined(name: &[u8]) -> bool {
             | b"_DYNAMIC"
             | b"__rela_iplt_start"
             | b"__rela_iplt_end"
-            // The 32-bit spellings: glibc's static startup walks
+            // The REL spellings: glibc's static startup walks
             // `__rel_iplt_start..end` on i386, where the records are REL.
             | b"__rel_iplt_start"
             | b"__rel_iplt_end"

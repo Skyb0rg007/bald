@@ -290,6 +290,28 @@ fn symbol_list_file_edits_relink() {
     }
 }
 
+#[test]
+fn creating_a_dash_r_file_relinks() {
+    if !x86_64_host() {
+        return;
+    }
+    // `-R PATH` is an rpath while PATH is missing and --just-symbols once
+    // it is a file: the relink must take the new meaning, as a fresh link
+    // does.
+    let mut t = TestDir::new();
+    t.compile("f.c", "int f(void) { return 0; }\n", &["-fPIC"]);
+    let r = t.path("rj");
+    let args = ["--no-fork", "--stats", "-shared", "-R", r.to_str().unwrap()];
+    let (_, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    t.obj("j.s", ".globl jsym\n.set jsym, 0x55\n", &[]);
+    std::fs::rename(t.path("j.o"), &r).unwrap();
+    let (cached, out) = t.link(&args);
+    assert_verdict(&out, "full");
+    let fresh = link_image(&t, "fresh", &args[2..], UNCACHED);
+    assert!(std::fs::read(cached).unwrap() == fresh, "stale -R output");
+}
+
 /// Link, rename `from` to the same-length `to` (identical bytes), relink:
 /// the relink must match an uncached link of the renamed inputs.
 fn assert_rename_relinks(t: &mut TestDir, args: &[&str], from: &str, to: &str) {

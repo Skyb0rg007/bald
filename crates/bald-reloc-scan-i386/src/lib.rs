@@ -13,7 +13,7 @@ use bald_elf_types::{
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
-use bald_reloc_scan::{ScanInputs, ScanResult, scan_eh_frame_absolute};
+use bald_reloc_scan::{ScanInputs, ScanResult, ifunc_target, scan_eh_frame_absolute};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
 
@@ -47,6 +47,17 @@ fn narrow_pic_error(obj: &ObjectFile, rtype: u32, si: usize) -> anyhow::Error {
         si,
         "cannot be used in a position-independent output",
     )
+}
+
+#[cold]
+#[inline(never)]
+fn gotoff_ifunc_error(s: Site<'_>) -> anyhow::Error {
+    bald_error::unsupported(format!(
+        "{}: relocation R_386_GOTOFF against STT_GNU_IFUNC symbol `{}` isn't supported in a \
+         position-independent output",
+        s.cx.obj.name,
+        s.symbol_name()
+    ))
 }
 
 impl RelocScan for I386 {
@@ -105,6 +116,17 @@ impl RelocScan for I386 {
                 ));
             }
             R_386_TLS_LE | R_386_TLS_LE_32 => s.local_exec(bald_elf_i386::rtype_name)?,
+            // A GOT-relative address of this image's own IFUNC can only be
+            // its `.iplt` stub, which in a PIC image jumps through %ebx, so
+            // its words take the resolver's answer instead and the two
+            // would differ: refused, as by GNU ld.
+            R_386_GOTOFF
+                if s.cx.common.pic
+                    && ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target())
+                        .is_some() =>
+            {
+                return Err(gotoff_ifunc_error(*s));
+            }
             R_386_SIZE32 => out.size_word(s),
             // Relative to the PC, or to the GOT, which moves with the image
             // the same way. A PIC image cannot reach an absolute symbol

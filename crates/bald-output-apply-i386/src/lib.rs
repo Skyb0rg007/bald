@@ -38,6 +38,13 @@ fn check_range(v: i64, bits: u32, signed: bool) -> bool {
     }
 }
 
+/// `v` read as the 32-bit quantity it is: an ELF32 symbol arrives
+/// zero-extended, so an absolute symbol of -2 is 0xfffffffe, which a 16-
+/// or 8-bit field holds as GNU ld and lld write it.
+fn wrap32(v: i64) -> i64 {
+    i64::from(v as i32)
+}
+
 /// Values used to apply one i386 relocation.
 ///
 /// The arithmetic fields follow the ELF ABI notation: `symbol` is S,
@@ -89,28 +96,28 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         // ld and lld check none).
         R_386_PC32 | R_386_PLT32 => write32(dst, off, (s + a - p) as u32),
         R_386_16 => {
-            let v = s + a;
+            let v = wrap32(s + a);
             if !check_range(v, 16, false) {
                 return Err(err("out of range for R_386_16"));
             }
             dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
         }
         R_386_PC16 => {
-            let v = s + a - p;
+            let v = wrap32(s + a - p);
             if !check_range(v, 16, true) {
                 return Err(err("out of range for R_386_PC16"));
             }
             dst[off..off + 2].copy_from_slice(&(v as i16).to_le_bytes());
         }
         R_386_8 => {
-            let v = s + a;
+            let v = wrap32(s + a);
             if !check_range(v, 8, false) {
                 return Err(err("out of range for R_386_8"));
             }
             dst[off] = v as u8;
         }
         R_386_PC8 => {
-            let v = s + a - p;
+            let v = wrap32(s + a - p);
             if !check_range(v, 8, true) {
                 return Err(err("out of range for R_386_PC8"));
             }
@@ -210,5 +217,38 @@ fn width(rtype: u32) -> usize {
         R_386_16 | R_386_PC16 => 2,
         R_386_NONE => 0,
         _ => 4,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(rtype: u32, symbol: i64) -> ApplyInput {
+        ApplyInput {
+            offset: 0,
+            rtype,
+            symbol,
+            addend: 0,
+            place: 0x0804_9000,
+            thread_pointer: 0,
+            tls_base: 0,
+            got: 0,
+            got_slot: None,
+        }
+    }
+
+    /// An absolute symbol of -2 arrives as the zero-extended 0xfffffffe and
+    /// still fits a 16- or 8-bit field, as GNU ld and lld write it.
+    #[test]
+    fn negative_absolute_symbols_fit_narrow_fields() {
+        let err = |what: &str| anyhow::anyhow!("{what}");
+        let mut dst = [0u8; 4];
+        apply(&mut dst, input(R_386_16, 0xffff_fffe), &err).unwrap();
+        assert_eq!(dst[..2], [0xfe, 0xff]);
+        apply(&mut dst, input(R_386_8, 0xffff_ff80), &err).unwrap();
+        assert_eq!(dst[0], 0x80);
+        assert!(apply(&mut dst, input(R_386_8, 0xffff_ff7f), &err).is_err());
+        assert!(apply(&mut dst, input(R_386_16, 0x1_0000), &err).is_err());
     }
 }

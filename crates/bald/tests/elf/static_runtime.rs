@@ -525,7 +525,9 @@ fn ifunc_irelative_static_protocol() {
     }
     // Freestanding equivalent of what glibc's static startup does: walk
     // __rela_iplt_start..__rela_iplt_end, run each IRELATIVE resolver, patch
-    // the slot, then call the ifunc through its canonical stub.
+    // the slot, then call the ifunc through its canonical stub. The REL
+    // spelling of the bounds is GNU ld's and lld's for REL targets only:
+    // here it stays undefined, and a weak reference reads 0.
     let mut t = TestDir::new();
     t.compile(
         "ifunc.c",
@@ -533,6 +535,7 @@ fn ifunc_irelative_static_protocol() {
             r#"{EXIT_HELPERS}
 typedef struct {{ unsigned long r_offset, r_info; long r_addend; }} Rela;
 extern Rela __rela_iplt_start[], __rela_iplt_end[];
+extern char __rel_iplt_start[] __attribute__((weak)), __rel_iplt_end[] __attribute__((weak));
 
 static int impl_picked(void) {{ return 42; }}
 __attribute__((unused)) static int impl_wrong(void) {{ return 1; }}
@@ -541,6 +544,7 @@ int chosen(void) __attribute__((ifunc("pick")));
 
 void _start(void) {{
     int n = 0;
+    if (__rel_iplt_start || __rel_iplt_end) exit(6);
     for (Rela *r = __rela_iplt_start; r < __rela_iplt_end; r++) {{
         if ((unsigned)r->r_info != 37) exit(2);  /* R_X86_64_IRELATIVE */
         void *(*resolver)(void) = (void *(*)(void))r->r_addend;

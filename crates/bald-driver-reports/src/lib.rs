@@ -40,7 +40,7 @@ pub fn pe_only_options_error(args: &Args<'_>) -> bald_error::Error {
 pub fn reports_reading_inputs(args: &Args<'_>) -> bool {
     let diagnostics = &args.elf.diagnostics;
     args.common.reproduce.is_some()
-        || args.common.trace
+        || args.common.trace != 0
         || args.elf.linking.verbose
         || args.elf.linking.print_gc_sections
         || args.elf.optimization.print_memory_usage

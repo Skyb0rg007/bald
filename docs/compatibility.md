@@ -29,7 +29,10 @@ their own sections below.
   later strong one is a duplicate. Besides `-u`, the entry symbol (`-e`,
   `ENTRY`, or `_start` for an executable under the built-in layout) and every
   symbol a `--defsym` or script expression reads extract members, as in GNU
-  ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`.
+  ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`. As in GNU ld,
+  `-l` skips a library whose ELF class, byte order or machine (an
+  archive's first object's) differs from the first ELF input's ("skipping
+  incompatible") and keeps searching.
 - An object, or a shared library linked unconditionally (not under
   `--as-needed`), that defines a name after an archive providing it keeps
   the member out for references read after it, which bind to it: GNU ld
@@ -50,7 +53,9 @@ their own sections below.
 - COMDAT group deduplication; `.gnu.linkonce.*` deduplicates by name.
 - Weak, common, duplicate and undefined symbol semantics with batched
   diagnostics.
-- SHF_MERGE deduplication, `--gc-sections`, IFUNC/IRELATIVE, `.eh_frame`
+- SHF_MERGE deduplication, `--gc-sections` (a COMDAT group is kept or
+  dropped whole; a `__start_`/`__stop_` reference keeps its sections only
+  from a kept section, as in GNU ld), IFUNC/IRELATIVE, `.eh_frame`
   rebuild and `.eh_frame_hdr` (by default; under a replacing script only
   with `--eh-frame-hdr`, as in ld). `.eh_frame` always ends in one zero
   terminator, as mold writes it, even without `crtend.o` to supply one.
@@ -73,7 +78,8 @@ their own sections below.
   clears it: 0, or 1 in `.debug_ranges`, with an `--emit-relocs` record of
   type NONE. An allocated section's reference to a global whose section
   `/DISCARD/` removed is an error ("defined in discarded section"), as in
-  GNU ld and lld. A debug-info kernel's DWARF sections are byte-identical to
+  GNU ld and lld; under `--noinhibit-exec` it is reported and the output
+  is written anyway, as in GNU ld. A debug-info kernel's DWARF sections are byte-identical to
   ld's. `--discard-none` is accepted but `.L` locals stay out of `.symtab`.
 - glibc 2.39 builds with bald, configures exactly as with GNU ld, and its
   test suite gives the same results (5,277 passes; the remaining failures
@@ -126,7 +132,8 @@ their own sections below.
 - `.sframe` (SFrame v2, from `as --gsframe`; x86-64, AArch64, s390x) is
   merged as in GNU ld: one table whose FDEs, those of the functions the link
   keeps (after `--gc-sections` and ICF), are sorted by address and relative
-  to the section, with `PT_GNU_SFRAME`. `-r` and linker-script links keep
+  to the section, with `PT_GNU_SFRAME`. The x86-64 `.plt` gets GNU ld's
+  FDEs: one for its header, and one whose FREs repeat for every entry. `-r` and linker-script links keep
   the input tables concatenated; a final link merges a `-r` output's tables.
   Inputs that do not parse stay concatenated with a warning. An edit that
   changes an object's table relinks in full rather than patching.
@@ -289,7 +296,10 @@ their own sections below.
   `--defsym name=value` (and a `--just-symbols` definition) is exported as
   `SHN_ABS` the same way, as GNU ld does.
 - `-z relro`, `-z now` (PT_GNU_RELRO, in static executables too, with the TLS
-  template `.tdata` leading the region as in GNU ld and lld), `--build-id`,
+  template `.tdata` leading the region as in GNU ld and lld), `--build-id`
+  (`sha1`/`tree` 20 bytes, `md5` and `uuid` 16, `fast` 8 as in lld, `0x...`,
+  and `sha256` a real SHA-256 as in mold; another style is an error, as in
+  lld),
   `-z defs`/`--no-undefined`, `-init`/`-fini`, `-z max-page-size`.
 - Under `--gc-sections` a name only collected code referenced is no import:
   it stays out of `.dynsym`, and an `--as-needed` library nothing live uses
@@ -409,7 +419,9 @@ their own sections below.
   (`*(.text.hot) *(.text)`), `.` arithmetic, `ALIGN`, symbol assignment,
   `KEEP`, `EXCLUDE_FILE`, `*(COMMON)`, `(NOLOAD)`, `ONLY_IF_RO`/`ONLY_IF_RW`,
   `/DISCARD/`, and `SPECIAL` (GNU's ppc32 scripts describe `.got` and `.plt`
-  once per PLT ABI; as ld does for the secure PLT, the first pair is kept). `INSERT AFTER/BEFORE` adds sections to bald's default layout.
+  once per PLT ABI; as ld does for the secure PLT, the first pair is kept). `INSERT AFTER/BEFORE` adds sections to bald's default layout;
+  each INSERT moves the commands since the previous one, in one script or
+  across several `-T` scripts, as in GNU ld.
 - A file an input description names without wildcards (`foo.o(.text)`) is
   loaded when the command line lacks it, found as named or in the `-L`
   directories, as in GNU ld. A name found nowhere is not an error, unlike
@@ -440,7 +452,7 @@ their own sections below.
   the address-to-load-address difference of the last section in its region,
   rounded up to its alignment. `objcopy -O binary` images are byte-identical
   to GNU ld's; a fuzzer compares against ld.
-- `PHDRS` (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`); `BYTE`/`SHORT`/`LONG`/`QUAD`
+- `PHDRS` (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`, `:NONE`); `BYTE`/`SHORT`/`LONG`/`QUAD`
   and `=fill`; `DATA_SEGMENT_ALIGN`/`DATA_SEGMENT_RELRO_END`/`DATA_SEGMENT_END`.
 - `OVERLAY` with `__load_start_*`/`__load_stop_*`.
 - lld's `OVERWRITE_SECTIONS`: each description replaces the `SECTIONS`
@@ -584,6 +596,8 @@ their own sections below.
   executable segment; `-z noseparate-code` pads nowhere (the RELRO boundary is
   still padded).
 - `-Trodata-segment=ADDR` places the read-only segment after text.
+  Under a script both are what `SEGMENT_START("rodata-segment", ...)` and
+  `SEGMENT_START("ldata-segment", ...)` read, as in GNU ld.
   `-Tldata-segment=ADDR` places `.lrodata` and `.ldata` in their own segments
   at ADDR; `.lbss` stays after `.bss`, as in GNU ld.
 - x86-64 medium/large-model data stays out of the small-model window, as in
@@ -616,7 +630,10 @@ their own sections below.
   base moves the headers and what precedes the text to the page below it;
   where there is no room for that (a PIE's `-Ttext=0x1000`), the text's LOAD
   carries the headers from the base and what preceded it follows the image,
-  as lld lays it out.
+  as lld lays it out. With nothing ahead of the text, its LOAD carries the
+  headers on its own page or the one below it, as GNU ld maps them, and a
+  static image's GOT (otherwise read-only, ahead of the text) goes with the
+  writable data after it, as in GNU ld's layout.
   Two LOADs sharing a page are refused (GNU ld merges them into one RWX
   segment; bald used to write both, the later mapping hiding the other).
 - ld.lld's LTO options (`--thinlto-jobs`, `--thinlto-cache-dir`,
@@ -670,6 +687,7 @@ their own sections below.
 | `--orphan-handling=warn\|error\|discard` | Sections a script does not name |
 | `--dependency-file` | Make rule listing every opened input, including `-l` results |
 | `--verbose` | Every path tried and file opened |
+| `-t`/`--trace` | Each input as GNU ld 2.42 names it (an archive once); `-t -t` adds each extracted member as `(archive)member`. Linker scripts given as inputs are not named, only the files they add |
 | `--warn-common` | Common symbols merged or overridden |
 
 - Executable stacks and RWX LOAD segments warn by default, as in GNU ld
@@ -961,7 +979,9 @@ writable data, as with GNU ld; only an executable's read-only reference gets
 a canonical PLT entry or a copy. For the same reason a PIC image's pointer
 to its own IFUNC, in data or in a GOT slot, is the resolver's answer
 (`R_386_IRELATIVE` at the word; a GOT load reuses the `.igot` slot), as with
-GNU ld, rather than the canonical `.iplt` stub. Non-PIC code's PC-relative
+GNU ld, rather than the canonical `.iplt` stub; an `R_386_GOTOFF` to it,
+which only the stub could satisfy, is refused there, as by GNU ld (lld
+makes the stub the address everywhere). Non-PIC code's PC-relative
 (`R_386_PC32`/`PC16`/`PC8`) or `R_386_GOTOFF` reference to a shared library's
 function is refused in a PIE ("symbol 'f' cannot be preempted; recompile with
 -fPIE", as by lld), since the PLT entry it would land on needs %ebx; GNU ld,
@@ -1218,7 +1238,9 @@ ones, from COFF objects, import libraries and static archives.
 ### Options
 
 - MSVC/LLD spellings with Windows response-file quoting and UTF-16 response
-  files; `/MACHINE`, SDK `/LIBPATH` lookup, `/DEFAULTLIB`, `/INCLUDE`,
+  files. Windows quoting applies when bald runs as `lld-link` or `link`,
+  when the command line names `/out:`, or when the first response file
+  read names it (`bald @link.rsp`); `--rsp-quoting` overrides. `/MACHINE`, SDK `/LIBPATH` lookup, `/DEFAULTLIB`, `/INCLUDE`,
   `/ALTERNATENAME`.
 - GNU ld's PE options take one dash or two (`-Wl,-kill-at`,
   `-enable-stdcall-fixup`), as ld's do. An ELF link refuses them
@@ -1470,6 +1492,11 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
   non-preemptible, non-IFUNC, non-absolute symbol becomes `adrp`/`add` with
   no GOT slot. A symbol any other reference needs a slot for keeps it for all
   references.
+- **Undefined weak symbols.** A `b`/`bl` to one that no PLT entry stands
+  in for (a static or static-pie link) becomes a NOP, as in GNU ld (lld
+  branches to the next instruction); a dynamic executable calls it through
+  a PLT entry the loader may bind. An `adrp` to one addresses its own page,
+  as in GNU ld and lld, so it is in range from code at any address.
 - **`--fix-cortex-a53-843419`** (passed by Ubuntu's `aarch64-linux-gnu-gcc`)
   works as in lld: each code range of an executable section (between `$x` and
   `$d`; sections without mapping symbols are not scanned) is checked for an
@@ -1531,6 +1558,9 @@ BRANCH/JAL and compressed forms, RELATIVE, ADD/SUB/SET; TLS LE, IE, GD
   `lui`/`add tp`, and `gp`-relative access within 2 KB of
   `__global_pointer$` drops `lui`/`auipc` (only when the link defines
   `__global_pointer$`). `--no-relax` and `--no-relax-gp` disable them.
+  The `lui`/`add tp` forms are decided per symbol over all of an object's
+  code: a high part goes only when every low part naming that symbol, in
+  any of the object's sections (a hot/cold split), is rewritten with it.
 - Relaxation is planned once on the unrelaxed layout, as in mold, reserving
   the bytes a distance can still grow (up to the largest section alignment
   in between, or a page across segments). Script-pinned, absolute and

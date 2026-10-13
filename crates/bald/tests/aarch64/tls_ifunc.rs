@@ -547,3 +547,76 @@ fn ifunc_pie_emits_dynamic_irelative() {
         "IRELATIVE addend != resolver"
     );
 }
+
+#[test]
+fn tls_local_exec_movw_and_load_store_forms_resolve() {
+    // GCC's -mtls-size=32 and 48 build the TP offset with MOVZ/MOVK
+    // (TLSLE_MOVW_TPREL_G*), and an access can take its low 12 bits in
+    // the load/store itself (TLSLE_LDST*_TPREL_LO12). The checked MOVW
+    // forms are signed: the assembler writes MOVN, which a non-negative
+    // offset turns into MOVZ. Offsets an instruction cannot hold are refused.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let tls = "\n .section .tbss,\"awT\",@nobits\n .p2align 3\n .globl small, big\n\
+               small: .zero 8\n .zero 0x12340\nbig: .zero 8\n";
+    let object = t.cc(
+        "lemovw.s",
+        &format!(
+            " .text\n .globl _start\n_start:\n\
+             movz x0, #:tprel_g2:big\n movk x0, #:tprel_g1_nc:big\n\
+             movk x0, #:tprel_g0_nc:big\n\
+             movz x2, #:tprel_g1:big\n movk x2, #:tprel_g0_nc:big\n\
+             movz x3, #:tprel_g0:small\n\
+             ldr w4, [x1, #:tprel_lo12:small]\n ldr x5, [x1, #:tprel_lo12_nc:small]\n\
+             ldrh w6, [x1, #:tprel_lo12_nc:small]\n ret\n{tls}"
+        ),
+    );
+    let (exe, out) = t.link_bald("lemovw.elf", "_start", &[&object]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let insn = |index: u64| {
+        let at = sym_addr(&exe, "_start") + 4 * index;
+        u32::from_le_bytes(read_at_va(&exe, at, 4).try_into().unwrap())
+    };
+    let wide = |index: u64| {
+        let insn = insn(index);
+        u64::from((insn >> 5) & 0xffff) << (16 * ((insn >> 21) & 3))
+    };
+    let (small, big) = (16 + sym_addr(&exe, "small"), 16 + sym_addr(&exe, "big"));
+    assert!(big >= 1 << 16, "test did not put `big` out of G0 range");
+    assert_eq!(wide(0) | wide(1) | wide(2), big);
+    assert_eq!(wide(3) | wide(4), big);
+    assert_eq!(wide(5), small);
+    for index in [0, 3, 5] {
+        assert_ne!(insn(index) & (1 << 30), 0, "{index} is not a MOVZ");
+    }
+    for (index, scale) in [(6, 2), (7, 3), (8, 1)] {
+        assert_eq!(u64::from((insn(index) >> 10) & 0xfff) << scale, small);
+    }
+
+    for (name, access, error) in [
+        ("g0", "movz x0, #:tprel_g0:big", "out of range for MOVW"),
+        (
+            "ldst",
+            "ldr w0, [x1, #:tprel_lo12:big]",
+            "out of 12-bit range",
+        ),
+    ] {
+        let object = t.cc(
+            &format!("le{name}.s"),
+            &format!(" .text\n .globl _start\n_start: {access}\n ret\n{tls}"),
+        );
+        let (_, out) = t.link_bald(&format!("le{name}.elf"), "_start", &[&object]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(error),
+            "{name}: {stderr}"
+        );
+    }
+}

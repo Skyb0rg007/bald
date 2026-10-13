@@ -104,6 +104,9 @@ pub(crate) fn apply(
         Op::TlsLe => s + a - tp,
     };
     if width < 4 {
+        // An ELF32 symbol arrives zero-extended: an absolute symbol of -2 is
+        // 0xfffffffe, the 32-bit quantity a narrow field reads as -2.
+        let value = i64::from(value as i32);
         let bits = 8 * width as u32;
         let low = -(1i64 << (bits - 1));
         // Absolute fields also take the unsigned values (GNU ld's
@@ -126,7 +129,7 @@ pub(crate) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_elf_m68k::{R_68K_16, R_68K_GOT32, R_68K_PC8, R_68K_TLS_LE16};
+    use bald_elf_m68k::{R_68K_8, R_68K_16, R_68K_GOT32, R_68K_PC8, R_68K_TLS_LE16};
 
     fn input(rtype: u32, symbol: i64, got_slot: Option<u64>) -> ApplyInput {
         ApplyInput {
@@ -158,5 +161,18 @@ mod tests {
         apply(&mut dst, input(R_68K_PC8, 0x1000 - 2, None), &err).unwrap();
         assert_eq!(dst[0], 0xfe);
         assert!(apply(&mut dst, input(R_68K_PC8, 0x1080, None), &err).is_err());
+    }
+
+    /// An absolute symbol of -2 arrives as the zero-extended 0xfffffffe and
+    /// still fits a 16- or 8-bit field, as GNU ld writes it.
+    #[test]
+    fn negative_absolute_symbols_fit_narrow_fields() {
+        let err = |what: &str| anyhow::anyhow!("{what}");
+        let mut dst = [0u8; 4];
+        apply(&mut dst, input(R_68K_16, 0xffff_fffe, None), &err).unwrap();
+        assert_eq!(dst[..2], [0xff, 0xfe]);
+        apply(&mut dst, input(R_68K_8, 0xffff_ff80, None), &err).unwrap();
+        assert_eq!(dst[0], 0x80);
+        assert!(apply(&mut dst, input(R_68K_8, 0xffff_ff7f, None), &err).is_err());
     }
 }

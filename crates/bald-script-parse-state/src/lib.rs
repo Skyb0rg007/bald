@@ -23,6 +23,11 @@ impl Acc {
         for cmd in &self.commands {
             if let Command::Output(os) = cmd {
                 for name in &os.phdrs {
+                    let declared = self.phdrs.iter().any(|d| &d.name == name);
+                    // `:NONE`, undeclared, puts the section in no segment.
+                    if name == "NONE" && !declared {
+                        continue;
+                    }
                     if self.phdrs.is_empty() {
                         return Err(format!(
                             "{}: `:{name}` needs a PHDRS command declaring the segments",
@@ -30,7 +35,7 @@ impl Acc {
                         )
                         .into());
                     }
-                    if !self.phdrs.iter().any(|d| &d.name == name) {
+                    if !declared {
                         return Err(format!("{}: no PHDRS segment `{name}`", os.name).into());
                     }
                 }
@@ -46,18 +51,19 @@ impl Acc {
             // symbols. Nothing is placed, so it behaves like an INSERT with
             // no anchor — the layout is the linker's, and the values come
             // from the walk over it.
-            let insert = if self.saw_sections {
-                self.insert
+            let inserts = if self.saw_sections {
+                self.inserts
             } else {
-                Some(Insert {
+                vec![Insert {
                     after: true,
                     section: String::new(),
-                })
+                    end: self.commands.len(),
+                }]
             };
             let mut sections = Sections::from_parsed(
                 self.commands,
                 st.spec_flags,
-                insert,
+                inserts,
                 self.regions,
                 self.aliases,
                 self.phdrs,
@@ -83,7 +89,7 @@ impl Acc {
         if self.overwrite.is_empty() {
             return Ok(());
         }
-        if self.insert.is_some() {
+        if !self.inserts.is_empty() {
             return Err("OVERWRITE_SECTIONS cannot be combined with INSERT".into());
         }
         for output in std::mem::take(&mut self.overwrite) {
@@ -259,7 +265,7 @@ pub struct State {
 pub struct Acc {
     pub script: Script,
     pub commands: Vec<Command>,
-    pub insert: Option<Insert>,
+    pub inserts: Vec<Insert>,
     pub regions: Vec<MemoryRegion>,
     pub phdrs: Vec<PhdrDecl>,
     /// `REGION_ALIAS("alias", "region")` pairs.

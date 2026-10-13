@@ -13,6 +13,7 @@ bald-args-elf = { path = "../bald-args-elf" }
 bald-input-script = { path = "../bald-input-script" }
 bald-args-values = { path = "../bald-args-values" }
 bald-args-state = { path = "../bald-args-state" }
+bald-layout-control = { path = "../bald-layout-control" }
 bald-script = { path = "../bald-script" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-decls = { path = "../bald-script-decls" }

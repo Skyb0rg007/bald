@@ -72,7 +72,8 @@ pub struct CommonArgs<'arg> {
     pub allow_multiple_def: bool,
     pub init: Option<String>,
     pub map_file: Option<PathBuf>,
-    pub trace: bool,
+    /// `-t`: name each input; given twice, GNU ld's extracted members too.
+    pub trace: u8,
     pub image_base: Option<u64>,
     pub relocatable: bool,
     /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).

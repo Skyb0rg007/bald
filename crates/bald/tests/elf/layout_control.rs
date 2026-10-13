@@ -714,6 +714,47 @@ fn a_named_section_below_the_image_carries_the_headers() {
     }
 }
 
+/// `-Ttext` with nothing ahead of the code: its LOAD carries the headers on
+/// the page below it, as GNU ld maps them, where they stayed at the
+/// unmapped image base that `__ehdr_start` named. A static image's GOT
+/// follows the moved text with the writable data, as in GNU ld's layout,
+/// rather than stay at the base out of the code's reach.
+#[test]
+fn text_placed_with_nothing_ahead_maps_the_headers_below_it() {
+    if !x86_64_host() {
+        return;
+    }
+    // With a GOT, and without one, which leaves only the text to place.
+    for load in [
+        "movq d@GOTPCREL(%rip), %rax\nmovl (%rax), %edi",
+        "movl $40, %edi",
+    ] {
+        let mut t = TestDir::new();
+        t.compile(
+            "start.s",
+            &format!(
+                ".text\n.globl _start\n_start:\n{load}\n\
+                 leaq __ehdr_start(%rip), %rcx\n\
+                 movzbl 1(%rcx), %ecx\n\
+                 subl $67, %ecx\n\
+                 addl %ecx, %edi\n\
+                 movl $60, %eax\n\
+                 syscall\n\
+                 .data\n.globl d\nd: .long 40\n"
+            ),
+            &[],
+        );
+        let exe = t.link_ok(&["-static", "-Ttext=0x2000000", "--no-relax"]);
+        assert_eq!(run(&exe).status.code(), Some(42), "{load}");
+        let l = assert_loads_apart(&exe);
+        assert_eq!((l[0].offset, l[0].vaddr), (0, 0x1ff_f000), "{l:#x?}");
+        assert_eq!(sym_addr(&exe, "__ehdr_start"), 0x1ff_f000);
+        if load.contains("GOT") {
+            assert!(section(&exe, ".got").addr > 0x200_0000);
+        }
+    }
+}
+
 /// A PIE's `-Ttext=0x1000` leaves no room below the text for the headers
 /// and what precedes it: the text's LOAD carries the headers from address 0
 /// and the rest follows the image, as lld lays it out, where the two LOADs

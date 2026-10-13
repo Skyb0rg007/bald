@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use bald_input_libsearch::{LibrarySearch, probe};
+use bald_input_libsearch::{LibrarySearch, Target, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
 use bald_input_parse::{parse_object, parse_object_or_lto};
 use bald_input_scan::{MemberScan, is_bitcode, scan_member_retained};
@@ -77,6 +77,8 @@ struct ExpansionPath<'link> {
     whole_archive: bool,
     binary: bool,
     lazy: bool,
+    /// Under a positional `-Bstatic`.
+    link_static: bool,
 }
 
 struct ExpansionContext<'work, 'link> {
@@ -97,7 +99,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     // Library search probes the filesystem. Resolution and expansion share
     // one parallel pass, so opening files never waits on the slowest `-l`
     // lookup; failures surface in command-line order in the flatten below.
-    let libraries = LibrarySearch::new(lib_dirs);
+    let libraries = LibrarySearch::new(lib_dirs).with_target(library_target(input_context, inputs));
     let context = ExpansionContext {
         input: input_context,
         libraries: &libraries,
@@ -117,24 +119,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             InputKind::Lib(name) => {
                 let resolved =
                     libraries.find(input_context, name, static_mode || input.link_static)?;
-                // -lfoo and -l:filename name a searched library rather
-                // than directly naming the path found below a -L entry.
-                // If it is a DSO without DT_SONAME, GNU records
-                // libfoo.so / filename in DT_NEEDED, not that resolved
-                // path. Static archives never consume this identity.
-                let identity = name.strip_prefix(':').map_or_else(
-                    || {
-                        resolved
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| resolved.to_string_lossy().into_owned())
-                    },
-                    str::to_string,
-                );
-                (
-                    retain_path(input_context.storage(), resolved),
-                    Some(retain_string(input_context.storage(), identity)),
-                )
+                searched_library(input_context.storage(), name, resolved)
             }
             // Frameworks are a Mach-O concept; reaching here means the
             // link was routed to the ELF backend, which cannot use one.
@@ -151,6 +136,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             // --whole-archive over --start-lib: an object the link line
             // says to take unconditionally is not a candidate.
             lazy: input.lazy && !input.whole_archive,
+            link_static: input.link_static,
         })
     };
 
@@ -207,6 +193,26 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     })
 }
 
+/// The target `-l` libraries must suit: the first directly named ELF
+/// file's. Searches without one take whatever they find.
+fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Option<Target> {
+    if !inputs
+        .iter()
+        .any(|input| matches!(input.kind, InputKind::Lib(_)))
+    {
+        return None;
+    }
+    inputs.iter().find_map(|input| {
+        let InputKind::File(path) = &input.kind else {
+            return None;
+        };
+        let mut head = [0u8; 20];
+        let mut file = std::fs::File::open(input_context.resolve(Path::new(&**path))).ok()?;
+        std::io::Read::read_exact(&mut file, &mut head).ok()?;
+        Target::of(&head)
+    })
+}
+
 /// Result of expanding one path: almost always a single unit (an object), so
 /// the common case carries it inline instead of heap-allocating a Vec per
 /// input file. Archives return the general form, and linker scripts that
@@ -243,6 +249,31 @@ impl<'link> RawGroup<'link> {
             }
         }
     }
+}
+
+/// A library `-l<name>` found at `resolved`, and the name it goes by:
+/// -lfoo and -l:filename name a searched library rather than directly
+/// naming the path found below a -L entry. If it is a DSO without
+/// DT_SONAME, GNU records libfoo.so / filename in DT_NEEDED, not that
+/// resolved path. Static archives never consume this identity.
+fn searched_library<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    resolved: PathBuf,
+) -> (&'link str, Option<&'link str>) {
+    let identity = name.strip_prefix(':').map_or_else(
+        || {
+            resolved
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| resolved.to_string_lossy().into_owned())
+        },
+        str::to_string,
+    );
+    (
+        retain_path(storage, resolved),
+        Some(retain_string(storage, identity)),
+    )
 }
 
 fn retain_string(storage: &LinkStorage, value: String) -> &str {
@@ -616,7 +647,7 @@ fn expand_shared_object<'link>(
     static_mode: bool,
 ) -> Result<RawGroup<'link>> {
     if static_mode {
-        bail!("{path}: cannot link a shared object with -static");
+        bail!("attempted static link of dynamic object `{path}`");
     }
     let data = if elf32::needs_transcoding(data) {
         elf32::transcode(storage, path, data)?
@@ -640,6 +671,7 @@ fn expand_input_script<'link>(
     data: &'link [u8],
     as_needed: bool,
     whole_archive: bool,
+    link_static: bool,
     context: &ExpansionContext<'_, 'link>,
     depth: u32,
 ) -> Result<RawGroup<'link>> {
@@ -660,7 +692,7 @@ fn expand_input_script<'link>(
             dirs = (context.libraries.dirs().iter().cloned())
                 .chain(script.search_dirs.iter().map(PathBuf::from))
                 .collect::<Vec<_>>();
-            libraries = LibrarySearch::new(&dirs);
+            libraries = LibrarySearch::new(&dirs).with_target(context.libraries.target());
             searched = ExpansionContext {
                 libraries: &libraries,
                 ..*context
@@ -670,15 +702,18 @@ fn expand_input_script<'link>(
     };
     let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
     for entry in script.inputs {
-        let resolved = if let Some(lib) = entry.path.strip_prefix("-l") {
-            context
-                .libraries
-                .find(context.input, lib, context.static_mode)?
+        let storage = context.input.storage();
+        // A script's -l is searched like the command line's, under the
+        // -Bstatic in force where the script was read.
+        let (resolved, dso_name) = if let Some(lib) = entry.path.strip_prefix("-l") {
+            let found =
+                (context.libraries).find(context.input, lib, context.static_mode || link_static)?;
+            searched_library(storage, lib, found)
         } else {
             let direct = context
                 .input
                 .script_input_path(Path::new(path), Path::new(&entry.path));
-            if direct.is_absolute() {
+            let resolved = if direct.is_absolute() {
                 probe(context.input, direct).unwrap_or_else(|path| path)
             } else {
                 probe(context.input, parent.join(&entry.path)).unwrap_or_else(|_| {
@@ -690,16 +725,18 @@ fn expand_input_script<'link>(
                         .find_map(|candidate| probe(context.input, candidate).ok())
                         .unwrap_or(direct)
                 })
-            }
+            };
+            (retain_path(storage, resolved), None)
         };
         let group = expand_path(
             ExpansionPath {
-                path: retain_path(context.input.storage(), resolved),
-                dso_name: None,
+                path: resolved,
+                dso_name,
                 as_needed: as_needed || entry.as_needed,
                 whole_archive,
                 binary: false,
                 lazy: false,
+                link_static,
             },
             context,
             depth + 1,
@@ -720,6 +757,7 @@ fn expand_path<'link>(
         dso_name,
         as_needed,
         whole_archive,
+        link_static,
         ..
     } = input;
     if depth > 8 {
@@ -737,7 +775,7 @@ fn expand_path<'link>(
             dso_name,
             as_needed,
             data,
-            context.static_mode,
+            context.static_mode || link_static,
         ),
         Kind::Bitcode => {
             let storage = context.input.storage();
@@ -747,7 +785,15 @@ fn expand_path<'link>(
                 data.len() as u64,
             ))
         }
-        Kind::Unknown => expand_input_script(path, data, as_needed, whole_archive, context, depth),
+        Kind::Unknown => expand_input_script(
+            path,
+            data,
+            as_needed,
+            whole_archive,
+            link_static,
+            context,
+            depth,
+        ),
     }
 }
 

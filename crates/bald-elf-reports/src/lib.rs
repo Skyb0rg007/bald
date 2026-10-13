@@ -97,6 +97,8 @@ pub struct ExtractionReports<'a> {
     /// A link map was asked for: it opens with the archive members and
     /// what pulled each in, as GNU ld's does.
     pub map: bool,
+    /// How many times `-t` was given.
+    pub trace: u8,
 }
 
 /// GNU ld's opening map section: each extracted archive member, then the
@@ -140,6 +142,11 @@ pub fn write_extraction_reports<'a>(
     name_of: &dyn Fn(input::FileId) -> &'a str,
 ) -> Result<Vec<(String, usize, usize)>> {
     use std::io::Write as _;
+    if reports.trace != 0 {
+        let mut out = std::io::stdout().lock();
+        out.write_all(render_trace(reports.trace, live, units, name_of).as_bytes())?;
+        out.flush()?;
+    }
     if let Some(path) = reports.why_extract {
         let mut out = std::io::BufWriter::new(
             bald_output_io::create_artifact(path, output_transaction)
@@ -177,6 +184,46 @@ pub fn write_extraction_reports<'a>(
         return Ok(counts);
     }
     Ok(Vec::new())
+}
+
+/// `-t` as GNU ld 2.42 prints it: each input in command-line order, an
+/// archive once by its own name; a second `-t` adds each member the link
+/// extracted from it as `(archive)member`.
+fn render_trace<'a>(
+    trace: u8,
+    live: &[bool],
+    units: usize,
+    name_of: &dyn Fn(input::FileId) -> &'a str,
+) -> String {
+    let mut out = String::new();
+    let mut archive_open = None;
+    for (i, &is_live) in live.iter().take(units).enumerate() {
+        let name = name_of(input::FileId::from_usize_unchecked(i));
+        let member = name.strip_suffix(')').and_then(|name| {
+            name.rfind('(')
+                .map(|open| (&name[..open], &name[open + 1..]))
+        });
+        match member {
+            Some((archive, member)) => {
+                if archive_open != Some(archive) {
+                    out.push_str(archive);
+                    out.push('\n');
+                    archive_open = Some(archive);
+                }
+                if trace > 1 && is_live {
+                    out.push_str(&format!("({archive}){member}\n"));
+                }
+            }
+            None => {
+                archive_open = None;
+                if is_live {
+                    out.push_str(name);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Fold the live mask over the archives the members came from, in the order

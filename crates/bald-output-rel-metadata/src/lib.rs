@@ -226,14 +226,8 @@ pub fn finish_build_id(
         && !suppressed(bin, metadata.section)
     {
         let at = offset(bin, offsets, own, metadata.section)? + 16;
-        let digest = bald_output_patch::build_id_digest(out);
-        copy(
-            out,
-            at,
-            digest
-                .get(..metadata.value.len())
-                .context("build ID digest size exceeds hash width")?,
-        )?;
+        let digest = bald_output_patch::build_id_bytes(out, metadata.value.len());
+        copy(out, at, &digest)?;
     }
     Ok(())
 }

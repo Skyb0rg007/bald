@@ -805,9 +805,11 @@ fn i386_ifunc_resolves_at_startup() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n");
     assert_eq!(ran.status.code(), Some(0));
     let syms = readelf_stdout(&["-s", "-W"], &exe);
-    // The 32-bit spellings, which is what glibc's static startup looks for.
+    // The 32-bit spellings, which is what glibc's static startup looks for,
+    // and only those: the RELA ones stay undefined, as in GNU ld and lld.
     assert!(syms.contains("__rel_iplt_start"), "{syms}");
     assert!(syms.contains("__rel_iplt_end"), "{syms}");
+    assert!(!syms.contains("__rela_iplt_"), "{syms}");
 }
 
 /// bald's 32-bit output next to ld's, from the same objects: the same
@@ -1983,6 +1985,55 @@ fn i386_pointers_to_ifuncs_in_pic_output_hold_the_resolved_function() {
         String::from_utf8_lossy(&cc.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "101 102 1\n");
+}
+
+/// PIC code takes its own IFUNC's address `@GOTOFF` (clang's `-fPIE`
+/// output), which only the `.iplt` stub can satisfy. A position-dependent
+/// image makes that stub the address everywhere, data words included, as
+/// GNU ld and lld do; a PIC image's stub jumps through %ebx and its words
+/// take the resolver's answer, so the two would differ: refused there, as
+/// by GNU ld.
+#[test]
+fn i386_gotoff_references_to_ifuncs_agree_with_data_or_are_refused() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let mut t = T::new();
+    t.cc(
+        "ifunc.s",
+        ".text\n\
+         impl: movl 4(%esp), %eax\n addl $5, %eax\n ret\n\
+         .globl ifn\n.hidden ifn\n.type ifn, @gnu_indirect_function\n\
+         ifn: call 1f\n1: popl %eax\n addl $_GLOBAL_OFFSET_TABLE_+[.-1b], %eax\n\
+         leal impl@GOTOFF(%eax), %eax\n ret\n\
+         .globl get_ifn\n\
+         get_ifn: call 2f\n2: popl %eax\n addl $_GLOBAL_OFFSET_TABLE_+[.-2b], %eax\n\
+         leal ifn@GOTOFF(%eax), %eax\n ret\n",
+        true,
+    );
+    t.cc(
+        "main.c",
+        "int ifn(int); int (*get_ifn(void))(int);\n\
+         int (*ptr)(int) = ifn;\n\
+         void _start(void) {\n\
+           int ok = get_ifn() == ptr;\n\
+           __asm__ volatile(\"int $0x80\" :: \"a\"(1), \"b\"(ok ? 0 : 1));\n\
+           for (;;);\n\
+         }\n",
+        true,
+    );
+    let exe = t.link_ok("fixed", &["-static"]);
+    assert_eq!(run(&exe).status.code(), Some(0));
+    for kind in ["-pie", "-shared"] {
+        let (_, out) = t.link("pic", &[kind]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success()
+                && stderr.contains("R_386_GOTOFF against STT_GNU_IFUNC symbol `ifn`"),
+            "{kind}: {stderr}"
+        );
+    }
 }
 
 /// Non-PIC code calls an import with a plain R_386_PC32, which in an

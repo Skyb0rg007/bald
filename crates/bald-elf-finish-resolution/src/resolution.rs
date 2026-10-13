@@ -6,7 +6,6 @@ use bald_resolve_run as resolve_run;
 use bald_resolve_types as resolve_types;
 use bald_script_expr::Assign;
 use bald_script_sections::{Command, SecCommand, Sections};
-use bald_timing::Timer;
 use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -61,7 +60,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub resolve: ResolveOptions<'a>,
     pub gc: GcOptions<'a>,
     pub pre_layout: PreLayoutOptions<'a>,
-    pub timer: &'a mut Timer,
+    pub timer: &'a mut bald_timing::Timer,
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub undefined: &'a [String],
@@ -338,8 +337,8 @@ pub fn run<'link>(
             (resolution, None)
         }
     };
-    if gc.enabled && gc.start_stop_gc {
-        unbracket_collected(files, &discarded, &mut resolution);
+    if gc.enabled {
+        bald_gc_start_stop::unbracket_collected(files, &discarded, &mut resolution);
     }
     if resolve.allocate_common {
         bald_elf_section_edits::discard_common(
@@ -352,6 +351,7 @@ pub fn run<'link>(
     }
     bald_elf_section_edits::check_script_discarded_references(
         diagnostics,
+        resolve.undef_action == UndefAction::ReportOnly,
         resolve.script.filter(|_| !resolve.relocatable),
         files,
         &discarded,
@@ -455,32 +455,6 @@ fn script_reads(sections: &Sections) -> resolve_run::ScriptReads<'_> {
         }
     }
     reads
-}
-
-fn unbracket_collected(
-    files: &[FileRef<'_>],
-    discarded: &[Option<Vec<bool>>],
-    resolution: &mut resolve_types::Resolution<'_>,
-) {
-    for index in resolution.start_stop_defined.clone() {
-        let global = &resolution.globals[index.index()];
-        let Some(target) = resolve_types::start_stop_target(global.name) else {
-            continue;
-        };
-        if !matches!(global.def, resolve_types::Definition::LinkerDefined) {
-            continue;
-        }
-        let live = files.iter().enumerate().any(|(fi, obj)| {
-            obj.sections.iter().enumerate().any(|(si, shdr)| {
-                shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0
-                    && obj.section_name(shdr) == target
-                    && !discarded[fi].as_ref().is_some_and(|mask| mask[si])
-            })
-        });
-        if !live {
-            resolution.globals[index.index()].def = resolve_types::Definition::WeakUndef;
-        }
-    }
 }
 
 /// The global each name input shared libraries reference or define

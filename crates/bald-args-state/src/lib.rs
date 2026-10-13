@@ -167,7 +167,8 @@ pub struct CommonState {
     pub repro: bool,
     pub init: Option<String>,
     pub map_file: Option<PathBuf>,
-    pub trace: bool,
+    /// How many times `-t` was given.
+    pub trace: u8,
     pub image_base: Option<u64>,
     pub entry_explicit: bool,
     /// `--thumb-entry=SYM`: the entry is SYM, entered in Thumb state.
@@ -343,6 +344,9 @@ pub struct ScriptState {
     pub script_position: Option<usize>,
     /// `script_sections` holds only `--defsym` expressions, no `-T` script.
     pub defsyms_only: bool,
+    /// The `-T` scripts behind `script_sections` when they INSERT: a
+    /// further INSERT script is read as their continuation.
+    pub insert_text: String,
 }
 
 pub struct OptimizationState {
@@ -410,7 +414,7 @@ impl Default for CommonState {
             repro: false,
             init: None,
             map_file: None,
-            trace: false,
+            trace: 0,
             image_base: None,
             entry_explicit: false,
             thumb_entry: false,

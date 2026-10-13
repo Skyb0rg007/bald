@@ -150,6 +150,30 @@ fn elf_got_relocation_in_debug_info_is_rejected() {
     }
 }
 
+/// A `.debug_info` relocation naming symbol 0xffffffff under
+/// `--emit-relocs`: debug relocations skip the parse-time symbol check, and
+/// copying them into the output indexed the symbol table with it.
+#[test]
+fn elf_emitted_debug_relocation_past_the_symbol_table_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args([
+            "--no-fork",
+            "-m",
+            "elf_x86_64",
+            "--emit-relocs",
+            "-e",
+            "f",
+            "-o",
+        ])
+        .arg(dir.path().join("out"))
+        .arg(fixture("elf-x86_64-debug-relocation-bad-symbol.o"))
+        .env("BALD_CACHE", "0")
+        .output()
+        .unwrap();
+    assert_rejected(&out, "relocation references bad symbol index 4294967295");
+}
+
 /// Relocation sums past the 64-bit range: release builds always wrapped,
 /// as ELF arithmetic does, but debug builds panicked on the overflow.
 #[test]

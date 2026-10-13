@@ -1582,8 +1582,8 @@ fn map_files_open_with_archive_members_like_gnu_ld() {
 }
 
 /// `-N`/`-n` with shared libraries: as in GNU ld and lld they imply
-/// -Bstatic for the `-l` searches after them, and an image linked against
-/// a library named outright gets no PT_GNU_RELRO, whose mprotect would take
+/// -Bstatic for the inputs after them, and an image linked against a
+/// library named before them gets no PT_GNU_RELRO, whose mprotect would take
 /// execute permission from the single RWX segment's code.
 #[test]
 fn omagic_links_no_relro_and_searches_only_archives() {
@@ -1621,11 +1621,18 @@ fn omagic_links_no_relro_and_searches_only_archives() {
         "{stderr}"
     );
     for flag in ["-N", "-n"] {
+        // Named after it, the library is refused as under -Bstatic.
+        let (_, refused) = t.link(&[flag, so.to_str().unwrap()]);
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            !refused.status.success() && stderr.contains("attempted static link"),
+            "{flag}: {stderr}"
+        );
         let exe = t.link_ok(&[
-            flag,
             "-dynamic-linker",
             interp.to_str().unwrap(),
             so.to_str().unwrap(),
+            flag,
         ]);
         let headers = readelf_stdout(&["-lW"], &exe);
         assert!(!headers.contains("GNU_RELRO"), "{flag}:\n{headers}");

@@ -317,6 +317,73 @@ _start: call live
     assert_eq!(size, "000010", "{meta}");
 }
 
+/// A `__start_`/`__stop_` reference keeps the sections it selects only
+/// from a section that is itself kept, as in GNU ld: a dead function's
+/// reference keeps nothing.
+#[test]
+fn gc_start_stop_references_count_only_from_live_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let source = |reference: &str| {
+        format!(
+            ".globl _start\n_start: {reference}\nret\n\
+             .section myset,\"a\"\n.quad 1\n\
+             .section .text.dead,\"ax\"\nlea __start_myset(%rip), %rax\nret\n"
+        )
+    };
+    for (reference, args, kept) in [
+        ("nop", &[][..], false),
+        ("lea __stop_myset(%rip), %rax", &[], true),
+        (
+            "lea __stop_myset(%rip), %rax",
+            &["-z", "nostart-stop-gc"],
+            true,
+        ),
+    ] {
+        let mut t = TestDir::new();
+        t.compile("ss.s", &source(reference), &[]);
+        let mut all = vec!["--gc-sections"];
+        all.extend_from_slice(args);
+        let exe = t.link_ok(&all);
+        let sections = readelf_stdout(&["-SW"], &exe);
+        assert_eq!(
+            sections.contains(" myset "),
+            kept,
+            "{reference} {args:?}:\n{sections}"
+        );
+    }
+}
+
+/// `--gc-sections` keeps or drops a COMDAT group whole, as GNU ld and lld
+/// do: a reference to one member keeps the others.
+#[test]
+fn gc_keeps_comdat_groups_whole() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "g.s",
+        ".globl _start\n_start: call gf\nret\n\
+         .section .text.gf,\"axG\",@progbits,grp,comdat\n.globl gf\ngf: ret\n\
+         .section .data.gd,\"awG\",@progbits,grp,comdat\n.quad 7\n\
+         .section .text.unrelated,\"ax\"\nur: ret\n",
+        &[],
+    );
+    let exe = t.link_ok(&["--gc-sections"]);
+    let sections = readelf_stdout(&["-SW"], &exe);
+    assert!(
+        sections.contains(" .data "),
+        "the group's data was collected:\n{sections}"
+    );
+    let symbols = readelf_stdout(&["-sW"], &exe);
+    assert!(
+        !symbols.contains(" ur\n"),
+        "an unreferenced section was kept"
+    );
+}
+
 #[test]
 fn shared_lib_keeps_local_dynamic_tls() {
     if !x86_64_host() {

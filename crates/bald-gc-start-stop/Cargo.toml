@@ -1,0 +1,16 @@
+[package]
+name = "bald-gc-start-stop"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+bald-gc-edges = { path = "../bald-gc-edges" }
+bald-gc-pre = { path = "../bald-gc-pre" }
+bald-input-types = { path = "../bald-input-types" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+rayon.workspace = true
+
+[lints]
+workspace = true

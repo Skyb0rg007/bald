@@ -200,6 +200,7 @@ where
                 ),
             pac_plt: opts.image.cet.pac_plt && opts.target.arch.is_aarch64(),
             spare_dynamic_tags: opts.dynamic.spare_dynamic_tags,
+            placed_sections: !opts.script.section_start.is_empty(),
         },
         script: opts.script.sections,
         pack_relative_relocs: opts.dynamic.pack_relative_relocs,

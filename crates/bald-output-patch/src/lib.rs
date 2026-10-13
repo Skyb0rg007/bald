@@ -514,9 +514,8 @@ pub fn patch_output(
     }
     if let Some(range) = build_id_range {
         map[range.as_range()].fill(0);
-        let digest = build_id_digest(&map);
-        let len = range.len();
-        map[range.as_range()].copy_from_slice(&digest[..len]);
+        let digest = build_id_bytes(&map, range.len());
+        map[range.as_range()].copy_from_slice(&digest);
     }
     // No flush: the page cache is coherent for any subsequent reader and
     // the kernel writes dirty pages back on its own — the same policy as
@@ -762,13 +761,15 @@ pub struct RetainedBuildId {
 
 impl RetainedBuildId {
     /// The build ID of `file`, whose bytes changed only in chunk 0 and from
-    /// `tail_at` on, hashed with the descriptor zeroed.
-    pub fn redigest(
-        mut self,
-        file: &[u8],
-        tail_at: usize,
-    ) -> [u8; bald_layout_types::BUILD_ID_LEN] {
+    /// `tail_at` on, hashed with the descriptor zeroed: `len` bytes.
+    pub fn redigest(mut self, file: &[u8], tail_at: usize) -> Vec<u8> {
         let descriptor = self.descriptor..self.descriptor + self.len;
+        if self.len > bald_layout_types::BUILD_ID_LEN {
+            // SHA-256 keeps no partial state: hash the file again.
+            let mut owned = file.to_vec();
+            owned[descriptor].fill(0);
+            return build_id_bytes(&owned, self.len);
+        }
         let chunk = |k: usize| {
             let range = k * DIGEST_CHUNK..((k + 1) * DIGEST_CHUNK).min(file.len());
             if range.start < descriptor.end && descriptor.start < range.end {
@@ -789,13 +790,23 @@ impl RetainedBuildId {
         let chunks = file.len().div_ceil(DIGEST_CHUNK);
         self.partials
             .par_extend((keep..chunks).into_par_iter().map(chunk));
-        digest_finish(&self.partials, file.len())
+        digest_finish(&self.partials, file.len())[..self.len].to_vec()
     }
 }
 
 pub fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
     let partials = digest_partials(data, 0, data.len().div_ceil(DIGEST_CHUNK));
     digest_finish(&partials, data.len())
+}
+
+/// The `len`-byte build ID of `data`, whose descriptor is zero: bald's own
+/// digest, or for `--build-id=sha256`'s 32 bytes a real SHA-256.
+pub fn build_id_bytes(data: &[u8], len: usize) -> Vec<u8> {
+    if len > bald_layout_types::BUILD_ID_LEN {
+        bald_sha256::sha256(data)[..len].to_vec()
+    } else {
+        build_id_digest(data)[..len].to_vec()
+    }
 }
 
 #[cfg(test)]

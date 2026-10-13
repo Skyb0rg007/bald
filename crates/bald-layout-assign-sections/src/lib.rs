@@ -624,7 +624,7 @@ pub fn prepare<'link>(
         && (replacing_script.is_some()
             || order.iter().any(|&id| {
                 let section = &outsecs[id.index()];
-                section.flags & SHF_ALLOC != 0 && in_relro(section, opts.now)
+                section.flags & SHF_ALLOC != 0 && section.size > 0 && in_relro(section, opts.now)
             }));
     let fixed_extra_phdrs = 1
         + has_tls as u64

@@ -151,7 +151,6 @@ dependencies = [
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
- "bald-chroot",
 ]
 
 [[package]]
@@ -261,6 +260,7 @@ dependencies = [
  "bald-chroot",
  "bald-error",
  "bald-input-script",
+ "bald-layout-control",
  "bald-script",
  "bald-script-decls",
  "bald-script-expr",
