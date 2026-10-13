@@ -287,8 +287,9 @@ their own sections below.
   GLOB_DAT; only a fixed value (`x = 0x1000;`) is `SHN_ABS`, as in lld.
   `--defsym name=value` (and a `--just-symbols` definition) is exported as
   `SHN_ABS` the same way, as GNU ld does.
-- `-z relro`, `-z now` (PT_GNU_RELRO), `--build-id`, `-z defs`/`--no-undefined`,
-  `-init`/`-fini`, `-z max-page-size`.
+- `-z relro`, `-z now` (PT_GNU_RELRO, in static executables too, as in GNU ld
+  and lld), `--build-id`, `-z defs`/`--no-undefined`, `-init`/`-fini`,
+  `-z max-page-size`.
 - Under `--gc-sections` a name only collected code referenced is no import:
   it stays out of `.dynsym`, and an `--as-needed` library nothing live uses
   is not needed (lld; GNU ld drops the symbol but keeps the library).
