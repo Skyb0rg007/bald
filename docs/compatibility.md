@@ -2219,7 +2219,10 @@ As wasm-ld 18 does, PIC output imports `env.__stack_pointer` only when code
 uses it; a shared library's default entry is `__wasm_call_ctors`, so it is
 exported unless `--no-entry`/`--entry` say otherwise, and a PIE exports it
 only when asked; `--unresolved-symbols=import-dynamic` gives non-PIC output
-an exported (empty) `__wasm_apply_data_relocs`.
+an exported (empty) `__wasm_apply_data_relocs`. `--export` and
+`--export-if-defined` can name the non-PIC `__stack_pointer`, which
+wasm-ld 18 always defines, and `__indirect_function_table` when the module
+has a table.
 `--export-all` exports what wasm-ld 18 defines: always `__wasm_call_ctors`
 (empty if nothing needs it, and then exports are not wrapped to call it);
 for non-PIC output also the table it defines, `__memory_base` (0) and

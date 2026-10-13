@@ -9,6 +9,7 @@ use bald_wasm_binary::Ref;
 use bald_wasm_gc_types::{LiveInputs, Prepared};
 use bald_wasm_resolution::link::resolve;
 use bald_wasm_select::select::{add_export, function_signature_is, recover_signature_mismatches};
+use bald_wasm_types::table_type::INDIRECT;
 
 pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, 'a>> {
     let LiveInputs {
@@ -259,7 +260,11 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         } else if name == "__wasm_call_ctors" {
             want_ctors = true;
             true
-        } else if opts.shared_memory && runtime_names.contains(&name) {
+        } else if (opts.shared_memory && runtime_names.contains(&name))
+            // wasm-ld always defines a non-PIC stack pointer, and the
+            // indirect function table whenever the module has one.
+            || (!opts.pic() && matches!(name, "__stack_pointer" | INDIRECT))
+        {
             runtime_exports.insert(name.to_owned());
             true
         } else {

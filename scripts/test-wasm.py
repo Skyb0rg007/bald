@@ -4054,6 +4054,28 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
         self.compare([a], [], '[Object.keys(e).sort(), e.pretty(), e.a(), e.b()]',
                      [['a', 'b', 'memory', 'pretty'], 7, 2, 1])
 
+    def test_exports_name_the_stack_pointer_and_table(self):
+        # wasm-ld 18 always defines a non-PIC __stack_pointer, used or not,
+        # and __indirect_function_table when the module has a table.
+        framed = self.obj('sp_framed', 'int f(int i) { volatile char b[64]; b[i] = i; return b[i]; }'
+                          'int (*fp)(int) = f; int g(void) { return fp(3); }')
+        leaf = self.obj('sp_leaf', 'int f(int x) { return x + 1; }')
+        js = ('console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module('
+              'require("fs").readFileSync(process.argv[1]))).map(e => e.name + ":" + e.kind).sort()))')
+        names = ['__stack_pointer', '__indirect_function_table']
+        for obj in [framed, leaf]:
+            for option in ['--export', '--export-if-defined']:
+                flags = ['--export=f', *(f'{option}={name}' for name in names)]
+                seen = []
+                for linker in [BINARY, LLD]:
+                    out = self.dir/'exports.wasm'
+                    p = run(linker, '--no-entry', *flags, obj, '-o', out, ok=False)
+                    seen.append(json.loads(run(NODE, '-e', js, out).stdout) if p.returncode == 0 else None)
+                self.assertEqual(seen[0], seen[1], (obj.name, option))
+                self.assertEqual(seen[0] is None, obj == leaf and option == '--export')
+                if seen[0] is not None:
+                    self.assertIn('__stack_pointer:global', seen[0])
+
     def test_memory64_data_function_pointers_and_stack(self):
         self.node_flags = MEMORY64_NODE_FLAGS
         a = self.obj('a', '''
