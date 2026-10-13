@@ -1567,6 +1567,9 @@ BRANCH/JAL and compressed forms, RELATIVE, ADD/SUB/SET; TLS LE, IE, GD
   The `lui`/`add tp` forms are decided per symbol over all of an object's
   code: a high part goes only when every low part naming that symbol, in
   any of the object's sections (a hot/cold split), is rewritten with it.
+  A section ICF folded, or kept for others folded into it, runs code another
+  object decides for, so the symbols it accesses that way keep their high
+  parts in both objects.
 - Relaxation is planned once on the unrelaxed layout, as in mold, reserving
   the bytes a distance can still grow (up to the largest section alignment
   in between, or a page across segments). Script-pinned, absolute and

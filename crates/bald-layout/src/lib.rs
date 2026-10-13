@@ -340,7 +340,13 @@ fn compute_inner<'link>(
                 let entry = entry
                     .as_ref()
                     .map(|entry| entry as &(dyn Fn(_, _) -> _ + Sync));
-                relax::plan_layout((files, resolution), layout, retry.pinned, entry)
+                relax::plan_layout(
+                    (files, resolution),
+                    layout,
+                    retry.pinned,
+                    entry,
+                    plan.build_inputs.folds,
+                )
             },
         );
     }

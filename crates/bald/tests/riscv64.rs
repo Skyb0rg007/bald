@@ -1898,6 +1898,59 @@ fn icf_and_relaxation_share_folded_symbol_offsets() {
     }
 }
 
+/// Relaxation decides per file whether a symbol's `lui` can go, from every
+/// part of the file that touches it. A cold section ICF folds into another
+/// file's copy runs that copy's low part: here the kept copy's file keeps
+/// its `lui` (a `norelax` access elsewhere), so the folded file deleting its
+/// own would leave the shared `lw` reading a dead register. Folded and kept
+/// sections keep their parts unrelaxed instead.
+#[test]
+fn icf_folded_low_parts_keep_their_high_parts() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let flags = ["-march=rv64gc"];
+    let main = t.clang(
+        "icm.s",
+        ".option relax\n.text\n.globl _start\n_start:\n.option push\n.option norelax\n\
+         1: auipc gp, %pcrel_hi(__global_pointer$)\naddi gp, gp, %pcrel_lo(1b)\n.option pop\n\
+         li a5, 0\ncall f2\nli a7, 93\necall\ncall f1\ncall g1\n",
+        &flags,
+    );
+    let kept = t.clang(
+        "ic1.s",
+        ".option relax\n.text\n.globl f1\nf1:\nlui a5, %hi(X)\nj f1cold\n.globl g1\ng1:\n\
+         .option push\n.option norelax\nlui a4, %hi(X)\nlw a0, %lo(X)(a4)\n.option pop\nret\n\
+         .section .text.f1cold,\"ax\",@progbits\nf1cold:\nlw a0, %lo(X)(a5)\nret\n\
+         .section .sdata,\"aw\",@progbits\n.globl X\nX: .word 42\n",
+        &flags,
+    );
+    let folded = t.clang(
+        "ic2.s",
+        ".option relax\n.text\n.globl f2\nf2:\nlui a5, %hi(X)\nj f2cold\n\
+         .section .text.f2cold,\"ax\",@progbits\nf2cold:\nlw a0, %lo(X)(a5)\nret\n",
+        &flags,
+    );
+    let image = t.bald_ok(
+        "icf-relax",
+        &["-m", "elf64lriscv", "-static", "--icf=all"],
+        &[&main, &kept, &folded],
+    );
+    let dis = objdump(&image, "f2");
+    assert!(
+        dis.contains("lui"),
+        "f2 lost the lui its folded cold part needs:\n{dis}"
+    );
+    for qemu in ["qemu-riscv64-static", "qemu-riscv64"] {
+        if let Ok(status) = Command::new(qemu).arg(&image).status() {
+            assert_eq!(status.code(), Some(42));
+            break;
+        }
+    }
+}
+
 /// TLS descriptors (`-mtls-dialect=desc`): a shared library keeps the
 /// descriptor for the loader, and an executable relaxes each sequence to
 /// local-exec — both the one-instruction form for a near variable and the

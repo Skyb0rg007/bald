@@ -45,7 +45,7 @@ use bald_elf_types::{
     R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC,
     SHF_EXECINSTR,
 };
-use bald_input_types::{FileRef, InputSectionId, SymbolId, SymbolValue};
+use bald_input_types::{FileRef, InputSectionId, SectionFold, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, SectionDels};
 use bald_layout_relax_drift::{Drift, reaches};
@@ -407,6 +407,8 @@ pub struct RelaxLayout<'a, 'link> {
     /// A shared library's PLT entry for (file, global offset): where a call
     /// to a preemptible export lands, as the relocation writer resolves it.
     plt: Option<&'a (dyn Fn(usize, usize) -> Option<u64> + Sync)>,
+    /// Each file's sections ICF folded away or kept as a representative.
+    icf: &'a [Vec<usize>],
 }
 
 /// Whether each global's address moves with the section it lies in, so that
@@ -434,8 +436,17 @@ pub fn plan_layout<'link>(
     layout: &Layout<'link>,
     pinned: bool,
     plt: Option<&(dyn Fn(usize, usize) -> Option<u64> + Sync)>,
+    folds: &[SectionFold],
 ) -> anyhow::Result<Deletions> {
     let drift = Drift::of(layout, pinned);
+    let mut icf = vec![Vec::new(); if folds.is_empty() { 0 } else { files.len() }];
+    for fold in folds {
+        for id in [fold.removed(), fold.representative()] {
+            if let Some(sections) = icf.get_mut(id.file().index()) {
+                sections.push(id.section().index());
+            }
+        }
+    }
     plan(RelaxLayout {
         files,
         resolution,
@@ -448,6 +459,7 @@ pub fn plan_layout<'link>(
             .then(|| layout.dynamic.relro_addr + layout.dynamic.relro_size),
         drift: &drift,
         plt,
+        icf: &icf,
     })
 }
 
@@ -509,6 +521,11 @@ fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
             let mut agree = Agreement::default();
             for (section, relas) in &sections {
                 agree.tally(section, relas);
+            }
+            // Code ICF folded runs as another file's copy, which decides
+            // its own relaxations: keep every part those copies touch.
+            for &shndx in layout.icf.get(file_idx).map_or(&[][..], Vec::as_slice) {
+                agree.veto(obj.relas_for(shndx)?);
             }
             let mut out = Vec::new();
             for (section, relas) in &sections {
@@ -575,6 +592,16 @@ impl Agreement {
             e.0 &= ok;
             e.1 += u32::from(r.rtype() == R_RISCV_TPREL_HI20);
             e.2 += u32::from(r.rtype() == R_RISCV_TPREL_ADD);
+        }
+    }
+
+    /// Leave unrelaxed every symbol `relas` accesses through a high or low
+    /// part: a folded section and its representative execute one copy, so
+    /// their files must agree, and only "unrelaxed" is decided per file.
+    fn veto(&mut self, relas: &[Rela]) {
+        for r in relas.iter().filter(|r| absolute_or_tls(r.rtype())) {
+            self.gp_syms.insert(r.sym(), (false, true));
+            self.tls_syms.insert(r.sym(), (false, 0, 0));
         }
     }
 }
