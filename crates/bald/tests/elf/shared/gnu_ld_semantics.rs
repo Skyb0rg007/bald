@@ -864,6 +864,47 @@ fn pie_refuses_32_bit_absolute_reference_to_dso_data() {
     assert_eq!(status.code(), Some(5));
 }
 
+/// A library's default-visibility absolute symbol is preemptible: the
+/// loader may bind it elsewhere, and no dynamic record fills an 8-, 16- or
+/// 32-bit field, so GNU ld and lld refuse those references (bald wrote the
+/// link-time value and a meaningless PLT entry). A hidden one stays put.
+#[test]
+fn shared_refuses_narrow_absolute_references_to_preemptible_absolute_symbols() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    for (name, rtype, use_) in [
+        ("b", "R_X86_64_8", ".byte A"),
+        ("w", "R_X86_64_16", ".word A"),
+        ("l", "R_X86_64_32", ".long A"),
+        ("s", "R_X86_64_32S", "movq $A, %rax"),
+    ] {
+        // Defined in another object: the assembler folds a value it knows.
+        let source = format!("{name}.s");
+        write(&t, &source, &format!(".data\n{use_}\n"));
+        for hidden in [false, true] {
+            let visibility = if hidden { ".hidden A\n" } else { "" };
+            write(&t, "a.s", &format!(".globl A\n{visibility}.set A, 0x12\n"));
+            let out = with_bald("gcc", &t)
+                .current_dir(t.dir.path())
+                .args(["-nostdlib", "-shared", &source, "a.s", "-o", "lib.so"])
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if hidden {
+                assert!(out.status.success(), "{rtype}: {stderr}");
+            } else {
+                assert!(
+                    !out.status.success()
+                        && stderr.contains(&format!("{rtype} against `A` cannot be used")),
+                    "{rtype}: {stderr}"
+                );
+            }
+        }
+    }
+}
+
 /// A relocation against a section symbol names the section in diagnostics,
 /// as GNU ld does: the symbol itself has no name.
 #[test]
