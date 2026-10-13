@@ -3,7 +3,7 @@ use crate::{
     Module, put16, put32,
     types::{self, FIRST, Map, Space, u16_at, u32_at},
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use rustc_hash::FxHashMap;
 
 fn references(bytes: &mut [u8], map: &Map, at: usize, count: usize, space: Space) -> Result<()> {
@@ -99,7 +99,11 @@ fn remap(bytes: &mut [u8], map: &Map, ids: &types::Records) -> Result<()> {
         | 0x113f..=0x1145
         | 0x114e
         | 0x1159 => {}
-        _ => bail!("unsupported CodeView symbol kind {kind:#06x}"),
+        // S_SEPCODE: a scope of separated code, its addresses relocated.
+        0x1132 => ensure!(bytes.len() >= 32, "truncated separated-code symbol"),
+        // A kind with type references this writer does not know (S_POGODATA,
+        // say) becomes an S_SKIP of the same size, as lld-link writes it.
+        _ => put16(bytes, 2, 0x0007),
     }
     Ok(())
 }
@@ -186,7 +190,7 @@ pub fn append(
             let global_only = scopes.is_empty() && matches!(kind, 0x1107 | 0x1108);
             let here = out.len();
             match kind {
-                0x1102 | 0x1103 | 0x110f | 0x1110 | 0x114d | 0x1155 | 0x115d => {
+                0x1102 | 0x1103 | 0x110f | 0x1110 | 0x1132 | 0x114d | 0x1155 | 0x115d => {
                     u32_at(&bytes, 8)?;
                     put32(
                         &mut bytes,
@@ -341,14 +345,12 @@ mod tests {
             )
             .is_err()
         );
-        assert!(
-            remap(
-                &mut record(0xffff, 4),
-                &Map::default(),
-                &types::Records::default()
-            )
-            .is_err()
-        );
+        // An unknown kind (here S_POGODATA) is skipped, as lld-link skips it.
+        let mut pogo = record(0x115c, 16);
+        put32(&mut pogo, 4, FIRST);
+        remap(&mut pogo, &Map::default(), &types::Records::default()).unwrap();
+        assert_eq!(u16_at(&pogo, 2).unwrap(), 0x0007);
+        assert_eq!(u32_at(&pogo, 4).unwrap(), FIRST);
     }
 
     #[test]
@@ -388,6 +390,27 @@ mod tests {
         assert_eq!(u32_at(&output, 44 + 8).unwrap(), 116);
         assert_eq!(u32_at(&output, 88 + 4).unwrap(), 44);
         assert_eq!(u32_at(&output, 88 + 8).unwrap(), 112);
+        // S_SEPCODE opens a scope of its own, as in MSVC's objects.
+        let mut separated = record(0x1110, 44);
+        separated.extend(record(0x1132, 32));
+        separated.extend(record(0x0006, 4));
+        separated.extend(record(0x0006, 4));
+        module.codeview_symbols.push(separated);
+        let mut output = Vec::new();
+        append(
+            &mut output,
+            &mut Vec::new(),
+            &module,
+            &FxHashMap::default(),
+            &Map::default(),
+            &types::Records::default(),
+        )
+        .unwrap();
+        let at = 12 + 44 + 24 + 8;
+        assert_eq!(u32_at(&output, at + 8).unwrap() as usize, at + 80);
+        assert_eq!(u32_at(&output, at + 44 + 4).unwrap() as usize, at);
+        assert_eq!(u32_at(&output, at + 44 + 8).unwrap() as usize, at + 76);
+        module.codeview_symbols.pop();
         module.codeview_symbols[0].truncate(12 + 44 + 24);
         assert!(
             append(

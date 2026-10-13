@@ -988,6 +988,67 @@ fn i386_pdbs_carry_old_fpo_records() {
     }
 }
 
+/// A procedure's S_SEPCODE scope keeps its place in the module stream, and
+/// a record kind the writer does not know (S_POGODATA) becomes an S_SKIP,
+/// as lld-link writes it, instead of failing the link.
+#[test]
+fn pdbs_keep_separated_code_and_skip_unknown_symbols() {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "sep.s",
+        ".text\n.globl entry\nentry:\nret\ncold:\nret\n\
+         .section .debug$S,\"dr\"\n.long 4, 0xf1, end-start\nstart:\n\
+         .short 2f-1f\n1:\n.short 0x1110\n.long 0, 0, 0, 1, 0, 0, 0\n\
+         .secrel32 entry\n.secidx entry\n.byte 0\n.asciz \"entry\"\n2:\n\
+         .short 2f-1f\n1:\n.short 0x1132\n.long 0, 0, 1, 0\n\
+         .secrel32 cold\n.secrel32 entry\n.secidx cold\n.secidx entry\n2:\n\
+         .short 2, 6, 2, 6\n.short 2f-1f\n1:\n.short 0x115c\n.long 5, 6, 7\n2:\nend:\n",
+    );
+    let pdb = t.path("sep.pdb");
+    run(bald_as_lld_link(t.dir.path())
+        .args([
+            "/entry:entry",
+            "/subsystem:console",
+            "/debug",
+            "/nodefaultlib",
+        ])
+        .arg(format!("/out:{}", t.path("sep.exe").display()))
+        .arg(format!("/pdb:{}", pdb.display()))
+        .arg(&object));
+    let symbols = pdbutil(&["dump", "-symbols", "-modi=0"], &pdb);
+    let kinds: Vec<&str> = symbols
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(2))
+        .filter(|word| word.starts_with("S_"))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "S_OBJNAME",
+            "S_GPROC32",
+            "S_SEPCODE",
+            "S_END",
+            "S_END",
+            "S_SKIP"
+        ],
+        "{symbols}"
+    );
+    // The procedure ends at the second S_END: the first closes S_SEPCODE.
+    let last_end = symbols.lines().filter(|line| line.contains("S_END")).nth(1);
+    let last_end = last_end
+        .and_then(|line| line.split('|').next())
+        .unwrap()
+        .trim();
+    assert!(
+        symbols.contains(&format!("parent = 0, end = {last_end},")),
+        "{symbols}"
+    );
+}
+
 /// An unnamed PDB: GNU ld's `--pdb=` writes the output's base name with
 /// `.pdb` in the working directory and records just that name; lld-link's
 /// `/pdb:` is its default, beside the output.

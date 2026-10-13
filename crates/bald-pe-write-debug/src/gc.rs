@@ -71,8 +71,8 @@ pub(super) fn prune(debug: &[u8], dead: &[usize]) -> Result<Vec<u8>> {
                 let mut drop = scopes.last().copied().unwrap_or(false)
                     || intersects(start + record_at, start + record_at + len);
                 match kind {
-                    0x1102 | 0x1103 | 0x110f | 0x1110 | 0x1146 | 0x1147 | 0x114d | 0x1155
-                    | 0x1156 | 0x115d => scopes.push(drop),
+                    0x1102 | 0x1103 | 0x110f | 0x1110 | 0x1132 | 0x1146 | 0x1147 | 0x114d
+                    | 0x1155 | 0x1156 | 0x115d => scopes.push(drop),
                     0x0006 | 0x114e | 0x114f => {
                         drop |= scopes
                             .pop()

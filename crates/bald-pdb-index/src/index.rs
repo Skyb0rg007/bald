@@ -132,7 +132,7 @@ pub fn global_records(stream: &[u8], size: u32) -> Result<Vec<GlobalRecord<'_>>>
             });
         }
         match kind {
-            0x1102 | 0x1103 | 0x110f | 0x1110 | 0x114d | 0x1155 | 0x115d => depth += 1,
+            0x1102 | 0x1103 | 0x110f | 0x1110 | 0x1132 | 0x114d | 0x1155 | 0x115d => depth += 1,
             0x0006 | 0x114e => depth = depth.checked_sub(1).context("unbalanced PDB scope")?,
             _ => {}
         }
