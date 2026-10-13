@@ -86,8 +86,9 @@ impl<P> Inspection<P> {
     }
 }
 
-/// Read a candidate's bytes, through a stable file-handle read (which also
-/// proves its timestamp) when the sweep observed its identity.
+/// Read a candidate's bytes through a stable file-handle read, which also
+/// proves the timestamp the cache records beside what was read: against
+/// the identity the sweep observed, or else the one seen before the read.
 fn read_candidate(
     check: &FileCheck<'_>,
     observed: Option<MetadataIdentity>,
@@ -96,17 +97,17 @@ fn read_candidate(
     if reads.map {
         return map_candidate(check.path, observed, reads.limit);
     }
-    if let Some(observed) = observed {
-        let (data, time) = read_stable_patch_candidate(check.path, observed, reads.limit)?;
-        Some((InputBytes::Read(data), Some(time)))
-    } else {
-        Some((InputBytes::Read(std::fs::read(check.path).ok()?), None))
-    }
+    let observed = match observed {
+        Some(observed) => observed,
+        None => bald_input_cache_io::stat_path(std::path::Path::new(check.path))?.1,
+    };
+    let (data, time) = read_stable_patch_candidate(check.path, observed, reads.limit)?;
+    Some((InputBytes::Read(data), Some(time)))
 }
 
 /// Map a candidate as a full link maps its inputs. Its identity must be the
-/// observed one, before and after mapping, which proves its timestamp as a
-/// stable read does.
+/// same (and the observed one, if any) before and after mapping, which
+/// proves its timestamp as a stable read does: a later rewrite moves it.
 fn map_candidate(
     path: &str,
     observed: Option<MetadataIdentity>,
@@ -124,7 +125,7 @@ fn map_candidate(
     if map.len() as u64 != before.size || after != before {
         return None;
     }
-    Some((InputBytes::Mapped(map), observed.map(|_| time)))
+    Some((InputBytes::Mapped(map), Some(time)))
 }
 
 pub(crate) fn inspect<P: Send>(
@@ -401,4 +402,52 @@ pub fn patch_fields<R>(
         .chain(hashes.iter().map(|(o, h)| (*o, &h[..])))
         .chain(snapshots);
     with(&mut writes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FileCheck, Reads, read_candidate};
+    use bald_input_name::note_time;
+
+    /// A changed input's bytes come with the times they were read under,
+    /// whether or not the sweep observed the file: the cache records those,
+    /// not the file's at commit, which a rewrite since may have moved.
+    #[test]
+    fn candidate_reads_prove_their_times() {
+        let path = std::env::temp_dir().join(format!(
+            "bald-candidate-read-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, b"AAAA").unwrap();
+        let read_time = note_time(&std::fs::metadata(&path).unwrap());
+        let name = path.to_str().unwrap();
+        let check = FileCheck {
+            cache_path: name,
+            path: name,
+            renamed: false,
+            size: 4,
+            mtime_ns: 0,
+            stamp: 0,
+            chash: 0,
+            size_field_off: 0,
+            mtime_field_off: 0,
+            chash_field_off: 0,
+            path_field_off: 0,
+        };
+        for map in [false, true] {
+            let reads = Reads {
+                limit: 1 << 20,
+                map,
+                max_files: 1,
+            };
+            let (data, time) = read_candidate(&check, None, reads).unwrap();
+            assert_eq!(&*data, b"AAAA", "map={map}");
+            assert_eq!(time, Some(read_time), "map={map}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::fs::write(&path, b"BBBB").unwrap();
+        assert_ne!(note_time(&std::fs::metadata(&path).unwrap()), read_time);
+        std::fs::remove_file(&path).unwrap();
+    }
 }
