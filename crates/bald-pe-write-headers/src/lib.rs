@@ -2,7 +2,6 @@
 
 use bald_coff_types::{
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-    IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
 };
 use bald_error::{Diagnostic, ErrorKind};
 use bald_pe_write_plan::OutSec;
@@ -504,20 +503,16 @@ pub fn write_checksum(file: &mut [u8]) {
 }
 
 /// Map accumulated content/permission bits to a PE section's Characteristics.
+/// The permissions are the inputs' (or /SECTION's) as they stand, as in
+/// lld-link: adding any here would undo a /SECTION that removed them.
 fn section_flags(os: &OutSec) -> u32 {
     let mut f = os.chars & 0xFF00_0000; // MEM_* perms
-    if os.chars & IMAGE_SCN_CNT_CODE != 0 {
-        f |= IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ;
-    }
+    let code = os.chars & IMAGE_SCN_CNT_CODE;
+    f |= code;
     if os.chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
         f |= IMAGE_SCN_CNT_UNINITIALIZED_DATA;
-    } else {
+    } else if code == 0 || os.chars & IMAGE_SCN_CNT_INITIALIZED_DATA != 0 {
         f |= IMAGE_SCN_CNT_INITIALIZED_DATA;
-    }
-    f |= IMAGE_SCN_MEM_READ;
-    // .idata holds the IAT, which the loader fills in — keep it writable.
-    if os.name == b".data" || os.name == b".bss" || os.name == b".idata" {
-        f |= IMAGE_SCN_MEM_WRITE;
     }
     f
 }

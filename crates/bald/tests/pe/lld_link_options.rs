@@ -1406,3 +1406,64 @@ fn load_config_larger_than_its_section_is_rejected() {
         }
     }
 }
+
+/// /SECTION sets a section's memory attributes outright, as lld-link does:
+/// `R` leaves `.data` read-only and `D` drops the readable bit. Code sections
+/// carry no initialized-data flag their inputs lack.
+#[test]
+fn section_option_replaces_memory_attributes() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "data.c",
+        "int value = 1;\nint main(void){ return value; }\n",
+    );
+    let characteristics = |image: &Path, name: &str| {
+        let dump = readobj(&["--sections"], image);
+        let section = dump
+            .split("Section {")
+            .find(|section| section.contains(&format!("Name: {name} ")))
+            .unwrap_or_else(|| panic!("no {name}:\n{dump}"));
+        let value = section
+            .split("Characteristics [ (")
+            .nth(1)
+            .and_then(|rest| rest.split(')').next())
+            .unwrap();
+        u32::from_str_radix(value.trim_start_matches("0x"), 16).unwrap()
+    };
+    for (attributes, data) in [
+        (None, 0xc000_0040),
+        (Some("R"), 0x4000_0040),
+        (Some("D"), 0x0200_0040),
+        (Some("RWS"), 0xd000_0040),
+    ] {
+        let image = t.path("section.exe");
+        let mut command = bald("main", &image);
+        command.arg(&object);
+        if let Some(attributes) = attributes {
+            command.arg(format!("/section:.data,{attributes}"));
+        }
+        run(&mut command);
+        assert_eq!(characteristics(&image, ".data"), data, "{attributes:?}");
+        assert_eq!(characteristics(&image, ".text"), 0x6000_0020);
+        if has("lld-link") {
+            let reference = t.path("section_lld.exe");
+            let mut command = Command::new("lld-link");
+            command
+                .args(["/entry:main", "/subsystem:console", "/nodefaultlib"])
+                .arg(format!("/out:{}", reference.display()))
+                .arg(&object);
+            if let Some(attributes) = attributes {
+                command.arg(format!("/section:.data,{attributes}"));
+            }
+            run(&mut command);
+            assert_eq!(
+                characteristics(&reference, ".data"),
+                data,
+                "lld {attributes:?}"
+            );
+        }
+    }
+}
