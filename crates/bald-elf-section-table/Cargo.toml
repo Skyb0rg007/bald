@@ -1,0 +1,12 @@
+[package]
+name = "bald-elf-section-table"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-binary-read = { path = "../bald-binary-read" }
+bald-elf-types = { path = "../bald-elf-types" }
+
+[lints]
+workspace = true

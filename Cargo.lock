@@ -1272,6 +1272,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-section-table"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-elf-sh4"
 version = "0.1.0"
 
@@ -5404,6 +5413,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-elf-section-table",
  "bald-elf-types",
 ]
 

@@ -15,14 +15,12 @@
 //! its partner and carrying its CRC.
 
 use anyhow::{Context, Result, bail};
-use bald_binary_read::{array_end, read_u16_le, read_u32_le, read_u64_le, slice_u64};
-use bald_elf_types::{
-    SHF_ALLOC, SHT_NOBITS, SHT_NOTE, SHT_NULL, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB,
+use bald_binary_read::{read_u64_le, slice_u64};
+use bald_elf_section_table::{
+    EHDR_SIZE, Image, Numbering, PHDR_SIZE, SHDR_SIZE, Shdr, parse, write_shdr,
+    write_trailing_shdrs,
 };
-
-const EHDR_SIZE: usize = 64;
-const PHDR_SIZE: usize = 56;
-const SHDR_SIZE: usize = 64;
+use bald_elf_types::{SHF_ALLOC, SHT_NOBITS, SHT_NOTE, SHT_NULL, SHT_REL, SHT_RELA};
 
 /// What the rewriter does with one input section.
 #[derive(Clone, Copy, PartialEq)]
@@ -40,205 +38,6 @@ fn is_debug_name(name: &[u8]) -> bool {
         || name.starts_with(b".zdebug_")
         || name == b".gdb_index"
         || name.starts_with(b".stab")
-}
-
-struct Shdr {
-    name: Vec<u8>,
-    sh_type: u32,
-    sh_flags: u64,
-    sh_addr: u64,
-    sh_offset: u64,
-    sh_size: u64,
-    sh_link: u32,
-    sh_info: u32,
-    sh_addralign: u64,
-    sh_entsize: u64,
-}
-
-struct Phdr {
-    p_offset: u64,
-    p_filesz: u64,
-}
-
-struct Image {
-    ehdr: Vec<u8>,
-    phdrs: Vec<Phdr>,
-    shdrs: Vec<Shdr>,
-    /// The section-name table, which `rewrite` replaces.
-    shstrndx: usize,
-}
-
-fn parse(data: &[u8]) -> Result<Image> {
-    if data.len() < EHDR_SIZE || &data[..4] != b"\x7fELF" || data[4] != 2 || data[5] != 1 {
-        bail!("--separate-debug-file: the output is not a little-endian 64-bit ELF image");
-    }
-    let e_phoff = usize::try_from(read_u64_le(data, 32).context("truncated ELF header")?)
-        .context("program-header offset does not fit this host")?;
-    let e_shoff = usize::try_from(read_u64_le(data, 40).context("truncated ELF header")?)
-        .context("section-header offset does not fit this host")?;
-    let e_phentsize = usize::from(read_u16_le(data, 54).context("truncated ELF header")?);
-    let e_phnum = usize::from(read_u16_le(data, 56).context("truncated ELF header")?);
-    let e_shentsize = usize::from(read_u16_le(data, 58).context("truncated ELF header")?);
-    let e_shnum = usize::from(read_u16_le(data, 60).context("truncated ELF header")?);
-    let e_shstrndx = usize::from(read_u16_le(data, 62).context("truncated ELF header")?);
-    if e_shnum == 0 || e_shoff == 0 {
-        bail!("--separate-debug-file: the output has no section headers");
-    }
-    if e_shentsize != SHDR_SIZE || (e_phnum != 0 && e_phentsize != PHDR_SIZE) {
-        bail!("--separate-debug-file: unexpected header sizes in the output");
-    }
-    array_end(data, e_phoff, e_phnum, PHDR_SIZE)
-        .context("--separate-debug-file: truncated program-header table")?;
-    array_end(data, e_shoff, e_shnum, SHDR_SIZE)
-        .context("--separate-debug-file: truncated section-header table")?;
-    if e_shstrndx >= e_shnum {
-        bail!("--separate-debug-file: invalid section-name table index");
-    }
-    let phdrs = (0..e_phnum)
-        .map(|i| {
-            let o = e_phoff + i * PHDR_SIZE;
-            Ok(Phdr {
-                p_offset: read_u64_le(data, o + 8).context("truncated program header")?,
-                p_filesz: read_u64_le(data, o + 32).context("truncated program header")?,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    // Section names come out of the image's own .shstrtab; the rewriter
-    // builds a fresh one, because both files drop sections and one of them
-    // adds a name.
-    let strtab = {
-        let o = e_shoff + e_shstrndx * SHDR_SIZE;
-        let off = read_u64_le(data, o + 24).context("truncated section-name header")?;
-        let size = read_u64_le(data, o + 32).context("truncated section-name header")?;
-        slice_u64(data, off, size).context("section-name table is outside the image")?
-    };
-    let name_at = |idx: usize| -> Result<Vec<u8>> {
-        let tail = strtab
-            .get(idx..)
-            .context("section name offset is outside the string table")?;
-        let length = tail
-            .iter()
-            .position(|&b| b == 0)
-            .context("unterminated section name")?;
-        Ok(tail[..length].to_vec())
-    };
-    let shdrs = (0..e_shnum)
-        .map(|i| {
-            let o = e_shoff + i * SHDR_SIZE;
-            let name_index =
-                usize::try_from(read_u32_le(data, o).context("truncated section header")?)
-                    .context("section-name offset does not fit this host")?;
-            Ok(Shdr {
-                name: name_at(name_index)?,
-                sh_type: read_u32_le(data, o + 4).context("truncated section header")?,
-                sh_flags: read_u64_le(data, o + 8).context("truncated section header")?,
-                sh_addr: read_u64_le(data, o + 16).context("truncated section header")?,
-                sh_offset: read_u64_le(data, o + 24).context("truncated section header")?,
-                sh_size: read_u64_le(data, o + 32).context("truncated section header")?,
-                sh_link: read_u32_le(data, o + 40).context("truncated section header")?,
-                sh_info: read_u32_le(data, o + 44).context("truncated section header")?,
-                sh_addralign: read_u64_le(data, o + 48).context("truncated section header")?,
-                sh_entsize: read_u64_le(data, o + 56).context("truncated section header")?,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    for shdr in &shdrs {
-        if shdr.sh_addralign != 0 && !shdr.sh_addralign.is_power_of_two() {
-            bail!("--separate-debug-file: section alignment is not a power of two");
-        }
-        if shdr.sh_link != 0
-            && usize::try_from(shdr.sh_link)
-                .ok()
-                .filter(|&index| index < shdrs.len())
-                .is_none()
-        {
-            bail!("--separate-debug-file: invalid linked-section index");
-        }
-        if matches!(shdr.sh_type, SHT_RELA | SHT_REL)
-            && shdr.sh_info != 0
-            && usize::try_from(shdr.sh_info)
-                .ok()
-                .filter(|&index| index < shdrs.len())
-                .is_none()
-        {
-            bail!("--separate-debug-file: invalid relocation target-section index");
-        }
-        if shdr.sh_type != SHT_NOBITS {
-            slice_u64(data, shdr.sh_offset, shdr.sh_size)
-                .context("section contents are outside the image")?;
-        }
-    }
-    Ok(Image {
-        ehdr: data[..EHDR_SIZE].to_vec(),
-        phdrs,
-        shdrs,
-        shstrndx: e_shstrndx,
-    })
-}
-
-/// Append one little-endian `Elf64_Shdr`.
-#[expect(clippy::too_many_arguments)]
-fn write_shdr(
-    out: &mut Vec<u8>,
-    name: u32,
-    sh_type: u32,
-    flags: u64,
-    addr: u64,
-    offset: u64,
-    size: u64,
-    link: u32,
-    info: u32,
-    align: u64,
-    entsize: u64,
-) {
-    out.extend_from_slice(&name.to_le_bytes());
-    out.extend_from_slice(&sh_type.to_le_bytes());
-    out.extend_from_slice(&flags.to_le_bytes());
-    out.extend_from_slice(&addr.to_le_bytes());
-    out.extend_from_slice(&offset.to_le_bytes());
-    out.extend_from_slice(&size.to_le_bytes());
-    out.extend_from_slice(&link.to_le_bytes());
-    out.extend_from_slice(&info.to_le_bytes());
-    out.extend_from_slice(&align.to_le_bytes());
-    out.extend_from_slice(&entsize.to_le_bytes());
-}
-
-/// Append the headers a rewritten table ends with: the appended section's,
-/// if any, then the section-name table's. Each is `(name, offset, size)`.
-fn write_trailing_shdrs(
-    out: &mut Vec<u8>,
-    appended: Option<(u32, u64, usize)>,
-    (shstrtab_name, shstrtab_offset, shstrtab_len): (u32, u64, usize),
-) -> Result<()> {
-    if let Some((name, offset, len)) = appended {
-        write_shdr(
-            out,
-            name,
-            SHT_PROGBITS,
-            0,
-            0,
-            offset,
-            u64::try_from(len).context("ELF extra-section size exceeds u64")?,
-            0,
-            0,
-            4,
-            0,
-        );
-    }
-    write_shdr(
-        out,
-        shstrtab_name,
-        SHT_STRTAB,
-        0,
-        0,
-        shstrtab_offset,
-        u64::try_from(shstrtab_len).context("ELF section-name table size exceeds u64")?,
-        0,
-        0,
-        1,
-        0,
-    );
-    Ok(())
 }
 
 /// Rebuild an ELF from `data`, keeping each section as `verdict` says and
@@ -286,9 +85,7 @@ fn rewrite(
     let shnum = shstrndx
         .checked_add(1)
         .context("rewritten ELF section count overflows usize")?;
-    let shstrndx_u16 =
-        u16::try_from(shstrndx).context("rewritten ELF section-name table index exceeds u16")?;
-    let shnum_u16 = u16::try_from(shnum).context("rewritten ELF section count exceeds u16")?;
+    let numbering = Numbering::new(shnum, shstrndx)?;
 
     // Fresh .shstrtab: the kept names, the new section's name, and the
     // string table's own name.
@@ -411,7 +208,7 @@ fn rewrite(
     for &i in &kept {
         let sh = &image.shdrs[i];
         if i == 0 {
-            write_shdr(&mut out, 0, SHT_NULL, 0, 0, 0, 0, 0, 0, 0, 0);
+            numbering.write_null(&mut out);
             continue;
         }
         let nobits = verdicts[i] == Verdict::NoBits || sh.sh_type == SHT_NOBITS;
@@ -525,10 +322,10 @@ fn rewrite(
         .copy_from_slice(&shoff.to_le_bytes());
     out.get_mut(60..62)
         .context("rewritten ELF header is truncated")?
-        .copy_from_slice(&shnum_u16.to_le_bytes());
+        .copy_from_slice(&numbering.e_shnum.to_le_bytes());
     out.get_mut(62..64)
         .context("rewritten ELF header is truncated")?
-        .copy_from_slice(&shstrndx_u16.to_le_bytes());
+        .copy_from_slice(&numbering.e_shstrndx.to_le_bytes());
     Ok(out)
 }
 
@@ -613,7 +410,8 @@ pub fn add_section(data: &[u8], drop_names: &[&[u8]], name: &[u8], body: &[u8]) 
 ///
 /// `at..` may be overwritten with `head`, the new section's `body_len` body
 /// bytes and `rest`, and truncated after `rest`. The three ELF-header fields
-/// are patched only after the tail is safely written.
+/// are patched only after the tail is safely written; with extended
+/// numbering, `rest`'s section 0 holds the count or name-table index.
 pub struct SectionTail {
     pub at: u64,
     pub head: Vec<u8>,
@@ -650,8 +448,7 @@ pub fn add_section_tail(
     let section_count = shstr_index
         .checked_add(1)
         .context("ELF section count overflows usize")?;
-    let section_count = u16::try_from(section_count).context("ELF section count exceeds u16")?;
-    let section_names = u16::try_from(shstr_index).context("ELF section-name index exceeds u16")?;
+    let numbering = Numbering::new(section_count, shstr_index)?;
 
     let dropped: Vec<bool> = image
         .shdrs
@@ -664,7 +461,7 @@ pub fn add_section_tail(
     // layouts fall back to appending after the original file instead.
     let mut content_end = u64::try_from(EHDR_SIZE).context("ELF header size exceeds u64")?;
     for section in &image.shdrs {
-        if section.sh_type != SHT_NOBITS {
+        if !matches!(section.sh_type, SHT_NOBITS | SHT_NULL) {
             content_end = content_end.max(
                 section
                     .sh_offset
@@ -711,7 +508,7 @@ pub fn add_section_tail(
     let mut bytes = Vec::with_capacity(
         shstrtab
             .len()
-            .checked_add(section_count as usize * SHDR_SIZE)
+            .checked_add(section_count * SHDR_SIZE)
             .and_then(|size| size.checked_add(8))
             .context("ELF tail size overflows usize")?,
     );
@@ -724,7 +521,11 @@ pub fn add_section_tail(
         .context("ELF section-header offset overflows u64")?;
 
     for (index, section) in image.shdrs.iter().enumerate() {
-        if index == 0 || dropped[index] {
+        if index == 0 {
+            numbering.write_null(&mut bytes);
+            continue;
+        }
+        if dropped[index] {
             write_shdr(&mut bytes, 0, SHT_NULL, 0, 0, 0, 0, 0, 0, 0, 0);
             continue;
         }
@@ -771,8 +572,8 @@ pub fn add_section_tail(
         body_len,
         rest: bytes,
         section_headers,
-        section_count,
-        section_names,
+        section_count: numbering.e_shnum,
+        section_names: numbering.e_shstrndx,
     })
 }
 
@@ -835,6 +636,7 @@ pub fn split(data: &[u8], debug_name: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_elf_types::SHT_STRTAB;
 
     /// The value objcopy writes: gdb rejects a debug file whose CRC does not
     /// match, so this is not a formality.

@@ -260,7 +260,8 @@ their own sections below.
 - Past 65,279 output sections, `-r` and final links alike use extended
   section numbering: a `.symtab` symbol in a higher section says
   SHN_XINDEX and `.symtab_shndx` holds its index; `.dynsym`, which has no
-  such table, says SHN_XINDEX alone, as lld writes it.
+  such table, says SHN_XINDEX alone, as lld writes it. `--gdb-index` and
+  `--separate-debug-file` read and write such an image's numbering.
 - Shared libraries (`-shared`): DT_SONAME, transitive DT_NEEDED, weak imports
   bound to 0. Exports are interposable by default (LD_PRELOAD and cross-DSO
   overrides behave as with GNU ld). `-Bsymbolic`/`-Bsymbolic-functions`
