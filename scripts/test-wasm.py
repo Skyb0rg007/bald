@@ -814,6 +814,23 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             leb();leb();sizes.append(leb())
         self.assertEqual(sizes,[1,1])
 
+    def test_shared_table_leaves_out_exported_functions_data_points_to(self):
+        # PIC data takes an exported definition's address from its GOT.func
+        # import, so only the hidden function needs a table slot.
+        source='int ext_fn(int x){return x+1;} static int local_fn(int x){return x;} typedef int (*fp)(int); fp table[]={ext_fn,local_fn}; int call(int i,int x){return table[i](x);}'
+        for wide in [False,True]:
+            obj=self.obj('got_func_data_'+str(wide),source,'-fPIC','-fvisibility=default',
+                *(['--target=wasm64'] if wide else []))
+            sizes=[]
+            for linker in [BINARY,LLD]:
+                out=self.link([obj],'--shared',*(['-mwasm64'] if wide else []),linker=linker)
+                body=next(payload for kind,payload in wasm_sections(out.read_bytes())
+                    if kind==0 and payload[1:9]==b'dylink.0')
+                # Skip the mem-info subsection header, memory size and alignment.
+                pos=read_leb(body,read_leb(body,11)[1])[1]
+                sizes.append(read_leb(body,pos)[0])
+            self.assertEqual(sizes,[1,1],wide)
+
     def test_shared_library_lto(self):
         for mode in ['-flto','-flto=thin']:
             obj=self.obj('lto_side','int value=42; int *p=&value; int result(void){return *p;}',

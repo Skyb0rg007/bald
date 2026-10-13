@@ -220,10 +220,13 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 // A function the loader's GOT.func import serves needs no
                 // table slot, even when a call gives it an index: wasm-ld
                 // leaves it out of the table and of dylink.0's table size.
+                // PIC data takes such a function's address from that import
+                // too, in __wasm_apply_data_relocs.
+                let served = got_function || (opts.pic() && matches!(r.kind, 2 | 19));
                 let target = resolve((i, r.index()));
                 if let Some(&value) = values.get(&target)
                     && !is_stub(value)
-                    && !(got_function && dynamic_got.contains_key(&target))
+                    && !(served && dynamic_got.contains_key(&target))
                 {
                     table_functions.push(value);
                 }
