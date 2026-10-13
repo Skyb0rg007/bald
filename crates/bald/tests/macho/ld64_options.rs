@@ -1479,3 +1479,53 @@ fn deduplicate_strings_options() {
         24
     );
 }
+
+/// Export and unexport patterns are ld64 globs: `*` anywhere, `?` and
+/// `[...]` classes, as ld64.lld matches them.
+#[test]
+fn export_patterns_are_globs() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let lib = t.cc(
+        "lib.c",
+        "int foo_a_bar(void) { return 1; }\nint foo_bar(void) { return 2; }\n\
+         int a_fx(void) { return 3; }\nint a_fxy(void) { return 4; }\n\
+         int bar_one(void) { return 5; }\nint car_one(void) { return 6; }",
+    );
+    let names = [
+        "_foo_a_bar",
+        "_foo_bar",
+        "_a_fx",
+        "_a_fxy",
+        "_bar_one",
+        "_car_one",
+    ];
+    let exported = |flags: &[&str]| {
+        let mut all = vec!["-dylib", "-install_name", "/x/libg.dylib"];
+        all.extend(flags);
+        let (path, output) = ld64_link(&t, "arm64", "libg.dylib", &[&lib, &stub], &all);
+        assert_success(&output, "bald");
+        let text = exports_text(&path);
+        let mut found: Vec<&str> = (names.into_iter())
+            .filter(|name| text.split_whitespace().any(|word| word == *name))
+            .collect();
+        found.sort();
+        found
+    };
+    let list = t.path("exp.txt");
+    std::fs::write(&list, "_foo_*_bar\n_a_f?\n_[ab]ar_one\n").unwrap();
+    assert_eq!(
+        exported(&["-exported_symbols_list", list.to_str().unwrap()]),
+        ["_a_fx", "_bar_one", "_foo_a_bar"]
+    );
+    assert_eq!(
+        exported(&[
+            "-unexported_symbol",
+            "_[!b]*_one",
+            "-unexported_symbol",
+            "_*_bar"
+        ]),
+        ["_a_fx", "_a_fxy", "_bar_one"]
+    );
+}

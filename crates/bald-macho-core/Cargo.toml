@@ -16,6 +16,7 @@ bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-ragged-table = { path = "../bald-ragged-table" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 [lints]
 workspace = true

@@ -3692,6 +3692,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-types",
  "bald-ragged-table",
+ "bald-symbol-pattern",
  "bytemuck",
  "rustc-hash",
 ]
