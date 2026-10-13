@@ -990,6 +990,7 @@ dependencies = [
  "bald-gnu-properties",
  "bald-input-load",
  "bald-input-types",
+ "bald-join",
  "bald-layout",
  "bald-layout-bin",
  "bald-layout-bin-names",
@@ -1050,6 +1051,7 @@ dependencies = [
  "bald-icf-types",
  "bald-input-load",
  "bald-input-types",
+ "bald-join",
  "bald-layout-bin-classify",
  "bald-layout-bin-core",
  "bald-layout-bin-merge-dedup",
@@ -2055,6 +2057,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-join"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
 name = "bald-layout"
 version = "0.1.0"
 dependencies = [
@@ -2072,6 +2081,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
+ "bald-join",
  "bald-layout-assign",
  "bald-layout-assign-sections",
  "bald-layout-bin",
@@ -4839,6 +4849,7 @@ dependencies = [
  "bald-input-cache-types",
  "bald-input-storage",
  "bald-input-types",
+ "bald-join",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",

@@ -189,7 +189,8 @@ pub fn run<'link>(
             }
             Ok(result)
         };
-    let (resolve_arm, pre_core) = rayon::join(
+    let (resolve_arm, pre_core) = bald_join::join(
+        rayon::current_num_threads() == 1,
         || -> anyhow::Result<ResolveArm<'link>> {
             let mid = bald_resolve_shards::resolve_mid(
                 input_context.storage(),

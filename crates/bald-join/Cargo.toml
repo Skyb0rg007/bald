@@ -1,0 +1,10 @@
+[package]
+name = "bald-join"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rayon.workspace = true
+
+[lints]
+workspace = true

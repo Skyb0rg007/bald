@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-join = { path = "../bald-join" }
 bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-output-synthetic = { path = "../bald-output-synthetic" }
 bald-output-image-edits = { path = "../bald-output-image-edits" }

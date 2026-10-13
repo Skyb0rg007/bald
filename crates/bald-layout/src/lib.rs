@@ -800,7 +800,9 @@ fn prepare<'link>(
     // placement. Run it with bin_core so the later scan arm contains only
     // the live-section relocation walk, shortening the placement-dependent
     // critical path.
-    let (core, scan_prepare) = rayon::join(
+    let serial = rayon::current_num_threads() == 1;
+    let (core, scan_prepare) = bald_join::join(
+        serial,
         || match pre {
             Some(PreLayout::Core(c)) => Ok(*c),
             Some(PreLayout::Pre(pre)) => {
@@ -836,7 +838,8 @@ fn prepare<'link>(
         .iter()
         .map(|p| (p.as_ptr() as usize, p.len()))
         .collect();
-    let (bin_res, scan_res) = rayon::join(
+    let (bin_res, scan_res) = bald_join::join(
+        serial,
         || bald_layout_bin::bin_finish(bin_inputs, core),
         || {
             bald_layout_dyn_scan::scan_pre(
@@ -860,7 +863,8 @@ fn prepare<'link>(
     // fill the pool through the serial-heavy shape block, then attach the
     // rebuilt unwind sections in the deterministic tail below.
     let has_eh_frame = bin.has_eh_frame;
-    let (shape, (eh, jump_sites)) = rayon::join(
+    let (shape, (eh, jump_sites)) = bald_join::join(
+        serial,
         || {
             bald_layout_dyn::build_dynamic_shape(
                 files,
@@ -874,7 +878,8 @@ fn prepare<'link>(
             )
         },
         || {
-            rayon::join(
+            bald_join::join(
+                serial,
                 || {
                     if has_eh_frame {
                         bald_eh_frame::collect(diagnostics, files, resolution, &bin.placements)

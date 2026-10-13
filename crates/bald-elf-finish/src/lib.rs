@@ -93,9 +93,12 @@ pub fn finish_link_expanded<'link>(
     // relocations, not comdat verdicts. Wide archive links prepared most
     // per-file gc pieces during extraction, which this join assembles; smaller
     // links compute them all here.
-    let ((discarded, phase1), gc_work) = rayon::join(
+    let serial = rayon::current_num_threads() == 1;
+    let ((discarded, phase1), gc_work) = bald_join::join(
+        serial,
         || {
-            rayon::join(
+            bald_join::join(
+                serial,
                 || dedup_comdats(input_context.storage(), &files),
                 || resolve_phase1(input_context.storage(), &files, &args.elf.dynamic.wrap),
             )

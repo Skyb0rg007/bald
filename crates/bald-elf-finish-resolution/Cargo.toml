@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-join = { path = "../bald-join" }
 bald-elf-common-policy = { path = "../bald-elf-common-policy" }
 bald-layout-common-storage = { path = "../bald-layout-common-storage" }
 bald-elf-section-edits = { path = "../bald-elf-section-edits" }
