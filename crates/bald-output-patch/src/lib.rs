@@ -169,24 +169,34 @@ pub fn write_elf_headers(
             )?);
         }
     }
-    phdrs.extend(layout.segments.iter().map(|seg| Phdr {
-        p_type: PT_LOAD,
-        p_flags: seg.flags,
-        p_offset: seg.offset,
-        p_vaddr: seg.vaddr,
-        // Only a script's AT separates the two: firmware runs .data from RAM
-        // and is flashed with it sitting in ROM.
-        p_paddr: seg.paddr,
-        p_filesz: seg.filesz,
-        p_memsz: seg.memsz,
+    phdrs.extend(layout.segments.iter().map(|seg| {
         // 1 under -N/-n: nothing in the image is page-separated, and saying
         // otherwise would claim an alignment the file does not have. A
         // section aligned beyond the page raises it, as in lld.
-        p_align: if layout.load_align == 1 {
+        let p_align = if layout.load_align == 1 {
             1
         } else {
             layout.load_align.max(seg.align)
-        },
+        };
+        Phdr {
+            p_type: PT_LOAD,
+            p_flags: seg.flags,
+            // A LOAD with nothing in the file (NOBITS alone) still names a
+            // place in it, the lowest congruent to its address, as GNU ld
+            // does: past the end, llvm-objcopy refuses the image.
+            p_offset: if seg.filesz == 0 {
+                seg.vaddr % p_align.max(1)
+            } else {
+                seg.offset
+            },
+            p_vaddr: seg.vaddr,
+            // Only a script's AT separates the two: firmware runs .data from
+            // RAM and is flashed with it sitting in ROM.
+            p_paddr: seg.paddr,
+            p_filesz: seg.filesz,
+            p_memsz: seg.memsz,
+            p_align,
+        }
     }));
     if let Some(relro) = layout.relro {
         phdrs.push(readonly_phdr(

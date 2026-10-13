@@ -829,3 +829,38 @@ fn pie_text_one_page_up_carries_the_headers() {
         stderr(&out)
     );
 }
+
+/// A LOAD holding NOBITS sections alone has nothing in the file, but its
+/// offset must still be in it: GNU ld gives the lowest congruent to its
+/// address, where one past the end made `llvm-objcopy -O binary` refuse the
+/// image.
+#[test]
+fn a_nobits_only_load_names_an_offset_inside_the_file() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".text\n.globl _start\n_start: ret\n.bss\n.space 16\n",
+        &[],
+    );
+    for (bss, offset) in [(0xa_0000, 0), (0xa_0010, 0x10)] {
+        let script = write_file(
+            &t,
+            "l.ld",
+            format!(
+                "SECTIONS {{ .text 0x10000 : {{ *(.text) }} \
+                 .bss {bss:#x} (NOLOAD) : {{ *(.bss) }} }}\n"
+            ),
+        );
+        let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+        let l = loads(&exe);
+        let load = l.iter().find(|load| load.vaddr == bss).unwrap();
+        assert_eq!(
+            (load.offset, load.filesz, load.memsz),
+            (offset, 0, 16),
+            "{l:#x?}"
+        );
+    }
+}
