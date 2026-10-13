@@ -466,11 +466,11 @@ impl AlignArena {
                 std::ptr::eq(end, self.cur.get()),
                 "shrink_last: not the latest allocation"
             );
-            let tail = buf.as_mut_ptr().add(need_new);
-            if dirtied > need_new {
-                std::ptr::write_bytes(tail, 0, dirtied - need_new);
+            // Scrub from `used`: `grow_last` hands the kept padding out again.
+            if dirtied > used {
+                std::ptr::write_bytes(buf.as_mut_ptr().add(used), 0, dirtied - used);
             }
-            self.cur.set(tail);
+            self.cur.set(buf.as_mut_ptr().add(need_new));
         }
         &mut buf[..used]
     }
