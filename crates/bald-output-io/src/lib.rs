@@ -88,6 +88,9 @@ impl OutputTransaction {
     }
 
     fn ensure_path_untracked(&self, path: &Path) -> Result<()> {
+        if self.state().touched.is_empty() {
+            return Ok(());
+        }
         let key = path_key(path)?;
         let state = self.state();
         if state.touched.iter().any(|output| output.key == key) {
