@@ -191,8 +191,9 @@ fn resource_objects_merge_into_one_directory() {
         .output()
         .unwrap();
     assert!(
-        String::from_utf8_lossy(&error.stderr)
-            .contains("duplicate resource: type STRINGTABLE (ID 6)/name ID 1/language 1033, in a.o and in a.o"),
+        String::from_utf8_lossy(&error.stderr).contains(
+            "duplicate resource: type STRINGTABLE (ID 6)/name ID 1/language 1033, in a.o and in a.o"
+        ),
         "{error:?}"
     );
     let error = Command::new(bald_executable())
