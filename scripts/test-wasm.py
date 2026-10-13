@@ -2752,6 +2752,12 @@ process.exitCode = wasi.start(instance);'''
     def test_weak_undefined_function_and_data(self):
         a = self.obj('a', '__attribute__((weak)) extern int absent(void); __attribute__((weak)) extern int data; int result(void) { return (absent ? absent() : 21) + (&data ? data : 21); }')
         self.compare([a], ['--export=result'], 'e.result()', 42)
+        # wasm-ld defines the weak function as a hidden stub, so --export
+        # finds it but exports nothing; undefined data is still an error.
+        self.compare([a], ['--export=result', '--export=absent'], 'Object.keys(e).sort()', ['memory', 'result'])
+        for linker in (BINARY, LLD):
+            p = run(linker, '--no-entry', '--export=data', a, '-o', self.dir/'weak-data.wasm', ok=False)
+            self.assertNotEqual(p.returncode, 0, linker)
 
     def test_cpp_comdat_groups(self):
         objects = []

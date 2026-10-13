@@ -2341,7 +2341,8 @@ wasm-ld 18 always defines, and `__indirect_function_table` when the module
 has a table. As in wasm-ld 18, an `--export` naming no definition is left
 out under `--allow-undefined`, `--unresolved-symbols=ignore-all` or
 `import-dynamic`, a warning under `--warn-unresolved-symbols`, and an
-error otherwise.
+error otherwise; a weak undefined function, which wasm-ld 18 defines as a
+hidden stub in non-PIC output, is silently left out.
 `--export-all` exports what wasm-ld 18 defines: always `__wasm_call_ctors`
 (empty if nothing needs it, and then exports are not wrapped to call it);
 for non-PIC output also the table it defines, `__memory_base` (0) and

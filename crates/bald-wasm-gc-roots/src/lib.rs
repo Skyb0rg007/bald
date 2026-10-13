@@ -289,10 +289,28 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             continue;
         }
         let Some(&r) = defs.get(name.as_str()) else {
+            let entry = opts.entry.as_deref() == Some(name.as_str());
+            // wasm-ld 18 defines a weak undefined function in a final non-PIC
+            // link as a hidden stub, which --export finds but cannot export.
+            let mut references = objects
+                .iter()
+                .zip(&active)
+                .filter(|(_, active)| **active)
+                .flat_map(|(o, _)| &o.symbols)
+                .filter(|s| s.undefined() && s.name == name)
+                .peekable();
+            if !entry
+                && !opts.pic()
+                && !opts.relocatable
+                && references.peek().is_some()
+                && references.all(|s| s.kind == 0 && s.weak())
+            {
+                continue;
+            }
             // wasm-ld 18 holds a missing --export (not the entry) to the
             // unresolved-symbol policy: ignored, imported or warned about.
-            let report = opts.entry.as_deref() == Some(name.as_str())
-                || !(opts.ignore_undefined || opts.import_dynamic || opts.warn_unresolved);
+            let report =
+                entry || !(opts.ignore_undefined || opts.import_dynamic || opts.warn_unresolved);
             if report {
                 bail!("exported symbol not defined: {name}");
             }
