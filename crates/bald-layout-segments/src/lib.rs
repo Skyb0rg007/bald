@@ -89,6 +89,15 @@ pub fn build_load_segments(
     (segments, one_segment)
 }
 
+pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
+    if program_headers >= u64::from(u16::MAX) {
+        return Err(bald_error::unsupported(format!(
+            "too many program headers ({program_headers}); extended program-header numbering is not supported"
+        )));
+    }
+    Ok(())
+}
+
 fn empty_segment(flags: u32, pos: usize) -> Segment {
     Segment {
         flags,
@@ -107,12 +116,14 @@ fn empty_segment(flags: u32, pos: usize) -> Segment {
 /// `order` (plus the null header), or — for a section with no header of its
 /// own, emptied out or lying inside another — the allocated section around
 /// or below its address, as ld moves the symbols of a section it removes.
-pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<u16> {
-    let mut indices = vec![0u16; outsecs.len()];
+/// Past 65279 sections an index no longer fits `st_shndx`: see
+/// `bald_layout_placement::symbol_section`.
+pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<u32> {
+    let mut indices = vec![0u32; outsecs.len()];
     for (position, &section) in order.iter().enumerate() {
-        indices[section.index()] = u16::try_from(position + 1).unwrap_or(u16::MAX);
+        indices[section.index()] = u32::try_from(position + 1).unwrap_or(u32::MAX);
     }
-    let mut by_addr: Vec<(u64, u64, u16)> = order
+    let mut by_addr: Vec<(u64, u64, u32)> = order
         .iter()
         .map(|&s| (&outsecs[s.index()], indices[s.index()]))
         .filter(|(o, _)| o.flags & SHF_ALLOC != 0)
@@ -379,4 +390,14 @@ pub fn note_groups(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<
         }
     }
     groups
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn final_elf_program_header_count_stops_before_pn_xnum() {
+        use super::validate_elf_program_header_count as validate;
+        assert!(validate(u64::from(u16::MAX) - 1).is_ok());
+        assert!(validate(u64::from(u16::MAX)).is_err());
+    }
 }

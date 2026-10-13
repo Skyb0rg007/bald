@@ -2,7 +2,7 @@ use crate::common::Definition as CommonDefinition;
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
-use bald_macho_core::{OutSec, checked_align_up};
+use bald_macho_core::{Arch, OutSec, checked_align_up};
 use bald_macho_ids::OutputSectionId;
 use bald_macho_names::{NameId, NameTable};
 use bald_macho_types::{
@@ -15,6 +15,9 @@ pub mod boundaries;
 pub mod common;
 
 pub const OBJC_STUB_SIZE: usize = 32;
+/// ld64.lld's x86-64 selector stub: `movq selref(%rip), %rsi` and
+/// `jmpq *_objc_msgSend@GOT(%rip)`, packed without alignment.
+pub const OBJC_STUB_SIZE_X86_64: usize = 13;
 
 pub struct SyntheticRequest<'a> {
     pub sectcreate: &'a [(String, String, Vec<u8>)],
@@ -28,6 +31,7 @@ pub struct SyntheticRequest<'a> {
     pub local_got_names: &'a [NameId],
     pub commons: &'a FxHashMap<NameId, CommonDefinition>,
     pub stub_size: usize,
+    pub arch: Arch,
     pub cu_entry_count: usize,
     pub cu_lsda_count: usize,
     pub personality_count: usize,
@@ -55,6 +59,8 @@ pub struct SyntheticSections {
     pub objc_methname_base: u64,
     pub objc_stubs: Option<OutputSectionId>,
     pub objc_stubs_base: u64,
+    /// One selector stub's size, by architecture.
+    pub objc_stub_size: usize,
     pub objc_selrefs: Option<OutputSectionId>,
     pub objc_selrefs_base: u64,
     pub stubs: Option<OutputSectionId>,
@@ -120,6 +126,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         local_got_names,
         commons,
         stub_size,
+        arch,
         cu_entry_count,
         cu_lsda_count,
         personality_count,
@@ -179,6 +186,10 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             .and_then(|size| size.checked_add(1))
             .context("Mach-O Objective-C method-name section exceeds usize")
     })?;
+    let (objc_stub_size, objc_stub_align) = match arch {
+        Arch::Arm64 => (OBJC_STUB_SIZE, 5),
+        Arch::X86_64 => (OBJC_STUB_SIZE_X86_64, 0),
+    };
     let (
         (objc_methname, objc_methname_base),
         (objc_stubs, objc_stubs_base),
@@ -201,10 +212,10 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
                 "__TEXT",
                 "__objc_stubs",
                 S_REGULAR | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
-                5,
+                objc_stub_align,
                 table_size(
                     objc_stub_names.len(),
-                    OBJC_STUB_SIZE,
+                    objc_stub_size,
                     "Objective-C stub section",
                 )?,
             )?,
@@ -269,6 +280,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         objc_methname_base,
         objc_stubs,
         objc_stubs_base,
+        objc_stub_size,
         objc_selrefs,
         objc_selrefs_base,
         stubs,

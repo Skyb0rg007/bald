@@ -255,6 +255,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             outsecs,
             order,
             placements,
+            debug_twins: std::sync::OnceLock::new(),
             icf_folded,
             merge,
             merge_inputs,

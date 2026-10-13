@@ -185,6 +185,7 @@ pub struct ElfLayoutState {
     pub gc_sections: bool,
     pub static_mode: bool,
     pub dynamic_linker: String,
+    pub dynamic_linker_given: bool,
     pub pie: bool,
     pub build_id: Option<BuildId>,
     pub package_metadata: Option<String>,
@@ -345,8 +346,17 @@ pub struct ScriptState {
     /// `script_sections` holds only `--defsym` expressions, no `-T` script.
     pub defsyms_only: bool,
     /// The `-T` scripts behind `script_sections` when they INSERT: a
-    /// further INSERT script is read as their continuation.
-    pub insert_text: String,
+    /// further script is read as their continuation.
+    pub insert_text: InsertScripts,
+}
+
+/// The text of the INSERT scripts read so far, and of the files they
+/// INCLUDE in the order they were read: read again with a later script,
+/// each INCLUDE takes the text its own script found.
+#[derive(Default)]
+pub struct InsertScripts {
+    pub text: String,
+    pub includes: Vec<String>,
 }
 
 pub struct OptimizationState {
@@ -432,6 +442,7 @@ impl Default for ElfLayoutState {
             gc_sections: false,
             static_mode: false,
             dynamic_linker: String::from("/lib64/ld-linux-x86-64.so.2"),
+            dynamic_linker_given: false,
             pie: false,
             build_id: None,
             package_metadata: None,

@@ -97,6 +97,8 @@ pub struct SectionOptions<'a> {
 /// Runtime-loader metadata and dynamic-dependency policy.
 pub struct DynamicOptions<'a> {
     pub interp: &'a str,
+    /// `-dynamic-linker` named `interp` (see `DynamicOutputOptions`).
+    pub interp_given: bool,
     pub android_relr_tags: bool,
     pub dt_flags_1: u64,
     /// DT_GNU_FLAGS_1; zero writes no tag.

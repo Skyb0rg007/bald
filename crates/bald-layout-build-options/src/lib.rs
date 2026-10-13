@@ -177,6 +177,7 @@ where
             shared: opts.image.shared,
             pie: opts.image.pie,
             interp: opts.dynamic.interp,
+            pie_loader: pie_loader(opts),
             hash_style: opts.dynamic.hash_style,
             android_relr_tags: opts.dynamic.android_relr_tags,
             mark_plt: opts.dynamic.mark_plt,
@@ -217,6 +218,15 @@ pub struct BuildOptions<'a> {
     pub branch_sites: bool,
 }
 
+/// A PIE whose interpreter `-dynamic-linker` named (see
+/// `DynamicOutputOptions::pie_loader`).
+fn pie_loader(opts: &Options<'_>) -> bool {
+    opts.image.pie
+        && !opts.image.shared
+        && opts.dynamic.interp_given
+        && !opts.dynamic.interp.is_empty()
+}
+
 pub fn build_options<'a, 'opts>(opts: &'a Options<'opts>) -> BuildOptions<'a>
 where
     'opts: 'a,
@@ -241,6 +251,7 @@ where
             exclude_libs: opts.symbols.exclude_libs,
             excluded_lto_symbols: opts.symbols.excluded_lto_symbols,
             dynamic_undefined_weak: opts.symbols.dynamic_undefined_weak,
+            pie_loader: pie_loader(opts),
             script: opts.script.sections,
             gc_sections: opts.sections.gc_sections,
         },

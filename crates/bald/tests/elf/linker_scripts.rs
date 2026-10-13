@@ -1606,6 +1606,84 @@ fn linker_script_inserts_each_move_their_own_sections() {
     }
 }
 
+/// INSERT scripts ahead of a script with a full SECTIONS command insert into
+/// that script's layout, as GNU ld does, placing BEFORE ahead of the `.`
+/// assignment that leads the named section. Each script's INCLUDE resolves
+/// next to that script, however many INSERT scripts are read after it.
+#[test]
+fn linker_script_inserts_into_a_later_full_script() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "ins.s",
+        ".globl _start\n_start: ret\n.data\n.quad 1\n\
+         .section .foo,\"aw\"\n.quad 2\n.section .bar,\"aw\"\n.quad 3\n",
+        &[],
+    );
+    for dir in ["a", "b"] {
+        std::fs::create_dir_all(t.path(dir)).unwrap();
+    }
+    write_file(
+        &t,
+        "a/foo.inc",
+        "SECTIONS { .foo : { foo_start = .; *(.foo) } } INSERT AFTER .text;\n",
+    );
+    let foo = write_file(&t, "a/foo.ld", "INCLUDE foo.inc\n");
+    let bar = write_file(
+        &t,
+        "b/bar.ld",
+        "SECTIONS { .bar : { *(.bar) } } INSERT BEFORE .data;\n",
+    );
+    let full = write_file(
+        &t,
+        "full.ld",
+        "SECTIONS { . = 0x10000; .text : { *(.text) } . = ALIGN(0x1000);\n\
+         .data : { *(.data) } }\n",
+    );
+    let (foo, bar, full) = (
+        foo.to_str().unwrap(),
+        bar.to_str().unwrap(),
+        full.to_str().unwrap(),
+    );
+    // Into the built-in layout, the second script read after the first.
+    let exe = t.link_ok(&["-T", foo, "-T", bar]);
+    let secs = section_table(&exe);
+    let at =
+        |secs: &[(String, u64, u64)], name: &str| secs.iter().position(|s| s.0 == name).unwrap();
+    assert_eq!(at(&secs, ".text") + 1, at(&secs, ".foo"), "{secs:?}");
+    assert_eq!(at(&secs, ".bar") + 1, at(&secs, ".data"), "{secs:?}");
+    for args in [
+        vec!["-T", foo, "-T", full],
+        vec!["-T", foo, "-T", bar, "-T", full],
+    ] {
+        let exe = t.link_ok(&args);
+        let secs = section_table(&exe);
+        let alloc: Vec<&str> = (secs.iter())
+            .filter(|s| s.1 != 0)
+            .map(|s| s.0.as_str())
+            .collect();
+        let bar = args.len() == 6;
+        let expected: &[&str] = if bar {
+            &[".text", ".foo", ".bar", ".data"]
+        } else {
+            // An orphan, after the sections like it, as in GNU ld.
+            &[".text", ".foo", ".data", ".bar"]
+        };
+        assert_eq!(alloc, expected, "{args:?}: {secs:?}");
+        assert_eq!(find(&secs, ".text").1, 0x10000, "{args:?}: {secs:?}");
+        // Both inserted ahead of `. = ALIGN(0x1000)`, so .data still starts
+        // the next page.
+        assert_eq!(find(&secs, ".foo").1, 0x10001, "{args:?}: {secs:?}");
+        assert_eq!(find(&secs, ".data").1, 0x11000, "{args:?}: {secs:?}");
+        assert_eq!(symbol_value(&exe, "foo_start"), Some(0x10001));
+    }
+    // GNU ld finds nothing to insert next to in a script read before.
+    let (_, out) = t.link(&["-T", full, "-T", foo]);
+    assert!(!out.status.success());
+}
+
 /// Every allocated note must be inside a PT_NOTE: at runtime notes are
 /// reachable only through the program headers.
 #[test]

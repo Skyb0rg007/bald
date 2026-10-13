@@ -11,7 +11,7 @@ use bald_macho_ids::{
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
-use bald_macho_types::{ARM64_RELOC_BRANCH26, BIND_SPECIAL_DYLIB_FLAT_LOOKUP};
+use bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP;
 
 pub struct DiscoveryInputs<'a> {
     pub arch: Arch,
@@ -179,9 +179,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
             }
             (
                 import_ord_of(name).is_some(),
-                arch == Arch::Arm64
-                    && objc_msg_send.is_some()
-                    && names[name].starts_with(b"_objc_msgSend$"),
+                objc_msg_send.is_some() && names[name].starts_with(b"_objc_msgSend$"),
             )
         };
         let references: Vec<Vec<(NameId, ImportEvent)>> = objects
@@ -217,7 +215,9 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                             (importable, objc_stub, 0)
                         });
                         let (importable, objc_stub, emitted) = *entry;
-                        let event = if objc_stub && r.r_type() == ARM64_RELOC_BRANCH26 {
+                        let call =
+                            matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Call));
+                        let event = if objc_stub && call {
                             Some(ImportEvent::ObjcStub)
                         } else if importable {
                             Some(match import_ref_kind(arch, r.r_type()) {
@@ -591,7 +591,8 @@ mod tests {
     use super::*;
     use bald_macho_input::{MachoSection, parse_bytes};
     use bald_macho_types::{
-        CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, RelocationInfo, S_ATTR_NO_DEAD_STRIP,
+        ARM64_RELOC_BRANCH26, CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, RelocationInfo,
+        S_ATTR_NO_DEAD_STRIP,
     };
 
     #[test]

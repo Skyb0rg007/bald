@@ -326,3 +326,41 @@ pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
     weak.retain(export_kept);
     weak
 }
+
+/// A `-flat_namespace` dylib's exported strong definitions: dyld looks each
+/// reference up by name in every image, so the dylib's own calls, GOT loads
+/// and pointers to them are bound by flat lookup, as ld64.lld makes them
+/// interposable. Weak definitions are `weak_definitions`' already.
+pub fn interposable_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
+    if !input.mode.has_dyld() || !input.mode.is_dylib_like() {
+        return FxHashSet::default();
+    }
+    let mut names = FxHashSet::default();
+    for (object_index, object) in input.objects.iter().enumerate() {
+        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+            if symbol.is_stab()
+                || !symbol.is_ext()
+                || symbol.is_private_ext()
+                || !symbol.is_defined_sect()
+                || symbol.is_weak_def()
+            {
+                continue;
+            }
+            let name = (input.object_names).get(InputSymbolId::from_indices_unchecked(
+                object_index,
+                symbol_index,
+            ));
+            let bytes = &input.names[name];
+            if input
+                .exported
+                .is_none_or(|p| matches_symbol_pattern(bytes, p))
+                && input
+                    .unexported
+                    .is_none_or(|p| !matches_symbol_pattern(bytes, p))
+            {
+                names.insert(name);
+            }
+        }
+    }
+    names
+}

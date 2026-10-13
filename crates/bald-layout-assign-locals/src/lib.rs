@@ -13,7 +13,9 @@ use bald_layout_assign_state::PreparedLayout;
 use bald_layout_assign_symbols::prep::GlobalPrep;
 use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_assign_values::eh_frame_label;
-use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_placement::{
+    DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, symbol_section,
+};
 use bald_layout_types::GotTarget;
 use bald_parallel_write::{prefetch_ahead, prefetch_read};
 use bald_resolve_types::Resolution;
@@ -229,20 +231,20 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
     {
         return None;
     }
-    let shndx = if symbol.is_abs() {
-        SHN_ABS
+    let (shndx, index) = if symbol.is_abs() {
+        (SHN_ABS, 0)
     } else {
         let (_, placement) = placed?;
-        if placement.out_sec == MERGE_SEC {
+        symbol_section(if placement.out_sec == MERGE_SEC {
             let fragment = &merge[placement.merge_map().index()];
             context.prep.sec_shndx[fragment.outsec.index()]
         } else {
             context.prep.sec_shndx[placement.out_sec.output_index()]
-        }
+        })
     };
     Some((
         Sym {
-            st_name: 0,
+            st_name: index,
             st_info: plain_binding(symbol.st_info, context.gnu_unique),
             st_other: symbol.st_other & context.prep.other_mask,
             st_shndx: shndx,

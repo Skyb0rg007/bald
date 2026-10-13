@@ -46,6 +46,37 @@ use bald_macho_rel_symbols::{
 };
 
 /// Build the merged relocatable object.
+/// `-exported_symbol(s_list)` and `-unexported_symbol(s_list)` with `-r`:
+/// a global definition the lists leave out stays global but becomes a
+/// private extern, as ld64 -r writes it, so the next link keeps it local.
+pub fn hide_unexported(
+    objects: &mut [MachoObject],
+    exported: Option<&[String]>,
+    unexported: Option<&[String]>,
+) {
+    if exported.is_none() && unexported.is_none() {
+        return;
+    }
+    for object in objects {
+        let hidden: Vec<usize> = (object.symbols.iter().enumerate())
+            .filter(|(_, symbol)| {
+                symbol.is_ext()
+                    && !symbol.is_stab()
+                    && (symbol.is_defined_sect() || symbol.is_absolute() || symbol.is_common())
+            })
+            .filter(|(_, symbol)| {
+                let name = object.sym_name(symbol);
+                !(exported.is_none_or(|p| bald_macho_core::matches_symbol_pattern(name, p))
+                    && unexported.is_none_or(|p| !bald_macho_core::matches_symbol_pattern(name, p)))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        for index in hidden {
+            object.symbols[index].n_type |= bald_macho_types::N_PEXT;
+        }
+    }
+}
+
 pub fn build(
     objects: &mut [MachoObject],
     platform_version: (u32, u32, u32),

@@ -504,6 +504,17 @@ pub fn apply_relocs_x86_64(
                 .get(&context.symbol_name(oi, symbol_id))
                 .copied();
         }
+        // A call to `_objc_msgSend$selector` reaches its selector stub.
+        if import_target.is_none()
+            && !imports.objc_stub.is_empty()
+            && rtype == X86_64_RELOC_BRANCH
+            && let Some(symbol_id) = external_symbol_id
+        {
+            import_target = imports
+                .objc_stub
+                .get(&context.symbol_name(oi, symbol_id))
+                .copied();
+        }
         // A GOT relocation against a symbol DEFINED in this image resolves to
         // its local GOT slot (see Imports::local_got and the arm64 twin of
         // this in apply_relocs_arm64) — the C++ LSDA type table case.

@@ -856,11 +856,12 @@ pub fn map_stubs<'link>(
         }) else {
             continue;
         };
+        let (st_shndx, index) = bald_layout_placement::symbol_section(shndx[section]);
         let symbol = bald_elf_abi::Sym {
-            st_name: 0,
+            st_name: index,
             st_info: 0, // STB_LOCAL, STT_NOTYPE
             st_other: 0,
-            st_shndx: shndx[section],
+            st_shndx,
             st_value: patch.stub,
             st_size: 0,
         };

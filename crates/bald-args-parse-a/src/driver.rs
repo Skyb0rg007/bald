@@ -101,10 +101,17 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--help" => {
             return Ok(ParseAction::Print(PrintRequest::Help));
         }
-        "-static" | "--static" => state.elf_layout.static_mode = true,
-        // Positional library-search toggles (GNU ld / Solaris ld spellings).
-        // Unlike -static these don't force the whole link static — they only
-        // steer subsequent -l between lib<name>.a and lib<name>.so.
+        // GNU ld's -static ahead of every input makes the whole link static:
+        // no shared library links, even after a -Bdynamic. After an input
+        // it is a positional -Bstatic, which a later -Bdynamic ends.
+        "-static" | "--static" => {
+            state.elf_layout.static_mode |= state.input.inputs.is_empty();
+            state.input.link_static = true;
+            state.macho.static_executable = true;
+        }
+        // Positional library-search toggles (GNU ld / Solaris ld spellings):
+        // they steer the inputs after them between lib<name>.a and
+        // lib<name>.so, and refuse a shared library named under -Bstatic.
         "-Bstatic" | "-dn" | "-non_shared" => state.input.link_static = true,
         "-Bdynamic" | "-dy" | "-call_shared" => state.input.link_static = false,
         // Also undoes ld64's -no_pie. -pie, -no-pie and -shared each undo
@@ -147,17 +154,21 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // re-exports: each an input like -l, -framework or a path, whose
         // index says which.
         // -hidden-l is -l for an archive whose globals become private
-        // externs.
+        // externs. An -upward_* library is an ordinary dependency here:
+        // ld64.lld writes no LC_LOAD_UPWARD_DYLIB either.
         s if s.starts_with("-needed")
             || s.starts_with("-reexport")
-            || s.starts_with("-hidden-l") =>
+            || s.starts_with("-hidden-l")
+            || s.starts_with("-upward") =>
         {
             let (list, rest) = if let Some(rest) = s.strip_prefix("-needed") {
-                (&mut state.macho.needed_inputs, rest)
+                (Some(&mut state.macho.needed_inputs), rest)
             } else if let Some(rest) = s.strip_prefix("-reexport") {
-                (&mut state.macho.reexport_inputs, rest)
+                (Some(&mut state.macho.reexport_inputs), rest)
+            } else if let Some(rest) = s.strip_prefix("-upward") {
+                (None, rest)
             } else {
-                (&mut state.macho.hidden_inputs, &s["-hidden".len()..])
+                (Some(&mut state.macho.hidden_inputs), &s["-hidden".len()..])
             };
             let kind = match rest {
                 "_library" => InputKind::File(next(s)?.into()),
@@ -167,7 +178,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 }
                 _ => return Ok(ParseAction::Unrecognized),
             };
-            list.push(state.input.inputs.len());
+            if let Some(list) = list {
+                list.push(state.input.inputs.len());
+            }
             state.input.push(kind);
         }
         // An archive, like -hidden-l, named by its path.

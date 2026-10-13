@@ -10,7 +10,7 @@ use crate::addresses::ResolvedAddresses;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_macho_core::MachoPlacements;
 use bald_macho_ids::{DylibOrdinal, InputSymbolId, OutputSectionId, TlvpSlotId};
-use bald_macho_link_synthetics::{OBJC_STUB_SIZE, SyntheticSections};
+use bald_macho_link_synthetics::{OBJC_STUB_SIZE_X86_64, SyntheticSections};
 use bald_macho_names::{NameId, NameTable, diagnostic_symbol};
 
 pub struct ImageRequest<'a> {
@@ -357,20 +357,40 @@ fn write_objc(
             + index * 8;
         output[selref_field..selref_field + 8].copy_from_slice(&meth_address.to_le_bytes());
         rebases.push(selref_address);
-        let stub_address = stubs_address + (index * OBJC_STUB_SIZE) as u64;
+        let stub_address = stubs_address + (index * synthetic.objc_stub_size) as u64;
         let stub_field = out_secs[stubs.index()].offset as usize
             + synthetic.objc_stubs_base as usize
-            + index * OBJC_STUB_SIZE;
-        write_objc_stub(
-            output,
-            stub_field,
-            stub_address,
-            selref_address,
-            msg_send_got,
-        );
+            + index * synthetic.objc_stub_size;
+        if synthetic.objc_stub_size == OBJC_STUB_SIZE_X86_64 {
+            write_objc_stub_x86_64(
+                &mut output[stub_field..stub_field + OBJC_STUB_SIZE_X86_64],
+                stub_address,
+                selref_address,
+                msg_send_got,
+            );
+        } else {
+            write_objc_stub(
+                output,
+                stub_field,
+                stub_address,
+                selref_address,
+                msg_send_got,
+            );
+        }
         meth_offset += selector.len() + 1;
     }
     Ok(rebases)
+}
+
+/// An x86-64 selector stub, as ld64.lld writes it: load the selector
+/// reference into %rsi, then jump through `_objc_msgSend`'s GOT slot.
+fn write_objc_stub_x86_64(out: &mut [u8], stub: u64, selref: u64, msg_send_slot: u64) {
+    out[..3].copy_from_slice(&[0x48, 0x8b, 0x35]);
+    out[7..9].copy_from_slice(&[0xff, 0x25]);
+    let rip_relative =
+        |end: u64, target: u64| (target.wrapping_sub(stub + end) as u32).to_le_bytes();
+    out[3..7].copy_from_slice(&rip_relative(7, selref));
+    out[9..13].copy_from_slice(&rip_relative(13, msg_send_slot));
 }
 
 #[derive(Clone, Copy)]

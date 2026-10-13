@@ -6,16 +6,16 @@ use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_ppc32::R_PPC_PLTREL24;
 use bald_elf_types::{
-    EM_PPC, GRP_COMDAT, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF,
-    SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_COMMON, STT_FILE, STT_NOTYPE, STT_OBJECT,
-    STT_SECTION,
+    EM_PPC, GRP_COMDAT, R_X86_64_NONE, SHF_ALLOC, SHF_GROUP, SHN_ABS, SHN_COMMON, SHN_LORESERVE,
+    SHN_UNDEF, SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_COMMON, STT_FILE, STT_NOTYPE,
+    STT_OBJECT, STT_SECTION,
 };
 use bald_layout_script_state::ScriptSymbols;
 use bald_script_expr::eval::SymbolSection;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, GlobalId, SectionId};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_placement::DROPPED;
 use bald_resolve_types::{Definition, Resolution};
@@ -665,11 +665,39 @@ pub fn plan<'link>(
     // surviving twin, and in a relocatable link that twin is where the
     // reference belongs: the debug info holding it is still in the output,
     // only its target moved. Neutralizing instead is a final link's rule.
+    // A group member's twin is the same-named, same-sized member of the
+    // kept copy of its own group, as GNU ld picks it; by name alone, a
+    // `.debug_macro` import would land in the first file's main unit. Other
+    // sections (legacy linkonce) carry their key in their name.
     // Built on the first miss only, since most links discard nothing.
+    let mut twins = None;
     let mut kept_by_name: Option<FxHashMap<&'link [u8], (u32, u64)>> = None;
-    let survivor = |kept: &mut Option<FxHashMap<&'link [u8], (u32, u64)>>,
-                    name: &'link [u8]|
+    let mut survivor = |kept: &mut Option<FxHashMap<&'link [u8], (u32, u64)>>,
+                        fi: usize,
+                        target: SectionId|
      -> Option<(u32, u64)> {
+        let obj = files[fi];
+        let target_section = &obj.sections[target.index()];
+        if target_section.sh_flags & SHF_GROUP != 0 {
+            let twins = twins.get_or_insert_with(|| {
+                bald_comdat_twins::twins(
+                    files,
+                    |_, _| true,
+                    |fi, shndx| {
+                        placements[fi]
+                            .get(shndx)
+                            .is_none_or(|p| p.out_sec == DROPPED)
+                    },
+                )
+            });
+            let twin = twins.get(&InputSectionId::new(
+                FileId::from_usize_unchecked(fi),
+                target,
+            ))?;
+            let p = placements[twin.file().index()][twin.section().index()];
+            return Some((p.out_sec.output_section()?.get(), p.offset));
+        }
+        let name = obj.section_name(target_section);
         let map = kept.get_or_insert_with(|| {
             let mut map: FxHashMap<&'link [u8], (u32, u64)> = FxHashMap::default();
             for (fi, obj) in files.iter().enumerate() {
@@ -765,17 +793,8 @@ pub fn plan<'link>(
                             // sections are the opposite: their reference is
                             // still in the output and still needs a target.
                             let holder_alloc = input_section.sh_flags & SHF_ALLOC != 0;
-                            let target_section =
-                                obj.sections.get(teff.index()).with_context(|| {
-                                    format!(
-                                        "{}: section symbol references missing section {}",
-                                        obj.name,
-                                        teff.index()
-                                    )
-                                })?;
-                            let name = obj.section_name(target_section);
                             match (!holder_alloc)
-                                .then(|| survivor(&mut kept_by_name, name))
+                                .then(|| survivor(&mut kept_by_name, fi, teff))
                                 .flatten()
                             {
                                 Some((out_sec, offset)) => Some((

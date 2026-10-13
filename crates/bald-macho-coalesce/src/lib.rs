@@ -130,3 +130,79 @@ fn coalesced_row(
     }
     live
 }
+
+/// Merge every input's 8-byte `__objc_imageinfo` record into the first, as
+/// ld64.lld does, final link or `-r`: the output has one record whose
+/// class-properties flag (0x40) needs every input to set it, and whose
+/// Swift ABI version (bits 8-15) is the one the Swift inputs agree on.
+pub fn merge_objc_image_info(objects: &mut [MachoObject]) -> Result<(), String> {
+    const HAS_CATEGORY_CLASS_PROPERTIES: u32 = 1 << 6;
+    let mut records = Vec::new();
+    for (object_index, object) in objects.iter().enumerate() {
+        for (section_index, section) in object.sections.iter().enumerate() {
+            if section.sectname == "__objc_imageinfo" && section.segname.starts_with("__DATA") {
+                records.push((object_index, section_index));
+            }
+        }
+    }
+    if records.len() < 2 {
+        return Ok(());
+    }
+    let mut properties = true;
+    let mut swift: Option<(u32, usize)> = None;
+    for &(object_index, section_index) in &records {
+        let object = &objects[object_index];
+        let bytes = object.section_bytes(&object.sections[section_index]);
+        let Some(flags) = bytes.get(4..8) else {
+            return Err(format!("{}: invalid __objc_imageinfo size", object.name));
+        };
+        let flags = u32::from_le_bytes(flags.try_into().unwrap_or_default());
+        properties &= flags & HAS_CATEGORY_CLASS_PROPERTIES != 0;
+        let version = (flags >> 8) & 0xff;
+        match swift {
+            _ if version == 0 => {}
+            Some((first, first_object)) if first != version => {
+                return Err(format!(
+                    "Swift version mismatch: {} has version {} but {} has version {}",
+                    objects[first_object].name,
+                    swift_version_name(first),
+                    object.name,
+                    swift_version_name(version)
+                ));
+            }
+            Some(_) => {}
+            None => swift = Some((version, object_index)),
+        }
+    }
+    let properties = if properties {
+        HAS_CATEGORY_CLASS_PROPERTIES
+    } else {
+        0
+    };
+    let flags = properties | swift.map_or(0, |(version, _)| version << 8);
+    for (position, &(object_index, section_index)) in records.iter().enumerate() {
+        let section = &mut objects[object_index].sections[section_index];
+        if position == 0 {
+            let mut record = vec![0; 8];
+            record[4..].copy_from_slice(&flags.to_le_bytes());
+            section.size = 8;
+            section.rewritten = Some(record);
+        } else {
+            section.size = 0;
+            section.rewritten = Some(Vec::new());
+        }
+    }
+    Ok(())
+}
+
+/// A Swift ABI version as lld names it in a mismatch.
+fn swift_version_name(version: u32) -> String {
+    match version {
+        1 => "1.0".into(),
+        2 => "1.1".into(),
+        3 => "2.0".into(),
+        4 => "3.0".into(),
+        5 => "4.0".into(),
+        _ => format!("0x{version:x}"),
+    }
+}

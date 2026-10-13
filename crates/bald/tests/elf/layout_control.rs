@@ -755,6 +755,56 @@ fn text_placed_with_nothing_ahead_maps_the_headers_below_it() {
     }
 }
 
+/// The headers below such a `-Ttext` follow GNU ld in each mode: under
+/// `-z separate-code` (x86's default) a read-only LOAD of their own on the
+/// page below the code, which they used to share with it; with
+/// `-z noseparate-code`, the code's; under -N/-n (multiboot kernels, boot
+/// sectors) none at all, where a LOAD at 0xff000 used to map them.
+#[test]
+fn headers_below_a_placed_text_follow_the_separation_mode() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "start.s",
+        ".text\n.globl _start\n_start:\nmovl $42, %edi\nmovl $60, %eax\nsyscall\n\
+         .data\n.long 1\n",
+        &[],
+    );
+    let exe = t.link_ok(&["-static", "-Ttext=0x500000"]);
+    assert_eq!(run(&exe).status.code(), Some(42));
+    let l = assert_loads_apart(&exe);
+    assert_eq!(
+        (l[0].flags.as_str(), l[0].vaddr, l[0].offset),
+        ("R", 0x4f_f000, 0)
+    );
+    assert!(l[0].filesz < PAGE, "{l:#x?}");
+    assert_eq!(
+        (l[1].flags.as_str(), l[1].vaddr),
+        ("RE", 0x50_0000),
+        "{l:#x?}"
+    );
+
+    let exe = t.link_ok(&["-static", "-z", "noseparate-code", "-Ttext=0x500000"]);
+    let l = loads(&exe);
+    assert_eq!(
+        (l[0].flags.as_str(), l[0].vaddr, l[0].offset),
+        ("RE", 0x4f_f000, 0)
+    );
+
+    for magic in ["-N", "-n"] {
+        let exe = t.link_ok(&["-static", magic, "-Ttext=0x100000"]);
+        let l = loads(&exe);
+        assert_eq!(l[0].vaddr, 0x10_0000, "{magic}: {l:#x?}");
+        assert!(0 < l[0].offset && l[0].offset < PAGE, "{magic}: {l:#x?}");
+        assert!(
+            l.iter().all(|load| load.vaddr >= 0x10_0000),
+            "{magic}: {l:#x?}"
+        );
+    }
+}
+
 /// A PIE's `-Ttext=0x1000` leaves no room below the text for the headers
 /// and what precedes it: the text's LOAD carries the headers from address 0
 /// and the rest follows the image, as lld lays it out, where the two LOADs

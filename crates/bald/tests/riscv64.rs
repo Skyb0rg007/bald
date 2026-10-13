@@ -1452,10 +1452,11 @@ void setup(void){
 /// Every surviving record points at the instruction it belongs to (offsets
 /// move as bytes are deleted), a relaxed call says `R_RISCV_JAL` rather than
 /// the `CALL_PLT` that described the pair it used to be, and a record whose
-/// instruction is gone — or whose base register changed to gp or tp, which
-/// no relocation type spells — is left out. GNU ld writes R_RISCV_NONE over
+/// instruction is gone — or whose base register changed to gp, which no
+/// relocation type spells — is left out. GNU ld writes R_RISCV_NONE over
 /// those instead; either way the reader is not told to apply something the
-/// image cannot take.
+/// image cannot take. A `%tprel_lo` rebased onto tp keeps its record: its
+/// immediate is still that, as GNU ld (its TPREL_I/TPREL_S) and lld say.
 #[test]
 fn emit_relocs_describes_the_relaxed_image() {
     if !tools() {
@@ -1496,12 +1497,27 @@ void _start(void){
         dump.contains("R_RISCV_JAL"),
         "no relaxed call was described as a jal:\n{dump}"
     );
-    // The tp- and gp-relative accesses relaxed, so their low parts carry no
-    // record at all.
-    for gone in ["R_RISCV_TPREL_HI20", "R_RISCV_TPREL_LO12"] {
-        assert!(
-            !dump.contains(gone),
-            "{gone} survived relaxation in --emit-relocs:\n{dump}"
+    // The tp-relative access relaxed: its high part is gone, and its low
+    // part's record describes an access off tp (x4).
+    assert!(
+        !dump.contains("R_RISCV_TPREL_HI20") && !dump.contains("R_RISCV_TPREL_ADD"),
+        "a deleted high part survived relaxation in --emit-relocs:\n{dump}"
+    );
+    let lows: Vec<&str> = dump
+        .lines()
+        .filter(|l| l.contains("R_RISCV_TPREL_LO12"))
+        .collect();
+    assert!(
+        !lows.is_empty(),
+        "the rebased %tprel_lo lost its record:\n{dump}"
+    );
+    for line in lows {
+        let at = u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap();
+        let insn = insn_at(&exe, at);
+        assert_eq!(
+            (insn >> 15) & 0x1f,
+            4,
+            "record at {at:#x} is not off tp: {insn:#010x}"
         );
     }
     // And the JAL records point at real `jal` instructions.
@@ -1894,6 +1910,59 @@ fn icf_and_relaxation_share_folded_symbol_offsets() {
                 assert_eq!(status.code(), Some(42));
                 break;
             }
+        }
+    }
+}
+
+/// Relaxation decides per file whether a symbol's `lui` can go, from every
+/// part of the file that touches it. A cold section ICF folds into another
+/// file's copy runs that copy's low part: here the kept copy's file keeps
+/// its `lui` (a `norelax` access elsewhere), so the folded file deleting its
+/// own would leave the shared `lw` reading a dead register. Folded and kept
+/// sections keep their parts unrelaxed instead.
+#[test]
+fn icf_folded_low_parts_keep_their_high_parts() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let flags = ["-march=rv64gc"];
+    let main = t.clang(
+        "icm.s",
+        ".option relax\n.text\n.globl _start\n_start:\n.option push\n.option norelax\n\
+         1: auipc gp, %pcrel_hi(__global_pointer$)\naddi gp, gp, %pcrel_lo(1b)\n.option pop\n\
+         li a5, 0\ncall f2\nli a7, 93\necall\ncall f1\ncall g1\n",
+        &flags,
+    );
+    let kept = t.clang(
+        "ic1.s",
+        ".option relax\n.text\n.globl f1\nf1:\nlui a5, %hi(X)\nj f1cold\n.globl g1\ng1:\n\
+         .option push\n.option norelax\nlui a4, %hi(X)\nlw a0, %lo(X)(a4)\n.option pop\nret\n\
+         .section .text.f1cold,\"ax\",@progbits\nf1cold:\nlw a0, %lo(X)(a5)\nret\n\
+         .section .sdata,\"aw\",@progbits\n.globl X\nX: .word 42\n",
+        &flags,
+    );
+    let folded = t.clang(
+        "ic2.s",
+        ".option relax\n.text\n.globl f2\nf2:\nlui a5, %hi(X)\nj f2cold\n\
+         .section .text.f2cold,\"ax\",@progbits\nf2cold:\nlw a0, %lo(X)(a5)\nret\n",
+        &flags,
+    );
+    let image = t.bald_ok(
+        "icf-relax",
+        &["-m", "elf64lriscv", "-static", "--icf=all"],
+        &[&main, &kept, &folded],
+    );
+    let dis = objdump(&image, "f2");
+    assert!(
+        dis.contains("lui"),
+        "f2 lost the lui its folded cold part needs:\n{dis}"
+    );
+    for qemu in ["qemu-riscv64-static", "qemu-riscv64"] {
+        if let Ok(status) = Command::new(qemu).arg(&image).status() {
+            assert_eq!(status.code(), Some(42));
+            break;
         }
     }
 }

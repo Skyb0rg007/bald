@@ -127,3 +127,57 @@ fn comment_markers_in_quoted_metadata_are_literal() {
     assert_eq!(library.install_name, "/root # literal");
     assert_eq!(library.reexported, ["/dependency # literal"]);
 }
+
+/// Version 5 stubs are JSON, with the same content as the YAML forms.
+#[test]
+fn json_stubs_are_read() {
+    let text = r#"{
+  "tapi_tbd_version": 5,
+  "main_library": {
+    "target_info": [ { "target": "arm64-macos", "min_deployment": "10.13" }, { "target": "x86_64-macos" } ],
+    "install_names": [ { "name": "/usr/lib/libv5.dylib" } ],
+    "current_versions": [ { "version": "1.2.3" } ],
+    "compatibility_versions": [ { "version": "1.1" } ],
+    "reexported_libraries": [ { "names": [ "/usr/lib/libv5inner.dylib", "/usr/lib/libother.dylib" ] } ],
+    "exported_symbols": [
+      { "data": { "global": [ "_v5_data" ], "weak": [ "_v5_weak" ], "thread_local": [ "_v5_tls" ],
+                  "objc_class": [ "V5Class" ], "objc_ivar": [ "V5Class._x" ], "objc_eh_type": [ "V5Class" ] },
+        "text": { "global": [ "_v5_fn" ] } },
+      { "targets": [ "x86_64-macos" ], "text": { "global": [ "_v5_x86" ] } }
+    ],
+    "reexported_symbols": [ { "text": { "global": [ "_v5_reex" ] } } ]
+  },
+  "libraries": [
+    {
+      "target_info": [ { "target": "arm64-macos" } ],
+      "install_names": [ { "name": "/usr/lib/libv5inner.dylib" } ],
+      "exported_symbols": [ { "text": { "global": [ "_v5_inner" ] } } ]
+    }
+  ]
+}"#;
+    assert!(bald_macho_dylib::is_tbd(text.as_bytes()));
+    let library = parse(text).unwrap();
+    assert_eq!(library.install_name, "/usr/lib/libv5.dylib");
+    assert_eq!(library.current_version, 0x10203);
+    assert_eq!(library.compatibility_version, 0x10100);
+    assert_eq!(library.reexported, ["/usr/lib/libother.dylib"]);
+    let exports: Vec<&str> = (library.exports.iter())
+        .map(|name| std::str::from_utf8(name).unwrap())
+        .collect();
+    assert_eq!(
+        exports,
+        [
+            "_v5_data",
+            "_v5_tls",
+            "_OBJC_CLASS_$_V5Class",
+            "_OBJC_METACLASS_$_V5Class",
+            "_OBJC_EHTYPE_$_V5Class",
+            "_OBJC_IVAR_$_V5Class._x",
+            "_v5_weak",
+            "_v5_fn",
+            "_v5_reex",
+            "_v5_inner"
+        ]
+    );
+    assert_eq!(library.weak_exports, [b"_v5_weak".to_vec()]);
+}

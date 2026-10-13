@@ -25,7 +25,7 @@ pub struct EmitRelocInputs<'a, 'link> {
     pub emit_symtab: bool,
     pub outsecs: &'a [OutputSection],
     pub order: &'a [OutputSectionId],
-    pub sec_shndx: &'a [u16],
+    pub sec_shndx: &'a [u32],
     pub local_chunks: &'a [SymChunk<'link>],
     pub local_idxs: &'a [&'link [u32]],
     /// Per resolved global: 0 absent from `.symtab`, 1 global, 2 made local
@@ -74,12 +74,13 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         .iter()
         .filter(|&&i| named_sec(i))
         .map(|&i| {
+            let (shndx, index) = bald_layout_placement::symbol_section(sec_shndx[i.index()]);
             (
                 Sym {
-                    st_name: 0,
+                    st_name: index,
                     st_info: (STB_LOCAL << 4) | STT_SECTION,
                     st_other: 0,
-                    st_shndx: sec_shndx[i.index()],
+                    st_shndx: shndx,
                     st_value: outsecs[i.index()].addr,
                     st_size: 0,
                 },
@@ -158,7 +159,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     &outsecs[output_section.index()].name,
                 )?;
                 for rela in obj.relas_for(shndx)? {
-                    if sec_dels.is_some_and(|sd| sd.erased(rela.r_offset)) {
+                    if sec_dels.is_some_and(|sd| !sd.emits_record(rela.r_offset)) {
                         continue;
                     }
                     let r_offset = match sec_dels {

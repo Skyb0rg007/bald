@@ -3,9 +3,10 @@ use rayon::prelude::*;
 
 use bald_elf_abi::{Elf32RangeError, Shdr, Shdr32, Sym, Sym32};
 use bald_elf_types::{
-    Arch, SHF_LINK_ORDER, SHN_LORESERVE, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM, SHT_FINI_ARRAY,
-    SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_INIT_ARRAY,
-    SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB, SHT_SYMTAB,
+    Arch, SHF_LINK_ORDER, SHN_LORESERVE, SHN_XINDEX, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM,
+    SHT_FINI_ARRAY, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH,
+    SHT_INIT_ARRAY, SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB, SHT_SYMTAB,
+    SHT_SYMTAB_SHNDX,
 };
 use bald_layout_merge_types::{LinkOrderTarget, OutputSection, OutputSectionId};
 use bald_layout_placement::sym_size;
@@ -38,6 +39,32 @@ pub struct SymbolTablePlan<'a, 'link> {
     pub first_global: u32,
 }
 
+/// `.symtab_shndx`: the true section index of each symbol whose `st_shndx`
+/// says `SHN_XINDEX`, which a symbol table needs once the section count
+/// reaches `SHN_LORESERVE`. It sits between `.strtab` and `.shstrtab`.
+#[derive(Clone, Copy)]
+pub struct ShndxTable {
+    pub name: u32,
+    pub offset: u64,
+    pub size: u64,
+}
+
+impl ShndxTable {
+    /// The table for `symbols` entries after a `.strtab` ending at
+    /// `strtab_end`, when `section_names` gave it a name.
+    pub fn after(name: Option<u32>, strtab_end: u64, symbols: u64) -> Option<Self> {
+        name.map(|name| Self {
+            name,
+            offset: strtab_end.next_multiple_of(4),
+            size: symbols * 4,
+        })
+    }
+
+    pub fn end(self) -> u64 {
+        self.offset + self.size
+    }
+}
+
 pub struct SectionHeaderPlan<'a> {
     pub shstrtab_off: u64,
     pub shoff: u64,
@@ -48,6 +75,7 @@ pub struct SectionHeaderPlan<'a> {
     /// leaves both headers out as GNU ld and lld do.
     pub symtab_name: Option<u32>,
     pub strtab_name: Option<u32>,
+    pub symtab_shndx: Option<ShndxTable>,
     pub shstrtab_name: u32,
 }
 
@@ -124,15 +152,16 @@ fn index_section_links(
 
 impl SectionNumbering {
     fn new(output_count: usize) -> Result<Self> {
+        // The four mandatory headers, and room for `.symtab_shndx`.
         let section_count = output_count
-            .checked_add(4)
+            .checked_add(5)
             .context("ELF section count overflows usize")?;
         let section_count =
             u32::try_from(section_count).context("ELF section count exceeds u32")?;
         Ok(Self {
             output_count,
-            symtab: section_count - 3,
-            strtab: section_count - 2,
+            symtab: section_count - 4,
+            strtab: section_count - 3,
         })
     }
 
@@ -151,11 +180,13 @@ pub struct SectionNames {
     pub offsets: Vec<u32>,
     pub symtab: Option<u32>,
     pub strtab: Option<u32>,
+    pub symtab_shndx: Option<u32>,
     pub shstrtab: u32,
 }
 
 /// Build `.shstrtab`: each output section's name in header order, then
-/// `.symtab` and `.strtab` when `symbol_tables`, then `.shstrtab`.
+/// `.symtab` and `.strtab` when `symbol_tables` (and `.symtab_shndx` when
+/// a section index reaches `SHN_LORESERVE`), then `.shstrtab`.
 pub fn section_names(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
@@ -178,6 +209,11 @@ pub fn section_names(
     } else {
         (None, None)
     };
+    let symtab_shndx = (symbol_tables && order.len() >= usize::from(SHN_LORESERVE)).then(|| {
+        let name = bytes.len() as u32;
+        bytes.extend_from_slice(b".symtab_shndx\0");
+        name
+    });
     let shstrtab = bytes.len() as u32;
     bytes.extend_from_slice(b".shstrtab\0");
     SectionNames {
@@ -185,6 +221,7 @@ pub fn section_names(
         offsets,
         symtab,
         strtab,
+        symtab_shndx,
         shstrtab,
     }
 }
@@ -218,6 +255,7 @@ pub fn write_tail(
                 name_offsets,
                 symtab_name,
                 strtab_name,
+                symtab_shndx: shndx_table,
                 shstrtab_name,
             },
         mode:
@@ -251,8 +289,14 @@ pub fn write_tail(
         let strtab_end = strtab_off
             .checked_add(strtab_size)
             .context("string-table range overflows u64")?;
-        if strtab_end != shstrtab_off {
-            bail!("string table does not end at the section-name table offset");
+        let tables_end = shndx_table.map_or(strtab_end, |table| {
+            if table.offset < strtab_end {
+                return u64::MAX;
+            }
+            table.end()
+        });
+        if tables_end != shstrtab_off {
+            bail!("symbol tables do not end at the section-name table offset");
         }
         let tables_size = usize::try_from(
             shstrtab_off
@@ -266,6 +310,16 @@ pub fn write_tail(
             .get_mut(..tables_size)
             .context("symbol and string tables exceed the tail buffer")?;
         let (sym_region, str_region) = table_region.split_at_mut(symtab_size);
+        let strtab_len = usize::try_from(strtab_size).context("string-table size exceeds usize")?;
+        let (str_region, shndx_region) = str_region.split_at_mut(strtab_len.min(str_region.len()));
+        // The padding up to `.symtab_shndx` and its entries, zero but for
+        // the `SHN_XINDEX` ones: none at all in an ordinary link.
+        shndx_region.fill(0);
+        let rest = shndx_region.len();
+        let shndx_region = shndx_table.map(|table| {
+            let pad = (table.offset - strtab_end) as usize;
+            &mut shndx_region[pad.min(rest)..]
+        });
         // One entry's width in the FILE, which is the only place the two
         // ELF classes differ here: the table is built out of 64-bit
         // symbols either way and narrowed as each is stored.
@@ -294,6 +348,12 @@ pub fn write_tail(
         let expected_symtab = symbol_count
             .checked_mul(stride)
             .context("symbol-table size overflows usize")?;
+        if shndx_region
+            .as_ref()
+            .is_some_and(|region| region.len() != symbol_count * 4)
+        {
+            bail!("extended section-index table does not hold one entry per symbol");
+        }
         if expected_symtab != sym_region.len() {
             bail!(
                 "symbol table has {} bytes, but {} symbols require {expected_symtab}",
@@ -341,7 +401,9 @@ pub fn write_tail(
         let view = (
             bald_parallel_write::SharedMut::new(sym_region),
             bald_parallel_write::SharedMut::new(str_region),
+            shndx_region.map(bald_parallel_write::SharedMut::new),
         );
+        let big_endian = layout.arch.big_endian();
         let mut units = Vec::with_capacity(local_chunks.len() + global_meta.len());
         let (mut si, mut so) = (1usize, 1usize);
         let chunks = local_chunks
@@ -370,6 +432,26 @@ pub fn write_tail(
             let strp = view.1.as_mut_ptr();
             let (mut si, mut so) = (unit.symbol_index, unit.string_offset);
             for &(mut sym, name) in unit.entries {
+                // Until now `st_name` carried the section's header index.
+                if let Some(shndx) = view.2
+                    && sym.st_shndx == SHN_XINDEX
+                {
+                    let index = sym.st_name;
+                    let bytes = if big_endian {
+                        index.to_be_bytes()
+                    } else {
+                        index.to_le_bytes()
+                    };
+                    // SAFETY: one entry per symbol, checked above; each
+                    // unit's symbol range is disjoint from the others'.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            bytes.as_ptr(),
+                            shndx.as_mut_ptr().add(si * 4),
+                            4,
+                        );
+                    }
+                }
                 sym.st_name =
                     u32::try_from(so).map_err(|_| Elf32RangeError::new("symbol-name offset"))?;
                 let narrow = class32.then(|| Sym32::try_from(&sym)).transpose()?;
@@ -596,6 +678,20 @@ pub fn write_tail(
                 sh_addralign: 1,
                 sh_entsize: 0,
             });
+            if let Some(table) = shndx_table {
+                shdrs.push(Shdr {
+                    sh_name: table.name,
+                    sh_type: SHT_SYMTAB_SHNDX,
+                    sh_flags: 0,
+                    sh_addr: 0,
+                    sh_offset: table.offset,
+                    sh_size: table.size,
+                    sh_link: symtab_shndx,
+                    sh_info: 0,
+                    sh_addralign: 4,
+                    sh_entsize: 4,
+                });
+            }
         }
         shdrs.push(Shdr {
             sh_name: shstrtab_name,

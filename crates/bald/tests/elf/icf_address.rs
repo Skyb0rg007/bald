@@ -4,6 +4,7 @@
 
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_dynamic::driver::with_bald;
 use bald_test_support_elf::elf_harness::{write_file, x86_64_host};
 use std::path::PathBuf;
 use std::process::Command;
@@ -399,4 +400,83 @@ fn safe_icf_ignores_an_addrsig_table_relinked_by_ld_r() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(run(&out).status.code(), Some(0));
+}
+
+#[test]
+fn icf_folds_relro_data_and_keeps_one_relative_relocation() {
+    if !x86_64_host() || !have("clang") {
+        return;
+    }
+    // A constant holding a pointer lives in `.data.rel.ro` in a PIE: lld
+    // folds it like read-only data under either mode, and with it the
+    // functions that differ only in which copy they name. The kept copy's
+    // pointer still needs its RELATIVE relocation; the folded one's none.
+    // (What rustc emits for a panic location: an unnamed_addr constant,
+    // absent from the empty address-significance table.)
+    let t = TestDir::new();
+    let pie = [
+        "-fPIE",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-faddrsig",
+    ];
+    let unit = |n: u32| {
+        format!(
+            ".section .text.f{n},\"ax\",@progbits\n.globl f{n}\n.type f{n},@function\n\
+             f{n}:\n  cmpl $5, %edi\n  jle 1f\n  leaq .LL{n}(%rip), %rdi\n  jmp report@PLT\n\
+             1:\n  leal (%rdi,%rdi,2), %eax\n  ret\n\
+             .section .data.rel.ro..LL{n},\"aw\",@progbits\n.p2align 3\n\
+             .LL{n}:\n  .quad .Lstr\n  .long 10\n  .zero 4\n\
+             .section .rodata.str1.1,\"aMS\",@progbits,1\n.Lstr:\n  .asciz \"a.rs\"\n\
+             .addrsig\n"
+        )
+    };
+    let a = clang(&t, "a", &unit(1), &["-x", "assembler"]);
+    let b = clang(&t, "b", &unit(2), &["-x", "assembler"]);
+    let main = clang(
+        &t,
+        "main",
+        "struct loc { const char *file; int line; };\n\
+         int report(const struct loc *l) { return l->line + l->file[0]; }\n\
+         int f1(int), f2(int);\n\
+         int main(void) { return f1(9) + f2(9) == 2 * (10 + 'a') ? 0 : 1; }\n",
+        &pie,
+    );
+    let relative = |exe: &PathBuf| {
+        readelf_stdout(&["-r", "-W"], exe)
+            .matches("R_X86_64_RELATIVE")
+            .count()
+    };
+    let link = |name: &str, flags: &[&str]| {
+        let exe = t.path(name);
+        let output = output_ok(
+            with_bald("clang", &t)
+                .arg("-pie")
+                .args(flags)
+                .arg("-o")
+                .arg(&exe)
+                .args([&main, &a, &b]),
+            "clang",
+        );
+        let mut report = String::from_utf8_lossy(&output.stdout).into_owned();
+        report.push_str(&String::from_utf8_lossy(&output.stderr));
+        (exe, report)
+    };
+    let (unfolded, _) = link("unfolded", &[]);
+    for mode in ["safe", "all"] {
+        let flag = format!("-Wl,--icf={mode}");
+        let (exe, report) = link(mode, &[&flag, "-Wl,--no-fork,--print-icf-sections"]);
+        assert_eq!(run(&exe).status.code(), Some(0), "{mode}");
+        // f2's symbol goes with its section, so the report says it folded.
+        for section in ["(.text.f2)", "(.data.rel.ro..LL2)"] {
+            assert!(
+                report
+                    .lines()
+                    .any(|line| line.contains("removing identical section")
+                        && line.ends_with(section)),
+                "{mode}: {section} not folded:\n{report}"
+            );
+        }
+        assert_eq!(relative(&exe), relative(&unfolded) - 1, "{mode}");
+    }
 }

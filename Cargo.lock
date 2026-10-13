@@ -655,6 +655,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-comdat-twins"
+version = "0.1.0"
+dependencies = [
+ "bald-input-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-debug-compress"
 version = "0.1.0"
 dependencies = [
@@ -3682,6 +3690,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-types",
  "bald-ragged-table",
+ "bald-symbol-pattern",
  "bytemuck",
  "rustc-hash",
 ]
@@ -3726,6 +3735,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-types",
  "bald-macho-atoms",
+ "bald-macho-coalesce",
  "bald-macho-core",
  "bald-macho-driver-dylibs",
  "bald-macho-driver-load",
@@ -3871,6 +3881,7 @@ dependencies = [
  "bald-macho-types",
  "bytemuck",
  "memchr",
+ "serde_json",
 ]
 
 [[package]]
@@ -5122,11 +5133,13 @@ name = "bald-output-apply-routing"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-comdat-twins",
  "bald-elf-abi",
  "bald-elf-s390x",
  "bald-elf-types",
  "bald-i386-tls",
  "bald-input-types",
+ "bald-layout-placement",
  "bald-output-apply-m68k",
  "bald-output-apply-sh4",
  "bald-output-apply-types",
@@ -5750,6 +5763,7 @@ name = "bald-output-rel-plan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-comdat-twins",
  "bald-elf-abi",
  "bald-elf-ppc32",
  "bald-elf-types",
@@ -6077,6 +6091,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-command-symbols"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-definition"
 version = "0.1.0"
 dependencies = [
@@ -6185,6 +6208,7 @@ dependencies = [
  "bald-input-probe",
  "bald-input-storage",
  "bald-llvm-lto",
+ "bald-pe-command-symbols",
  "bald-pe-definition",
  "bald-pe-dll-import",
  "bald-pe-driver-directives",

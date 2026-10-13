@@ -502,6 +502,7 @@ fn build_elf_args(
         gc_sections,
         static_mode,
         dynamic_linker,
+        dynamic_linker_given,
         pie: _,
         build_id,
         package_metadata,
@@ -654,6 +655,7 @@ fn build_elf_args(
         layout: LayoutArgs {
             gc_sections,
             dynamic_linker,
+            dynamic_linker_given,
             execstack: if z.flags.execstack_if_needed && z.execstack != Some(true) {
                 None
             } else {

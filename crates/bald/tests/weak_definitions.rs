@@ -373,3 +373,90 @@ fn an_unresolved_weak_branch_does_not_exempt_a_local_zero_symbol() {
         );
     }
 }
+
+/// AArch64 `ldr` (literal), `adr` and a relative word against an undefined
+/// weak symbol nothing binds reach the place plus the addend, as GNU ld and
+/// lld write them, where bald refused the literal load as out of range. A
+/// PIE whose loader may bind the symbol refuses them, as both do.
+#[test]
+fn aarch64_pc_relative_references_to_an_unbound_weak_symbol() {
+    let Some(t) = Fixture::new("aarch64") else {
+        return;
+    };
+    let object = t.assembly(
+        "literal",
+        ".weak w\n.text\n.globl f\n.type f,@function\nf:\nldr x0, w\nadr x1, w+4\n\
+         ldr x2, w+8\nret\n.size f, .-f\n.data\n.word w-.\n",
+    );
+    for mode in [&[][..], &["-static"], &["-pie", "--no-dynamic-linker"]] {
+        let out = t.link("exe", &[&object], &[&["-e", "f"], mode].concat());
+        assert!(out.status.success(), "{mode:?}: {out:?}");
+        let words: Vec<u32> = t
+            .function("exe", "f")
+            .chunks(4)
+            .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+            .collect();
+        assert_eq!(
+            words[..3],
+            [0x5800_0000, 0x1000_0021, 0x5800_0042],
+            "{mode:?}"
+        );
+    }
+    let loader = [
+        "-e",
+        "f",
+        "-pie",
+        "-dynamic-linker",
+        "/lib/ld-linux-aarch64.so.1",
+    ];
+    let out = t.link("pie", &[&object], &loader);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("recompile with -fPIC"));
+    let settled = [&loader[..], &["-z", "nodynamic-undefined-weak"]].concat();
+    let out = t.link("pie", &[&object], &settled);
+    assert!(out.status.success(), "{out:?}");
+}
+
+/// A PIE that names its interpreter but links no shared library still has a
+/// loader, which may bind an undefined weak function: the call goes through
+/// a PLT entry with a JUMP_SLOT for it, as GNU ld and lld link it, where it
+/// became a NOP (AArch64) or a call to 0 (x86-64). `-z
+/// nodynamic-undefined-weak` and a static PIE still settle it to zero.
+#[test]
+fn a_pie_with_an_interpreter_lets_the_loader_bind_weak_calls() {
+    for (target, call, loader) in [
+        ("aarch64", "bl wf", "/lib/ld-linux-aarch64.so.1"),
+        ("x86_64", "call wf@PLT", "/lib64/ld-linux-x86-64.so.2"),
+    ] {
+        let Some(t) = Fixture::new(target) else {
+            continue;
+        };
+        let object = t.assembly(
+            "call",
+            &format!(".weak wf\n.text\n.globl f\nf:\n{call}\nret\n"),
+        );
+        for (extra, dynamic) in [
+            (&[][..], true),
+            (&["-z", "nodynamic-undefined-weak"], false),
+        ] {
+            let flags = [&["-e", "f", "-pie", "-dynamic-linker", loader][..], extra].concat();
+            let out = t.link("pie", &[&object], &flags);
+            assert!(out.status.success(), "{target}: {out:?}");
+            let relocations = readelf_stdout(&["-rW"], &t.path("pie"));
+            assert_eq!(
+                relocations.contains("JUMP_SLOT") && relocations.contains("wf"),
+                dynamic,
+                "{target} {extra:?}:\n{relocations}"
+            );
+            assert!(readelf_stdout(&["-lW"], &t.path("pie")).contains("INTERP"));
+        }
+        let flags = ["-e", "f", "-pie", "--no-dynamic-linker"];
+        let out = t.link("static-pie", &[&object], &flags);
+        assert!(out.status.success(), "{target}: {out:?}");
+        let relocations = readelf_stdout(&["-rW"], &t.path("static-pie"));
+        assert!(
+            !relocations.contains("JUMP_SLOT"),
+            "{target}:\n{relocations}"
+        );
+    }
+}

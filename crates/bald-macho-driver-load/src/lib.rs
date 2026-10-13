@@ -4,6 +4,7 @@ use bald_args_common::InputKind;
 use bald_input_load::{InputContext, mmap_input_meta};
 use bald_input_storage::par_collect_ok;
 use bald_llvm_lto::native::NativeInput;
+use bald_macho_core::Arch;
 use bald_macho_driver_archive::{extract_archive_members, load_archive};
 use bald_macho_driver_lto::run_lto;
 use bald_macho_driver_paths::{Search, find_framework, find_lib, macho_target_cputype};
@@ -49,6 +50,14 @@ pub fn load<'link>(
     }
     let mut state = partition_loaded_inputs(loaded);
     let explicit_dylibs = state.dylibs.len();
+    let mut foreign_objects = Vec::new();
+    let arch = request.options.arch.as_deref();
+    drop_foreign_objects(
+        &mut state.objects,
+        arch,
+        target_cputype,
+        &mut foreign_objects,
+    );
 
     let missing_autolinks =
         add_autolinked_libraries(input_context, &mut state, &request, target_cputype)?;
@@ -72,6 +81,12 @@ pub fn load<'link>(
         &roots,
     )?;
     phase("extract");
+    drop_foreign_objects(
+        &mut state.objects,
+        arch,
+        target_cputype,
+        &mut foreign_objects,
+    );
 
     if request.trace {
         trace_loaded_inputs(&state.objects, &state.dylibs);
@@ -86,7 +101,38 @@ pub fn load<'link>(
         explicit_dylibs,
         lto_objects: state.lto_objects,
         missing_autolinks,
+        foreign_objects,
     })
+}
+
+/// Leave out objects built for another architecture than an explicit
+/// `-arch`, as ld64 and ld64.lld skip them, warning; `dropped` collects the
+/// warnings. Their definitions are missing, so references to them are
+/// reported undefined.
+fn drop_foreign_objects(
+    objects: &mut Vec<macho_input::MachoObject<'_>>,
+    arch: Option<&str>,
+    target_cputype: i32,
+    dropped: &mut Vec<String>,
+) {
+    let Some(arch) = arch.filter(|_| Arch::from_cputype(target_cputype).is_some()) else {
+        return;
+    };
+    objects.retain(|object| {
+        if object.cputype == target_cputype {
+            return true;
+        }
+        let found = match Arch::from_cputype(object.cputype) {
+            Some(Arch::Arm64) => "arm64".to_string(),
+            Some(Arch::X86_64) => "x86_64".to_string(),
+            None => format!("cputype {}", object.cputype),
+        };
+        dropped.push(format!(
+            "{} has architecture {found} which is not compatible with target architecture {arch}",
+            object.name
+        ));
+        false
+    });
 }
 
 fn search<'a>(request: &'a LoadRequest<'_, '_>) -> Search<'a> {

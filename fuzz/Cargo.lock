@@ -1137,6 +1137,7 @@ dependencies = [
  "bald-macho-types",
  "bytemuck",
  "memchr",
+ "serde_json",
 ]
 
 [[package]]

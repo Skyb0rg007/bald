@@ -156,6 +156,20 @@ impl StarGlob {
     }
 }
 
+/// Match one pattern string without building a [`Pattern`]: a name with no
+/// metacharacter compares directly, anything else runs the glob matcher.
+pub fn matches_glob(pattern: &str, name: &[u8]) -> bool {
+    let pattern = pattern.as_bytes();
+    if pattern
+        .iter()
+        .any(|c| matches!(c, b'*' | b'?' | b'[' | b'\\'))
+    {
+        glob_match(pattern, name)
+    } else {
+        pattern == name
+    }
+}
+
 /// Shell-style glob match supporting `*`, `?`, and `[...]` classes.
 fn glob_match(pat: &[u8], s: &[u8]) -> bool {
     // Iterative backtracking matcher (handles `*` without recursion blowups).

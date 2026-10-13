@@ -57,6 +57,8 @@ pub struct ScanPrepareOptions<'a> {
     pub exclude_libs: &'a [String],
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
     pub dynamic_undefined_weak: Option<bool>,
+    /// A PIE with a named interpreter (`DynamicOutputOptions::pie_loader`).
+    pub pie_loader: bool,
     /// The linker script, whose assigned symbols are exported like any
     /// other definition.
     pub script: Option<&'a bald_script_sections::Sections>,
@@ -152,6 +154,7 @@ pub fn scan_prepare(
         exclude_libs,
         excluded_lto_symbols,
         dynamic_undefined_weak,
+        pie_loader,
         script,
         gc_sections: _,
     } = opts;
@@ -529,7 +532,7 @@ pub fn scan_prepare(
     // chains this replaces.
     // A weak reference nothing defines is the loader's to bind when there
     // is a loader — unless `-z nodynamic-undefined-weak` settles it to zero.
-    let loader_present = shared || !dsos.is_empty();
+    let loader_present = shared || !dsos.is_empty() || pie_loader;
     let dynamic_weak_undefs = loader_present && dynamic_undefined_weak != Some(false);
     let gflags =
         bald_reloc::build_global_flags(files, resolution, &preemptible, dynamic_weak_undefs);
