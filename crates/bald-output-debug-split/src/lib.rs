@@ -440,7 +440,14 @@ pub fn add_section_tail(
     }
     let image = parse(data)?;
     let old_shoff = read_u64_le(data, 40).context("truncated ELF header")?;
-    let old_count = image.shdrs.len();
+    // The fresh name table replaces the image's own: last in the table, as
+    // bald writes it, its header goes to the new section; elsewhere it
+    // becomes a hole like the dropped sections.
+    let names = image.shstrndx;
+    let reused = names + 1 == image.shdrs.len()
+        && names != 0
+        && !(image.shdrs.iter()).any(|section| section.sh_link as usize == names);
+    let old_count = image.shdrs.len() - usize::from(reused);
     let extra_index = old_count;
     let shstr_index = extra_index
         .checked_add(1)
@@ -450,10 +457,8 @@ pub fn add_section_tail(
         .context("ELF section count overflows usize")?;
     let numbering = Numbering::new(section_count, shstr_index)?;
 
-    let dropped: Vec<bool> = image
-        .shdrs
-        .iter()
-        .map(|section| drop_names.contains(&section.name.as_slice()))
+    let dropped: Vec<bool> = (image.shdrs.iter().enumerate())
+        .map(|(index, section)| index == names || drop_names.contains(&section.name.as_slice()))
         .collect();
 
     // All existing section bodies must survive. Bald normally writes its
@@ -520,7 +525,7 @@ pub fn add_section_tail(
         .checked_add(u64::try_from(bytes.len()).context("ELF tail size exceeds u64")?)
         .context("ELF section-header offset overflows u64")?;
 
-    for (index, section) in image.shdrs.iter().enumerate() {
+    for (index, section) in image.shdrs.iter().enumerate().take(old_count) {
         if index == 0 {
             numbering.write_null(&mut bytes);
             continue;

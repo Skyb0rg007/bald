@@ -537,6 +537,8 @@ void _start(void) {
     let sections = readelf_stdout(&["-S", "-W"], &exe);
     assert!(sections.contains(" .gdb_index "), "{sections}");
     assert!(!sections.contains(".debug_gnu_pubnames"), "{sections}");
+    // The rewritten tail's name table replaces the image's own.
+    assert_eq!(sections.matches(" .shstrtab ").count(), 1, "{sections}");
 
     // The same layout without the index, for gdb-add-index to index.
     let plain = t.path("plain");
@@ -783,6 +785,7 @@ fn debug_rewriters_handle_extended_section_numbering() {
     assert_eq!(run(&exe).status.code(), Some(0));
     let headers = count(&exe);
     assert!(headers.contains(" .gdb_index "), "no .gdb_index");
+    assert_eq!(headers.matches(" .shstrtab ").count(), 1);
     let exe = t.link_ok(&["--separate-debug-file"]);
     assert_eq!(run(&exe).status.code(), Some(0));
     assert!(count(&exe).contains(" .gnu_debuglink "));
