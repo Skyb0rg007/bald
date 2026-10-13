@@ -311,7 +311,10 @@ pub fn parse(
             "--stack-first" => opts.stack_first = true,
             "--no-stack-first" => opts.stack_first = false,
             "--global-base" => {
-                opts.global_base = Some(value()?.parse().context("invalid global base")?)
+                // As in wasm-ld, a zero base is no base: data starts at its
+                // default address.
+                let base = value()?.parse().context("invalid global base")?;
+                opts.global_base = (base != 0).then_some(base);
             }
             "--help" | "-h" => {
                 println!(

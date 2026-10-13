@@ -1933,6 +1933,14 @@ helper:
                 p = run(linker, mode, '--no-entry', '--initial-heap=1000', pic, '-o', self.dir/'layout.wasm', ok=False)
                 self.assertIn('initial heap must be 65536-byte aligned', p.stderr, (mode, linker))
 
+    def test_zero_global_base_is_the_default(self):
+        # wasm-ld treats --global-base=0 as unset: data starts at 1024, or
+        # after the stack with --stack-first.
+        obj = self.obj('zero_global_base', 'int x = 5; int *address(void) { return &x; }')
+        for flags, expected in [(['--global-base=0'], 1024),
+                                (['--global-base=0', '--stack-first'], 65536)]:
+            self.compare([obj], ['--export=address', *flags], 'e.address()', expected)
+
     def test_build_ids(self):
         import hashlib
         obj=self.obj('build_id','int result(void){return 42;}')
