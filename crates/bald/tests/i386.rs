@@ -805,9 +805,11 @@ fn i386_ifunc_resolves_at_startup() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n");
     assert_eq!(ran.status.code(), Some(0));
     let syms = readelf_stdout(&["-s", "-W"], &exe);
-    // The 32-bit spellings, which is what glibc's static startup looks for.
+    // The 32-bit spellings, which is what glibc's static startup looks for,
+    // and only those: the RELA ones stay undefined, as in GNU ld and lld.
     assert!(syms.contains("__rel_iplt_start"), "{syms}");
     assert!(syms.contains("__rel_iplt_end"), "{syms}");
+    assert!(!syms.contains("__rela_iplt_"), "{syms}");
 }
 
 /// bald's 32-bit output next to ld's, from the same objects: the same

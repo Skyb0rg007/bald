@@ -12,9 +12,9 @@ use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
 use bald_parallel_write::{UninitVec, prefetch_read};
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
-    Resolution, Shard, StrongReference, intern_extra, is_linker_defined, lookup_gidx,
-    phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target, tls_mismatch,
-    visibility_name,
+    Resolution, Shard, StrongReference, intern_extra, is_linker_defined, is_other_iplt_bound,
+    lookup_gidx, phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target,
+    tls_mismatch, visibility_name,
 };
 
 use bald_resolve_shards::{ResolveMid, ShardOut};
@@ -449,6 +449,11 @@ fn classify_undefined<'link>(
     };
     let mut strong_dynamic_references = Vec::new();
     let mut tls_candidates = Vec::new();
+    // The form of the target's relocation records, which names the bounds
+    // of its IRELATIVE table (`__rel_iplt_*` or `__rela_iplt_*`).
+    let rela = (inputs.files.iter())
+        .find_map(|file| bald_elf_types::Arch::from_machine(file.e_machine))
+        .is_none_or(bald_elf_types::Arch::uses_rela);
     // Undefined globals are sparse; resolution listed the candidates.
     let undefined: Vec<usize> = (candidates.iter())
         .map(|global| global.index())
@@ -458,7 +463,7 @@ fn classify_undefined<'link>(
         let global = &mut globals[index];
         let index = GlobalId::from_usize_unchecked(index);
         let weak_ref = global.strong_ref.is_none();
-        if is_linker_defined(global.name) {
+        if is_linker_defined(global.name) && !is_other_iplt_bound(global.name, rela) {
             global.def = Definition::LinkerDefined;
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
             global.def = Definition::LinkerDefined;
