@@ -30,7 +30,7 @@ use bald_elf_loongarch::{
     R_LARCH_TLS_LE_LO12, R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20,
     d5k16, d10k16, hi20, higher20, highest12, is_jirl, j20, k12, k16, rd, rtype_name, with_rj,
 };
-use bald_elf_types::{STB_WEAK, STT_SECTION, STT_TLS};
+use bald_elf_types::{STT_SECTION, STT_TLS};
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
@@ -50,7 +50,9 @@ struct Calls<'a, 'layout, 'link> {
     globals: &'a [GlobalId],
     resolution: &'a Resolution<'link>,
     layout: &'a RelocationLayout<'layout, 'link>,
-    cached: (usize, Option<u64>),
+    /// The low word is the symbol index; the sign bit marks a weak call
+    /// with no definition or PLT destination.
+    cached: (u64, Option<u64>),
 }
 
 impl Calls<'_, '_, '_> {
@@ -59,8 +61,8 @@ impl Calls<'_, '_, '_> {
         if sym < self.first_global {
             return value;
         }
-        if self.cached.0 != sym {
-            self.cached = (sym, None);
+        if self.cached.0.wrapping_shl(1) != (sym as u64).wrapping_shl(1) {
+            self.cached = (sym as u64, None);
             if let Some(dynamic) = self.layout.dynamic.as_ref() {
                 let g = self.globals[sym - self.first_global];
                 self.cached.1 = if dynamic.shared {
@@ -74,10 +76,23 @@ impl Calls<'_, '_, '_> {
                     None
                 };
             }
+            if value.wrapping_sub_signed(addend) == 0
+                && self.cached.1.is_none()
+                && self.layout.global_flags[self.globals[sym - self.first_global].index()]
+                    & bald_reloc_scan::GF_UNDEFINED_WEAK
+                    != 0
+            {
+                self.cached.0 |= 1 << 63;
+            }
         }
         self.cached
             .1
             .map_or(value, |plt| plt.wrapping_add_signed(addend))
+    }
+
+    #[inline(always)]
+    fn undefined_weak(&self, sym: usize) -> bool {
+        sym >= self.first_global && (self.cached.0 as i64) < 0
     }
 }
 
@@ -208,7 +223,7 @@ pub fn apply_section<'link>(
         globals: resolution.file_globals[file.index()],
         resolution,
         layout,
-        cached: (usize::MAX, None),
+        cached: (1 << 32, None),
     };
     while i < relas.len() {
         let rela = &relas[i];
@@ -266,7 +281,13 @@ pub fn apply_section<'link>(
         }
         let p = job.addr.wrapping_add(mapped);
         let esym = &obj.symbols[sym];
-        let weak_undef = esym.is_undef() && esym.binding() == STB_WEAK;
+        let weak_undef = || {
+            layout.undefined_weak(
+                obj,
+                resolution,
+                InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
+            )
+        };
         let err = |what: &str| {
             anyhow::anyhow!(
                 "{}: {} against `{}` {what}",
@@ -277,7 +298,7 @@ pub fn apply_section<'link>(
         };
         // A weak undefined thread-local has no block to be relative to;
         // mold leaves its references alone, and so does this.
-        if weak_undef && esym.sym_type() == STT_TLS {
+        if esym.sym_type() == STT_TLS && values[sym].get() == Some(0) && weak_undef() {
             continue;
         }
         let (s, a) = if merge_sym.get(sym).copied().unwrap_or(false) {
@@ -308,7 +329,8 @@ pub fn apply_section<'link>(
             rtype,
             R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL36
         ) {
-            let d = calls.address(sym, sa, a).wrapping_sub(p) as i64;
+            let target = calls.address(sym, sa, a);
+            let d = target.wrapping_sub(p) as i64;
             let in_range = match rtype {
                 R_LARCH_B16 => fits(d, 18),
                 R_LARCH_B21 => fits(d, 23),
@@ -317,7 +339,7 @@ pub fn apply_section<'link>(
                 }
                 _ => fits(d, 28),
             };
-            if !weak_undef && !in_range {
+            if !calls.undefined_weak(sym) && !in_range {
                 return Err(err("is out of branch range"));
             }
             if d & 3 != 0 {

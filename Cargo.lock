@@ -5015,6 +5015,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-reloc-scan-loongarch64",
  "bald-resolve-types",
 ]

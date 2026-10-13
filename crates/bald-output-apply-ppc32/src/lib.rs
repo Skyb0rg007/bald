@@ -25,7 +25,7 @@ use bald_elf_ppc32::{
     R_PPC_REL32, R_PPC_TLS, R_PPC_TLSGD, R_PPC_TLSLD, R_PPC_TPREL16, R_PPC_TPREL16_HA,
     R_PPC_TPREL16_HI, R_PPC_TPREL16_LO, R_PPC_UADDR16, R_PPC_UADDR32, ha, hi, lo,
 };
-use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, STB_WEAK, STT_TLS};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, STT_TLS};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
@@ -85,11 +85,15 @@ pub fn apply_section<'link>(
     // What an inline PLT sequence's slot is relative to, as GNU ld decides:
     // r30 = `.got2` + the addend in `-fPIC` code (whose addend says so),
     // `_GLOBAL_OFFSET_TABLE_` in other PIC code, nothing (`lis`) otherwise.
-    let mut got2 = None;
+    // A PPC32 section address cannot equal this 64-bit sentinel.
+    let mut got2 = u64::MAX;
     let pic = layout.shared || layout.pie;
-    let inline_plt_base = |a: i64, got2: &mut Option<i64>| {
+    let inline_plt_base = |a: i64, got2: &mut u64| {
         if a >= 0x8000 {
-            *got2.get_or_insert_with(|| got2_addr(obj, layout, job)) + a
+            if *got2 == u64::MAX {
+                *got2 = got2_addr(obj, layout, job) as u64;
+            }
+            *got2 as i64 + a
         } else if pic {
             got
         } else {
@@ -105,6 +109,7 @@ pub fn apply_section<'link>(
             Some((plt.addr + dynamic.plt_header_size, dynamic.plt_map))
         }),
     };
+    let mut weak_cache = u64::MAX;
     for rela in relas {
         let rtype = rela.rtype();
         if matches!(
@@ -133,10 +138,21 @@ pub fn apply_section<'link>(
         {
             return Err(err("has out-of-bounds offset"));
         }
-        let weak_undef = esym.is_undef() && esym.binding() == STB_WEAK;
+        let mut weak_undef = || {
+            if weak_cache >> 1 != sym as u64 {
+                let unresolved = undefined_weak(
+                    obj,
+                    resolution,
+                    layout,
+                    InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
+                );
+                weak_cache = ((sym as u64) << 1) | u64::from(unresolved);
+            }
+            weak_cache & 1 != 0
+        };
         // A weak undefined thread-local has no block to be relative to;
         // mold leaves its references alone, and so does this.
-        if weak_undef && esym.sym_type() == STT_TLS {
+        if esym.sym_type() == STT_TLS && values[sym].get() == Some(0) && weak_undef() {
             continue;
         }
         let a = rela.r_addend;
@@ -186,8 +202,17 @@ pub fn apply_section<'link>(
                 patch(dst, off, 0xfffc, v as u32);
             }
             R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN => {
-                let v = s + a - p;
-                if !weak_undef && (!fits16(v) || v & 3 != 0) {
+                let target = if s == 0 && weak_undef() {
+                    if calls.plt.is_none() {
+                        None
+                    } else {
+                        calls.callee(file.index(), obj, rela, sym, s as u64)
+                    }
+                } else {
+                    Some(s as u64)
+                };
+                let v = target.map_or(s, |target| target as i64) + a - p;
+                if target.is_some() && (v as u64).wrapping_add(0x8000) & !0xfffc != 0 {
                     return Err(err(&format!("branch is out of range: {v:#x}")));
                 }
                 patch(dst, off, 0xfffc, v as u32);
@@ -293,6 +318,19 @@ pub fn apply_section<'link>(
         }
     }
     Ok(())
+}
+
+/// The cold half of the one-word symbol/status cache. Keep its table
+/// lookups out of the relocation loop's register allocation.
+#[cold]
+#[inline(never)]
+fn undefined_weak(
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    symbol: InputSymbolId,
+) -> bool {
+    layout.undefined_weak(obj, resolution, symbol)
 }
 
 /// What an `R_PPC_ADDR16` may hold, as GNU ld decides: in code, a signed

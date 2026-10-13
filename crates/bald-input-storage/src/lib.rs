@@ -3,7 +3,7 @@ use bald_arena_core::{
     AlignArena, ArenaDrop, DropHead, Mapping, StorageOwner, arena_array_size, checked_arena_add,
     validate_arena_size,
 };
-use std::mem::{MaybeUninit, align_of, size_of};
+use std::mem::{MaybeUninit, align_of, needs_drop, size_of};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -104,6 +104,12 @@ impl CompactArenaSeed {
             block_bytes,
             slots,
         })
+    }
+
+    /// The retained anonymous range, for nondestructive OS page advice.
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    pub fn mapping_range(&self) -> (*mut u8, usize) {
+        (self.base as *mut u8, self.slots.len() * self.block_bytes)
     }
 
     pub fn install_worker(&self, index: usize) {
@@ -608,7 +614,18 @@ where
     I: rayon::iter::IndexedParallelIterator<Item = Result<T>>,
     T: Send,
 {
-    let tmp: Vec<Result<T>> = iter.collect();
+    unwrap_results(iter.collect())
+}
+
+fn unwrap_results<T>(tmp: Vec<Result<T>>) -> Result<Vec<T>> {
+    // Reuse the indexed buffer when doing so cannot retain a larger
+    // allocation or change successful values' destructor ordering.
+    if !needs_drop::<T>()
+        && size_of::<T>() == size_of::<Result<T>>()
+        && align_of::<T>() == align_of::<Result<T>>()
+    {
+        return tmp.into_iter().collect();
+    }
     let mut out = Vec::with_capacity(tmp.len());
     for r in tmp {
         out.push(r?);
@@ -621,6 +638,100 @@ mod tests {
     use super::*;
     use bald_arena_core::MAX_ARENA_BYTES;
     use std::sync::atomic::AtomicUsize;
+
+    #[derive(Debug)]
+    struct CollectHeader<'a> {
+        anchor: &'a u8,
+        payload: [usize; 13],
+    }
+
+    #[test]
+    fn same_layout_results_reuse_the_indexed_allocation() {
+        let anchor = 7;
+        let items: Vec<Result<CollectHeader<'_>>> = (0..1201)
+            .map(|i| {
+                Ok(CollectHeader {
+                    anchor: &anchor,
+                    payload: [i; 13],
+                })
+            })
+            .collect();
+        assert_eq!(
+            size_of::<CollectHeader<'_>>(),
+            size_of::<Result<CollectHeader<'_>>>()
+        );
+        let pointer = items.as_ptr() as usize;
+        let capacity = items.capacity();
+        let out = unwrap_results(items).unwrap();
+        assert_eq!(out.as_ptr() as usize, pointer);
+        assert_eq!(out.capacity(), capacity);
+        assert_eq!(out.len(), 1201);
+        for (i, header) in out.iter().enumerate() {
+            assert_eq!(header.payload, [i; 13]);
+            assert_eq!(*header.anchor, 7);
+        }
+    }
+
+    #[test]
+    fn in_place_error_returns_the_first_error_and_drops_the_rest() {
+        #[derive(Debug)]
+        struct ErrorDrop(usize, Arc<AtomicUsize>);
+        impl std::fmt::Display for ErrorDrop {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "error {}", self.0)
+            }
+        }
+        impl std::error::Error for ErrorDrop {}
+        impl Drop for ErrorDrop {
+            fn drop(&mut self) {
+                self.1.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let drops = Arc::new(AtomicUsize::new(0));
+        let anchor = 7;
+        let items = (0..5)
+            .map(|i| {
+                if i == 2 || i == 4 {
+                    Err(anyhow::Error::new(ErrorDrop(i, drops.clone())))
+                } else {
+                    Ok(CollectHeader {
+                        anchor: &anchor,
+                        payload: [i; 13],
+                    })
+                }
+            })
+            .collect();
+        let error = unwrap_results(items).unwrap_err();
+        assert_eq!(error.to_string(), "error 2");
+        assert_eq!(drops.load(Ordering::Relaxed), 1);
+        drop(error);
+        assert_eq!(drops.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn parallel_error_keeps_index_order_and_drops_every_owned_value_once() {
+        use rayon::iter::{IntoParallelIterator, ParallelIterator};
+        #[derive(Debug)]
+        struct ValueDrop(Arc<AtomicUsize>);
+        impl Drop for ValueDrop {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let drops = Arc::new(AtomicUsize::new(0));
+        let visits = AtomicUsize::new(0);
+        let error = par_collect_ok((0..5).into_par_iter().map(|i| {
+            visits.fetch_add(1, Ordering::Relaxed);
+            if i == 2 || i == 4 {
+                anyhow::bail!("error {i}");
+            }
+            Ok(ValueDrop(drops.clone()))
+        }))
+        .unwrap_err();
+        assert_eq!(error.to_string(), "error 2");
+        assert_eq!(visits.load(Ordering::Relaxed), 5);
+        assert_eq!(drops.load(Ordering::Relaxed), 3);
+    }
 
     #[test]
     #[should_panic(expected = "link arena allocation exceeds the addressable slice size")]
@@ -684,7 +795,7 @@ mod tests {
 
     #[test]
     fn compact_start_handler_seeds_all_workers_without_replacing_live_ranges() {
-        for (workers, block_bytes) in [(8, 256 * 1024), (16, 512 * 1024)] {
+        for (workers, block_bytes) in [(8, 256 * 1024), (16, 512 * 1024), (8, 8 << 20)] {
             let storage = LinkStorage::new();
             let seed = Arc::new(
                 CompactArenaSeed::reserve_with_block(storage.clone(), workers, block_bytes)

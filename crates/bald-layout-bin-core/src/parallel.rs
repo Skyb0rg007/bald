@@ -90,7 +90,9 @@ pub(super) fn bin<'link>(
     // Merge inputs are known as soon as classification is, so the heavy
     // merge-section scan can run concurrently with the serial chunk fold
     // below, which reads none of it.
+    let mut maximum_file_names = 0;
     for (fi, fb) in file_bins.iter().enumerate() {
+        maximum_file_names = maximum_file_names.max(fb.chunks.as_slice().len());
         let file = FileId::from_usize_unchecked(fi);
         for &shndx in fb.merge_secs {
             merge_inputs.push(InputSectionId::new(file, shndx));
@@ -115,6 +117,16 @@ pub(super) fn bin<'link>(
                 })
                 .map(|&(_, warning)| warning),
         );
+    }
+
+    if script.is_none()
+        && bald_performance_policy::merge::PRODUCTION.reserve_outputs(maximum_file_names)
+    {
+        // With no script, chunk keys differ only by name. This live per-file
+        // maximum is a lower bound on the final unique output-name count.
+        // Keep Vec's normal power-of-two capacity so later growth is unchanged.
+        outsecs.secs.reserve(maximum_file_names.next_power_of_two());
+        outsecs.by_name.reserve(maximum_file_names);
     }
 
     // Fold chunks in file order. A fixed pointer cache resolves canonical

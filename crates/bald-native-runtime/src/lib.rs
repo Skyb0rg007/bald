@@ -359,6 +359,17 @@ fn run(
             let startup_wait = pool::direct_startup_wait(short_search, builder.get_num_threads());
             pool::build_seeded(builder, seed, true, startup_wait).map(Some)
         } else {
+            #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+            let builder = if one_shot
+                && elf_input
+                && full_input_bytes.is_some_and(|bytes| (1 << 30..2 << 30).contains(&bytes))
+                && (512..16384).contains(&parsed.common.inputs.len())
+                && matches!(builder.get_num_threads(), 16 | 32)
+            {
+                arm_seeded_builder(builder, link_storage)
+            } else {
+                builder
+            };
             pool::build_for_link(builder, one_shot && elf_input, estimate.bytes).map(Some)
         }
     } else {
@@ -728,4 +739,46 @@ fn validate_format_options(args: &Args<'_>, input_format: InputFormat) -> bald_e
         ));
     }
     Ok(())
+}
+
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+#[cold]
+#[inline(never)]
+fn arm_seeded_builder(
+    builder: rayon::ThreadPoolBuilder,
+    storage: &bald_input_storage::LinkStorage,
+) -> rayon::ThreadPoolBuilder {
+    let workers = builder.get_num_threads();
+    if !matches!(workers, 16 | 32) || !bald_memory_advice::arm_seed_page_size_supported() {
+        return builder;
+    }
+    let groups: Option<Vec<_>> = (0..workers / 8)
+        .map(|_| {
+            bald_input_storage::CompactArenaSeed::reserve_with_block(storage.clone(), 8, 8 << 20)
+        })
+        .collect();
+    let Some(groups) = groups else {
+        return builder;
+    };
+    // Validate every region before consuming any of the shared advice quota.
+    if groups
+        .iter()
+        .any(|seed| !(seed.mapping_range().0 as usize).is_multiple_of(2 << 20))
+    {
+        return builder;
+    }
+    for seed in &groups {
+        let (address, bytes) = seed.mapping_range();
+        // SAFETY: each seed retains a fresh aligned mapping. Advice changes
+        // backing policy without reading, writing or discarding its contents.
+        unsafe {
+            bald_memory_advice::arena(address.cast(), bytes);
+        }
+    }
+    let groups = std::sync::Arc::new(groups);
+    builder.start_handler(move |index| {
+        if let Some(seed) = groups.get(index / 8) {
+            seed.install_worker(index % 8);
+        }
+    })
 }
