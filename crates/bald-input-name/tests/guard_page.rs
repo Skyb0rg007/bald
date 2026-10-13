@@ -11,7 +11,7 @@ fn terminated_and_unterminated_names_stop_at_the_mapping_boundary() {
     let mapping = unsafe {
         libc::mmap(
             std::ptr::null_mut(),
-            page * 3,
+            page * 4,
             libc::PROT_NONE,
             libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
             -1,
@@ -26,21 +26,22 @@ fn terminated_and_unterminated_names_stop_at_the_mapping_boundary() {
             assert_eq!(unsafe { libc::munmap(self.0, self.1) }, 0);
         }
     }
-    let _reservation = Reservation(mapping, page * 3);
-    // SAFETY: the middle page is inside the owned reservation.
+    let _reservation = Reservation(mapping, page * 4);
+    // SAFETY: the middle two pages is inside the owned reservation.
     let middle = unsafe { mapping.cast::<u8>().add(page) };
-    // SAFETY: enable access only to the middle page, keeping both guards intact.
+    // SAFETY: enable access only to the middle two pages, keeping both guards intact.
     assert_eq!(
-        unsafe { libc::mprotect(middle.cast(), page, libc::PROT_READ | libc::PROT_WRITE) },
+        unsafe { libc::mprotect(middle.cast(), page * 2, libc::PROT_READ | libc::PROT_WRITE) },
         0
     );
-    // SAFETY: this uniquely borrowed middle page is now readable and writable.
-    let bytes = unsafe { std::slice::from_raw_parts_mut(middle, page) };
+    // SAFETY: this uniquely borrowed middle two pages is now readable and writable.
+    let bytes = unsafe { std::slice::from_raw_parts_mut(middle, page * 2) };
+    let end = bytes.len();
     bytes.fill(b'x');
     for terminated in [true, false] {
-        bytes[page - 1] = if terminated { 0 } else { b'x' };
-        for len in 0..=page {
-            let suffix = &bytes[page - len..];
+        bytes[end - 1] = if terminated { 0 } else { b'x' };
+        for len in 0..=end {
+            let suffix = &bytes[end - len..];
             let expected = if terminated && len > 0 { len - 1 } else { len };
             assert_eq!(c_str(suffix, 0), &suffix[..expected]);
             assert_eq!(find_nul(suffix), (expected < len).then_some(expected));
