@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileRef, GlobalId, SymbolValue};
 use bald_resolve_types::{
-    Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, intern_alias, lookup_gidx,
+    Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, intern_alias, lookup_gidx, merge_visibility,
 };
 use bald_version_script::VersionScript;
 
@@ -21,6 +21,9 @@ pub struct SymverInputs<'a, 'link> {
     pub version_script: Option<&'a VersionScript>,
     /// `-z muldefs`: two strong `foo`s keep the first instead of erroring.
     pub allow_multiple_definitions: bool,
+    /// `--defsym alias=target` pairs: an alias names its own definition,
+    /// which no `alias@@V` stands for.
+    pub defsym_aliases: &'a [(String, String)],
 }
 
 /// A versioned definition: its global, name, the `@`'s offset, and what
@@ -41,6 +44,7 @@ pub fn fold_versions<'link>(
         name_hash_keys,
         version_script,
         allow_multiple_definitions,
+        defsym_aliases,
     } = inputs;
     let (defaults, compat): (Vec<Versioned<'link>>, Vec<Versioned<'link>>) = globals
         .par_iter()
@@ -84,8 +88,11 @@ pub fn fold_versions<'link>(
         _ => false,
     };
     // Input order, for "the first of two weak definitions wins".
+    // A tentative definition never ties with a versioned one (it beats a
+    // weak definition and loses to a strong one), so its place is moot.
     let order = |def: Definition| match def {
         Definition::Section(r) => Some((r.file.index(), r.sym.index())),
+        Definition::Common { .. } => Some((usize::MAX, usize::MAX)),
         _ => None,
     };
     // A default-version definition also satisfies unversioned references and
@@ -103,6 +110,14 @@ pub fn fold_versions<'link>(
         let mut versioned = name.to_vec();
         versioned.remove(at);
         for alias in [&name[..at], versioned.as_slice()] {
+            // `--defsym foo=bar` defines plain foo, which references then
+            // take (GNU ld and lld), and which alone is exported as foo@@V.
+            if alias.len() == at
+                && (defsym_aliases.iter()).any(|(defsym, _)| defsym.as_bytes() == alias)
+            {
+                globals[canonical.index()].visibility = STV_HIDDEN;
+                continue;
+            }
             let found = lookup_gidx(shards, name_hash_keys, alias);
             // No object names plain foo, but a shared library may: let foo
             // find foo@@V, as in GNU ld and lld.
@@ -146,6 +161,11 @@ pub fn fold_versions<'link>(
                     global.def = def;
                     global.value = value;
                     global.rank = rank;
+                    // A hidden reference to foo hides foo@@V, the symbol
+                    // it now is.
+                    let visibility = global.visibility;
+                    let versioned = &mut globals[canonical.index()];
+                    versioned.visibility = merge_visibility(versioned.visibility, visibility);
                     aliases.insert(index, canonical);
                 }
             }
@@ -173,6 +193,9 @@ pub fn fold_versions<'link>(
             global.def = def;
             global.value = value;
             global.rank = rank;
+            let visibility = global.visibility;
+            let canonical_global = &mut globals[canonical.index()];
+            canonical_global.visibility = merge_visibility(canonical_global.visibility, visibility);
             aliases.insert(index, canonical);
         } else if version_script.is_some_and(|script| {
             script.exact_global_node(base).is_some_and(|node| {

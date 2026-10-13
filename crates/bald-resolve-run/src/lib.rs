@@ -816,6 +816,7 @@ pub fn resolve_finish<'link>(
                 name_hash_keys,
                 version_script,
                 allow_multiple_definitions,
+                defsym_aliases,
             },
             &mut errors,
         );

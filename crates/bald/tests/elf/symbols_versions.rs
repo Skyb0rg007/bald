@@ -1919,3 +1919,63 @@ fn own_default_version_keeps_an_archive_definition_out() {
     assert!(dynsyms.contains("foo@@V2"), "{dynsyms}");
     assert!(!dynsyms.contains("marker"), "{dynsyms}");
 }
+
+/// `foo@@V` is plain `foo` wherever an object names it: it beats a COMMON
+/// `foo` as a strong definition does, a hidden reference to `foo` hides
+/// it, and only a `--defsym foo=...` takes plain `foo` from it, as in GNU
+/// ld and lld.
+#[test]
+fn default_version_unifies_with_common_hidden_and_defsym_names() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    const EXIT: &str = " mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    let mut t = TestDir::new();
+    let script = t.path("v.map");
+    std::fs::write(&script, "V2 { global: foo; g; };\n").unwrap();
+    let script = format!("--version-script={}", script.display());
+    t.compile(
+        "main.s",
+        &format!(".text\n.globl _start\n_start:\n mov foo(%rip), %eax\n{EXIT}.comm foo,4,4\n"),
+        &[],
+    );
+    t.compile(
+        "v.s",
+        ".data\n.globl foo_v2\nfoo_v2:\n .long 5\n.symver foo_v2,foo@@V2\n",
+        &[],
+    );
+    let exe = t.link_ok(&[&script, "-static"]);
+    assert_eq!(run(&exe).status.code(), Some(5));
+
+    let mut t = TestDir::new();
+    t.compile(
+        "g.s",
+        ".text\n.hidden foo\n.globl g\ng:\n lea foo(%rip), %rax\n ret\n",
+        &[],
+    );
+    t.compile(
+        "v.s",
+        ".text\n.globl foo_v2\nfoo_v2:\n ret\n.symver foo_v2,foo@@V2\n",
+        &[],
+    );
+    let library = t.link_ok(&[&script, "-shared"]);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
+    assert!(!dynsyms.contains(" foo@"), "{dynsyms}");
+
+    let mut t = TestDir::new();
+    t.compile(
+        "main.s",
+        &format!(
+            ".text\n.globl _start\n_start:\n call foo\n{EXIT}\
+             .globl foo_v2\nfoo_v2:\n mov $2, %eax\n ret\n.symver foo_v2,foo@@V2\n\
+             .globl bar\nbar:\n mov $3, %eax\n ret\n"
+        ),
+        &[],
+    );
+    let exe = t.link_ok(&[&script, "-static", "--defsym=foo=bar"]);
+    assert_eq!(run(&exe).status.code(), Some(3));
+    let library = t.link_ok(&[&script, "-shared", "--defsym=foo=bar"]);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
+    assert_eq!(dynsyms.matches(" foo@@V2").count(), 1, "{dynsyms}");
+}
