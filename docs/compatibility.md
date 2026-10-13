@@ -407,6 +407,13 @@ their own sections below.
   `SORT_BY_INIT_PRIORITY` (`.ctors.N`/`.dtors.N` count down from 65535),
   `SORT_NONE`, `REVERSE`, and their two-level nestings; `SORT(*)`/`REVERSE(*)`
   order the files, by archive then member name, before the sections in each.
+- Numbers as GNU ld reads them: `0x`/`$` hex, a leading `0` for octal,
+  the `h`, `o`, `d`, `b`, `x` radix suffixes and `K`/`M` multipliers.
+  Two of ld's lexer quirks are not copied. A word made only of hex
+  digits, with or without a suffix (`abc`, `abch`, `ffh`), is a number
+  to ld (`abc` is 0, `abch` 0xabc) and a symbol to bald, so such symbol
+  names still work. An octal literal with an 8 or 9 in it (`019`) is an
+  error rather than ld's value of its leading octal digits (1).
 - `ASCIZ "string"` (ld's `\n`, `\r`, `\t` and octal escapes) and
   `LINKER_VERSION`, which writes `bald <version>` when
   `--enable-linker-version` precedes the script and nothing otherwise, as in
