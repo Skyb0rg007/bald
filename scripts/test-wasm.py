@@ -4050,8 +4050,14 @@ delta:
         local = self.obj('local', 'int local=2;')
         imports='(()=>{const memory=new WebAssembly.Memory({initial:2});new Int32Array(memory.buffer)[16]=21;return {env:{memory,twice:n=>n*2},"GOT.mem":{value:new WebAssembly.Global({value:"i32",mutable:true},64)}}})()'
         self.compare([a,local], ['--export=result','--unresolved-symbols=import-dynamic','--import-memory'], 'e.result()',44,imports)
-        b = self.obj('absolute', 'extern int value; int *ptr=&value; int result(void) { return *ptr; }')
-        failed=run(BINARY,'--no-entry','--export=result','--unresolved-symbols=import-dynamic',b,'-o',self.dir/'bad.wasm',ok=False)
+        # As in wasm-ld, __wasm_apply_data_relocs stores an imported address
+        # that non-PIC data holds; only code needs a GOT relocation.
+        b = self.obj('absolute', 'extern int value; int *ptr=&value; struct { int a; int *p; } s={1,&value+1}; '
+                     'int result(void) { return *ptr+(s.p-ptr); }')
+        self.compare([b], ['--export=result','--unresolved-symbols=import-dynamic','--import-memory'],
+                     '(e.__wasm_apply_data_relocs(), e.result())',22,imports)
+        c = self.obj('absolute_code', 'extern int value; int *address(void) { return &value; }')
+        failed=run(BINARY,'--no-entry','--export=address','--unresolved-symbols=import-dynamic',c,'-o',self.dir/'bad.wasm',ok=False)
         self.assertNotEqual(failed.returncode,0)
         self.assertIn('compile input with -fPIC',failed.stderr)
 

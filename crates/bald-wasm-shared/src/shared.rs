@@ -20,9 +20,12 @@ impl Address {
 }
 
 /// Recompute from symbols and addends, so repeated application is idempotent.
+/// Store addresses are relative to global `base` (`__memory_base`), or
+/// absolute without one.
 pub fn apply_relocations(
     globals: &[(u32, Address)],
     stores: &[(u64, Address)],
+    base: Option<u32>,
     memory64: bool,
 ) -> Vec<u8> {
     let mut body = vec![0]; // no locals
@@ -31,15 +34,20 @@ pub fn apply_relocations(
         body.push(0x24); // global.set
         uint(&mut body, *index);
     }
-    emit_stores(&mut body, stores, 0, memory64);
+    emit_stores(&mut body, stores, base, memory64);
     body.push(0x0b);
     body
 }
 
-pub fn emit_stores(body: &mut Vec<u8>, stores: &[(u64, Address)], base: u32, memory64: bool) {
+pub fn emit_stores(
+    body: &mut Vec<u8>,
+    stores: &[(u64, Address)],
+    base: Option<u32>,
+    memory64: bool,
+) {
     for (offset, value) in stores {
         Address {
-            global: Some(base),
+            global: base,
             offset: *offset,
         }
         .emit(body, memory64);

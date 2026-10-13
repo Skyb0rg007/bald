@@ -445,20 +445,37 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             }
             blob(
                 &mut tail,
-                &crate::shared::apply_relocations(&[], &stores, memory64),
+                &crate::shared::apply_relocations(&[], &stores, Some(0), memory64),
             );
             if emit_global_relocs {
                 blob(
                     &mut tail,
-                    &crate::shared::apply_relocations(&initializers, &[], memory64),
+                    &crate::shared::apply_relocations(&initializers, &[], Some(0), memory64),
                 );
             }
         } else if opts.apply_data_relocs() {
-            // Dynamic imports in non-PIC output: a data address that needs
-            // one was refused, so wasm-ld's function is empty here.
+            // Dynamic imports in non-PIC output: like wasm-ld, store the
+            // imported data addresses that the patcher left zero.
+            let mut stores = vec![];
+            for &(oi, di) in &data {
+                let d = &objects[oi].data[di];
+                for rel in objects[oi].relocs(d) {
+                    let target = resolve((oi, rel.index()));
+                    if !d.tls && matches!(rel.kind, 5 | 16) && dynamic_got.contains_key(&target) {
+                        ensure!(
+                            rel.width() == if memory64 { 8 } else { 4 },
+                            "dynamic data relocation width does not match memory width"
+                        );
+                        stores.push((
+                            data_addrs[oi][di].expect("missing data address") + rel.offset as u64,
+                            target_address(target, rel.addend),
+                        ));
+                    }
+                }
+            }
             blob(
                 &mut tail,
-                &crate::shared::apply_relocations(&[], &[], memory64),
+                &crate::shared::apply_relocations(&[], &stores, None, memory64),
             );
         }
         Ok(tail)

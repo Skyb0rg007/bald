@@ -82,6 +82,18 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             } else {
                 Some(resolve((oi, r.index())))
             };
+            // As in wasm-ld, non-PIC data takes an imported data address at
+            // load time, from __wasm_apply_data_relocs.
+            if opts.import_dynamic
+                && !debug
+                && data_index.is_some()
+                && !c.tls
+                && matches!(r.kind, 5 | 16)
+                && target.is_some_and(|t| dynamic_got.contains_key(&t))
+            {
+                bytes[r.offset..r.offset + r.width()].fill(0);
+                continue;
+            }
             let field = &mut bytes[r.offset..r.offset + r.width()];
             // `None` marks a symbol without an output value: a collected
             // function or data symbol, or (for offsets) an imported function.

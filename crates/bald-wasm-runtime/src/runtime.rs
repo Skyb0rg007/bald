@@ -145,7 +145,7 @@ pub fn init_tls(segments: &[Segment], tls: &Tls<'_>, memory64: bool) -> Vec<u8> 
             copy(&mut body, index, segment.size);
         }
     }
-    crate::shared::emit_stores(&mut body, tls.stores, tls.global, memory64);
+    crate::shared::emit_stores(&mut body, tls.stores, Some(tls.global), memory64);
     body.push(0x0b);
     body
 }
