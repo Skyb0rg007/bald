@@ -89,6 +89,15 @@ pub fn build_load_segments(
     (segments, one_segment)
 }
 
+pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
+    if program_headers >= u64::from(u16::MAX) {
+        return Err(bald_error::unsupported(format!(
+            "too many program headers ({program_headers}); extended program-header numbering is not supported"
+        )));
+    }
+    Ok(())
+}
+
 fn empty_segment(flags: u32, pos: usize) -> Segment {
     Segment {
         flags,
@@ -379,4 +388,14 @@ pub fn note_groups(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<
         }
     }
     groups
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn final_elf_program_header_count_stops_before_pn_xnum() {
+        use super::validate_elf_program_header_count as validate;
+        assert!(validate(u64::from(u16::MAX) - 1).is_ok());
+        assert!(validate(u64::from(u16::MAX)).is_err());
+    }
 }

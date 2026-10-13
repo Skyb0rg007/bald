@@ -636,10 +636,13 @@ their own sections below.
   base moves the headers and what precedes the text to the page below it;
   where there is no room for that (a PIE's `-Ttext=0x1000`), the text's LOAD
   carries the headers from the base and what preceded it follows the image,
-  as lld lays it out. With nothing ahead of the text, its LOAD carries the
-  headers on its own page or the one below it, as GNU ld maps them, and a
-  static image's GOT (otherwise read-only, ahead of the text) goes with the
-  writable data after it, as in GNU ld's layout.
+  as lld lays it out. With nothing ahead of the text, the headers go on its
+  own page or the one below it, as GNU ld maps them: in a read-only LOAD of
+  their own under `-z separate-code` (x86's default), in the text's LOAD
+  otherwise, and under -N/-n in none (the text's LOAD starts at its address,
+  as for a multiboot kernel or a boot sector). A static image's GOT
+  (otherwise read-only, ahead of the text) goes with the writable data after
+  it, as in GNU ld's layout.
   Two LOADs sharing a page are refused (GNU ld merges them into one RWX
   segment; bald used to write both, the later mapping hiding the other).
 - ld.lld's LTO options (`--thinlto-jobs`, `--thinlto-cache-dir`,
