@@ -541,6 +541,12 @@ pub fn parse(
         !(opts.shared && opts.pie),
         "--shared and --pie cannot be combined"
     );
+    // wasm-ld 18 lacks --no-growable-memory; wasm-ld 19, which added it,
+    // rejects a maximum alongside it rather than choosing one.
+    ensure!(
+        !(opts.no_growable_memory && opts.max_memory.is_some()),
+        "--max-memory is incompatible with --no-growable-memory"
+    );
     if opts.pic() {
         ensure!(
             !opts.relocatable,

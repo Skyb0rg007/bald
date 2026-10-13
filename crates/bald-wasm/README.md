@@ -52,7 +52,9 @@ default. The default stack is 64 KiB.
 `-z stack-size=BYTES` (a multiple of 16), `--initial-memory=BYTES` and
 `--max-memory=BYTES` (multiples of 64 KiB) set memory bounds, and
 `--initial-heap=BYTES` (also a multiple of 64 KiB) adds to the initial memory.
-They are validated with wasm-ld's diagnostics.
+They are validated with wasm-ld's diagnostics. `--no-growable-memory` (from
+wasm-ld 19) fixes the maximum at the initial size and, as there, cannot be
+combined with `--max-memory`.
 
 Unresolved function imports are errors unless `--allow-undefined` is given.
 Explicitly named imports (`import_name`, as WASI calls use) and functions

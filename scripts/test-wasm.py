@@ -1955,6 +1955,18 @@ helper:
                                 (['--global-base=0', '--stack-first'], 65536)]:
             self.compare([obj], ['--export=address', *flags], 'e.address()', expected)
 
+    def test_fixed_memory_rejects_a_maximum(self):
+        # wasm-ld 19 added --no-growable-memory (18 lacks it) and rejects a
+        # --max-memory beside it instead of picking one of the two.
+        obj = self.obj('fixed_memory', 'int result(void) { return 42; }')
+        linkers = [BINARY] + ([LLD] if '--no-growable-memory' in run(LLD, '--help').stdout else [])
+        for linker in linkers:
+            p = run(linker, '--no-entry', '--no-growable-memory', '--max-memory=131072', obj,
+                    '-o', self.dir/'fixed.wasm', ok=False)
+            self.assertIn('--max-memory is incompatible with --no-growable-memory', p.stderr, linker)
+            out = self.link([obj], '--no-growable-memory', '--initial-memory=131072', linker=linker)
+            self.assertEqual(memory_limits(out, False), (1, 2, 2, 16), linker)
+
     def test_build_ids(self):
         import hashlib
         obj=self.obj('build_id','int result(void){return 42;}')
