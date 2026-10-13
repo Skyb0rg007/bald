@@ -316,6 +316,7 @@ fn link_inner(
         explicit_dylibs,
         lto_objects,
         missing_autolinks,
+        foreign_objects,
     } = load(
         input_context,
         LoadRequest {
@@ -334,6 +335,9 @@ fn link_inner(
         &mut |phase| timer.phase(phase),
     )?;
 
+    for warning in foreign_objects {
+        diagnostics.warn(format_args!("{warning}"));
+    }
     for path in duplicate_archives {
         diagnostics.warn(format_args!("duplicate library: {}", path.display()));
     }

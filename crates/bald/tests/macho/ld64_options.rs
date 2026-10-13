@@ -1659,3 +1659,39 @@ fn x86_64_objc_selector_stubs() {
         );
     }
 }
+
+/// An object built for another architecture than `-arch` is skipped with
+/// a warning, as ld64 and ld64.lld skip it, rather than linked as is.
+#[test]
+fn objects_for_another_arch_are_skipped() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let main = t.cc("main.c", "int main(void) { return 0; }");
+    let other = t.cc_for(
+        "x86_64-apple-macos11",
+        "other.c",
+        "int other(void) { return 1; }",
+    );
+    let (path, output) = ld64_link(&t, "arm64", "a.out", &[&main, &other, &stub], &[]);
+    assert_success(&output, "bald");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(
+            "has architecture x86_64 which is not compatible with target architecture arm64"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        !symbol_table(&std::fs::read(path).unwrap())
+            .iter()
+            .any(|s| s.name == "_other")
+    );
+    let (_, output) = ld64_link(&t, "x86_64", "b.out", &[&main, &stub], &[]);
+    assert!(
+        !output.status.success(),
+        "an arm64-only link made an x86_64 output"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("has architecture arm64"), "{stderr}");
+}

@@ -1034,6 +1034,8 @@ its address.
 - arm64 and x86-64 executables, dylibs and relocatable objects. Stubs/GOT,
   non-lazy binds, compact unwind, ad-hoc code signatures. Universal inputs
   select the target slice.
+- With `-arch`, an object built for another architecture is skipped with a
+  warning, as ld64 and ld64.lld skip it; what it defines is then undefined.
 - Symbol tables keep local functions and data, omit assembler temporaries,
   and include the synthesized image-header symbol.
 - `-r` objects follow ld64 -r: an `LC_DYSYMTAB` (locals, then defined and

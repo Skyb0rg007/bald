@@ -156,6 +156,8 @@ pub struct LoadedInputs<'link> {
     /// An auto-linked library or framework that was not found, for
     /// `--strict-auto-link` to warn of.
     pub missing_autolinks: Vec<String>,
+    /// Warnings for objects left out for being built for another `-arch`.
+    pub foreign_objects: Vec<String>,
 }
 pub enum LoadedInput<'link> {
     Object(macho_input::MachoObject<'link>),
