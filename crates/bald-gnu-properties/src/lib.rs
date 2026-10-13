@@ -139,8 +139,10 @@ pub fn merge(
         .into_iter()
         .chain(or_and_props)
         // An object without the property contributes all-zeroes; only
-        // properties present in every input object survive the AND.
-        .filter(|&(_, (v, n, _))| n == files.len() && v != 0)
+        // properties present in every input object survive the AND. An
+        // OR_AND property survives at zero too: every input saying it uses
+        // nothing is still said (GNU ld keeps it).
+        .filter(|&(kind, (v, n, _))| n == files.len() && (v != 0 || is_or_and_property(kind)))
         .map(|(kind, (value, ..))| (kind, value))
         .chain(or_props)
         .collect();
@@ -194,7 +196,7 @@ pub fn merge(
     }
     let mut props: Vec<GnuProperty> = props
         .into_iter()
-        .filter(|&(_, value)| value != 0)
+        .filter(|&(kind, value)| value != 0 || is_or_and_property(kind))
         .map(|(kind, value)| GnuProperty::new(kind, value))
         .collect();
     props.sort_unstable(); // the gABI requires ascending pr_type order

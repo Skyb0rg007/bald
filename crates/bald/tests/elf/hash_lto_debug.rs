@@ -913,7 +913,7 @@ void _start(void) { exit(7); }
 
 /// x86 "used" properties (GNU_PROPERTY_X86_ISA_1_USED here) are OR_AND:
 /// the values accumulate, but as in GNU ld the property survives only when
-/// every input has it.
+/// every input has it, even at zero.
 #[test]
 fn x86_used_properties_merge_with_or_and_semantics() {
     if !x86_64_host() {
@@ -926,23 +926,29 @@ fn x86_used_properties_merge_with_or_and_semantics() {
         )
     };
     let start = ".text\n.globl _start\n_start: mov $60, %eax\nxor %edi, %edi\nsyscall\n";
-    let notes = |others: &[(&str, String)]| {
+    let notes = |first: u32, others: &[(&str, String)]| {
         let mut t = TestDir::new();
-        t.compile("a.s", &format!("{start}{}", used(1)), &[]);
+        t.compile("a.s", &format!("{start}{}", used(first)), &[]);
         for (name, source) in others {
             t.compile(name, source, &[]);
         }
         readelf_stdout(&["-n"], &t.link_ok(&[]))
     };
-    let both = notes(&[("b.s", format!(".text\nb: ret\n{}", used(2)))]);
+    let both = notes(1, &[("b.s", format!(".text\nb: ret\n{}", used(2)))]);
     assert!(
         both.contains("x86 ISA used: x86-64-baseline, x86-64-v2"),
         "the values of inputs that all have the property accumulate:\n{both}"
     );
-    let one = notes(&[("c.s", ".text\nc: ret\n".to_string())]);
+    let one = notes(1, &[("c.s", ".text\nc: ret\n".to_string())]);
     assert!(
         !one.contains("ISA used"),
         "an input without the property drops it:\n{one}"
+    );
+    // Every input saying it uses nothing is still said, as GNU ld keeps it.
+    let none = notes(0, &[("b.s", format!(".text\nb: ret\n{}", used(0)))]);
+    assert!(
+        none.contains("x86 ISA used"),
+        "a property every input has survives at zero:\n{none}"
     );
 }
 
