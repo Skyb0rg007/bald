@@ -25,7 +25,7 @@ use bald_input::expand_inputs;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_parse::{parse_object, parse_relocatable_lto_object};
-use bald_input_scan::scan_lazy_symbols;
+use bald_input_scan::{is_slim_lto, scan_lazy_symbols};
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
 use bald_lto::{GeneratedInputs, InputFdPolicy, LtoPlugin};
@@ -153,12 +153,24 @@ struct PluginSetup<'link> {
 }
 
 /// Configure and load the selected linker plugin, including the GCC wrapper
-/// environment that compiler drivers normally supply on our behalf.
+/// environment that compiler drivers normally supply on our behalf. `None`
+/// when no plugin was named and every IR input also has machine code.
 fn load_plugin<'link>(
+    storage: &'link LinkStorage,
     raw: &[RawInput<'link>],
     config: PluginOptions<'_>,
     wrap: &[String],
-) -> Result<PluginSetup<'link>> {
+) -> Result<Option<PluginSetup<'link>>> {
+    // Without -plugin, GNU ld leaves a fat object to its machine code (only
+    // slim IR needs a plugin there), and `gcc -fno-lto` or `-r` without
+    // -flto rely on that. A plugin is found only for IR with nothing else.
+    if config.path.is_none()
+        && !raw.iter().any(|unit| {
+            matches!(unit, RawInput::Lto(unit) if is_slim_lto(storage, unit.name, unit.data))
+        })
+    {
+        return Ok(None);
+    }
     // LLVM bitcode needs the LLVM plugin; GCC's would decline it.
     let llvm = raw
         .iter()
@@ -262,12 +274,12 @@ fn load_plugin<'link>(
     if config.save_temps {
         plugin.preserve_temporaries_on_drop();
     }
-    Ok(PluginSetup {
+    Ok(Some(PluginSetup {
         plugin,
         gcc,
         resolution_file,
         gcc_wrapper,
-    })
+    }))
 }
 
 /// Parse code-generated objects into the final raw input stream at
@@ -565,6 +577,18 @@ pub struct RunOutput<'link> {
     pub lto_objects: GeneratedObjects,
 }
 
+impl<'link> RunOutput<'link> {
+    /// The inputs as they were, with no plugin run.
+    fn unchanged(raw_inputs: Vec<RawInput<'link>>) -> Self {
+        Self {
+            raw_inputs,
+            plugin: None,
+            excluded_symbols: ExcludedLtoSymbols::default(),
+            lto_objects: GeneratedObjects::default(),
+        }
+    }
+}
+
 /// Where the plugin's objects joined the inputs, for the extraction pass.
 #[derive(Default)]
 pub struct GeneratedObjects {
@@ -612,14 +636,11 @@ pub fn run<'link: 'options, 'options>(
     // objects), so detecting IR is a variant check, not a byte scan.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();
     if lto_count == 0 {
-        return Ok(RunOutput {
-            raw_inputs: raw,
-            plugin: None,
-            excluded_symbols: ExcludedLtoSymbols::default(),
-            lto_objects: GeneratedObjects::default(),
-        });
+        return Ok(RunOutput::unchanged(raw));
     }
-    let setup = load_plugin(&raw, options.plugin, options.symbols.wrap)?;
+    let Some(setup) = load_plugin(storage, &raw, options.plugin, options.symbols.wrap)? else {
+        return Ok(RunOutput::unchanged(raw));
+    };
     // Declare the scoped resources before the plugin so error-path drop order
     // tears the plugin down while its child proxy and resolution file are
     // still available. Successful finish drops them explicitly below.
@@ -649,12 +670,7 @@ pub fn run<'link: 'options, 'options>(
         // Fat LTO objects the plugin declined, or a false positive: nothing
         // to do. (The plugin is dropped; its onload state is torn down.)
         plugin.cleanup()?;
-        return Ok(RunOutput {
-            raw_inputs: kept,
-            plugin: None,
-            excluded_symbols: ExcludedLtoSymbols::default(),
-            lto_objects: GeneratedObjects::default(),
-        });
+        return Ok(RunOutput::unchanged(kept));
     }
 
     let lto_references = strong_references(&claimed);

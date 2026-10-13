@@ -8,7 +8,10 @@ use bald_test_support_base::elf_libc::{build_id_of, glibc_static_available, link
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_fixtures::{PLAIN, START_EXIT_STATIC_VALUE, TLS_SETUP};
 use bald_test_support_elf::elf_harness::{driver, plain_with, readelf_ok, write_file, x86_64_host};
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// Where addr2line places the `T` symbol `name`.
 fn addr2line(exe: &Path, name: &str) -> String {
@@ -837,6 +840,57 @@ void _start(void) { exit(f()); }
     t.compile("main.c", src, &flags);
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(42));
+}
+
+/// Compile `source` with `cc -flto -ffat-lto-objects` plus `flags`, or
+/// `None` when the compiler cannot write fat LTO objects.
+fn fat_lto_object(t: &mut TestDir, name: &str, source: &str, flags: &[&str]) -> Option<PathBuf> {
+    let probe = write_file(t, "fat-probe.c", "int x;");
+    let fat = ["-flto", "-ffat-lto-objects"];
+    let supported = Command::new("cc")
+        .args(["-c", "-o", t.path("fat-probe.o").to_str().unwrap()])
+        .args(fat)
+        .arg(&probe)
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !supported {
+        eprintln!("skipping: cc does not support -ffat-lto-objects");
+        return None;
+    }
+    Some(t.obj(name, source, &[&fat[..], flags].concat()))
+}
+
+#[test]
+fn fat_lto_objects_stay_native_without_a_plugin() {
+    if !x86_64_host() {
+        return;
+    }
+    // With no -plugin (`gcc -fno-lto`, or `-r` without -flto) GNU ld links
+    // a fat object's machine code and never compiles its IR: a relocatable
+    // link keeps both instead of turning the object slim.
+    let mut t = TestDir::new();
+    let Some(fat) = fat_lto_object(&mut t, "fat.c", "int fat(void) { return 42; }\n", &["-O2"])
+    else {
+        return;
+    };
+    let out = t.path("fat-r.o");
+    output_ok(
+        Command::new(bald_executable())
+            .arg("-r")
+            .arg(&fat)
+            .arg("-o")
+            .arg(&out),
+        "bald -r",
+    );
+    let symbols = readelf_stdout(&["-sW"], &out);
+    assert!(
+        symbols
+            .lines()
+            .any(|line| line.contains("FUNC") && line.ends_with(" fat"))
+            && !symbols.contains("__gnu_lto_slim"),
+        "{symbols}"
+    );
+    assert!(readelf_stdout(&["-SW"], &out).contains(".gnu.lto_"));
 }
 
 #[test]

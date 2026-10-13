@@ -945,8 +945,12 @@ their own sections below.
 
 `-flto` inputs are linked through the compiler's linker plugin
 (`ld-plugin.h`: GCC's `liblto_plugin`, LLVM's `LLVMgold`); bald drives the
-plugin and splices in the result. `--plugin-opt` passes plugin options. IR
-inputs without an available plugin are an error.
+plugin and splices in the result. `--plugin-opt` passes plugin options.
+With no `-plugin`, bald finds the compiler's plugin itself (GCC's for GCC IR,
+LLVMgold for bitcode) only when an input is IR with no machine code; fat
+(`-ffat-lto-objects`) objects otherwise link from their machine code, as in
+GNU ld, so `gcc -fno-lto` and `-r` without `-flto` neither compile their IR
+nor turn them slim. Slim IR without a plugin to compile it is an error.
 
 - IR and native definitions compete as in GNU ld and lld: strong beats
   common beats weak, so a native weak or common definition no longer
