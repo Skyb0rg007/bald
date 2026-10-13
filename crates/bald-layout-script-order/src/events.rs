@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::Event;
@@ -14,31 +16,42 @@ pub fn events(
 ) -> Vec<Event> {
     let commands = &sections.commands;
     let output_command = |output: &OutputSection| output.script_index();
+    // Each INSERT's commands run where it puts them; a script that replaces
+    // the layout is one run of commands.
+    let groups: Vec<Range<usize>> = if sections.insert().is_some() {
+        sections.insert_groups().map(|(_, range)| range).collect()
+    } else {
+        std::iter::once(0..commands.len()).collect()
+    };
     // INSERT's trailing commands belong at the insertion point, before the
     // ordinary sections that follow it, even when every described section
     // is nonallocated and thus appears at the physical end of the file.
-    let insert_end = sections.insert().and_then(|insert| {
-        order
-            .iter()
-            .rposition(|section| {
-                let output = &outsecs[section.index()];
-                output.flags & SHF_ALLOC != 0 && output_command(output).is_some()
-            })
-            .map(|position| position + 1)
-            .or_else(|| {
-                order
-                    .iter()
-                    .rposition(|section| {
-                        let output = &outsecs[section.index()];
-                        if insert.section.is_empty() {
-                            output.flags & SHF_ALLOC != 0 && output_command(output).is_none()
-                        } else {
-                            output.name.as_ref() == insert.section.as_bytes()
-                        }
-                    })
-                    .map(|position| position + usize::from(insert.after))
-            })
-    });
+    let insert_ends: Vec<Option<usize>> = sections
+        .insert_groups()
+        .map(|(insert, range)| {
+            order
+                .iter()
+                .rposition(|section| {
+                    let output = &outsecs[section.index()];
+                    output.flags & SHF_ALLOC != 0
+                        && output_command(output).is_some_and(|command| range.contains(&command))
+                })
+                .map(|position| position + 1)
+                .or_else(|| {
+                    order
+                        .iter()
+                        .rposition(|section| {
+                            let output = &outsecs[section.index()];
+                            if insert.section.is_empty() {
+                                output.flags & SHF_ALLOC != 0 && output_command(output).is_none()
+                            } else {
+                                output.name.as_ref() == insert.section.as_bytes()
+                            }
+                        })
+                        .map(|position| position + usize::from(insert.after))
+                })
+        })
+        .collect();
     let mut events = Vec::new();
     // Walk described non-allocated sections in script order,
     // even though the output's physical order puts them after allocated ones.
@@ -52,51 +65,55 @@ pub fn events(
                 .map(|command| (command, index))
         })
         .collect();
-    let mut command_event = |command| match &commands[command] {
-        Command::Output(_) => nonallocated
-            .remove(&command)
-            .map_or(Event::Command(command), |section| {
-                Event::Section(section, Some(command))
-            }),
-        _ => Event::Command(command),
+    // Each run's next command, and a way to run its commands up to one.
+    let mut cursors: Vec<usize> = groups.iter().map(|range| range.start).collect();
+    let mut run_to = |events: &mut Vec<Event>, cursors: &mut [usize], group: usize, end: usize| {
+        while cursors[group] < end.min(groups[group].end) {
+            let command = cursors[group];
+            events.push(match &commands[command] {
+                Command::Output(_) => nonallocated
+                    .remove(&command)
+                    .map_or(Event::Command(command), |section| {
+                        Event::Section(section, Some(command))
+                    }),
+                _ => Event::Command(command),
+            });
+            cursors[group] += 1;
+        }
     };
+    let group_of = |command: usize| groups.iter().position(|range| range.contains(&command));
     // Commands run where the sections around them say: an orphan anchored
     // between the image's first `. =` and a second one (see `order_keys`)
     // comes between them, as in ld.
-    let mut command_index = 0;
     for (position, &section) in order.iter().enumerate() {
-        if insert_end == Some(position) {
-            while command_index < commands.len() {
-                events.push(command_event(command_index));
-                command_index += 1;
-            }
+        for group in (0..insert_ends.len()).filter(|&g| insert_ends[g] == Some(position)) {
+            run_to(&mut events, &mut cursors, group, usize::MAX);
         }
         let section = section.index();
         if outsecs[section].flags & SHF_ALLOC == 0 {
             continue;
         }
         match output_command(&outsecs[section]) {
-            Some(position) => {
-                while command_index < position {
-                    events.push(command_event(command_index));
-                    command_index += 1;
+            Some(command) => {
+                if let Some(group) = group_of(command) {
+                    run_to(&mut events, &mut cursors, group, command);
+                    cursors[group] = cursors[group].max(command + 1);
                 }
-                events.push(Event::Section(section, Some(position)));
-                command_index = position + 1;
+                events.push(Event::Section(section, Some(command)));
             }
             None => {
                 let target = anchors.get(section).copied().unwrap_or(-1);
-                while (command_index as i64) <= target && command_index < commands.len() {
-                    events.push(command_event(command_index));
-                    command_index += 1;
+                if let Ok(target) = usize::try_from(target)
+                    && let Some(group) = group_of(target)
+                {
+                    run_to(&mut events, &mut cursors, group, target + 1);
                 }
                 events.push(Event::Section(section, None));
             }
         }
     }
-    while command_index < commands.len() {
-        events.push(command_event(command_index));
-        command_index += 1;
+    for group in 0..groups.len() {
+        run_to(&mut events, &mut cursors, group, usize::MAX);
     }
     events
 }

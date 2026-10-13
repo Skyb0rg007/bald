@@ -893,15 +893,12 @@ pub fn rpaths_size(paths: &[String]) -> Result<u32> {
     })
 }
 
-/// Match the exact and trailing-`*` patterns accepted by Mach-O symbol-list
-/// options. Object-file symbol names are byte strings, not necessarily UTF-8.
+/// Match the ld64 glob patterns (`*`, `?`, `[...]`) accepted by Mach-O
+/// symbol-list options. Symbol names are byte strings, not necessarily UTF-8.
 pub fn matches_symbol_pattern(name: &[u8], patterns: &[String]) -> bool {
     patterns
         .iter()
-        .any(|pattern| match pattern.strip_suffix('*') {
-            Some(prefix) => name.starts_with(prefix.as_bytes()),
-            None => name == pattern.as_bytes(),
-        })
+        .any(|pattern| bald_symbol_pattern::matches_glob(pattern, name))
 }
 
 /// Append `bytes` at `*off` in the output buffer, advancing the cursor.

@@ -76,8 +76,9 @@ pub enum UndefAction {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BuildId {
     /// A content hash of the output, this many bytes (sha1 => 20, md5
-    /// => 16). bald's hash is non-cryptographic — a build-id need only be a
-    /// stable, well-distributed identifier — so the style just sets the length.
+    /// => 16, fast => 8). bald's hash is non-cryptographic — a build-id need
+    /// only be a stable, well-distributed identifier — so the style just
+    /// sets the length; sha256's 32 bytes are a real SHA-256, as in mold.
     Hash(usize),
     /// An explicit descriptor supplied as `--build-id=0x<hex>`, emitted
     /// verbatim (for reproducible builds that pin the id).
@@ -136,6 +137,26 @@ pub enum Unresolved {
     ReportAll,
     IgnoreInObjectFiles,
     IgnoreInSharedLibs,
+}
+
+impl Unresolved {
+    /// Whether shared libraries' undefined references are left alone.
+    pub fn ignores_shared_libs(self) -> bool {
+        matches!(self, Self::IgnoreAll | Self::IgnoreInSharedLibs)
+    }
+
+    /// This mode after a later `--allow-shlib-undefined` (`allow`) or
+    /// `--no-allow-shlib-undefined`: GNU ld keeps one setting for shared
+    /// libraries' references, so the later option replaces that half.
+    pub fn with_shlib_undefined(self, allow: bool) -> Self {
+        match (self, allow) {
+            (Self::ReportAll, true) => Self::IgnoreInSharedLibs,
+            (Self::IgnoreInObjectFiles, true) => Self::IgnoreAll,
+            (Self::IgnoreAll, false) => Self::IgnoreInObjectFiles,
+            (Self::IgnoreInSharedLibs, false) => Self::ReportAll,
+            (mode, _) => mode,
+        }
+    }
 }
 
 /// How a shared library binds references to its own exported symbols.
@@ -246,6 +267,9 @@ pub struct LayoutArgs {
     pub gc_sections: bool,
     /// PT_INTERP contents for dynamic executables.
     pub dynamic_linker: String,
+    /// The command line named the interpreter, rather than leaving the
+    /// default: a PIE then gets it without shared libraries too.
+    pub dynamic_linker_given: bool,
     /// Executable stack: Some(true/false) forces it; None auto-detects from
     /// input .note.GNU-stack sections (default non-executable).
     pub execstack: Option<bool>,
@@ -347,7 +371,8 @@ pub struct ContentOptions {
 /// Input selection and symbol-resolution controls.
 #[derive(Clone)]
 pub struct LinkingArgs {
-    /// Forbid shared objects; prefer .a in -l search.
+    /// `-static` ahead of every input: forbid shared objects; prefer .a in
+    /// -l search.
     pub static_mode: bool,
     /// What an undefined reference does: fail (the default),
     /// `--warn-unresolved-symbols`, or `--noinhibit-exec`.

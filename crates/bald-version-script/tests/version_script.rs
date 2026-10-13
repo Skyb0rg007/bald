@@ -242,3 +242,14 @@ fn extern_c_patterns_still_match_raw_names() {
     assert_eq!(vs.classify(b"api_one"), node(0));
     assert_eq!(vs.classify(b"_Z7api_onev"), None);
 }
+
+#[test]
+fn escaped_names_without_wildcards_are_exact() {
+    // ld's realsymbol: `a\*b` names `a*b` alone, and an exact name beats
+    // the later node's wildcard.
+    let vs =
+        VersionScript::parse(r"V1 { global: a\*b; fo\o; }; V2 { global: a*; fo*; } V1;").unwrap();
+    assert_eq!(vs.classify(b"a*b"), node(0));
+    assert_eq!(vs.classify(b"foo"), node(0));
+    assert_eq!(vs.classify(b"foobar"), node(1));
+}

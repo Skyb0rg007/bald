@@ -111,6 +111,39 @@ fn build_id_styles_control_length_and_value() {
     assert_eq!(run(&hex).status.code(), Some(0));
 }
 
+/// lld's spellings take lld's lengths (`fast` 8 bytes, `tree` sha1's 20),
+/// `sha256` is a real SHA-256 of the output, as in mold, and a spelling
+/// nobody knows is an error, as in lld.
+#[test]
+fn build_id_fast_tree_sha256_and_unknown_styles() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", ".globl _start\n_start: ret\n", &[]);
+    for (style, hex_len) in [("fast", 16), ("tree", 40), ("sha1", 40), ("sha256", 64)] {
+        let exe = t.link_ok(&[&format!("--build-id={style}")]);
+        let id = build_id_of(&exe).unwrap_or_else(|| panic!("{style}: no build ID"));
+        assert_eq!(id.len(), hex_len, "{style}: {id}");
+        if style == "sha256" {
+            let (at, len) = build_id_descriptor(&exe);
+            let mut zeroed = std::fs::read(&exe).unwrap();
+            zeroed[at..at + len].fill(0);
+            let copy = t.path("zeroed");
+            std::fs::write(&copy, &zeroed).unwrap();
+            let sum = Command::new("sha256sum").arg(&copy).output().unwrap();
+            let sum = String::from_utf8_lossy(&sum.stdout);
+            assert_eq!(sum.split_whitespace().next(), Some(id.as_str()));
+        }
+    }
+    for style in ["sha512", "SHA1", "bogus"] {
+        let (_, out) = t.link(&[&format!("--build-id={style}")]);
+        assert!(!out.status.success(), "--build-id={style} was accepted");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("unknown --build-id style"), "{stderr}");
+    }
+}
+
 #[test]
 fn relro_segment_and_bind_now() {
     if !x86_64_host() {

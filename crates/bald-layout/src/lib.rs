@@ -340,7 +340,13 @@ fn compute_inner<'link>(
                 let entry = entry
                     .as_ref()
                     .map(|entry| entry as &(dyn Fn(_, _) -> _ + Sync));
-                relax::plan_layout((files, resolution), layout, retry.pinned, entry)
+                relax::plan_layout(
+                    (files, resolution),
+                    layout,
+                    retry.pinned,
+                    entry,
+                    plan.build_inputs.folds,
+                )
             },
         );
     }
@@ -832,6 +838,12 @@ fn prepare<'link>(
     );
     let core = core?;
     let scan_prepare = scan_prepare?;
+    if bin_finish.gc_sections
+        && !scan_options.prepare.shared
+        && !scan_options.prepare.export_dynamic
+    {
+        scan_prepare.check_collected_exports(files, resolution, discarded, inputs.folds)?;
+    }
     let flags: Vec<u64> = core.outsecs.secs.iter().map(|s| s.flags).collect();
     let views: Vec<(usize, usize)> = core
         .placements
@@ -913,6 +925,18 @@ fn prepare<'link>(
     let jump_sites = jump_sites?;
     (shape.eh_sec, shape.eh_hdr_sec) =
         bald_layout_dyn::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr);
+    // GNU ld describes the x86-64 PLT it writes in `.sframe`.
+    let plt = shape
+        .dyn_info
+        .as_ref()
+        .and_then(|info| info.layout.plt.entries());
+    if let (Some(sframe), Some(plt)) = (bin.metadata.sframe.as_mut(), plt)
+        && options.scan.arch == bald_elf_types::Arch::X86_64
+    {
+        let size = bin.outsecs.secs[plt.code.index()].size;
+        (sframe.value).add_x86_64_plt(plt.code, size, plt.header_size, plt.entry_size, plt.ibt);
+        bin.outsecs.secs[sframe.section.index()].size = sframe.value.size();
+    }
     // Every linker-made section is sized now: inputs of the same name go
     // after its contents.
     bald_layout_bin::hosted::place_after(&mut bin);

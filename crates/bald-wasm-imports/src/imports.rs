@@ -86,7 +86,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         })
     };
     let mut imports = Vec::<(Import, u32)>::new();
+    // Like wasm-ld, each undefined symbol has one import module and name,
+    // and symbols share an import only when its module, name and type agree.
     let mut import_ids = HashMap::new();
+    let mut import_symbols = HashMap::<&str, (u32, u32)>::new();
+    let function_import_names = function_import_names(&objects, &active, &defs)?;
     crate::reports::garbage_collection(opts, &objects, &active, &live_code, &live_data);
     let mut symbols = live_symbols.into_sorted_positions();
     // Like wasm-ld, PIC links import an undefined function only when code
@@ -115,8 +119,12 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut weak_functions = Vec::new();
     let mut tag_imports = Vec::<(Import, u32)>::new();
     let mut tag_import_ids = HashMap::new();
+    let mut tag_symbols = HashMap::<&str, u32>::new();
     let mut global_imports = Vec::<Import>::new();
+    // Synthetic and GOT imports by (module, name); global symbols as above.
     let mut global_import_ids = HashMap::new();
+    let mut global_symbol_ids = HashMap::new();
+    let mut global_symbols = HashMap::<&str, u32>::new();
     let mut dynamic_got = BTreeMap::new();
     let mut synthetic_refs = Vec::new();
     // Like wasm-ld, the stack pointer is imported only when code uses it.
@@ -389,14 +397,25 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
                 let import = &o.imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
-                let key = (import.module, import.name);
-                let index = if let Some(&(index, old_ty)) = import_ids.get(&key) {
+                let index = if let Some(&(index, old_ty)) = import_symbols.get(s.name) {
                     ensure!(old_ty == ty, "import signature mismatch for {}", s.name);
                     index
                 } else {
-                    let index = imports.len() as u32;
-                    import_ids.insert(key, (index, ty));
-                    imports.push((import.clone(), ty));
+                    let (module, name) = function_import_names
+                        .get(s.name)
+                        .map_or((import.module, import.name), |&(module, name, _)| {
+                            (module, name.unwrap_or(import.name))
+                        });
+                    let index = *import_ids.entry((module, name, ty)).or_insert_with(|| {
+                        let import = Import {
+                            module,
+                            name,
+                            ..import.clone()
+                        };
+                        imports.push((import, ty));
+                        imports.len() as u32 - 1
+                    });
+                    import_symbols.insert(s.name, (index, ty));
                     index
                 };
                 values.insert(*r, u64::from(index));
@@ -422,8 +441,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
                 let import = &o.globals[s.index as usize];
                 let ty = bald_wasm_value_types::remap_value(import.ty, &type_maps[r.0])?;
-                let key = (import.module, import.name);
-                let index = if let Some(&index) = global_import_ids.get(&key) {
+                // As in wasm-ld, the first reference names the import.
+                let index = if let Some(&index) = global_symbols.get(s.name) {
                     ensure!(
                         global_imports[index as usize].ty == ty,
                         "global import type mismatch for {}",
@@ -431,12 +450,15 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     );
                     index
                 } else {
-                    let index = global_imports.len() as u32;
-                    global_import_ids.insert(key, index);
-                    global_imports.push(Import {
-                        ty,
-                        ..import.clone()
+                    let key = (import.module, import.name, ty);
+                    let index = *global_symbol_ids.entry(key).or_insert_with(|| {
+                        global_imports.push(Import {
+                            ty,
+                            ..import.clone()
+                        });
+                        global_imports.len() as u32 - 1
                     });
+                    global_symbols.insert(s.name, index);
                     index
                 };
                 values.insert(*r, u64::from(index));
@@ -460,8 +482,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
                 let import = &o.tag_imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
-                let key = (import.module, import.name);
-                let index = if let Some(&index) = tag_import_ids.get(&key) {
+                let index = if let Some(&index) = tag_symbols.get(s.name) {
                     ensure!(
                         tag_imports[index as usize].1 == ty,
                         "tag type mismatch for {}",
@@ -469,9 +490,12 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     );
                     index
                 } else {
-                    let index = tag_imports.len() as u32;
-                    tag_import_ids.insert(key, index);
-                    tag_imports.push((import.clone(), ty));
+                    let key = (import.module, import.name, ty);
+                    let index = *tag_import_ids.entry(key).or_insert_with(|| {
+                        tag_imports.push((import.clone(), ty));
+                        tag_imports.len() as u32 - 1
+                    });
+                    tag_symbols.insert(s.name, index);
                     index
                 };
                 values.insert(*r, u64::from(index));
@@ -580,6 +604,17 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             dynamic_got.insert(r, index);
         }
     }
+    // wasm-ld always defines a non-PIC stack pointer, so an export can name
+    // it even when no code uses it (see bald-wasm-gc-roots).
+    let named = |name| (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == name);
+    if !opts.pic()
+        && named("__stack_pointer")
+        && !defs.contains_key("__stack_pointer")
+        && !synthetic_global_ids.contains_key("__stack_pointer")
+    {
+        synthetic_global_ids.insert("__stack_pointer".into(), synthetic_globals.len() as u32);
+        synthetic_globals.push(("__stack_pointer".into(), true));
+    }
     if opts.shared_memory {
         for (name, mutable) in [
             ("__tls_base", true),
@@ -620,4 +655,51 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         want_ctors,
         weak_functions,
     })
+}
+
+/// The import module and explicit import name of each undefined function,
+/// with the input of its first reference.
+type FunctionImportNames<'a> = HashMap<&'a str, (&'a str, Option<&'a str>, usize)>;
+
+/// Like wasm-ld, every reference to a function shares its one import: an
+/// explicit import name or module must agree with the references before it,
+/// and a reference without an explicit name takes the one given elsewhere.
+fn function_import_names<'a>(
+    objects: &[Object<'a>],
+    active: &[bool],
+    defs: &Definitions<'a>,
+) -> Result<FunctionImportNames<'a>> {
+    let mut names = FunctionImportNames::new();
+    for (oi, o) in objects.iter().enumerate().filter(|&(oi, _)| active[oi]) {
+        for s in &o.symbols {
+            if s.kind != 0 || !s.undefined() || s.local() || defs.contains_key(s.name) {
+                continue;
+            }
+            let import = &o.imports[s.index as usize];
+            let name = (s.flags & 0x40 != 0).then_some(import.name);
+            let (module, first_name, first) =
+                names.entry(s.name).or_insert((import.module, name, oi));
+            if let Some(name) = name {
+                let existing = *first_name.get_or_insert(name);
+                ensure!(
+                    existing == name,
+                    "import name mismatch for symbol: {}\n>>> defined as {existing} in {}\n\
+                     >>> defined as {name} in {}",
+                    s.name,
+                    objects[*first].name,
+                    o.name
+                );
+            }
+            ensure!(
+                *module == import.module,
+                "import module mismatch for symbol: {}\n>>> defined as {module} in {}\n\
+                 >>> defined as {} in {}",
+                s.name,
+                objects[*first].name,
+                import.module,
+                o.name
+            );
+        }
+    }
+    Ok(names)
 }

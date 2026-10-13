@@ -367,15 +367,19 @@ pub fn collect_candidates<'link>(
                 // .init/.fini are fragments concatenated positionally,
                 // and crtn.o's .fini epilogue is byte-identical to its
                 // .init one. SHF_MERGE data has its own fragment-level
-                // dedup and stays out.
+                // dedup and stays out. `.data.rel.ro` is writable only
+                // until the loader has relocated it, so it folds as
+                // read-only data under either mode, as in lld.
                 let text = (name == b".text" || name.starts_with(b".text."))
                     && s.sh_flags & SHF_EXECINSTR != 0;
-                let rodata = mode == IcfMode::All
-                    && (name == b".rodata" || name.starts_with(b".rodata."))
+                let relro = name == b".data.rel.ro" || name.starts_with(b".data.rel.ro.");
+                let rodata = (relro
+                    || (mode == IcfMode::All
+                        && (name == b".rodata" || name.starts_with(b".rodata."))))
                     && s.sh_flags & (SHF_EXECINSTR | SHF_MERGE | SHF_TLS) == 0;
                 if (text || rodata)
                     && s.sh_flags & SHF_ALLOC != 0
-                    && s.sh_flags & SHF_WRITE == 0
+                    && (s.sh_flags & SHF_WRITE == 0 || relro)
                     && !dead.is_some_and(|d| d[si])
                     // --keep-unique: named as something that must not
                     // share an address with an identical twin.
@@ -822,9 +826,9 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
         .get(input)
         .to_vec();
     let mut seed = h(0xB0_1D, 0);
-    // Executable and data candidates land in different output sections and
-    // must never share a class.
-    seed = h(seed, section_header.sh_flags & SHF_EXECINSTR);
+    // Executable, read-only and RELRO candidates land in different output
+    // sections and must never share a class.
+    seed = h(seed, section_header.sh_flags & (SHF_EXECINSTR | SHF_WRITE));
     let mut targets = Vec::with_capacity(obj.relocation_count(input.index()));
     hash_relocation_stream(relocations, file, obj, input, &mut seed, &mut targets)?;
     let find_lsda = !lsdas.is_empty() || *has_bare_lsda;

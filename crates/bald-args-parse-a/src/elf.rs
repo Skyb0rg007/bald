@@ -1,6 +1,6 @@
 use super::{
     Bsymbolic, BuildId, CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState,
-    ElfLinkState, Path, PathBuf, Result, UndefAction, load_dynamic_list, load_version_script,
+    ElfLinkState, PathBuf, Result, UndefAction, load_dynamic_list, load_version_script,
     parse_address, parse_orphan_handling, parse_section_start, parse_u64, parse_unresolved,
 };
 
@@ -25,8 +25,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // one stat.
         "-R" => {
             let v = next(arg)?.to_string();
-            let path = Path::new(&v);
-            if bald_chroot::resolve(state.common.chroot.as_deref(), path).is_file() {
+            let root = state.common.chroot.as_deref();
+            if bald_args_script::r_is_just_symbols(root, &v, &mut state.common.aux_hash) {
                 state.elf_link.just_symbols.push(v);
             } else {
                 state.common.rpath.push(v);
@@ -103,9 +103,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             )?;
             state.elf_dynamic.dynamic_list_explicit = true;
         }
-        s if s.starts_with("--unresolved-symbols=") => {
-            state.elf_link.unresolved = parse_unresolved(&s["--unresolved-symbols=".len()..])?
-        }
+        s if s.starts_with("--unresolved-symbols=") => state
+            .elf_link
+            .set_unresolved(parse_unresolved(&s["--unresolved-symbols=".len()..])?),
         "--no-undefined-version" => state.elf_dynamic.no_undefined_version = true,
         "--undefined-version" => state.elf_dynamic.no_undefined_version = false,
         "--wrap" => state.elf_dynamic.wrap.push(next(arg)?.to_string()),
@@ -151,8 +151,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // report: both keep linking, and this one says the error text
         // stands.
         "--noinhibit-exec" => state.elf_link.undef_action = UndefAction::ReportOnly,
-        "--allow-shlib-undefined" => state.elf_link.allow_shlib_undefined = true,
-        "--no-allow-shlib-undefined" => state.elf_link.allow_shlib_undefined = false,
+        "--allow-shlib-undefined" => state.elf_link.set_allow_shlib_undefined(true),
+        "--no-allow-shlib-undefined" => state.elf_link.set_allow_shlib_undefined(false),
         s if s.starts_with("--orphan-handling=") => {
             state.elf_link.orphan_handling =
                 parse_orphan_handling(&s["--orphan-handling=".len()..])?

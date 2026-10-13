@@ -22,6 +22,11 @@ pub fn encode_relr_words(addrs: &mut [u64], word: u64) -> Vec<u64> {
         );
         out.push(base);
         i += 1;
+        // A repeated base would sit below the bitmap's first slot; every
+        // later repeat lands on a bit already set.
+        while addrs.get(i) == Some(&base) {
+            i += 1;
+        }
         let mut cursor = base + word;
         loop {
             let mut bitmap: u64 = 0;
@@ -162,6 +167,14 @@ mod tests {
             let mut b: Vec<u64> = base.iter().map(|x| x + shift).collect();
             assert_eq!(encode_relr(&mut b).len(), n0);
         }
+    }
+
+    #[test]
+    fn duplicate_addresses_encode_once() {
+        roundtrip(vec![0x4000, 0x4000, 0x4008, 0x4008, 0x9000, 0x9000, 0x9000]);
+        let mut v = vec![0x4000, 0x4000, 0x4004, 0x9000, 0x9000];
+        let words = encode_relr_words(&mut v, 4);
+        assert_eq!(decode_relr32(&words), [0x4000, 0x4004, 0x9000]);
     }
 
     #[test]

@@ -4,6 +4,7 @@ use bald_args_common::{Input, InputKind};
 use bald_fast_relink_cache::{fast_relink, foreign_relink};
 use bald_fast_relink_plan::{FastVerdict, ForeignVerdict};
 use bald_input_cache_state::CacheRead;
+use bald_layout_bin_names::is_crt_list_file;
 use bald_script_sections::{Command, FileSort, InputSpec, SecCommand, Sections};
 use std::borrow::Cow;
 
@@ -62,7 +63,9 @@ pub fn elf_input_names_matter(
 /// library without `DT_SONAME` is recorded in `DT_NEEDED` by the name it was
 /// given, a thin archive finds its members beside itself, and a linker
 /// script resolves its entries from its own directory, so a renamed one of
-/// those (or anything unreadable) needs a full link.
+/// those (or anything unreadable) needs a full link. So does an object
+/// renamed into or out of the crtbegin/crtend set, whose `.ctors`/`.dtors`
+/// are routed by that name.
 pub fn renames_are_name_free(verdict: &FastVerdict) -> bool {
     let rename = match verdict {
         FastVerdict::Null(plan) => plan.rename.as_ref(),
@@ -70,7 +73,10 @@ pub fn renames_are_name_free(verdict: &FastVerdict) -> bool {
         FastVerdict::Full(_) => None,
     };
     rename.is_none_or(|rename| {
-        rename.renamed.iter().all(|(_, path)| {
+        rename.renamed.iter().all(|(old, path)| {
+            if is_crt_list_file(old) || is_crt_list_file(path) {
+                return false;
+            }
             let mut head = [0u8; 18];
             std::fs::File::open(path)
                 .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head))

@@ -3,8 +3,9 @@
 //! was relaxed, and whether a reference into a discarded section is allowed. Both run only on uncommon paths, so they live apart from the
 //! loop they would otherwise crowd.
 
-use bald_elf_types::Arch;
-use bald_input_types::ObjectFile;
+use bald_elf_types::{Arch, SHF_ALLOC, SHT_PROGBITS};
+use bald_input_types::{GlobalId, InputSectionId, ObjectFile};
+use bald_layout_placement::DROPPED;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_resolve_types::Resolution;
 
@@ -64,17 +65,30 @@ pub fn weak_call_plt(
         }
         _ => false,
     };
-    if dynamic.shared || !call || sym_idx < obj.first_global {
+    if dynamic.shared || !call {
         return None;
     }
-    let global = resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
+    let global = undefined_weak(obj, resolution, job, sym_idx)?;
+    dynamic
+        .plt_addr(layout.outsecs, global)
+        .map(|address| address as i64)
+}
+
+/// The global behind `sym_idx` when it is an undefined weak symbol.
+#[cold]
+pub fn undefined_weak(
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    job: &Job,
+    sym_idx: usize,
+) -> Option<GlobalId> {
+    let global = resolution.file_globals[job.section.file().index()]
+        [sym_idx.checked_sub(obj.first_global)?];
     matches!(
         resolution.globals[global.index()].def,
         bald_resolve_types::Definition::WeakUndef
     )
-    .then(|| dynamic.plt_addr(layout.outsecs, global))
-    .flatten()
-    .map(|address| address as i64)
+    .then_some(global)
 }
 
 /// Whether the scan relaxed this i386 GD/LD sequence to local-exec: in an
@@ -136,4 +150,36 @@ pub fn discarded_target(
         obj.name,
         String::from_utf8_lossy(section),
     )
+}
+
+/// Where a debug reference into a discarded COMDAT copy of a debug section
+/// lands: the same place in the kept copy, as GNU ld resolves it, rather
+/// than the tombstone, which in `.debug_macro` is the first unit's offset.
+#[cold]
+pub fn kept_twin(
+    obj: &ObjectFile<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    job: &Job,
+    sym_idx: usize,
+) -> Option<u64> {
+    let section = obj.sym_real_section(sym_idx)?;
+    let twins = layout.debug_twins.get_or_init(|| {
+        let placements = layout.placements;
+        bald_comdat_twins::twins(
+            layout.files,
+            |obj, shndx| {
+                let header = &obj.sections[shndx];
+                header.sh_type == SHT_PROGBITS && header.sh_flags & SHF_ALLOC == 0
+            },
+            |fi, shndx| {
+                placements[fi]
+                    .get(shndx)
+                    .is_none_or(|p| p.out_sec == DROPPED)
+            },
+        )
+    });
+    let twin = twins.get(&InputSectionId::new(job.section.file(), section))?;
+    let placement = layout.placements[twin.file().index()][twin.section().index()];
+    let output = &layout.outsecs[placement.out_sec.output_section()?.index()];
+    Some(output.addr + placement.offset + obj.symbols[sym_idx].st_value)
 }

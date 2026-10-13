@@ -60,8 +60,18 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-syslibroot" => state.macho.syslibroot = Some(PathBuf::from(next("-syslibroot")?)),
         "-dead_strip" => state.macho.dead_strip = true,
         "-demangle" => state.macho.demangle = true,
-        // Driver defaults that bald already follows.
-        "-dynamic" | "-no_dead_strip_inits_and_terms" => {}
+        // Driver defaults that bald already follows. Imports are bound at
+        // load time, none lazily, and -r keeps private externs.
+        "-dynamic"
+        | "-no_dead_strip_inits_and_terms"
+        | "-bind_at_load"
+        | "-keep_private_externs" => {}
+        // How a common symbol meets a dylib's definition: the object's
+        // common is used, as ld64's default (`ignore_dylibs`) has it.
+        "-commons" => match next(arg)? {
+            "ignore_dylibs" | "use_dylibs" | "error" => {}
+            other => bail!("-commons: unknown treatment {other}"),
+        },
         // ld64 deduplicates identical unobservable functions at -O1 and
         // above; clang passes -no_deduplicate at -O0.
         "-no_deduplicate" => state.macho.deduplicate = Some(false),
@@ -158,6 +168,20 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let as_ = next(arg)?.to_string();
             state.macho.aliases.push((real, as_));
         }
+        // The same pairs from a file, one `<symbol> <alias>` per line.
+        "-alias_list" => {
+            for line in read_name_list(state.common, arg, next(arg)?, 15)? {
+                let mut fields = line.split_whitespace();
+                let (Some(real), Some(alias), None) = (fields.next(), fields.next(), fields.next())
+                else {
+                    bail!("-alias_list: expected `<symbol> <alias>`, got `{line}`");
+                };
+                state
+                    .macho
+                    .aliases
+                    .push((real.to_string(), alias.to_string()));
+            }
+        }
         // -segprot <segment> <maxprot> <initprot>: override a segment's
         // protections, each spelled as some of "rwx" (or "-"/"none").
         "-segprot" => {
@@ -172,6 +196,11 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let seg = next(arg)?.to_string();
             let sect = next(arg)?.to_string();
             let path = PathBuf::from(next(arg)?);
+            // Its bytes are the section, so the relink cache must see an
+            // edit. They are read again when the section is built, where
+            // an unreadable file fails.
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            state.common.aux_hash = state.common.aux_hash.rotate_left(15) ^ fnv1a(&bytes);
             state.macho.sectcreate.push((seg, sect, path));
         }
         "-exported_symbols_list" => {
@@ -188,17 +217,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // (`arm64:foo.o:_main`); bald keys on the symbol alone.
         "-order_file" => {
             let names = read_name_list(state.common, arg, next(arg)?, 13)?;
+            let arch = state.macho.arch.as_deref();
             state.macho.order_file = Some(
-                names
-                    .iter()
-                    .map(|l| {
-                        l.rsplit(':')
-                            .next()
-                            .unwrap_or(l.as_str())
-                            .trim()
-                            .to_string()
-                    })
-                    .filter(|l| !l.is_empty())
+                (names.iter())
+                    .filter_map(|line| order_file_symbol(line, arch))
                     .collect(),
             );
         }
@@ -322,4 +344,37 @@ fn read_name_list(
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect())
+}
+
+/// The symbol an order-file line names, as ld64.lld reads it: an
+/// architecture prefix (`arm64:`) drops the line for any other `-arch`, and
+/// an object prefix (`foo.o:`, `libx.a(foo.o):`) is skipped. Only those
+/// prefixes are, so a colon in a name like `-[Foo setBar:]` stays.
+fn order_file_symbol(line: &str, arch: Option<&str>) -> Option<String> {
+    // The CPU type each architecture name selects.
+    fn cpu(name: &str) -> Option<&str> {
+        match name {
+            "arm64" | "arm64e" => Some("arm64"),
+            "x86_64" | "x86_64h" => Some("x86_64"),
+            "ppc" | "ppc64" | "i386" | "armv7" => Some(name),
+            _ => None,
+        }
+    }
+    let mut line = line.trim();
+    if let Some((prefix, rest)) = line.split_once(':')
+        && let Some(prefix) = cpu(prefix)
+    {
+        if arch.is_some_and(|arch| cpu(arch).unwrap_or(arch) != prefix) {
+            return None;
+        }
+        line = rest;
+    }
+    for end in [".o:", ".o):"] {
+        if let Some(at) = line.find(end) {
+            line = &line[at + end.len()..];
+            break;
+        }
+    }
+    let symbol = line.trim();
+    (!symbol.is_empty()).then(|| symbol.to_string())
 }

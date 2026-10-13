@@ -1,7 +1,7 @@
 //! `--sort-section=name|alignment` over a linker script, as GNU ld's
 //! `update_wild_statements` does it: an unsorted input description sorts
 //! by the asked key, a sort by the other key gains it as the tiebreak, and
-//! nested and init-priority sorts stay as written.
+//! nested and init-priority sorts stay as written, and so does `SORT_NONE`.
 //! `.init` and `.fini` are never sorted: each is one function split across
 //! the crt files.
 
@@ -26,7 +26,8 @@ pub fn apply(sections: &mut Sections, by_alignment: bool) {
             let crt = spec.sections.iter().any(|pattern| {
                 matches!(pattern, Pattern::Exact(name) if name == ".init" || name == ".fini")
             });
-            if !crt {
+            // An explicit `SORT_NONE` keeps input order.
+            if !crt && !spec.sort_none {
                 ranks.push(spec.rank);
             }
         }

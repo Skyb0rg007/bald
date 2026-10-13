@@ -56,6 +56,9 @@ pub struct FinishDynamic<'a> {
     /// Exported weak definitions dyld may coalesce; see
     /// `bald_macho_exports::weak_definitions`.
     pub weak_defs: &'a FxHashSet<NameId>,
+    /// Those of `weak_defs` that are a flat-namespace dylib's strong
+    /// exports, bound by flat lookup rather than weak-bound.
+    pub interposable: &'a FxHashSet<NameId>,
 }
 
 pub struct FinishPolicies<'a> {
@@ -87,6 +90,7 @@ pub struct FinishFixups {
     pub got_sec: Option<OutputSectionId>,
     pub got_addr: u64,
     pub tlvp_addr: u64,
+    pub thunks: bald_macho_thunks::BranchThunks,
 }
 
 pub struct FinishImage {
@@ -159,6 +163,8 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                         optimize_hints: context.policies.optimize_hints,
                         demangle: context.policies.demangle,
                         weak_defs: context.dynamic.weak_defs,
+                        rebased_got: &fixups.local_got_rebases,
+                        thunks: &fixups.thunks,
                     })?;
                     write_unwind(UnwindInput {
                         arch: config.arch,
@@ -184,6 +190,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                             import_ordinals: context.dynamic.import_ordinal,
                             weak_imports: context.dynamic.weak_imports,
                             weak_defs: context.dynamic.weak_defs,
+                            interposable: context.dynamic.interposable,
                         },
                         image: DyldImage {
                             sections: &image.out_secs,

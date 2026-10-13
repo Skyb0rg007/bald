@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, bail, ensure};
 use bald_wasm_binary::binary::{blob, name, section, uint};
 use bald_wasm_object::object::Object;
 use hashbrown::HashMap;
@@ -9,6 +9,7 @@ use bald_wasm_binary::Ref;
 use bald_wasm_gc_types::{LiveInputs, Prepared};
 use bald_wasm_resolution::link::resolve;
 use bald_wasm_select::select::{add_export, function_signature_is, recover_signature_mismatches};
+use bald_wasm_types::table_type::INDIRECT;
 
 pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, 'a>> {
     let LiveInputs {
@@ -259,12 +260,23 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         } else if name == "__wasm_call_ctors" {
             want_ctors = true;
             true
-        } else if opts.shared_memory && runtime_names.contains(&name) {
+        } else if (opts.shared_memory && runtime_names.contains(&name))
+            // wasm-ld always defines a non-PIC stack pointer, and the
+            // indirect function table whenever the module has one.
+            || (!opts.pic() && matches!(name, "__stack_pointer" | INDIRECT))
+        {
             runtime_exports.insert(name.to_owned());
             true
         } else {
             false
         }
+    };
+    // wasm-ld exports a function with an explicit export name only under
+    // that name, which the walk's export-section scan adds, even when it is
+    // also named by --export or --export-if-defined.
+    let renamed = |(object, symbol): Ref| {
+        let s = &objects[object].symbols[symbol];
+        s.kind == 0 && (objects[object].exports.iter()).any(|&(_, index)| index == s.index)
     };
     for name in roots {
         if opts.apply_data_relocs()
@@ -276,12 +288,42 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         if synthesized(&name) {
             continue;
         }
-        exports.insert(
-            bald_wasm_wrap::wrap::export_name(opts, &name),
-            *defs
-                .get(name.as_str())
-                .with_context(|| format!("exported symbol not defined: {name}"))?,
-        );
+        let Some(&r) = defs.get(name.as_str()) else {
+            let entry = opts.entry.as_deref() == Some(name.as_str());
+            // wasm-ld 18 defines a weak undefined function in a final non-PIC
+            // link as a hidden stub, which --export finds but cannot export.
+            let mut references = objects
+                .iter()
+                .zip(&active)
+                .filter(|(_, active)| **active)
+                .flat_map(|(o, _)| &o.symbols)
+                .filter(|s| s.undefined() && s.name == name)
+                .peekable();
+            if !entry
+                && !opts.pic()
+                && !opts.relocatable
+                && references.peek().is_some()
+                && references.all(|s| s.kind == 0 && s.weak())
+            {
+                continue;
+            }
+            // wasm-ld 18 holds a missing --export (not the entry) to the
+            // unresolved-symbol policy: ignored, imported or warned about.
+            let report =
+                entry || !(opts.ignore_undefined || opts.import_dynamic || opts.warn_unresolved);
+            if report {
+                bail!("exported symbol not defined: {name}");
+            }
+            if !(opts.ignore_undefined || opts.import_dynamic) {
+                diagnostics.warn(format_args!(
+                    "symbol exported via --export not found: {name}"
+                ));
+            }
+            continue;
+        };
+        if !renamed(r) {
+            exports.insert(bald_wasm_wrap::wrap::export_name(opts, &name), r);
+        }
     }
     for name in opts
         .export_if_defined
@@ -291,7 +333,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         if synthesized(name) {
             continue;
         }
-        if let Some(&r) = defs.get(name.as_str()) {
+        if let Some(&r) = defs.get(name.as_str())
+            && !renamed(r)
+        {
             add_export(
                 &mut exports,
                 bald_wasm_wrap::wrap::export_name(opts, name),
@@ -302,15 +346,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     if opts.shared_memory && opts.export_all {
         runtime_exports.extend(runtime_names.map(str::to_owned));
     }
-    let mut queue: Vec<Ref> = exports
-        .values()
-        .copied()
-        .chain(
-            opts.undefined
-                .iter()
-                .filter_map(|name| defs.get(name.as_str()).copied()),
-        )
-        .collect();
+    // As in wasm-ld, -u only extracts archive members: it does not keep the
+    // symbol alive for garbage collection.
+    let mut queue: Vec<Ref> = exports.values().copied().collect();
     let dtors = defs.get("__wasm_call_dtors").copied();
     if let Some(r) = dtors {
         ensure!(

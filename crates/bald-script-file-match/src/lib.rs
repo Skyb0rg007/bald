@@ -40,6 +40,15 @@ impl FilePattern {
         }
     }
 
+    /// Select the named file by the path its search opened it by.
+    pub fn rename_named_file(&mut self, path: &str) {
+        match self {
+            Self::Name(pattern @ Pattern::Exact(_)) => *pattern = Pattern::Exact(path.to_owned()),
+            Self::Scoped(scoped) => scoped.0.rename_named_file(path),
+            _ => {}
+        }
+    }
+
     pub fn scopes(&self) -> Option<&ScopedExclusions> {
         match self {
             Self::Scoped(scoped) => Some(&scoped.1),
@@ -73,9 +82,19 @@ impl FilePattern {
                     || member.is_some_and(|member| matches_name(pattern, member))
             }
             Self::Scoped(_) => unreachable!(),
-            Self::Archive(patterns) => member.is_some_and(|member| {
-                matches_name(&patterns.0, archive) && matches_name(&patterns.1, member)
-            }),
+            // GNU: an empty member half takes every member, and an empty
+            // archive half (`:file`) a file in no archive.
+            Self::Archive(patterns) => match member {
+                Some(member) => {
+                    !is_empty(&patterns.0)
+                        && matches_name(&patterns.0, archive)
+                        && (is_empty(&patterns.1) || matches_name(&patterns.1, member))
+                }
+                None => {
+                    is_empty(&patterns.0)
+                        && (is_empty(&patterns.1) || matches_name(&patterns.1, archive))
+                }
+            },
         }
     }
 }
@@ -109,12 +128,22 @@ fn archive_separator(text: &str) -> Option<usize> {
 
 // Non-wildcard file components use literal spelling; only wildcard components
 // interpret backslash escapes, as GNU's literal loading and selector matching do.
+// An escaped wildcard (`file\?.o`) stays a glob: GNU matches it, never loads it.
 fn file_name_pattern(text: &str) -> Pattern {
-    if text.contains('\\') && !text.bytes().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
-        Pattern::Exact(text.to_owned())
-    } else {
-        Pattern::parse(text)
+    if !text.contains('\\') {
+        return Pattern::parse(text);
     }
+    if !text.bytes().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
+        return Pattern::Exact(text.to_owned());
+    }
+    match Pattern::parse(text) {
+        Pattern::Exact(_) => Pattern::Glob(text.to_owned()),
+        pattern => pattern,
+    }
+}
+
+fn is_empty(pattern: &Pattern) -> bool {
+    matches!(pattern, Pattern::Exact(text) if text.is_empty())
 }
 
 #[inline]

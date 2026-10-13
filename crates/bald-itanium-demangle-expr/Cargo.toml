@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-itanium-demangle-ast = { path = "../bald-itanium-demangle-ast" }
+bald-itanium-demangle-modern = { path = "../bald-itanium-demangle-modern" }
 bald-itanium-demangle-parse = { path = "../bald-itanium-demangle-parse" }
 
 [lints]

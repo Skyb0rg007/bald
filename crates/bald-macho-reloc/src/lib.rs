@@ -35,6 +35,8 @@ pub struct RelocContext<'a> {
     pub imports: &'a Imports,
     pub demangle: bool,
     pub sections: &'a bald_macho_reloc_target::SectionIndex<'a>,
+    /// The arm64 branch-range thunks, for branches that fall short.
+    pub thunks: &'a bald_macho_thunks::BranchThunks,
 }
 
 impl<'a> RelocContext<'a> {
@@ -346,6 +348,8 @@ pub fn apply_relocs_arm64(
                 output.write(v);
             }
             ARM64_RELOC_BRANCH26 => {
+                let atom = bald_macho_ids::AtomId::new(oi, si);
+                let s = bald_macho_thunks::route(out, out_secs, context.thunks, (atom, idx), p, s)?;
                 let disp = difference(s, p);
                 if !(-(1 << 27)..(1 << 27)).contains(&disp) || disp & 3 != 0 {
                     bail!("{}: BRANCH26 out of range", obj.name);
@@ -497,6 +501,17 @@ pub fn apply_relocs_x86_64(
         {
             import_target = imports
                 .weak_stub
+                .get(&context.symbol_name(oi, symbol_id))
+                .copied();
+        }
+        // A call to `_objc_msgSend$selector` reaches its selector stub.
+        if import_target.is_none()
+            && !imports.objc_stub.is_empty()
+            && rtype == X86_64_RELOC_BRANCH
+            && let Some(symbol_id) = external_symbol_id
+        {
+            import_target = imports
+                .objc_stub
                 .get(&context.symbol_name(oi, symbol_id))
                 .copied();
         }

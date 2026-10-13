@@ -97,6 +97,22 @@ pub const LC_MAIN: u32 = 0x28 | LC_REQ_DYLD;
 pub const LC_DYLD_INFO: u32 = 0x22;
 pub const LC_DYLD_INFO_ONLY: u32 = 0x22 | LC_REQ_DYLD;
 pub const LC_BUILD_VERSION: u32 = 0x32;
+/// cmd, cmdsize, minimum OS, SDK: what deployment targets older than
+/// LC_BUILD_VERSION (macOS 10.14, iOS and tvOS 12, watchOS 5) read.
+pub const VERSION_MIN_CMD_SIZE: u32 = 16;
+
+/// The LC_VERSION_MIN_* command a final image carries instead of
+/// LC_BUILD_VERSION for this (platform, minimum OS), as ld64.lld picks it.
+pub fn version_min_command(platform: u32, minos: u32) -> Option<u32> {
+    let (command, first_build_version) = match platform {
+        1 => (0x24, 0x000a_0e00), // LC_VERSION_MIN_MACOSX before 10.14
+        2 => (0x25, 0x000c_0000), // LC_VERSION_MIN_IPHONEOS before 12
+        3 => (0x2f, 0x000c_0000), // LC_VERSION_MIN_TVOS before 12
+        4 => (0x30, 0x0005_0000), // LC_VERSION_MIN_WATCHOS before 5
+        _ => return None,
+    };
+    (minos < first_build_version).then_some(command)
+}
 pub const LC_FUNCTION_STARTS: u32 = 0x26;
 pub const LC_CODE_SIGNATURE: u32 = 0x1d;
 pub const LC_DYLD_CHAINED_FIXUPS: u32 = 0x34 | LC_REQ_DYLD;
@@ -141,6 +157,9 @@ pub const S_ATTR_SOME_INSTRUCTIONS: u32 = 0x0000_0400;
 /// it (`.no_dead_strip`). Compilers set it on things reached by means the
 /// linker cannot see — ObjC metadata, initializers registered at runtime.
 pub const S_ATTR_NO_DEAD_STRIP: u32 = 0x1000_0000;
+/// Dead stripping keeps the section only if it refers to something live
+/// (`live_support`), such as exception tables beside the code they cover.
+pub const S_ATTR_LIVE_SUPPORT: u32 = 0x0800_0000;
 
 // --- nlist n_type ----------------------------------------------------------
 
@@ -180,6 +199,8 @@ pub const ARM64_RELOC_AUTHENTICATED_POINTER: u8 = 11;
 /// and lldb read them to find debug info in the original objects.
 pub const N_GSYM: u8 = 0x20;
 pub const N_FUN: u8 = 0x24;
+/// File-static data, named with its address.
+pub const N_STSYM: u8 = 0x26;
 /// Brackets one function in a debug map: `N_BNSYM` before its `N_FUN` pair
 /// and `N_ENSYM` after, both carrying the function's address. ld64's own
 /// reader needs them: it crashes on a `-r` output with `N_FUN` entries but

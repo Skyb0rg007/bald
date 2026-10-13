@@ -8,18 +8,18 @@ use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC,
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
     R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_JUMP26,
-    R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_LDST8_ABS_LO12_NC,
-    R_AARCH64_LDST16_ABS_LO12_NC, R_AARCH64_LDST32_ABS_LO12_NC, R_AARCH64_LDST64_ABS_LO12_NC,
-    R_AARCH64_LDST128_ABS_LO12_NC, R_AARCH64_MOVW_UABS_G0, R_AARCH64_MOVW_UABS_G0_NC,
-    R_AARCH64_MOVW_UABS_G1, R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2,
-    R_AARCH64_MOVW_UABS_G2_NC, R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE, R_AARCH64_PREL16,
-    R_AARCH64_PREL32, R_AARCH64_PREL64, R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21,
-    R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC,
-    R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC,
-    R_AARCH64_TLSGD_MOVW_G1, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
-    R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, R_AARCH64_TLSLE_ADD_TPREL_HI12,
-    R_AARCH64_TLSLE_ADD_TPREL_LO12, R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TSTBR14,
-    SHF_WRITE,
+    R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15,
+    R_AARCH64_LDST8_ABS_LO12_NC, R_AARCH64_LDST16_ABS_LO12_NC, R_AARCH64_LDST32_ABS_LO12_NC,
+    R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_LDST128_ABS_LO12_NC, R_AARCH64_MOVW_UABS_G0,
+    R_AARCH64_MOVW_UABS_G0_NC, R_AARCH64_MOVW_UABS_G1, R_AARCH64_MOVW_UABS_G1_NC,
+    R_AARCH64_MOVW_UABS_G2, R_AARCH64_MOVW_UABS_G2_NC, R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE,
+    R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64, R_AARCH64_TLSDESC_ADD_LO12,
+    R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12,
+    R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21,
+    R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
+    R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC,
+    R_AARCH64_TLSLE_LDST128_TPREL_LO12, R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC,
+    R_AARCH64_TLSLE_MOVW_TPREL_G2, R_AARCH64_TSTBR14, SHF_WRITE,
 };
 use bald_input_types::{FileId, ObjectFile, SymbolId};
 use bald_layout_placement::Placement;
@@ -177,17 +177,19 @@ impl RelocScan for Aarch64 {
             | R_AARCH64_MOVW_UABS_G2_NC
             | R_AARCH64_MOVW_UABS_G3 => out.absolute_field(s, self.pic, rtype_name)?,
             // Relative words and adr/adrp reach their target PC-relatively:
-            // a library cannot reach an interposable symbol that way, and
-            // a PIC image cannot reach a fixed address (lld: "cannot refer to absolute
-            // symbol").
+            // a library cannot reach an interposable symbol that way, nor a
+            // PIE an undefined one the loader may bind (GNU ld and lld refuse
+            // both), and a PIC image cannot reach a fixed address (lld:
+            // "cannot refer to absolute symbol").
             R_AARCH64_ADR_PREL_LO21
+            | R_AARCH64_LD_PREL_LO19
             | R_AARCH64_ADR_PREL_PG_HI21
             | R_AARCH64_ADR_PREL_PG_HI21_NC
             | R_AARCH64_PREL64
             | R_AARCH64_PREL32
             | R_AARCH64_PREL16
                 if self.pic
-                    && (shared && s.interposable().is_some()
+                    && ((shared || dso.is_none()) && s.interposable().is_some()
                         || target_is_absolute(
                             s.cx.obj,
                             s.cx.common.resolution,
@@ -206,6 +208,7 @@ impl RelocScan for Aarch64 {
             // what creates the copy or the PLT entry and AbsRef is what
             // publishes the stub as the symbol's process-wide address.
             R_AARCH64_ADR_PREL_LO21
+            | R_AARCH64_LD_PREL_LO19
             | R_AARCH64_ADR_PREL_PG_HI21
             | R_AARCH64_ADR_PREL_PG_HI21_NC
             | R_AARCH64_PREL64
@@ -223,10 +226,11 @@ impl RelocScan for Aarch64 {
                 out.import(dso, ImportKind::Direct);
             }
             // Local-exec TLS: the thread pointer offset is fixed only in
-            // the executable.
-            R_AARCH64_TLSLE_ADD_TPREL_HI12
-            | R_AARCH64_TLSLE_ADD_TPREL_LO12
-            | R_AARCH64_TLSLE_ADD_TPREL_LO12_NC
+            // the executable. The range is every MOVW, ADD and LDST form but
+            // the 128-bit loads, numbered apart.
+            R_AARCH64_TLSLE_MOVW_TPREL_G2..=R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC
+            | R_AARCH64_TLSLE_LDST128_TPREL_LO12
+            | R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC
                 if shared =>
             {
                 return Err(pic_error(
@@ -237,14 +241,15 @@ impl RelocScan for Aarch64 {
                     "cannot be used in a shared library",
                 ));
             }
-            R_AARCH64_TLSLE_ADD_TPREL_HI12
-            | R_AARCH64_TLSLE_ADD_TPREL_LO12
-            | R_AARCH64_TLSLE_ADD_TPREL_LO12_NC => s.local_exec(rtype_name)?,
+            R_AARCH64_TLSLE_MOVW_TPREL_G2..=R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC
+            | R_AARCH64_TLSLE_LDST128_TPREL_LO12
+            | R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC => s.local_exec(rtype_name)?,
             R_AARCH64_NONE
             | R_AARCH64_PREL64
             | R_AARCH64_PREL32
             | R_AARCH64_PREL16
             | R_AARCH64_ADR_PREL_LO21
+            | R_AARCH64_LD_PREL_LO19
             | R_AARCH64_ADR_PREL_PG_HI21
             | R_AARCH64_ADR_PREL_PG_HI21_NC
             | R_AARCH64_ADD_ABS_LO12_NC
@@ -335,13 +340,17 @@ impl RelocScan for Aarch64 {
 /// loader may interpose (from a library), or to a fixed address.
 #[cold]
 fn pc_relative_error(s: Site<'_>, shared: bool) -> anyhow::Error {
-    if shared && s.interposable().is_some() {
+    if s.interposable().is_some() {
         return pic_error(
             rtype_name,
             s.cx.obj,
             s.rtype(),
             s.si(),
-            "cannot bind to a preemptible symbol in a shared library",
+            if shared {
+                "cannot bind to a preemptible symbol in a shared library"
+            } else {
+                "cannot bind to an undefined symbol the loader may bind"
+            },
         );
     }
     bald_error::unsupported(format!(

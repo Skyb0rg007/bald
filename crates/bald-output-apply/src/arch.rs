@@ -4,12 +4,13 @@ use anyhow::Result;
 
 use bald_elf_abi::Rela;
 use bald_elf_types::{
-    R_AARCH64_ADR_GOT_PAGE, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_LD64_GOT_LO12_NC,
-    R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21,
-    R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC,
-    R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC,
-    R_AARCH64_TLSGD_MOVW_G1, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
-    R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
+    R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
+    R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19,
+    R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_PREL16, R_AARCH64_PREL64,
+    R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL,
+    R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21,
+    R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1,
+    R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
 };
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::GotEntry;
@@ -92,7 +93,28 @@ pub(super) fn apply_aarch64<const BE: bool>(
     // The caller has resolved preemptible PLT targets. Calls beyond the
     // architectural branch range route through a layout-created veneer.
     let branch = matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26);
+    let page = matches!(
+        rtype,
+        R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC
+    );
+    let relative = matches!(
+        rtype,
+        R_AARCH64_ADR_PREL_LO21 | R_AARCH64_LD_PREL_LO19 | R_AARCH64_PREL64..=R_AARCH64_PREL16
+    );
     let (mut branch_symbol, mut branch_addend) = (symbol, addend);
+    // An undefined weak symbol nothing bound — no PLT entry took it, so it
+    // is still zero — as GNU ld and lld have it: a branch to it goes
+    // nowhere, ADRP addresses its own page, in reach from anywhere, and
+    // ADR, a literal load or a relative word reach the place plus addend.
+    if (branch || page || relative)
+        && symbol == 0
+        && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some()
+    {
+        if branch {
+            return aarch64::unresolved_weak_branch(dst, off, &err_ctx);
+        }
+        branch_symbol = if page { place & !0xfff } else { place };
+    }
     let in_branch_range = |target: u64| {
         let distance = (target as i64).wrapping_sub(place);
         (-(1 << 27)..(1 << 27)).contains(&distance) && distance & 3 == 0

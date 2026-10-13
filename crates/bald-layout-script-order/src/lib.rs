@@ -325,48 +325,43 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
 
 /// Move the script's output sections next to the section its `INSERT`
 /// names, keeping them in script order. Everything else keeps the ordinary
-/// ranking — an INSERT script adds to the layout, it does not own it.
+/// ranking — an INSERT script adds to the layout, it does not own it. Each
+/// INSERT moves its own commands, in turn, as GNU ld applies them.
 pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<OutputSectionId>) {
-    let Some(ins) = sc.insert() else {
-        return;
-    };
     let names: Vec<&[u8]> = sc.names().collect();
-    let anchor = ins.section.as_bytes();
-    // No name: after the last allocated section the script does not own.
-    let is_anchor = |section: &OutputSectionId| {
-        let output = &outsecs[section.index()];
-        if anchor.is_empty() {
-            output.flags & SHF_ALLOC != 0 && !names.contains(&output.name.as_ref())
-        } else {
-            output.name.as_ref() == anchor
+    for (ins, commands) in sc.insert_groups() {
+        let anchor = ins.section.as_bytes();
+        // No name: after the last allocated section the script does not own.
+        let is_anchor = |section: &OutputSectionId| {
+            let output = &outsecs[section.index()];
+            if anchor.is_empty() {
+                output.flags & SHF_ALLOC != 0 && !names.contains(&output.name.as_ref())
+            } else {
+                output.name.as_ref() == anchor
+            }
+        };
+        let Some(at) = order.iter().rposition(is_anchor) else {
+            // Nothing to insert next to: leave the sections where their own
+            // rank put them rather than moving them somewhere arbitrary.
+            continue;
+        };
+        let mut moved: Vec<OutputSectionId> = Vec::new();
+        for command in commands.filter(|&index| matches!(sc.commands[index], Command::Output(_))) {
+            if let Some(p) = order
+                .iter()
+                .position(|section| outsecs[section.index()].script_index() == Some(command))
+            {
+                moved.push(order.remove(p));
+            }
         }
-    };
-    let Some(at) = order.iter().rposition(is_anchor) else {
-        // Nothing to insert next to: leave the sections where their own rank
-        // put them rather than moving them somewhere arbitrary.
-        return;
-    };
-    let mut moved: Vec<OutputSectionId> = Vec::new();
-    for command in sc
-        .commands
-        .iter()
-        .enumerate()
-        .filter_map(|(index, command)| matches!(command, Command::Output(_)).then_some(index))
-    {
-        if let Some(p) = order
+        // The anchor may have shifted while the script's own sections came out.
+        let at = order
             .iter()
-            .position(|section| outsecs[section.index()].script_index() == Some(command))
-        {
-            moved.push(order.remove(p));
-        }
+            .rposition(is_anchor)
+            .map(|p| if ins.after { p + 1 } else { p })
+            .unwrap_or(at);
+        order.splice(at..at, moved);
     }
-    // The anchor may have shifted while the script's own sections came out.
-    let at = order
-        .iter()
-        .rposition(is_anchor)
-        .map(|p| if ins.after { p + 1 } else { p })
-        .unwrap_or(at);
-    order.splice(at..at, moved);
 }
 
 /// What a section of this name would hold, for the descriptions a script

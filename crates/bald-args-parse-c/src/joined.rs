@@ -39,7 +39,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_link.sysroot = Some(PathBuf::from(&s["--sysroot=".len()..]))
         }
         s if s.starts_with("-dynamic-linker=") => {
-            state.elf_layout.dynamic_linker = s["-dynamic-linker=".len()..].to_string()
+            state.elf_layout.dynamic_linker = s["-dynamic-linker=".len()..].to_string();
+            state.elf_layout.dynamic_linker_given = true;
         }
         s if s.starts_with("-o") && s.len() > 2 => state.common.output = PathBuf::from(&s[2..]),
         s if s.starts_with("-e") && s.len() > 2 && !s.starts_with("--") => {
@@ -220,8 +221,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("-R") && s.len() > 2 => {
             // As for `-R PATH`: an existing file is --just-symbols.
-            let path = std::path::Path::new(&s[2..]);
-            if bald_chroot::resolve(state.common.chroot.as_deref(), path).is_file() {
+            let root = state.common.chroot.as_deref();
+            if bald_args_script::r_is_just_symbols(root, &s[2..], &mut state.common.aux_hash) {
                 state.elf_link.just_symbols.push(s[2..].to_string());
             } else {
                 state.common.rpath.push(s[2..].to_string());
@@ -243,12 +244,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 /// --subsystem <name>[:major[.minor]] selects the Windows PE subsystem and
 /// can set its optional-header version in one form.
 fn set_subsystem(pe: &mut PeArgs, value: &str) -> Result<()> {
-    let (name, version) = parse_pe_subsystem(value)?;
+    let (name, major, minor) = parse_pe_subsystem(value)?;
     pe.subsystem = Some(name);
-    if let Some(version) = version {
-        pe.subsystem_version = version;
-        pe.gnu_explicit |=
-            bald_args_pe::explicit::SUBSYSTEM_MAJOR | bald_args_pe::explicit::SUBSYSTEM_MINOR;
+    // ld sets only the parts given: `windows:6` keeps the default minor.
+    if let Some(major) = major {
+        pe.subsystem_version.0 = major;
+        pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MAJOR;
+    }
+    if let Some(minor) = minor {
+        pe.subsystem_version.1 = minor;
+        pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MINOR;
     }
     Ok(())
 }
@@ -259,6 +264,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
         path,
         LinkerScriptState {
             sections: &mut state.script.script_sections,
+            insert_text: &mut state.script.insert_text,
             entry: &mut state.script.script_entry,
             lib_dirs: &mut state.input.lib_dirs,
             aux_hash: &mut state.common.aux_hash,

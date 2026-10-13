@@ -105,8 +105,10 @@ pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8]
 }
 
 /// crtbegin/crtend, whose `.ctors`/`.dtors` are list terminators rather than
-/// constructor pointers (ld's default script excludes exactly these).
-fn is_crt_list_file(obj_name: &str) -> bool {
+/// constructor pointers (ld's default script excludes exactly these). The
+/// relink probe asks too: renaming a file into or out of this set reroutes
+/// its sections.
+pub fn is_crt_list_file(obj_name: &str) -> bool {
     let base = obj_name.rsplit('/').next().unwrap_or(obj_name);
     let base = base.rsplit('(').next().unwrap_or(base);
     base.starts_with("crtbegin") || base.starts_with("crtend")

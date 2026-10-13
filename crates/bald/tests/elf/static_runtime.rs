@@ -7,6 +7,7 @@ use bald_test_support_base::elf_libc::{
     GCC_DIR, MUSL_DIR, bald_as_ld, compile_musl, fde_count, glibc_static_available,
     link_glibc_static, link_with_musl, musl_available,
 };
+use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_dynamic::driver::with_bald;
 use bald_test_support_elf::elf_fixtures::{EXIT_HELPERS, PLAIN};
 use std::{path::Path, process::Command};
@@ -524,7 +525,9 @@ fn ifunc_irelative_static_protocol() {
     }
     // Freestanding equivalent of what glibc's static startup does: walk
     // __rela_iplt_start..__rela_iplt_end, run each IRELATIVE resolver, patch
-    // the slot, then call the ifunc through its canonical stub.
+    // the slot, then call the ifunc through its canonical stub. The REL
+    // spelling of the bounds is GNU ld's and lld's for REL targets only:
+    // here it stays undefined, and a weak reference reads 0.
     let mut t = TestDir::new();
     t.compile(
         "ifunc.c",
@@ -532,6 +535,7 @@ fn ifunc_irelative_static_protocol() {
             r#"{EXIT_HELPERS}
 typedef struct {{ unsigned long r_offset, r_info; long r_addend; }} Rela;
 extern Rela __rela_iplt_start[], __rela_iplt_end[];
+extern char __rel_iplt_start[] __attribute__((weak)), __rel_iplt_end[] __attribute__((weak));
 
 static int impl_picked(void) {{ return 42; }}
 __attribute__((unused)) static int impl_wrong(void) {{ return 1; }}
@@ -540,6 +544,7 @@ int chosen(void) __attribute__((ifunc("pick")));
 
 void _start(void) {{
     int n = 0;
+    if (__rel_iplt_start || __rel_iplt_end) exit(6);
     for (Rela *r = __rela_iplt_start; r < __rela_iplt_end; r++) {{
         if ((unsigned)r->r_info != 37) exit(2);  /* R_X86_64_IRELATIVE */
         void *(*resolver)(void) = (void *(*)(void))r->r_addend;
@@ -775,4 +780,117 @@ fn main() {
         "rust-1 rust-2 rust-3 linked by bald\npanic caught, unwinding works\n"
     );
     assert_eq!(res.status.code(), Some(21));
+}
+
+/// (start, end) of the image's PT_GNU_RELRO, if it has one.
+fn relro_range(exe: &Path) -> Option<(u64, u64)> {
+    let headers = readelf_stdout(&["-lW"], exe);
+    let line = headers
+        .lines()
+        .find(|l| l.trim_start().starts_with("GNU_RELRO"))?;
+    let f: Vec<_> = line.split_whitespace().collect();
+    let hex = |i: usize| u64::from_str_radix(f[i].trim_start_matches("0x"), 16).unwrap();
+    Some((hex(2), hex(2) + hex(5)))
+}
+
+/// Assert each of the sections `names` lies inside the image's RELRO region.
+fn assert_in_relro(exe: &Path, names: &[&str]) {
+    let (start, end) = relro_range(exe).expect("no PT_GNU_RELRO");
+    let sections = readelf_stdout(&["-SW"], exe);
+    for name in names {
+        let (addr, size) = sections
+            .lines()
+            .find_map(|line| {
+                let f: Vec<_> = line.split_once(']')?.1.split_whitespace().collect();
+                let hex = |i: usize| u64::from_str_radix(f[i], 16).unwrap();
+                (f.first() == Some(name)).then(|| (hex(2), hex(4)))
+            })
+            .unwrap_or_else(|| panic!("no {name}:\n{sections}"));
+        assert!(
+            start <= addr && addr + size <= end,
+            "{name} [{addr:#x}, {:#x}) outside RELRO [{start:#x}, {end:#x})",
+            addr + size
+        );
+    }
+}
+
+#[test]
+fn static_executable_protects_its_relro_sections() {
+    use std::os::unix::process::ExitStatusExt;
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !glibc_static_available() {
+        eprintln!("skipping: glibc static not installed");
+        return;
+    }
+    let t = TestDir::new();
+    let src = t.path("r.c");
+    std::fs::write(
+        &src,
+        "extern void (*__init_array_start[])(void);\n\
+         static void f(void) {}\n\
+         __attribute__((constructor)) static void c(void) {}\n\
+         int g = 7;\n\
+         int *const cp[] = {&g};\n\
+         int main(int argc, char **argv) {\n\
+             if (argc > 1) *(void (*volatile *)(void))__init_array_start = f;\n\
+             return *cp[0];\n\
+         }\n",
+    )
+    .unwrap();
+    // A static non-PIE image gets a RELRO region, as from ld and lld.
+    let exe = t.path("r");
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-fPIE", "-static", "-Wl,-z,relro", "-o"])
+            .arg(&exe)
+            .arg(&src),
+        "gcc",
+    );
+    // (Its `.got` needs no region: a static image's is read-only.)
+    assert_in_relro(&exe, &[".init_array", ".data.rel.ro"]);
+    assert_eq!(run(&exe).status.code(), Some(7));
+    let write = Command::new(&exe).arg("write").output().unwrap();
+    assert_eq!(
+        write.status.signal(),
+        Some(11),
+        "the .init_array write succeeded"
+    );
+}
+
+#[test]
+fn tls_template_lies_inside_relro() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !glibc_static_available() {
+        eprintln!("skipping: glibc static not installed");
+        return;
+    }
+    let t = TestDir::new();
+    let src = t.path("tl.c");
+    std::fs::write(
+        &src,
+        "int g; __thread int t = 5; __thread int z;\n\
+         int *const cp[] = {&g};\n\
+         int main(void) { return t - 5 + z + (cp[0] != &g); }\n",
+    )
+    .unwrap();
+    // The loader only reads the template, so ld and lld protect it with
+    // the rest of the RELRO run, ahead of the arrays.
+    for (out, mode) in [("pie", "-pie"), ("static", "-static")] {
+        let exe = t.path(out);
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-fPIE", mode, "-Wl,-z,relro", "-o"])
+                .arg(&exe)
+                .arg(&src),
+            "gcc",
+        );
+        assert_in_relro(&exe, &[".tdata", ".init_array", ".data.rel.ro"]);
+        assert_eq!(run(&exe).status.code(), Some(0), "{mode}");
+    }
 }

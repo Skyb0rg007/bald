@@ -9,6 +9,9 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::OutputRelocationPlan;
 
+/// The relocation sections, and which output sections a kept record names
+/// by a local symbol: those keep their headers (and section symbols) even
+/// when empty, as GNU ld keeps an empty `.tm_clone_table`.
 pub fn plan_sections(
     enabled: bool,
     arch: Arch,
@@ -17,10 +20,11 @@ pub fn plan_sections(
     outsecs: &mut Vec<OutputSection>,
     deletions: &Deletions,
     plans: &[bald_layout_script_types::ScriptSecPlan],
-) -> Result<Vec<OutputRelocationPlan>> {
+) -> Result<(Vec<OutputRelocationPlan>, Vec<bool>)> {
     if !enabled {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
+    let mut named = vec![false; outsecs.len()];
 
     let mut counts: FxHashMap<OutputSectionId, usize> = FxHashMap::default();
     let noload: FxHashSet<_> = plans
@@ -43,18 +47,30 @@ pub fn plan_sections(
                 None => relas.len(),
                 Some(section) => relas
                     .iter()
-                    .filter(|rela| !section.erased(rela.r_offset))
+                    .filter(|rela| section.emits_record(rela.r_offset))
                     .count(),
             };
             if count != 0 {
                 *counts.entry(output_section).or_default() += count;
+            }
+            for rela in relas {
+                let symbol = rela.sym() as usize;
+                if symbol != 0
+                    && symbol < obj.first_global
+                    && let Some(target) = obj
+                        .sym_real_section(symbol)
+                        .and_then(|section| placements[fi].get(section.index()))
+                        .and_then(|target| target.out_sec.output_section())
+                {
+                    named[target.index()] = true;
+                }
             }
         }
     }
 
     let mut targets: Vec<(OutputSectionId, usize)> = counts.into_iter().collect();
     targets.sort_unstable();
-    Ok(targets
+    let plans = targets
         .into_iter()
         .map(|(target, count)| {
             // i386 emits REL. Calling the section `.rela.*` while filling it
@@ -93,5 +109,6 @@ pub fn plan_sections(
                 count,
             }
         })
-        .collect())
+        .collect();
+    Ok((plans, named))
 }

@@ -152,6 +152,48 @@ pub fn order(
     let mut import_role = vec![1u8; objects.len()]; // 0 header, 1 member, 2 tail
     let mut import_heads: FxHashSet<Vec<u8>> = FxHashSet::default();
     let mut tail_group: FxHashMap<Vec<u8>, Vec<u8>> = FxHashMap::default();
+    // dlltool -y's delay-import header keeps its descriptor in `.text$2`
+    // (its `.idata$2` is empty); members name the header's `__tailMerge_`
+    // thunk instead of relocating `.idata$7`, and the descriptor's DLL name
+    // field (offset 4) is the tail's symbol. GNU ld groups them by member
+    // name, which keeps the same header, members, tail order.
+    let mut delay_heads: FxHashMap<Vec<u8>, Vec<u8>> = FxHashMap::default();
+    for (oi, object) in objects.iter().enumerate() {
+        let Some(descriptor) = object.symbols.iter().find(|symbol| {
+            symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                && symbol.section_number > 0
+                && object
+                    .symbol_name(symbol)
+                    .starts_with(b"__DELAY_IMPORT_DESCRIPTOR_")
+        }) else {
+            continue;
+        };
+        let group = object.symbol_name(descriptor).to_vec();
+        for symbol in &object.symbols {
+            if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
+                delay_heads.insert(object.symbol_name(symbol).to_vec(), group.clone());
+            }
+        }
+        let si = descriptor.section_number as usize - 1;
+        for relocation in object.relocs(si) {
+            if relocation.virtual_address != descriptor.value + 4 {
+                continue;
+            }
+            let symbol = object
+                .symbols
+                .get(relocation.symbol.index())
+                .with_context(|| {
+                    format!(
+                        "{}: relocation symbol is outside the symbol table",
+                        object.name
+                    )
+                })?;
+            tail_group.insert(object.symbol_name(symbol).to_vec(), group.clone());
+        }
+        import_heads.insert(group.clone());
+        import_group[oi] = Some(group);
+        import_role[oi] = 0;
+    }
     for (oi, object) in objects.iter().enumerate() {
         for (si, section) in object.sections.iter().enumerate() {
             if object.section_name_at(si) != b".idata$2" || section.size_of_raw_data == 0 {
@@ -219,6 +261,15 @@ pub fn order(
                     break;
                 }
             }
+        }
+        if group.is_none() && !delay_heads.is_empty() {
+            group = object
+                .symbols
+                .iter()
+                .filter(|symbol| {
+                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number == 0
+                })
+                .find_map(|symbol| delay_heads.get(object.symbol_name(symbol)).cloned());
         }
         if let Some(group) = group {
             import_group[oi] = Some(group);

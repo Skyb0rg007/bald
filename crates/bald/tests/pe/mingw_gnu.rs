@@ -1,0 +1,361 @@
+//! MinGW (GNU ld-style) links driven by gcc, checked against GNU ld.
+
+use bald_test_support_base::bald_executable;
+use bald_test_support_pe::pe::{P, pe_command, run};
+use std::{path::Path, process::Command};
+
+/// Whether `tool` runs, and a PE runner is at hand.
+fn have(tool: &str) -> bool {
+    let runs = |program: &str| {
+        Command::new(program)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    };
+    if !runs(tool) || (cfg!(not(windows)) && !runs("wine")) {
+        eprintln!("skipping: {tool} and/or a PE runner not installed");
+        return false;
+    }
+    true
+}
+
+/// `gcc`'s own link line for `args` in `dir`, with bald as the linker.
+fn gcc_bald(gcc: &str, dir: &Path, args: &[&str]) -> Command {
+    let out = Command::new(gcc)
+        .current_dir(dir)
+        .arg("-###")
+        .args(args)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    let line = text
+        .lines()
+        .find(|l| l.contains("collect2"))
+        .expect("gcc -### shows the link line");
+    let words: Vec<&str> = line
+        .split_whitespace()
+        .map(|w| w.trim_matches('"'))
+        .filter(|w| !w.starts_with("-plugin") && !w.ends_with("liblto_plugin.so"))
+        .collect();
+    let mut command = Command::new(bald_executable());
+    command.current_dir(dir).args(&words[1..]);
+    command
+}
+
+/// Compile `source` (named `name`) with `compiler` and its `flags` in `t`.
+fn compile(t: &P, compiler: &str, name: &str, source: &str, flags: &[&str]) {
+    std::fs::write(t.path(name), source).unwrap();
+    run(Command::new(compiler)
+        .current_dir(t.dir.path())
+        .args(flags)
+        .args(["-c", name]));
+}
+
+/// The standard output of `image` run in `t`'s own Wine prefix.
+fn output(t: &P, image: &str) -> String {
+    let out = pe_command(&t.path(image))
+        .expect("PE runner")
+        .env("WINEPREFIX", t.path("wineprefix"))
+        .current_dir(t.dir.path())
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// GCC marks typeinfo COMDATs SAME_SIZE where clang marks them ANY. Like
+/// lld's MinGW mode (and GNU ld, which never compares selections), a
+/// GNU-style link merges the two rather than refusing the mix.
+#[test]
+fn gcc_and_clang_typeinfo_comdats_merge() {
+    if !have("x86_64-w64-mingw32-g++") || !have("clang++") {
+        return;
+    }
+    let t = P::new();
+    let header = "#include <typeinfo>\n\
+        struct Poly { virtual ~Poly() {} virtual int f() { return 1; } };\n\
+        inline const char *tn() { return typeid(Poly).name(); }\n";
+    compile(
+        &t,
+        "x86_64-w64-mingw32-g++",
+        "a.cpp",
+        &format!("{header}const char *ga() {{ Poly p; return tn(); }}\n"),
+        &["-O1"],
+    );
+    compile(
+        &t,
+        "clang++",
+        "b.cpp",
+        &format!(
+            "{header}#include <stdio.h>\nconst char *ga();\n\
+             int main() {{ printf(\"%s %s\\n\", ga(), tn()); return 0; }}\n"
+        ),
+        &["--target=x86_64-w64-mingw32", "-O1"],
+    );
+    run(&mut gcc_bald(
+        "x86_64-w64-mingw32-g++",
+        t.dir.path(),
+        &["-static", "a.o", "b.o", "-o", "m.exe"],
+    ));
+    assert_eq!(output(&t, "m.exe"), "4Poly 4Poly\r\n");
+}
+
+/// `dlltool -y` delay-import libraries: the header member keeps its
+/// descriptor in `.text$2`, its `.idata$5`/`.idata$4` heads must precede the
+/// members' entries and the tail's terminators follow them, whatever the
+/// order archive extraction found them in.
+#[test]
+fn dlltool_delay_import_libraries_keep_their_tables_in_order() {
+    for arch in ["x86_64", "i686"] {
+        let gcc = format!("{arch}-w64-mingw32-gcc");
+        let dlltool = format!("{arch}-w64-mingw32-dlltool");
+        if !have(&gcc) || !have(&dlltool) {
+            continue;
+        }
+        let t = P::new();
+        compile(
+            &t,
+            &gcc,
+            "d.c",
+            "int dfunc(int x) { return x * 11; }\nint dfunc2(void) { return 5; }\n",
+            &[],
+        );
+        run(Command::new(&gcc)
+            .current_dir(t.dir.path())
+            .args(["-shared", "d.o", "-o", "d.dll"]));
+        std::fs::write(
+            t.path("d.def"),
+            "LIBRARY d.dll\nEXPORTS\n  dfunc\n  dfunc2\n",
+        )
+        .unwrap();
+        run(Command::new(&dlltool)
+            .current_dir(t.dir.path())
+            .args(["-d", "d.def", "-y", "libdd.a"]));
+        compile(
+            &t,
+            &gcc,
+            "m.c",
+            "#include <stdio.h>\nint dfunc(int); int dfunc2(void);\n\
+             int main() { printf(\"%d %d\\n\", dfunc(2), dfunc2()); return 0; }\n",
+            &[],
+        );
+        run(&mut gcc_bald(
+            &gcc,
+            t.dir.path(),
+            &["m.o", "-L.", "-ldd", "-o", "m.exe"],
+        ));
+        assert_eq!(output(&t, "m.exe"), "22 5\r\n", "{arch}");
+    }
+}
+
+/// windres objects each carry a whole `.rsrc` directory. Several merge
+/// into one tree, as GNU ld and lld's MinGW mode merge them, instead of
+/// the first directory hiding the rest; a resource defined twice is
+/// lld's error, and lld-link-style links refuse the merge as lld-link does.
+#[test]
+fn resource_objects_merge_into_one_directory() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    let windres = "x86_64-w64-mingw32-windres";
+    if !have(gcc) || !have(windres) {
+        return;
+    }
+    let t = P::new();
+    for (name, text) in [("a", "1 \"one\""), ("b", "33 \"thirty-three\"")] {
+        std::fs::write(
+            t.path(&format!("{name}.rc")),
+            format!("STRINGTABLE {{ {text} }}\n"),
+        )
+        .unwrap();
+        run(Command::new(windres).current_dir(t.dir.path()).args([
+            &format!("{name}.rc"),
+            "-o",
+            &format!("{name}.o"),
+        ]));
+    }
+    compile(
+        &t,
+        gcc,
+        "m.c",
+        "#include <windows.h>\n#include <stdio.h>\nint main() { char b[64];\n\
+         int one = LoadStringA(0, 1, b, 64); printf(\"1:%s \", one ? b : \"-\");\n\
+         int other = LoadStringA(0, 33, b, 64); printf(\"33:%s\\n\", other ? b : \"-\");\n\
+         return 0; }\n",
+        &[],
+    );
+    run(&mut gcc_bald(
+        gcc,
+        t.dir.path(),
+        &["m.o", "a.o", "b.o", "-o", "m.exe"],
+    ));
+    assert_eq!(output(&t, "m.exe"), "1:one 33:thirty-three\r\n");
+    let error = gcc_bald(gcc, t.dir.path(), &["m.o", "a.o", "a.o", "-o", "d.exe"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&error.stderr)
+            .contains("duplicate resource: type 6/name 1/language 1033, in a.o and in a.o"),
+        "{error:?}"
+    );
+    let error = Command::new(bald_executable())
+        .current_dir(t.dir.path())
+        .args([
+            "/entry:main",
+            "/subsystem:console",
+            "/out:l.exe",
+            "a.o",
+            "b.o",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&error.stderr)
+            .contains("b.o: more than one resource obj file not allowed, already got a.o"),
+        "{error:?}"
+    );
+}
+
+/// `-u`, `--wrap` and `--defsym` in a MinGW link, as GNU ld takes them:
+/// `-u` pulls the archive member defining a name (and names nothing
+/// defines are no error), `--wrap` sends undefined references to
+/// `__wrap_` and `__real_` ones to the archive's definition, and
+/// `--defsym` defines an alias and an absolute symbol.
+#[test]
+fn undefined_wrap_and_defsym_options_apply_to_pe() {
+    for arch in ["x86_64", "i686"] {
+        let gcc = format!("{arch}-w64-mingw32-gcc");
+        let ar = format!("{arch}-w64-mingw32-ar");
+        if !have(&gcc) || !have(&ar) {
+            continue;
+        }
+        let c = if arch == "i686" { "_" } else { "" };
+        let t = P::new();
+        compile(
+            &t,
+            &gcc,
+            "member.c",
+            "#include <stdio.h>\n\
+             __attribute__((constructor)) static void c(void) { puts(\"member\"); }\n\
+             int member_fn(void) { return 1; }\nint foo(void) { return 1; }\n",
+            &[],
+        );
+        run(Command::new(&ar)
+            .current_dir(t.dir.path())
+            .args(["rc", "libm.a", "member.o"]));
+        compile(
+            &t,
+            &gcc,
+            "m.c",
+            "#include <stdio.h>\nint __real_foo(void);\n\
+             int __wrap_foo(void) { return 100 + __real_foo(); }\nint foo(void);\n\
+             int ten(void) { return 10; }\nextern int alias_fn(void); extern char abs_sym[];\n\
+             int main() { printf(\"%d %d %#x\\n\", foo(), alias_fn(), (unsigned)(size_t)abs_sym);\n\
+             return 0; }\n",
+            &[],
+        );
+        let alias = format!("-Wl,--defsym,{c}alias_fn={c}ten");
+        let absolute = format!("-Wl,--defsym,{c}abs_sym=0x1234");
+        run(&mut gcc_bald(
+            &gcc,
+            t.dir.path(),
+            &[
+                "m.o",
+                "-L.",
+                "-lm",
+                "-Wl,--wrap,foo",
+                &alias,
+                &absolute,
+                "-Wl,-u,unknown_name",
+                "-o",
+                "m.exe",
+            ],
+        ));
+        assert_eq!(output(&t, "m.exe"), "member\r\n101 10 0x1234\r\n", "{arch}");
+        // Without `-u` nothing pulls the member, and its constructor stays out.
+        compile(&t, &gcc, "e.c", "int main() { return 0; }\n", &[]);
+        let member_fn = format!("-Wl,-u,{c}member_fn");
+        for (args, expected) in [
+            (vec!["e.o", "-L.", "-lm"], ""),
+            (vec!["e.o", "-L.", &member_fn, "-lm"], "member\r\n"),
+        ] {
+            run(&mut gcc_bald(
+                &gcc,
+                t.dir.path(),
+                &[args.as_slice(), &["-o", "e.exe"]].concat(),
+            ));
+            assert_eq!(output(&t, "e.exe"), expected, "{arch}");
+        }
+        let error = gcc_bald(
+            &gcc,
+            t.dir.path(),
+            &["e.o", "-Wl,--defsym,x=main+1", "-o", "x.exe"],
+        )
+        .output()
+        .unwrap();
+        assert!(
+            String::from_utf8_lossy(&error.stderr).contains("--defsym takes only a number"),
+            "{error:?}"
+        );
+    }
+}
+
+/// `--export-all-symbols` and `--output-def` on an executable, as GNU ld
+/// and lld's MinGW driver take them: the image exports its own symbols
+/// (the CRT's excluded) for plugins to find, and the definition file lists
+/// them without a LIBRARY line.
+#[test]
+fn executables_export_all_symbols() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    if !have(gcc) {
+        return;
+    }
+    let t = P::new();
+    compile(
+        &t,
+        gcc,
+        "m.c",
+        "#include <stdio.h>\n#include <windows.h>\nint plugin_api(void) { return 7; }\n\
+         int main() { printf(\"%d\\n\", GetProcAddress(GetModuleHandleA(0), \"plugin_api\") != 0);\n\
+         return 0; }\n",
+        &[],
+    );
+    run(&mut gcc_bald(
+        gcc,
+        t.dir.path(),
+        &[
+            "m.o",
+            "-Wl,--export-all-symbols,--output-def,m.def",
+            "-o",
+            "m.exe",
+        ],
+    ));
+    assert_eq!(output(&t, "m.exe"), "1\r\n");
+    assert_eq!(
+        std::fs::read_to_string(t.path("m.def")).unwrap(),
+        "EXPORTS\n  main @1\n  plugin_api @2\n"
+    );
+}
+
+/// A GCC `-flto` object holds only GIMPLE, which bald cannot compile for
+/// PE: it is reported as such rather than read as an empty object (and the
+/// link failing on an undefined entry). Fat LTO objects link from their
+/// machine code.
+#[test]
+fn gcc_lto_objects_are_reported() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    if !have(gcc) {
+        return;
+    }
+    let t = P::new();
+    let source = "#include <stdio.h>\nint main() { puts(\"lto\"); return 0; }\n";
+    compile(&t, gcc, "m.c", source, &["-flto"]);
+    let error = gcc_bald(gcc, t.dir.path(), &["m.o", "-o", "m.exe"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&error.stderr)
+            .contains("m.o: GCC LTO (-flto) input, but no linker plugin is available for PE"),
+        "{error:?}"
+    );
+    compile(&t, gcc, "m.c", source, &["-flto", "-ffat-lto-objects"]);
+    run(&mut gcc_bald(gcc, t.dir.path(), &["m.o", "-o", "m.exe"]));
+    assert_eq!(output(&t, "m.exe"), "lto\r\n");
+}

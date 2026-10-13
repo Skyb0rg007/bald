@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-script-file-match = { path = "../bald-script-file-match" }
 bald-script-expr = { path = "../bald-script-expr" }
+bald-script-number = { path = "../bald-script-number" }
 bald-script-parse-state = { path = "../bald-script-parse-state" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }

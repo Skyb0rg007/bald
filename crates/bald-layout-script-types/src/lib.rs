@@ -407,6 +407,16 @@ impl OutSecs {
         OutputSectionId::from_usize_unchecked(self.secs.len() - 1)
     }
 
+    /// Another output section of `name` (SHF_LINK_ORDER sections under -r,
+    /// one per section they describe): the first takes the name binding.
+    pub fn add_another(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
+        if self.by_name.contains_key(name) {
+            self.add_unique(name, flags & !SHF_GROUP, sh_type)
+        } else {
+            self.get_sec(name, flags, sh_type)
+        }
+    }
+
     #[inline(always)]
     pub fn get_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         // The three arrays are typed by their name, not by what fell into

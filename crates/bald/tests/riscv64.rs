@@ -1452,10 +1452,11 @@ void setup(void){
 /// Every surviving record points at the instruction it belongs to (offsets
 /// move as bytes are deleted), a relaxed call says `R_RISCV_JAL` rather than
 /// the `CALL_PLT` that described the pair it used to be, and a record whose
-/// instruction is gone — or whose base register changed to gp or tp, which
-/// no relocation type spells — is left out. GNU ld writes R_RISCV_NONE over
+/// instruction is gone — or whose base register changed to gp, which no
+/// relocation type spells — is left out. GNU ld writes R_RISCV_NONE over
 /// those instead; either way the reader is not told to apply something the
-/// image cannot take.
+/// image cannot take. A `%tprel_lo` rebased onto tp keeps its record: its
+/// immediate is still that, as GNU ld (its TPREL_I/TPREL_S) and lld say.
 #[test]
 fn emit_relocs_describes_the_relaxed_image() {
     if !tools() {
@@ -1496,12 +1497,27 @@ void _start(void){
         dump.contains("R_RISCV_JAL"),
         "no relaxed call was described as a jal:\n{dump}"
     );
-    // The tp- and gp-relative accesses relaxed, so their low parts carry no
-    // record at all.
-    for gone in ["R_RISCV_TPREL_HI20", "R_RISCV_TPREL_LO12"] {
-        assert!(
-            !dump.contains(gone),
-            "{gone} survived relaxation in --emit-relocs:\n{dump}"
+    // The tp-relative access relaxed: its high part is gone, and its low
+    // part's record describes an access off tp (x4).
+    assert!(
+        !dump.contains("R_RISCV_TPREL_HI20") && !dump.contains("R_RISCV_TPREL_ADD"),
+        "a deleted high part survived relaxation in --emit-relocs:\n{dump}"
+    );
+    let lows: Vec<&str> = dump
+        .lines()
+        .filter(|l| l.contains("R_RISCV_TPREL_LO12"))
+        .collect();
+    assert!(
+        !lows.is_empty(),
+        "the rebased %tprel_lo lost its record:\n{dump}"
+    );
+    for line in lows {
+        let at = u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap();
+        let insn = insn_at(&exe, at);
+        assert_eq!(
+            (insn >> 15) & 0x1f,
+            4,
+            "record at {at:#x} is not off tp: {insn:#010x}"
         );
     }
     // And the JAL records point at real `jal` instructions.
@@ -1894,6 +1910,59 @@ fn icf_and_relaxation_share_folded_symbol_offsets() {
                 assert_eq!(status.code(), Some(42));
                 break;
             }
+        }
+    }
+}
+
+/// Relaxation decides per file whether a symbol's `lui` can go, from every
+/// part of the file that touches it. A cold section ICF folds into another
+/// file's copy runs that copy's low part: here the kept copy's file keeps
+/// its `lui` (a `norelax` access elsewhere), so the folded file deleting its
+/// own would leave the shared `lw` reading a dead register. Folded and kept
+/// sections keep their parts unrelaxed instead.
+#[test]
+fn icf_folded_low_parts_keep_their_high_parts() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let flags = ["-march=rv64gc"];
+    let main = t.clang(
+        "icm.s",
+        ".option relax\n.text\n.globl _start\n_start:\n.option push\n.option norelax\n\
+         1: auipc gp, %pcrel_hi(__global_pointer$)\naddi gp, gp, %pcrel_lo(1b)\n.option pop\n\
+         li a5, 0\ncall f2\nli a7, 93\necall\ncall f1\ncall g1\n",
+        &flags,
+    );
+    let kept = t.clang(
+        "ic1.s",
+        ".option relax\n.text\n.globl f1\nf1:\nlui a5, %hi(X)\nj f1cold\n.globl g1\ng1:\n\
+         .option push\n.option norelax\nlui a4, %hi(X)\nlw a0, %lo(X)(a4)\n.option pop\nret\n\
+         .section .text.f1cold,\"ax\",@progbits\nf1cold:\nlw a0, %lo(X)(a5)\nret\n\
+         .section .sdata,\"aw\",@progbits\n.globl X\nX: .word 42\n",
+        &flags,
+    );
+    let folded = t.clang(
+        "ic2.s",
+        ".option relax\n.text\n.globl f2\nf2:\nlui a5, %hi(X)\nj f2cold\n\
+         .section .text.f2cold,\"ax\",@progbits\nf2cold:\nlw a0, %lo(X)(a5)\nret\n",
+        &flags,
+    );
+    let image = t.bald_ok(
+        "icf-relax",
+        &["-m", "elf64lriscv", "-static", "--icf=all"],
+        &[&main, &kept, &folded],
+    );
+    let dis = objdump(&image, "f2");
+    assert!(
+        dis.contains("lui"),
+        "f2 lost the lui its folded cold part needs:\n{dis}"
+    );
+    for qemu in ["qemu-riscv64-static", "qemu-riscv64"] {
+        if let Ok(status) = Command::new(qemu).arg(&image).status() {
+            assert_eq!(status.code(), Some(42));
+            break;
         }
     }
 }
@@ -2342,4 +2411,113 @@ fn undefined_weak_references_from_high_code_resolve_to_zero() {
             assert_eq!(status.code(), Some(0), "{status:?}");
         }
     }
+}
+
+/// A `lui` (or `lui`/`add tp`) can feed a low part in another section: a
+/// hot/cold split jumps to the cold part with the register still live. The
+/// high part may only go if every low part for the symbol, in any of the
+/// file's sections, is rewritten with it — as GNU ld relaxes them all, or,
+/// when one of them cannot be relaxed, none.
+#[test]
+fn split_low_parts_relax_with_their_high_part_or_not_at_all() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    for (name, cold_relax, relaxed) in [("split", "", true), ("pinned", ".option norelax", false)] {
+        let t = R::new();
+        let source = format!(
+            r#"
+.option relax
+.section .sdata,"aw",@progbits
+.globl var
+.p2align 2
+var: .word 41
+.section .tbss,"awT",@nobits
+.p2align 2
+.globl tv
+tv: .zero 4
+.section .text.hot,"ax",@progbits
+.globl _start
+_start:
+.option push
+.option norelax
+1: auipc gp, %pcrel_hi(__global_pointer$)
+addi gp, gp, %pcrel_lo(1b)
+.option pop
+lui a5, %hi(var)
+lw a0, %lo(var)(a5)
+lui a4, %tprel_hi(tv)
+add a4, a4, tp, %tprel_add(tv)
+lw a2, %tprel_lo(tv)(a4)
+j cold
+.section .text.unlikely,"ax",@progbits
+.globl cold
+cold:
+{cold_relax}
+lw a1, %lo(var)(a5)
+lw a3, %tprel_lo(tv)(a4)
+li a7, 93
+ecall
+"#
+        );
+        let o = t.clang(&format!("{name}.s"), &source, &["-march=rv64gc"]);
+        let exe = t.link_ok(&format!("{name}.elf"), "_start", &[&o], &[]);
+        let hot = objdump(&exe, "_start");
+        let cold = sym_addr(&exe, "cold");
+        let (var_access, tls_access) = (insn_at(&exe, cold), insn_at(&exe, cold + 4));
+        let base = |insn: u32| (insn >> 15) & 0x1f;
+        assert_eq!(hot.contains("\tlui\t"), !relaxed, "{name}:\n{hot}");
+        if relaxed {
+            let gp = sym_addr(&exe, "__global_pointer$") as i64;
+            assert_eq!(base(var_access), 3, "{name}: cold access is not off gp");
+            assert_eq!((gp + lo_i(var_access)) as u64, sym_addr(&exe, "var"));
+            assert_eq!(base(tls_access), 4, "{name}: cold access is not off tp");
+            assert_eq!(lo_i(tls_access) as u64, sym_addr(&exe, "tv"));
+        } else {
+            assert_eq!(base(var_access), 15, "{name}: cold access lost a5");
+            assert_eq!(base(tls_access), 14, "{name}: cold access lost a4");
+            assert!(hot.contains("\tadd\ta4, a4, tp"), "{name}:\n{hot}");
+        }
+    }
+}
+
+/// An object without `Tag_RISCV_stack_align` imposes no stack alignment, as
+/// in GNU ld and lld: it links beside one asking for 8 (RVE) or 32, and a
+/// `-r` of tagless objects writes no tag. Explicit values must still agree.
+#[test]
+fn a_missing_stack_alignment_attribute_imposes_none() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let object = |name: &str, attribute: &str| {
+        let source = format!("{attribute}\n.text\n.globl {name}\n{name}: ret\n");
+        t.clang(&format!("{name}.s"), &source, &["-march=rv64gc"])
+    };
+    let plain = object("plain", "");
+    let eight = object("eight", ".attribute stack_align, 8");
+    let wide = object("wide", ".attribute stack_align, 32");
+    let sixteen = object("sixteen", ".attribute stack_align, 16");
+    // GNU readelf prints `Tag_RISCV_stack_align: 8-bytes`, llvm-readelf
+    // `Description: Stack alignment is 8-bytes`.
+    let stack_align = |image: &Path| {
+        readelf_stdout(&["-A"], image)
+            .lines()
+            .find(|line| line.contains("stack_align: ") || line.contains("Stack alignment is "))
+            .map(str::to_owned)
+    };
+    for (name, other, want) in [("eight", &eight, "8-bytes"), ("wide", &wide, "32-bytes")] {
+        let exe = t.link_ok(name, "plain", &[&plain, other], &[]);
+        let found = stack_align(&exe);
+        assert!(
+            found.as_ref().is_some_and(|line| line.contains(want)),
+            "{name}: {found:?}"
+        );
+    }
+    let partial = t.link_ok("partial.o", "plain", &[&plain], &["-r"]);
+    assert_eq!(stack_align(&partial), None);
+    let (_, conflict) = t.link("conflict", "plain", &[&eight, &sixteen]);
+    assert!(!conflict.status.success(), "8 and 16 were accepted");
 }

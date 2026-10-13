@@ -27,6 +27,8 @@ pub struct DyldContext<'a> {
     /// Exported weak definitions of this image that dyld may coalesce with
     /// another image's copy: references to them are weak-bound, not rebased.
     pub weak_defs: &'a FxHashSet<NameId>,
+    /// Those of `weak_defs` bound by flat lookup instead (-flat_namespace).
+    pub interposable: &'a FxHashSet<NameId>,
 }
 
 pub struct DyldImage<'a> {
@@ -111,6 +113,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                 import_ordinals,
                 weak_imports,
                 weak_defs,
+                interposable,
             },
         image:
             DyldImage {
@@ -271,6 +274,26 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
         })? {
             push_import(name, &mut import_symbols, &mut seen_imports);
             binds.push(bind);
+        }
+        // A flat-namespace dylib's own strong exports are bound by name,
+        // not coalesced.
+        if !interposable.is_empty() {
+            let (flat, weak): (Vec<WeakBind>, Vec<WeakBind>) =
+                weak_binds.into_iter().partition(|bind| {
+                    names
+                        .find(&bind.name)
+                        .is_some_and(|n| interposable.contains(&n))
+                });
+            weak_binds = weak;
+            binds.extend(flat.into_iter().map(|bind| Bind {
+                seg: bind.seg,
+                seg_off: bind.seg_off,
+                dylib_ordinal: DylibOrdinal::from_raw(i64::from(BIND_SPECIAL_DYLIB_FLAT_LOOKUP)),
+                name: bind.name,
+                addend: bind.addend,
+                weak: false,
+                auth: bind.auth,
+            }));
         }
         binds_to_weak = !weak_binds.is_empty();
         if chained {

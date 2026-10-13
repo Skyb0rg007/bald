@@ -619,3 +619,121 @@ fn text_relocations_are_refused_without_z_notext() {
         assert!(dynamic.contains("(TEXTREL)"), "{mode}: {dynamic}");
     }
 }
+
+fn insn_at(image: &std::path::Path, address: u64) -> u32 {
+    u32::from_le_bytes(read_at_va(image, address, 4).try_into().unwrap())
+}
+
+#[test]
+fn branches_to_unresolved_weak_symbols_become_nops() {
+    // A B/BL to an undefined weak symbol with no PLT entry to stand in for
+    // it goes nowhere (AAELF64; GNU ld writes a NOP, lld a branch to the
+    // next instruction) rather than to address zero. A dynamic executable
+    // still routes the call through a PLT entry the loader may bind.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let object = t.cc(
+        "weak.s",
+        " .weak wf\n .text\n .globl _start\n_start: bl wf\n b wf\n ret\n",
+    );
+    for (name, flags) in [
+        ("static", &[][..]),
+        ("static-pie", &["-pie", "--no-dynamic-linker"][..]),
+    ] {
+        let image = t.path(name);
+        bald_ok(&image, &[&["-e", "_start"], flags].concat(), &[&object]);
+        let start = sym_addr(&image, "_start");
+        for at in [start, start + 4] {
+            assert_eq!(insn_at(&image, at), 0xd503_201f, "{name}: {at:#x}");
+        }
+    }
+    let library = t.cc("lib.s", " .text\n .globl other\nother: ret\n");
+    let shared = t.path("libother.so");
+    bald_ok(&shared, &["-shared"], &[&library]);
+    let image = t.path("pie");
+    bald_ok(
+        &image,
+        &["-pie", "-e", "_start", "--dynamic-linker", "/lib/ld.so"],
+        &[&object, &shared],
+    );
+    let dis = objdump(&image, "_start");
+    assert!(
+        dis.contains("bl\t") && dis.contains("<wf@plt>"),
+        "pie:\n{dis}"
+    );
+}
+
+#[test]
+fn adrp_to_an_unresolved_weak_symbol_addresses_its_own_page() {
+    // GNU ld and lld resolve an ADRP to an undefined weak symbol to the
+    // instruction's own page, which is in range wherever the code sits;
+    // page(0) is not from code above 4 GiB.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let object = t.cc(
+        "weakpage.s",
+        " .weak wv\n .text\n .globl _start\n_start: adrp x0, wv\n add x0, x0, :lo12:wv\n ret\n",
+    );
+    for (name, flags) in [("low", &[][..]), ("high", &["-Ttext=0x200000000"][..])] {
+        let image = t.path(name);
+        bald_ok(&image, &[&["-e", "_start"], flags].concat(), &[&object]);
+        let start = sym_addr(&image, "_start");
+        let adrp = insn_at(&image, start);
+        let pages = ((adrp >> 29) & 3) | ((adrp >> 5) & 0x7_ffff) << 2;
+        assert_eq!(pages, 0, "{name}: adrp {adrp:#x}");
+        assert_eq!((insn_at(&image, start + 4) >> 10) & 0xfff, 0, "{name}");
+    }
+}
+
+#[test]
+fn literal_loads_reach_their_target_within_a_megabyte() {
+    // `ldr x0, label` (R_AARCH64_LD_PREL_LO19, -mcmodel=tiny): a signed
+    // word offset from P in ±1 MiB. Farther or misaligned targets are
+    // refused.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let object = t.cc(
+        "lit.s",
+        " .text\n .globl _start\n_start: ldr x0, d\n ldr w1, d\n ret\n\
+         .data\n .p2align 3\n .globl d\nd: .quad 1\n",
+    );
+    let image = t.path("lit");
+    bald_ok(&image, &["-e", "_start"], &[&object]);
+    let (start, d) = (sym_addr(&image, "_start"), sym_addr(&image, "d"));
+    for at in [start, start + 4] {
+        let imm19 = i64::from((insn_at(&image, at) >> 5) & 0x7_ffff);
+        assert_eq!(at as i64 + ((imm19 << 45) >> 43), d as i64, "{at:#x}");
+    }
+    for (name, data, error) in [
+        ("far", ".zero 0x100000\n", "out of ±1MB range"),
+        ("odd", ".byte 0\n", "not 4-byte aligned"),
+    ] {
+        let object = t.cc(
+            &format!("{name}.s"),
+            &format!(
+                " .text\n .globl _start\n_start: ldr x0, d\n ret\n\
+                 .data\n .p2align 3\n{data} .globl d\nd: .quad 1\n"
+            ),
+        );
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-e", "_start", "-o"])
+            .arg(t.path(name))
+            .arg(&object)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(error),
+            "{name}: {stderr}"
+        );
+    }
+}

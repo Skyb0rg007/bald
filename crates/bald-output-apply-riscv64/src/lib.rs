@@ -124,6 +124,23 @@ fn write16(b: &mut [u8], o: usize, v: u32) {
     b[o..o + 2].copy_from_slice(&(v as u16).to_le_bytes());
 }
 
+/// Bytes a relocation's field takes at its offset, for the bounds check.
+/// A high part whose instruction relaxation deleted writes nothing; a call
+/// whose `jalr` it deleted writes only the `jal` in the `auipc`'s place.
+#[cold]
+fn width(rtype: u32, deleted: bool, jalr_deleted: impl Fn() -> bool) -> usize {
+    match rtype {
+        R_RISCV_HI20 | R_RISCV_PCREL_HI20 | R_RISCV_TPREL_HI20 if deleted => 0,
+        R_RISCV_ADD8 | R_RISCV_SUB8 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 => 1,
+        // At least one byte; the decoder checks the rest.
+        R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => 1,
+        R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP | R_RISCV_ADD16 | R_RISCV_SUB16 | R_RISCV_SET16 => 2,
+        R_RISCV_CALL | R_RISCV_CALL_PLT if jalr_deleted() => 4,
+        R_RISCV_64 | R_RISCV_ADD64 | R_RISCV_SUB64 | R_RISCV_CALL | R_RISCV_CALL_PLT => 8,
+        _ => 4,
+    }
+}
+
 /// Decode the ULEB128 at `o`, returning its value and encoded byte length.
 #[inline]
 fn read_uleb128(b: &[u8], o: usize) -> Result<(u64, usize)> {
@@ -422,7 +439,15 @@ pub fn apply_section<'link, const BE: bool>(
                 cursor.relocation(rela.r_offset)
             });
         let off = mapped as usize;
-        if off > dst.len() {
+        // Every field is at most 8 bytes: only near the end does its width
+        // matter.
+        if dst.len() < off.saturating_add(8)
+            && off
+                .checked_add(width(rtype, deleted, || {
+                    layout.deletions.deleted_at(job.section, rela.r_offset + 4)
+                }))
+                .is_none_or(|end| end > dst.len())
+        {
             bail!(
                 "{}: relocation offset {:#x} is outside its {}-byte section",
                 obj.name,

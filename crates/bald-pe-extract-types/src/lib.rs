@@ -110,7 +110,12 @@ pub struct ExtractionCache<'a> {
     /// A later library can introduce a decorated spelling not yet indexed.
     pub pending_export_mangles: bool,
     pub completed: Option<CompletedExtraction<'a>>,
+    /// `--wrap`: each archive member's bytes with its references renamed,
+    /// or `None` to keep them.
+    pub rewrite_member: Option<&'a MemberRewrite<'a>>,
 }
+
+pub type MemberRewrite<'a> = dyn Fn(&'a [u8]) -> Option<&'a [u8]> + Sync + 'a;
 
 pub struct CompletedExtraction<'a> {
     pub entry: String,

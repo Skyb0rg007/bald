@@ -158,6 +158,7 @@ pub fn assign_addresses<'link>(
             script: options.sections.script,
             gnu_unique: options.finish.gnu_unique,
             emit_relocs: options.emit_relocs,
+            linker_aliases: &resolution.linker_aliases,
         },
         &deletions,
     );
@@ -493,6 +494,7 @@ fn claim_veneers<'link>(
         if let Some(veneer) = veneers.get(name) {
             sym.st_value = veneer.st_value;
             sym.st_shndx = veneer.st_shndx;
+            sym.st_name = veneer.st_name;
             sym.st_size = veneer.st_size;
             claimed.insert(*name);
         }

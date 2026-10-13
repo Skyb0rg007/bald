@@ -107,6 +107,15 @@ pub fn plan(
     }
 }
 
+/// `-flat_namespace`: dyld finds every import by name in all images, so
+/// each binds with the flat-lookup ordinal, whichever dylib exports it.
+pub fn flatten(import_ordinal: &mut FxHashMap<NameId, DylibOrdinal>) {
+    let flat = DylibOrdinal::from_raw(i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP));
+    import_ordinal
+        .values_mut()
+        .for_each(|ordinal| *ordinal = flat);
+}
+
 /// The indices of the dylibs none of `imports` comes from.
 pub fn unused<'a>(
     count: usize,

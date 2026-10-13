@@ -157,14 +157,13 @@ pub fn validate(
     if ordered && one_segment {
         return refuse("--section-order cannot be combined with -N/-n: it builds its own segments");
     }
-    // They move segments of the built-in layout, which a script or an order
-    // replaces: a script names its own addresses (bald's SEGMENT_START
-    // always takes its default).
-    if (script || ordered) && (control.rodata_segment.is_some() || control.ldata_segment.is_some())
-    {
+    // They move segments of the built-in layout, which an order replaces. A
+    // script reads them through `SEGMENT_START("rodata-segment", ...)` and
+    // `SEGMENT_START("ldata-segment", ...)`, as GNU ld's do.
+    if ordered && (control.rodata_segment.is_some() || control.ldata_segment.is_some()) {
         return refuse(
             "-Trodata-segment and -Tldata-segment place segments of the built-in layout, \
-             which a SECTIONS command or --section-order replaces",
+             which --section-order replaces",
         );
     }
     Ok(())

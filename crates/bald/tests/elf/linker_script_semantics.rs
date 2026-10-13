@@ -396,6 +396,114 @@ fn header_only_phdrs_segments_describe_the_loaded_headers() {
     }
 }
 
+/// `:NONE` is ld's name for no segment at all: it needs no declaration,
+/// and the section it tags joins none of the declared segments.
+#[test]
+fn none_phdr_puts_a_section_in_no_segment() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let exe = link_ok(
+        &t,
+        "none",
+        "PHDRS { text PT_LOAD FILEHDR PHDRS FLAGS(5); data PT_LOAD FLAGS(6); }\n\
+         SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } :text\n\
+         . = ALIGN(0x1000); .data : { *(.data) } :data .bss : { *(.bss) }\n\
+         .comment 0 : { *(.comment) } :NONE }\n",
+        &[],
+    );
+    let phdrs = readelf_ok(&["-lW"], &exe);
+    let loads: Vec<&str> = phdrs
+        .lines()
+        .filter(|l| l.trim_start().starts_with("LOAD"))
+        .collect();
+    assert_eq!(loads.len(), 2, "{phdrs}");
+    assert!(phdrs.contains("01     .data .bss"), "{phdrs}");
+}
+
+/// A `:phdr` on a section that comes out empty still says where the
+/// sections after it go, and an orphan with nothing in it (the empty
+/// `.data` and `.bss` every `as` object carries) joins no segment: GNU ld
+/// drops both sections and keeps the assignment.
+#[test]
+fn empty_sections_keep_declared_segments_intact() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let exe = link_ok(
+        &t,
+        "empty",
+        "PHDRS { text PT_LOAD FILEHDR PHDRS; data PT_LOAD; }\n\
+         SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text*) } :text\n\
+         .rodata : { *(.rodata*) } . = ALIGN(0x1000); .empty : { *(.nothing) } :data\n\
+         .data : { *(.data) } .bss : { *(.bss) } }\n",
+        &[],
+    );
+    let phdrs = readelf_ok(&["-lW"], &exe);
+    assert!(phdrs.contains("00     .text .rodata \n"), "{phdrs}");
+    assert!(phdrs.contains("01     .data .bss \n"), "{phdrs}");
+    let mut t = TestDir::new();
+    t.compile(
+        "t.s",
+        ".globl _start\n_start: ret\n.section .tdata,\"awT\"\n.long 5\n",
+        &[],
+    );
+    let exe = link_ok(
+        &t,
+        "tls",
+        "PHDRS { text PT_LOAD FILEHDR PHDRS; data PT_LOAD; tls PT_TLS; }\n\
+         SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text*) } :text\n\
+         . = ALIGN(0x1000); .tdata : { *(.tdata) } :data :tls }\n",
+        &[],
+    );
+    let phdrs = readelf_ok(&["-lW"], &exe);
+    let line = |kind: &str| {
+        let mut line = phdrs.lines().filter(|l| l.trim_start().starts_with(kind));
+        line.next_back()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+    };
+    let (tls, data) = (line("TLS"), line("LOAD"));
+    assert_eq!((tls[4], tls[5]), ("0x000004", "0x000004"), "{phdrs}");
+    assert_eq!(
+        (data[4], data[5], data[6]),
+        ("0x000004", "0x000004", "RW"),
+        "{phdrs}"
+    );
+}
+
+/// `-Trodata-segment=` and `-Tldata-segment=` are what a script's
+/// `SEGMENT_START("rodata-segment", ...)` and `("ldata-segment", ...)`
+/// read, as in GNU ld.
+#[test]
+fn segment_options_reach_a_scripts_segment_start() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let script = "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) }\n\
+         x_seg = SEGMENT_START(\"rodata-segment\", 0x111000);\n\
+         y_seg = SEGMENT_START(\"ldata-segment\", 0x222000); .data : { *(.data) } }\n";
+    for (name, args, want) in [
+        ("defaults", &[][..], [0x111000, 0x222000]),
+        (
+            "given",
+            &["-Trodata-segment=0x500000", "-Tldata-segment=0x600000"],
+            [0x500000, 0x600000],
+        ),
+    ] {
+        let exe = link_ok(&t, name, script, args);
+        let got = ["x_seg", "y_seg"].map(|symbol| symbol_value(&exe, symbol).unwrap());
+        assert_eq!(got, want, "{name}");
+    }
+}
+
 /// The command line's addresses reach a script's layout as they do ld's:
 /// `-Ttext=`/`-Tdata=`/`-Tbss=` place their section over the script's own
 /// address, `-Ttext-segment=` is what `SEGMENT_START("text-segment", ...)`
@@ -833,6 +941,56 @@ fn defsym_expressions_keep_what_they_read_under_gc_sections() {
     assert_ne!(sym(&exe, "kept"), 0);
     assert_eq!(sym_entry(&exe, "y"), (sym(&exe, "aliased"), false));
     assert_ne!(sym(&exe, "aliased"), 0);
+}
+
+/// A `--defsym` alias may name a symbol the linker makes, which nothing
+/// else references, as GNU ld allows: `__start_`/`__stop_` markers,
+/// `__ehdr_start`, `_end` and the like, through another alias too. Under
+/// `--gc-sections` the marker keeps the sections it bounds, as an alias
+/// keeps what it reads.
+#[test]
+fn defsym_aliases_name_linker_made_symbols() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "m.s",
+        ".text\n.globl _start\n_start: ret\n\
+         .section foo,\"aw\"\n.quad 1\n.quad 2\n.data\n.quad 3\n.bss\n.zero 8\n",
+        &[],
+    );
+    let names = [
+        ("a", "__start_foo"),
+        ("b", "__stop_foo"),
+        ("c", "_end"),
+        ("d", "__ehdr_start"),
+        ("e", "etext"),
+        ("f", "__bss_start"),
+        ("g", "_edata"),
+        ("h", "a"),
+    ];
+    let defsyms: Vec<String> = (names.iter())
+        .map(|(alias, target)| format!("--defsym={alias}={target}"))
+        .collect();
+    for gc in [false, true] {
+        let mut args: Vec<&str> = defsyms.iter().map(String::as_str).collect();
+        if gc {
+            args.push("--gc-sections");
+        }
+        let exe = t.link_ok(&args);
+        let secs = section_table(&exe);
+        let foo = secs.iter().find(|s| s.0 == "foo").expect("foo kept");
+        assert_eq!(sym(&exe, "a"), foo.1, "gc={gc}");
+        assert_eq!(sym(&exe, "b"), foo.1 + 16, "gc={gc}");
+        for (alias, target) in names {
+            assert_eq!(
+                sym(&exe, alias),
+                sym(&exe, target),
+                "gc={gc}: {alias}={target}"
+            );
+        }
+    }
 }
 
 /// A MEMORY region may start where an earlier one ends, as in ld and lld.
@@ -2668,6 +2826,54 @@ fn discarded_local_references_in_live_inputs_remain_errors() {
         .unwrap();
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("defined in discarded section"));
+}
+
+/// A live reference to a global whose section `/DISCARD/` removed is an
+/// error, as in GNU ld and lld, not a silent address zero.
+#[test]
+fn script_discarded_global_definitions_refuse_live_references() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let caller = t.obj(
+        "discard-global-caller.s",
+        ".section .text.s,\"ax\"\n.globl _start\n_start: call g\n",
+        &[],
+    );
+    let callee = t.obj(
+        "discard-global-callee.s",
+        ".section .text.g,\"ax\"\n.globl g\ng: ret\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "discard-global.ld",
+        "SECTIONS { /DISCARD/ : { *discard-global-callee.o(*) } .text : { *(.text*) } }",
+    );
+    // --noinhibit-exec reports the reference and writes the output anyway,
+    // as GNU ld does.
+    for noinhibit in [false, true] {
+        let output = t.path(&format!("discard-global-{noinhibit}.out"));
+        let result = std::process::Command::new(bald_test_support_base::bald_executable())
+            .arg("-T")
+            .arg(&script)
+            .arg(&caller)
+            .arg(&callee)
+            .args(noinhibit.then_some("--noinhibit-exec"))
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.success(), noinhibit);
+        assert_eq!(output.exists(), noinhibit);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("`g' referenced in section `.text.s'")
+                && stderr.contains("defined in discarded section `.text.g'"),
+            "{stderr}"
+        );
+    }
 }
 
 #[test]

@@ -10,6 +10,7 @@ fn sections(pattern: &str) -> Sections {
         common: false,
         keep: false,
         sort: SortKind::None,
+        sort_none: false,
         file_sort: FileSort::None,
         want_flags: 0,
         reject_flags: 0,
@@ -17,7 +18,7 @@ fn sections(pattern: &str) -> Sections {
     Sections::from_parsed(
         vec![Command::Discard(vec![spec])],
         vec![(false, SortKind::None, FileSort::None)],
-        None,
+        Vec::new(),
         vec![],
         vec![],
         vec![],

@@ -49,6 +49,9 @@ pub fn resolve<'a>(
     let mut warnings = Vec::new();
     enum Definition<'a> {
         Input(&'a [u8], Def, usize),
+        /// A definition in a COMDAT that /OPT:REF collected: never chosen,
+        /// but still a duplicate of any other definition.
+        Collected(&'a [u8]),
         Absolute(&'a [u8], u64),
         Error(anyhow::Error),
     }
@@ -84,6 +87,9 @@ pub fn resolve<'a>(
                     break;
                 };
                 if placement.dropped {
+                    if placement.collected && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
+                        events.push(Definition::Collected(object.symbol_name(symbol)));
+                    }
                     continue;
                 }
                 let rva = prepared.outsecs[placement.out.index()].rva
@@ -132,16 +138,24 @@ pub fn resolve<'a>(
                 return (None, publics);
             }
             let duplicate = events.iter().enumerate().find_map(|(index, event)| {
-                if let Definition::Input(name, _, symbol_index) = event {
-                    let first = definitions
-                        .get(name)
-                        .expect("every input definition was indexed");
-                    if !first.is_source(object_index, *symbol_index) {
-                        return Some((index, first.source_object().unwrap()));
+                match event {
+                    Definition::Input(name, _, symbol_index) => {
+                        let first = definitions
+                            .get(name)
+                            .expect("every input definition was indexed");
+                        if !first.is_source(object_index, *symbol_index) {
+                            return Some((index, first.source_object().unwrap()));
+                        }
+                        if collect_publics {
+                            publics.push(*symbol_index);
+                        }
                     }
-                    if collect_publics {
-                        publics.push(*symbol_index);
+                    Definition::Collected(name) => {
+                        if let Some(first) = definitions.get(name) {
+                            return Some((index, first.source_object().unwrap()));
+                        }
                     }
+                    _ => {}
                 }
                 None
             });
@@ -181,7 +195,17 @@ pub fn resolve<'a>(
                         local[symbol_index] = NO_RVA;
                     }
                 }
-                Definition::Input(name, _, _) => {
+                Definition::Collected(name) if allow_multiple_definition => {
+                    if warn_multiple && let Some(first) = definitions.get(name) {
+                        warnings.push(format!(
+                            "duplicate symbol `{}` defined in {} and {}",
+                            String::from_utf8_lossy(name),
+                            objects[first.source_object().unwrap()].name,
+                            objects[object_index].name
+                        ));
+                    }
+                }
+                Definition::Input(name, _, _) | Definition::Collected(name) => {
                     if let Some((index, first)) = duplicates[object_index].0
                         && event_index == index
                     {

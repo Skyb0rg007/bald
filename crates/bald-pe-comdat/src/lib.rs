@@ -277,6 +277,7 @@ fn merge_comdat(
     mut candidate: ComdatWinner,
     objects: &[CoffObject],
     info: &[Vec<Option<Comdat>>],
+    mingw: bool,
 ) -> Result<()> {
     // ANY retains the first definition without inspecting either contribution.
     // Avoid chasing section metadata for the common duplicate-template case.
@@ -302,6 +303,18 @@ fn merge_comdat(
     ) {
         previous.selection = IMAGE_COMDAT_SELECT_LARGEST;
         candidate.selection = IMAGE_COMDAT_SELECT_LARGEST;
+    }
+    // GCC marks typeinfo SAME_SIZE where clang writes ANY. lld in MinGW mode
+    // merges the two as ANY, and GNU ld never compares selections.
+    if mingw
+        && matches!(
+            (previous.selection, candidate.selection),
+            (IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_SAME_SIZE)
+                | (IMAGE_COMDAT_SELECT_SAME_SIZE, IMAGE_COMDAT_SELECT_ANY)
+        )
+    {
+        previous.selection = IMAGE_COMDAT_SELECT_ANY;
+        return Ok(());
     }
     if previous.selection != candidate.selection {
         bail!(
@@ -360,10 +373,12 @@ fn merge_comdat(
 /// Select every leader before output placement. This is necessarily a
 /// separate pass: IMAGE_COMDAT_SELECT_LARGEST may replace an earlier input,
 /// and all associative sections must follow the final winner rather than the
-/// first candidate encountered.
+/// first candidate encountered. `mingw` (a GNU-style link) merges ANY with
+/// SAME_SIZE as lld's MinGW mode does; lld-link refuses the mix.
 pub fn select_comdats(
     objects: &[CoffObject],
     info: &[Vec<Option<Comdat>>],
+    mingw: bool,
 ) -> Result<Vec<Vec<bool>>> {
     let mut kept: Vec<Vec<bool>> = info
         .par_iter()
@@ -400,7 +415,7 @@ pub fn select_comdats(
     // are merged concurrently. Preserve the earliest input-order diagnostic.
     let error = std::sync::Mutex::new(None::<((usize, usize), anyhow::Error)>);
     let winners = names::NameMap::from_groups(&groups, |previous, candidate| {
-        if let Err(failure) = merge_comdat(previous, candidate, objects, info) {
+        if let Err(failure) = merge_comdat(previous, candidate, objects, info, mingw) {
             let position = (
                 candidate.input.object().index(),
                 candidate.input.section().index(),
@@ -595,7 +610,7 @@ mod comdat_key_tests {
             assert_eq!(key, b".pdata$x");
         }
         assert_eq!(
-            select_comdats(&objects, &roles).unwrap(),
+            select_comdats(&objects, &roles, false).unwrap(),
             [vec![true, true], vec![true, false], vec![false, false]]
         );
     }
@@ -620,9 +635,31 @@ mod comdat_key_tests {
                 .map(|(i, bytes)| CoffObject::parse(format!("mixed-{i}"), bytes).unwrap())
                 .collect();
             let roles: Vec<_> = objects.iter().map(|o| comdat_info(o).unwrap()).collect();
-            let kept = select_comdats(&objects, &roles).unwrap();
+            let kept = select_comdats(&objects, &roles, false).unwrap();
             assert_eq!(kept.iter().position(|sections| sections[0]), Some(winner));
             assert_eq!(kept.iter().filter(|sections| sections[0]).count(), 1);
+        }
+    }
+
+    #[test]
+    fn mingw_merges_any_with_same_size_and_lld_link_refuses_it() {
+        let any = IMAGE_COMDAT_SELECT_ANY;
+        let same = IMAGE_COMDAT_SELECT_SAME_SIZE;
+        for cases in [[same, any, same], [any, same, same]] {
+            let bytes: Vec<_> = cases
+                .iter()
+                .map(|&selection| object_bytes(b"typeinfo", selection, &[0x90; 4]))
+                .collect();
+            let objects: Vec<_> = bytes
+                .iter()
+                .enumerate()
+                .map(|(i, bytes)| CoffObject::parse(format!("ti-{i}"), bytes).unwrap())
+                .collect();
+            let roles: Vec<_> = objects.iter().map(|o| comdat_info(o).unwrap()).collect();
+            let kept = select_comdats(&objects, &roles, true).unwrap();
+            assert_eq!(kept.iter().position(|sections| sections[0]), Some(0));
+            let error = select_comdats(&objects, &roles, false).unwrap_err();
+            assert!(error.to_string().contains("conflicting COMDAT selection"));
         }
     }
 }

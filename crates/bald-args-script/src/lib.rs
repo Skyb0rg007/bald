@@ -16,6 +16,16 @@ fn chroot<'p, P: AsRef<Path> + ?Sized>(
     bald_chroot::resolve(root, path.as_ref())
 }
 
+/// Whether `-R PATH` names a `--just-symbols` file: ld's rule is one stat,
+/// an existing file is, anything else is an rpath. The answer folds into
+/// `aux_hash`, so creating or removing the file must not reuse a relink
+/// that took the other meaning.
+pub fn r_is_just_symbols(root: Option<&Path>, path: &str, aux_hash: &mut u64) -> bool {
+    let file = chroot(root, path).is_file();
+    *aux_hash = aux_hash.rotate_left(13) ^ fnv1a(path.as_bytes()) ^ u64::from(file);
+    file
+}
+
 pub fn read_symbol_list(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,
@@ -68,6 +78,8 @@ pub fn read_remap_file(
 
 pub struct LinkerScriptState<'a, 'arg> {
     pub sections: &'a mut Option<bald_script_sections::Sections>,
+    /// The INSERT scripts `sections` came from, which another joins.
+    pub insert_text: &'a mut bald_args_state::InsertScripts,
     pub entry: &'a mut Option<String>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
     pub aux_hash: &'a mut u64,
@@ -160,9 +172,15 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         .unwrap_or(Path::new("."))
         .to_path_buf();
     let dirs = state.lib_dirs.clone();
-    let included = std::cell::RefCell::new(Vec::<u64>::new());
+    // Read again with a later script, an earlier script's INCLUDEs take the
+    // text found next to it: `replay` serves those, in the order read.
+    let replay = std::cell::RefCell::new(Vec::<String>::new().into_iter());
+    let texts = std::cell::RefCell::new(Vec::<String>::new());
     let included_files = std::cell::RefCell::new(Vec::<PathBuf>::new());
     let load = |name: &str| -> bald_error::Result<String> {
+        if let Some(text) = replay.borrow_mut().next() {
+            return Ok(text);
+        }
         let direct = dir.join(name);
         let found = if chroot(root, &direct).exists() {
             direct
@@ -176,19 +194,49 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         let text = std::fs::read_to_string(chroot(root, &found))
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
             .with_kind(ErrorKind::Environment)?;
-        included.borrow_mut().push(fnv1a(text.as_bytes()));
+        texts.borrow_mut().push(text.clone());
         Ok(text)
     };
-    let script = bald_script::parse_linking(&text, Some(&load), state.linker_version)
+    let mut script = bald_script::parse_linking(&text, Some(&load), state.linker_version)
         .with_context(|| format!("failed to parse linker script {path}"))?;
-    state.aux_files.extend(included_files.into_inner());
-    for h in included.into_inner() {
-        *state.aux_hash = state.aux_hash.rotate_left(9) ^ h;
+    let mut includes = texts.take();
+    state.aux_files.extend(included_files.take());
+    for text in &includes {
+        *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
+    }
+    let inserting = |sections: &bald_script_sections::Sections| {
+        sections
+            .insert()
+            .is_some_and(|insert| !insert.section.is_empty())
+    };
+    let mut text = text;
+    let full = script.sections.as_ref().is_some_and(|new| !inserting(new));
+    if !state.insert_text.text.is_empty()
+        && state.sections.as_ref().is_some_and(inserting)
+        && script.sections.is_some()
+    {
+        // GNU ld applies each script's INSERTs in turn: the scripts read
+        // as one, each INSERT moving the commands since the last, into
+        // the built-in layout or into the SECTIONS of a script after them.
+        let earlier = std::mem::take(state.insert_text);
+        text = format!("{}\n{text}", earlier.text);
+        includes = [earlier.includes, includes].concat();
+        *replay.borrow_mut() = includes.clone().into_iter();
+        let joined = bald_script::parse_linking(&text, Some(&load), state.linker_version)
+            .with_context(|| format!("failed to parse linker script {path}"))?;
+        script.sections = joined.sections;
+        if full && let Some(sections) = script.sections.as_mut() {
+            splice_inserts(sections).with_context(|| format!("linker script {path}"))?;
+        }
+        *state.sections = None;
     }
     let has_sections = script.sections.is_some();
     if let Some(new) = script.sections {
         if state.sections.is_some() {
             bail!("{path}: a second linker script with a SECTIONS command");
+        }
+        if inserting(&new) {
+            *state.insert_text = bald_args_state::InsertScripts { text, includes };
         }
         *state.sections = Some(new);
     }
@@ -226,6 +274,59 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         (false, false) => ScriptInputs::WholeScript,
         (true, false) => ScriptInputs::Entries(script.inputs),
     })
+}
+
+/// Move each INSERT's commands into the SECTIONS of the script after
+/// them, which `sections` holds from the last INSERT on, as GNU ld does.
+fn splice_inserts(sections: &mut Sections) -> Result<()> {
+    let inserts = std::mem::take(&mut sections.inserts);
+    let mut moved = std::mem::take(&mut sections.commands);
+    let mut base = moved.split_off(inserts.last().map_or(0, |insert| insert.end));
+    let mut moved = moved.into_iter();
+    let mut start = 0;
+    for insert in &inserts {
+        let group: Vec<Command> = moved.by_ref().take(insert.end - start).collect();
+        start = insert.end;
+        let at = insert_position(&base, insert)?;
+        base.splice(at..at, group);
+    }
+    sections.replace_commands(base);
+    Ok(())
+}
+
+/// Where GNU ld puts an INSERT's commands: after the named description, or
+/// after the one before it for BEFORE; past the symbol assignments there,
+/// but ahead of a `.` assignment, which positions what follows it.
+fn insert_position(commands: &[Command], insert: &bald_script_decls::Insert) -> Result<usize> {
+    let output = |command: &Command| matches!(command, Command::Output(_) | Command::Discard(_));
+    let named =
+        |command: &Command| matches!(command, Command::Output(os) if os.name == insert.section);
+    let Some(found) = commands.iter().position(named) else {
+        bail!("{} not found for insert", insert.section);
+    };
+    let (from, mut ignore_dot) = match insert.after {
+        true => (found + 1, false),
+        false => match commands[..found].iter().rposition(output) {
+            Some(before) => (before + 1, false),
+            // Before the first description: past the `.` assignment that
+            // starts the script, which GNU ld's walk passes over.
+            None => (0, true),
+        },
+    };
+    let mut dot = None;
+    for (at, command) in commands.iter().enumerate().skip(from) {
+        match command {
+            Command::Assign(assign) if dot.is_none() && assign.is_dot() => {
+                if !ignore_dot {
+                    dot = Some(at);
+                }
+                ignore_dot = false;
+            }
+            Command::Assign(_) | Command::Assert(..) => {}
+            Command::Output(_) | Command::Discard(_) => return Ok(dot.unwrap_or(at)),
+        }
+    }
+    Ok(commands.len())
 }
 
 /// Turn a script's INPUT/GROUP entries into inputs. A `-lfoo` entry searches
@@ -302,12 +403,9 @@ pub fn load_dynamic_list(
         .with_context(|| format!("cannot read dynamic list {path}"))?;
     // The null-link fast path must relink when the content changes.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
-    let patterns =
-        bald_version_script::DynamicList::parse_file(&text).with_context(|| path.to_string())?;
-    let list = list.get_or_insert_with(Default::default);
-    for pattern in patterns {
-        list.add(pattern);
-    }
+    list.get_or_insert_with(Default::default)
+        .add_file(&text)
+        .with_context(|| path.to_string())?;
     Ok(())
 }
 
@@ -377,7 +475,7 @@ pub fn ordered_defsym_assignments(
         *sections = Some(Sections::from_parsed(
             Vec::new(),
             Vec::new(),
-            None,
+            Vec::new(),
             vec![],
             vec![],
             vec![],
@@ -456,8 +554,9 @@ fn append_assignments(sections: &mut Option<Sections>, assigns: Vec<Assign>) -> 
         let insert = bald_script_decls::Insert {
             after: true,
             section: String::new(),
+            end: 0,
         };
-        Sections::from_parsed(Vec::new(), Vec::new(), Some(insert), vec![], vec![], vec![])
+        Sections::from_parsed(Vec::new(), Vec::new(), vec![insert], vec![], vec![], vec![])
     });
     let ids = sections.commands.iter().flat_map(|command| match command {
         Command::Assign(assign) => vec![assign.id.get()],
@@ -551,7 +650,12 @@ pub fn apply_implicit_scripts(
     if append_assignments(&mut sections, assigns) {
         elf.script.defsyms_only = true;
         let starts = &elf.layout.section_start;
-        set_address_overrides(sections.as_mut().unwrap(), starts, common.image_base);
+        set_address_overrides(
+            sections.as_mut().unwrap(),
+            starts,
+            common.image_base,
+            &elf.layout.control,
+        );
     }
     elf.script.script_sections = sections.map(std::sync::Arc::new);
     Ok(())
@@ -586,13 +690,20 @@ fn replace_layout(
         layout = wrapped.unwrap_or_else(|| unreachable!());
     }
     elf.script.defsyms_only = false;
-    if layout.insert.is_none() && only_adds_sections(&layout) {
-        layout.insert = Some(bald_script_decls::Insert {
+    if layout.inserts.is_empty() && only_adds_sections(&layout) {
+        layout.inserts.push(bald_script_decls::Insert {
             after: true,
             section: String::new(),
+            end: layout.commands.len(),
         });
     }
-    set_address_overrides(&mut layout, &elf.layout.section_start, common.image_base);
+    let control = &elf.layout.control;
+    set_address_overrides(
+        &mut layout,
+        &elf.layout.section_start,
+        common.image_base,
+        control,
+    );
     if elf.linking.orphan_handling == bald_args_elf::OrphanHandling::Discard {
         layout.set_discard_orphans();
     }
@@ -626,15 +737,48 @@ fn only_adds_sections(layout: &Sections) -> bool {
         })
 }
 
+/// Load the files the `-T` script's input descriptions name literally.
+pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) {
+    let Some(sections) =
+        (state.script.script_sections.as_mut()).filter(|_| !state.script.defsyms_only)
+    else {
+        return;
+    };
+    let position = state
+        .input
+        .named_file_position((state.script.script_position).unwrap_or(state.input.inputs.len()));
+    let search = NamedFileSearch {
+        lib_dirs: &state.input.lib_dirs,
+        sysroot: state.elf_link.sysroot.as_deref(),
+        root: state.common.chroot.as_deref(),
+    };
+    load_named_files_first(
+        position,
+        sections,
+        &mut state.input.inputs,
+        search,
+        &mut state.common.aux_hash,
+    );
+}
+
 /// ld loads the inputs in its statement walk's order: a `-T` script ahead
 /// of some inputs (`position` of them) loads the files its specs name
-/// before them.
-pub fn load_named_files_first(
+/// before them. A named file the command line does not give at all is
+/// loaded there too, found as ld finds it: as named, then in each library
+/// directory (the spec then selects the file by the path found). Which
+/// candidate the search found, if any, folds into `aux_hash`: creating or
+/// removing a file earlier on that path changes the link, so the relink
+/// cache must not reuse the old output. A name found nowhere is loaded as
+/// named, so the link fails on it as ld's does.
+fn load_named_files_first(
     position: NamedFilePosition,
-    sections: &Sections,
+    sections: &mut Sections,
     inputs: &mut Vec<Input<'_>>,
+    search: NamedFileSearch<'_>,
+    aux_hash: &mut u64,
 ) {
     let mut next = position.index;
+    let mut found_elsewhere = Vec::new();
     for name in sections.named_files() {
         let found = inputs.iter().position(
             |input| matches!(&input.kind, InputKind::File(path) if path.as_ref() == name),
@@ -647,11 +791,31 @@ pub fn load_named_files_first(
                 let input = inputs.remove(found);
                 inputs.insert(next, input);
             }
+        } else if found_elsewhere.iter().any(|(named, _)| named == name) {
+            // Found by an earlier spec's search.
+            continue;
         } else {
+            let found = std::iter::once(PathBuf::from(name))
+                .chain(search.lib_dirs.iter().map(|dir| {
+                    bald_args_values::expand_sysroot_path(dir, search.sysroot).join(name)
+                }))
+                .find(|path| chroot(search.root, path).is_file());
+            let resolution = found
+                .as_deref()
+                .map_or(0, |path| fnv1a(path.as_os_str().as_encoded_bytes()) | 1);
+            *aux_hash = aux_hash.rotate_left(11) ^ fnv1a(name.as_bytes()) ^ resolution;
+            let path = match found {
+                Some(path) if path.as_os_str() != name => {
+                    let path = path.to_string_lossy().into_owned();
+                    found_elsewhere.push((name.to_owned(), path.clone()));
+                    path
+                }
+                _ => name.to_owned(),
+            };
             inputs.insert(
                 next,
                 Input {
-                    kind: InputKind::File(name.to_owned().into()),
+                    kind: InputKind::File(path.into()),
                     direct: false,
                     as_needed: position.as_needed,
                     whole_archive: position.whole_archive,
@@ -664,20 +828,68 @@ pub fn load_named_files_first(
         }
         next += 1;
     }
+    for (name, path) in found_elsewhere {
+        retarget_named_file(sections, &name, &path);
+    }
+}
+
+/// Where a script-named file not on the command line is searched for.
+#[derive(Clone, Copy)]
+struct NamedFileSearch<'a> {
+    lib_dirs: &'a [PathBuf],
+    sysroot: Option<&'a Path>,
+    root: Option<&'a Path>,
+}
+
+/// ld's spec names the input statement it created for `name`, whichever
+/// path the search opened it by; bald's selectors match the opened path.
+fn retarget_named_file(sections: &mut Sections, name: &str, path: &str) {
+    let mut retarget = |spec: &mut bald_script_sections::InputSpec| {
+        if spec.file.named_file() == Some(name) {
+            spec.file.rename_named_file(path);
+        }
+    };
+    for command in &mut sections.commands {
+        match command {
+            Command::Discard(specs) => specs.iter_mut().for_each(&mut retarget),
+            Command::Output(output) => (output.body.iter_mut()).for_each(|item| {
+                if let SecCommand::Input(spec) = item {
+                    retarget(spec);
+                }
+            }),
+            _ => {}
+        }
+    }
+}
+
+/// The whole command line's addresses, for the script it ended with.
+pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
+    if let Some(sections) = state.script.script_sections.as_mut() {
+        let starts = &state.elf_layout.section_start;
+        let control = &state.elf_layout.control;
+        set_address_overrides(sections, starts, state.common.image_base, control);
+    }
 }
 
 /// `-Ttext=` and its kin place their section in a script's layout too, as
 /// ld's address statements do, and name a segment `SEGMENT_START` reads;
-/// `-Ttext-segment=` is that segment for "text-segment".
+/// `-Ttext-segment=` is that segment for "text-segment", and
+/// `-Trodata-segment=`/`-Tldata-segment=` for theirs.
 pub fn set_address_overrides(
     sections: &mut bald_script_sections::Sections,
     starts: &[(String, u64)],
     image_base: Option<u64>,
+    control: &bald_layout_control::LayoutControl,
 ) {
+    let named = [
+        ("text-segment", image_base),
+        ("rodata-segment", control.rodata_segment),
+        ("ldata-segment", control.ldata_segment),
+    ];
     let segments = (starts.iter())
         .filter(|(name, _)| matches!(name.as_str(), ".text" | ".data" | ".bss"))
         .map(|(name, address)| (name[1..].to_string(), *address))
-        .chain(image_base.map(|address| ("text-segment".to_string(), address)))
+        .chain((named.into_iter()).filter_map(|(name, address)| Some((name.to_string(), address?))))
         .collect();
     sections.set_overrides(bald_script_decls::AddressOverrides {
         sections: starts.to_vec(),

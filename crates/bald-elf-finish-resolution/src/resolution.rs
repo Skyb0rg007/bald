@@ -6,7 +6,6 @@ use bald_resolve_run as resolve_run;
 use bald_resolve_types as resolve_types;
 use bald_script_expr::Assign;
 use bald_script_sections::{Command, SecCommand, Sections};
-use bald_timing::Timer;
 use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -38,6 +37,7 @@ pub struct GcOptions<'a> {
     pub entry: &'a str,
     pub keep_exported: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
     /// `-z start-stop-gc`: no `__start_`/`__stop_` GC roots.
     pub start_stop_gc: bool,
     pub print_collected_sections: bool,
@@ -61,7 +61,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub resolve: ResolveOptions<'a>,
     pub gc: GcOptions<'a>,
     pub pre_layout: PreLayoutOptions<'a>,
-    pub timer: &'a mut Timer,
+    pub timer: &'a mut bald_timing::Timer,
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub undefined: &'a [String],
@@ -176,6 +176,7 @@ pub fn run<'link>(
                     script_reads: &script_reads,
                     phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
                     version_script: gc.version_script,
+                    allow_multiple_definitions: resolve.allow_multiple_definitions,
                 },
             )?;
             bald_script_rejected::install(rejected, &mut result);
@@ -346,8 +347,8 @@ pub fn run<'link>(
             (resolution, None)
         }
     };
-    if gc.enabled && gc.start_stop_gc {
-        unbracket_collected(files, &discarded, &mut resolution);
+    if gc.enabled {
+        bald_gc_start_stop::unbracket_collected(files, &discarded, &mut resolution);
     }
     if gc.enabled && resolution.has_common {
         bald_elf_common_policy::collect(
@@ -372,6 +373,14 @@ pub fn run<'link>(
             &mut resolution,
         )?;
     }
+    bald_elf_section_edits::check_script_discarded_references(
+        diagnostics,
+        resolve.undef_action == UndefAction::ReportOnly,
+        resolve.script.filter(|_| !resolve.relocatable),
+        files,
+        &discarded,
+        &resolution,
+    )?;
     resolve_run::diagnose_live_undefined(
         diagnostics,
         &mut resolution,
@@ -476,32 +485,6 @@ fn script_reads(sections: &Sections) -> resolve_run::ScriptReads<'_> {
     reads
 }
 
-fn unbracket_collected(
-    files: &[FileRef<'_>],
-    discarded: &[Option<Vec<bool>>],
-    resolution: &mut resolve_types::Resolution<'_>,
-) {
-    for index in resolution.start_stop_defined.clone() {
-        let global = &resolution.globals[index.index()];
-        let Some(target) = resolve_types::start_stop_target(global.name) else {
-            continue;
-        };
-        if !matches!(global.def, resolve_types::Definition::LinkerDefined) {
-            continue;
-        }
-        let live = files.iter().enumerate().any(|(fi, obj)| {
-            obj.sections.iter().enumerate().any(|(si, shdr)| {
-                shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0
-                    && obj.section_name(shdr) == target
-                    && !discarded[fi].as_ref().is_some_and(|mask| mask[si])
-            })
-        });
-        if !live {
-            resolution.globals[index.index()].def = resolve_types::Definition::WeakUndef;
-        }
-    }
-}
-
 /// The global each name input shared libraries reference or define
 /// resolves to: their regular definitions an executable exports, and so
 /// keeps. Empty when the link keeps every export anyway or has no shared
@@ -537,6 +520,7 @@ fn gc_inputs<'a, 'link>(
         keep_exported: options.keep_exported,
         dynamic_globals,
         version_script: options.version_script,
+        dynamic_list: options.dynamic_list,
         start_stop_gc: options.start_stop_gc,
         script: options.script,
     }

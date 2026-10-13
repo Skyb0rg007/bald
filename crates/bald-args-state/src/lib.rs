@@ -180,7 +180,8 @@ pub struct CommonState {
     pub repro: bool,
     pub init: Option<String>,
     pub map_file: Option<PathBuf>,
-    pub trace: bool,
+    /// How many times `-t` was given.
+    pub trace: u8,
     pub image_base: Option<u64>,
     pub entry_explicit: bool,
     /// `--thumb-entry=SYM`: the entry is SYM, entered in Thumb state.
@@ -197,6 +198,7 @@ pub struct ElfLayoutState {
     pub gc_sections: bool,
     pub static_mode: bool,
     pub dynamic_linker: String,
+    pub dynamic_linker_given: bool,
     pub pie: bool,
     pub build_id: Option<BuildId>,
     pub package_metadata: Option<String>,
@@ -252,6 +254,20 @@ pub struct ElfLinkState {
 }
 
 impl ElfLinkState {
+    /// `--unresolved-symbols=MODE` also decides shared libraries' references,
+    /// replacing an earlier `--(no-)allow-shlib-undefined`, as in GNU ld.
+    pub fn set_unresolved(&mut self, mode: Unresolved) {
+        self.unresolved = mode;
+        self.allow_shlib_undefined = mode.ignores_shared_libs();
+    }
+
+    /// `--(no-)allow-shlib-undefined`, replacing the shared-library half of
+    /// an earlier `--unresolved-symbols=MODE`.
+    pub fn set_allow_shlib_undefined(&mut self, allow: bool) {
+        self.allow_shlib_undefined = allow;
+        self.unresolved = self.unresolved.with_shlib_undefined(allow);
+    }
+
     /// GNU ld's -shared makes unresolved symbols ignored unless a policy was
     /// given, and a later -pie or -no-pie makes an executable that keeps it;
     /// -z defs is a policy too.
@@ -342,6 +358,18 @@ pub struct ScriptState {
     pub script_position: Option<usize>,
     /// `script_sections` holds only `--defsym` expressions, no `-T` script.
     pub defsyms_only: bool,
+    /// The `-T` scripts behind `script_sections` when they INSERT: a
+    /// further script is read as their continuation.
+    pub insert_text: InsertScripts,
+}
+
+/// The text of the INSERT scripts read so far, and of the files they
+/// INCLUDE in the order they were read: read again with a later script,
+/// each INCLUDE takes the text its own script found.
+#[derive(Default)]
+pub struct InsertScripts {
+    pub text: String,
+    pub includes: Vec<String>,
 }
 
 pub struct OptimizationState {
@@ -409,7 +437,7 @@ impl Default for CommonState {
             repro: false,
             init: None,
             map_file: None,
-            trace: false,
+            trace: 0,
             image_base: None,
             entry_explicit: false,
             thumb_entry: false,
@@ -427,6 +455,7 @@ impl Default for ElfLayoutState {
             gc_sections: false,
             static_mode: false,
             dynamic_linker: String::from("/lib64/ld-linux-x86-64.so.2"),
+            dynamic_linker_given: false,
             pie: false,
             build_id: None,
             package_metadata: None,

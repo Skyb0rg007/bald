@@ -2,7 +2,6 @@
 
 mod parallel;
 mod serial;
-mod zero_to_bss;
 
 use anyhow::Result;
 use bald_input_storage::LinkStorage;
@@ -187,7 +186,7 @@ pub fn bin_core<'link>(
     }?;
     // A script places sections itself; its output sections stay whole.
     if opts.zero_to_bss && opts.script.is_none() {
-        zero_to_bss::split_nobits(&mut core, files, deletions);
+        bald_layout_zero_to_bss::split_nobits(&mut core, files, deletions);
     }
     Ok(core)
 }

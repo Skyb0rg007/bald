@@ -17,6 +17,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-pe-definition = { path = "../bald-pe-definition" }
 bald-pe-dll-import = { path = "../bald-pe-dll-import" }
+bald-pe-command-symbols = { path = "../bald-pe-command-symbols" }
 bald-pe-driver-directives = { path = "../bald-pe-driver-directives" }
 bald-pe-driver-extract = { path = "../bald-pe-driver-extract" }
 bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }

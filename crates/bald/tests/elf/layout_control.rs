@@ -714,6 +714,97 @@ fn a_named_section_below_the_image_carries_the_headers() {
     }
 }
 
+/// `-Ttext` with nothing ahead of the code: its LOAD carries the headers on
+/// the page below it, as GNU ld maps them, where they stayed at the
+/// unmapped image base that `__ehdr_start` named. A static image's GOT
+/// follows the moved text with the writable data, as in GNU ld's layout,
+/// rather than stay at the base out of the code's reach.
+#[test]
+fn text_placed_with_nothing_ahead_maps_the_headers_below_it() {
+    if !x86_64_host() {
+        return;
+    }
+    // With a GOT, and without one, which leaves only the text to place.
+    for load in [
+        "movq d@GOTPCREL(%rip), %rax\nmovl (%rax), %edi",
+        "movl $40, %edi",
+    ] {
+        let mut t = TestDir::new();
+        t.compile(
+            "start.s",
+            &format!(
+                ".text\n.globl _start\n_start:\n{load}\n\
+                 leaq __ehdr_start(%rip), %rcx\n\
+                 movzbl 1(%rcx), %ecx\n\
+                 subl $67, %ecx\n\
+                 addl %ecx, %edi\n\
+                 movl $60, %eax\n\
+                 syscall\n\
+                 .data\n.globl d\nd: .long 40\n"
+            ),
+            &[],
+        );
+        let exe = t.link_ok(&["-static", "-Ttext=0x2000000", "--no-relax"]);
+        assert_eq!(run(&exe).status.code(), Some(42), "{load}");
+        let l = assert_loads_apart(&exe);
+        assert_eq!((l[0].offset, l[0].vaddr), (0, 0x1ff_f000), "{l:#x?}");
+        assert_eq!(sym_addr(&exe, "__ehdr_start"), 0x1ff_f000);
+        if load.contains("GOT") {
+            assert!(section(&exe, ".got").addr > 0x200_0000);
+        }
+    }
+}
+
+/// The headers below such a `-Ttext` follow GNU ld in each mode: under
+/// `-z separate-code` (x86's default) a read-only LOAD of their own on the
+/// page below the code, which they used to share with it; with
+/// `-z noseparate-code`, the code's; under -N/-n (multiboot kernels, boot
+/// sectors) none at all, where a LOAD at 0xff000 used to map them.
+#[test]
+fn headers_below_a_placed_text_follow_the_separation_mode() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "start.s",
+        ".text\n.globl _start\n_start:\nmovl $42, %edi\nmovl $60, %eax\nsyscall\n\
+         .data\n.long 1\n",
+        &[],
+    );
+    let exe = t.link_ok(&["-static", "-Ttext=0x500000"]);
+    assert_eq!(run(&exe).status.code(), Some(42));
+    let l = assert_loads_apart(&exe);
+    assert_eq!(
+        (l[0].flags.as_str(), l[0].vaddr, l[0].offset),
+        ("R", 0x4f_f000, 0)
+    );
+    assert!(l[0].filesz < PAGE, "{l:#x?}");
+    assert_eq!(
+        (l[1].flags.as_str(), l[1].vaddr),
+        ("RE", 0x50_0000),
+        "{l:#x?}"
+    );
+
+    let exe = t.link_ok(&["-static", "-z", "noseparate-code", "-Ttext=0x500000"]);
+    let l = loads(&exe);
+    assert_eq!(
+        (l[0].flags.as_str(), l[0].vaddr, l[0].offset),
+        ("RE", 0x4f_f000, 0)
+    );
+
+    for magic in ["-N", "-n"] {
+        let exe = t.link_ok(&["-static", magic, "-Ttext=0x100000"]);
+        let l = loads(&exe);
+        assert_eq!(l[0].vaddr, 0x10_0000, "{magic}: {l:#x?}");
+        assert!(0 < l[0].offset && l[0].offset < PAGE, "{magic}: {l:#x?}");
+        assert!(
+            l.iter().all(|load| load.vaddr >= 0x10_0000),
+            "{magic}: {l:#x?}"
+        );
+    }
+}
+
 /// A PIE's `-Ttext=0x1000` leaves no room below the text for the headers
 /// and what precedes it: the text's LOAD carries the headers from address 0
 /// and the rest follows the image, as lld lays it out, where the two LOADs

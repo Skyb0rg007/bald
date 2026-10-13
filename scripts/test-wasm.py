@@ -129,6 +129,43 @@ def wasm_sections(data):
         pos += size
 
 
+def memory_limits(path, imported):
+    """Return ``(flags, minimum, maximum, page exponent)`` of the module's memory."""
+    for kind, payload in wasm_sections(path.read_bytes()):
+        if kind != (2 if imported else 5):
+            continue
+        count, pos = read_leb(payload, 0)
+        for _ in range(count if imported else 0):
+            for _ in range(2):
+                length, pos = read_leb(payload, pos)
+                pos += length
+            kind = payload[pos]
+            pos += 1
+            if kind == 2:
+                break
+            if kind == 1:
+                flags, pos = read_leb(payload, pos + 1)
+                for _ in range(2 if flags & 1 else 1):
+                    _, pos = read_leb(payload, pos)
+            elif kind in (0, 4):
+                _, pos = read_leb(payload, pos + (kind == 4))
+            elif kind == 3:
+                pos += 2
+            else:
+                raise AssertionError(kind)
+        else:
+            if imported:
+                break
+        flags, pos = read_leb(payload, pos)
+        minimum, pos = read_leb(payload, pos)
+        maximum = read_leb(payload, pos)[0] if flags & 1 else None
+        if flags & 1:
+            pos = read_leb(payload, pos)[1]
+        exponent = read_leb(payload, pos)[0] if flags & 8 else 16
+        return flags, minimum, maximum, exponent
+    raise AssertionError('missing memory')
+
+
 class WasmTests(unittest.TestCase):
     def setUp(self):
         self.node_flags = []
@@ -869,6 +906,26 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         self.assertIn('-fPIC',result.stderr)
         self.assertEqual(out.read_bytes(),b'previous')
 
+    def test_shared_memory_layout_options_match_wasm_ld(self):
+        # wasm-ld applies memory limits and the initial heap to the memory a
+        # shared library imports and accepts the stack and table options the
+        # loader makes moot, but neither PIC mode can export the table.
+        obj = self.obj('shared_layout', 'int value = 42; int get(void) { return value; }', '-fPIC')
+        for flags in [[], ['--max-memory=131072'], ['--initial-memory=131072'],
+                      ['--initial-memory=131072', '--max-memory=196608'], ['-z', 'stack-size=131072'],
+                      ['--stack-first'], ['--initial-heap=131072'],
+                      ['--initial-heap=131072', '--max-memory=196608'], ['--growable-table']]:
+            limits = [memory_limits(self.link([obj], '--shared', '--export=get', *flags, linker=linker), True)
+                      for linker in (BINARY, LLD)]
+            self.assertEqual(limits[0], limits[1], flags)
+            if flags[:1] == ['--initial-heap=131072']:
+                # The heap follows the data's page.
+                self.assertEqual(limits[0][1], 3, flags)
+        for mode in ['--shared', '--pie']:
+            for linker in (BINARY, LLD):
+                p = run(linker, mode, '--no-entry', '--export-table', obj, '-o', self.dir/'table.wasm', ok=False)
+                self.assertIn('-shared/-pie is incompatible with --export-table', p.stderr, (mode, linker))
+
     def dependency_names(self, path, subsection=2):
         raw=path.read_bytes();pos=9
         def leb():
@@ -1177,6 +1234,54 @@ end_function
             for strip, count in [('--strip-debug',1),('--strip-all',0)]:
                 out=self.link([obj],'--export=_Z3fooi',strip,linker=linker)
                 self.assertEqual(self.execute(out,"WebAssembly.Module.customSections(m,'name').length"),count)
+
+    def function_names(self, path):
+        """Return the function subsection of the module's name section."""
+        for kind, payload in wasm_sections(path.read_bytes()):
+            length, pos = read_leb(payload, 0)
+            if kind != 0 or payload[pos:pos + length] != b'name':
+                continue
+            pos += length
+            while pos < len(payload):
+                subsection = payload[pos]
+                size, pos = read_leb(payload, pos + 1)
+                end = pos + size
+                if subsection == 1:
+                    names = {}
+                    count, pos = read_leb(payload, pos)
+                    for _ in range(count):
+                        index, pos = read_leb(payload, pos)
+                        length, pos = read_leb(payload, pos)
+                        names[index] = payload[pos:pos + length].decode()
+                        pos += length
+                    return names
+                pos = end
+        return {}
+
+    def test_display_names_demangle_only_mangled_symbols(self):
+        # Like wasm-ld, only `_Z` names are demangled: `f` and `St` are also
+        # Itanium type codes, not `float` and `std`. An imported function is
+        # named after its symbol rather than its import name, and the `main`
+        # that takes arguments is shown as `main` even with --no-demangle.
+        obj = self.obj('display_names', '''
+__attribute__((import_module("m"), import_name("realname"))) int alias(int);
+__attribute__((noinline)) int i(int x) { return x + 1; }
+__attribute__((noinline)) int f(int x) { return x * 3; }
+__attribute__((noinline)) int Pc(int x) { return x * 5; }
+__attribute__((noinline)) int St(int x) { return x * 7; }
+int main(int argc, char **argv) { return i(argc) + f(2) + Pc(3) + St(4) + alias(argc); }''')
+        expected = {'alias', 'i', 'f', 'Pc', 'St', 'main'}
+        for flags in ([], ['--no-demangle']):
+            names = {}
+            for linker in (BINARY, LLD):
+                out = self.link([obj], '--export=__main_argc_argv', *flags, linker=linker)
+                names[linker] = self.function_names(out)
+                self.assertEqual(set(names[linker].values()), expected, (linker, flags))
+            self.assertEqual(names[BINARY], names[LLD], flags)
+            map_file = self.dir / 'display-names.map'
+            self.link([obj], '--export=__main_argc_argv', f'--Map={map_file}', *flags)
+            symbols = set(re.findall(r':\((\w+)\)$', map_file.read_text(), re.M))
+            self.assertLessEqual(expected - {'alias'}, symbols, flags)
 
     def test_exception_reference_function_type(self):
         def section(kind,body):return bytes([kind,len(body)])+body
@@ -1597,6 +1702,20 @@ helper:
         run(AR, 'rcs', archive, d, c, b)
         self.compare([a, archive], ['--export=result'], 'e.result()', 42)
 
+    def test_undefined_option_extracts_without_rooting(self):
+        # As in wasm-ld, -u NAME extracts the archive member that defines
+        # NAME but does not keep NAME alive for garbage collection.
+        caller = self.obj('u_caller', 'int result(void) { return 42; }')
+        member = self.obj('u_member', 'int helper(void) { return 7; } '
+            '__attribute__((export_name("extracted"))) int extracted(void) { return 21; }')
+        archive = self.dir/'u.a'
+        run(AR, 'rcs', archive, member)
+        for inputs in ([caller, archive], [caller, member]):
+            for linker in (BINARY, LLD):
+                out = self.link(inputs, '--export=result', '-u', 'helper', linker=linker)
+                self.assertEqual(self.execute(out, '[e.result(), e.extracted()]'), [42, 21], (linker, inputs))
+                self.assertNotIn('helper', self.function_names(out).values(), (linker, inputs))
+
     def test_archive_member_order_with_multiple_unresolved_symbols(self):
         caller = self.obj('caller', 'extern int a(void),b(void),chosen(void); int result(void){return a()+b()+chosen();}')
         a = self.obj('first', '__attribute__((weak,noinline)) int chosen(void){return 21;} int a(void){return 21;}')
@@ -1665,6 +1784,38 @@ helper:
             out = self.link([a], '--export=result', '--unresolved-symbols=ignore-all', linker=linker)
             self.assertEqual(self.function_imports(out), [], linker)
 
+    def test_import_attributes_are_per_symbol(self):
+        # Like wasm-ld, every reference to a function shares its one import,
+        # so conflicting import modules or names are errors rather than
+        # separate imports.
+        def importer(name, attributes, export, symbol='foo'):
+            return self.obj(name, f'{attributes} int {symbol}(int); '
+                f'__attribute__((export_name("{export}"))) int {export}(void) {{ return {symbol}(1); }}')
+        m1x = importer('m1x', '__attribute__((import_module("m1"), import_name("x")))', 'a')
+        m2x = importer('m2x', '__attribute__((import_module("m2"), import_name("x")))', 'b')
+        m1y = importer('m1y', '__attribute__((import_module("m1"), import_name("y")))', 'b')
+        plain = importer('plain', '', 'b')
+        for inputs, message in [([m1x, m2x], 'import module mismatch for symbol: foo'),
+                                ([m2x, m1x], 'import module mismatch for symbol: foo'),
+                                ([m1x, m1y], 'import name mismatch for symbol: foo'),
+                                ([m1x, plain], 'import module mismatch for symbol: foo')]:
+            for linker in (BINARY, LLD):
+                p = run(linker, '--no-entry', '--allow-undefined', *inputs, '-o', self.dir/'mismatch.wasm', ok=False)
+                self.assertNotEqual(p.returncode, 0, (linker, inputs))
+                self.assertIn(message, p.stderr, (linker, inputs))
+        # A reference without an explicit name takes the one given elsewhere.
+        # Symbols share an import only when its module, name and type agree.
+        module_only = importer('m1only', '__attribute__((import_module("m1")))', 'b')
+        same = importer('same', '__attribute__((import_module("m1"), import_name("x")))', 'c', 'bar')
+        wide = self.obj('wide', '__attribute__((import_module("m1"), import_name("x"))) long long baz(long long); '
+            '__attribute__((export_name("d"))) int d(void) { return baz(1); }')
+        for inputs in ([module_only, m1x, same, wide], [m1x, module_only, same, wide]):
+            for linker in (BINARY, LLD):
+                out = self.link(inputs, '--allow-undefined', linker=linker)
+                self.assertEqual(self.function_imports(out), ['m1.x', 'm1.x'], (linker, inputs))
+                names = self.function_names(out)
+                self.assertEqual(sorted([names[0], names[1]]), ['baz', 'foo'], (linker, inputs))
+
     def test_pic_ignore_all_imports_undefined_functions(self):
         # A loader may still supply an ignored function, so PIC links import
         # it rather than linking a trap.
@@ -1727,34 +1878,6 @@ helper:
                         [42,['hello']])
 
     def test_custom_memory_page_size(self):
-        def memory_limits(path, imported):
-            b=path.read_bytes();p=8
-            def u():
-                nonlocal p
-                n=shift=0
-                while True:
-                    v=b[p];p+=1;n|=(v&127)<<shift
-                    if v<128:return n
-                    shift+=7
-            def string():
-                nonlocal p
-                n=u();v=b[p:p+n];p+=n;return v
-            while p<len(b):
-                section=b[p];p+=1;n=u();end=p+n
-                if section==(2 if imported else 5):
-                    count=u()
-                    if imported:
-                        for _ in range(count):
-                            string();string();kind=b[p];p+=1
-                            if kind==2:break
-                            if kind==0:u()
-                            elif kind==3:p+=2
-                            else:raise AssertionError(kind)
-                    flags=u();minimum=u();maximum=u() if flags&1 else None
-                    exponent=u() if flags&8 else 16
-                    return flags,minimum,maximum,exponent
-                p=end
-            raise AssertionError('missing memory')
         for wide in [False,True]:
             obj=self.obj('small_pages','int result(void){return 42;}',*(['--target=wasm64'] if wide else []))
             for linker in [BINARY]+([LLD] if '--page-size' in run(LLD,'--help').stdout else []):
@@ -1799,6 +1922,57 @@ helper:
         out=self.link([obj],'--export=result','--shared-memory','--initial-memory=17179869184')
         self.assertEqual(run(NODE,*MEMORY64_NODE_FLAGS,'-e',
             'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',out).stdout.strip(),'true')
+
+    def test_memory_layout_diagnostics_match_wasm_ld(self):
+        # The memory options are validated as wasm-ld validates them,
+        # including the initial heap's alignment, with its diagnostics.
+        obj = self.obj('memory_layout', 'int value = 5; int result(void) { return value; }')
+        for flags in [['--initial-heap=1000'], ['--initial-heap=4294967296'],
+                      ['--initial-heap=65536', '--max-memory=131072'],
+                      ['--initial-memory=1000'], ['--initial-memory=65536'],
+                      ['--initial-memory=8589934592'], ['--max-memory=1000'],
+                      ['--max-memory=65536'], ['--max-memory=8589934592'],
+                      ['--initial-memory=196608', '--max-memory=131072'],
+                      ['--global-base=2000', '--stack-first'], ['-z', 'stack-size=100']]:
+            first = {}
+            for linker in (BINARY, LLD):
+                p = run(linker, '--no-entry', '--export=result', *flags, obj, '-o', self.dir/'layout.wasm', ok=False)
+                self.assertNotEqual(p.returncode, 0, (linker, flags))
+                # The first diagnostic, without the tool and severity prefix.
+                first[linker] = re.sub(r'^\S+: (error[^:]*: )?', '', p.stderr.splitlines()[0])
+            self.assertEqual(first[BINARY], first[LLD], flags)
+        for mode, input_flags in [('--pie', ['-fPIC']), ('--shared', ['-fPIC'])]:
+            pic = self.obj('memory_layout_pic', 'int value = 5; int result(void) { return value; }', *input_flags)
+            for linker in (BINARY, LLD):
+                p = run(linker, mode, '--no-entry', '--initial-heap=1000', pic, '-o', self.dir/'layout.wasm', ok=False)
+                self.assertIn('initial heap must be 65536-byte aligned', p.stderr, (mode, linker))
+
+    def test_zero_global_base_is_the_default(self):
+        # wasm-ld treats --global-base=0 as unset: data starts at 1024, or
+        # after the stack with --stack-first.
+        obj = self.obj('zero_global_base', 'int x = 5; int *address(void) { return &x; }')
+        for flags, expected in [(['--global-base=0'], 1024),
+                                (['--global-base=0', '--stack-first'], 65536)]:
+            self.compare([obj], ['--export=address', *flags], 'e.address()', expected)
+
+    def test_zero_memory_sizes_are_unset(self):
+        # wasm-ld treats a zero initial or maximum memory as unset.
+        obj = self.obj('zero_memory', 'int value = 5; int result(void) { return value; }')
+        limits = [memory_limits(self.link([obj], '--export=result', '--initial-memory=0', '--max-memory=0',
+                                          linker=linker), False) for linker in (BINARY, LLD)]
+        self.assertEqual(limits, [(0, 2, None, 16)] * 2)
+
+    def test_fixed_memory_rejects_a_maximum(self):
+        # wasm-ld 19 added --no-growable-memory (18 lacks it) and rejects a
+        # --max-memory beside it instead of picking one of the two.
+        obj = self.obj('fixed_memory', 'int result(void) { return 42; }')
+        linkers = [BINARY] + ([LLD] if '--no-growable-memory' in run(LLD, '--help').stdout else [])
+        for linker in linkers:
+            p = run(linker, '--no-entry', '--no-growable-memory', '--max-memory=131072', obj,
+                    '-o', self.dir/'fixed.wasm', ok=False)
+            self.assertIn('--max-memory is incompatible with --no-growable-memory', p.stderr, linker)
+            out = self.link([obj], '--no-growable-memory', '--initial-memory=131072', linker=linker)
+            self.assertEqual(memory_limits(out, False), (1, 2, 2, 16), linker)
 
     def test_build_ids(self):
         import hashlib
@@ -2597,6 +2771,12 @@ process.exitCode = wasi.start(instance);'''
     def test_weak_undefined_function_and_data(self):
         a = self.obj('a', '__attribute__((weak)) extern int absent(void); __attribute__((weak)) extern int data; int result(void) { return (absent ? absent() : 21) + (&data ? data : 21); }')
         self.compare([a], ['--export=result'], 'e.result()', 42)
+        # wasm-ld defines the weak function as a hidden stub, so --export
+        # finds it but exports nothing; undefined data is still an error.
+        self.compare([a], ['--export=result', '--export=absent'], 'Object.keys(e).sort()', ['memory', 'result'])
+        for linker in (BINARY, LLD):
+            p = run(linker, '--no-entry', '--export=data', a, '-o', self.dir/'weak-data.wasm', ok=False)
+            self.assertNotEqual(p.returncode, 0, linker)
 
     def test_cpp_comdat_groups(self):
         objects = []
@@ -3837,8 +4017,11 @@ delta:
             partial = self.dir/'export_alias.partial.o'
             run(BINARY,'-r',obj,provider,'-o',partial)
             for inputs in [[obj,provider],[partial]]:
+                # Like wasm-ld, --export=result adds no export for the
+                # object itself: the function is exported under its explicit
+                # names alone. The partial link keeps `result` apart.
                 out = self.link(inputs, '--export=result')
-                self.assertEqual(self.execute(out, f'[e.result(),...Array.from({{length:{count}}},(_,i)=>e["explicit_alias"+i]())]'), [42]+[77]*count)
+                self.assertEqual(self.execute(out, f'["result" in e,...Array.from({{length:{count}}},(_,i)=>e["explicit_alias"+i]())]'), [inputs == [partial]]+[77]*count)
 
     def test_local_no_strip_retention_policy(self):
         def functions(path):
@@ -4044,6 +4227,98 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
         p = run(BINARY, '--no-entry', a, b, '-o', self.dir/'bad.wasm', ok=False)
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('conflicting export name', p.stderr)
+
+    def test_export_name_replaces_the_symbol_name(self):
+        # wasm-ld exports a function with an export name under that name
+        # alone, so two functions can swap names.
+        a = self.obj('renamed', '__attribute__((export_name("pretty"))) int ugly(void) { return 7; }'
+                     '__attribute__((export_name("b"))) int a(void) { return 1; }'
+                     '__attribute__((export_name("a"))) int b(void) { return 2; }')
+        self.compare([a], [], '[Object.keys(e).sort(), e.pretty(), e.a(), e.b()]',
+                     [['a', 'b', 'memory', 'pretty'], 7, 2, 1])
+
+    def test_export_name_replaces_the_symbol_name_named_by_export_flags(self):
+        # --export, --export-if-defined and --export-all do not export it
+        # under its symbol name either.
+        a = self.obj('renamed_flags', '__attribute__((export_name("pretty"))) int ugly(void) { return 7; }'
+                     'int other(void) { return 2; }')
+        for flags in (['--export=ugly'], ['--export-if-defined=ugly'], ['--export-all']):
+            self.compare([a], flags, '[Object.keys(e).includes("ugly"), e.pretty()]', [False, 7])
+
+    def test_exports_name_the_stack_pointer_and_table(self):
+        # wasm-ld 18 always defines a non-PIC __stack_pointer, used or not,
+        # and __indirect_function_table when the module has a table.
+        framed = self.obj('sp_framed', 'int f(int i) { volatile char b[64]; b[i] = i; return b[i]; }'
+                          'int (*fp)(int) = f; int g(void) { return fp(3); }')
+        leaf = self.obj('sp_leaf', 'int f(int x) { return x + 1; }')
+        js = ('console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module('
+              'require("fs").readFileSync(process.argv[1]))).map(e => e.name + ":" + e.kind).sort()))')
+        names = ['__stack_pointer', '__indirect_function_table']
+        for obj in [framed, leaf]:
+            for option in ['--export', '--export-if-defined']:
+                flags = ['--export=f', *(f'{option}={name}' for name in names)]
+                seen = []
+                for linker in [BINARY, LLD]:
+                    out = self.dir/'exports.wasm'
+                    p = run(linker, '--no-entry', *flags, obj, '-o', out, ok=False)
+                    seen.append(json.loads(run(NODE, '-e', js, out).stdout) if p.returncode == 0 else None)
+                self.assertEqual(seen[0], seen[1], (obj.name, option))
+                self.assertEqual(seen[0] is None, obj == leaf and option == '--export')
+                if seen[0] is not None:
+                    self.assertIn('__stack_pointer:global', seen[0])
+
+    def test_reactor_initialize_keeps_constructors_hidden(self):
+        # wasm-ld exports __wasm_call_ctors only when asked, even when code
+        # (a reactor's _initialize) calls it.
+        reactor = self.obj('reactor', 'int n; __attribute__((constructor)) static void init(void) { n += 1; }'
+                           'extern void __wasm_call_ctors(void);'
+                           'void _initialize(void) { __wasm_call_ctors(); } int get(void) { return n; }')
+        for extra in [[], ['--export=__wasm_call_ctors']]:
+            self.compare([reactor], ['--export=get', '--export=_initialize', *extra],
+                         '[Object.keys(e).sort(), (e._initialize(), e.get())]',
+                         [sorted(['_initialize', 'get', 'memory',
+                                  *(['__wasm_call_ctors'] if extra else [])]), 1])
+
+    def test_missing_export_follows_the_unresolved_symbol_policy(self):
+        # wasm-ld 18 leaves out a missing --export under --allow-undefined,
+        # ignore-all or import-dynamic, warns under
+        # --warn-unresolved-symbols and fails otherwise.
+        a = self.obj('missing_export', 'int f(int x) { return x + 1; }')
+        for flags, linked in [
+            (['--allow-undefined'], True),
+            (['--allow-undefined', '--unresolved-symbols=report-all'], True),
+            (['--unresolved-symbols=ignore-all'], True),
+            (['--unresolved-symbols=import-dynamic'], True),
+            (['--warn-unresolved-symbols'], True),
+            (['--import-undefined'], False),
+            ([], False),
+        ]:
+            for linker in [BINARY, LLD]:
+                out = self.dir/'missing.wasm'
+                p = run(linker, '--no-entry', '--export=f', '--export=absent', *flags, a, '-o', out, ok=False)
+                self.assertEqual(p.returncode == 0, linked, (flags, linker, p.stderr))
+                if linked:
+                    self.assertEqual(self.execute(out, '["f" in e, "absent" in e]'), [True, False], flags)
+                    self.assertEqual('--warn-unresolved-symbols' in flags, 'absent' in p.stderr, (flags, linker))
+
+    def test_debug_frame_base_names_the_stack_pointer(self):
+        # Every function's frame base names __stack_pointer, including one
+        # from an object whose code never uses the stack: that reference is
+        # not live, but must not fall back to its addend (global 0) when
+        # the stack pointer is another global, here a PIC import after the
+        # base globals.
+        leaf = self.obj('fb_leaf', 'int g; int leaf(void) { return g + 1; }', '-g', '-fPIC')
+        framed = self.obj('fb_framed', 'int frame(int i) { volatile char b[64]; b[i] = i; return b[i]; }',
+                          '-g', '-fPIC')
+        out = self.link([leaf, framed], '--shared', '--export-all')
+        imports = json.loads(run(NODE, '-e', 'console.log(JSON.stringify(WebAssembly.Module.imports('
+                                 'new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))'
+                                 ').filter(i => i.kind == "global").map(i => i.name)))', out).stdout)
+        stack_pointer = imports.index('__stack_pointer')
+        self.assertNotEqual(stack_pointer, 0)
+        bases = re.findall(r'DW_AT_frame_base\s+\(DW_OP_WASM_location 0x3 (0x[0-9a-f]+)',
+                           run('llvm-dwarfdump', '--debug-info', out).stdout)
+        self.assertEqual([int(base, 16) for base in bases], [stack_pointer] * 2)
 
     def test_memory64_data_function_pointers_and_stack(self):
         self.node_flags = MEMORY64_NODE_FLAGS
@@ -4300,7 +4575,7 @@ console.log(JSON.stringify([i?[i.module,i.name]:null,e?e.name:null]));''',out).s
 
     def test_invalid_options_and_memory(self):
         a = self.obj('a', 'int result(void) { return 42; }')
-        for flag in ('--as-needed', '--initial-memory=1', '--max-memory=0', '--initial-memory=65536', '--global-base=4294967296', '--max-memory=4295032832'):
+        for flag in ('--as-needed', '--initial-memory=1', '--initial-memory=65536', '--global-base=4294967296', '--max-memory=4295032832'):
             p = run(BINARY, '--no-entry', '--export=result', flag, a, '-o', self.dir/'bad.wasm', ok=False)
             self.assertNotEqual(p.returncode, 0)
             self.assertNotIn('panicked', p.stderr)

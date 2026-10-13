@@ -316,6 +316,7 @@ fn link_inner(
         explicit_dylibs,
         lto_objects,
         missing_autolinks,
+        foreign_objects,
     } = load(
         input_context,
         LoadRequest {
@@ -334,6 +335,9 @@ fn link_inner(
         &mut |phase| timer.phase(phase),
     )?;
 
+    for warning in foreign_objects {
+        diagnostics.warn(format_args!("{warning}"));
+    }
     for path in duplicate_archives {
         diagnostics.warn(format_args!("duplicate library: {}", path.display()));
     }
@@ -364,6 +368,7 @@ fn link_inner(
             .with_context(|| format!("cannot write -object_path_lto {}", path.display()))?;
     }
 
+    bald_macho_coalesce::merge_objc_image_info(&mut objects).map_err(anyhow::Error::msg)?;
     // A partial link does not bind against dylibs and has a separate writer.
     if relocatable {
         if explicit_dylibs > 0 {
@@ -371,6 +376,11 @@ fn link_inner(
                 "-r ignores dynamic libraries on the command line"
             ));
         }
+        bald_macho_rel::hide_unexported(
+            &mut objects,
+            macho_args.exported_symbols.as_deref(),
+            macho_args.unexported_symbols.as_deref(),
+        );
         let image = bald_macho_rel::build(
             &mut objects,
             macho_args.platform_version,

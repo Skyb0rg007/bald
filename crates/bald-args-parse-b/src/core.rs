@@ -74,9 +74,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // The default: locals are kept unless -X/-x says otherwise.
         "--discard-none" => {}
         // ld's other spelling for --dynamic-linker.
-        "-I" => state.elf_layout.dynamic_linker = next("-I")?.to_string(),
+        "-I" => {
+            state.elf_layout.dynamic_linker = next("-I")?.to_string();
+            state.elf_layout.dynamic_linker_given = true;
+        }
         s if s.starts_with("-I") && s.len() > 2 => {
-            state.elf_layout.dynamic_linker = s[2..].to_string()
+            state.elf_layout.dynamic_linker = s[2..].to_string();
+            state.elf_layout.dynamic_linker_given = true;
         }
         // The format this link would write. bald takes the architecture
         // from the objects, which are not open yet, so this is the
@@ -177,8 +181,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--no-incremental" | "--incremental-full" => state.elf_link.incremental = false,
         "-Map" | "--Map" => state.common.map_file = Some(PathBuf::from(next(arg)?)),
         "-M" | "--print-map" => state.diagnostics.print_map = true,
-        // ld64 and GNU ld both spell "name each input as it is read" -t.
-        "-t" | "--trace" => state.common.trace = true,
+        // ld64 and GNU ld both spell "name each input as it is read" -t;
+        // GNU ld names the archive members it extracts too under -t -t.
+        "-t" | "--trace" => state.common.trace = state.common.trace.saturating_add(1),
         // ld64: name the symbol that pulled each archive member in.
         "-why_load" | "-whyload" => state.macho.why_load = true,
         "-r" | "--relocatable" | "-i" => state.common.relocatable = true,
@@ -187,7 +192,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-plugin" => state.elf_link.plugin = Some(next("-plugin")?.to_string()),
         "--sysroot" => state.elf_link.sysroot = Some(PathBuf::from(next(arg)?)),
         "-dynamic-linker" | "--dynamic-linker" => {
-            state.elf_layout.dynamic_linker = next(arg)?.to_string()
+            state.elf_layout.dynamic_linker = next(arg)?.to_string();
+            state.elf_layout.dynamic_linker_given = true;
         }
         // Relaxation, on by default on riscv64 and off everywhere else
         // because nothing else relaxes.

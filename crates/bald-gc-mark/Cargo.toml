@@ -13,6 +13,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 rayon.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-gc-pre = { path = "../bald-gc-pre" }
+bald-gc-start-stop = { path = "../bald-gc-start-stop" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

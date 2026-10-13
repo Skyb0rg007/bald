@@ -3,9 +3,10 @@
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER};
+use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER, STT_OBJECT};
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
+use bald_gc_start_stop::StartStop;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
@@ -242,20 +243,48 @@ fn dynamic_reference_roots(
 ) -> Vec<InputSectionId> {
     globals
         .par_iter()
-        .filter_map(|&global| {
-            let g = &resolution.globals[global?.index()];
-            let Definition::Section(r) = g.def else {
-                return None;
-            };
-            if !matches!(g.visibility(), 0 | 3) {
-                return None;
-            }
-            let obj = &files[r.file.index()];
-            let si = obj.sym_real_section(r.sym.index())?;
-            (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0)
-                .then_some(InputSectionId::new(r.file, si))
-        })
+        .filter_map(|&global| export_root(files, &resolution.globals[global?.index()], None))
         .collect()
+}
+
+/// An executable also exports what `--dynamic-list` and
+/// `--export-dynamic-symbol` name (data, for `--dynamic-list-data`), so
+/// GNU ld and lld keep those definitions too. Scanned only when one is given.
+fn dynamic_list_roots(
+    files: &[FileRef],
+    resolution: &Resolution,
+    list: &bald_version_script::DynamicList,
+) -> Vec<InputSectionId> {
+    resolution
+        .globals
+        .par_iter()
+        .filter_map(|g| export_root(files, g, Some(list)))
+        .collect()
+}
+
+/// The allocated section of a default/protected definition, if `list` (when
+/// given) names it.
+fn export_root(
+    files: &[FileRef],
+    g: &bald_resolve_types::Global,
+    list: Option<&bald_version_script::DynamicList>,
+) -> Option<InputSectionId> {
+    let Definition::Section(r) = g.def else {
+        return None;
+    };
+    if !matches!(g.visibility(), 0 | 3) {
+        return None;
+    }
+    let obj = &files[r.file.index()];
+    if let Some(list) = list {
+        let is_data = obj.symbols.get(r.sym.index())?.sym_type() == STT_OBJECT;
+        if !list.matches(g.name, is_data) {
+            return None;
+        }
+    }
+    let si = obj.sym_real_section(r.sym.index())?;
+    (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0)
+        .then_some(InputSectionId::new(r.file, si))
 }
 
 /// Mark state carried across the staged (resolve-overlapped) gc:
@@ -267,6 +296,7 @@ pub struct GcEarly<'link> {
     live: Live,
     worklist: Vec<InputSectionId>,
     targets: Vec<&'link [GcTarget]>,
+    rings: Vec<Vec<u32>>,
     fdes: ArmedFdes,
 }
 
@@ -302,10 +332,16 @@ const _: [(); 8] = [(); std::mem::size_of::<GcTarget>()];
 struct GcGraphView<'a, 'link> {
     files: &'a [GcFileEdges<'link>],
     targets: &'a [&'link [GcTarget]],
+    rings: &'a [Vec<u32>],
 }
 
 impl<'a, 'link> GcGraphView<'a, 'link> {
-    fn new(pre: &'a GcPre<'link>, targets: &'a [&'link [GcTarget]], files: &[FileRef]) -> Self {
+    fn new(
+        pre: &'a GcPre<'link>,
+        targets: &'a [&'link [GcTarget]],
+        rings: &'a [Vec<u32>],
+        files: &[FileRef],
+    ) -> Self {
         assert_eq!(pre.per_file.len(), files.len());
         assert_eq!(targets.len(), files.len());
         for (graph, file) in pre.per_file.iter().zip(files) {
@@ -314,6 +350,7 @@ impl<'a, 'link> GcGraphView<'a, 'link> {
         Self {
             files: &pre.per_file,
             targets,
+            rings,
         }
     }
 
@@ -506,6 +543,7 @@ where
         .collect();
     // The cache's pages are released off the critical path.
     rayon::spawn(move || drop(cache));
+    let rings = files.par_iter().map(|obj| group_ring(obj)).collect();
     for &section in &pre.pinned {
         if live.mark(section) {
             worklist.push(section);
@@ -516,8 +554,28 @@ where
         live,
         worklist,
         targets,
+        rings,
         fdes: ArmedFdes::default(),
     }
+}
+
+/// A COMDAT group lives or dies as a unit, as in GNU ld and lld: each
+/// member's slot names the next member, round the group, so marking one
+/// marks them all. Empty for a file without groups; `u32::MAX` outside one.
+fn group_ring(obj: &FileRef) -> Vec<u32> {
+    if obj.comdat_groups.is_empty() {
+        return Vec::new();
+    }
+    let mut next = vec![u32::MAX; obj.sections.len()];
+    for group in obj.comdat_groups {
+        let members = group.members;
+        for (index, member) in members.iter().enumerate() {
+            if let Some(slot) = next.get_mut(member.index()) {
+                *slot = members[(index + 1) % members.len()].get();
+            }
+        }
+    }
+    next
 }
 
 fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSectionId> {
@@ -588,6 +646,17 @@ fn expand_pre(
             // Direct edges are section indices in the file being walked.
             GcEdgeTarget::Local(section) => InputSectionId::new(file, section),
         };
+        if live.mark(t) {
+            out.push(t);
+        }
+    }
+    if let Some(&next) = graph
+        .rings
+        .get(file.index())
+        .and_then(|r| r.get(section.section().index()))
+        && next != u32::MAX
+    {
+        let t = InputSectionId::new(file, SectionId::from_u32(next));
         if live.mark(t) {
             out.push(t);
         }
@@ -694,10 +763,11 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
         live,
         worklist,
         targets,
+        rings,
         fdes,
     } = early;
     let pre: &GcPre = pre;
-    let graph = GcGraphView::new(pre, targets, files);
+    let graph = GcGraphView::new(pre, targets, rings, files);
     let (armed, ()) = rayon::join(
         || {
             let tof = |file: FileId, symbol: SymbolId| -> Option<InputSectionId> {
@@ -786,6 +856,8 @@ pub struct GcInputs<'a, 'link> {
     /// exports an executable must keep (`malloc` that libc calls back into).
     pub dynamic_globals: &'a [Option<GlobalId>],
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    /// `--dynamic-list`/`--export-dynamic-symbol`: roots without `keep_exported`.
+    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
     /// `-z start-stop-gc`: `__start_`/`__stop_` references keep nothing.
     pub start_stop_gc: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
@@ -832,80 +904,51 @@ pub fn gc_finish<'link>(
         keep_exported,
         dynamic_globals,
         version_script,
+        dynamic_list,
         start_stop_gc,
         script,
     } = inputs;
-    // Resolve records the (rare) start/stop encapsulation globals as it
-    // defines them, so this reads a short list instead of scanning every
-    // global in the link.
-    let start_stop_roots: Vec<&[u8]> = resolution
-        .start_stop_defined
-        .iter()
-        .map(|&gi| &resolution.globals[gi.index()])
-        .filter(|g| !start_stop_gc && matches!(g.def, Definition::LinkerDefined))
-        .filter_map(|g| bald_resolve_types::start_stop_target(g.name))
-        .collect();
+    // `__start_`/`__stop_` markers keep the sections they select through
+    // the references a live section makes (ld's `-z nostart-stop-gc`), or,
+    // where they are exported, outright, as GNU ld keeps an export's section.
+    let start_stop = (!start_stop_gc).then(|| StartStop::new(files, resolution));
+    let start_stop = start_stop.filter(|markers| !markers.is_empty());
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)
     } else {
-        dynamic_reference_roots(files, resolution, dynamic_globals)
+        let mut roots = dynamic_reference_roots(files, resolution, dynamic_globals);
+        if let Some(list) = dynamic_list {
+            roots.extend(dynamic_list_roots(files, resolution, list));
+        }
+        roots
     };
     if let Some(sc) = script {
         late_roots.extend(script_keep_roots(files, sc));
     }
-    if !start_stop_roots.is_empty() {
-        let ssr = &start_stop_roots;
-        // The parse measured every section's name: a length no start/stop
-        // name has rules the section out from the dense length table alone,
-        // without reading its header or name.
-        let mut lengths = 0u64;
-        for name in ssr {
-            lengths |= 1u64 << name.len().min(63);
+    let mut start_stop_edges = None;
+    if let Some(markers) = &start_stop {
+        if keep_exported {
+            late_roots.extend(markers.targets.iter().flatten());
+        } else {
+            let mut group = ArmedFdeGroup {
+                fdes: Vec::new(),
+                lsdas: Vec::new(),
+            };
+            let mut starts = Vec::with_capacity(markers.targets.len());
+            for targets in &markers.targets {
+                starts.push(group.lsdas.len() as u32);
+                group.lsdas.extend(targets);
+            }
+            for (func, name) in markers.referrers(files, resolution, &early.pre) {
+                let name = name as usize;
+                group.fdes.push(Fde {
+                    func,
+                    lsda_start: starts[name],
+                    lsda_len: markers.targets[name].len() as u32,
+                });
+            }
+            start_stop_edges = Some(group);
         }
-        let may_match = |length: Option<usize>| {
-            length.is_none_or(|length| lengths & 1u64 << length.min(63) != 0)
-        };
-        late_roots.extend(
-            files
-                .par_iter()
-                .enumerate()
-                .flat_map_iter(|(fi, obj)| {
-                    // The length test, then SHF_ALLOC from the dense class
-                    // table: the unmeasured relocation and symbol tables pass
-                    // the length test and are never allocated.
-                    let candidate = move |si: usize| {
-                        let shdr = obj.sections.get(si)?;
-                        (obj.sec_name_lens
-                            .get(si)
-                            .is_none_or(|length| may_match(length.get()))
-                            && obj
-                                .sec_class
-                                .get(si)
-                                .map_or(shdr.sh_flags & SHF_ALLOC != 0, |class| class.alloc()))
-                        .then_some(shdr)
-                    };
-                    // Sparse candidates defeat the hardware prefetcher: each
-                    // section's test runs `AHEAD` sections early, prefetching
-                    // a candidate's header, and its result waits in a ring.
-                    const AHEAD: usize = 8;
-                    let mut ring = [false; AHEAD];
-                    for (si, slot) in ring.iter_mut().enumerate() {
-                        *slot = candidate(si).inspect(|shdr| prefetch_read(*shdr)).is_some();
-                    }
-                    (0..obj.sections.len()).filter_map(move |si| {
-                        let ahead = candidate(si + AHEAD);
-                        if let Some(shdr) = ahead {
-                            prefetch_read(shdr);
-                        }
-                        let here = std::mem::replace(&mut ring[si % AHEAD], ahead.is_some());
-                        let shdr = obj.sections.get(si).filter(|_| here)?;
-                        (shdr.sh_flags & SHF_LINK_ORDER == 0
-                            && ssr.contains(&obj.section_name(shdr)))
-                        .then_some(InputSectionId::from_usize_unchecked(fi, si))
-                    })
-                })
-                .collect::<Vec<_>>(),
-        );
     }
     // The entry may have been defined by the finish tail (e.g. a --defsym
     // alias copying a section definition) — cheap to re-check.
@@ -919,15 +962,28 @@ pub fn gc_finish<'link>(
         {
             late_roots.push(InputSectionId::new(r.file, x));
         }
+        // A marker named so (`--defsym a=__start_foo`) keeps its sections.
+        if let Some(markers) = &start_stop
+            && let Some(at) = resolution
+                .lookup_idx(name.as_bytes())
+                .and_then(|g| markers.marker(g))
+        {
+            late_roots.extend(&markers.targets[at as usize]);
+        }
     }
     let GcEarly {
         pre,
         live,
         mut worklist,
         targets,
-        fdes,
+        rings,
+        mut fdes,
     } = early;
     let mut changed = false;
+    if let Some(group) = start_stop_edges.filter(|group| !group.fdes.is_empty()) {
+        fdes.groups.push(group);
+        changed = true;
+    }
     for section in late_roots {
         if live.mark(section) {
             worklist.push(section);
@@ -935,7 +991,7 @@ pub fn gc_finish<'link>(
         }
     }
     if changed {
-        let graph = GcGraphView::new(&pre, &targets, files);
+        let graph = GcGraphView::new(&pre, &targets, &rings, files);
         drain_pre(graph, &live, &mut worklist);
         fde_fixpoint(graph, &live, &fdes, &mut worklist);
     }

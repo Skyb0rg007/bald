@@ -16,14 +16,14 @@
 //! the register — which is why `Layout::synthetic.gp_addr` is an `Option` rather than
 //! an address.
 //!
-//! Both are decided per symbol across a whole input section rather than per
+//! Both are decided per symbol across all of a file's code rather than per
 //! instruction pair. The compiler may put the access well after the `lui`
-//! that set its register up, and may feed several accesses from one `lui`,
-//! so removing a high part is only safe if every low part for that symbol is
-//! being rewritten with it. The low parts that were rewritten, and the
-//! register each now reads from, are recorded in `SectionDels::rebase`; the
-//! relocation apply reads that decision back rather than trying to re-derive
-//! it from where the bytes ended up.
+//! that set its register up, even in another section, and may feed several
+//! accesses from one `lui`, so removing a high part is only safe if every
+//! low part for that symbol is being rewritten with it. The low parts that
+//! were rewritten, and the register each now reads from, are recorded in
+//! `SectionDels::rebase`; the relocation apply reads that decision back
+//! rather than trying to re-derive it from where the bytes ended up.
 //!
 //! The plan is taken once, as mold takes it: every section's deletions are
 //! decided on the unrelaxed layout, processing its relocations in offset
@@ -45,7 +45,7 @@ use bald_elf_types::{
     R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC,
     SHF_EXECINSTR,
 };
-use bald_input_types::{FileRef, InputSectionId, SymbolId, SymbolValue};
+use bald_input_types::{FileRef, InputSectionId, SectionFold, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, SectionDels};
 use bald_layout_relax_drift::{Drift, reaches};
@@ -407,6 +407,8 @@ pub struct RelaxLayout<'a, 'link> {
     /// A shared library's PLT entry for (file, global offset): where a call
     /// to a preemptible export lands, as the relocation writer resolves it.
     plt: Option<&'a (dyn Fn(usize, usize) -> Option<u64> + Sync)>,
+    /// Each file's sections ICF folded away or kept as a representative.
+    icf: &'a [Vec<usize>],
 }
 
 /// Whether each global's address moves with the section it lies in, so that
@@ -434,8 +436,17 @@ pub fn plan_layout<'link>(
     layout: &Layout<'link>,
     pinned: bool,
     plt: Option<&(dyn Fn(usize, usize) -> Option<u64> + Sync)>,
+    folds: &[SectionFold],
 ) -> anyhow::Result<Deletions> {
     let drift = Drift::of(layout, pinned);
+    let mut icf = vec![Vec::new(); if folds.is_empty() { 0 } else { files.len() }];
+    for fold in folds {
+        for id in [fold.removed(), fold.representative()] {
+            if let Some(sections) = icf.get_mut(id.file().index()) {
+                sections.push(id.section().index());
+            }
+        }
+    }
     plan(RelaxLayout {
         files,
         resolution,
@@ -448,6 +459,7 @@ pub fn plan_layout<'link>(
             .then(|| layout.dynamic.relro_addr + layout.dynamic.relro_size),
         drift: &drift,
         plt,
+        icf: &icf,
     })
 }
 
@@ -478,7 +490,7 @@ fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
         .with_min_len(files_per_task)
         .enumerate()
         .map(|(file_idx, obj)| {
-            let mut out = Vec::new();
+            let mut sections = Vec::new();
             for (shndx, placement) in layout.placements[file_idx].iter().enumerate() {
                 if placement.out_sec == DROPPED
                     || placement.out_sec == MERGE_SEC
@@ -504,9 +516,22 @@ fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
                     osec: placement.out_sec.output_index(),
                     base: osec.addr + placement.offset,
                 };
-                if let Some(deletions) = section.plan(relas)? {
+                sections.push((section, relas));
+            }
+            let mut agree = Agreement::default();
+            for (section, relas) in &sections {
+                agree.tally(section, relas);
+            }
+            // Code ICF folded runs as another file's copy, which decides
+            // its own relaxations: keep every part those copies touch.
+            for &shndx in layout.icf.get(file_idx).map_or(&[][..], Vec::as_slice) {
+                agree.veto(obj.relas_for(shndx)?);
+            }
+            let mut out = Vec::new();
+            for (section, relas) in &sections {
+                if let Some(deletions) = section.plan(relas, &agree)? {
                     out.push((
-                        InputSectionId::from_usize_unchecked(file_idx, shndx),
+                        InputSectionId::from_usize_unchecked(file_idx, section.shndx),
                         deletions,
                     ));
                 }
@@ -517,6 +542,68 @@ fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
     // Preserve input-order errors and publication independently of scheduling.
     let per_file = per_file.into_iter().collect::<anyhow::Result<_>>()?;
     Ok(Deletions::from_files(per_file))
+}
+
+/// Whether a symbol's absolute (`lui`/`%lo`) and thread-local
+/// (`lui`/`add tp`/`%tprel_lo`) accesses may all be relaxed, decided over
+/// every executable section of one file. One high part can feed several low
+/// parts, and the compiler may put them in different sections (a hot/cold
+/// split jumps to the cold part with the register still live), so removing
+/// a high part is only sound when every low part for that symbol anywhere in
+/// the file is rewritten with it — otherwise that access would read a dead
+/// register.
+#[derive(Default)]
+struct Agreement {
+    /// (all parts relaxable and in range, some HI20 seen).
+    gp_syms: FxHashMap<u32, (bool, bool)>,
+    /// (all parts relaxable and in range, HI20 count, ADD count). A
+    /// scheduler may interleave several symbols' high and add parts, so they
+    /// are paired by symbol rather than assuming ADD is HI20+4.
+    tls_syms: FxHashMap<u32, (bool, u32, u32)>,
+}
+
+impl Agreement {
+    fn tally(&mut self, section: &Section<'_, '_, '_>, relas: &[Rela]) {
+        let layout = section.layout;
+        let values = layout.values[section.file_idx];
+        let gp = section.gp;
+        if !relas.iter().any(|rela| absolute_or_tls(rela.rtype())) {
+            return;
+        }
+        for (i, r) in relas.iter().enumerate() {
+            if gp.gp.is_some()
+                && matches!(r.rtype(), R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S)
+            {
+                let ok = relaxable(relas, i)
+                    && section.movable(r.sym() as usize)
+                    && gp.reaches(section.obj, values, r.sym(), r.r_addend);
+                let entry = self.gp_syms.entry(r.sym()).or_insert((true, false));
+                entry.0 &= ok;
+                entry.1 |= r.rtype() == R_RISCV_HI20;
+            }
+            let ok = match r.rtype() {
+                R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I
+                | R_RISCV_TPREL_LO12_S => {
+                    relaxable(relas, i) && tp_reachable(values, layout.tp_addr, r.sym(), r.r_addend)
+                }
+                _ => continue,
+            };
+            let e = self.tls_syms.entry(r.sym()).or_insert((true, 0, 0));
+            e.0 &= ok;
+            e.1 += u32::from(r.rtype() == R_RISCV_TPREL_HI20);
+            e.2 += u32::from(r.rtype() == R_RISCV_TPREL_ADD);
+        }
+    }
+
+    /// Leave unrelaxed every symbol `relas` accesses through a high or low
+    /// part: a folded section and its representative execute one copy, so
+    /// their files must agree, and only "unrelaxed" is decided per file.
+    fn veto(&mut self, relas: &[Rela]) {
+        for r in relas.iter().filter(|r| absolute_or_tls(r.rtype())) {
+            self.gp_syms.insert(r.sym(), (false, true));
+            self.tls_syms.insert(r.sym(), (false, 0, 0));
+        }
+    }
 }
 
 /// One executable input section being planned.
@@ -549,12 +636,11 @@ impl Section<'_, '_, '_> {
     }
 
     #[inline(never)]
-    fn plan(&self, relas: &[Rela]) -> Result<Option<SectionDels>> {
+    fn plan(&self, relas: &[Rela], agree: &Agreement) -> Result<Option<SectionDels>> {
         let layout = self.layout;
         let (obj, base) = (self.obj, self.base);
         let values = layout.values[self.file_idx];
         let gp = self.gp;
-        let has_absolute_or_tls = relas.iter().any(|rela| absolute_or_tls(rela.rtype()));
         let mut pairs = None;
         // Relocations arrive sorted by offset from the assembler; process
         // them in that order so `deleted` reflects everything earlier.
@@ -581,51 +667,13 @@ impl Section<'_, '_, '_> {
             previous_reach = Some((symbol, addend, reachable));
             reachable
         };
-        // Whether a symbol's absolute (`lui`/`%lo`) accesses in this
-        // section may all become gp-relative: in range everywhere, and with
-        // the `lui` that sets the register up in this section. One `lui`
-        // can feed several `%lo` instructions, so the decision has to be
-        // per symbol and unanimous — relaxing the `lui` away while some
-        // `%lo` still expects the register it loaded would leave that access
-        // reading a dead one.
-        let mut gp_syms: FxHashMap<u32, (bool, bool)> = FxHashMap::default();
-        // The same question for thread-locals. The compiler is free to put
-        // the access some distance from the `lui`/`add` that set the
-        // register up, and to feed several accesses from one pair, so this
-        // too is decided per symbol over the whole section rather than by
-        // position. (all parts relaxable/in range, HI20 count, ADD count). A
-        // scheduler may interleave several symbols' high and add parts, so
-        // pair them by symbol rather than assuming ADD is HI20+4.
-        let mut tls_syms: FxHashMap<u32, (bool, u32, u32)> = FxHashMap::default();
-        if has_absolute_or_tls {
-            for (i, r) in relas.iter().enumerate() {
-                if gp.gp.is_some()
-                    && matches!(r.rtype(), R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S)
-                {
-                    let ok = relaxable(relas, i) && gp_reaches(r.sym(), r.r_addend);
-                    let entry = gp_syms.entry(r.sym()).or_insert((true, false));
-                    entry.0 &= ok;
-                    entry.1 |= r.rtype() == R_RISCV_HI20;
-                }
-                let ok = match r.rtype() {
-                    R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I
-                    | R_RISCV_TPREL_LO12_S => {
-                        relaxable(relas, i)
-                            && tp_reachable(values, layout.tp_addr, r.sym(), r.r_addend)
-                    }
-                    _ => continue,
-                };
-                let e = tls_syms.entry(r.sym()).or_insert((true, 0, 0));
-                e.0 &= ok;
-                e.1 += u32::from(r.rtype() == R_RISCV_TPREL_HI20);
-                e.2 += u32::from(r.rtype() == R_RISCV_TPREL_ADD);
-            }
-        }
         let tls_ok = |sym: u32| {
-            tls_syms
+            agree
+                .tls_syms
                 .get(&sym)
                 .is_some_and(|&(ok, hi, add)| ok && hi != 0 && hi == add)
         };
+        let gp_ok = |sym: u32| agree.gp_syms.get(&sym) == Some(&(true, true));
         for (i, rela) in relas.iter().enumerate() {
             let off = rela.r_offset;
             match rela.rtype() {
@@ -672,13 +720,11 @@ impl Section<'_, '_, '_> {
                 // An absolute `lui`/`%lo` pair whose symbol sits in the
                 // small-data window: the high part goes, and every low part
                 // for that symbol names gp instead.
-                R_RISCV_HI20 if gp_syms.get(&rela.sym()) == Some(&(true, true)) => {
+                R_RISCV_HI20 if gp_ok(rela.sym()) => {
                     dels.push((off as u32, 4));
                     deleted += 4;
                 }
-                R_RISCV_LO12_I | R_RISCV_LO12_S
-                    if gp_syms.get(&rela.sym()) == Some(&(true, true)) =>
-                {
+                R_RISCV_LO12_I | R_RISCV_LO12_S if gp_ok(rela.sym()) => {
                     rebase.push((off as u32, GP_REG));
                 }
                 // The PC-relative form of the same thing. Here the low parts
@@ -735,7 +781,9 @@ impl Section<'_, '_, '_> {
                 _ => {}
             }
         }
-        if dels.is_empty() {
+        // A section can lose nothing and still have low parts to rebase: their
+        // high part was in another section.
+        if dels.is_empty() && rebase.is_empty() {
             return Ok(None);
         }
         dels.sort_unstable();

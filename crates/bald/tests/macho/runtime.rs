@@ -261,6 +261,49 @@ int main(void) {
     );
 }
 
+/// An absolute symbol's GOT slot holds a value no slide moves, so a load
+/// through it must stay a load: an `adr` or `adrp`/`add` would hand back
+/// the slid image address instead.
+#[test]
+fn arm64_got_hints_keep_absolute_symbol_loads() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
+        return;
+    }
+    let sdk = Sdk::or_stand_in();
+    let t = Md::new();
+    let object = t.cc_with(
+        "absolute.s",
+        r"
+.text
+.globl _getabs
+.p2align 2
+_getabs:
+L1: adrp x0, _absval@GOTPAGE
+L2: ldr x0, [x0, _absval@GOTPAGEOFF]
+  ret
+.loh AdrpLdrGot L1, L2
+.globl _main
+_main: ret
+.globl _absval
+_absval = 0x1234
+.subsections_via_symbols
+",
+        &[],
+    );
+    for (name, extra) in [
+        ("absolute.out", &[][..]),
+        ("absolute.dylib", &["-dylib"][..]),
+    ] {
+        let image = t.link_to_ok(name, &[&object], &sdk.with(extra));
+        let disasm = objdump_d(&image);
+        assert!(
+            disasm.contains("ldr\tx0, [x0"),
+            "{name}: the GOT load of an absolute symbol was relaxed away:\n{disasm}"
+        );
+    }
+}
+
 #[test]
 fn arm64_remaining_linker_hints_relax() {
     if !have_tools() {

@@ -116,6 +116,74 @@ fn a_debug_build_gets_a_debug_map_instead_of_embedded_dwarf() {
 ///
 /// Written in assembly: on arm64 a C++ program has no `__eh_frame`, and only
 /// `.cfi_personality` forces the DWARF form.
+/// The debug map names a thin archive's member by its stored name, as
+/// ld64 does and dsymutil looks it up: `libt.a(deep/f.o)` for `deep/f.o` in
+/// `sub/libt.a`, not by the path it was opened by.
+#[test]
+fn the_debug_map_names_thin_archive_members_by_their_stored_name() {
+    if !bald_test_support_macho::macho::have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
+        return;
+    }
+    let sdk = Sdk::or_stand_in();
+    let t = Md::new();
+    let main = t.cc_with(
+        "m.c",
+        "int f(void); int main(void){ return f(); }\n",
+        &["-g"],
+    );
+    std::fs::create_dir_all(t.path("sub/deep")).unwrap();
+    let member = t.cc_with("sub/deep/f.c", "int f(void){ return 42; }\n", &["-g"]);
+    assert_eq!(member, t.path("sub/deep/f.o"));
+    let out = Command::new("ar")
+        .current_dir(t.path("sub"))
+        .args(["rcT", "libt.a", "deep/f.o"])
+        .output()
+        .unwrap();
+    assert_success(&out, "ar");
+    let exe = t.link_to_ok("thin.out", &[&main, &t.path("sub/libt.a")], &sdk.libs());
+    let oso: Vec<String> = symbol_table(&std::fs::read(&exe).unwrap())
+        .into_iter()
+        .filter(|s| s.n_type == 0x66)
+        .map(|s| s.name)
+        .collect();
+    assert!(
+        oso.iter()
+            .any(|name| name.ends_with("sub/libt.a(deep/f.o)")),
+        "{oso:?}"
+    );
+}
+
+/// File-static data gets an N_STSYM in the debug map, as ld64 and ld64.lld
+/// write it, and external data an N_GSYM: without the N_STSYM dsymutil
+/// drops the static variable from the dSYM.
+#[test]
+fn the_debug_map_names_static_data() {
+    if !bald_test_support_macho::macho::have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
+        return;
+    }
+    let sdk = Sdk::or_stand_in();
+    let t = Md::new();
+    let main = t.cc_with(
+        "m.c",
+        "static int svar = 5;\nint gvar = 6;\n\
+         int main(void){ return svar + gvar; }\n",
+        &["-g"],
+    );
+    let exe = t.link_to_ok("stsym.out", &[&main], &sdk.libs());
+    let partial = t.link_to_ok("stsym.o", &[&main], &["-r"]);
+    for image in [exe, partial] {
+        let stabs: Vec<(u8, String)> = symbol_table(&std::fs::read(&image).unwrap())
+            .into_iter()
+            .filter(|s| s.n_type & 0xe0 != 0)
+            .map(|s| (s.n_type, s.name))
+            .collect();
+        assert!(stabs.contains(&(0x26, "_svar".into())), "{stabs:?}");
+        assert!(stabs.contains(&(0x20, "_gvar".into())), "{stabs:?}");
+    }
+}
+
 #[test]
 fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions() {
     let Some(sdk) = native_sdk() else {

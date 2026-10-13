@@ -1,0 +1,17 @@
+[package]
+name = "bald-macho-thunks"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-types = { path = "../bald-macho-types" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

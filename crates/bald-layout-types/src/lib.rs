@@ -764,6 +764,11 @@ pub struct SectionLayout<'link> {
     pub order: Vec<OutputSectionId>,
     /// placements[file][shndx]
     pub placements: Vec<&'link mut [Placement]>,
+    /// Discarded COMDAT members of debug sections -> the kept copy's
+    /// member, which debug references into them resolve against.
+    /// Computed on first use: only links that tombstone a debug reference
+    /// pay for the scan.
+    pub debug_twins: std::sync::OnceLock<FxHashMap<InputSectionId, InputSectionId>>,
     /// --icf: sections folded into a representative. Their placements
     /// ALIAS the representative's (symbol values resolve there), so the
     /// copy-job builder must skip them — the representative writes the
@@ -977,3 +982,6 @@ pub struct Layout<'link> {
 
 /// Length of the build-id descriptor in bytes (160-bit, like GNU ld's sha1).
 pub const BUILD_ID_LEN: usize = 20;
+
+/// `--build-id=sha256`'s descriptor, a real SHA-256 of the output.
+pub const SHA256_BUILD_ID_LEN: usize = 32;

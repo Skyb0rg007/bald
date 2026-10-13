@@ -54,6 +54,16 @@ pub fn add_search_paths(pending: &Pending, state: &mut ParseState<'_>) {
         paths.push(lib.join("ucrt").join(vc_arch));
         paths.push(lib.join("um").join(vc_arch));
     }
+    // The directories name the MSVC and SDK versions found on disk, which
+    // the command line does not: installing a newer one must miss the
+    // relink cache, as a fresh link would search it.
+    for path in &paths {
+        state.common.aux_hash = state.common.aux_hash.rotate_left(3)
+            ^ (path.as_os_str().as_encoded_bytes().iter())
+                .fold(0xcbf2_9ce4_8422_2325u64, |hash, &byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+                });
+    }
     state.input.lib_dirs.extend(paths);
 }
 

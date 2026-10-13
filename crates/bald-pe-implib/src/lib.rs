@@ -15,8 +15,11 @@ use bald_pe_write_types::{ExportSymbol, kill_at};
 use std::collections::HashSet;
 mod descriptor;
 
-pub fn definition_file(dll_name: &str, exports: &[ExportSymbol]) -> Vec<u8> {
-    let mut out = format!("LIBRARY {dll_name}\nEXPORTS\n");
+/// A `.def` file for `exports`, naming the DLL `dll_name`; an executable's
+/// (`None`) lists only its exports, as GNU ld and lld write it.
+pub fn definition_file(dll_name: Option<&str>, exports: &[ExportSymbol]) -> Vec<u8> {
+    let mut out = dll_name.map_or_else(String::new, |name| format!("LIBRARY {name}\n"));
+    out.push_str("EXPORTS\n");
     for symbol in exports {
         out.push_str("  ");
         out.push_str(&symbol.name);

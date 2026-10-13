@@ -311,7 +311,10 @@ pub fn parse(
             "--stack-first" => opts.stack_first = true,
             "--no-stack-first" => opts.stack_first = false,
             "--global-base" => {
-                opts.global_base = Some(value()?.parse().context("invalid global base")?)
+                // As in wasm-ld, a zero base is no base: data starts at its
+                // default address.
+                let base = value()?.parse().context("invalid global base")?;
+                opts.global_base = (base != 0).then_some(base);
             }
             "--help" | "-h" => {
                 println!(
@@ -445,11 +448,14 @@ pub fn parse(
                 opts.strip_debug = true;
             }
             "--strip-debug" | "-S" => opts.strip_debug = true,
+            // As in wasm-ld, a zero size leaves the limit to the layout.
             "--initial-memory" => {
-                opts.initial_memory = Some(value()?.parse().context("invalid initial memory")?)
+                let bytes = value()?.parse().context("invalid initial memory")?;
+                opts.initial_memory = (bytes != 0).then_some(bytes);
             }
             "--max-memory" => {
-                opts.max_memory = Some(value()?.parse().context("invalid maximum memory")?)
+                let bytes = value()?.parse().context("invalid maximum memory")?;
+                opts.max_memory = (bytes != 0).then_some(bytes);
             }
             "-z" => {
                 let v = value()?;
@@ -538,34 +544,31 @@ pub fn parse(
         !(opts.shared && opts.pie),
         "--shared and --pie cannot be combined"
     );
+    // wasm-ld 18 lacks --no-growable-memory; wasm-ld 19, which added it,
+    // rejects a maximum alongside it rather than choosing one.
+    ensure!(
+        !(opts.no_growable_memory && opts.max_memory.is_some()),
+        "--max-memory is incompatible with --no-growable-memory"
+    );
     if opts.pic() {
         ensure!(
             !opts.relocatable,
             "PIC output does not support partial links"
         );
         ensure!(
-            opts.global_base.is_none_or(|base| base == 0) && opts.table_base == 1,
+            opts.global_base.is_none_or(|base| base == 0) && matches!(opts.table_base, 0 | 1),
             "PIC output uses loader-provided memory and table bases"
         );
+        // As in wasm-ld, the loader owns the table, while memory limits and
+        // the initial heap still apply to the memory the module asks for.
         ensure!(
-            opts.stack_size.is_multiple_of(16),
-            "stack size must be a multiple of 16"
+            !opts.export_table,
+            "-shared/-pie is incompatible with --export-table"
         );
         if opts.shared {
             ensure!(
                 opts.export_memory.is_none(),
                 "--export-memory is incompatible with --shared"
-            );
-            ensure!(
-                !opts.stack_first
-                    && opts.initial_memory.is_none()
-                    && (opts.shared_memory || opts.max_memory.is_none())
-                    && opts.initial_heap == 0
-                    && opts.stack_size == 65536
-                    && !opts.export_table
-                    && !opts.no_growable_memory
-                    && !opts.growable_table,
-                "shared output does not support final memory/table layout options"
             );
             opts.import_memory
                 .get_or_insert_with(|| ("env".into(), "memory".into()));

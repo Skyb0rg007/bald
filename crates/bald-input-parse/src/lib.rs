@@ -496,14 +496,16 @@ fn parse_compressed_sections<'link>(
     // sees the uncompressed content the relocations were computed against.
     let mut decompressed = FxHashMap::default();
     if has_compressed {
+        // Widening keeps an ELFCLASS32 file's 12-byte Elf32_Chdr.
+        let elf32 = headers.ehdr.e_ident[EI_WIDENED_ELF32] == ELFCLASS32;
         for (i, shdr) in headers.sections.iter().enumerate() {
             let is_zdebug = name_at(headers.shstrtab, shdr.sh_name).starts_with(b".zdebug_");
             if shdr.sh_flags & SHF_COMPRESSED == 0 && !is_zdebug {
                 continue;
             }
             let raw = section_data(headers.data, headers.sections, i, name)?;
-            let (bytes, align) =
-                decompress_section(storage, raw, shdr, is_zdebug).with_context(|| {
+            let (bytes, align) = decompress_section(storage, raw, shdr, is_zdebug, elf32)
+                .with_context(|| {
                     format!(
                         "{name}: cannot decompress section {}",
                         String::from_utf8_lossy(c_str(headers.shstrtab, shdr.sh_name))

@@ -31,6 +31,7 @@ pub fn prepare<'a>(
         missing_definers,
         pending_export_mangles,
         completed,
+        rewrite_member,
         ..
     } = cache;
     // Every existing definer stays first in the append-only archive index.
@@ -107,7 +108,17 @@ pub fn prepare<'a>(
         .collect();
     let mut ids = names.intern_all(batch).into_iter();
     ar_index.resize(ar_index.len().max(names.symbol_count()), None);
-    for (i, ar, lazy_object) in parsed {
+    for (i, mut ar, lazy_object) in parsed {
+        // A lazy object's bytes are an input's, which the driver renamed.
+        if let Some(rewrite) = rewrite_member.filter(|_| !lazy_object) {
+            for (_, member) in &mut ar.members {
+                if let coff_archive::Member::Coff(bytes) = member
+                    && let Some(renamed) = rewrite(bytes)
+                {
+                    *bytes = renamed;
+                }
+            }
+        }
         for ((_, off), id) in ar.index.into_iter().zip(ids.by_ref()) {
             if ar_index[id].is_none() {
                 unchanged = unchanged && !missing_definers.contains(&id);

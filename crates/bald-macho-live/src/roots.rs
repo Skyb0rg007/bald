@@ -2,7 +2,7 @@ use crate::graph::Definitions;
 use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::{NameTable, ObjectNames};
-use bald_macho_types::{N_NO_DEAD_STRIP, S_ATTR_NO_DEAD_STRIP};
+use bald_macho_types::{N_NO_DEAD_STRIP, S_ATTR_LIVE_SUPPORT, S_ATTR_NO_DEAD_STRIP};
 
 pub fn collect(
     objects: &[MachoObject],
@@ -68,6 +68,20 @@ pub fn collect(
         }
     }
     roots
+}
+
+/// The atoms of `live_support` sections, which no root list names: each
+/// lives only if it refers to something live.
+pub fn live_support(objects: &[MachoObject]) -> Vec<AtomId> {
+    (objects.iter().enumerate())
+        .flat_map(|(object_index, object)| {
+            (object.sections.iter().enumerate())
+                .filter(|(_, section)| {
+                    section.flags & S_ATTR_LIVE_SUPPORT != 0 && !is_root(section)
+                })
+                .map(move |(section, _)| AtomId::from_indices_unchecked(object_index, section))
+        })
+        .collect()
 }
 
 fn is_root(section: &MachoSection) -> bool {

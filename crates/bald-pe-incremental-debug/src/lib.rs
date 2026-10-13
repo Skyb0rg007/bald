@@ -684,6 +684,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             out: OutputSectionId::from_u32(u32::try_from(out).ok()?),
             off: c.num()? as u64,
             dropped: c.flag()?,
+            collected: false,
             folded: c.flag()?,
         };
         let len = c.num()?;

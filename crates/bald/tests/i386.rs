@@ -805,9 +805,11 @@ fn i386_ifunc_resolves_at_startup() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n");
     assert_eq!(ran.status.code(), Some(0));
     let syms = readelf_stdout(&["-s", "-W"], &exe);
-    // The 32-bit spellings, which is what glibc's static startup looks for.
+    // The 32-bit spellings, which is what glibc's static startup looks for,
+    // and only those: the RELA ones stay undefined, as in GNU ld and lld.
     assert!(syms.contains("__rel_iplt_start"), "{syms}");
     assert!(syms.contains("__rel_iplt_end"), "{syms}");
+    assert!(!syms.contains("__rela_iplt_"), "{syms}");
 }
 
 /// bald's 32-bit output next to ld's, from the same objects: the same
@@ -1985,6 +1987,55 @@ fn i386_pointers_to_ifuncs_in_pic_output_hold_the_resolved_function() {
     assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "101 102 1\n");
 }
 
+/// PIC code takes its own IFUNC's address `@GOTOFF` (clang's `-fPIE`
+/// output), which only the `.iplt` stub can satisfy. A position-dependent
+/// image makes that stub the address everywhere, data words included, as
+/// GNU ld and lld do; a PIC image's stub jumps through %ebx and its words
+/// take the resolver's answer, so the two would differ: refused there, as
+/// by GNU ld.
+#[test]
+fn i386_gotoff_references_to_ifuncs_agree_with_data_or_are_refused() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let mut t = T::new();
+    t.cc(
+        "ifunc.s",
+        ".text\n\
+         impl: movl 4(%esp), %eax\n addl $5, %eax\n ret\n\
+         .globl ifn\n.hidden ifn\n.type ifn, @gnu_indirect_function\n\
+         ifn: call 1f\n1: popl %eax\n addl $_GLOBAL_OFFSET_TABLE_+[.-1b], %eax\n\
+         leal impl@GOTOFF(%eax), %eax\n ret\n\
+         .globl get_ifn\n\
+         get_ifn: call 2f\n2: popl %eax\n addl $_GLOBAL_OFFSET_TABLE_+[.-2b], %eax\n\
+         leal ifn@GOTOFF(%eax), %eax\n ret\n",
+        true,
+    );
+    t.cc(
+        "main.c",
+        "int ifn(int); int (*get_ifn(void))(int);\n\
+         int (*ptr)(int) = ifn;\n\
+         void _start(void) {\n\
+           int ok = get_ifn() == ptr;\n\
+           __asm__ volatile(\"int $0x80\" :: \"a\"(1), \"b\"(ok ? 0 : 1));\n\
+           for (;;);\n\
+         }\n",
+        true,
+    );
+    let exe = t.link_ok("fixed", &["-static"]);
+    assert_eq!(run(&exe).status.code(), Some(0));
+    for kind in ["-pie", "-shared"] {
+        let (_, out) = t.link("pic", &[kind]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success()
+                && stderr.contains("R_386_GOTOFF against STT_GNU_IFUNC symbol `ifn`"),
+            "{kind}: {stderr}"
+        );
+    }
+}
+
 /// Non-PIC code calls an import with a plain R_386_PC32, which in an
 /// executable lands on a PLT entry. A PIE's PLT entries jump through %ebx,
 /// which only PIC callers set up, so the program would crash (bald used to
@@ -2060,5 +2111,81 @@ fn i386_narrow_absolute_fields_are_refused_in_pic_output() {
         // Fixed addresses that fit: the data below 0x100, a page apart from
         // the text so the two LOADs do not map over each other.
         t.link_ok("fixed", &["-Ttext=0x1010", "-Tdata=0x40"]);
+    }
+}
+
+/// An ELFCLASS32 object's compressed debug sections carry a 12-byte
+/// Elf32_Chdr, which widening keeps: read as an Elf64_Chdr, the size word
+/// was the reserved field and the input was refused. Their REL addends are
+/// in the inflated bytes, not the header and stream. Both a compiler's
+/// `-gz=zlib` output and bald's own `--compress-debug-sections=zlib` read
+/// back, for i386 and 32-bit Arm alike.
+#[test]
+fn elf32_compressed_debug_sections_are_read() {
+    if !bald_test_support_base::elf_tools::available("clang") {
+        eprintln!("skipping: no clang");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("m.c");
+    // Enough DWARF that compressing it pays: bald keeps a section whose
+    // compressed form would not be smaller.
+    let functions: String = (0..64)
+        .map(|i| format!("int compressed_fn{i}(int x) {{ return x + {i}; }}\n"))
+        .collect();
+    std::fs::write(&source, functions).unwrap();
+    let bald = |emulation: &str, args: &[&str], input: &Path, output: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", emulation, "-r"])
+            .args(args)
+            .arg(input)
+            .arg("-o")
+            .arg(output)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{emulation} {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    for (target, emulation) in [
+        ("i386-linux-gnu", "elf_i386"),
+        ("armv7-linux-gnueabihf", "armelf_linux_eabi"),
+    ] {
+        let object = dir.path().join(format!("{target}.o"));
+        let cc = Command::new("clang")
+            .arg(format!("--target={target}"))
+            .args(["-c", "-g", "-gz=zlib", "-o"])
+            .arg(&object)
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            cc.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        let has_debug_info =
+            |path: &Path| readelf_stdout(&["--debug-dump=info"], path).contains("compressed_fn");
+        let partial = dir.path().join(format!("{target}-r.o"));
+        bald(emulation, &[], &object, &partial);
+        assert!(has_debug_info(&partial), "{target}");
+        let compressed = dir.path().join(format!("{target}-z.o"));
+        bald(
+            emulation,
+            &["--compress-debug-sections=zlib"],
+            &object,
+            &compressed,
+        );
+        assert!(
+            readelf_stdout(&["-SW"], &compressed)
+                .lines()
+                .any(|line| line.contains(".debug_info ") && line.contains(" C ")),
+            "{target}"
+        );
+        let again = dir.path().join(format!("{target}-rz.o"));
+        bald(emulation, &[], &compressed, &again);
+        assert!(has_debug_info(&again), "{target}");
     }
 }

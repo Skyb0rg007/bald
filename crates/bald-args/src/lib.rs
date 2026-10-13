@@ -257,10 +257,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     ) {
         sections.set_common_page_size(size);
     }
-    if let Some(sections) = state.script.script_sections.as_mut() {
-        let starts = &state.elf_layout.section_start;
-        bald_args_script::set_address_overrides(sections, starts, state.common.image_base);
-    }
+    bald_args_script::apply_address_overrides(state);
     match (
         state.elf_link.orphan_handling,
         state.script.script_sections.as_mut(),
@@ -282,20 +279,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
              what a later link sees"
         );
     }
-    if let Some(sections) = state
-        .script
-        .script_sections
-        .as_ref()
-        .filter(|_| !state.script.defsyms_only)
-    {
-        let position = state.input.named_file_position(
-            state
-                .script
-                .script_position
-                .unwrap_or(state.input.inputs.len()),
-        );
-        bald_args_script::load_named_files_first(position, sections, &mut state.input.inputs);
-    }
+    bald_args_script::load_script_named_files(state);
     // RELR records only word-aligned places; R_X86_64_32 fields need not be.
     if state.elf_link.z.flags.no_reloc_overflow && state.elf_link.z.pack_relative_relocs {
         bail!("-z noreloc-overflow cannot be combined with -z pack-relative-relocs");
@@ -508,6 +492,7 @@ fn build_elf_args(
         gc_sections,
         static_mode,
         dynamic_linker,
+        dynamic_linker_given,
         pie: _,
         build_id,
         package_metadata,
@@ -616,6 +601,7 @@ fn build_elf_args(
         force_group_allocation: _,
         script_position: _,
         defsyms_only,
+        insert_text: _,
     } = script;
     let OptimizationState {
         unique_orphans,
@@ -659,6 +645,7 @@ fn build_elf_args(
         layout: LayoutArgs {
             gc_sections,
             dynamic_linker,
+            dynamic_linker_given,
             execstack: if z.flags.execstack_if_needed && z.execstack != Some(true) {
                 None
             } else {
@@ -816,6 +803,10 @@ fn finish_parse<'arg>(
     }
     if !state.input_stack.is_empty() {
         bail!("--push-state has no matching --pop-state");
+    }
+    // The kept records would name symbols the stripped table no longer has.
+    if state.optimization.emit_relocs && state.common.strip_all && !state.common.relocatable {
+        bail!("--strip-all and --emit-relocs may not be used together");
     }
     state.elf_link.keep_shared_unresolved(&state.common);
     let FinalizedPaths {

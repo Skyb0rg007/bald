@@ -1461,3 +1461,31 @@ fn pe_images_are_created_executable() {
         assert_ne!(mode & 0o111, 0, "{name}: {mode:o}");
     }
 }
+
+/// Response files take Windows quoting, backslashes kept, as lld-link reads
+/// them: when bald runs as `lld-link`, or when the command line is all in a
+/// response file that names an lld-link output.
+#[cfg(unix)]
+#[test]
+fn lld_link_response_files_keep_backslashes() {
+    let t = P::new();
+    let driver = t.path("lld-link");
+    std::os::unix::fs::symlink(bald_executable(), &driver).unwrap();
+    let out = t.path("out.exe");
+    let named = t.path("named.rsp");
+    std::fs::write(&named, r"C:\nonexist\p.obj /entry:main /subsystem:console").unwrap();
+    let whole = t.path("whole.rsp");
+    std::fs::write(
+        &whole,
+        format!(r"/out:{} C:\nonexist\p.obj /entry:main", out.display()),
+    )
+    .unwrap();
+    for (program, response) in [(driver, named), (bald_executable(), whole)] {
+        let error = run_err(
+            Command::new(program)
+                .arg("--no-fork")
+                .arg(format!("@{}", response.display())),
+        );
+        assert!(error.contains(r"C:\nonexist\p.obj"), "{error}");
+    }
+}

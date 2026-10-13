@@ -1562,6 +1562,128 @@ fn linker_script_insert_adds_to_the_built_in_layout() {
     assert!(find(&secs, ".text").1 < find(&secs, ".data").1);
 }
 
+/// Every INSERT counts, as in GNU ld: each moves the commands since the
+/// previous one, whether they share a script or come in `-T` scripts of
+/// their own.
+#[test]
+fn linker_script_inserts_each_move_their_own_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "ins.s",
+        ".globl _start\n_start: call mt\nret\n.section .mytext,\"ax\"\nmt: ret\n\
+         .section .mydata,\"aw\"\n.quad 7\n.data\n.quad 1\n",
+        &[],
+    );
+    let data = "SECTIONS { .mydata : { md_start = .; *(.mydata) } } INSERT AFTER .data;\n";
+    let text = "SECTIONS { .mytext : { mt_start = .; *(.mytext) } } INSERT BEFORE .text;\n";
+    let one = write_file(&t, "one.ld", format!("{data}{text}"));
+    let (first, second) = (write_file(&t, "d.ld", data), write_file(&t, "t.ld", text));
+    for args in [
+        vec!["-T", one.to_str().unwrap()],
+        vec![
+            "-T",
+            first.to_str().unwrap(),
+            "-T",
+            second.to_str().unwrap(),
+        ],
+    ] {
+        let exe = t.link_ok(&args);
+        let secs = section_table(&exe);
+        let at = |name: &str| secs.iter().position(|s| s.0 == name).unwrap();
+        assert_eq!(at(".mytext") + 1, at(".text"), "{args:?}: {secs:?}");
+        assert_eq!(at(".data") + 1, at(".mydata"), "{args:?}: {secs:?}");
+        assert_eq!(
+            symbol_value(&exe, "mt_start"),
+            Some(find(&secs, ".mytext").1)
+        );
+        assert_eq!(
+            symbol_value(&exe, "md_start"),
+            Some(find(&secs, ".mydata").1)
+        );
+    }
+}
+
+/// INSERT scripts ahead of a script with a full SECTIONS command insert into
+/// that script's layout, as GNU ld does, placing BEFORE ahead of the `.`
+/// assignment that leads the named section. Each script's INCLUDE resolves
+/// next to that script, however many INSERT scripts are read after it.
+#[test]
+fn linker_script_inserts_into_a_later_full_script() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "ins.s",
+        ".globl _start\n_start: ret\n.data\n.quad 1\n\
+         .section .foo,\"aw\"\n.quad 2\n.section .bar,\"aw\"\n.quad 3\n",
+        &[],
+    );
+    for dir in ["a", "b"] {
+        std::fs::create_dir_all(t.path(dir)).unwrap();
+    }
+    write_file(
+        &t,
+        "a/foo.inc",
+        "SECTIONS { .foo : { foo_start = .; *(.foo) } } INSERT AFTER .text;\n",
+    );
+    let foo = write_file(&t, "a/foo.ld", "INCLUDE foo.inc\n");
+    let bar = write_file(
+        &t,
+        "b/bar.ld",
+        "SECTIONS { .bar : { *(.bar) } } INSERT BEFORE .data;\n",
+    );
+    let full = write_file(
+        &t,
+        "full.ld",
+        "SECTIONS { . = 0x10000; .text : { *(.text) } . = ALIGN(0x1000);\n\
+         .data : { *(.data) } }\n",
+    );
+    let (foo, bar, full) = (
+        foo.to_str().unwrap(),
+        bar.to_str().unwrap(),
+        full.to_str().unwrap(),
+    );
+    // Into the built-in layout, the second script read after the first.
+    let exe = t.link_ok(&["-T", foo, "-T", bar]);
+    let secs = section_table(&exe);
+    let at =
+        |secs: &[(String, u64, u64)], name: &str| secs.iter().position(|s| s.0 == name).unwrap();
+    assert_eq!(at(&secs, ".text") + 1, at(&secs, ".foo"), "{secs:?}");
+    assert_eq!(at(&secs, ".bar") + 1, at(&secs, ".data"), "{secs:?}");
+    for args in [
+        vec!["-T", foo, "-T", full],
+        vec!["-T", foo, "-T", bar, "-T", full],
+    ] {
+        let exe = t.link_ok(&args);
+        let secs = section_table(&exe);
+        let alloc: Vec<&str> = (secs.iter())
+            .filter(|s| s.1 != 0)
+            .map(|s| s.0.as_str())
+            .collect();
+        let bar = args.len() == 6;
+        let expected: &[&str] = if bar {
+            &[".text", ".foo", ".bar", ".data"]
+        } else {
+            // An orphan, after the sections like it, as in GNU ld.
+            &[".text", ".foo", ".data", ".bar"]
+        };
+        assert_eq!(alloc, expected, "{args:?}: {secs:?}");
+        assert_eq!(find(&secs, ".text").1, 0x10000, "{args:?}: {secs:?}");
+        // Both inserted ahead of `. = ALIGN(0x1000)`, so .data still starts
+        // the next page.
+        assert_eq!(find(&secs, ".foo").1, 0x10001, "{args:?}: {secs:?}");
+        assert_eq!(find(&secs, ".data").1, 0x11000, "{args:?}: {secs:?}");
+        assert_eq!(symbol_value(&exe, "foo_start"), Some(0x10001));
+    }
+    // GNU ld finds nothing to insert next to in a script read before.
+    let (_, out) = t.link(&["-T", full, "-T", foo]);
+    assert!(!out.status.success());
+}
+
 /// Every allocated note must be inside a PT_NOTE: at runtime notes are
 /// reachable only through the program headers.
 #[test]
@@ -2438,6 +2560,145 @@ fn a_script_ahead_of_its_inputs_loads_the_files_it_names_first() {
         data(&["-o", "out", "a.o", "b.o", "-T", "s.ld"]),
         [0xa, 0, 0, 0, 0xb, 0, 0, 0]
     );
+}
+
+#[test]
+fn a_script_loads_the_files_it_names_that_the_command_line_does_not() {
+    if !x86_64_host() {
+        return;
+    }
+    // ld loads a file an input spec names literally even when the command
+    // line never gives it, looking for it as named and then in each -L
+    // directory.
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".globl _start\n_start: call b_sym\n call c_sym\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    t.compile(
+        "b.s",
+        ".section .text.b,\"ax\"\n.globl b_sym\nb_sym: ret\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    t.compile(
+        "c.s",
+        ".section .text.c,\"ax\"\n.globl c_sym\nc_sym: ret\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    std::fs::create_dir_all(t.path("lib")).unwrap();
+    std::fs::rename(t.path("c.o"), t.path("lib/c.o")).unwrap();
+    write_file(
+        &t,
+        "s.ld",
+        "SECTIONS { .text 0x400000 : { *(.text) } .b : { b.o(.text.*) } \
+         .c : { c.o(.text.*) } }\n",
+    );
+    output_ok(
+        Command::new(bald_test_support_base::bald_executable())
+            .current_dir(t.path("."))
+            .args(["-T", "s.ld", "-Llib", "-o", "out", "a.o"]),
+        "bald",
+    );
+    let secs = section_table(&t.path("out"));
+    assert_eq!(
+        symbol_value(&t.path("out"), "b_sym"),
+        Some(find(&secs, ".b").1)
+    );
+    assert_eq!(
+        symbol_value(&t.path("out"), "c_sym"),
+        Some(find(&secs, ".c").1)
+    );
+    // A c.o created as named now comes first in the search: a cached relink
+    // must find it as a fresh link does, not keep lib/c.o.
+    t.compile(
+        "c.s",
+        ".section .text.c,\"ax\"\n.globl c_sym\nc_sym: nop\n ret\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    output_ok(
+        Command::new(bald_test_support_base::bald_executable())
+            .current_dir(t.path("."))
+            .args(["-T", "s.ld", "-Llib", "-o", "out", "a.o"]),
+        "bald",
+    );
+    assert_eq!(find(&section_table(&t.path("out")), ".c").2, 2);
+}
+
+#[test]
+fn archive_member_patterns_match_thin_members_by_their_path() {
+    if !x86_64_host() {
+        return;
+    }
+    // ld knows a thin archive's member by the path it opens it by, the
+    // archive's directory joined to the stored name, and an
+    // `archive:member` pattern matches that; a regular archive's member is
+    // matched by its stored name. Each expectation is ld's.
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".globl _start\n_start: call f\n call g\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    for name in ["f", "g"] {
+        t.compile(
+            &format!("{name}.s"),
+            &format!(
+                ".section .text.{name},\"ax\"\n.globl {name}\n{name}: ret\n\
+                 .section .note.GNU-stack,\"\",@progbits\n"
+            ),
+            &[],
+        );
+    }
+    std::fs::create_dir_all(t.path("sub/deep")).unwrap();
+    std::fs::rename(t.path("f.o"), t.path("sub/deep/f.o")).unwrap();
+    std::fs::rename(t.path("g.o"), t.path("sub/g.o")).unwrap();
+    output_ok(
+        Command::new("ar")
+            .current_dir(t.path("sub"))
+            .args(["rcT", "libt.a", "deep/f.o"]),
+        "ar",
+    );
+    output_ok(
+        Command::new("ar")
+            .current_dir(t.path("."))
+            .args(["rc", "sub/libr.a", "sub/g.o"]),
+        "ar",
+    );
+    for (pattern, symbol, matched) in [
+        ("*libt.a:sub/deep/f.o", "f", true),
+        ("*libt.a:*/deep/f.o", "f", true),
+        ("*libt.a:deep/f.o", "f", false),
+        ("*libr.a:g.o", "g", true),
+        ("*libr.a:sub/g.o", "g", false),
+    ] {
+        write_file(
+            &t,
+            "s.ld",
+            format!(
+                "SECTIONS {{ .text 0x400000 : {{ *(.text) }} .t : {{ {pattern}(.text.*) }} \
+                 .o : {{ *(.text.*) }} }}\n"
+            ),
+        );
+        output_ok(
+            Command::new(bald_test_support_base::bald_executable())
+                .current_dir(t.path("."))
+                .args(["-T", "s.ld", "-o", "out", "a.o", "sub/libt.a", "sub/libr.a"]),
+            "bald",
+        );
+        let secs = section_table(&t.path("out"));
+        let in_t = secs.iter().find(|s| s.0 == ".t").map(|s| s.1);
+        assert_eq!(
+            in_t.is_some() && symbol_value(&t.path("out"), symbol) == in_t,
+            matched,
+            "{pattern}: {secs:?}"
+        );
+    }
 }
 
 #[test]

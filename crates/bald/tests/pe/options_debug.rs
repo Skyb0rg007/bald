@@ -351,6 +351,54 @@ fn subsystem_selection() {
         header_field(&gui, "Subsystem").contains("GUI"),
         "--subsystem windows should be GUI"
     );
+
+    // GNU ld's names and numbers (C syntax), with the version parts given;
+    // `windows:6` keeps the default minor version.
+    for (value, subsystem, version) in [
+        ("wince", "IMAGE_SUBSYSTEM_WINDOWS_CE_GUI (0x9)", ("5", "2")),
+        ("9", "IMAGE_SUBSYSTEM_WINDOWS_CE_GUI (0x9)", ("5", "2")),
+        ("0x10", "0x10", ("5", "2")),
+        ("07:4.1", "IMAGE_SUBSYSTEM_POSIX_CUI (0x7)", ("4", "1")),
+        ("xbox", "IMAGE_SUBSYSTEM_XBOX (0xE)", ("5", "2")),
+        ("native", "IMAGE_SUBSYSTEM_NATIVE (0x1)", ("5", "2")),
+        ("windows:6", "IMAGE_SUBSYSTEM_WINDOWS_GUI (0x2)", ("6", "2")),
+        (
+            "efi_application",
+            "IMAGE_SUBSYSTEM_EFI_APPLICATION (0xA)",
+            ("5", "2"),
+        ),
+    ] {
+        let exe = t.path("sub.exe");
+        run(bald("entry", &exe).args(["--subsystem", value]).arg(&o));
+        assert_eq!(header_field(&exe, "Subsystem"), subsystem, "{value}");
+        let actual = (
+            header_field(&exe, "MajorSubsystemVersion"),
+            header_field(&exe, "MinorSubsystemVersion"),
+        );
+        assert_eq!((actual.0.as_str(), actual.1.as_str()), version, "{value}");
+    }
+    for value in ["bogus", "70000", "gui"] {
+        let error = run_err(
+            bald("entry", &t.path("bad.exe"))
+                .args(["--subsystem", value])
+                .arg(&o),
+        );
+        assert!(
+            error.contains(&format!("invalid subsystem type {value}")),
+            "{error}"
+        );
+    }
+    // Without -e, `native` and `posix` take GNU ld's startup names.
+    for (value, startup) in [
+        ("native", "NtProcessStartup"),
+        ("posix", "__PosixProcessStartup"),
+    ] {
+        let o = t.cc("n.c", &format!("int {startup}(void) {{ return 0; }}\n"));
+        run(Command::new(bald_test_support_base::bald_executable())
+            .args(["--no-fork", "-m", "i386pep", "--subsystem", value, "-o"])
+            .arg(t.path("n.exe"))
+            .arg(&o));
+    }
 }
 
 /// GNU PE controls must populate the optional header and drive layout, not be
@@ -865,6 +913,41 @@ fn insert_timestamp_reads_source_date_epoch_as_gnu_ld() {
         run(bald("start", &image)
             .args(["-m", "i386pep", "--insert-timestamp"])
             .arg(&object)
+            .env("SOURCE_DATE_EPOCH", epoch));
+        let header = readobj(&["--file-headers"], &image);
+        let line = header.lines().find(|line| line.contains("TimeDateStamp"));
+        assert!(
+            line.is_some_and(|line| line.ends_with(stamp)),
+            "{epoch}: {header}"
+        );
+    }
+}
+
+/// An incremental relink stamps the `SOURCE_DATE_EPOCH` it runs under, as a
+/// full link would: unchanged inputs and an in-place edit alike.
+#[test]
+fn insert_timestamp_follows_source_date_epoch_across_relinks() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let a = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "a.c",
+        "int f(void);\nint start(void){ return f(); }\n",
+        &[],
+    );
+    let image = t.path("t.exe");
+    for (epoch, stamp, b) in [
+        ("100", "(0x64)", "int f(void){ return 4; }\n"),
+        ("300", "(0x12C)", "int f(void){ return 4; }\n"),
+        ("500", "(0x1F4)", "int f(void){ return 5; }\n"),
+    ] {
+        let b = t.cc_flags("x86_64-w64-mingw32", "b.c", b, &[]);
+        run(bald("start", &image)
+            .args(["-m", "i386pep", "--incremental", "--insert-timestamp"])
+            .args([&a, &b])
             .env("SOURCE_DATE_EPOCH", epoch));
         let header = readobj(&["--file-headers"], &image);
         let line = header.lines().find(|line| line.contains("TimeDateStamp"));

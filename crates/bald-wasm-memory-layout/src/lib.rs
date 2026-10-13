@@ -99,7 +99,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     });
     ensure!(
         !opts.stack_first || data_start >= opts.stack_size,
-        "global base overlaps stack"
+        "--global-base cannot be less than stack size when --stack-first is used"
     );
     let tls_alignment = data
         .iter()
@@ -210,48 +210,65 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     };
     ensure!(
         opts.stack_size.is_multiple_of(16),
-        "stack size must be a multiple of 16"
+        "stack size must be 16-byte aligned"
     );
     let stack_top = stack_bottom
         .checked_add(opts.stack_size)
         .context("stack size overflow")?;
     let heap_base = align(stack_top.max(data_end), 4)?;
     ensure!(heap_base <= address_limit, "linear memory overflow");
-    let memory_bytes = heap_base
-        .checked_add(opts.initial_heap)
-        .context("linear memory overflow")?;
-    let pages = memory_bytes.div_ceil(opts.page_size);
-    let initial = opts
-        .initial_memory
-        .map(|n| n / opts.page_size)
-        .unwrap_or(if opts.shared { 0 } else { pages });
-    ensure!(
-        opts.initial_memory
-            .is_none_or(|n| n.is_multiple_of(opts.page_size))
-            && (opts.shared || initial >= pages),
-        "initial memory must be page-aligned and cover data and stack"
-    );
-    ensure!(
-        opts.max_memory
-            .is_none_or(|n| n.is_multiple_of(opts.page_size) && n / opts.page_size >= initial),
-        "maximum memory must be page-aligned and at least initial memory"
-    );
+    let page = opts.page_size;
     let max_pages = if memory64 {
-        if opts.page_size == 1 {
-            u64::MAX
-        } else {
-            1u64 << 48
-        }
+        if page == 1 { u64::MAX } else { 1u64 << 48 }
     } else {
-        ((1u64 << 32) / opts.page_size).min(u64::from(u32::MAX))
+        ((1u64 << 32) / page).min(u64::from(u32::MAX))
+    };
+    // The validations and diagnostics follow wasm-ld, which counts in bytes.
+    let max_bytes = max_pages.saturating_mul(page);
+    let max_heap = max_bytes.saturating_sub(heap_base);
+    ensure!(
+        opts.initial_heap.is_multiple_of(page),
+        "initial heap must be {page}-byte aligned"
+    );
+    ensure!(
+        opts.initial_heap <= max_heap,
+        "initial heap too large, cannot be greater than {max_heap}"
+    );
+    let memory_bytes = heap_base + opts.initial_heap;
+    // Like wasm-ld, a shared library asks for memory that holds its data and
+    // initial heap too.
+    let initial = if let Some(bytes) = opts.initial_memory {
+        ensure!(
+            bytes.is_multiple_of(page),
+            "initial memory must be {page}-byte aligned"
+        );
+        ensure!(
+            bytes >= memory_bytes,
+            "initial memory too small, {memory_bytes} bytes needed"
+        );
+        bytes / page
+    } else {
+        memory_bytes.div_ceil(page)
     };
     ensure!(
-        initial <= max_pages
-            && opts
-                .max_memory
-                .is_none_or(|n| n / opts.page_size <= max_pages),
-        "memory limit exceeds address width"
+        initial <= max_pages,
+        "initial memory too large, cannot be greater than {max_bytes}"
     );
+    if let Some(bytes) = opts.max_memory {
+        let needed = initial.saturating_mul(page);
+        ensure!(
+            bytes.is_multiple_of(page),
+            "maximum memory must be {page}-byte aligned"
+        );
+        ensure!(
+            bytes >= needed,
+            "maximum memory too small, {needed} bytes needed"
+        );
+        ensure!(
+            bytes / page <= max_pages,
+            "maximum memory too large, cannot be greater than {max_bytes}"
+        );
+    }
     let maximum = if opts.no_growable_memory {
         Some(initial)
     } else {

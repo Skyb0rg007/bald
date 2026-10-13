@@ -15,9 +15,10 @@ struct Mod {
 }
 
 /// A template whose arguments are in scope: libiberty's `d_print_template`.
+/// A lambda's is its template head, if it has one.
 #[derive(Clone, Copy)]
 struct Scope {
-    decl: Id,
+    decl: Option<Id>,
     next: Option<usize>,
 }
 
@@ -28,7 +29,9 @@ const MAX_RECURSION: usize = 1024;
 const MAX_OUTPUT: usize = 1 << 20;
 
 pub struct Printer<'t, 'a> {
-    pub tree: &'t Tree<'a>,
+    /// Mutable as libiberty's is: a function template's requires-clause
+    /// moves after its parameters when first printed.
+    pub tree: &'t mut Tree<'a>,
     pub out: Vec<u8>,
     last_char: u8,
     pub failed: bool,
@@ -48,7 +51,8 @@ pub struct Printer<'t, 'a> {
 impl<'t, 'a> Printer<'t, 'a> {
     /// A printer for `tree`, printing expression components with
     /// `expression`.
-    pub fn new(tree: &'t Tree<'a>, expression: fn(&mut Printer<'t, 'a>, Id)) -> Self {
+    pub fn new(tree: &'t mut Tree<'a>, expression: fn(&mut Printer<'t, 'a>, Id)) -> Self {
+        let nodes = tree.nodes.len();
         Printer {
             tree,
             out: Vec::new(),
@@ -63,7 +67,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             pack_index: 0,
             lambda_arg: 0,
             stack: Vec::new(),
-            printing: vec![0; tree.nodes.len()],
+            printing: vec![0; nodes],
             saved: std::collections::HashMap::new(),
         }
     }
@@ -122,7 +126,7 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.mods.len() - 1
     }
 
-    fn push_scope(&mut self, decl: Id) {
+    fn push_scope(&mut self, decl: Option<Id>) {
         self.scopes.push(Scope {
             decl,
             next: self.templates,
@@ -209,6 +213,9 @@ impl<'t, 'a> Printer<'t, 'a> {
                 self.current_template = hold_current;
             }
             Kind::TemplateParam => {
+                if i64::from(self.lambda_arg) > node.num + 1 {
+                    return self.lambda_parm(node.num);
+                }
                 if self.lambda_arg > 0 {
                     self.s("auto:");
                     self.num(node.num + 1);
@@ -290,6 +297,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             | Kind::ConstThis
             | Kind::ReferenceThis
             | Kind::RvalueReferenceThis
+            | Kind::XobjMemberFunction
             | Kind::TransactionSafe
             | Kind::Noexcept
             | Kind::ThrowSpec => self.modifier(id, None),
@@ -367,15 +375,7 @@ impl<'t, 'a> Printer<'t, 'a> {
                 self.comp(node.left);
                 self.c(b')');
             }
-            Kind::Lambda => {
-                self.s("{lambda(");
-                self.lambda_arg += 1;
-                self.comp(node.left);
-                self.lambda_arg -= 1;
-                self.s(")#");
-                self.num(node.num + 1);
-                self.c(b'}');
-            }
+            Kind::Lambda => self.lambda(id),
             Kind::UnnamedType => {
                 self.s("{unnamed type#");
                 self.num(node.num + 1);
@@ -393,6 +393,71 @@ impl<'t, 'a> Printer<'t, 'a> {
             }
             _ => (self.expression)(self, id),
         }
+    }
+
+    /// A closure type: its template head, if any, names its parameters
+    /// `$T0`, `$N1`..., and its own synthesized ones print as `auto:N`.
+    fn lambda(&mut self, id: Id) {
+        self.s("{lambda");
+        let mut params = self.left(id);
+        let saved = std::mem::replace(&mut self.lambda_arg, 0);
+        let hold = self.templates;
+        let head = params.filter(|&h| self.kind(h) == Kind::TemplateHead);
+        self.push_scope(head);
+        if let Some(head) = head {
+            self.c(b'<');
+            let mut parm = self.left(head);
+            while let Some(id) = parm {
+                if self.lambda_arg > 0 {
+                    self.s(", ");
+                }
+                self.lambda_arg += 1;
+                self.comp(Some(id));
+                self.c(b' ');
+                // Like libiberty, go on from a pack's own parameter, so
+                // that any after the pack are not printed.
+                let named = match self.kind(id) {
+                    Kind::TemplatePackParm => self.left(id),
+                    _ => Some(id),
+                };
+                self.lambda_parm_name(named, self.lambda_arg - 1);
+                parm = named.and_then(|named| self.right(named));
+            }
+            self.c(b'>');
+            params = self.right(head);
+        }
+        self.lambda_arg += 1;
+        self.c(b'(');
+        self.comp(params);
+        self.lambda_arg = saved;
+        self.templates = hold;
+        self.s(")#");
+        self.num(self.tree.node(id).num + 1);
+        self.c(b'}');
+    }
+
+    /// Template parameter `index` of the lambda being printed.
+    fn lambda_parm(&mut self, index: i64) {
+        let decl = self.templates.and_then(|scope| self.scopes[scope].decl);
+        let mut parm = decl.and_then(|decl| self.left(decl));
+        for _ in 0..index {
+            parm = parm.and_then(|p| self.right(p));
+        }
+        if let Some(pack) = parm.filter(|&p| self.kind(p) == Kind::TemplatePackParm) {
+            parm = self.left(pack);
+        }
+        self.lambda_parm_name(parm, index as u32);
+    }
+
+    fn lambda_parm_name(&mut self, parm: Option<Id>, index: u32) {
+        let prefix = match parm.map(|p| self.kind(p)) {
+            Some(Kind::TemplateTypeParm) => "$T",
+            Some(Kind::TemplateNonTypeParm) => "$N",
+            Some(Kind::TemplateTemplateParm) => "$TT",
+            _ => return self.fail(),
+        };
+        self.s(prefix);
+        self.num(i64::from(index));
     }
 
     pub fn fail(&mut self) {
@@ -467,7 +532,18 @@ impl<'t, 'a> Printer<'t, 'a> {
         let template = self.kind(typed) == Kind::Template;
         let hold_templates = self.templates;
         if template {
-            self.push_scope(typed);
+            self.push_scope(Some(typed));
+            // The template's requires-clause wraps its arguments, where
+            // parameters cannot be looked up: libiberty moves it onto the
+            // function type, to print after the parameters.
+            if let Some(args) = self.right(typed)
+                && self.kind(args) == Kind::Constraints
+            {
+                let function = self.right(id);
+                self.tree.node_mut(typed).right = self.left(args);
+                self.tree.node_mut(args).left = function;
+                self.tree.node_mut(id).right = Some(args);
+            }
         }
         self.comp(self.right(id));
         if template {
@@ -549,9 +625,12 @@ impl<'t, 'a> Printer<'t, 'a> {
     }
 
     /// The argument a template parameter names, a whole pack for a pack.
-    pub fn lookup_raw(&self, param: Id) -> Option<Id> {
-        let scope = self.templates?;
-        let decl = self.scopes[scope].decl;
+    /// Naming one outside any template fails the name, as in libiberty.
+    pub fn lookup_raw(&mut self, param: Id) -> Option<Id> {
+        let Some(decl) = self.templates.and_then(|scope| self.scopes[scope].decl) else {
+            self.failed = true;
+            return None;
+        };
         index_arg(self.tree, self.right(decl), self.tree.node(param).num)
     }
 
@@ -672,6 +751,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             Kind::Reference => self.c(b'&'),
             Kind::RvalueReferenceThis => self.s(" &&"),
             Kind::RvalueReference => self.s("&&"),
+            Kind::XobjMemberFunction => {}
             Kind::Complex => self.s(" _Complex"),
             Kind::Imaginary => self.s(" _Imaginary"),
             Kind::PtrmemType => {
@@ -692,7 +772,7 @@ impl<'t, 'a> Printer<'t, 'a> {
     }
 
     fn function_type(&mut self, id: Id, mods: Option<usize>) {
-        let (mut need_paren, mut need_space) = (false, false);
+        let (mut need_paren, mut need_space, mut xobj) = (false, false, false);
         let mut p = mods;
         while let Some(index) = p {
             let entry = self.mods[index];
@@ -711,6 +791,7 @@ impl<'t, 'a> Printer<'t, 'a> {
                     need_space = true;
                     need_paren = true;
                 }
+                Kind::XobjMemberFunction => xobj = true,
                 _ => {}
             }
             if need_paren {
@@ -733,6 +814,9 @@ impl<'t, 'a> Printer<'t, 'a> {
             self.c(b')');
         }
         self.c(b'(');
+        if xobj {
+            self.s("this ");
+        }
         if let Some(params) = self.right(id) {
             self.comp(Some(params));
         }
@@ -782,13 +866,20 @@ impl<'t, 'a> Printer<'t, 'a> {
     fn conversion(&mut self, id: Id) {
         let hold = self.templates;
         if let Some(current) = self.current_template {
-            self.push_scope(current);
+            self.push_scope(Some(current));
         }
         self.comp(self.left(id));
         self.templates = hold;
     }
 
-    /// The `pack_index`-th argument of `pack` while printing an expansion.
+    /// Within a lambda's parameters, where template parameters print as
+    /// `auto:N` rather than their arguments.
+    pub fn in_lambda(&self) -> bool {
+        self.lambda_arg > 0
+    }
+
+    /// Index packs by `index` while printing an expansion (-1 for whole
+    /// packs), returning the previous index.
     pub fn with_pack_index(&mut self, index: i64) -> i64 {
         std::mem::replace(&mut self.pack_index, index)
     }
@@ -799,8 +890,12 @@ impl<'t, 'a> Printer<'t, 'a> {
     }
 }
 
-/// The `index`-th entry of a template argument list.
+/// The `index`-th entry of a template argument list; a negative index
+/// names the whole list.
 pub fn index_arg(tree: &Tree<'_>, mut list: Option<Id>, index: i64) -> Option<Id> {
+    if index < 0 {
+        return list;
+    }
     for _ in 0..index {
         list = tree.right(list?);
     }

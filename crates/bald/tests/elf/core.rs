@@ -82,6 +82,46 @@ fn discard_all_omits_local_symbols_but_keeps_the_symbol_table() {
     // ordinary locals are gone.
     let emitted = t.link_ok(&["-x", "--emit-relocs"]);
     readelf_ok(&["-rW"], &emitted);
+
+    // Kept records name symbols, so stripping the table under them is
+    // refused, as lld does; -r keeps its relocations regardless.
+    for strip in ["-s", "--strip-all"] {
+        let (_, out) = t.link(&["-q", strip]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "-q {strip} linked");
+        assert!(
+            stderr.contains("--strip-all and --emit-relocs may not be used together"),
+            "{stderr}"
+        );
+    }
+    t.link_ok(&["-r", "-q", "-s"]);
+}
+
+/// A kept record naming an empty section (crtstuff's `.tm_clone_table`)
+/// keeps that section's header for its symbol, as GNU ld does, rather than
+/// pointing at no symbol at all.
+#[test]
+fn emitted_relocations_into_an_empty_section_name_it() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "empty.s",
+        ".section .tm_clone_table,\"aw\",@progbits\n.Ltable:\n\
+         .text\n.globl _start\n_start:\n lea .Ltable(%rip), %rdi\n\
+         mov $60, %eax\n xor %edi, %edi\n syscall\n",
+        &[],
+    );
+    let exe = t.link_ok(&["-q"]);
+    let relocs = readelf_ok(&["-rW"], &exe);
+    let record = relocs
+        .lines()
+        .find(|line| line.contains("R_X86_64_PC32"))
+        .unwrap_or_else(|| panic!("no kept PC32:\n{relocs}"));
+    assert!(record.contains(".tm_clone_table"), "{relocs}");
+    assert!(readelf_ok(&["-SW"], &exe).contains(".tm_clone_table"));
+    assert_eq!(run(&exe).status.code(), Some(0));
 }
 
 #[test]
@@ -701,6 +741,44 @@ fn huge_archive_keeps_raw_members_lazy() {
     );
 }
 
+/// `-t` names each input as GNU ld 2.42 does: an archive once by its own
+/// name, and under `-t -t` each member it extracted as `(archive)member`.
+#[test]
+fn trace_names_inputs_and_extracted_members() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.compile(
+        "main.c",
+        &format!("{EXIT_HELPERS} extern int wanted(void); void _start(void) {{ exit(wanted()); }}"),
+        PLAIN,
+    );
+    let unused = t.obj("unused.c", "int unrelated(void) { return 1; }", PLAIN);
+    let used = t.obj("used.c", "int wanted(void) { return 8; }", PLAIN);
+    let archive = t.archive("liblazy.a", &[&unused, &used], "rcs");
+    let (main, archive) = (main.display(), archive.display());
+    for (flags, expected) in [
+        (&["-t"][..], format!("{main}\n{archive}\n")),
+        (
+            &["--trace", "-t"],
+            format!("{main}\n{archive}\n({archive})used.o\n"),
+        ),
+        (
+            &["-t", "-t", "--whole-archive"],
+            format!("{main}\n{archive}\n({archive})unused.o\n({archive})used.o\n"),
+        ),
+    ] {
+        let (_, output) = t.link(flags);
+        assert!(output.status.success(), "{flags:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{flags:?}"
+        );
+    }
+}
+
 #[test]
 fn archive_circular_deps_without_groups() {
     if !x86_64_host() {
@@ -1079,5 +1157,76 @@ fn huge_section_alignment_leaves_the_padding_sparse() {
     file.set_len(1 << 30).unwrap();
     if std::fs::metadata(&probe).unwrap().blocks() * 512 < 1 << 20 {
         assert!(allocated < 64 << 20, "{allocated} bytes allocated");
+    }
+}
+
+/// R_X86_64_16 and R_X86_64_8 accept a signed or an unsigned value, as in
+/// GNU ld (complain_overflow_bitfield) and lld (checkIntUInt): `-2` fits a
+/// byte, `0xffff` a half-word; one past either range is refused.
+#[test]
+fn narrow_absolute_fields_take_signed_or_unsigned_values() {
+    if !available("clang") || !available(readelf()) {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = TestDir::new();
+    let assemble = |name: &str, source: &str| {
+        let src = write_file(&t, name, source);
+        let obj = src.with_extension("o");
+        output_ok(
+            Command::new("clang")
+                .args(["-target", "x86_64-linux-gnu", "-c"])
+                .arg(&src)
+                .arg("-o")
+                .arg(&obj),
+            "clang",
+        );
+        obj
+    };
+    let user = assemble(
+        "use.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.globl fields\n\
+         fields: .short lo16, hi16\n.byte lo8, hi8\n",
+    );
+    let link = |lo16: i64, hi16: i64, lo8: i64, hi8: i64| {
+        let def = assemble(
+            "def.s",
+            &format!(
+                ".globl lo16, hi16, lo8, hi8\nlo16 = {lo16}\nhi16 = {hi16}\n\
+                 lo8 = {lo8}\nhi8 = {hi8}\n"
+            ),
+        );
+        let image = t.path("out");
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-static", "-e", "_start", "-o"])
+            .arg(&image)
+            .args([&user, &def])
+            .output()
+            .unwrap();
+        (image, out)
+    };
+    let (image, out) = link(-0x8000, 0xffff, -0x80, 0xff);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        read_at_va(&image, sym_addr(&image, "fields"), 6),
+        [0x00, 0x80, 0xff, 0xff, 0x80, 0xff]
+    );
+    for (bounds, rtype) in [
+        ((-0x8001, 0, 0, 0), "R_X86_64_16"),
+        ((0, 0x10000, 0, 0), "R_X86_64_16"),
+        ((0, 0, -0x81, 0), "R_X86_64_8"),
+        ((0, 0, 0, 0x100), "R_X86_64_8"),
+    ] {
+        let (_, out) = link(bounds.0, bounds.1, bounds.2, bounds.3);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{bounds:?}");
+        assert!(
+            stderr.contains(&format!("out of range for {rtype}")),
+            "{stderr}"
+        );
     }
 }

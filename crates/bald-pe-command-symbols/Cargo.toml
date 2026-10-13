@@ -1,0 +1,14 @@
+[package]
+name = "bald-pe-command-symbols"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+bald-coff = { path = "../bald-coff" }
+
+[lints]
+workspace = true

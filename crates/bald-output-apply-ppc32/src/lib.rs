@@ -184,7 +184,9 @@ pub fn apply_section<'link>(
                 write32_be(dst, off, (callee.unwrap_or(0) as i64 + a - p) as u32);
             }
             R_PPC_DTPREL32 => write32_be(dst, off, (s + a - dtp) as u32),
-            R_PPC_ADDR30 => patch(dst, off, !3, (s + a) as u32),
+            // word30 = (S + A - P) >> 2 in the high 30 bits: despite its
+            // name, a PC-relative word that keeps its two low bits.
+            R_PPC_ADDR30 => patch(dst, off, !3, (s + a - p) as u32),
             R_PPC_ADDR24 => {
                 let v = s + a;
                 if !(-BRANCH_RANGE..BRANCH_RANGE).contains(&v) || v & 3 != 0 {

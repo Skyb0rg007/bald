@@ -239,8 +239,12 @@ pub fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
                 .collect();
             Some(BuildId::Hex(bytes))
         }
-        // sha1 / fast / tree / anything else: a 20-byte content hash.
-        _ => Some(BuildId::Hash(20)),
+        // lld's lengths: its `tree` is sha1, and `fast` an 8-byte hash.
+        "sha1" | "tree" => Some(BuildId::Hash(20)),
+        "fast" => Some(BuildId::Hash(8)),
+        // As mold: a real SHA-256 of the output.
+        "sha256" => Some(BuildId::Hash(32)),
+        other => bail!("unknown --build-id style: {other}"),
     })
 }
 
@@ -671,23 +675,64 @@ pub fn parse_pe_alignment(text: &str, option: &str) -> Result<u32> {
     Ok(value)
 }
 
-pub fn parse_pe_subsystem(text: &str) -> Result<(String, Option<(u16, u16)>)> {
-    let Some((name, version)) = text.split_once(':') else {
-        return Ok((text.to_string(), None));
+/// GNU ld's `--subsystem <name|number>[:major[.minor]]`: the subsystem as a
+/// name `subsystem_id` knows (a number in decimal), and the version parts
+/// given. Names are ld's (`native`, `windows`, `console`, `posix`, `wince`,
+/// `xbox`) and lld-link's; a number below 65536 (C syntax: `0x10`, `010`)
+/// selects that subsystem; anything else is ld's "invalid subsystem type".
+pub fn parse_pe_subsystem(text: &str) -> Result<(String, Option<u16>, Option<u16>)> {
+    let (name, version) = match text.split_once(':') {
+        Some((name, version)) => (name, Some(version)),
+        None => (text, None),
     };
-    if name.is_empty() || version.is_empty() {
+    let numeric = if let Some(hex) = name.strip_prefix("0x").or_else(|| name.strip_prefix("0X")) {
+        u16::from_str_radix(hex, 16).ok()
+    } else if name.len() > 1
+        && let Some(octal) = name.strip_prefix('0')
+    {
+        u16::from_str_radix(octal, 8).ok()
+    } else {
+        name.parse::<u16>().ok()
+    };
+    let lower = name.to_ascii_lowercase();
+    let canonical = match (numeric, lower.as_str()) {
+        (Some(number), _) => number.to_string(),
+        (None, "wince") => "windowsce".to_string(),
+        (
+            None,
+            "native"
+            | "windows"
+            | "console"
+            | "posix"
+            | "windowsce"
+            | "xbox"
+            | "efi_application"
+            | "efi_boot_service_driver"
+            | "efi_runtime_driver"
+            | "efi_rom"
+            | "boot_application",
+        ) => lower,
+        _ => bail!("invalid subsystem type {text}"),
+    };
+    let Some(version) = version else {
+        return Ok((canonical, None, None));
+    };
+    if version.is_empty() {
         bail!("--subsystem: expected name[:major[.minor]]");
     }
-    let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
-    if minor.contains('.') {
+    let (major, minor) = match version.split_once('.') {
+        Some((major, minor)) => (major, Some(minor)),
+        None => (version, None),
+    };
+    if minor.is_some_and(|minor| minor.contains('.')) {
         bail!("--subsystem: expected name[:major[.minor]]");
     }
     Ok((
-        name.to_string(),
-        Some((
-            parse_pe_u16(major, "--subsystem")?,
-            parse_pe_u16(minor, "--subsystem")?,
-        )),
+        canonical,
+        Some(parse_pe_u16(major, "--subsystem")?),
+        minor
+            .map(|minor| parse_pe_u16(minor, "--subsystem"))
+            .transpose()?,
     ))
 }
 

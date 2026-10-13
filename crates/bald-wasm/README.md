@@ -46,15 +46,24 @@ table64 output.
 
 The default entry is `_start`. It is exported, not installed as a start
 section; `--no-entry` drops the requirement. Linear memory is exported as
-`memory`. Data starts at address 1024 and the default stack is 64 KiB.
+`memory`. Data starts at address 1024 (or after the stack with `--stack-first`)
+unless `--global-base` names another address; as in wasm-ld, 0 keeps the
+default. The default stack is 64 KiB.
 `-z stack-size=BYTES` (a multiple of 16), `--initial-memory=BYTES` and
-`--max-memory=BYTES` (multiples of 64 KiB) set memory bounds.
+`--max-memory=BYTES` (multiples of 64 KiB) set memory bounds, and
+`--initial-heap=BYTES` (also a multiple of 64 KiB) adds to the initial memory.
+They are validated with wasm-ld's diagnostics. `--no-growable-memory` (from
+wasm-ld 19) fixes the maximum at the initial size and, as there, cannot be
+combined with `--max-memory`.
 
 Unresolved function imports are errors unless `--allow-undefined` is given.
 Explicitly named imports (`import_name`, as WASI calls use) and functions
 provided by JS stub libraries are always allowed. An import module alone
 (`import_module` without `import_name`) only names where an allowed import comes
 from; as in wasm-ld, the function still needs one of the policies below.
+All references to a function share one import, so conflicting import modules
+or names are errors ("import module mismatch for symbol"), as in wasm-ld;
+distinct symbols share an import when its module, name and type agree.
 Undefined globals, tables and tags are imported under `--allow-undefined`,
 `--unresolved-symbols=ignore-all` with `--import-undefined`, or
 `--warn-unresolved-symbols` with it (with a warning); like wasm-ld 18,
@@ -146,7 +155,10 @@ through the loader's GOT; local and hidden addresses use the module bases. A
 start function initializes local GOT entries at instantiation. The data fixup
 recomputes stored pointers, so calling it twice does not add the base twice.
 Full/ThinLTO and partial-link inputs are supported, with legacy memory64/table32
-and table64 ABIs.
+and table64 ABIs. As in wasm-ld, `--initial-memory`, `--max-memory` and
+`--initial-heap` set the limits of the imported memory, whose minimum covers
+the data; stack and table layout options are accepted but allocate nothing,
+and `--export-table` is rejected for shared and PIE output alike.
 
 As in wasm-ld 19 and later, shared and PIE links report undefined symbols
 under the same policies as any other link. Pass
@@ -232,7 +244,8 @@ are rejected. Dynamic TLS requires `--shared-memory`.
 - Imported or exported memory; imported, exported or growable table32/table64
   function tables; table base; stack-first layout; explicit stack, data and heap
   bounds; linker-defined layout and section boundary symbols.
-- Explicit, conditional and dynamic exports; forced archive references;
+- Explicit, conditional and dynamic exports; forced archive references (`-u`
+  extracts a member but, as in wasm-ld, does not keep the symbol alive);
   Emscripten JS stub dependencies and `EM_JS`; Rust `.rlib` metadata; Clang
   and Rust driver argument conventions.
 - Full LTO and ThinLTO, including mixed native/bitcode archives, LLVM backend
@@ -266,8 +279,10 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   function-pointer table, and input limits are kept.
 - **Names and stripping.** Module, function, global, table and data names are
   emitted unless `--strip-all` is given; `--soname=NAME` sets the module name.
-  `--strip-debug` removes DWARF and keeps names. C++ names are demangled;
-  `--no-demangle` stops new demangling but keeps explicit input names. Ordinary
+  `--strip-debug` removes DWARF and keeps names. C++ (`_Z`) names are
+  demangled; `--no-demangle` stops new demangling but keeps explicit input
+  names. As in wasm-ld, imported functions are named after their symbols and
+  `__main_argc_argv` is shown as `main`. Ordinary
   custom sections survive stripping. `--keep-section=NAME` (including
   `producers` and `target_features`) keeps synthesized metadata under
   `--strip-all`.

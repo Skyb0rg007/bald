@@ -5,34 +5,46 @@
 use anyhow::Result;
 use bald_args_elf::Magic;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf_types::{PF_W, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
+use bald_elf_types::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_user_placement as user_placement;
 
-/// Whether an output section belongs to the RELRO run. Under `-z now` the
-/// PLT's slots do: `.got.plt`, or ppc64's data `.plt` (not SPARC's code).
+/// Whether an output section belongs to the RELRO run: the TLS template,
+/// the loader-filled tables and, under `-z now`, the PLT's slots: `.got.plt`,
+/// or ppc64's data `.plt` (not SPARC's code).
 pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
-    matches!(
-        name,
-        b".preinit_array"
-            | b".init_array"
-            | b".fini_array"
-            | b".dynamic"
-            | b".got"
-            | b".toc"
-            | b".got2"
-            | b".data.rel.ro"
-    ) || (now
-        && (name == b".got.plt"
-            || (name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
+    flags & SHF_TLS != 0
+        || matches!(
+            name,
+            b".preinit_array"
+                | b".init_array"
+                | b".fini_array"
+                | b".dynamic"
+                | b".got"
+                | b".toc"
+                | b".got2"
+                | b".data.rel.ro"
+        )
+        || (now
+            && (name == b".got.plt"
+                || (name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
+}
+
+/// Whether `section` takes room in the RELRO run. A read-only section
+/// (`-z rodynamic`'s `.dynamic`) is protected already, and a `.tbss` takes
+/// no room, so neither does.
+pub fn in_relro(section: &OutputSection, now: bool) -> bool {
+    section.flags & SHF_WRITE != 0
+        && !(section.flags & SHF_TLS != 0 && section.is_nobits())
+        && is_relro(&section.name, section.flags, now)
 }
 
 pub struct BuiltinLayout<'a, 'opts> {
     pub outsecs: &'a mut [OutputSection],
     pub order: &'a [OutputSectionId],
-    pub segments: &'a mut [Segment],
+    pub segments: &'a mut Vec<Segment>,
     pub section_start: &'opts [(String, u64)],
     pub control: &'opts LayoutControl,
     pub magic: Magic,
@@ -46,6 +58,8 @@ pub struct BuiltinLayout<'a, 'opts> {
     pub headerless: bool,
     /// The padding between segments (`-z separate-*`).
     pub separate: SeparateCode,
+    /// The headers get a LOAD of their own (see `headers_apart`).
+    pub headers_apart: bool,
     /// GNU ld's RELRO placement for a raw image: the data segment starts on
     /// a page, moved up so its RELRO sections end on one.
     pub ld_relro: bool,
@@ -69,6 +83,7 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         relro_enabled,
         headerless,
         separate,
+        headers_apart,
         ld_relro,
         vaddr,
         off,
@@ -128,7 +143,7 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
     // `restore` says whether what precedes it resumes at the base.
     let mut rotation = named_low.map(|first| (first, true));
     let (initial_base, initial_relro) = (*base, (*relro_start, *relro_end));
-    'attempt: loop {
+    let headers_taken = 'attempt: loop {
         let visits: Vec<usize> = match rotation {
             Some((first, _)) => (first..segments.len()).chain(0..first).collect(),
             None => (0..segments.len())
@@ -209,15 +224,35 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                 }
             }
             let seg = &mut segments[seg_idx];
+            // A placed first segment (`-Ttext` with nothing ahead of the
+            // code), the lowest, carries the headers as GNU ld maps them:
+            // on its own page when they fit below the code there, on the
+            // page below it otherwise, rather than at an unmapped base.
+            let placed_first = visit == 0
+                && seg_idx == 0
+                && placed_addr
+                    .is_some_and(|addr| placed.iter().flatten().all(|&other| other >= addr));
             // An address below the layout so far restarts it there, as GNU ld
             // does for `-Ttext=0x7c00`: what follows is laid out after it, and
             // an actual overlap is the section-address check's to report.
+            // Under -N/-n GNU ld maps no headers there: the code follows them
+            // in the file, with no page to keep its offset congruent on.
+            let unpaged = placed_first && !headerless && magic != Magic::Normal;
             if let Some(addr) = placed_addr {
-                *off = align_up(*off, page) + (addr & (page - 1));
+                let in_page = addr & (page - 1);
+                *off = if unpaged {
+                    *off
+                } else if placed_first && !headerless && in_page >= *off {
+                    in_page
+                } else {
+                    align_up(*off, page) + in_page
+                };
                 *vaddr = addr;
             }
             let takes_headers = visit == 0
-                && (low[seg_idx] || rotation.is_some_and(|(first, _)| first == seg_idx))
+                && (low[seg_idx]
+                    || rotation.is_some_and(|(first, _)| first == seg_idx)
+                    || placed_first && !unpaged)
                 && !headerless
                 && *off <= *vaddr;
             if takes_headers {
@@ -225,7 +260,8 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                 resume = low[seg_idx];
                 *base = *vaddr - *off;
             }
-            let leads_headers = takes_headers
+            // Apart, the headers' own LOAD maps them below the code instead.
+            let leads_headers = takes_headers && !(headers_apart && placed_first)
                 || (seg_idx == 0 && placed_addr.is_none() && !headerless && !headers_taken);
             // A section aligned beyond the page (`_Alignas(1 << 20)`) keeps that
             // alignment at run time only if p_align says so, and the loader then
@@ -265,11 +301,18 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                     *off += aligned - *vaddr;
                     *vaddr = aligned;
                 }
-                // A read-only section (`-z rodynamic`'s `.dynamic`) is protected
-                // already and does not belong in the RELRO run.
-                let this_relro = relro_enabled
-                    && section.flags & SHF_WRITE != 0
-                    && is_relro(&section.name, section.flags, now);
+                // A `.tbss` takes no room, so it neither ends nor starts a run.
+                if section.flags & SHF_TLS != 0 && section.is_nobits() {
+                    section.addr = align_up(*vaddr, section.align);
+                    section.lma = section.addr;
+                    section.offset = *off;
+                    continue;
+                }
+                // An empty one (a static `.got` that only anchors
+                // `_GLOBAL_OFFSET_TABLE_`) starts no run either, as the
+                // program-header count planned.
+                let this_relro =
+                    relro_enabled && in_relro(section, now) && (section.size > 0 || prev_relro);
                 if prev_relro && !this_relro {
                     let aligned = align_up(*vaddr, page);
                     *off += aligned - *vaddr;
@@ -277,12 +320,6 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                     *relro_end = *vaddr;
                 }
                 prev_relro = this_relro;
-                if section.flags & SHF_TLS != 0 && section.is_nobits() {
-                    section.addr = align_up(*vaddr, section.align);
-                    section.lma = section.addr;
-                    section.offset = *off;
-                    continue;
-                }
                 let pad = align_up(*vaddr, section.align) - *vaddr;
                 *vaddr += pad;
                 section.addr = *vaddr;
@@ -316,7 +353,26 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                 (*vaddr, prev_flags) = before;
             }
         }
-        break;
+        break headers_taken;
+    };
+    if headers_apart {
+        if !headers_taken {
+            return Err(bald_error::internal(
+                "internal error: the headers' planned LOAD found no headers to map",
+            ));
+        }
+        // No sections (`first > last`): only the ELF and program headers.
+        segments.push(Segment {
+            flags: PF_R,
+            first: 1,
+            last: 0,
+            vaddr: *base,
+            paddr: *base,
+            offset: 0,
+            filesz: initial_off,
+            memsz: initial_off,
+            align: 0,
+        });
     }
     // The loader wants the LOADs in ascending address order, which an
     // orphan placed below the image breaks in layout order.
@@ -325,6 +381,39 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         check_pages(outsecs, order, segments, page)?;
     }
     Ok(())
+}
+
+/// Whether the headers below a `-Ttext` (or other `--section-start`) that
+/// places the first, executable segment get a read-only LOAD of their own,
+/// as GNU ld maps them under `-z separate-code`, rather than ride in the
+/// code's: the caller says whether the code is kept apart. Only when that
+/// address is the lowest placed, with room for the headers on a page below
+/// it, and nothing else placed below the image, so that the code's segment
+/// is laid out first and takes the headers (see `layout`).
+pub fn headers_apart(
+    segments: &[Segment],
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    (section_start, control): (&[(String, u64)], &LayoutControl),
+    base: u64,
+    page: u64,
+) -> bool {
+    let Some(first) = segments.first() else {
+        return false;
+    };
+    let name = &outsecs[order[first.first].index()].name;
+    let Some(addr) = section_start
+        .iter()
+        .find_map(|(n, addr)| (n.as_bytes() == name.as_ref()).then_some(*addr))
+    else {
+        return false;
+    };
+    first.flags & PF_X != 0
+        && addr & !(page - 1) >= page
+        && user_placement::segment_addresses(control, segments, outsecs, order).is_empty()
+        && section_start
+            .iter()
+            .all(|&(_, other)| other == addr || other >= addr.max(base))
 }
 
 /// Is `name` placed by `--section-start` and outside GNU ld's default
@@ -369,7 +458,11 @@ fn check_pages(
     segments: &[Segment],
     page: u64,
 ) -> Result<()> {
-    let loads: Vec<&Segment> = segments.iter().filter(|seg| seg.memsz > 0).collect();
+    // The headers' own LOAD maps the file page the code's maps there too.
+    let loads: Vec<&Segment> = segments
+        .iter()
+        .filter(|seg| seg.memsz > 0 && seg.first <= seg.last)
+        .collect();
     for pair in loads.windows(2) {
         let (low, high) = (pair[0], pair[1]);
         let low_end = align_up(low.vaddr.saturating_add(low.memsz), page);

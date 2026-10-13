@@ -4,14 +4,14 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_abi::Phdr;
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS};
 use bald_input_types::FileRef;
 use bald_layout_assign_state::{
     Prepared, PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSymbols,
     PreparedSynthetic,
 };
 use bald_layout_bin_types::Bin;
-use bald_layout_builtin_segments::{BuiltinLayout, is_relro};
+use bald_layout_builtin_segments::{BuiltinLayout, in_relro, is_relro};
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -25,7 +25,8 @@ use bald_layout_script_types::{
     EhFrames, MemoryRegionUsage, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite,
 };
 use bald_layout_segments::{
-    build_load_segments, note_groups, tls_layout, validate_section_addresses, validate_tls_adjacent,
+    build_load_segments, note_groups, tls_layout, validate_elf_program_header_count,
+    validate_section_addresses, validate_tls_adjacent,
 };
 use bald_layout_user_placement as user_placement;
 use bald_resolve_types::{Definition, Resolution};
@@ -57,14 +58,6 @@ pub struct SectionOptions<'a> {
     pub control: &'a LayoutControl,
     /// `--incremental`: executable `.text` sections sit in growth slots.
     pub incremental: bool,
-}
-pub(crate) fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
-    if program_headers >= u64::from(u16::MAX) {
-        return Err(bald_error::unsupported(format!(
-            "too many program headers ({program_headers}); extended program-header numbering is not supported"
-        )));
-    }
-    Ok(())
 }
 fn order_sections(
     diagnostics: &Diagnostics,
@@ -186,6 +179,7 @@ struct AddressInputs<'a, 'opts, 'link> {
     headers_size: u64,
     headerless: bool,
     separate: SeparateCode,
+    headers_apart: bool,
     ld_relro: bool,
     relro_enabled: bool,
 }
@@ -232,6 +226,7 @@ fn assign_addresses(
         headers_size,
         headerless,
         separate,
+        headers_apart,
         ld_relro,
         relro_enabled,
     } = inputs;
@@ -276,6 +271,7 @@ fn assign_addresses(
             relro_enabled,
             headerless,
             separate,
+            headers_apart,
             ld_relro,
             vaddr: &mut vaddr,
             off: &mut off,
@@ -545,7 +541,7 @@ pub fn prepare<'link>(
     } = shape;
     // Create relocation output sections before ordering so they receive file
     // offsets and section headers like every other non-allocated section.
-    let emit_reloc_secs = bald_layout_emit_relocs::plan_sections(
+    let (emit_reloc_secs, named) = bald_layout_emit_relocs::plan_sections(
         opts.emit_relocs,
         arch,
         files,
@@ -602,11 +598,12 @@ pub fn prepare<'link>(
     // into existence: `DATA_SEGMENT_RELRO_END` is how a script says where
     // one ends, and without it there is none.
     let replacing_script = opts.script.filter(|sc| sc.insert().is_none());
-    // A script's region counts in a static image too, as in ld.
+    // A static image protects its region too, as in ld and lld; a raw
+    // image's follows ld's script (`ld_relro`) instead.
     let relro_enabled = relro
         && match replacing_script {
             Some(sc) => sc.marks_relro_end(),
-            None => dyn_info.is_some(),
+            None => dyn_info.is_some() || !opts.headerless,
         };
     // Program headers that are not LOAD segments: PT_GNU_STACK [+ PT_TLS]
     // [+ PT_GNU_EH_FRAME] [+ PT_NOTE] [+ PT_GNU_PROPERTY] [+ PT_GNU_SFRAME]
@@ -623,9 +620,7 @@ pub fn prepare<'link>(
         && (replacing_script.is_some()
             || order.iter().any(|&id| {
                 let section = &outsecs[id.index()];
-                section.flags & SHF_ALLOC != 0
-                    && section.flags & SHF_WRITE != 0
-                    && is_relro(&section.name, section.flags, opts.now)
+                section.flags & SHF_ALLOC != 0 && section.size > 0 && in_relro(section, opts.now)
             }));
     let fixed_extra_phdrs = 1
         + has_tls as u64
@@ -744,10 +739,24 @@ pub fn prepare<'link>(
             script_plan.is_some(),
         ),
     };
+    // GNU ld's `-z separate-code` (on for x86) keeps the headers off code.
+    let headers_apart = script_plan.is_none()
+        && ordered.is_none()
+        && opts.magic == Magic::Normal
+        && !opts.headerless
+        && (opts.control).script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86))
+        && bald_layout_builtin_segments::headers_apart(
+            &segments,
+            &outsecs,
+            &order,
+            (opts.section_start, opts.control),
+            base,
+            page,
+        );
     let phnum = match (&script_plan, &ordered) {
         (Some(p), _) => p.phnum,
         (None, Some(o)) => o.phnum,
-        (None, None) => segments.len() as u64 + extra_phdrs,
+        (None, None) => segments.len() as u64 + extra_phdrs + u64::from(headers_apart),
     };
     // A PHDRS script owns the complete table. The ordinary synthesized table
     // reserves requested PT_NULL slots after its real entries.
@@ -805,6 +814,7 @@ pub fn prepare<'link>(
                     (true, None) => SeparateCode::Off,
                     _ => opts.control.separate_code(),
                 },
+                headers_apart,
                 // ld keeps RELRO when its RELRO statements match anything,
                 // and the ONLY_IF_RW `.eh_frame` one matches every unwind
                 // table, even one placed read-only.
@@ -883,7 +893,7 @@ pub fn prepare<'link>(
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last)| (order[first], order[last]))
         .collect();
-    bald_layout_segments::drop_empty_sections(&outsecs, &mut order, opts.script, || {
+    bald_layout_segments::drop_empty_sections(&outsecs, &mut order, opts.script, &named, || {
         (
             fed_sections(&outsecs, &placements),
             script::kept_backend_inputs(&outsecs, arch, opts.script, &script_plans),
@@ -983,14 +993,4 @@ fn provided_syms(sc: &Sections, resolution: &Resolution) -> FxHashSet<Vec<u8>> {
         })
         .map(|(name, _, _)| name.as_bytes().to_vec())
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn final_elf_program_header_count_stops_before_pn_xnum() {
-        use super::validate_elf_program_header_count as validate;
-        assert!(validate(u64::from(u16::MAX) - 1).is_ok());
-        assert!(validate(u64::from(u16::MAX)).is_err());
-    }
 }

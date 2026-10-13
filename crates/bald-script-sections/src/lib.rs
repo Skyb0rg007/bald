@@ -60,6 +60,9 @@ pub struct InputSpec {
     pub keep: bool,
     /// `SORT...(...)`: how the matched sections are ordered.
     pub sort: SortKind,
+    /// `SORT_NONE(...)` around the section patterns: input order, which
+    /// `--sort-section` must leave alone.
+    pub sort_none: bool,
     /// `SORT(file)(...)`: how the files they come from are ordered.
     pub file_sort: FileSort,
     /// `INPUT_SECTION_FLAGS(...)`: flags an input section must have, and
@@ -134,7 +137,7 @@ impl InputSpec {
 
 const _: () = assert!(
     std::mem::size_of::<InputSpec>()
-        == std::mem::size_of::<FilePattern>() + 2 * std::mem::size_of::<Vec<Pattern>>() + 24
+        == std::mem::size_of::<FilePattern>() + 2 * std::mem::size_of::<Vec<Pattern>>() + 32
 );
 
 fn file_sensitive_spec(spec: &InputSpec) -> bool {
@@ -335,43 +338,35 @@ impl Sections {
         if !self.file_sensitive {
             return Vec::new();
         }
-        let mut files = Vec::new();
-        for command in &self.commands {
-            match command {
-                Command::Discard(specs) => {
-                    files.extend(specs.iter().filter_map(|spec| spec.file.named_file()));
-                }
-                Command::Output(output) => {
-                    for item in &output.body {
-                        if let SecCommand::Input(spec) = item
-                            && let Some(name) = spec.file.named_file()
-                        {
-                            files.push(name);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        files
+        (self.commands.iter())
+            .flat_map(Command::input_specs)
+            .filter_map(|spec| spec.file.named_file())
+            .collect()
+    }
+}
+
+impl Command {
+    /// The input descriptions of a `/DISCARD/` or output section, in order.
+    pub fn input_specs(&self) -> impl Iterator<Item = &InputSpec> {
+        let (specs, body): (&[InputSpec], &[SecCommand]) = match self {
+            Command::Discard(specs) => (specs, &[]),
+            Command::Output(output) => (&[], &output.body),
+            _ => (&[], &[]),
+        };
+        specs
+            .iter()
+            .chain(body.iter().filter_map(|item| match item {
+                SecCommand::Input(spec) => Some(spec),
+                _ => None,
+            }))
     }
 }
 
 /// The filter for one command: what its input specs can match.
 fn command_bloom(cmd: &Command) -> u64 {
-    let spec_bits = |spec: &InputSpec| {
-        spec.sections
-            .iter()
-            .fold(0, |bits, p| bits | pattern_bits(p))
-    };
-    match cmd {
-        Command::Discard(specs) => specs.iter().fold(0, |bits, spec| bits | spec_bits(spec)),
-        Command::Output(output) => output.body.iter().fold(0, |bits, item| match item {
-            SecCommand::Input(spec) => bits | spec_bits(spec),
-            _ => bits,
-        }),
-        _ => 0,
-    }
+    (cmd.input_specs())
+        .flat_map(|spec| spec.sections.iter())
+        .fold(0, |bits, pattern| bits | pattern_bits(pattern))
 }
 
 /// The `SECTIONS` command.
@@ -381,7 +376,7 @@ pub struct Sections {
     /// Per-spec flags: KEEP, section order and file order.
     spec_flags: Vec<(bool, SortKind, FileSort)>,
     /// Insert descriptions into the built-in layout, or replace it when absent.
-    pub insert: Option<Insert>,
+    pub inserts: Vec<Insert>,
     regions: Vec<MemoryRegion>,
     /// REGION_ALIAS names share the same MEMORY cursor.
     aliases: Vec<(String, String)>,
@@ -468,7 +463,7 @@ impl Sections {
     pub fn from_parsed(
         commands: Vec<Command>,
         spec_flags: Vec<(bool, SortKind, FileSort)>,
-        insert: Option<Insert>,
+        inserts: Vec<Insert>,
         regions: Vec<MemoryRegion>,
         aliases: Vec<(String, String)>,
         phdrs: Vec<PhdrDecl>,
@@ -481,7 +476,7 @@ impl Sections {
         Self {
             commands,
             spec_flags,
-            insert,
+            inserts,
             regions,
             aliases,
             phdrs,
@@ -496,6 +491,13 @@ impl Sections {
             dropped: std::sync::OnceLock::new(),
             linker_file: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The same commands reordered, as INSERT moves them into a script.
+    pub fn replace_commands(&mut self, commands: Vec<Command>) {
+        // Reordered, not changed: the bloom and file sensitivity still hold.
+        self.index = spec_index(&commands).0;
+        self.commands = commands;
     }
 
     /// Which output section an input section belongs to, or None when the
@@ -535,7 +537,7 @@ impl Sections {
     /// `/DISCARD/`, as ld's patterns claim the sections of its internal input.
     /// None when nothing claims it, or a description of its own name does.
     pub fn claim_linker_made(&self, name: &[u8]) -> Option<Place<'_>> {
-        if self.insert.is_some() {
+        if !self.inserts.is_empty() {
             return None;
         }
         let &(_, flags) = LINKER_MADE.iter().find(|(n, _)| *n == name)?;
@@ -871,7 +873,27 @@ impl Sections {
 
     /// `INSERT AFTER|BEFORE`, when the script only adds to the layout.
     pub fn insert(&self) -> Option<&Insert> {
-        self.insert.as_ref()
+        self.inserts.first()
+    }
+
+    /// Each `INSERT` with the commands it moves; the last takes any after it.
+    pub fn insert_groups(&self) -> impl Iterator<Item = (&Insert, std::ops::Range<usize>)> {
+        let last = self.inserts.len().saturating_sub(1);
+        let ends = self.inserts.iter().enumerate().map(move |(i, insert)| {
+            (
+                insert,
+                if i == last {
+                    self.commands.len()
+                } else {
+                    insert.end.min(self.commands.len())
+                },
+            )
+        });
+        ends.scan(0, |start, (insert, end)| {
+            let range = (*start).min(end)..end;
+            *start = end;
+            Some((insert, range))
+        })
     }
 
     /// The `MEMORY` regions the script declares.

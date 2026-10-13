@@ -672,3 +672,54 @@ fn gnu_default_scripts_with_special_sections_link() {
         );
     }
 }
+
+/// R_PPC_ADDR30 is `word30 = (S + A - P) >> 2` (SysV PPC ABI): PC-relative
+/// despite its name, keeping the word's low two bits, so a shared library
+/// needs no dynamic relocation for it.
+#[test]
+fn addr30_is_pc_relative_and_keeps_the_low_bits() {
+    use bald_test_support_base::elf_tools::{available, read_at_va, readelf_stdout, sym_addr};
+    use std::process::Command;
+    if !available("clang") || !available("llvm-nm") {
+        eprintln!("skipping: clang or llvm-nm not available");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("a.s");
+    std::fs::write(
+        &source,
+        ".text\n.globl _start\n_start: blr\n.data\n.globl word\nword: .long 3\n\
+         .reloc word, R_PPC_ADDR30, target\n.long 0\ntarget: .long 0\n",
+    )
+    .unwrap();
+    let object = dir.path().join("a.o");
+    let status = Command::new("clang")
+        .args(["--target=powerpc-linux-gnu", "-c"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    for flags in [&["-e", "_start"][..], &["-shared"]] {
+        let image = dir.path().join("out");
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "elf32ppc"])
+            .args(flags)
+            .arg(&object)
+            .arg("-o")
+            .arg(&image)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{flags:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // `target` is 8 bytes past `word`: 8 >> 2 in bits 31:2, and the
+        // original low bits (3).
+        let word = read_at_va(&image, sym_addr(&image, "word"), 4);
+        assert_eq!(word, [0, 0, 0, 0x0b], "{flags:?}");
+        assert!(!readelf_stdout(&["-rW"], &image).contains("R_PPC_"));
+    }
+}

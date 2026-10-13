@@ -360,6 +360,9 @@ pub struct Resolution<'link> {
     /// mold's `--start-stop` markers whose suffix is not their section's
     /// name: `(suffix, output section name)`. Empty without the option.
     pub start_stop_renamed: Vec<(&'link [u8], &'link [u8])>,
+    /// `--defsym` aliases of a name the linker makes (`a=__start_foo`),
+    /// with that name: each is worth its target's value once laid out.
+    pub linker_aliases: Vec<(&'link [u8], &'link [u8])>,
     /// True when at least one regular definition is tentative COMMON. Dynamic
     /// dependency selection uses this to keep its uncommon positional-common
     /// scan completely off ordinary links.
@@ -443,6 +446,21 @@ pub fn intern_extra<'link>(
     GlobalId::from_u32(g)
 }
 
+/// Make `name`, which no global has, another spelling of `target`: `lookup`
+/// then answers it with `target`. For `foo@@V`, which defines `foo` for a
+/// shared library's reference that no object shares.
+pub fn intern_alias(shards: &mut [Shard], keys: &NameHashKeys, name: &[u8], target: GlobalId) {
+    let c = name_confirm(keys, name);
+    let shard = &mut shards[shard_of_hash(name_hash(name))];
+    if shard
+        .find(c, |entry| entry.matches(c, name.len()))
+        .is_none()
+    {
+        let entry = ShardEntry::new(c, name.len() as u32, target.index() as u32);
+        shard.insert_unique(c, entry, |entry| entry.table_hash());
+    }
+}
+
 /// `__start_SECNAME` / `__stop_SECNAME` encapsulation symbols: if SECNAME is
 /// a valid C identifier, the linker defines them as the bounds of the output
 /// section of that name. Returns the section name.
@@ -495,6 +513,18 @@ pub fn start_stop_spells(section: &[u8], suffix: &[u8]) -> bool {
         })
 }
 
+/// Is `name` the IRELATIVE table's bound in the spelling of the other
+/// record form? GNU ld and lld define `__rela_iplt_*` where the records
+/// are RELA and `__rel_iplt_*` where they are REL, and leave the other
+/// undefined, so a weak reference to it reads 0.
+pub fn is_other_iplt_bound(name: &[u8], rela: bool) -> bool {
+    if rela {
+        matches!(name, b"__rel_iplt_start" | b"__rel_iplt_end")
+    } else {
+        matches!(name, b"__rela_iplt_start" | b"__rela_iplt_end")
+    }
+}
+
 pub fn is_linker_defined(name: &[u8]) -> bool {
     matches!(
         name,
@@ -524,7 +554,7 @@ pub fn is_linker_defined(name: &[u8]) -> bool {
             | b"_DYNAMIC"
             | b"__rela_iplt_start"
             | b"__rela_iplt_end"
-            // The 32-bit spellings: glibc's static startup walks
+            // The REL spellings: glibc's static startup walks
             // `__rel_iplt_start..end` on i386, where the records are REL.
             | b"__rel_iplt_start"
             | b"__rel_iplt_end"

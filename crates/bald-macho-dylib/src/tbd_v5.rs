@@ -1,0 +1,144 @@
+//! TAPI text stubs, version 5: the JSON form (`"tapi_tbd_version": 5`).
+//! One `main_library` and any inlined `libraries`, each with the same keys.
+
+use anyhow::{Context, Result, bail};
+use serde_json::Value;
+
+use crate::{MachoDylib, parse_dotted};
+
+/// Does this text open a version 5 (JSON) stub?
+pub(crate) fn is_json_tbd(data: &[u8]) -> bool {
+    let data = data.trim_ascii_start();
+    let head = &data[..data.len().min(256)];
+    head.starts_with(b"{") && memchr::memmem::find(head, b"\"tapi_tbd_version\"").is_some()
+}
+
+/// The entries of `library[key]`, an array of objects; none when absent.
+fn entries<'a>(library: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    library
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+/// The strings of `value[key]`; non-strings are skipped.
+fn strings<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a str> {
+    entries(value, key).filter_map(Value::as_str)
+}
+
+/// A version entry: `"1.2.3"`, or a bare number some writers emit.
+fn version(library: &Value, key: &str) -> Result<Option<u32>> {
+    let Some(value) = entries(library, key).next().and_then(|e| e.get("version")) else {
+        return Ok(None);
+    };
+    let text = match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        _ => bail!("invalid {key}"),
+    };
+    parse_dotted(&text)
+        .map(Some)
+        .with_context(|| format!("invalid {key} {text:?}"))
+}
+
+/// Whether `targets` (`arm64-macos`, ...) name the link's architecture.
+fn arch_matches<'a>(arch: Option<&str>, mut targets: impl Iterator<Item = &'a str>) -> bool {
+    arch.is_none_or(|a| targets.any(|t| t.split('-').next() == Some(a)))
+}
+
+pub(crate) fn parse<const EXPORTS: bool>(
+    text: &str,
+    arch: Option<&str>,
+    keep: &dyn Fn(&[u8]) -> bool,
+) -> Result<MachoDylib> {
+    let root: Value = serde_json::from_str(text).context("invalid JSON")?;
+    if root.get("tapi_tbd_version").and_then(Value::as_u64) != Some(5) {
+        bail!("unsupported tapi_tbd_version");
+    }
+    let main = root.get("main_library").context("no main_library")?;
+    // An entry without `targets` applies to every target of its library.
+    let entry_live = |entry: &Value| {
+        entry.get("targets").is_none() || arch_matches(arch, strings(entry, "targets"))
+    };
+    let install_name = |library: &Value| {
+        entries(library, "install_names")
+            .find_map(|e| e.get("name").and_then(Value::as_str))
+            .map(str::to_string)
+    };
+    let mut dylib = MachoDylib {
+        install_name: install_name(main).context("text stub has no install_names")?,
+        exports: Vec::new(),
+        weak_exports: Vec::new(),
+        reexported: Vec::new(),
+        compatibility_version: version(main, "compatibility_versions")?.unwrap_or(0x1_0000),
+        current_version: version(main, "current_versions")?.unwrap_or(0x1_0000),
+        own_exports: 0,
+    };
+    let mut embedded = Vec::new();
+    let inlined = entries(&root, "libraries");
+    for (index, library) in std::iter::once(main).chain(inlined).enumerate() {
+        let live = library.get("target_info").is_none()
+            || arch_matches(
+                arch,
+                entries(library, "target_info")
+                    .filter_map(|t| t.get("target").and_then(Value::as_str)),
+            );
+        if index > 0 {
+            if !live {
+                continue;
+            }
+            embedded.extend(install_name(library));
+        }
+        if live {
+            for entry in entries(library, "reexported_libraries").filter(|e| entry_live(e)) {
+                dylib
+                    .reexported
+                    .extend(strings(entry, "names").map(str::to_string));
+            }
+        }
+        if !EXPORTS || !live {
+            continue;
+        }
+        let lists =
+            entries(library, "exported_symbols").chain(entries(library, "reexported_symbols"));
+        for entry in lists.filter(|e| entry_live(e)) {
+            for section in ["data", "text"]
+                .into_iter()
+                .filter_map(|key| entry.get(key))
+            {
+                symbols(section, keep, &mut dylib);
+            }
+        }
+    }
+    dylib.reexported.retain(|name| !embedded.contains(name));
+    dylib.own_exports = dylib.exports.len();
+    Ok(dylib)
+}
+
+/// One `data` or `text` symbol set: globals, weak and thread-local names
+/// as written, and the Objective-C runtime names built from the bare ones.
+fn symbols(section: &Value, keep: &dyn Fn(&[u8]) -> bool, dylib: &mut MachoDylib) {
+    let mut push = |name: Vec<u8>| {
+        if keep(&name) {
+            dylib.exports.push(name);
+        }
+    };
+    for name in strings(section, "global").chain(strings(section, "thread_local")) {
+        push(name.as_bytes().to_vec());
+    }
+    for name in strings(section, "objc_class") {
+        push(format!("_OBJC_CLASS_$_{name}").into_bytes());
+        push(format!("_OBJC_METACLASS_$_{name}").into_bytes());
+    }
+    for name in strings(section, "objc_eh_type") {
+        push(format!("_OBJC_EHTYPE_$_{name}").into_bytes());
+    }
+    for name in strings(section, "objc_ivar") {
+        push(format!("_OBJC_IVAR_$_{name}").into_bytes());
+    }
+    for name in strings(section, "weak") {
+        dylib.weak_exports.push(name.as_bytes().to_vec());
+        push(name.as_bytes().to_vec());
+    }
+}

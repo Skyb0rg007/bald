@@ -14,8 +14,7 @@ use bald_input_cache_state::{
     CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
     append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
     incremental_enabled, mark_cache_stale, null_allowed, push_record, record_settled_output,
-    set_recent_fast_relink_best_effort, set_record_gcpre, settle_output_best_effort,
-    settled_output,
+    set_recent_fast_relink_best_effort, set_record_gcpre, settled_output,
 };
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_cache, probe_hash};
 use bald_input_name::{NoteTime, note_time};
@@ -83,6 +82,30 @@ pub fn settle_output_before_release(cache: CacheCommit<'_>) {
         && md.is_file()
     {
         record_settled_output(cache, CacheOutputIdentity::of(&md, identity));
+    }
+}
+
+/// Make the output's mtime final BEFORE recording its stat. Where the
+/// server stamps mtime when data arrives (network and FUSE filesystems),
+/// mmap-dirtied pages move it again at WRITEBACK, up to dirty_expire
+/// (~30 s) after the link, which would silently expire the recorded stat;
+/// there the dirty pages are synced first. Local filesystems stamp mtime at
+/// the write fault, and syncing a multi-GB output there cost seconds per
+/// link for nothing. Then give it a precise timestamp: the kernel's coarse
+/// write timestamp can otherwise survive a subsequent write within the same
+/// tick. Errors are ignored: a moved mtime just means the fast path re-arms
+/// on the next link.
+pub fn settle_output_best_effort(cache: CacheCommit<'_>) {
+    if settled_output(cache.read()).is_some() {
+        return;
+    }
+    if let Some(out) = cache.output_path()
+        && let Ok(file) = std::fs::File::open(out)
+    {
+        if mtime_moves_at_writeback(&file) {
+            let _ = file.sync_data();
+        }
+        let _ = touch_modified(out);
     }
 }
 
@@ -465,7 +488,15 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
             let mut blob = vec![0; plan.encoded_len()];
             plan.encode_into(&mut blob)
                 .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;
-            Ok(Some(blob))
+            // The fingerprint read the live mapping, which a rewrite since
+            // the link shows; recorded beside the link's times, it would
+            // vouch for bytes the output never held. (A racy record keeps
+            // its stamp inverted, so that it never matches: either is the
+            // link's.)
+            let unmoved = time_now(r.path, r.size).is_some_and(|now| {
+                now.mtime_ns == r.mtime_ns && (now.stamp == r.stamp || now.stamp == !r.stamp)
+            });
+            Ok(unmoved.then_some(blob))
         },
     )
     .into_iter()
@@ -483,9 +514,11 @@ fn try_persist(finalized: FinalizedCache<'_>, foreground: bool) -> std::io::Resu
                     return UNKNOWN_CONTENT_HASH;
                 }
                 let hash = probe_hash(note.data);
-                let unmoved = std::fs::metadata(&note.path)
-                    .is_ok_and(|md| md.len() == note.size && note_time(&md) == note.time);
-                if unmoved { hash } else { UNKNOWN_CONTENT_HASH }
+                if time_now(&note.path, note.size) == Some(note.time) {
+                    hash
+                } else {
+                    UNKNOWN_CONTENT_HASH
+                }
             })
         },
     );
@@ -806,6 +839,14 @@ impl<'records, 'link> MergeScanEncodePlan<'records, 'link> {
     }
 }
 
+/// A file's times now, while it is still the size the link saw: the same
+/// as the link's, and what was read of its mapping since is what the link
+/// read.
+fn time_now(path: impl AsRef<Path>, size: u64) -> Option<NoteTime> {
+    let metadata = std::fs::metadata(path).ok()?;
+    (metadata.len() == size).then(|| note_time(&metadata))
+}
+
 /// Fuzzing entry (hidden): the on-disk decoders behind the warm-relink
 /// cache, which lives on disk where torn writes and corruption are facts of
 /// life. A corrupted cache must never panic.
@@ -850,6 +891,26 @@ mod mergescan_tests {
 
         std::fs::remove_dir(&path).unwrap();
         std::fs::remove_dir(directory).unwrap();
+    }
+
+    /// An input rewritten in place, even to the same size, no longer
+    /// vouches for the bytes the link read.
+    #[test]
+    fn rewritten_input_moves_its_times() {
+        let path = std::env::temp_dir().join(format!(
+            "bald-cache-unmoved-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, b"AAAA").unwrap();
+        let time = note_time(&std::fs::metadata(&path).unwrap());
+        assert_eq!(time_now(&path, 4), Some(time));
+        assert_eq!(time_now(&path, 5), None);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::fs::write(&path, b"BBBB").unwrap();
+        assert!(time_now(&path, 4).is_some_and(|now| now != time));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(time_now(&path, 4), None);
     }
 
     #[test]

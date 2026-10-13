@@ -12,9 +12,9 @@ use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
 use bald_parallel_write::{UninitVec, prefetch_read};
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
-    Resolution, Shard, StrongReference, intern_extra, is_linker_defined, lookup_gidx,
-    phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target, tls_mismatch,
-    visibility_name,
+    Resolution, Shard, StrongReference, intern_extra, is_linker_defined, is_other_iplt_bound,
+    lookup_gidx, phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target,
+    tls_mismatch, visibility_name,
 };
 
 use bald_resolve_shards::{ResolveMid, ShardOut};
@@ -44,6 +44,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub script_reads: &'a ScriptReads<'a>,
     /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
     pub phys_start_stop: bool,
+    pub allow_multiple_definitions: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -448,6 +449,11 @@ fn classify_undefined<'link>(
     };
     let mut strong_dynamic_references = Vec::new();
     let mut tls_candidates = Vec::new();
+    // The form of the target's relocation records, which names the bounds
+    // of its IRELATIVE table (`__rel_iplt_*` or `__rela_iplt_*`).
+    let rela = (inputs.files.iter())
+        .find_map(|file| bald_elf_types::Arch::from_machine(file.e_machine))
+        .is_none_or(bald_elf_types::Arch::uses_rela);
     // Undefined globals are sparse; resolution listed the candidates.
     let undefined: Vec<usize> = (candidates.iter())
         .map(|global| global.index())
@@ -457,7 +463,7 @@ fn classify_undefined<'link>(
         let global = &mut globals[index];
         let index = GlobalId::from_usize_unchecked(index);
         let weak_ref = global.strong_ref.is_none();
-        if is_linker_defined(global.name) {
+        if is_linker_defined(global.name) && !is_other_iplt_bound(global.name, rela) {
             global.def = Definition::LinkerDefined;
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
             global.def = Definition::LinkerDefined;
@@ -557,7 +563,8 @@ fn resolve_defsym_aliases<'link>(
     globals: &mut Vec<Global<'link>>,
     start_stop_defined: &mut Vec<GlobalId>,
     errors: &mut Vec<String>,
-) {
+) -> Vec<(&'link [u8], &'link [u8])> {
+    let mut linker_aliases = Vec::new();
     storage.with_arena(|arena| {
         let mut pending: Vec<usize> = (0..aliases.len()).collect();
         while !pending.is_empty() {
@@ -565,20 +572,24 @@ fn resolve_defsym_aliases<'link>(
             let mut unresolved = Vec::new();
             for index in pending {
                 let (alias, target) = &aliases[index];
-                let target = lookup_gidx(shards, name_hash_keys, target.as_bytes()).map(|target| {
+                let found = lookup_gidx(shards, name_hash_keys, target.as_bytes()).map(|target| {
                     let global = &globals[target.index()];
                     (global.def, global.value, global.rank)
                 });
-                let Some((definition, value, rank)) = target else {
+                let Some((definition, value, rank)) = found else {
                     unresolved.push(index);
                     continue;
                 };
-                if rank == RANK_UNDEF {
+                let made = matches!(definition, Definition::LinkerDefined);
+                if rank == RANK_UNDEF && !made {
                     unresolved.push(index);
                     continue;
                 }
                 let name = arena.aligned_copy(alias.as_bytes());
                 let index = intern_extra(shards, globals, name_hash_keys, name);
+                if made {
+                    linker_aliases.push((name, arena.aligned_copy(target.as_bytes())));
+                }
                 let global = &mut globals[index.index()];
                 global.def = definition;
                 global.value = value;
@@ -601,6 +612,7 @@ fn resolve_defsym_aliases<'link>(
             pending = unresolved;
         }
     });
+    linker_aliases
 }
 
 /// Confirm unresolved candidates are actually relocation-referenced, then
@@ -810,6 +822,7 @@ pub fn resolve_finish<'link>(
         script_reads,
         phys_start_stop,
         version_script,
+        allow_multiple_definitions,
     } = inputs;
     let MergedResolution {
         name_hash_keys,
@@ -842,6 +855,14 @@ pub fn resolve_finish<'link>(
             undefined: undefined_names,
         },
     );
+    // A name the linker makes (`__start_foo`, `_end`) exists once named; an
+    // alias names its target, which then binds like a reference.
+    storage.with_arena(|arena| {
+        for (_, target) in defsym_aliases {
+            let target = arena.aligned_copy(target.as_bytes());
+            intern_extra(&mut shards, &mut globals, name_hash_keys, target);
+        }
+    });
     undefined.extend((merged_len..globals.len()).map(GlobalId::from_usize_unchecked));
 
     // `-r` keeps every name as it came, as GNU ld does: a reference to foo
@@ -853,9 +874,10 @@ pub fn resolve_finish<'link>(
             &mut file_globals,
             bald_resolve_symver::SymverInputs {
                 files,
-                shards: &shards,
+                shards: &mut shards,
                 name_hash_keys,
                 version_script,
+                allow_multiple_definitions,
             },
             &mut errors,
         );
@@ -880,7 +902,7 @@ pub fn resolve_finish<'link>(
             phys_start_stop,
         },
     );
-    resolve_defsym_aliases(
+    let linker_aliases = resolve_defsym_aliases(
         storage,
         name_hash_keys,
         defsym_aliases,
@@ -919,6 +941,7 @@ pub fn resolve_finish<'link>(
         shards,
         start_stop_defined,
         start_stop_renamed,
+        linker_aliases,
         has_common,
         undefined_tail: globals.len(),
         undefined,

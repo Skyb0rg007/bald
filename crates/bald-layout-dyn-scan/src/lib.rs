@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf_types::{Arch, SHT_NOBITS, STB_WEAK, STT_GNU_IFUNC, STT_OBJECT};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{FileId, FileRef, GlobalId};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionFold};
 use bald_layout_dyn_common::split_symver;
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
@@ -57,6 +57,8 @@ pub struct ScanPrepareOptions<'a> {
     pub exclude_libs: &'a [String],
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
     pub dynamic_undefined_weak: Option<bool>,
+    /// A PIE with a named interpreter (`DynamicOutputOptions::pie_loader`).
+    pub pie_loader: bool,
     /// The linker script, whose assigned symbols are exported like any
     /// other definition.
     pub script: Option<&'a bald_script_sections::Sections>,
@@ -94,6 +96,46 @@ pub struct ScanPrepare {
     has_ifuncs: bool,
 }
 
+impl ScanPrepare {
+    /// An executable without --export-dynamic exports what a shared library
+    /// or a dynamic list names, and --gc-sections roots exactly those
+    /// definitions. Refuse one it collected anyway rather than export it as
+    /// an absolute zero. (An ICF fold is no collection: the symbol moves to
+    /// its representative.)
+    pub fn check_collected_exports(
+        &self,
+        files: &[FileRef],
+        resolution: &Resolution,
+        discarded: &[Option<Vec<bool>>],
+        folds: &[SectionFold],
+    ) -> Result<()> {
+        for &gidx in &self.exports {
+            let g = &resolution.globals[gidx.index()];
+            let Definition::Section(r) = g.def else {
+                continue;
+            };
+            let obj = &files[r.file.index()];
+            let Some(section) = obj.sym_real_section(r.sym.index()) else {
+                continue;
+            };
+            let id = InputSectionId::new(r.file, section);
+            if discarded[r.file.index()]
+                .as_ref()
+                .is_some_and(|mask| mask.get(section.index()) == Some(&true))
+                && !folds.iter().any(|fold| fold.removed() == id)
+            {
+                return Err(bald_error::internal(format!(
+                    "exported symbol {} is defined in {}({}), which --gc-sections collected",
+                    String::from_utf8_lossy(g.name),
+                    obj.name,
+                    String::from_utf8_lossy(obj.section_name(&obj.sections[section.index()]))
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 pub fn scan_prepare(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -112,6 +154,7 @@ pub fn scan_prepare(
         exclude_libs,
         excluded_lto_symbols,
         dynamic_undefined_weak,
+        pie_loader,
         script,
         gc_sections: _,
     } = opts;
@@ -415,6 +458,11 @@ pub fn scan_prepare(
         bsymbolic,
         bald_args_elf::Bsymbolic::NonWeak | bald_args_elf::Bsymbolic::NonWeakFunctions
     );
+    let ifunc_interposable = dynamic_list.is_none()
+        && matches!(
+            bsymbolic,
+            bald_args_elf::Bsymbolic::Functions | bald_args_elf::Bsymbolic::NonWeakFunctions
+        );
     let listed = |gidx: GlobalId, is_data: bool| {
         (dynamic_data && is_data)
             || dynamic_list
@@ -442,9 +490,13 @@ pub fn scan_prepare(
             // An IFUNC is interposable like any default-visibility export, as
             // in GNU ld: the library reaches it through its GOT and exports
             // the resolver; only a protected one binds here.
-            let _ = is_ifunc;
             if is_protected {
                 return false;
+            }
+            // -Bsymbolic-functions binds STT_FUNC only, as in lld: an IFUNC
+            // stays interposable so its address is the same in every module.
+            if is_ifunc && ifunc_interposable {
+                return true;
             }
             // --dynamic-list-data names data symbols, which is STT_OBJECT and
             // COMMON — not merely "everything that is not a function".
@@ -486,7 +538,7 @@ pub fn scan_prepare(
     // chains this replaces.
     // A weak reference nothing defines is the loader's to bind when there
     // is a loader — unless `-z nodynamic-undefined-weak` settles it to zero.
-    let loader_present = shared || !dsos.is_empty();
+    let loader_present = shared || !dsos.is_empty() || pie_loader;
     let dynamic_weak_undefs = loader_present && dynamic_undefined_weak != Some(false);
     let gflags =
         bald_reloc::build_global_flags(files, resolution, &preemptible, dynamic_weak_undefs);

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use bald_macho_discover::{Discovery, DiscoveryInputs, discover};
 use bald_macho_dylib::MachoDylib;
-use bald_macho_exports::{WeakDefinitionInputs, weak_definitions};
+use bald_macho_exports::{WeakDefinitionInputs, interposable_definitions, weak_definitions};
 use bald_macho_finish::{
     FinishConfig, FinishContext, FinishDynamic, FinishFixups, FinishImage, FinishInput, FinishLink,
     FinishPolicies, finish,
@@ -102,7 +102,7 @@ pub fn link<'link>(
     let dylib_weak_exports: FxHashSet<&[u8]> = (dylibs.iter())
         .flat_map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice))
         .collect();
-    let weak_defs = weak_definitions(&WeakDefinitionInputs {
+    let weak_inputs = WeakDefinitionInputs {
         objects: &objects,
         globals: &globals,
         hidden_weak: &hidden_weak,
@@ -113,7 +113,16 @@ pub fn link<'link>(
         unexported: opts.unexported_symbols,
         dylib_weak_exports: &dylib_weak_exports,
         mode,
-    });
+    };
+    let mut weak_defs = weak_definitions(&weak_inputs);
+    // A flat-namespace dylib reaches its own exports as the weak ones,
+    // through stubs and bound slots, but bound by flat lookup.
+    let interposable = if opts.flat_namespace {
+        interposable_definitions(&weak_inputs)
+    } else {
+        FxHashSet::default()
+    };
+    weak_defs.extend(interposable.iter().copied());
     let Discovery {
         stub_names,
         objc_stub_names,
@@ -161,6 +170,9 @@ pub fn link<'link>(
         &mut dylib_uses,
         &mut import_ordinal,
     );
+    if opts.flat_namespace {
+        bald_macho_dylib_plan::flatten(&mut import_ordinal);
+    }
     let synthetic = bald_macho_link_synthetics::add(SyntheticRequest {
         sectcreate: opts.sectcreate,
         has_init: opts.init.is_some(),
@@ -173,6 +185,7 @@ pub fn link<'link>(
         local_got_names: &local_got_names,
         commons: &commons,
         stub_size,
+        arch,
         cu_entry_count,
         cu_lsda_count,
         personality_count: pers_names.len(),
@@ -182,6 +195,11 @@ pub fn link<'link>(
     if opts.header.incremental {
         bald_macho_core::add_incremental_sections(&mut out_secs);
     }
+    let thunks = if arch == bald_macho_core::Arch::Arm64 {
+        bald_macho_thunks::plan(&objects, &object_names, &mut out_secs, &mut placements)?
+    } else {
+        bald_macho_thunks::BranchThunks::default()
+    };
     let ImageLayout {
         text_out,
         data_out,
@@ -208,6 +226,7 @@ pub fn link<'link>(
             segprot: opts.segprot,
             header: &opts.header,
             segments: &section_boundaries.segment_names(),
+            platform_version: opts.platform_version,
         },
         objects: &objects,
         dylibs: &dylibs,
@@ -305,7 +324,9 @@ pub fn link<'link>(
     // A patch could grow or move a section or segment while its section$ or
     // segment$ bounds keep their recorded addresses: such images relink in
     // full.
-    let record_patch = opts.record_patch && section_boundaries.is_empty();
+    // Nor can a patch keep branch-thunk islands: an image with them relinks
+    // in full.
+    let record_patch = opts.record_patch && section_boundaries.is_empty() && thunks.is_empty();
     let section_offsets = record_patch.then(|| PatchSource::offsets(&out_secs));
     let incremental = (record_patch && opts.header.incremental)
         .then(|| (PatchSource::sections(&out_secs), imports.clone()));
@@ -333,6 +354,7 @@ pub fn link<'link>(
                 stub_names: &stub_names,
                 got_names: &got_names,
                 weak_defs: &weak_defs,
+                interposable: &interposable,
             },
             policies: FinishPolicies {
                 optimize_hints: opts.optimize_hints,
@@ -381,6 +403,7 @@ pub fn link<'link>(
             got_sec: synthetic.got,
             got_addr: bald_macho_link_image::addresses::section_addr(&out_secs, synthetic.got),
             tlvp_addr: bald_macho_link_image::addresses::section_addr(&out_secs, synthetic.tlvp),
+            thunks,
         },
         image: FinishImage {
             out: image,
