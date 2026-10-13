@@ -105,6 +105,15 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.script.linker_version = arg == "--enable-linker-version";
             return Ok(true);
         }
+        "--subsystem" => {
+            let value = bald_args_values::required_value(argv, arg)?;
+            set_subsystem(diagnostics, state.pe, value)?;
+            return Ok(true);
+        }
+        s if s.starts_with("--subsystem=") => {
+            set_subsystem(diagnostics, state.pe, &s["--subsystem=".len()..])?;
+            return Ok(true);
+        }
         _ => {}
     }
     if gold::handle(
@@ -145,8 +154,29 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             elf_layout: &mut *state.elf_layout,
             elf_link: &mut *state.elf_link,
             macho: &mut *state.macho,
-            pe: &mut *state.pe,
             script: &mut *state.script,
         },
     )
+}
+
+fn set_subsystem(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    pe: &mut PeArgs,
+    value: &str,
+) -> Result<()> {
+    let (name, major, minor, bad_version) = parse_pe_subsystem(value)?;
+    if bad_version {
+        diagnostics.warn(format_args!("bad version number in -subsystem option"));
+    }
+    pe.subsystem = Some(name);
+    // ld sets only the parts given: `windows:6` keeps the default minor.
+    if let Some(major) = major {
+        pe.subsystem_version.0 = major;
+        pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MAJOR;
+    }
+    if let Some(minor) = minor {
+        pe.subsystem_version.1 = minor;
+        pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MINOR;
+    }
+    Ok(())
 }

@@ -42,6 +42,7 @@ pub fn finish<'link>(
     let LinkRequest {
         output,
         output_transaction,
+        entry: requested_entry,
         shared: dll,
         mut image_base,
         allow_multiple_definition,
@@ -231,6 +232,7 @@ pub fn finish<'link>(
             Vec::new()
         },
         entry,
+        entry_fallback: (!pe_args.lld_link).then_some(requested_entry != "_start"),
         dll,
         dll_name,
         subsystem,

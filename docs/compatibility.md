@@ -1339,12 +1339,16 @@ ones, from COFF objects, import libraries and static archives.
   (`--dynamicbase`, `--heap`, `--pdb`, ...) as unknown flags, as GNU ld's
   ELF emulations do; `--out-implib` stays its CMSE import library.
 - `--subsystem <name|number>[:major[.minor]]` takes GNU ld's names
-  (`native`, `windows`, `console`, `posix`, `wince`, `xbox`), lld-link's
-  (`efi_application`, `efi_rom`, ...), or a number below 65536 in C
-  syntax, and sets only the version parts given; anything else is GNU ld's
-  "invalid subsystem type" (a malformed version is an error, where GNU ld
-  warns). Without `-e`, `native`, `posix` and `wince` take GNU ld's entries
-  (`NtProcessStartup`, `__PosixProcessStartup`, `WinMainCRTStartup`).
+  (`native`, `windows`, `console`, `posix`, `wince`, `xbox`) or a number
+  below 65536 in C syntax, and sets only the version parts given; anything
+  else (lld-link's `efi_application`, say) is GNU ld's "invalid subsystem
+  type". The version is read as GNU ld reads it, with `strtoul`
+  (`console:` is version 0), and text left over after it is GNU ld's "bad
+  version number" warning. Without `-e`, `native`, `posix` and `wince` take
+  GNU ld's entries (`NtProcessStartup`, `__PosixProcessStartup`,
+  `WinMainCRTStartup`). A GNU-style executable whose entry symbol is not
+  defined starts at `.text`, as with GNU ld, which warns only for an `-e`
+  symbol.
 - GNU `--build-id[=style]` writes a debug directory with a CodeView record
   naming no PDB, as lld-link's `/BUILD-ID` does; `0x<hex>` sets its GUID as
   GNU ld reads it and `none` writes none. A GNU-style link puts its debug

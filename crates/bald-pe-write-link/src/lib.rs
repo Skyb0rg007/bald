@@ -282,7 +282,7 @@ fn link_output<'a>(
         Some(definition) => definition.rva,
         None if opts.dll && !opts.require_entry => 0,
         None if opts.dll => bail!("undefined symbol: {}", opts.entry),
-        None => bail!("undefined entry symbol `{}`", opts.entry),
+        None => layout::fallback_entry(&prepared, opts, &mut warnings)?,
     };
     let exports = if opts.collect_export_metadata {
         metadata::exported_symbols(&prepared, &symbols)

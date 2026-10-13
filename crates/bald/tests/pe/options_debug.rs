@@ -353,7 +353,8 @@ fn subsystem_selection() {
     );
 
     // GNU ld's names and numbers (C syntax), with the version parts given;
-    // `windows:6` keeps the default minor version.
+    // `windows:6` keeps the default minor version. ld reads the version
+    // with strtoul: `console:` is major 0, a minor follows only a `.`.
     for (value, subsystem, version) in [
         ("wince", "IMAGE_SUBSYSTEM_WINDOWS_CE_GUI (0x9)", ("5", "2")),
         ("9", "IMAGE_SUBSYSTEM_WINDOWS_CE_GUI (0x9)", ("5", "2")),
@@ -362,10 +363,17 @@ fn subsystem_selection() {
         ("xbox", "IMAGE_SUBSYSTEM_XBOX (0xE)", ("5", "2")),
         ("native", "IMAGE_SUBSYSTEM_NATIVE (0x1)", ("5", "2")),
         ("windows:6", "IMAGE_SUBSYSTEM_WINDOWS_GUI (0x2)", ("6", "2")),
+        ("10", "IMAGE_SUBSYSTEM_EFI_APPLICATION (0xA)", ("5", "2")),
+        ("console:", "IMAGE_SUBSYSTEM_WINDOWS_CUI (0x3)", ("0", "2")),
         (
-            "efi_application",
-            "IMAGE_SUBSYSTEM_EFI_APPLICATION (0xA)",
-            ("5", "2"),
+            "console:0x10.010",
+            "IMAGE_SUBSYSTEM_WINDOWS_CUI (0x3)",
+            ("16", "8"),
+        ),
+        (
+            "console:.5",
+            "IMAGE_SUBSYSTEM_WINDOWS_CUI (0x3)",
+            ("0", "5"),
         ),
     ] {
         let exe = t.path("sub.exe");
@@ -377,7 +385,26 @@ fn subsystem_selection() {
         );
         assert_eq!((actual.0.as_str(), actual.1.as_str()), version, "{value}");
     }
-    for value in ["bogus", "70000", "gui"] {
+    // A version with more after it is GNU ld's warning, not an error.
+    for (value, version) in [("windows:6.1.2", ("6", "1")), ("console:6.x", ("6", "0"))] {
+        let exe = t.path("warn.exe");
+        let output = output_ok(
+            bald("entry", &exe).args(["--subsystem", value]).arg(&o),
+            "bald",
+        );
+        assert!(
+            stderr(&output).contains("warning: bad version number in -subsystem option"),
+            "{value}: {}",
+            stderr(&output)
+        );
+        let actual = (
+            header_field(&exe, "MajorSubsystemVersion"),
+            header_field(&exe, "MinorSubsystemVersion"),
+        );
+        assert_eq!((actual.0.as_str(), actual.1.as_str()), version, "{value}");
+    }
+    // lld-link's names are not GNU ld's.
+    for value in ["bogus", "70000", "gui", "efi_application", "Console"] {
         let error = run_err(
             bald("entry", &t.path("bad.exe"))
                 .args(["--subsystem", value])
@@ -388,17 +415,39 @@ fn subsystem_selection() {
             "{error}"
         );
     }
-    // Without -e, `native` and `posix` take GNU ld's startup names.
+    // Without -e, `native` and `posix` take GNU ld's startup names. As in
+    // GNU ld, an executable without its entry symbol starts at `.text`,
+    // with a warning only when `-e` named it.
+    let gnu = |flags: &[&str], object: &Path| {
+        output_ok(
+            Command::new(bald_test_support_base::bald_executable())
+                .args(["--no-fork", "-m", "i386pep", "-o"])
+                .arg(t.path("n.exe"))
+                .args(flags)
+                .arg(object),
+            "bald",
+        )
+    };
     for (value, startup) in [
         ("native", "NtProcessStartup"),
         ("posix", "__PosixProcessStartup"),
     ] {
-        let o = t.cc("n.c", &format!("int {startup}(void) {{ return 0; }}\n"));
-        run(Command::new(bald_test_support_base::bald_executable())
-            .args(["--no-fork", "-m", "i386pep", "--subsystem", value, "-o"])
-            .arg(t.path("n.exe"))
-            .arg(&o));
+        let n = t.cc("n.c", &format!("int {startup}(void) {{ return 0; }}\n"));
+        gnu(&["--subsystem", value], &n);
+        let output = gnu(&["--subsystem", value], &o);
+        assert!(!stderr(&output).contains("warning"), "{}", stderr(&output));
+        assert_eq!(
+            header_field(&t.path("n.exe"), "AddressOfEntryPoint"),
+            "0x1000"
+        );
     }
+    let output = gnu(&["-e", "nosuch"], &o);
+    assert!(
+        stderr(&output)
+            .contains("warning: cannot find entry symbol nosuch; defaulting to 0000000140001000"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 /// GNU PE controls must populate the optional header and drive layout, not be

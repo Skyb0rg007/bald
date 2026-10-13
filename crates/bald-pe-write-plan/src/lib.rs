@@ -291,6 +291,9 @@ pub struct PeOptions {
     pub image_base: u64,
     pub subsystem: u16,
     pub entry: String,
+    /// GNU ld's: an executable without its entry symbol starts at `.text`,
+    /// with a warning (`true`) when `-e` named the symbol.
+    pub entry_fallback: Option<bool>,
     pub machine: u16,
     pub file_alignment: u32,
     pub section_alignment: u32,
@@ -390,6 +393,7 @@ impl Default for PeOptions {
             image_base: 0x1_4000_0000,
             subsystem: SUBSYSTEM_CONSOLE,
             entry: "mainCRTStartup".into(),
+            entry_fallback: None,
             machine: IMAGE_FILE_MACHINE_AMD64,
             file_alignment: DEFAULT_FILE_ALIGN,
             section_alignment: DEFAULT_SECT_ALIGN,
