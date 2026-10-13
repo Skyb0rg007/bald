@@ -2558,7 +2558,7 @@ fn archive_member_patterns_match_thin_members_by_their_path() {
         write_file(
             &t,
             "s.ld",
-            &format!(
+            format!(
                 "SECTIONS {{ .text 0x400000 : {{ *(.text) }} .t : {{ {pattern}(.text.*) }} \
                  .o : {{ *(.text.*) }} }}\n"
             ),
