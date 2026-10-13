@@ -1133,7 +1133,9 @@ ones, from COFF objects, import libraries and static archives.
 - **Imports.** Import libraries (`.lib` or MinGW `.a`) in short-import and
   grouped `.idata$*` form build the import directory, ILT/IAT and hint/name
   data. `__imp_` references resolve to IAT slots and bare imports to jump
-  thunks. Ordinal-only imports use the ordinal flag.
+  thunks. Ordinal-only imports use the ordinal flag. `dlltool -y`
+  delay-import libraries keep each DLL's header, members and tail together
+  in `.idata$4`/`.idata$5`, as GNU ld's member-name order does.
 - **MinGW (GNU-style) links** follow GNU ld, so MinGW gcc can drive bald as
   its `ld`: a DLL exports every global symbol when the code exports none
   (GNU ld's built-in exclusions for runtime libraries, startup objects and
