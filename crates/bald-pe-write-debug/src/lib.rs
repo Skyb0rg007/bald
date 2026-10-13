@@ -192,6 +192,7 @@ fn collect_pdb_module<'a>(
         symbol_names: Vec::new(),
         inlinee_indices: Vec::new(),
         frame_data: Vec::new(),
+        old_fpo: Vec::new(),
         c13: Vec::new(),
         c13_patches: Vec::new(),
         checksum_names: Vec::new(),
@@ -228,7 +229,8 @@ fn collect_pdb_module<'a>(
             module.types = object.section_data(section);
             continue;
         }
-        if object.section_name_at(section_index) != b".debug$S" {
+        let fpo = object.section_name_at(section_index) == b".debug$F";
+        if object.section_name_at(section_index) != b".debug$S" && !fpo {
             continue;
         }
         // Metadata itself is marked droppable from the PE image. Follow its
@@ -254,6 +256,16 @@ fn collect_pdb_module<'a>(
         debug.clear();
         debug.extend_from_slice(object.section_data(section));
         relocate_debug_section(object, section_index, &mut debug, object_index, context)?;
+        if fpo {
+            // x86 FPO_DATA records, their RVAs relocated, go to the old FPO
+            // stream as lld-link copies them; those of discarded code do not.
+            for (index, record) in debug.as_chunks::<16>().0.iter().enumerate() {
+                if dead.binary_search(&(index * 16)).is_err() {
+                    module.old_fpo.extend_from_slice(record);
+                }
+            }
+            continue;
+        }
         if !dead.is_empty() {
             debug = gc::prune(&debug, &dead)?;
         }
@@ -785,6 +797,7 @@ mod tests {
             symbol_names: Vec::new(),
             inlinee_indices: Vec::new(),
             frame_data: Vec::new(),
+            old_fpo: Vec::new(),
             c13: Vec::new(),
             c13_patches: Vec::new(),
             checksum_names: Vec::new(),

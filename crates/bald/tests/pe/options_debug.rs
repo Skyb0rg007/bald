@@ -935,6 +935,59 @@ fn i386_pdbs_carry_new_fpo_frame_data() {
     }
 }
 
+/// MSVC's x86 objects carry FPO_DATA records in `.debug$F`: the PDB's old
+/// FPO stream takes them, relocated and in input order, as lld-link's does.
+#[test]
+fn i386_pdbs_carry_old_fpo_records() {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let fpo = |name: &str, symbol: &str, fields: &str| {
+        format!(
+            ".section .debug$F,\"dr\"\n.long {symbol}@IMGREL\n{fields}\n.text\n\
+             .globl {symbol}\n{symbol}:\nnop\nret\n# {name}\n"
+        )
+    };
+    let objects = [
+        ("a.s", "_entry", ".long 2, 1\n.short 2, 0x0101"),
+        ("b.s", "_helper", ".long 2, 4\n.short 8, 0x4103"),
+    ]
+    .map(|(name, symbol, fields)| {
+        t.cc_flags(
+            "i686-pc-windows-msvc",
+            name,
+            &fpo(name, symbol, fields),
+            &[],
+        )
+    });
+    let dump = |command: &mut Command, name: &str| {
+        let pdb = t.path(&format!("{name}.pdb"));
+        run(command
+            .args([
+                "/entry:entry",
+                "/subsystem:console",
+                "/debug",
+                "/nodefaultlib",
+            ])
+            .args(["/machine:x86", "/safeseh:no"])
+            .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
+            .arg(format!("/pdb:{}", pdb.display()))
+            .args(&objects));
+        pdbutil(&["dump", "-fpo"], &pdb)
+    };
+    let bald = dump(&mut bald_as_lld_link(t.dir.path()), "bald");
+    assert!(
+        bald.contains("00001000 |    2 |      1 |      2 |"),
+        "{bald}"
+    );
+    assert!(bald.contains("|   false |      Trap"), "{bald}");
+    if has("lld-link") {
+        assert_eq!(bald, dump(&mut Command::new("lld-link"), "lld"));
+    }
+}
+
 /// An unnamed PDB: GNU ld's `--pdb=` writes the output's base name with
 /// `.pdb` in the working directory and records just that name; lld-link's
 /// `/pdb:` is its default, beside the output.

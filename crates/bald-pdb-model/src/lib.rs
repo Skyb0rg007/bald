@@ -35,6 +35,8 @@ pub struct Module<'a> {
     /// x86 FPO frame data (DEBUG_S_FRAMEDATA records), each with its RVA
     /// final and its frame program, which /names takes, beside it.
     pub frame_data: Vec<([u8; 32], String)>,
+    /// x86 FPO_DATA records (`.debug$F`), relocated.
+    pub old_fpo: Vec<u8>,
     /// Relocated C13 lines, checksums, and inlinee lines, including their
     /// eight-byte subsection headers and four-byte padding.
     pub c13: Vec<u8>,

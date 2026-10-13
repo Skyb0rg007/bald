@@ -153,6 +153,7 @@ pub fn write_pdb_with_prepared_types_timed(
                 symbol_names: Vec::new(),
                 inlinee_indices: Vec::new(),
                 frame_data: Vec::new(),
+                old_fpo: Vec::new(),
                 c13: Vec::new(),
                 c13_patches: Vec::new(),
                 checksum_names: Vec::new(),
@@ -254,6 +255,17 @@ pub fn write_pdb_with_prepared_types_timed(
     if new_fpo.is_some() {
         streams.push(frames.concat());
     }
+    // And `.debug$F` FPO records, in input order.
+    let old_fpo: Vec<u8> = modules
+        .iter()
+        .flat_map(|module| module.old_fpo.iter().copied())
+        .collect();
+    let old_fpo_index = (!old_fpo.is_empty())
+        .then(|| u16::try_from(streams.len()))
+        .transpose()?;
+    if old_fpo_index.is_some() {
+        streams.push(old_fpo);
+    }
     streams[3] = dbi_stream(
         machine,
         &all_modules,
@@ -266,6 +278,7 @@ pub fn write_pdb_with_prepared_types_timed(
             contributions,
             linker_pdb: options.linker.map(|environment| environment.pdb),
             new_fpo,
+            old_fpo: old_fpo_index,
         },
     )?;
     let named = injected::add(options.injected_sources, &name_ids, &mut streams)?;
@@ -295,8 +308,9 @@ struct DbiExtra<'a> {
     contributions: &'a [Contribution],
     /// The PDB path the last module, `* Linker *`, names in the EC table.
     linker_pdb: Option<&'a str>,
-    /// The New FPO stream, for an image with x86 frame data.
+    /// The New FPO and FPO streams, for an image with x86 frame data.
     new_fpo: Option<u16>,
+    old_fpo: Option<u16>,
 }
 
 fn dbi_stream(
@@ -402,6 +416,7 @@ fn dbi_stream(
             &mut out,
             match i {
                 5 if !extra.section_map.is_empty() => extra.global_index + 3,
+                0 => extra.old_fpo.unwrap_or(u16::MAX),
                 9 => extra.new_fpo.unwrap_or(u16::MAX),
                 _ => u16::MAX,
             },
@@ -566,6 +581,7 @@ pub fn fuzz_decoders(data: &[u8]) {
         symbol_names: Vec::new(),
         inlinee_indices: Vec::new(),
         frame_data: Vec::new(),
+        old_fpo: Vec::new(),
         c13: Vec::new(),
         c13_patches: Vec::new(),
         checksum_names: Vec::new(),
@@ -645,6 +661,7 @@ mod tests {
                 symbol_names: vec![],
                 inlinee_indices: vec![],
                 frame_data: Vec::new(),
+                old_fpo: Vec::new(),
                 c13: vec![],
                 c13_patches: Vec::new(),
                 checksum_names: vec![],
@@ -715,6 +732,7 @@ mod tests {
                 symbol_names: vec![],
                 inlinee_indices: vec![],
                 frame_data: Vec::new(),
+                old_fpo: Vec::new(),
                 c13: vec![],
                 c13_patches: Vec::new(),
                 checksum_names: vec![],
@@ -803,6 +821,7 @@ mod tests {
             symbol_names: Vec::new(),
             inlinee_indices: Vec::new(),
             frame_data: Vec::new(),
+            old_fpo: Vec::new(),
             c13: Vec::new(),
             c13_patches: Vec::new(),
             checksum_names: Vec::new(),
@@ -828,6 +847,7 @@ mod tests {
             symbol_names: Vec::new(),
             inlinee_indices: Vec::new(),
             frame_data: Vec::new(),
+            old_fpo: Vec::new(),
             c13: vec![0; 3],
             c13_patches: Vec::new(),
             checksum_names: vec![(1, "source.c".to_string())],
@@ -851,6 +871,7 @@ mod tests {
             symbol_names: Vec::new(),
             inlinee_indices: Vec::new(),
             frame_data: Vec::new(),
+            old_fpo: Vec::new(),
             c13: vec![0; 4],
             c13_patches: Vec::new(),
             checksum_names: vec![(usize::MAX, "source.c".to_string())],
