@@ -3837,8 +3837,11 @@ delta:
             partial = self.dir/'export_alias.partial.o'
             run(BINARY,'-r',obj,provider,'-o',partial)
             for inputs in [[obj,provider],[partial]]:
+                # Like wasm-ld, --export=result adds no export for the
+                # object itself: the function is exported under its explicit
+                # names alone. The partial link keeps `result` apart.
                 out = self.link(inputs, '--export=result')
-                self.assertEqual(self.execute(out, f'[e.result(),...Array.from({{length:{count}}},(_,i)=>e["explicit_alias"+i]())]'), [42]+[77]*count)
+                self.assertEqual(self.execute(out, f'["result" in e,...Array.from({{length:{count}}},(_,i)=>e["explicit_alias"+i]())]'), [inputs == [partial]]+[77]*count)
 
     def test_local_no_strip_retention_policy(self):
         def functions(path):
@@ -4053,6 +4056,14 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                      '__attribute__((export_name("a"))) int b(void) { return 2; }')
         self.compare([a], [], '[Object.keys(e).sort(), e.pretty(), e.a(), e.b()]',
                      [['a', 'b', 'memory', 'pretty'], 7, 2, 1])
+
+    def test_export_name_replaces_the_symbol_name_named_by_export_flags(self):
+        # --export, --export-if-defined and --export-all do not export it
+        # under its symbol name either.
+        a = self.obj('renamed_flags', '__attribute__((export_name("pretty"))) int ugly(void) { return 7; }'
+                     'int other(void) { return 2; }')
+        for flags in (['--export=ugly'], ['--export-if-defined=ugly'], ['--export-all']):
+            self.compare([a], flags, '[Object.keys(e).includes("ugly"), e.pretty()]', [False, 7])
 
     def test_exports_name_the_stack_pointer_and_table(self):
         # wasm-ld 18 always defines a non-PIC __stack_pointer, used or not,

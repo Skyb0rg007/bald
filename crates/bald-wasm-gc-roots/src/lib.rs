@@ -271,6 +271,13 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             false
         }
     };
+    // wasm-ld exports a function with an explicit export name only under
+    // that name, which the walk's export-section scan adds, even when it is
+    // also named by --export or --export-if-defined.
+    let renamed = |(object, symbol): Ref| {
+        let s = &objects[object].symbols[symbol];
+        s.kind == 0 && (objects[object].exports.iter()).any(|&(_, index)| index == s.index)
+    };
     for name in roots {
         if opts.apply_data_relocs()
             && name == "__wasm_apply_data_relocs"
@@ -296,7 +303,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             }
             continue;
         };
-        exports.insert(bald_wasm_wrap::wrap::export_name(opts, &name), r);
+        if !renamed(r) {
+            exports.insert(bald_wasm_wrap::wrap::export_name(opts, &name), r);
+        }
     }
     for name in opts
         .export_if_defined
@@ -306,7 +315,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         if synthesized(name) {
             continue;
         }
-        if let Some(&r) = defs.get(name.as_str()) {
+        if let Some(&r) = defs.get(name.as_str())
+            && !renamed(r)
+        {
             add_export(
                 &mut exports,
                 bald_wasm_wrap::wrap::export_name(opts, name),
