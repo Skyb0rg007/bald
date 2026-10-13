@@ -396,6 +396,33 @@ fn header_only_phdrs_segments_describe_the_loaded_headers() {
     }
 }
 
+/// `:NONE` is ld's name for no segment at all: it needs no declaration,
+/// and the section it tags joins none of the declared segments.
+#[test]
+fn none_phdr_puts_a_section_in_no_segment() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let exe = link_ok(
+        &t,
+        "none",
+        "PHDRS { text PT_LOAD FILEHDR PHDRS FLAGS(5); data PT_LOAD FLAGS(6); }\n\
+         SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } :text\n\
+         . = ALIGN(0x1000); .data : { *(.data) } :data .bss : { *(.bss) }\n\
+         .comment 0 : { *(.comment) } :NONE }\n",
+        &[],
+    );
+    let phdrs = readelf_ok(&["-lW"], &exe);
+    let loads: Vec<&str> = phdrs
+        .lines()
+        .filter(|l| l.trim_start().starts_with("LOAD"))
+        .collect();
+    assert_eq!(loads.len(), 2, "{phdrs}");
+    assert!(phdrs.contains("01     .data .bss"), "{phdrs}");
+}
+
 /// The command line's addresses reach a script's layout as they do ld's:
 /// `-Ttext=`/`-Tdata=`/`-Tbss=` place their section over the script's own
 /// address, `-Ttext-segment=` is what `SEGMENT_START("text-segment", ...)`

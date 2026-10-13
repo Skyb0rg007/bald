@@ -23,6 +23,11 @@ impl Acc {
         for cmd in &self.commands {
             if let Command::Output(os) = cmd {
                 for name in &os.phdrs {
+                    let declared = self.phdrs.iter().any(|d| &d.name == name);
+                    // `:NONE`, undeclared, puts the section in no segment.
+                    if name == "NONE" && !declared {
+                        continue;
+                    }
                     if self.phdrs.is_empty() {
                         return Err(format!(
                             "{}: `:{name}` needs a PHDRS command declaring the segments",
@@ -30,7 +35,7 @@ impl Acc {
                         )
                         .into());
                     }
-                    if !self.phdrs.iter().any(|d| &d.name == name) {
+                    if !declared {
                         return Err(format!("{}: no PHDRS segment `{name}`", os.name).into());
                     }
                 }

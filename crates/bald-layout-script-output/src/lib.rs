@@ -57,11 +57,14 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             current = os
                 .phdrs
                 .iter()
-                .map(|n| {
-                    decls
-                        .iter()
-                        .position(|d| &d.name == n)
-                        .ok_or_else(|| anyhow::anyhow!("linker script: no PHDRS segment `{n}`"))
+                .filter_map(|n| {
+                    let found = decls.iter().position(|d| &d.name == n);
+                    // `:NONE` names no segment, for this section and the
+                    // ones that follow it without a `:phdr` of their own.
+                    (found.is_some() || n != "NONE").then(|| {
+                        found
+                            .ok_or_else(|| anyhow::anyhow!("linker script: no PHDRS segment `{n}`"))
+                    })
                 })
                 .collect::<Result<_>>()?;
         }

@@ -441,7 +441,7 @@ their own sections below.
   the address-to-load-address difference of the last section in its region,
   rounded up to its alignment. `objcopy -O binary` images are byte-identical
   to GNU ld's; a fuzzer compares against ld.
-- `PHDRS` (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`); `BYTE`/`SHORT`/`LONG`/`QUAD`
+- `PHDRS` (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`, `:NONE`); `BYTE`/`SHORT`/`LONG`/`QUAD`
   and `=fill`; `DATA_SEGMENT_ALIGN`/`DATA_SEGMENT_RELRO_END`/`DATA_SEGMENT_END`.
 - `OVERLAY` with `__load_start_*`/`__load_stop_*`.
 - lld's `OVERWRITE_SECTIONS`: each description replaces the `SECTIONS`
