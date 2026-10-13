@@ -189,3 +189,56 @@ fn executable_exports_for_shared_libraries_follow_the_version_script() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// --exclude-libs hides a COMMON an excluded member declares as it hides
+/// any definition: a shared library does not export it, and an
+/// executable refuses a shared library's reference to it (lld and GNU ld).
+#[test]
+fn exclude_libs_hides_common_symbols() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let interpreter = "/lib64/ld-linux-x86-64.so.2";
+    if !Path::new(interpreter).exists() {
+        eprintln!("skipping: x86-64 ELF interpreter not available");
+        return;
+    }
+    let mut lib = TestDir::new();
+    lib.compile(
+        "u.s",
+        ".text\n.globl lf\n.type lf,@function\nlf:\n mov c@GOTPCREL(%rip), %rax\n mov (%rax), %eax\n ret\n",
+        &[],
+    );
+    let library = lib.link_ok(&["-shared"]).display().to_string();
+    let mut t = TestDir::new();
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call lf@PLT\n call af\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let member = t.obj(
+        "a.s",
+        ".text\n.globl af\n.type af,@function\naf:\n mov c(%rip), %eax\n ret\n.comm c,4,4\n",
+        &[],
+    );
+    t.archive("liba.a", &[&member], "rcs");
+    let (_, out) = t.link(&[
+        "-dynamic-linker",
+        interpreter,
+        "--exclude-libs=ALL",
+        &library,
+    ]);
+    assert!(
+        !out.status.success(),
+        "linked an excluded c a library needs"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("non-exported symbol 'c'"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let shared = t.link_ok(&["-shared", "--exclude-libs=ALL", "-u", "af"]);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &shared);
+    assert!(!dynsyms.contains(" c\n"), "{dynsyms}");
+}

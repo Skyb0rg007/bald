@@ -483,17 +483,30 @@ pub fn scan_prepare(
                 {
                     continue;
                 }
-                let Some(g) = resolution.lookup(reference.name) else {
+                let Some(gidx) = resolution.lookup_idx(reference.name) else {
                     continue;
                 };
-                if let Definition::Section(r) = g.def
-                    && let obj = &files[r.file.index()]
-                    && archive_member_is_excluded(
+                let g = &resolution.globals[gidx.index()];
+                let excluded = |obj: &&FileRef| {
+                    archive_member_is_excluded(
                         obj.name,
                         obj.origin.archive_name_len(),
                         exclude_libs,
                     )
-                {
+                };
+                let definer = match g.def {
+                    Definition::Section(r) => Some(&files[r.file.index()]).filter(excluded),
+                    // A COMMON is hidden if any excluded member declares it.
+                    Definition::Common { .. } => files.iter().enumerate().find_map(|(i, obj)| {
+                        (excluded(&obj)
+                            && (resolution.file_globals[i].iter())
+                                .zip(&obj.symbols[obj.first_global..])
+                                .any(|(&id, symbol)| id == gidx && symbol.is_common()))
+                        .then_some(obj)
+                    }),
+                    _ => None,
+                };
+                if let Some(obj) = definer {
                     anyhow::bail!(
                         "non-exported symbol '{}' in '{}' is referenced by DSO '{}'",
                         String::from_utf8_lossy(g.name),
