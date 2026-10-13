@@ -143,6 +143,19 @@ impl Unresolved {
     pub fn ignores_shared_libs(self) -> bool {
         matches!(self, Self::IgnoreAll | Self::IgnoreInSharedLibs)
     }
+
+    /// This mode after a later `--allow-shlib-undefined` (`allow`) or
+    /// `--no-allow-shlib-undefined`: GNU ld keeps one setting for shared
+    /// libraries' references, so the later option replaces that half.
+    pub fn with_shlib_undefined(self, allow: bool) -> Self {
+        match (self, allow) {
+            (Self::ReportAll, true) => Self::IgnoreInSharedLibs,
+            (Self::IgnoreInObjectFiles, true) => Self::IgnoreAll,
+            (Self::IgnoreAll, false) => Self::IgnoreInObjectFiles,
+            (Self::IgnoreInSharedLibs, false) => Self::ReportAll,
+            (mode, _) => mode,
+        }
+    }
 }
 
 /// How a shared library binds references to its own exported symbols.

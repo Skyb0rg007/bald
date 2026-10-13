@@ -92,7 +92,8 @@ their own sections below.
   warning), and a default-visibility IFUNC in a shared
   library is preemptible and exported as an IFUNC. Also: every note in a
   `.note.gnu.property` section counts; `-F` is `--filter` for ELF; `-z defs`
-  allows weak and `--unresolved-symbols=ignore-all` undefined references; a
+  allows weak and (in either order) `--unresolved-symbols=ignore-all`
+  undefined references; a
   copy relocation against a library's protected variable is an error;
   `-z mark-plt` (DT_X86_64_PLT/PLTSZ/PLTENT, JUMP_SLOT addends naming the
   PLT entry, GLIBC_2.36 on libc); `-z start-stop-gc`; a shared library's
@@ -297,7 +298,10 @@ their own sections below.
   `--warn-unresolved-symbols` (a shared library's too); written anyway
   under `--noinhibit-exec`. `--unresolved-symbols=ignore-all` and
   `ignore-in-shared-libs` waive the check of the shared libraries' own
-  references.
+  references; of those and `--(no-)allow-shlib-undefined` the last given
+  decides it, as in GNU ld. `-z defs` instead yields to
+  `--unresolved-symbols=ignore-all` given anywhere (GNU ld lets the later
+  of the two win).
   `--fatal-warnings` turns warnings into failure with no output.
   `--no-allow-shlib-undefined` is the executable default; the check follows
   DT_NEEDED chains including `$ORIGIN`. A name `-u` leaves undefined is not
