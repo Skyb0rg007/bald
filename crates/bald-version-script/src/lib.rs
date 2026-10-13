@@ -25,6 +25,8 @@ pub struct DynamicList {
     globs: Vec<Pattern>,
     /// `--dynamic-list-data`: every global data symbol is in the set.
     all_data: bool,
+    /// `extern "C++"` patterns, matched against demangled names.
+    cpp: Vec<Pattern>,
 }
 
 impl DynamicList {
@@ -39,6 +41,19 @@ impl DynamicList {
             .into_iter()
             .flat_map(|node| node.globals)
             .collect())
+    }
+
+    /// Add a dynamic-list file's names, its `extern "C++"` ones included.
+    pub fn add_file(&mut self, text: &str) -> bald_error::Result<()> {
+        let script = VersionScript::parse_inner(text)
+            .map_err(|error| bald_error::message(error.kind(), error.message()))?;
+        for node in script.nodes {
+            node.globals
+                .into_iter()
+                .for_each(|pattern| self.add(pattern));
+            self.cpp.extend(node.cpp_globals);
+        }
+        Ok(())
     }
 
     pub fn add(&mut self, pattern: Pattern) {
@@ -78,6 +93,11 @@ impl DynamicList {
         (self.all_data && is_data)
             || self.exact.contains(name)
             || self.globs.iter().any(|g| g.matches(name))
+            || (!self.cpp.is_empty() && {
+                let demangled = bald_itanium_demangle::demangle(name)
+                    .map_or_else(|| name.to_vec(), String::into_bytes);
+                self.cpp.iter().any(|p| p.matches(&demangled))
+            })
     }
 }
 

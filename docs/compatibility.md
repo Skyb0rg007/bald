@@ -234,7 +234,8 @@ their own sections below.
   address agrees across modules (GNU ld binds it directly).
 - Dynamic lists: `--dynamic-list`, `--dynamic-list-data`,
   `--dynamic-list-cpp-new`, `--dynamic-list-cpp-typeinfo`,
-  `--export-dynamic-symbol[-list]`. A library binds unlisted exports directly
+  `--export-dynamic-symbol[-list]`, with `extern "C++"` entries matched
+  against demangled names. A library binds unlisted exports directly
   and keeps listed ones interposable; an executable adds exactly the listed
   symbols to `.dynsym`.
 - Symbol versioning: verneed/`.gnu.version` imports; `.symver` definitions

@@ -1330,3 +1330,35 @@ fn dynamic_list_exports_are_gc_roots_in_an_executable() {
         assert!(!dynsyms.contains(" drop"), "{option}: drop exported:\n{dynsyms}");
     }
 }
+
+/// `extern "C++"` entries in a --dynamic-list match demangled names, as in
+/// GNU ld and lld, and export (and keep) those definitions too.
+#[test]
+fn dynamic_list_cpp_entries_export_from_an_executable() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "cpp.s",
+        ".section .text._start,\"ax\"\n.globl _start\n_start:\n mov $60, %eax\n xor %edi, %edi\n syscall\n\
+         .section .text.f,\"ax\"\n.globl _ZN2ns1fEv\n.type _ZN2ns1fEv,@function\n_ZN2ns1fEv:\n ret\n\
+         .section .text.g,\"ax\"\n.globl _ZN2ns1gEi\n.type _ZN2ns1gEi,@function\n_ZN2ns1gEi:\n ret\n\
+         .section .text.drop,\"ax\"\n.globl drop\n.type drop,@function\ndrop:\n ret\n",
+        &[],
+    );
+    let list = t.path("cpp.list");
+    std::fs::write(&list, "{ extern \"C++\" { \"ns::f()\"; ns::g*; }; };\n").unwrap();
+    let list = format!("--dynamic-list={}", list.display());
+    let exe = t.link_ok(&["-pie", "--gc-sections", &list]);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &exe);
+    for name in ["_ZN2ns1fEv", "_ZN2ns1gEi"] {
+        let line = dynsyms
+            .lines()
+            .find(|line| line.split_whitespace().last() == Some(name))
+            .unwrap_or_else(|| panic!("{name} not exported:\n{dynsyms}"));
+        assert!(!line.contains(" ABS "), "{name} lost its section: {line}");
+    }
+    assert!(!dynsyms.contains(" drop"), "drop exported:\n{dynsyms}");
+}

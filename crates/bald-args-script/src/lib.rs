@@ -302,12 +302,9 @@ pub fn load_dynamic_list(
         .with_context(|| format!("cannot read dynamic list {path}"))?;
     // The null-link fast path must relink when the content changes.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
-    let patterns =
-        bald_version_script::DynamicList::parse_file(&text).with_context(|| path.to_string())?;
-    let list = list.get_or_insert_with(Default::default);
-    for pattern in patterns {
-        list.add(pattern);
-    }
+    list.get_or_insert_with(Default::default)
+        .add_file(&text)
+        .with_context(|| path.to_string())?;
     Ok(())
 }
 
