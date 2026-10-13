@@ -266,7 +266,9 @@ their own sections below.
 - Symbol versioning: verneed/`.gnu.version` imports; `.symver` definitions
   (`@@` default and `@` non-default) exported under the base name with correct
   versym/verdef, an executable's `foo@@V` satisfying a shared library's
-  plain `foo` reference; `--version-script` (filtering and verdef); linker-script
+  plain `foo` reference, and an object's `foo@@V` defining `foo` for archive
+  extraction too, so no member defining `foo` is pulled in beside it (GNU ld,
+  lld); `--version-script` (filtering and verdef); linker-script
   `VERSION { ... }`. `--default-symver` versions every export the version
   script leaves unversioned with the soname (the script still hides what it
   hides). As in GNU ld, a version script reaches a `.symver` name

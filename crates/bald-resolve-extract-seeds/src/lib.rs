@@ -138,6 +138,9 @@ fn collect_object_seed<'link, 'table, R>(
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
     let first_global = object.first_global.min(object.symbols.len());
+    if object.versioned_globals {
+        define_default_versions(name_hash_keys, file_index, object, first_global, lazy, seed);
+    }
     let metadata = object.gsym_meta_all();
     if !has_wrap {
         // Drive the ordinary path from compact metadata. Most symbols die at
@@ -182,6 +185,38 @@ fn collect_object_seed<'link, 'table, R>(
             continue;
         };
         record_object_hit(file_index, symbol, name, target, want_why, seed);
+    }
+}
+
+/// A default-version definition (`foo@@V`, as `.symver` leaves it) also
+/// defines plain `foo`, as in GNU ld and lld: an object defining it does not
+/// extract an archive's `foo` for its own or another input's reference.
+#[cold]
+fn define_default_versions<'table>(
+    name_hash_keys: &NameHashKeys,
+    file_index: usize,
+    object: &ObjectFile<'_>,
+    first_global: usize,
+    lazy: &'table LazyTable,
+    seed: &mut FileSeed<'_, 'table>,
+) {
+    for symbol in &object.symbols[first_global..] {
+        if symbol.is_undef() || symbol.is_common() {
+            continue;
+        }
+        let name = object.sym_name(symbol);
+        let Some(at) = name.windows(2).position(|pair| pair == b"@@") else {
+            continue;
+        };
+        let Some(target) = lazy.entry_by_name(name_hash_keys, &name[..at]) else {
+            continue;
+        };
+        let state = if symbol.binding() == STB_WEAK {
+            WEAK_DEF
+        } else {
+            REAL_DEF
+        };
+        define(file_index, target, state, seed);
     }
 }
 

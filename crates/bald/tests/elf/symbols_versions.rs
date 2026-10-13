@@ -1882,3 +1882,40 @@ fn object_after_an_archive_extracts_nothing_for_names_already_defined() {
     // Before the archive, GNU ld still takes the member's real definition.
     assert_eq!(link(" call get\n", &[data_c], late_c, true), Some(5));
 }
+
+/// An object's own default version `foo@@V2` defines plain `foo` before an
+/// archive is read, as in GNU ld and lld: the object's reference to `foo`
+/// binds to it and does not pull in an archive member defining `foo`, which
+/// would collide with it.
+#[test]
+fn own_default_version_keeps_an_archive_definition_out() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".text\n.globl foo_v2\nfoo_v2:\n mov $2, %eax\n ret\n.symver foo_v2, foo@@V2\n\
+         .globl call\ncall:\n jmp foo@PLT\n",
+        &[],
+    );
+    let member = t.obj(
+        "m.s",
+        ".text\n.globl foo\nfoo:\n mov $9, %eax\n ret\n.data\n.globl marker\nmarker:\n .long 1\n",
+        &[],
+    );
+    t.archive("lib.a", &[&member], "rcs");
+    let script = t.path("v.vs");
+    std::fs::write(&script, "V2 { global: *; };\n").unwrap();
+    let script = format!("--version-script={}", script.display());
+    let (library, out) = t.link(&["-shared", &script]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
+    assert!(dynsyms.contains("foo@@V2"), "{dynsyms}");
+    assert!(!dynsyms.contains("marker"), "{dynsyms}");
+}
