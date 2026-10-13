@@ -73,6 +73,9 @@ pub struct Arguments {
     decoded: Vec<u8>,
     expanded: Vec<Span>,
     windows_quoting: bool,
+    /// Nothing has chosen the quoting yet: the first response file read
+    /// selects Windows quoting if it names an lld-link output (`/out:`).
+    quoting_open: bool,
     /// A flag in the expanded stream still needs its literal value, even
     /// when the flag and value arrive from different response files.
     literal_value_pending: bool,
@@ -116,13 +119,23 @@ impl Arguments {
         };
         #[cfg(not(target_os = "linux"))]
         let unexpanded = arguments.push_environment_args()?;
-        arguments.windows_quoting = cfg!(windows)
-            || unexpanded.iter().any(|&span| {
-                let text = arguments.text(span).as_bytes();
-                text.len() >= 5
-                    && (text[..5].eq_ignore_ascii_case(b"/out:")
-                        || text[..5].eq_ignore_ascii_case(b"-out:"))
+        // lld-link's flavour reads response files with Windows quoting, as
+        // lld does: chosen by the program name (`lld-link`, `link.exe`), or
+        // by an lld-link output option on the command line or, failing
+        // those, in a response file (see `expand_response`).
+        let program_is_link = arguments
+            .program()
+            .and_then(|program| std::path::Path::new(program).file_stem())
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| {
+                stem.eq_ignore_ascii_case("lld-link") || stem.eq_ignore_ascii_case("link")
             });
+        arguments.windows_quoting = cfg!(windows)
+            || program_is_link
+            || unexpanded
+                .iter()
+                .any(|&span| names_lld_link_output(arguments.text(span).as_bytes()));
+        arguments.quoting_open = !arguments.windows_quoting;
         let mut options = unexpanded.iter();
         while let Some(&span) = options.next() {
             let mode = match arguments.text(span) {
@@ -134,8 +147,9 @@ impl Arguments {
             match mode {
                 Some("windows") => arguments.windows_quoting = true,
                 Some("posix") => arguments.windows_quoting = false,
-                _ => {}
+                _ => continue,
             }
+            arguments.quoting_open = false;
         }
         arguments.expand_all(unexpanded, 0)?;
         Ok(arguments)
@@ -255,6 +269,13 @@ impl Arguments {
         };
         let data = decode_response(bytes)
             .with_context(|| format!("cannot decode {}", self.text(argument)))?;
+        // A command line all in a response file (`bald @link.rsp`): the first
+        // one read decides, by whether it names an lld-link output.
+        if std::mem::take(&mut self.quoting_open) {
+            self.windows_quoting = data
+                .split_ascii_whitespace()
+                .any(|token| names_lld_link_output(token.as_bytes()));
+        }
         let buffer = self.buffers.len();
         self.buffers.push(data);
         let spans = if self.windows_quoting {
@@ -409,6 +430,12 @@ impl Arguments {
     }
 }
 
+/// `/out:` or `-out:`, in any case: an lld-link command line.
+fn names_lld_link_output(text: &[u8]) -> bool {
+    text.len() >= 5
+        && (text[..5].eq_ignore_ascii_case(b"/out:") || text[..5].eq_ignore_ascii_case(b"-out:"))
+}
+
 fn decode_response(bytes: Vec<u8>) -> Result<String> {
     if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
         if !bytes.len().is_multiple_of(2) {
@@ -513,6 +540,42 @@ mod tests {
                 "next"
             ]
         );
+    }
+
+    /// With nothing on the command line choosing, the first response file
+    /// read picks Windows quoting when it names an lld-link output, and its
+    /// choice holds for the files after it.
+    #[test]
+    fn first_response_file_naming_an_lld_link_output_picks_windows_quoting() {
+        let link = response_file(r"/out:a.exe C:\nonexist\p.obj");
+        let gnu = response_file(r"one\ two C:\q.obj");
+        for (files, expected) in [
+            (
+                [&link, &gnu],
+                &[
+                    r"/out:a.exe",
+                    r"C:\nonexist\p.obj",
+                    r"one\",
+                    "two",
+                    r"C:\q.obj",
+                ][..],
+            ),
+            (
+                [&gnu, &link],
+                &["one two", "C:q.obj", "/out:a.exe", "C:nonexistp.obj"],
+            ),
+        ] {
+            let mut arguments = Arguments {
+                quoting_open: true,
+                ..Arguments::default()
+            };
+            let responses = files.map(|file| format!("@{}", file.display()));
+            let spans = arguments.push_joined(&responses);
+            arguments.expand_all(spans, 0).unwrap();
+            assert_eq!(arguments.iter().collect::<Vec<_>>(), expected);
+        }
+        std::fs::remove_file(link).unwrap();
+        std::fs::remove_file(gnu).unwrap();
     }
 
     #[test]

@@ -1238,7 +1238,9 @@ ones, from COFF objects, import libraries and static archives.
 ### Options
 
 - MSVC/LLD spellings with Windows response-file quoting and UTF-16 response
-  files; `/MACHINE`, SDK `/LIBPATH` lookup, `/DEFAULTLIB`, `/INCLUDE`,
+  files. Windows quoting applies when bald runs as `lld-link` or `link`,
+  when the command line names `/out:`, or when the first response file
+  read names it (`bald @link.rsp`); `--rsp-quoting` overrides. `/MACHINE`, SDK `/LIBPATH` lookup, `/DEFAULTLIB`, `/INCLUDE`,
   `/ALTERNATENAME`.
 - GNU ld's PE options take one dash or two (`-Wl,-kill-at`,
   `-enable-stdcall-fixup`), as ld's do. An ELF link refuses them
