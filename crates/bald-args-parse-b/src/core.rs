@@ -177,8 +177,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--no-incremental" | "--incremental-full" => state.elf_link.incremental = false,
         "-Map" | "--Map" => state.common.map_file = Some(PathBuf::from(next(arg)?)),
         "-M" | "--print-map" => state.diagnostics.print_map = true,
-        // ld64 and GNU ld both spell "name each input as it is read" -t.
-        "-t" | "--trace" => state.common.trace = true,
+        // ld64 and GNU ld both spell "name each input as it is read" -t;
+        // GNU ld names the archive members it extracts too under -t -t.
+        "-t" | "--trace" => state.common.trace = state.common.trace.saturating_add(1),
         // ld64: name the symbol that pulled each archive member in.
         "-why_load" | "-whyload" => state.macho.why_load = true,
         "-r" | "--relocatable" | "-i" => state.common.relocatable = true,

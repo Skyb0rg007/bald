@@ -687,6 +687,7 @@ their own sections below.
 | `--orphan-handling=warn\|error\|discard` | Sections a script does not name |
 | `--dependency-file` | Make rule listing every opened input, including `-l` results |
 | `--verbose` | Every path tried and file opened |
+| `-t`/`--trace` | Each input as GNU ld 2.42 names it (an archive once); `-t -t` adds each extracted member as `(archive)member`. Linker scripts given as inputs are not named, only the files they add |
 | `--warn-common` | Common symbols merged or overridden |
 
 - Executable stacks and RWX LOAD segments warn by default, as in GNU ld
