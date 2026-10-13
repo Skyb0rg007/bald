@@ -46,10 +46,26 @@ fn name(bytes: &[u8], at: &mut usize) -> Option<Name> {
     Some(Name::String(chars))
 }
 
-fn describe(name: &Name) -> String {
+/// A resource type or name as lld-link's duplicate diagnostic shows it:
+/// a string quoted, a standard type ID by its name too.
+fn describe(name: &Name, typ: bool) -> String {
+    // Types 1 to 24; `-` has no name.
+    const TYPES: &str = "CURSOR BITMAP ICON MENU DIALOG STRINGTABLE FONTDIR FONT ACCELERATOR \
+        RCDATA MESSAGETABLE GROUP_CURSOR - GROUP_ICON - VERSIONINFO DLGINCLUDE - PLUGPLAY VXD \
+        ANICURSOR ANIICON HTML MANIFEST";
     match name {
-        Name::Id(id) => id.to_string(),
-        Name::String(chars) => String::from_utf16_lossy(chars),
+        Name::Id(id) => match TYPES
+            .split_whitespace()
+            .nth(usize::from(*id).wrapping_sub(1))
+        {
+            Some(known) if typ && known != "-" => format!("{known} (ID {id})"),
+            _ => format!("ID {id}"),
+        },
+        Name::String(chars) => format!(
+            "\"{}\"",
+            String::from_utf16(chars)
+                .unwrap_or_else(|_| "(failed conversion from UTF16)".to_owned())
+        ),
     }
 }
 
@@ -170,8 +186,8 @@ pub(super) fn object<'a>(
         for resource in resources {
             let key = format!(
                 "type {}/name {}/language {}",
-                describe(&resource.typ),
-                describe(&resource.name),
+                describe(&resource.typ, true),
+                describe(&resource.name, false),
                 resource.language
             );
             let languages = types
@@ -358,6 +374,40 @@ mod tests {
         let mut duplicates = Vec::new();
         let object = super::object(inputs, &[], Vec::new(), machine, timestamp, &mut duplicates);
         object.filter(|_| duplicates.is_empty())
+    }
+
+    /// What lld-link 23.1.1 says of each resource two inputs define.
+    #[test]
+    fn duplicate_resources_are_described_as_lld_link_does() {
+        let name = |text: &str| Name::String(text.encode_utf16().collect());
+        let resource = |typ, name| Resource {
+            typ,
+            name,
+            language: 1033,
+            data: b"x",
+            codepage: 0,
+        };
+        let inputs = || {
+            vec![
+                resource(Name::Id(16), Name::Id(1)),
+                resource(Name::Id(13), Name::Id(2)),
+                resource(name("MYTYPE"), name("MYNAME")),
+            ]
+        };
+        let mut duplicates = Vec::new();
+        let sources = vec![
+            ("t.res".to_owned(), inputs()),
+            ("u.res".to_owned(), inputs()),
+        ];
+        super::object(&[], &[], sources, 0x8664, 0, &mut duplicates).unwrap();
+        assert_eq!(
+            duplicates,
+            [
+                "duplicate resource: type VERSIONINFO (ID 16)/name ID 1/language 1033, in t.res and in u.res",
+                "duplicate resource: type ID 13/name ID 2/language 1033, in t.res and in u.res",
+                "duplicate resource: type \"MYTYPE\"/name \"MYNAME\"/language 1033, in t.res and in u.res",
+            ]
+        );
     }
 
     #[test]

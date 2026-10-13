@@ -1180,7 +1180,7 @@ fn force_multipleres_keeps_the_first_duplicate_resource() {
     };
     let output = link(&[]);
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("duplicate resource: type 10/name 1/language 1033"));
+    assert!(stderr(&output).contains("duplicate resource: type RCDATA (ID 10)/name ID 1/language 1033"));
     for force in ["/force:multipleres", "/force"] {
         let output = link(&[force]);
         assert_ok(&output);
