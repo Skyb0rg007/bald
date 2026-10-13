@@ -855,7 +855,7 @@ pub fn resolve_finish<'link>(
             &mut file_globals,
             bald_resolve_symver::SymverInputs {
                 files,
-                shards: &shards,
+                shards: &mut shards,
                 name_hash_keys,
                 version_script,
                 allow_multiple_definitions,

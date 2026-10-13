@@ -1737,3 +1737,47 @@ fn default_version_competes_with_a_plain_definition_by_binding() {
     assert_eq!(foos.len(), 1, "{dynsyms}");
     assert!(foos[0].ends_with("foo@@V2") && foos[0].contains(" GLOBAL "), "{dynsyms}");
 }
+
+/// An executable's `foo@@V` satisfies a shared library's plain `foo` even
+/// when no object of the link names plain `foo`, as in GNU ld and lld: the
+/// executable exports it and the library binds to it at load time.
+#[test]
+fn default_version_satisfies_a_shared_library_reference() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let interpreter = "/lib64/ld-linux-x86-64.so.2";
+    if !Path::new(interpreter).exists() {
+        eprintln!("skipping: x86-64 ELF interpreter not available");
+        return;
+    }
+    let mut lib = TestDir::new();
+    lib.compile(
+        "u.s",
+        ".text\n.globl bar\n.type bar,@function\nbar:\n jmp foo@PLT\n",
+        &[],
+    );
+    let library = lib.link_ok(&["-shared"]);
+    let mut t = TestDir::new();
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call bar@PLT\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    t.compile(
+        "v.s",
+        ".text\n.globl foo_v2\nfoo_v2:\n mov $2, %eax\n ret\n.symver foo_v2,foo@@V2\n",
+        &[],
+    );
+    let library = library.display().to_string();
+    let exe = t.link_ok(&["-dynamic-linker", interpreter, &library]);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &exe);
+    assert!(
+        dynsyms
+            .lines()
+            .any(|line| line.ends_with(" foo") || line.ends_with(" foo@@V2")),
+        "{dynsyms}"
+    );
+    assert_eq!(run(&exe).status.code(), Some(2));
+}
