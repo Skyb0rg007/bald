@@ -932,6 +932,55 @@ fn insert_timestamp_reads_source_date_epoch_as_gnu_ld() {
     }
 }
 
+/// GNU ld's `--build-id` (any spelling) writes a debug directory with a
+/// CodeView record and no PDB name, in `.buildid`; `0x<hex>` fixes the GUID
+/// as GNU ld reads it, and `none` writes nothing.
+#[test]
+fn gnu_build_id_writes_a_codeview_record() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "m.c",
+        "int start(void){ return 0; }\n",
+        &[],
+    );
+    let image = t.path("b.exe");
+    let debug = |flag: &str| {
+        run(bald("start", &image)
+            .args(["-m", "i386pep", flag])
+            .arg(&object));
+        readobj(&["--coff-debug-directory", "--sections"], &image)
+    };
+    for flag in [
+        "--build-id",
+        "-build-id",
+        "--build-id=sha1",
+        "--build-id=md5",
+    ] {
+        let text = debug(flag);
+        assert!(
+            text.contains("Type: CodeView (0x2)")
+                && text.contains("PDBSignature: 0x53445352")
+                && text.contains("Name: .buildid"),
+            "{flag}: {text}"
+        );
+    }
+    let text = debug("--build-id=0x1234");
+    assert!(
+        text.contains("PDBGUID: (00 00 34 12 00 00 00 00 00 00 00 00 00 00 00 00)"),
+        "{text}"
+    );
+    let text = debug("--build-id=none");
+    assert!(
+        !text.contains("CodeView") && !text.contains(".buildid"),
+        "{text}"
+    );
+}
+
 /// An incremental relink stamps the `SOURCE_DATE_EPOCH` it runs under, as a
 /// full link would: unchanged inputs and an in-place edit alike.
 #[test]

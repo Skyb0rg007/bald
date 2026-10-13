@@ -247,6 +247,10 @@ pub struct PeOptions {
     pub separate_debug_directory: bool,
     /// `/BUILD-ID`: a CodeView record even without a PDB.
     pub build_id: bool,
+    /// The record's GUID, when GNU `--build-id=0x<hex>` or `uuid` fixes it.
+    pub build_id_guid: Option<[u8; 16]>,
+    /// GNU ld's: the debug directory in its own `.buildid` section.
+    pub gnu_debug_directory: bool,
     /// lld-link's `/DEBUG:DWARF`: a CodeView record of zeros, without a PDB.
     pub debug_record: bool,
     /// lld-link: a DLL's entry point (`_DllMainCRTStartup` by default) must
@@ -353,6 +357,8 @@ impl Default for PeOptions {
             order: Vec::new(),
             separate_debug_directory: false,
             build_id: false,
+            build_id_guid: None,
+            gnu_debug_directory: false,
             debug_record: false,
             require_entry: false,
             call_graph_profile_sort: true,

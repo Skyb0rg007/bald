@@ -6098,6 +6098,7 @@ name = "bald-pe"
 version = "0.1.0"
 dependencies = [
  "bald-args-common",
+ "bald-args-elf",
  "bald-bumpalloc",
  "bald-elf-estimate",
  "bald-error",

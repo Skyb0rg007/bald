@@ -53,6 +53,7 @@ pub fn finish<'link>(
         strip_debug,
         strip_all,
         inputs,
+        gnu_build_id,
         ..
     } = request;
     let LoadedInputs {
@@ -287,7 +288,10 @@ pub fn finish<'link>(
         force_multiple: pe_args.force_multiple,
         order: pe_args.order.clone(),
         separate_debug_directory: pe_args.no_dbg_dir_merge,
-        build_id: pe_args.build_id,
+        // GNU ld's `--build-id` writes the record lld-link's /BUILD-ID does.
+        build_id: pe_args.build_id || (!pe_args.lld_link && gnu_build_id.is_some()),
+        build_id_guid: gnu_build_id.flatten().filter(|_| !pe_args.lld_link),
+        gnu_debug_directory: !pe_args.lld_link,
         debug_record: pe_args.lld_link && pe_args.debug_directory,
         require_entry: pe_args.lld_link && !pe_args.no_entry,
         call_graph_profile_sort: pe_args.call_graph_profile_sort,

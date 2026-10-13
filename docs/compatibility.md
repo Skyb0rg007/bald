@@ -1342,6 +1342,10 @@ ones, from COFF objects, import libraries and static archives.
   "invalid subsystem type" (a malformed version is an error, where GNU ld
   warns). Without `-e`, `native`, `posix` and `wince` take GNU ld's entries
   (`NtProcessStartup`, `__PosixProcessStartup`, `WinMainCRTStartup`).
+- GNU `--build-id[=style]` writes a debug directory with a CodeView record
+  naming no PDB, as lld-link's `/BUILD-ID` does; `0x<hex>` sets its GUID as
+  GNU ld reads it and `none` writes none. A GNU-style link puts its debug
+  directory (also `--pdb`'s) in a `.buildid` section, as GNU ld does.
 - GNU `-u`/`--undefined` pulls the archive member defining the name (a
   name nothing defines is no error, as in GNU ld and lld's MinGW driver).
   `--wrap sym` renames each object's undefined `sym` to `__wrap_sym` and

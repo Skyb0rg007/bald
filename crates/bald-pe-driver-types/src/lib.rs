@@ -82,6 +82,9 @@ pub struct LinkRequest<'view, 'arg> {
     pub wrap: &'view [String],
     pub defsyms: &'view [(String, u64)],
     pub defsym_aliases: &'view [(String, String)],
+    /// GNU `--build-id`: a CodeView record without a PDB, as GNU ld writes
+    /// it; the GUID the style fixes (`0x<hex>`, `uuid`), else a hash.
+    pub gnu_build_id: Option<Option<[u8; 16]>>,
 }
 
 impl<'view> LinkRequest<'view, '_> {

@@ -93,6 +93,9 @@ pub struct SyntheticOptions<'a> {
     pub ex_dll_characteristics: u32,
     /// `/BUILD-ID`: a CodeView record even without a PDB.
     pub build_id: bool,
+    pub build_id_guid: Option<[u8; 16]>,
+    /// GNU ld's `.buildid` section for the debug directory.
+    pub gnu_debug_directory: bool,
     /// lld-link's `/DEBUG:DWARF`: a CodeView record of zeros.
     pub debug_record: bool,
     /// `/NODBGDIRMERGE`: the debug directory in its own `.cvinfo` section.
