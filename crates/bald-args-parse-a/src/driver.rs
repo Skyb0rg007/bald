@@ -147,17 +147,21 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // re-exports: each an input like -l, -framework or a path, whose
         // index says which.
         // -hidden-l is -l for an archive whose globals become private
-        // externs.
+        // externs. An -upward_* library is an ordinary dependency here:
+        // ld64.lld writes no LC_LOAD_UPWARD_DYLIB either.
         s if s.starts_with("-needed")
             || s.starts_with("-reexport")
-            || s.starts_with("-hidden-l") =>
+            || s.starts_with("-hidden-l")
+            || s.starts_with("-upward") =>
         {
             let (list, rest) = if let Some(rest) = s.strip_prefix("-needed") {
-                (&mut state.macho.needed_inputs, rest)
+                (Some(&mut state.macho.needed_inputs), rest)
             } else if let Some(rest) = s.strip_prefix("-reexport") {
-                (&mut state.macho.reexport_inputs, rest)
+                (Some(&mut state.macho.reexport_inputs), rest)
+            } else if let Some(rest) = s.strip_prefix("-upward") {
+                (None, rest)
             } else {
-                (&mut state.macho.hidden_inputs, &s["-hidden".len()..])
+                (Some(&mut state.macho.hidden_inputs), &s["-hidden".len()..])
             };
             let kind = match rest {
                 "_library" => InputKind::File(next(s)?.into()),
@@ -167,7 +171,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 }
                 _ => return Ok(ParseAction::Unrecognized),
             };
-            list.push(state.input.inputs.len());
+            if let Some(list) = list {
+                list.push(state.input.inputs.len());
+            }
             state.input.push(kind);
         }
         // An archive, like -hidden-l, named by its path.

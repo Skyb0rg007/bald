@@ -1576,3 +1576,37 @@ fn json_text_stubs_link() {
         assert!(fixups.contains(name), "{name}: {fixups}");
     }
 }
+
+/// `-upward_library`, `-upward-l` and `-upward_framework` name ordinary
+/// dependencies, not `-u` with a joined symbol.
+#[test]
+fn upward_libraries_are_dependencies() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let sdk = Sdk::or_stand_in();
+    let dylibs = named_dylibs(&t, &sdk, &["up1", "up2"]);
+    let main = t.cc(
+        "main.c",
+        "int up1_fn(void), up2_fn(void);\nint main(void) { return up1_fn() + up2_fn(); }",
+    );
+    let lib_dir = t.path("");
+    let (path, output) = ld64_link(
+        &t,
+        "arm64",
+        "a.out",
+        &[&main, &stub],
+        &[
+            "-upward_library",
+            dylibs[0].to_str().unwrap(),
+            "-L",
+            lib_dir.to_str().unwrap(),
+            "-upward-lup2",
+        ],
+    );
+    assert_success(&output, "bald");
+    let headers = private_headers(&path);
+    for name in ["/x/libup1.dylib", "/x/libup2.dylib"] {
+        assert!(headers.contains(name), "{name}: {headers}");
+    }
+}
