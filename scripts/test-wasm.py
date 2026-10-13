@@ -193,7 +193,7 @@ class WasmTests(unittest.TestCase):
         output = self.dir/'metadata-output.wasm'
         missing = self.dir/'missing.o'
         bad_archive = self.dir/'broken.a'; bad_archive.write_bytes(b'!<arch>\ninvalid')
-        bad_stub = self.dir/'broken.stub'; bad_stub.write_text('#STUB\ninvalid line\n')
+        bad_stub = self.dir/'broken.stub'; bad_stub.write_bytes(b'#STUB\n\xff\n')
         bad_object = self.dir/'broken.o'; bad_object.write_bytes(b'\0asm\x02\0\0\0')
         for thin in [False, True]:
             archives = [self.dir/f'metadata-{int(thin)}-{i}.a' for i in range(8)]
@@ -250,7 +250,7 @@ class WasmTests(unittest.TestCase):
         later = self.dir/'later_bad.o'
         later.write_bytes(b.read_bytes()+b'\x00\x80')
         stub = self.dir/'bad.stub'
-        stub.write_text('#STUB\ninvalid line\n')
+        stub.write_bytes(b'#STUB\n\xff\n')
         archive = self.dir/'bad.a'
         archive.write_bytes(b'!<arch>\nbad header')
         native_archive = self.dir/'batch_native.a'
@@ -2781,7 +2781,8 @@ process.exitCode = wasi.start(instance);'''
         unused = self.obj('stub_unused', 'extern int missing(void); int unused_bad_name(void){return missing();}')
         archive = self.dir/'stub_support.a'; run(AR, 'rcs', archive, unused, leaf, glue)
         stub = self.dir/'imports.so'
-        stub.write_text('#STUB\nhost: glue\nhost_second: leaf,glue\nunused:\n')
+        # As in wasm-ld, a symbol without a colon has no dependencies.
+        stub.write_text('#STUB\nhost: glue\n  # indented comment\nhost_second: leaf,glue\nunused\n')
         flags = ['--export-all']
         imports = '{env:{host:()=>e.glue(),host_second:()=>e.leaf()}}'
         expression = '[e.result(),e.glue(),e.leaf(),e.unused_bad_name===undefined]'

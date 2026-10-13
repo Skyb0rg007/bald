@@ -80,9 +80,11 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             for line in std::str::from_utf8(bytes)?
                 .lines()
                 .skip(1)
-                .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
             {
-                let (symbol, deps) = line.split_once(':').context("invalid stub library line")?;
+                // As in wasm-ld, a symbol without a colon has no dependencies.
+                let (symbol, deps) = line.split_once(':').unwrap_or((line, ""));
                 stubs.insert(
                     symbol.trim().to_owned(),
                     deps.split(',')
