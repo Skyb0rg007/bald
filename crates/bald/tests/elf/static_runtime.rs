@@ -855,3 +855,38 @@ fn static_executable_protects_its_relro_sections() {
         "the .init_array write succeeded"
     );
 }
+
+#[test]
+fn tls_template_lies_inside_relro() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !glibc_static_available() {
+        eprintln!("skipping: glibc static not installed");
+        return;
+    }
+    let t = TestDir::new();
+    let src = t.path("tl.c");
+    std::fs::write(
+        &src,
+        "int g; __thread int t = 5; __thread int z;\n\
+         int *const cp[] = {&g};\n\
+         int main(void) { return t - 5 + z + (cp[0] != &g); }\n",
+    )
+    .unwrap();
+    // The loader only reads the template, so ld and lld protect it with
+    // the rest of the RELRO run, ahead of the arrays.
+    for (out, mode) in [("pie", "-pie"), ("static", "-static")] {
+        let exe = t.path(out);
+        output_ok(
+            with_bald("gcc", &t)
+                .args(["-fPIE", mode, "-Wl,-z,relro", "-o"])
+                .arg(&exe)
+                .arg(&src),
+            "gcc",
+        );
+        assert_in_relro(&exe, &[".tdata", ".init_array", ".data.rel.ro"]);
+        assert_eq!(run(&exe).status.code(), Some(0), "{mode}");
+    }
+}

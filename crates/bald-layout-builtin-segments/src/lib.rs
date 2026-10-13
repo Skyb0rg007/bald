@@ -11,22 +11,34 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_user_placement as user_placement;
 
-/// Whether an output section belongs to the RELRO run. Under `-z now` the
-/// PLT's slots do: `.got.plt`, or ppc64's data `.plt` (not SPARC's code).
+/// Whether an output section belongs to the RELRO run: the TLS template,
+/// the loader-filled tables and, under `-z now`, the PLT's slots: `.got.plt`,
+/// or ppc64's data `.plt` (not SPARC's code).
 pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
-    matches!(
-        name,
-        b".preinit_array"
-            | b".init_array"
-            | b".fini_array"
-            | b".dynamic"
-            | b".got"
-            | b".toc"
-            | b".got2"
-            | b".data.rel.ro"
-    ) || (now
-        && (name == b".got.plt"
-            || (name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
+    flags & SHF_TLS != 0
+        || matches!(
+            name,
+            b".preinit_array"
+                | b".init_array"
+                | b".fini_array"
+                | b".dynamic"
+                | b".got"
+                | b".toc"
+                | b".got2"
+                | b".data.rel.ro"
+        )
+        || (now
+            && (name == b".got.plt"
+                || (name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
+}
+
+/// Whether `section` takes room in the RELRO run. A read-only section
+/// (`-z rodynamic`'s `.dynamic`) is protected already, and a `.tbss` takes
+/// no room, so neither does.
+pub fn in_relro(section: &OutputSection, now: bool) -> bool {
+    section.flags & SHF_WRITE != 0
+        && !(section.flags & SHF_TLS != 0 && section.is_nobits())
+        && is_relro(&section.name, section.flags, now)
 }
 
 pub struct BuiltinLayout<'a, 'opts> {
@@ -265,11 +277,14 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                     *off += aligned - *vaddr;
                     *vaddr = aligned;
                 }
-                // A read-only section (`-z rodynamic`'s `.dynamic`) is protected
-                // already and does not belong in the RELRO run.
-                let this_relro = relro_enabled
-                    && section.flags & SHF_WRITE != 0
-                    && is_relro(&section.name, section.flags, now);
+                // A `.tbss` takes no room, so it neither ends nor starts a run.
+                if section.flags & SHF_TLS != 0 && section.is_nobits() {
+                    section.addr = align_up(*vaddr, section.align);
+                    section.lma = section.addr;
+                    section.offset = *off;
+                    continue;
+                }
+                let this_relro = relro_enabled && in_relro(section, now);
                 if prev_relro && !this_relro {
                     let aligned = align_up(*vaddr, page);
                     *off += aligned - *vaddr;
@@ -277,12 +292,6 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                     *relro_end = *vaddr;
                 }
                 prev_relro = this_relro;
-                if section.flags & SHF_TLS != 0 && section.is_nobits() {
-                    section.addr = align_up(*vaddr, section.align);
-                    section.lma = section.addr;
-                    section.offset = *off;
-                    continue;
-                }
                 let pad = align_up(*vaddr, section.align) - *vaddr;
                 *vaddr += pad;
                 section.addr = *vaddr;

@@ -4,14 +4,14 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_abi::Phdr;
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS};
 use bald_input_types::FileRef;
 use bald_layout_assign_state::{
     Prepared, PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSymbols,
     PreparedSynthetic,
 };
 use bald_layout_bin_types::Bin;
-use bald_layout_builtin_segments::{BuiltinLayout, is_relro};
+use bald_layout_builtin_segments::{BuiltinLayout, in_relro, is_relro};
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -624,9 +624,7 @@ pub fn prepare<'link>(
         && (replacing_script.is_some()
             || order.iter().any(|&id| {
                 let section = &outsecs[id.index()];
-                section.flags & SHF_ALLOC != 0
-                    && section.flags & SHF_WRITE != 0
-                    && is_relro(&section.name, section.flags, opts.now)
+                section.flags & SHF_ALLOC != 0 && in_relro(section, opts.now)
             }));
     let fixed_extra_phdrs = 1
         + has_tls as u64
