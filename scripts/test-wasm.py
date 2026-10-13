@@ -4045,6 +4045,15 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('conflicting export name', p.stderr)
 
+    def test_export_name_replaces_the_symbol_name(self):
+        # wasm-ld exports a function with an export name under that name
+        # alone, so two functions can swap names.
+        a = self.obj('renamed', '__attribute__((export_name("pretty"))) int ugly(void) { return 7; }'
+                     '__attribute__((export_name("b"))) int a(void) { return 1; }'
+                     '__attribute__((export_name("a"))) int b(void) { return 2; }')
+        self.compare([a], [], '[Object.keys(e).sort(), e.pretty(), e.a(), e.b()]',
+                     [['a', 'b', 'memory', 'pretty'], 7, 2, 1])
+
     def test_memory64_data_function_pointers_and_stack(self):
         self.node_flags = MEMORY64_NODE_FLAGS
         a = self.obj('a', '''
