@@ -1710,6 +1710,17 @@ helper:
             self.assertEqual(rows[0],['reference','extracted','symbol'])
             self.assertEqual([row[2] for row in rows[1:]],['middle','last'])
             self.assertEqual(self.execute(out,'e.result()'),42)
+        # Collected globals are reported too, by their symbol names.
+        source=self.dir/'report_globals.s'
+        source.write_text('.globaltype used_global, i32\n.globl used_global\nused_global:\n'
+                          '.globaltype unused_global, i32\n.globl unused_global\nunused_global:\n'
+                          '.globl get\nget:\n  .functype get () -> (i32)\n  global.get used_global\n  end_function\n')
+        globals=source.with_suffix('.o')
+        run(CLANG,'--target=wasm32','-c',source,'-o',globals)
+        for linker in [BINARY,LLD]:
+            report=run(linker,'--no-entry','--export=get','--print-gc-sections',globals,'-o',self.dir/'globals.wasm').stdout
+            self.assertIn(f'removing unused section {globals}:(unused_global)',report,linker)
+            self.assertNotIn('(used_global)',report,linker)
 
     def test_start_lib_lazy_native_and_bitcode(self):
         for mode in [None,'full','thin']:

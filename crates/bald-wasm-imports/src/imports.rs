@@ -91,7 +91,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut import_ids = HashMap::new();
     let mut import_symbols = HashMap::<&str, (u32, u32)>::new();
     let function_import_names = function_import_names(&objects, &active, &defs)?;
-    crate::reports::garbage_collection(opts, &objects, &active, &live_code, &live_data);
     let mut symbols = live_symbols.into_sorted_positions();
     // Like wasm-ld, PIC links import an undefined function only when code
     // calls it; taking its address goes through a GOT.func import alone.

@@ -8469,7 +8469,6 @@ dependencies = [
  "bald-wasm-dso",
  "bald-wasm-object",
  "bald-wasm-options",
- "bald-wasm-reports",
  "bald-wasm-resolution",
  "bald-wasm-select",
  "bald-wasm-types",

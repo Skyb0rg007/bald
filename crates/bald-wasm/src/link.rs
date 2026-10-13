@@ -267,6 +267,15 @@ fn link_impl<'a>(
         suppressed_exports,
         timer,
     })?;
+    reports::garbage_collection(
+        opts,
+        &objects,
+        &active,
+        &live_code,
+        &live_data,
+        &live_globals,
+        &live_tags,
+    );
     let bald_wasm_imports::imports::Imports {
         active,
         defs,

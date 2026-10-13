@@ -48,9 +48,18 @@ pub fn garbage_collection(
     active: &[bool],
     code: &crate::reachable::Reachable,
     data: &crate::reachable::Reachable,
+    globals: &std::collections::BTreeSet<(usize, usize)>,
+    tags: &std::collections::BTreeSet<(usize, usize)>,
 ) {
     if !opts.print_gc || !opts.gc {
         return;
+    }
+    // Like wasm-ld, name a global or tag by the symbol that defines it.
+    fn defined<'a>(o: &Object<'a>, kind: u8, index: usize) -> &'a str {
+        o.symbols
+            .iter()
+            .find(|s| s.kind == kind && !s.undefined() && s.index as usize == index)
+            .map_or("<anonymous>", |s| s.name)
     }
     for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for ci in 0..o.code.len() {
@@ -67,6 +76,14 @@ pub fn garbage_collection(
             if !data.contains(&(oi, di)) {
                 println!("removing unused section {}:({name})", o.name);
             }
+        }
+        for gi in (0..o.defined_globals.len()).filter(|gi| !globals.contains(&(oi, *gi))) {
+            let name = defined(o, 2, o.globals.len() + gi);
+            println!("removing unused section {}:({name})", o.name);
+        }
+        for ti in (0..o.tags.len()).filter(|ti| !tags.contains(&(oi, *ti))) {
+            let name = defined(o, 4, o.tag_imports.len() + ti);
+            println!("removing unused section {}:({name})", o.name);
         }
     }
 }

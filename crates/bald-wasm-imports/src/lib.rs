@@ -7,8 +7,6 @@ use bald_wasm_definitions::definitions;
 
 use bald_wasm_object::object;
 
-use bald_wasm_reports::reports;
-
 use bald_wasm_types::types;
 
 use bald_wasm_values::values;
