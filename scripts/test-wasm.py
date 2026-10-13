@@ -1909,6 +1909,30 @@ helper:
         self.assertEqual(run(NODE,*MEMORY64_NODE_FLAGS,'-e',
             'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',out).stdout.strip(),'true')
 
+    def test_memory_layout_diagnostics_match_wasm_ld(self):
+        # The memory options are validated as wasm-ld validates them,
+        # including the initial heap's alignment, with its diagnostics.
+        obj = self.obj('memory_layout', 'int value = 5; int result(void) { return value; }')
+        for flags in [['--initial-heap=1000'], ['--initial-heap=4294967296'],
+                      ['--initial-heap=65536', '--max-memory=131072'],
+                      ['--initial-memory=1000'], ['--initial-memory=65536'],
+                      ['--initial-memory=8589934592'], ['--max-memory=1000'],
+                      ['--max-memory=65536'], ['--max-memory=8589934592'],
+                      ['--initial-memory=196608', '--max-memory=131072'],
+                      ['--global-base=2000', '--stack-first'], ['-z', 'stack-size=100']]:
+            first = {}
+            for linker in (BINARY, LLD):
+                p = run(linker, '--no-entry', '--export=result', *flags, obj, '-o', self.dir/'layout.wasm', ok=False)
+                self.assertNotEqual(p.returncode, 0, (linker, flags))
+                # The first diagnostic, without the tool and severity prefix.
+                first[linker] = re.sub(r'^\S+: (error[^:]*: )?', '', p.stderr.splitlines()[0])
+            self.assertEqual(first[BINARY], first[LLD], flags)
+        for mode, input_flags in [('--pie', ['-fPIC']), ('--shared', ['-fPIC'])]:
+            pic = self.obj('memory_layout_pic', 'int value = 5; int result(void) { return value; }', *input_flags)
+            for linker in (BINARY, LLD):
+                p = run(linker, mode, '--no-entry', '--initial-heap=1000', pic, '-o', self.dir/'layout.wasm', ok=False)
+                self.assertIn('initial heap must be 65536-byte aligned', p.stderr, (mode, linker))
+
     def test_build_ids(self):
         import hashlib
         obj=self.obj('build_id','int result(void){return 42;}')

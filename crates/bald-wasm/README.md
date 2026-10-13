@@ -48,7 +48,9 @@ The default entry is `_start`. It is exported, not installed as a start
 section; `--no-entry` drops the requirement. Linear memory is exported as
 `memory`. Data starts at address 1024 and the default stack is 64 KiB.
 `-z stack-size=BYTES` (a multiple of 16), `--initial-memory=BYTES` and
-`--max-memory=BYTES` (multiples of 64 KiB) set memory bounds.
+`--max-memory=BYTES` (multiples of 64 KiB) set memory bounds, and
+`--initial-heap=BYTES` (also a multiple of 64 KiB) adds to the initial memory.
+They are validated with wasm-ld's diagnostics.
 
 Unresolved function imports are errors unless `--allow-undefined` is given.
 Explicitly named imports (`import_name`, as WASI calls use) and functions
