@@ -1863,3 +1863,38 @@ fn order_file_prefixes() {
     });
     assert!(m < c && c < a && a < b, "{m:#x} {c:#x} {a:#x} {b:#x}");
 }
+
+/// A deployment target older than LC_BUILD_VERSION gets the
+/// LC_VERSION_MIN_* command instead, as ld64.lld writes it.
+#[test]
+fn old_deployment_targets_get_version_min() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let main = t.cc_for(
+        "x86_64-apple-macos10.13",
+        "main.c",
+        "int main(void) { return 0; }",
+    );
+    let version = |target: &str| {
+        let (path, output) = t.link_to(
+            "a.out",
+            &[&main, &stub],
+            &[
+                "--no-fork",
+                "-arch",
+                "x86_64",
+                "-platform_version",
+                "macos",
+                target,
+                "13.0",
+            ],
+        );
+        assert_success(&output, "bald");
+        let image = std::fs::read(path).unwrap();
+        let commands: Vec<u32> = load_commands(&image).iter().map(|c| c.cmd).collect();
+        (commands.contains(&0x24), commands.contains(&0x32))
+    };
+    assert_eq!(version("10.13"), (true, false));
+    assert_eq!(version("10.14"), (false, true));
+}

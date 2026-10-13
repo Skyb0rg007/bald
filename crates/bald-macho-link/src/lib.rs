@@ -226,6 +226,7 @@ pub fn link<'link>(
             segprot: opts.segprot,
             header: &opts.header,
             segments: &section_boundaries.segment_names(),
+            platform_version: opts.platform_version,
         },
         objects: &objects,
         dylibs: &dylibs,

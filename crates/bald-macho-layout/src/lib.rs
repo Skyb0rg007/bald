@@ -9,7 +9,8 @@ use bald_macho_ids::OutputSectionId;
 use bald_macho_input::MachoObject;
 use bald_macho_types::{
     CPU_SUBTYPE_ARM64E, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_ZEROFILL,
-    SECTION_TYPE, SG_READ_ONLY, UUID_CMD_SIZE, VM_PROT_READ, VM_PROT_WRITE,
+    SECTION_TYPE, SG_READ_ONLY, UUID_CMD_SIZE, VERSION_MIN_CMD_SIZE, VM_PROT_READ, VM_PROT_WRITE,
+    version_min_command,
 };
 use std::path::Path;
 
@@ -41,6 +42,8 @@ pub struct LayoutOptions<'a> {
     pub header: &'a bald_macho_core::HeaderOptions,
     /// Segments `segment$` bounds name: emitted, empty, if nothing fills them.
     pub segments: &'a [String],
+    /// (platform, minimum OS, SDK): which version command the image has.
+    pub platform_version: (u32, u32, u32),
 }
 
 pub struct LayoutRequest<'a> {
@@ -291,7 +294,12 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         segment_command_size(0)?, // __LINKEDIT
         SYMTAB_CMD_SIZE,
         DYSYMTAB_CMD_SIZE,
-        BUILD_VERSION_CMD_SIZE,
+        match opts.platform_version {
+            (platform, minos, _) if version_min_command(platform, minos).is_some() => {
+                VERSION_MIN_CMD_SIZE
+            }
+            _ => BUILD_VERSION_CMD_SIZE,
+        },
         bald_macho_core::SOURCE_VERSION_CMD_SIZE,
         if opts.header.no_data_in_code {
             0
@@ -609,6 +617,7 @@ mod tests {
                 segprot: &[],
                 header: &HEADER,
                 segments: &[],
+                platform_version: (1, 0x000b_0000, 0),
             },
             objects: &[],
             dylibs: &[],
