@@ -1,0 +1,200 @@
+//! Checked AArch64 fragments must reject values that would change the address.
+
+use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::{available, read_at_va, readelf, sym_addr};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    target: &'static str,
+}
+
+impl Fixture {
+    fn new(target: &'static str) -> Option<Self> {
+        if !available("clang") || !available(readelf()) {
+            eprintln!("skip: clang or readelf unavailable");
+            return None;
+        }
+        let t = Self {
+            dir: tempfile::tempdir().unwrap(),
+            target,
+        };
+        if !t.assemble("probe", ".text\nnop\n").status.success() {
+            eprintln!("skip: clang {target} assembler unavailable");
+            return None;
+        }
+        Some(t)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn assemble(&self, name: &str, source: &str) -> Output {
+        std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
+        Command::new("clang")
+            .args([format!("--target={}-linux-gnu", self.target), "-c".into()])
+            .arg(self.path(&format!("{name}.s")))
+            .arg("-o")
+            .arg(self.path(&format!("{name}.o")))
+            .output()
+            .unwrap()
+    }
+
+    fn object(&self, name: &str, source: &str) -> PathBuf {
+        let out = self.assemble(name, source);
+        assert!(out.status.success(), "{out:?}");
+        self.path(&format!("{name}.o"))
+    }
+
+    fn link(&self, name: &str, inputs: &[&Path], flags: &[&str]) -> Output {
+        Command::new(bald_executable())
+            .args(["--no-fork", "--threads=1"])
+            .env("BALD_CACHE", "0")
+            .args(flags)
+            .args(inputs)
+            .arg("-o")
+            .arg(self.path(name))
+            .output()
+            .unwrap()
+    }
+
+    fn word(&self, image: &str) -> u32 {
+        let image = self.path(image);
+        u32::from_le_bytes(
+            read_at_va(&image, sym_addr(&image, "_start"), 4)
+                .try_into()
+                .unwrap(),
+        )
+    }
+}
+
+#[test]
+fn checked_movw_fragments_validate_the_entire_symbol_plus_addend() {
+    for target in ["aarch64", "aarch64_be"] {
+        let Some(t) = Fixture::new(target) else {
+            continue;
+        };
+        for part in 0..3 {
+            let limit = 1i64 << (16 * (part + 1));
+            for (value, addend) in [
+                (0, 0),
+                (limit - 1, 0),
+                (limit, -1),
+                (limit - 1, 1),
+                (limit, 0),
+                (0, -1),
+            ] {
+                let object = t.object("input", &format!(
+                    ".text\n.globl _start\n_start:\n.reloc .,R_AARCH64_MOVW_UABS_G{part},value+({addend})\nmovz x0,0,lsl {}\n",16 * part));
+                let provider = t.object("provider", &format!(".globl value\n.set value,{value}\n"));
+                let effective = value + addend;
+                let valid = (0..limit).contains(&effective);
+                for partial in [false, true] {
+                    let input = if partial {
+                        let out = t.link("partial.o", &[&object, &provider], &["-r"]);
+                        assert!(out.status.success(), "{out:?}");
+                        vec![t.path("partial.o")]
+                    } else {
+                        vec![object.clone(), provider.clone()]
+                    };
+                    let out = t.link(
+                        "exe",
+                        &input.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+                        &[],
+                    );
+                    assert_eq!(
+                        out.status.success(),
+                        valid,
+                        "{target} G{part} S={value} A={addend} partial={partial}: {out:?}"
+                    );
+                    if valid {
+                        let original = 0xd2800000 | (part as u32) << 21;
+                        assert_eq!(
+                            t.word("exe"),
+                            original | ((effective >> (16 * part)) as u32 & 65535) << 5
+                        );
+                    } else {
+                        assert!(
+                            String::from_utf8_lossy(&out.stderr).contains("range"),
+                            "{out:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn unchecked_movw_fragments_keep_truncation_and_all_instruction_bits() {
+    for target in ["aarch64", "aarch64_be"] {
+        let Some(t) = Fixture::new(target) else {
+            continue;
+        };
+        for (part, suffix) in [(0, "_NC"), (1, "_NC"), (2, "_NC"), (3, "")] {
+            for value in [-1i64, 0x1234_5678_9abc_def0] {
+                let object = t.object("input", &format!(
+                    ".text\n.globl _start\n_start:\n.reloc .,R_AARCH64_MOVW_UABS_G{part}{suffix},value\nmovk x17,0,lsl {}\n",16 * part));
+                let provider = t.object("provider", &format!(".globl value\n.set value,{value}\n"));
+                let out = t.link("exe", &[&object, &provider], &[]);
+                assert!(out.status.success(), "{out:?}");
+                let original = 0xf2800011 | (part as u32) << 21;
+                assert_eq!(
+                    t.word("exe"),
+                    original | ((value >> (16 * part)) as u32 & 65535) << 5
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn scaled_load_store_fields_check_alignment_after_adding_the_addend() {
+    for target in ["aarch64", "aarch64_be"] {
+        let Some(t) = Fixture::new(target) else {
+            continue;
+        };
+        for (bits, shift, instruction, opcode) in [
+            (16, 1, "ldrh w17,[x3]", 0x79400071),
+            (32, 2, "ldr w17,[x3]", 0xb9400071),
+            (64, 3, "ldr x17,[x3]", 0xf9400071),
+            (128, 4, "ldr q17,[x3]", 0x3dc00071),
+        ] {
+            let scale = 1 << shift;
+            for (value, addend) in [
+                (0, 0),
+                (4096 - scale, 0),
+                (1i64 << 40, scale),
+                (-scale, 0),
+                (scale - 1, 1),
+                (0, scale / 2),
+                (scale, -1),
+                (-scale, 1),
+            ] {
+                let object = t.object("input", &format!(
+                    ".text\n.globl _start\n_start:\n.reloc .,R_AARCH64_LDST{bits}_ABS_LO12_NC,value+({addend})\n{instruction}\n"));
+                let provider = t.object("provider", &format!(".globl value\n.set value,{value}\n"));
+                let effective = value + addend;
+                let out = t.link("exe", &[&object, &provider], &[]);
+                assert_eq!(
+                    out.status.success(),
+                    effective & (scale - 1) == 0,
+                    "{target} {bits} S={value} A={addend}: {out:?}"
+                );
+                if out.status.success() {
+                    assert_eq!(
+                        t.word("exe"),
+                        opcode | (((effective & 4095) >> shift) as u32) << 10
+                    );
+                } else {
+                    assert!(
+                        String::from_utf8_lossy(&out.stderr).contains("aligned"),
+                        "{out:?}"
+                    );
+                }
+            }
+        }
+    }
+}
