@@ -991,6 +991,9 @@ plugin to compile it is an error.
   ThinLTO can link them.
 - A link of nothing but bitcode is an ELF link under an ELF `-m` emulation
   (as clang passes) or when bald runs as `ld.lld`, as in ld.lld.
+- Bitcode for another target than the link's (its first object's or shared
+  library's, else its first bitcode's) is refused before anything is
+  compiled, as ld.lld refuses it.
 
 **GCC compiler processes.** GCC's LTO runs its whole-program and LTRANS
 stages as compiler processes the plugin starts through `lto-wrapper`. Bald

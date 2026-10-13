@@ -555,3 +555,51 @@ fn bitcode_only_links_take_elf_from_the_emulation_or_ld_lld() {
         );
     }
 }
+
+#[test]
+fn foreign_target_bitcode_is_refused_before_codegen() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+    // ld.lld refuses bitcode for another target up front. Compiled first,
+    // riscv64 ends LLVM in a fatal error, and both leave LLVM's temporary
+    // object behind.
+    let t = TestDir::new();
+    let main = clang_object(&t, "main", "int f(void); int main(void){return f();}", &[]);
+    let temporaries = t.path("tmp");
+    std::fs::create_dir(&temporaries).unwrap();
+    for target in ["aarch64-linux-gnu", "riscv64-linux-gnu"] {
+        let foreign = clang_object(
+            &t,
+            target,
+            "int f(void){return 1;}",
+            &["-flto", &format!("--target={target}")],
+        );
+        let output = Command::new(bald_executable())
+            .env("TMPDIR", &temporaries)
+            .arg(&main)
+            .arg(&foreign)
+            .arg("-o")
+            .arg(t.path("foreign.out"))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{target}: linked");
+        assert!(
+            stderr.contains(&format!("{target}.o: LLVM bitcode for "))
+                && stderr.contains("is incompatible with"),
+            "{target}: {stderr}"
+        );
+        let left: Vec<_> = std::fs::read_dir(&temporaries)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert!(left.is_empty(), "{target}: left {left:?}");
+    }
+}

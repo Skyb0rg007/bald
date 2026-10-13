@@ -77,6 +77,16 @@ pub fn linker_symbols(data: &[u8]) -> Option<Vec<Symbol<'_>>> {
     read_symbols(tables.symbols, tables.strings).ok()?
 }
 
+/// The target triple bitcode `data` was compiled for, from its symbol table
+/// header. `None` when the file carries no table this reader understands.
+pub fn target_triple(data: &[u8]) -> Option<&[u8]> {
+    let tables = bitstream::extract(data).ok()?;
+    if tables.symbols.len() < HEADER_SIZE || word(tables.symbols, 0).ok()? != VERSION {
+        return None;
+    }
+    range(tables.symbols, 44, tables.strings, 1).ok()
+}
+
 fn read_symbols<'a>(table: &[u8], strings: &'a [u8]) -> Result<Option<Vec<Symbol<'a>>>> {
     if table.len() < HEADER_SIZE || word(table, 0)? != VERSION {
         return Ok(None);
@@ -110,7 +120,10 @@ fn read_symbols<'a>(table: &[u8], strings: &'a [u8]) -> Result<Option<Vec<Symbol
 
 #[cfg(test)]
 mod tests {
-    use super::{FB_FORMAT_SPECIFIC, FB_GLOBAL, FB_UNDEFINED, FB_WEAK, SymbolKind, linker_symbols};
+    use super::{
+        FB_FORMAT_SPECIFIC, FB_GLOBAL, FB_UNDEFINED, FB_WEAK, SymbolKind, linker_symbols,
+        target_triple,
+    };
     use crate::fixture::bitcode_with_symtab;
 
     fn table(symbols: &[(&str, u32)]) -> (Vec<u8>, Vec<u8>) {
@@ -156,6 +169,18 @@ mod tests {
                 (b"weak_undef", SymbolKind::WeakUndefined),
             ]
         );
+    }
+
+    #[test]
+    fn reads_the_target_triple() {
+        let (mut table, mut strings) = table(&[("def", FB_GLOBAL)]);
+        let triple = b"aarch64-unknown-linux-gnu";
+        table[44..48].copy_from_slice(&(strings.len() as u32).to_le_bytes());
+        table[48..52].copy_from_slice(&(triple.len() as u32).to_le_bytes());
+        strings.extend_from_slice(triple);
+        let file = bitcode_with_symtab(&table, &strings);
+        assert_eq!(target_triple(&file), Some(&triple[..]));
+        assert_eq!(target_triple(b"BC\xc0\xde"), None);
     }
 
     #[test]

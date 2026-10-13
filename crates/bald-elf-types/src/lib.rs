@@ -127,6 +127,39 @@ impl Arch {
             .into_iter()
             .find(|arch| arch.big_endian() == big_endian)
     }
+    /// The target an LLVM target triple names, for checking bitcode against
+    /// the link before LTO compiles it. `None` for one bald does not link.
+    pub fn from_triple(triple: &str) -> Option<Arch> {
+        let arch = triple.split('-').next()?;
+        Some(match arch {
+            "x86_64" | "amd64" if !triple.ends_with("x32") => Arch::X86_64,
+            "i386" | "i486" | "i586" | "i686" => Arch::X86,
+            "aarch64" | "arm64" => Arch::Aarch64,
+            "aarch64_be" => Arch::Aarch64Be,
+            "riscv64" => Arch::Riscv64,
+            "riscv32" => Arch::Riscv32,
+            "riscv64be" => Arch::Riscv64Be,
+            "riscv32be" => Arch::Riscv32Be,
+            "loongarch64" => Arch::LoongArch64,
+            "loongarch32" => Arch::LoongArch32,
+            "powerpc64le" => Arch::Ppc64,
+            "powerpc64" => Arch::Ppc64V1,
+            "powerpc" => Arch::Ppc32,
+            "s390x" | "systemz" => Arch::S390x,
+            "sparcv9" | "sparc64" => Arch::Sparc64,
+            "m68k" => Arch::M68k,
+            "sh4" => Arch::Sh4,
+            "sh4eb" => Arch::Sh4Be,
+            arm if arm.starts_with("arm") || arm.starts_with("thumb") => {
+                if arm.ends_with("eb") {
+                    Arch::ArmBe
+                } else {
+                    Arch::Arm
+                }
+            }
+            _ => return None,
+        })
+    }
     /// Whether the target is big-endian: inputs arrive transcoded into
     /// little-endian tables, and writers byte-swap what they synthesize.
     pub const fn big_endian(self) -> bool {
