@@ -43,6 +43,11 @@ pub struct FileSeed<'link, 'table> {
     /// Entries this input defines after their first archive provider: a
     /// reference read after the input binds to it rather than extracting.
     pub shadows: Vec<EntryRef<'table>>,
+    /// The input is a shared library.
+    pub dso: bool,
+    /// Ascending `queue` positions of references with a non-default
+    /// visibility, which only a definition in the output satisfies.
+    pub local: Vec<u32>,
 }
 
 pub fn collect_eager_seeds<'link, 'table, T, R>(
@@ -94,6 +99,7 @@ where
                     );
                 }
                 ExtractionView::Dso(dso) => {
+                    seed.dso = true;
                     collect_dso_definitions(name_hash_keys, dso, file_index, lazy, &mut seed);
                     // GNU ld extracts archive members for what a shared
                     // library needs defined, as for an object's references.
@@ -231,6 +237,9 @@ fn record_object_hit<'link, 'table>(
 ) {
     if symbol.is_undef() {
         if symbol.binding() != STB_WEAK {
+            if symbol.st_other & 3 != 0 {
+                seed.local.push(seed.queue.len() as u32);
+            }
             seed.queue
                 .push(QueueEntry::reference_from(target, file_index));
             if want_why {

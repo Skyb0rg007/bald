@@ -26,6 +26,9 @@ use bald_resolve_extract_drain::{Cause, DrainState, NO_DEF, QueueEntry, REAL_DEF
 #[derive(Default)]
 struct DsoShadows {
     first: FxHashMap<usize, usize>,
+    /// The same for objects alone: a hidden reference binds to no shared
+    /// library's definition.
+    regular: FxHashMap<usize, usize>,
     /// The LTO plugin's objects. They sit where the first IR file did, but
     /// a reference codegen added (a library call) is read after every
     /// input, as GNU ld's rescan and lld read it.
@@ -46,6 +49,14 @@ impl DsoShadows {
             return false;
         };
         library < file || (self.lto_objects.contains(&file) && !self.lto_references.contains(&key))
+    }
+
+    /// Whether a non-default-visibility reference from input `file` binds to
+    /// a later object.
+    fn hides_regular(&self, entry: &QueueEntry<'_>, file: usize) -> bool {
+        self.regular
+            .get(&entry.entry.key())
+            .is_some_and(|&object| object < file)
     }
 }
 
@@ -249,6 +260,9 @@ where
     for (file_index, file) in file_seeds.iter().enumerate() {
         for entry in &file.shadows {
             shadows.first.entry(entry.key()).or_insert(file_index);
+            if !file.dso {
+                shadows.regular.entry(entry.key()).or_insert(file_index);
+            }
         }
     }
     if shadows.first.is_empty() || lto.count == 0 {
@@ -275,50 +289,83 @@ fn merge_file_seeds<'link, 'table>(
         .iter()
         .map(|file| file.definitions.len() + file.queue.len())
         .sum();
-    if !EXTRACTION.parallel_seed_merge(seeds) {
-        for file in &file_seeds {
-            for definition in &file.definitions {
-                definition.apply();
-            }
-        }
-        for (file_index, file) in file_seeds.iter().enumerate() {
-            let referrer = WhyReferrer::File(FileId::from_usize_unchecked(file_index));
-            for (symbol_index, entry) in file.queue.iter().enumerate() {
-                if keeps_seed(entry) && !shadows.hides(entry, file_index) {
-                    queue.push(*entry);
-                    if want_why {
-                        causes.push((file.names[symbol_index], referrer));
-                    }
+    let parallel = EXTRACTION.parallel_seed_merge(seeds);
+    // Definition states form a monotone max lattice, so this fold is order
+    // independent and runs per file in parallel.
+    let apply = |dso: bool| {
+        let apply_file = |file: &FileSeed<'link, 'table>| {
+            if file.dso == dso {
+                for definition in &file.definitions {
+                    definition.apply();
                 }
             }
+        };
+        if parallel {
+            file_seeds.par_iter().for_each(apply_file);
+        } else {
+            file_seeds.iter().for_each(apply_file);
+        }
+    };
+    // A hidden or protected reference needs a definition in the output, as
+    // in GNU ld and lld: settle those before shared definitions count.
+    apply(false);
+    let local: Vec<Vec<bool>> = if file_seeds.iter().any(|file| !file.local.is_empty()) {
+        file_seeds
+            .iter()
+            .enumerate()
+            .map(|(file_index, file)| {
+                file.local
+                    .iter()
+                    .map(|&position| {
+                        let entry = &file.queue[position as usize];
+                        keeps_seed(entry) && !shadows.hides_regular(entry, file_index)
+                    })
+                    .collect()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    apply(true);
+    // Queue seeds remain in file/symbol order: each file filters its own
+    // after every definition.
+    let filter = |file_index: usize, file: &FileSeed<'link, 'table>| {
+        let referrer = WhyReferrer::File(FileId::from_usize_unchecked(file_index));
+        let decided = local.get(file_index).map_or(&[][..], Vec::as_slice);
+        let mut next_local = 0;
+        let mut entries = Vec::new();
+        let mut file_causes = Vec::new();
+        for (symbol_index, entry) in file.queue.iter().enumerate() {
+            let mut entry = *entry;
+            let keep = if file.local.get(next_local) == Some(&(symbol_index as u32)) {
+                next_local += 1;
+                // A shared definition may have raised the state since.
+                entry.after_provider = false;
+                decided[next_local - 1]
+            } else {
+                keeps_seed(&entry) && !shadows.hides(&entry, file_index)
+            };
+            if keep {
+                entries.push(entry);
+                if want_why {
+                    file_causes.push((file.names[symbol_index], referrer));
+                }
+            }
+        }
+        (entries, file_causes)
+    };
+    if !parallel {
+        for (file_index, file) in file_seeds.iter().enumerate() {
+            let (entries, file_causes) = filter(file_index, file);
+            queue.extend(entries);
+            causes.extend(file_causes);
         }
         return;
     }
-    // Definition states form a monotone max lattice, so this fold is order
-    // independent and runs per file in parallel. Queue seeds remain in
-    // file/symbol order: each file filters its own after every definition.
-    file_seeds.par_iter().for_each(|file| {
-        for definition in &file.definitions {
-            definition.apply();
-        }
-    });
     let kept: Vec<(Vec<QueueEntry<'table>>, Vec<Cause<'link>>)> = file_seeds
         .par_iter()
         .enumerate()
-        .map(|(file_index, file)| {
-            let referrer = WhyReferrer::File(FileId::from_usize_unchecked(file_index));
-            let mut entries = Vec::new();
-            let mut file_causes = Vec::new();
-            for (symbol_index, entry) in file.queue.iter().enumerate() {
-                if keeps_seed(entry) && !shadows.hides(entry, file_index) {
-                    entries.push(*entry);
-                    if want_why {
-                        file_causes.push((file.names[symbol_index], referrer));
-                    }
-                }
-            }
-            (entries, file_causes)
-        })
+        .map(|(file_index, file)| filter(file_index, file))
         .collect();
     let (entries, file_causes): (Vec<_>, Vec<_>) = kept.into_iter().unzip();
     queue.extend(bald_parallel_write::par_flatten(entries));

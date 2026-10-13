@@ -44,7 +44,11 @@ their own sections below.
   replace the lazy one. A reference read before it still extracts the
   member, whose definition then beats a later object's weak one (the first
   of two weak definitions or COMDAT copies wins) or collides with a strong
-  one, as in GNU ld and lld. A shared library's versioned undefined reference
+  one, as in GNU ld and lld. An object's hidden, internal or protected
+  reference binds to no shared library's definition, so a shared definition
+  anywhere on the line does not stop it from extracting the member (GNU ld,
+  lld). A shared library's
+  versioned undefined reference
   (`memset@GLIBC_2.2.5`) extracts no archive member, as in GNU ld and lld.
 - `--start-lib`/`--end-lib` treat objects like archive members (rustc's rlib
   convention); `--whole-archive` overrides them. An archive or shared
