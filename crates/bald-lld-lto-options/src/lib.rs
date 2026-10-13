@@ -127,6 +127,7 @@ pub fn plugin_options(
         } else {
             continue;
         };
+        check_value(lld, &value)?;
         return Ok(Some(vec![format!("{plugin}{value}")]));
     }
     // `--thinlto-index-only=FILE` names the file the index list goes to.
@@ -153,6 +154,83 @@ pub fn plugin_options(
     Ok(None)
 }
 
+/// lld checks these values as it reads the command line, with or without
+/// IR inputs to use them on; so does bald, with lld's messages.
+fn check_value(lld: &str, value: &str) -> Result<()> {
+    match lld {
+        "--lto-partitions" => match llvm_integer(value) {
+            None => bail!("{lld}={value}: number expected, but got '{value}'"),
+            Some(0) => bail!("{lld}: number of threads must be > 0"),
+            Some(_) => {}
+        },
+        "--thinlto-jobs" if value != "all" && llvm_integer(value).is_none() => {
+            bail!("{lld}: invalid job count: {value}")
+        }
+        "--thinlto-cache-policy" => check_cache_policy(value)
+            .map_err(|why| anyhow::anyhow!("{lld}: invalid cache policy: {why}"))?,
+        _ => {}
+    }
+    Ok(())
+}
+
+/// An unsigned integer as LLVM's `getAsInteger` with radix 0 reads one:
+/// decimal, `0x` hex, `0b` binary, or octal after a leading `0`.
+fn llvm_integer(text: &str) -> Option<u64> {
+    let (digits, radix) = if let Some(hex) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+        (hex, 16)
+    } else if let Some(binary) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
+        (binary, 2)
+    } else if text.len() > 1 && text.starts_with('0') {
+        (&text[1..], 8)
+    } else {
+        (text, 10)
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    u64::from_str_radix(digits, radix).ok()
+}
+
+/// LLVM's `parseCachePruningPolicy`: `key=value` pairs joined by `:`.
+fn check_cache_policy(policy: &str) -> std::result::Result<(), String> {
+    let integer = |text: &str| {
+        llvm_integer(text)
+            .map(|_| ())
+            .ok_or(format!("'{text}' not an integer"))
+    };
+    for pair in policy.split(':').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        match key {
+            "prune_interval" | "prune_after" => {
+                let Some(last) = value.chars().last() else {
+                    return Err("Duration must not be empty".into());
+                };
+                integer(&value[..value.len() - last.len_utf8()])?;
+                if !matches!(last, 's' | 'm' | 'h') {
+                    return Err(format!("'{value}' must end with one of 's', 'm' or 'h'"));
+                }
+            }
+            "cache_size" => {
+                let Some(size) = value.strip_suffix('%') else {
+                    return Err(format!("'{value}' must be a percentage"));
+                };
+                integer(size)?;
+                if llvm_integer(size).is_some_and(|size| size > 100) {
+                    return Err(format!("'{size}' must be between 0 and 100"));
+                }
+            }
+            "cache_size_bytes" => integer(
+                value
+                    .strip_suffix(['k', 'K', 'm', 'M', 'g', 'G'])
+                    .unwrap_or(value),
+            )?,
+            "cache_size_files" => integer(value)?,
+            _ => return Err(format!("Unknown key: '{key}'")),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::plugin_options;
@@ -164,6 +242,39 @@ mod tests {
                 .map(|value| value.to_string())
                 .ok_or_else(|| anyhow::anyhow!("missing value"))
         })
+    }
+
+    #[test]
+    fn values_are_checked_as_lld_checks_them() {
+        let error = |args: &[&str]| map(args).unwrap_err().to_string();
+        assert_eq!(
+            error(&["--lto-partitions=x"]),
+            "--lto-partitions=x: number expected, but got 'x'"
+        );
+        assert_eq!(
+            error(&["--lto-partitions", "0"]),
+            "--lto-partitions: number of threads must be > 0"
+        );
+        assert_eq!(
+            error(&["--thinlto-jobs=x"]),
+            "--thinlto-jobs: invalid job count: x"
+        );
+        assert_eq!(
+            error(&["--thinlto-cache-policy=x"]),
+            "--thinlto-cache-policy: invalid cache policy: Unknown key: 'x'"
+        );
+        assert!(map(&["--thinlto-cache-policy=prune_interval=1x"]).is_err());
+        assert!(map(&["--thinlto-cache-policy=cache_size=101%"]).is_err());
+        for good in [
+            "--thinlto-jobs=0",
+            "--thinlto-jobs=all",
+            "--lto-partitions=0x10",
+            "--thinlto-cache-policy=",
+            "--thinlto-cache-policy=prune_interval=1h:cache_size=50%:cache_size_bytes=4g",
+            "--thinlto-cache-policy=prune_after=30s:cache_size_files=100",
+        ] {
+            assert!(map(&[good]).is_ok(), "{good}");
+        }
     }
 
     #[test]

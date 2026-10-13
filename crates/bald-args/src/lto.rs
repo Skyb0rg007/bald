@@ -33,6 +33,11 @@ pub(super) fn handle<'a>(
             !option.is_empty() && !option.as_bytes().contains(&0),
             "{arg}: empty or invalid LLVM option"
         );
+        // LLVM's options start with `-`; lld rejects anything else, IR or not.
+        ensure!(
+            option.starts_with('-'),
+            "{arg}: Unknown command line argument '{option}'"
+        );
         state.common.llvm_options.push(option.to_owned());
         // ELF uses the linker-plugin interface; native Mach-O/PE LTO uses
         // common.llvm_options. Keep ELF aliases interleaved with -plugin-opt.

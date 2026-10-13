@@ -795,6 +795,33 @@ fn compatibility_options_consume_their_separate_values() {
     }
 }
 
+/// lld checks its LTO options' values as it reads them, IR inputs or not,
+/// and so does bald.
+#[test]
+fn lld_lto_option_values_are_checked_without_ir_inputs() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("lv.s", ".globl _start\n_start:\n ret\n", &[]);
+    for (option, message) in [
+        ("--lto-partitions=x", "number expected, but got 'x'"),
+        ("--lto-partitions=0", "number of threads must be > 0"),
+        ("--thinlto-jobs=x", "invalid job count: x"),
+        ("--thinlto-cache-policy=x", "Unknown key: 'x'"),
+        ("--mllvm=x", "Unknown command line argument 'x'"),
+    ] {
+        let (_, out) = t.link(&[option]);
+        assert!(!out.status.success(), "{option}");
+        assert_stderr_has(&out, message);
+    }
+    let (_, out) = t.link(&[
+        "--thinlto-jobs=all",
+        "--thinlto-cache-policy=cache_size=10%",
+    ]);
+    assert!(out.status.success());
+}
+
 /// GNU ld's ELF emulations know none of its PE emulation's options: an
 /// ELF link refuses `--dynamicbase` and its kind by name.
 #[test]
