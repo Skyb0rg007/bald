@@ -32,56 +32,68 @@ pub fn prepare_link_expanded<'link>(
     // Archive IR is selected before the plugin runs, so it needs every root
     // the ordinary extraction below starts from.
     let extract_only = extraction_roots(args);
-    let mut lto_roots = bald_elf_driver_inputs::expand_undefined_globs(
-        &args.elf.dynamic.undefined,
-        &args.elf.dynamic.undefined_glob,
-        raw.iter().filter_map(|unit| match unit {
-            input_types::RawInput::Member(member) => Some(member.syms),
-            input_types::RawInput::Lto(unit) => unit.syms,
-            _ => None,
-        }),
-    );
-    lto_roots.extend(extract_only.iter().cloned());
-    let has_dsos = raw
-        .iter()
-        .any(|unit| matches!(unit, input_types::RawInput::Dso(_)));
     let lto::RunOutput {
         raw_inputs: raw,
         plugin: lto,
         excluded_symbols: excluded_lto_symbols,
         lto_objects,
-    } = lto::run(
-        input_context,
-        raw,
-        lto::RunOptions {
-            plugin: lto::PluginOptions {
-                path: args.elf.linking.plugin.as_deref(),
-                arguments: &args.elf.linking.plugin_opts,
-                output: &args.common.output,
-                kind: lto_output_kind,
-                save_temps: args.elf.diagnostics.save_temps,
+    } = if raw
+        .iter()
+        .any(|unit| matches!(unit, input_types::RawInput::Lto(_)))
+    {
+        let mut lto_roots = bald_elf_driver_inputs::expand_undefined_globs(
+            &args.elf.dynamic.undefined,
+            &args.elf.dynamic.undefined_glob,
+            raw.iter().filter_map(|unit| match unit {
+                input_types::RawInput::Member(member) => Some(member.syms),
+                input_types::RawInput::Lto(unit) => unit.syms,
+                _ => None,
+            }),
+        );
+        lto_roots.extend(extract_only.iter().cloned());
+        let has_dsos = raw
+            .iter()
+            .any(|unit| matches!(unit, input_types::RawInput::Dso(_)));
+        lto::run(
+            input_context,
+            raw,
+            lto::RunOptions {
+                plugin: lto::PluginOptions {
+                    path: args.elf.linking.plugin.as_deref(),
+                    arguments: &args.elf.linking.plugin_opts,
+                    output: &args.common.output,
+                    kind: lto_output_kind,
+                    save_temps: args.elf.diagnostics.save_temps,
+                },
+                symbols: lto::SymbolOptions {
+                    entry: &args.common.entry,
+                    undefined: &lto_roots,
+                    wrap: &args.elf.dynamic.wrap,
+                    defsym_aliases: &args.elf.dynamic.defsym_aliases,
+                    script: args.elf.script.script_sections.as_deref(),
+                    exclude_libs: &args.elf.dynamic.exclude_libs,
+                    version_script: args.elf.dynamic.version_script.as_ref(),
+                    exports_all: args.elf.output_kind.is_shared()
+                        || args.elf.exports_dynamic(has_dsos)
+                        || args.elf.output_kind.is_relocatable(),
+                    allow_multiple_definitions: args.common.allow_multiple_def,
+                    demangle: diagnostics.demangles(),
+                    dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
+                },
+                libraries: lto::LibraryOptions {
+                    directories: &args.common.lib_dirs,
+                    link_static: args.elf.linking.static_mode,
+                },
             },
-            symbols: lto::SymbolOptions {
-                entry: &args.common.entry,
-                undefined: &lto_roots,
-                wrap: &args.elf.dynamic.wrap,
-                defsym_aliases: &args.elf.dynamic.defsym_aliases,
-                script: args.elf.script.script_sections.as_deref(),
-                exclude_libs: &args.elf.dynamic.exclude_libs,
-                version_script: args.elf.dynamic.version_script.as_ref(),
-                exports_all: args.elf.output_kind.is_shared()
-                    || args.elf.exports_dynamic(has_dsos)
-                    || args.elf.output_kind.is_relocatable(),
-                allow_multiple_definitions: args.common.allow_multiple_def,
-                demangle: diagnostics.demangles(),
-                dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
-            },
-            libraries: lto::LibraryOptions {
-                directories: &args.common.lib_dirs,
-                link_static: args.elf.linking.static_mode,
-            },
-        },
-    )?;
+        )?
+    } else {
+        lto::RunOutput {
+            raw_inputs: raw,
+            plugin: None,
+            excluded_symbols: Default::default(),
+            lto_objects: Default::default(),
+        }
+    };
     if lto.is_some() {
         // An external plugin transformed inputs; don't claim its output can
         // be reproduced by a stat sweep.
@@ -186,12 +198,16 @@ fn extraction_roots(args: &LinkArgs<'_, '_>) -> Vec<String> {
     let aliases = args.elf.dynamic.defsym_aliases.iter();
     roots.extend(aliases.map(|(_, target)| target.clone()));
     if let Some(script) = script {
+        let reads = script.value_refs();
+        if reads.is_empty() {
+            return roots;
+        }
         let assigned: std::collections::HashSet<&str> = script
             .symbols()
             .into_iter()
             .map(|(name, ..)| name)
             .collect();
-        let reads = script.value_refs().into_iter();
+        let reads = reads.into_iter();
         roots.extend(
             reads
                 .filter(|name| !assigned.contains(name))
