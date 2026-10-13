@@ -491,3 +491,67 @@ fn lto_objects_take_the_first_ir_files_place_in_constructor_order() {
         );
     }
 }
+
+/// Compile `source` with clang `flags` to an object named after `name`.
+fn clang_object(t: &TestDir, name: &str, source: &str, flags: &[&str]) -> PathBuf {
+    let src = t.path(&format!("{name}.c"));
+    let obj = t.path(&format!("{name}.o"));
+    std::fs::write(&src, source).unwrap();
+    output_ok(
+        Command::new("clang")
+            .args(flags)
+            .arg("-c")
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj),
+        &format!("clang {name}"),
+    );
+    obj
+}
+
+#[test]
+fn bitcode_only_links_take_elf_from_the_emulation_or_ld_lld() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+    // Nothing but bitcode names a format, yet `-m elf_x86_64` (what clang
+    // passes) and the name ld.lld both say ELF, as they do to ld.lld.
+    let t = TestDir::new();
+    let one = clang_object(
+        &t,
+        "one",
+        "int two(void); int one(void){return two();}",
+        &["-flto"],
+    );
+    let two = clang_object(&t, "two", "int two(void){return 2;}", &["-flto"]);
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    for (name, program, extra) in [
+        ("emulation", bald_executable(), &["-m", "elf_x86_64"][..]),
+        ("ld-lld", lld.clone(), &[][..]),
+    ] {
+        let out = t.path(&format!("{name}.o"));
+        output_ok(
+            Command::new(&program)
+                .args(extra)
+                .arg("-r")
+                .arg(&one)
+                .arg(&two)
+                .arg("-o")
+                .arg(&out),
+            name,
+        );
+        let symbols = readelf_stdout(&["-sW"], &out);
+        assert!(
+            symbols
+                .lines()
+                .any(|line| line.contains("FUNC") && line.ends_with(" one")),
+            "{name}: {symbols}"
+        );
+    }
+}

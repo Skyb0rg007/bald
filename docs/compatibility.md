@@ -989,6 +989,8 @@ plugin to compile it is an error.
   so its output is wrapped as GNU ld wraps it (undefined references only).
 - Same-named archive members get distinct module names (`lib.a(x.o)#2`), so
   ThinLTO can link them.
+- A link of nothing but bitcode is an ELF link under an ELF `-m` emulation
+  (as clang passes) or when bald runs as `ld.lld`, as in ld.lld.
 
 **GCC compiler processes.** GCC's LTO runs its whole-program and LTRANS
 stages as compiler processes the plugin starts through `lto-wrapper`. Bald
