@@ -665,9 +665,9 @@ pub fn load_named_files_first(
                             bald_args_values::expand_sysroot_path(dir, sysroot).join(name)
                         }))
                         .find(|path| chroot(root, path).is_file());
-                let resolution = found.as_deref().map_or(0, |path| {
-                    fnv1a(path.as_os_str().as_encoded_bytes()) | 1
-                });
+                let resolution = found
+                    .as_deref()
+                    .map_or(0, |path| fnv1a(path.as_os_str().as_encoded_bytes()) | 1);
                 *aux_hash = aux_hash.rotate_left(11) ^ fnv1a(name.as_bytes()) ^ resolution;
                 // ld fails on a name it cannot find; bald's patterns match
                 // archive members by name too, so it keeps matching instead.

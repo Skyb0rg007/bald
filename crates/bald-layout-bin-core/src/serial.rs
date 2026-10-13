@@ -99,7 +99,10 @@ pub(super) fn bin<'link, const COMMON: bool>(
         let deferred = |&i: &usize| relocatable && obj.sections[i].sh_flags & SHF_LINK_ORDER != 0;
         let count = obj.sections.len();
         let mut link_order_secs = rustc_hash::FxHashMap::default();
-        for shndx in (0..count).filter(|i| !deferred(i)).chain((0..count).filter(deferred)) {
+        for shndx in (0..count)
+            .filter(|i| !deferred(i))
+            .chain((0..count).filter(deferred))
+        {
             let shdr = &obj.sections[shndx];
             let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
             // Every placement starts out DROPPED; only kept sections write one.
@@ -243,7 +246,12 @@ pub(super) fn bin<'link, const COMMON: bool>(
             {
                 outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type)
             } else if let Some(target) = (deferred(&shndx) && rank.spec().is_none())
-                .then(|| file_placements.get(shdr.sh_link as usize)?.out_sec.output_section())
+                .then(|| {
+                    file_placements
+                        .get(shdr.sh_link as usize)?
+                        .out_sec
+                        .output_section()
+                })
                 .flatten()
             {
                 *link_order_secs

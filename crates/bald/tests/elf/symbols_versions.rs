@@ -1625,12 +1625,13 @@ fn later_object_definition_does_not_shadow_an_earlier_archive_reference() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    const MAIN: &str = ".text\n.globl _start\n_start:\n call f\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
-    const LATE_MAIN: &str = ".text\n.globl _start\n_start:\n call g\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    const MAIN: &str =
+        ".text\n.globl _start\n_start:\n call f\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    const LATE_MAIN: &str =
+        ".text\n.globl _start\n_start:\n call g\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
     const CALL_F: &str = ".text\n.globl g\ng:\n jmp f\n";
-    let define = |bind: &str, value: u8| {
-        format!(".text\n{bind} f\nf:\n mov ${value}, %eax\n ret\n")
-    };
+    let define =
+        |bind: &str, value: u8| format!(".text\n{bind} f\nf:\n mov ${value}, %eax\n ret\n");
     let comdat = |value: u8| {
         format!(
             ".section .text.f,\"axG\",@progbits,G,comdat\n.globl f\nf:\n mov ${value}, %eax\n ret\n"
@@ -1650,18 +1651,33 @@ fn later_object_definition_does_not_shadow_an_earlier_archive_reference() {
     };
     let exit_code = |main: &str, member: &str, later: &str, after: Option<&str>| {
         let (_t, exe, out) = link(main, member, later, after);
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         run(&exe).status.code()
     };
     // Strong member, later weak object.
-    assert_eq!(exit_code(MAIN, &define(".globl", 1), &define(".weak", 2), None), Some(1));
+    assert_eq!(
+        exit_code(MAIN, &define(".globl", 1), &define(".weak", 2), None),
+        Some(1)
+    );
     // Two weak definitions: the member, read first, wins.
-    assert_eq!(exit_code(MAIN, &define(".weak", 1), &define(".weak", 2), None), Some(1));
+    assert_eq!(
+        exit_code(MAIN, &define(".weak", 1), &define(".weak", 2), None),
+        Some(1)
+    );
     // COMDAT copies: the member's group is first.
     assert_eq!(exit_code(MAIN, &comdat(1), &comdat(2), None), Some(1));
     // A reference read only after the later object binds to it.
     assert_eq!(
-        exit_code(LATE_MAIN, &define(".globl", 1), &define(".weak", 2), Some(CALL_F)),
+        exit_code(
+            LATE_MAIN,
+            &define(".globl", 1),
+            &define(".weak", 2),
+            Some(CALL_F)
+        ),
         Some(2)
     );
     // Two strong definitions are a duplicate.
@@ -1684,7 +1700,8 @@ fn default_version_competes_with_a_plain_definition_by_binding() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    const MAIN: &str = ".text\n.globl _start\n_start:\n call callfoo\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    const MAIN: &str =
+        ".text\n.globl _start\n_start:\n call callfoo\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
     let plain = |bind: &str| {
         format!(
             ".text\n{bind} foo\nfoo:\n mov $1, %eax\n ret\n.globl callfoo\ncallfoo:\n jmp foo\n"
@@ -1713,13 +1730,29 @@ fn default_version_competes_with_a_plain_definition_by_binding() {
     };
     let exit_code = |plain: &str, versioned: &str, versioned_first: bool| {
         let (_t, exe, out) = link(plain, versioned, versioned_first, &["-static"]);
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         run(&exe).status.code()
     };
-    assert_eq!(exit_code(&plain(".weak"), &versioned(".globl"), false), Some(2));
-    assert_eq!(exit_code(&plain(".globl"), &versioned(".weak"), false), Some(1));
-    assert_eq!(exit_code(&plain(".weak"), &versioned(".weak"), false), Some(1));
-    assert_eq!(exit_code(&plain(".weak"), &versioned(".weak"), true), Some(2));
+    assert_eq!(
+        exit_code(&plain(".weak"), &versioned(".globl"), false),
+        Some(2)
+    );
+    assert_eq!(
+        exit_code(&plain(".globl"), &versioned(".weak"), false),
+        Some(1)
+    );
+    assert_eq!(
+        exit_code(&plain(".weak"), &versioned(".weak"), false),
+        Some(1)
+    );
+    assert_eq!(
+        exit_code(&plain(".weak"), &versioned(".weak"), true),
+        Some(2)
+    );
     let (_t, _, out) = link(&plain(".globl"), &versioned(".globl"), false, &["-static"]);
     assert!(!out.status.success(), "linked a duplicate foo");
     assert!(
@@ -1728,14 +1761,25 @@ fn default_version_competes_with_a_plain_definition_by_binding() {
         String::from_utf8_lossy(&out.stderr)
     );
     let (_t, library, out) = link(&plain(".weak"), &versioned(".globl"), false, &["-shared"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
     let foos: Vec<&str> = dynsyms
         .lines()
-        .filter(|line| line.split_whitespace().last().is_some_and(|name| name.starts_with("foo")))
+        .filter(|line| {
+            line.split_whitespace()
+                .last()
+                .is_some_and(|name| name.starts_with("foo"))
+        })
         .collect();
     assert_eq!(foos.len(), 1, "{dynsyms}");
-    assert!(foos[0].ends_with("foo@@V2") && foos[0].contains(" GLOBAL "), "{dynsyms}");
+    assert!(
+        foos[0].ends_with("foo@@V2") && foos[0].contains(" GLOBAL "),
+        "{dynsyms}"
+    );
 }
 
 /// An executable's `foo@@V` satisfies a shared library's plain `foo` even

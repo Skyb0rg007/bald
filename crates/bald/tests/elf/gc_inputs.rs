@@ -1325,9 +1325,15 @@ fn dynamic_list_exports_are_gc_roots_in_an_executable() {
                 .lines()
                 .find(|line| line.split_whitespace().last() == Some(*name))
                 .unwrap_or_else(|| panic!("{option}: {name} not exported:\n{dynsyms}"));
-            assert!(!line.contains(" ABS "), "{option}: {name} lost its section: {line}");
+            assert!(
+                !line.contains(" ABS "),
+                "{option}: {name} lost its section: {line}"
+            );
         }
-        assert!(!dynsyms.contains(" drop"), "{option}: drop exported:\n{dynsyms}");
+        assert!(
+            !dynsyms.contains(" drop"),
+            "{option}: drop exported:\n{dynsyms}"
+        );
     }
 }
 
