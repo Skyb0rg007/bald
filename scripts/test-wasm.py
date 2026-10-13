@@ -1882,6 +1882,17 @@ helper:
         run(CLANG, '--target=wasm32', '-c', source, '-o', obj)
         self.compare([obj], ['--export=first', '--export=second'], 'e.second.value - e.first.value', 4)
 
+    def test_output_to_dev_null(self):
+        # Build systems probe with -o /dev/null, whose directory is not
+        # writable: the temporary output must not be created beside it.
+        small = self.obj('null_small', 'int value = 5; int result(void) { return value; }')
+        large = self.obj('null_large', 'char big[64<<20] = {1}; char *result(void) { return big; }')
+        for obj in [small, large]:
+            for flags in [[], ['-r']]:
+                p = run(BINARY, *(flags or ['--no-entry', '--export=result']), obj, '-o', '/dev/null', ok=False)
+                self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(Path('/dev/null').is_char_device())
+
     def test_default_entry_is_exported(self):
         a = self.obj('a', 'int _start(void) { return 42; }')
         out = self.dir / 'entry.wasm'

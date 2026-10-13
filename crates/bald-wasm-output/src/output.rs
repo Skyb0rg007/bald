@@ -12,11 +12,7 @@ impl Staged {
         segments: impl Iterator<Item = (Option<u64>, &'a [u8])> + Clone,
         memory64: bool,
     ) -> Result<Self> {
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let mut file = temporary(parent)?;
+        let mut file = temporary_for(path)?;
         let mut sparse = bald_output_bytes::SparseFileWriter::new(file.as_file_mut())?;
         let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut sparse);
         writer.write_all(prefix)?;
@@ -34,6 +30,21 @@ impl Staged {
         }
         publish(self.0, path)
     }
+}
+
+/// A temporary file for linking `output`: beside it, to rename it into
+/// place, or for a device such as `/dev/null`, whose directory need not be
+/// writable, in the system's temporary directory.
+pub fn temporary_for(output: &Path) -> Result<tempfile::NamedTempFile> {
+    if bald_special_output::is_special(output) {
+        return temporary(&std::env::temp_dir());
+    }
+    temporary(
+        output
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    )
 }
 
 /// A temporary output in `parent`, created like the ELF outputs and

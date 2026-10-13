@@ -85,12 +85,7 @@ fn publish(
         return staged.finish(&bytes, &opts.output);
     }
     // Atomic publication also preserves an existing output on any earlier failure.
-    let parent = opts
-        .output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(std::path::Path::new("."));
-    let mut tmp = bald_wasm_output::output::temporary(parent)?;
+    let mut tmp = bald_wasm_output::output::temporary_for(&opts.output)?;
     std::io::Write::write_all(&mut tmp, &bytes)?;
     // `-o /dev/null` and friends are written through, never replaced.
     if bald_special_output::is_special(&opts.output) {
