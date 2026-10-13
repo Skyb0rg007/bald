@@ -44,24 +44,35 @@ pub(crate) fn expression(p: &mut Printer<'_, '_>, id: Id) {
         Kind::Trinary => trinary(p, id),
         Kind::Literal | Kind::LiteralNeg => literal(p, id),
         Kind::PackExpansion => {
-            let pack = find_pack(p, node.left);
+            let pack = if p.in_lambda() {
+                None
+            } else {
+                find_pack(p, node.left)
+            };
             match pack {
                 None => {
                     subexpr(p, node.left);
                     p.s("...");
                 }
                 Some(pack) => {
+                    // libiberty leaves the index at the pack's last
+                    // element, where later parameters then index it.
                     let len = pack_length(p, pack);
                     for i in 0..len {
                         if i > 0 {
                             p.s(", ");
                         }
-                        let hold = p.with_pack_index(i);
+                        p.with_pack_index(i);
                         p.comp(node.left);
-                        p.with_pack_index(hold);
                     }
                 }
             }
+        }
+        Kind::VendorExpr => {
+            p.comp(node.left);
+            p.c(b'(');
+            p.comp(node.right);
+            p.c(b')');
         }
         Kind::FunctionParam => {
             if node.num == 0 {
@@ -72,7 +83,7 @@ pub(crate) fn expression(p: &mut Printer<'_, '_>, id: Id) {
                 p.c(b'}');
             }
         }
-        _ => p.fail(),
+        _ => bald_itanium_demangle_modern::print(p, id),
     }
 }
 
@@ -147,15 +158,7 @@ fn binary(p: &mut Printer<'_, '_>, id: Id) {
     if fold(p, code, op, left, right, None) {
         return;
     }
-    if code == "di" || code == "dx" || code == "dX" {
-        // Designated initializers.
-        p.c(if code == "di" { b'.' } else { b'[' });
-        p.comp(left);
-        if code != "di" {
-            p.c(b']');
-        }
-        p.s(" = ");
-        p.comp(right);
+    if designated_init(p, code, left, right, None) {
         return;
     }
     let greater = operator_info(p.tree.node(op).num).1 == ">" && op_code(p, op).is_some();
@@ -201,19 +204,15 @@ fn trinary(p: &mut Printer<'_, '_>, id: Id) {
     if fold(p, code, op, first, second, Some(third)) {
         return;
     }
+    if designated_init(p, code, first, second, Some(third)) {
+        return;
+    }
     if code == "qu" {
         subexpr(p, first);
         expr_op(p, op);
         subexpr(p, second);
         p.s(" : ");
         subexpr(p, third);
-    } else if code == "dX" {
-        p.c(b'[');
-        p.comp(first);
-        p.s(" ... ");
-        p.comp(second);
-        p.s("] = ");
-        p.comp(third);
     } else {
         p.s("new ");
         if first.is_some_and(|f| p.left(f).is_some()) {
@@ -225,6 +224,46 @@ fn trinary(p: &mut Printer<'_, '_>, id: Id) {
             subexpr(p, third);
         }
     }
+}
+
+fn is_designated_init(p: &Printer<'_, '_>, id: Id) -> bool {
+    matches!(p.kind(id), Kind::Binary | Kind::Trinary)
+        && p.left(id)
+            .and_then(|op| op_code(p, op))
+            .is_some_and(|code| matches!(code, "di" | "dx" | "dX"))
+}
+
+/// Designated initializers (`.x=(1)`, `[2]=(1)`, `[2 ... 3]=(1)`), as
+/// libiberty prints them: chained designators go without the `=`.
+fn designated_init(
+    p: &mut Printer<'_, '_>,
+    code: &str,
+    first: Option<Id>,
+    second: Option<Id>,
+    third: Option<Option<Id>>,
+) -> bool {
+    if !matches!(code, "di" | "dx" | "dX") {
+        return false;
+    }
+    p.c(if code == "di" { b'.' } else { b'[' });
+    p.comp(first);
+    let value = if code == "dX" {
+        p.s(" ... ");
+        p.comp(second);
+        third.flatten()
+    } else {
+        second
+    };
+    if code != "di" {
+        p.c(b']');
+    }
+    if value.is_some_and(|v| is_designated_init(p, v)) {
+        p.comp(value);
+    } else {
+        p.c(b'=');
+        subexpr(p, value);
+    }
+    true
 }
 
 /// Fold expressions (`fl`, `fr`, `fL`, `fR`), as libiberty prints them.
@@ -243,7 +282,8 @@ fn fold(
         p.fail();
         return true;
     };
-    let hold = p.with_pack_index(0);
+    // A fold prints its packs whole.
+    let hold = p.with_pack_index(-1);
     match code {
         "fl" => {
             p.s("(...");

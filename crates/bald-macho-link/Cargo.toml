@@ -20,6 +20,7 @@ bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
 bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
 bald-macho-layout = { path = "../bald-macho-layout" }
 bald-macho-prepare = { path = "../bald-macho-prepare" }
+bald-macho-thunks = { path = "../bald-macho-thunks" }
 
 [lints]
 workspace = true

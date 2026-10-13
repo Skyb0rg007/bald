@@ -4,14 +4,14 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_abi::Phdr;
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS};
 use bald_input_types::FileRef;
 use bald_layout_assign_state::{
     Prepared, PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSymbols,
     PreparedSynthetic,
 };
 use bald_layout_bin_types::Bin;
-use bald_layout_builtin_segments::{BuiltinLayout, is_relro};
+use bald_layout_builtin_segments::{BuiltinLayout, in_relro, is_relro};
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -545,7 +545,7 @@ pub fn prepare<'link>(
     } = shape;
     // Create relocation output sections before ordering so they receive file
     // offsets and section headers like every other non-allocated section.
-    let emit_reloc_secs = bald_layout_emit_relocs::plan_sections(
+    let (emit_reloc_secs, named) = bald_layout_emit_relocs::plan_sections(
         opts.emit_relocs,
         arch,
         files,
@@ -602,11 +602,12 @@ pub fn prepare<'link>(
     // into existence: `DATA_SEGMENT_RELRO_END` is how a script says where
     // one ends, and without it there is none.
     let replacing_script = opts.script.filter(|sc| sc.insert().is_none());
-    // A script's region counts in a static image too, as in ld.
+    // A static image protects its region too, as in ld and lld; a raw
+    // image's follows ld's script (`ld_relro`) instead.
     let relro_enabled = relro
         && match replacing_script {
             Some(sc) => sc.marks_relro_end(),
-            None => dyn_info.is_some(),
+            None => dyn_info.is_some() || !opts.headerless,
         };
     // Program headers that are not LOAD segments: PT_GNU_STACK [+ PT_TLS]
     // [+ PT_GNU_EH_FRAME] [+ PT_NOTE] [+ PT_GNU_PROPERTY] [+ PT_GNU_SFRAME]
@@ -623,9 +624,7 @@ pub fn prepare<'link>(
         && (replacing_script.is_some()
             || order.iter().any(|&id| {
                 let section = &outsecs[id.index()];
-                section.flags & SHF_ALLOC != 0
-                    && section.flags & SHF_WRITE != 0
-                    && is_relro(&section.name, section.flags, opts.now)
+                section.flags & SHF_ALLOC != 0 && in_relro(section, opts.now)
             }));
     let fixed_extra_phdrs = 1
         + has_tls as u64
@@ -883,7 +882,7 @@ pub fn prepare<'link>(
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last)| (order[first], order[last]))
         .collect();
-    bald_layout_segments::drop_empty_sections(&outsecs, &mut order, opts.script, || {
+    bald_layout_segments::drop_empty_sections(&outsecs, &mut order, opts.script, &named, || {
         (
             fed_sections(&outsecs, &placements),
             script::kept_backend_inputs(&outsecs, arch, opts.script, &script_plans),

@@ -4,7 +4,7 @@ use bald_script_expr::{
 };
 use bald_script_parse_state::{Parser, Result, section_flag};
 use bald_script_sections::{
-    DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind,
+    DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind, WHOLE_SPEC,
 };
 use bald_symbol_pattern::Pattern;
 
@@ -20,7 +20,7 @@ pub trait ExprParser {
     fn string_bytes(&mut self, bytes: &[u8], out: &mut Vec<SecCommand>);
     fn input_item(&mut self) -> Result<InputSpec>;
     fn input_flags(&mut self, spec: &mut InputSpec) -> Result<()>;
-    fn input_exclusions(&mut self, spec: &mut InputSpec) -> Result<()>;
+    fn input_exclusions(&mut self) -> Result<Vec<Pattern>>;
     fn assign_rest(&mut self, name: String, provide: bool, hidden: bool) -> Result<Option<Assign>>;
     fn provide_call(&mut self, kind: &str) -> Result<Assign>;
     fn fill_value(&mut self) -> Result<Fill>;
@@ -41,7 +41,7 @@ impl<'a> ExprParser for Parser<'a> {
     /// One statement inside an output section body.
     fn section_body_command(&mut self) -> Result<SecCommand> {
         let save = self.pos;
-        let w = self.word()?;
+        let w = self.wild_word()?;
         match w.as_str() {
             "KEEP" => {
                 self.expect("(")?;
@@ -115,6 +115,14 @@ impl<'a> ExprParser for Parser<'a> {
                 self.eat(";");
                 return Ok(SecCommand::Fill(Fill { bytes: Vec::new() }));
             }
+            // ld's own scripts write `SORT(CONSTRUCTORS)`: the same keyword,
+            // not a file to load.
+            "SORT" | "SORT_BY_NAME"
+                if self.eat("(") && self.eat("CONSTRUCTORS") && self.eat(")") =>
+            {
+                self.eat(";");
+                return Ok(SecCommand::Fill(Fill { bytes: Vec::new() }));
+            }
             // An a.out construct: it synthesizes the per-source-file local
             // symbols that format needs. ELF objects carry STT_FILE symbols
             // from the assembler already, and bald keeps them.
@@ -141,7 +149,7 @@ impl<'a> ExprParser for Parser<'a> {
     /// several commands.
     fn section_body_commands(&mut self, out: &mut Vec<SecCommand>) -> Result<()> {
         let save = self.pos;
-        match self.word()?.as_str() {
+        match self.wild_word()?.as_str() {
             // `ASCIZ "text"`: the string's bytes and a terminating zero, as
             // BYTE commands so they land wherever a BYTE would.
             "ASCIZ" => {
@@ -197,30 +205,33 @@ impl<'a> ExprParser for Parser<'a> {
             rank: InputSpecId::from_u32(rank),
             file: Pattern::parse("*"),
             exclude: Vec::new(),
+            exclude_scope: Vec::new(),
             sections: Vec::new(),
             common: false,
             keep: false,
             sort: SortKind::None,
+            sort_none: false,
             file_sort: FileSort::None,
             want_flags: 0,
             reject_flags: 0,
         };
         self.skip_ws();
         if self.peek() != Some(b'(') {
-            let mut w = self.word()?;
+            let mut w = self.wild_word()?;
             while matches!(w.as_str(), "INPUT_SECTION_FLAGS" | "EXCLUDE_FILE") {
                 if w == "EXCLUDE_FILE" {
-                    self.input_exclusions(&mut spec)?;
+                    let exclude = self.input_exclusions()?;
+                    spec.exclude.extend(exclude);
                 } else {
                     self.input_flags(&mut spec)?;
                 }
-                w = self.word()?;
+                w = self.wild_word()?;
             }
             if is_sort_keyword(&w) && self.peek() == Some(b'(') {
                 // SORT_BY_NAME(file)(sections): the files are put in order,
                 // and the section order applies within each one.
                 let (chain, names) = sort_group(self, w)?;
-                let [pattern] = names.as_slice() else {
+                let [(pattern, exclude)] = names.as_slice() else {
                     return Err(format!(
                         "{} around a file name takes exactly one pattern {}",
                         chain[0],
@@ -229,6 +240,7 @@ impl<'a> ExprParser for Parser<'a> {
                     .into());
                 };
                 spec.file = Pattern::parse(pattern);
+                spec.exclude.extend(exclude.iter().cloned());
                 spec.file_sort = file_sort_of(&chain)?;
                 self.st.spec_flags[InputSpecId::from_u32(rank).index()].2 = spec.file_sort;
             } else {
@@ -241,6 +253,8 @@ impl<'a> ExprParser for Parser<'a> {
             spec.common = true;
             return Ok(spec);
         }
+        // `EXCLUDE_FILE(...)` inside the list applies to the pattern after it.
+        let mut exclude = Vec::new();
         loop {
             self.skip_ws();
             if self.eat(")") {
@@ -249,31 +263,44 @@ impl<'a> ExprParser for Parser<'a> {
             if self.eat(",") {
                 continue;
             }
-            let w = self.word()?;
+            let w = self.wild_word()?;
             match w.as_str() {
-                "EXCLUDE_FILE" => self.input_exclusions(&mut spec)?,
+                "EXCLUDE_FILE" => exclude.extend(self.input_exclusions()?),
                 keyword if is_sort_keyword(keyword) && self.peek() == Some(b'(') => {
                     let (chain, names) = sort_group(self, w.clone())?;
                     let kind = section_sort_of(&chain)?;
+                    spec.sort_none |= chain[0] == "SORT_NONE";
                     if kind != SortKind::None {
                         spec.sort = kind;
                         self.st.spec_flags[InputSpecId::from_u32(rank).index()].1 = kind;
                     }
-                    for name in names {
+                    let exclude = std::mem::take(&mut exclude);
+                    for (name, inner) in names {
                         if name == "COMMON" {
                             spec.common = true;
                         } else {
-                            spec.sections.push(Pattern::parse(&name));
+                            let mut exclude = exclude.clone();
+                            exclude.extend(inner);
+                            spec.push_section(Pattern::parse(&name), exclude);
                         }
                     }
                 }
-                "COMMON" => spec.common = true,
+                // COMMON is no section pattern here: an exclusion before it
+                // falls back to covering the whole spec.
+                "COMMON" => {
+                    spec.common = true;
+                    spec.exclude.append(&mut exclude);
+                    if !spec.exclude_scope.is_empty() {
+                        let len = spec.exclude.len();
+                        spec.exclude_scope.resize(len, WHOLE_SPEC);
+                    }
+                }
                 // INPUT_SECTION_FLAGS(SHF_MERGE & !SHF_STRINGS): the
                 // patterns after it match only sections with those flags.
                 "INPUT_SECTION_FLAGS" => {
                     self.input_flags(&mut spec)?;
                 }
-                _ => spec.sections.push(Pattern::parse(&w)),
+                _ => spec.push_section(Pattern::parse(&w), std::mem::take(&mut exclude)),
             }
         }
         spec.common |= spec
@@ -283,15 +310,16 @@ impl<'a> ExprParser for Parser<'a> {
         Ok(spec)
     }
 
-    fn input_exclusions(&mut self, spec: &mut InputSpec) -> Result<()> {
+    fn input_exclusions(&mut self) -> Result<Vec<Pattern>> {
         self.expect("(")?;
+        let mut exclude = Vec::new();
         loop {
             self.skip_ws();
             if self.eat(")") {
-                return Ok(());
+                return Ok(exclude);
             }
             if !self.eat(",") {
-                spec.exclude.push(Pattern::parse(&self.word()?));
+                exclude.push(Pattern::parse(&self.wild_word()?));
             }
         }
     }
@@ -563,6 +591,10 @@ impl<'a> ExprParser for Parser<'a> {
         }
         match self.peek() {
             Some(b) if b.is_ascii_digit() => return self.number(),
+            // `$1f` is hex; `$name` is a symbol.
+            Some(b'$') if bald_script_number::scan(&self.src[self.pos..])?.is_some() => {
+                return self.number();
+            }
             None => return Err("expected an expression, found end of script".into()),
             _ => {}
         }
@@ -686,39 +718,10 @@ impl<'a> ExprParser for Parser<'a> {
     fn number(&mut self) -> Result<Expr> {
         self.skip_ws();
         let start = self.pos;
-        let (radix, skip) =
-            if self.src[self.pos..].starts_with(b"0x") || self.src[self.pos..].starts_with(b"0X") {
-                (16, 2)
-            } else {
-                (10, 0)
-            };
-        self.pos += skip;
-        let digits_start = self.pos;
-        while self.pos < self.src.len() && (self.src[self.pos] as char).is_digit(radix) {
-            self.pos += 1;
-        }
-        if self.pos == digits_start {
+        let Some((value, len)) = bald_script_number::scan(&self.src[start..])? else {
             return Err(format!("malformed number {}", self.here()).into());
-        }
-        let text = std::str::from_utf8(&self.src[digits_start..self.pos]).unwrap();
-        // A trailing `K`/`M`/`G` scales; octal is a leading zero, as in C.
-        let mut value = if radix == 10 && text.len() > 1 && text.starts_with('0') {
-            u64::from_str_radix(&text[1..], 8)
-                .map_err(|_| format!("malformed octal number `{text}`"))?
-        } else {
-            u64::from_str_radix(text, radix)
-                .map_err(|_| format!("number `{text}` does not fit in 64 bits"))?
         };
-        let shift = match self.src.get(self.pos) {
-            Some(b'K' | b'k') => 10,
-            Some(b'M' | b'm') => 20,
-            Some(b'G' | b'g') => 30,
-            _ => 0,
-        };
-        if shift != 0 {
-            value <<= shift;
-            self.pos += 1;
-        }
+        self.pos += len;
         if self
             .src
             .get(self.pos)
@@ -745,17 +748,24 @@ fn is_sort_keyword(word: &str) -> bool {
 }
 
 /// `SORT_BY_NAME(REVERSE(a b))`, with the cursor on the `(` after `outer`:
-/// the wrapping keywords, outermost first, and the names inside them.
-fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<(Vec<String>, Vec<String>)> {
+/// the wrapping keywords, outermost first, and the names inside them, each
+/// with the files an `EXCLUDE_FILE(...)` before it excludes.
+fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<SortGroup> {
     let mut chain = vec![outer];
     p.expect("(")?;
     let mut depth = 1usize;
     let mut names = Vec::new();
+    let mut exclude = Vec::new();
     loop {
         p.skip_ws();
         if p.eat(")") {
             depth -= 1;
             if depth == 0 {
+                if !exclude.is_empty() {
+                    return Err(
+                        format!("EXCLUDE_FILE without a pattern after it {}", p.here()).into(),
+                    );
+                }
                 return Ok((chain, names));
             }
             continue;
@@ -763,9 +773,13 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<(Vec<String>, Vec<Str
         if p.eat(",") {
             continue;
         }
-        let word = p.word()?;
+        let word = p.wild_word()?;
+        if word == "EXCLUDE_FILE" {
+            exclude.extend(p.input_exclusions()?);
+            continue;
+        }
         if is_sort_keyword(&word) && p.peek() == Some(b'(') {
-            if !names.is_empty() {
+            if !names.is_empty() || !exclude.is_empty() {
                 return Err(format!("`{word}(` after a pattern {}", p.here()).into());
             }
             p.expect("(")?;
@@ -773,9 +787,13 @@ fn sort_group(p: &mut Parser<'_>, outer: String) -> Result<(Vec<String>, Vec<Str
             chain.push(word);
             continue;
         }
-        names.push(word);
+        names.push((word, std::mem::take(&mut exclude)));
     }
 }
+
+/// The wrapping sort keywords and the names inside them, as `sort_group`
+/// reads them.
+type SortGroup = (Vec<String>, Vec<(String, Vec<Pattern>)>);
 
 /// The section order a chain of sort keywords asks for, with GNU ld's
 /// grammar: two levels at most, and REVERSE only around a name or

@@ -267,7 +267,7 @@ pub fn apply_section<'link>(
         let rebase_got = rebased == Some(REBASE_GOT_TO_ADDI);
         // Every field is at most 8 bytes: only near the end does its
         // width matter.
-        if dst.len().saturating_sub(8) < off
+        if dst.len() < off.saturating_add(8)
             && off
                 .checked_add(width(rtype, rebase_got))
                 .is_none_or(|end| end > dst.len())

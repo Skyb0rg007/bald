@@ -443,6 +443,21 @@ pub fn intern_extra<'link>(
     GlobalId::from_u32(g)
 }
 
+/// Make `name`, which no global has, another spelling of `target`: `lookup`
+/// then answers it with `target`. For `foo@@V`, which defines `foo` for a
+/// shared library's reference that no object shares.
+pub fn intern_alias(shards: &mut [Shard], keys: &NameHashKeys, name: &[u8], target: GlobalId) {
+    let c = name_confirm(keys, name);
+    let shard = &mut shards[shard_of_hash(name_hash(name))];
+    if shard
+        .find(c, |entry| entry.matches(c, name.len()))
+        .is_none()
+    {
+        let entry = ShardEntry::new(c, name.len() as u32, target.index() as u32);
+        shard.insert_unique(c, entry, |entry| entry.table_hash());
+    }
+}
+
 /// `__start_SECNAME` / `__stop_SECNAME` encapsulation symbols: if SECNAME is
 /// a valid C identifier, the linker defines them as the bounds of the output
 /// section of that name. Returns the section name.

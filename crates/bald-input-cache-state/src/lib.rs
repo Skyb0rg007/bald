@@ -1,7 +1,7 @@
 use bald_cache_gc_codec::GcPreParts;
 use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, CacheOutputIdentity, Loaded, MergeScanSec, load};
-use bald_input_cache_io::{mtime_moves_at_writeback, open_loaded_cache, touch_modified, write_at};
+use bald_input_cache_io::{open_loaded_cache, write_at};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
@@ -278,6 +278,9 @@ pub fn settled_output(cache: CacheRead<'_>) -> Option<CacheOutputIdentity> {
 /// Flags that really can change from multiple link workers.
 struct CacheStatus {
     null_allowed: AtomicBool,
+    /// Cleared when the output depends on direct inputs' names in a way the
+    /// arguments cannot show (see `veto_rename`).
+    rename_allowed: AtomicBool,
     fast_relink_committed: AtomicBool,
     stale: AtomicBool,
     /// The output's identity, recorded before the build system was released.
@@ -401,6 +404,7 @@ impl<'link> CacheSession<'link> {
             },
             status: CacheStatus {
                 null_allowed: AtomicBool::new(true),
+                rename_allowed: AtomicBool::new(true),
                 fast_relink_committed: AtomicBool::new(false),
                 stale: AtomicBool::new(false),
                 settled_output: std::sync::OnceLock::new(),
@@ -535,8 +539,27 @@ pub fn veto_null(cache: CacheRecorder<'_>) {
     }
 }
 
+/// Store no rename identity: what this link read makes its output depend
+/// on its direct inputs' names (an object's `.deplibs` request is skipped
+/// when a direct input is that library), so a renamed input must not
+/// null-link or patch on the next link.
+pub fn veto_rename(cache: CacheRecorder<'_>) {
+    if let Some(session) = cache.0 {
+        session
+            .status
+            .rename_allowed
+            .store(false, Ordering::Relaxed);
+    }
+}
+
 pub fn args_identity(cache: CacheRead<'_>) -> Option<ArgumentIdentity> {
-    cache.0.map(|session| session.configuration.arguments)
+    cache.0.map(|session| {
+        let mut arguments = session.configuration.arguments;
+        if !session.status.rename_allowed.load(Ordering::Relaxed) {
+            arguments.rename_args_hash = 0;
+        }
+        arguments
+    })
 }
 
 pub fn null_allowed(cache: CacheRead<'_>) -> bool {
@@ -864,30 +887,6 @@ pub fn set_recent_fast_relink_best_effort(cache: CacheCommit<'_>, value: bool) {
     };
     let patch = CacheHeader::recent_relink_patch(value);
     let _ = write_at(&file, patch.bytes(), patch.offset() as u64);
-}
-
-/// Make the output's mtime final BEFORE recording its stat. Where the
-/// server stamps mtime when data arrives (network and FUSE filesystems),
-/// mmap-dirtied pages move it again at WRITEBACK, up to dirty_expire
-/// (~30 s) after the link, which would silently expire the recorded stat;
-/// there the dirty pages are synced first. Local filesystems stamp mtime at
-/// the write fault, and syncing a multi-GB output there cost seconds per
-/// link for nothing. Then give it a precise timestamp: the kernel's coarse
-/// write timestamp can otherwise survive a subsequent write within the same
-/// tick. Errors are ignored: a moved mtime just means the fast path re-arms
-/// on the next link.
-pub fn settle_output_best_effort(cache: CacheCommit<'_>) {
-    if settled_output(cache.read()).is_some() {
-        return;
-    }
-    if let Some(out) = cache.0.map(CacheSession::output_path)
-        && let Ok(file) = std::fs::File::open(out)
-    {
-        if mtime_moves_at_writeback(&file) {
-            let _ = file.sync_data();
-        }
-        let _ = touch_modified(out);
-    }
 }
 
 #[cfg(test)]

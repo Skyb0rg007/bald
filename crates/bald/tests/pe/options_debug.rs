@@ -875,6 +875,41 @@ fn insert_timestamp_reads_source_date_epoch_as_gnu_ld() {
     }
 }
 
+/// An incremental relink stamps the `SOURCE_DATE_EPOCH` it runs under, as a
+/// full link would: unchanged inputs and an in-place edit alike.
+#[test]
+fn insert_timestamp_follows_source_date_epoch_across_relinks() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let a = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "a.c",
+        "int f(void);\nint start(void){ return f(); }\n",
+        &[],
+    );
+    let image = t.path("t.exe");
+    for (epoch, stamp, b) in [
+        ("100", "(0x64)", "int f(void){ return 4; }\n"),
+        ("300", "(0x12C)", "int f(void){ return 4; }\n"),
+        ("500", "(0x1F4)", "int f(void){ return 5; }\n"),
+    ] {
+        let b = t.cc_flags("x86_64-w64-mingw32", "b.c", b, &[]);
+        run(bald("start", &image)
+            .args(["-m", "i386pep", "--incremental", "--insert-timestamp"])
+            .args([&a, &b])
+            .env("SOURCE_DATE_EPOCH", epoch));
+        let header = readobj(&["--file-headers"], &image);
+        let line = header.lines().find(|line| line.contains("TimeDateStamp"));
+        assert!(
+            line.is_some_and(|line| line.ends_with(stamp)),
+            "{epoch}: {header}"
+        );
+    }
+}
+
 /// A module's S_OBJNAME is the object's own record, as lld-link and GNU
 /// ld copy it, not the path the link read it from.
 #[test]

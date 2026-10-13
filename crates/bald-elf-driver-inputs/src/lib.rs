@@ -109,7 +109,9 @@ pub struct DsoSearchPaths<'a> {
 /// set difference: glibc references the dynamic loader's private symbols,
 /// and one library commonly leans on another it names itself. Following the
 /// chain is what keeps the check from reporting things that are perfectly
-/// resolvable, and it is walked only when the check runs.
+/// resolvable, and it is walked only when the check runs. Under `warn`
+/// (`--warn-unresolved-symbols`) what is missing is reported as warnings.
+#[allow(clippy::too_many_arguments)]
 pub fn check_shlib_undefined<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -118,6 +120,7 @@ pub fn check_shlib_undefined<'link>(
     resolution: &resolve::Resolution<'link>,
     retained: &rustc_hash::FxHashSet<&[u8]>,
     gc_sections: bool,
+    warn: bool,
 ) -> Result<()> {
     use std::path::{Path, PathBuf};
 
@@ -326,6 +329,12 @@ pub fn check_shlib_undefined<'link>(
         .collect();
     missing.sort();
     missing.dedup();
+    if warn {
+        for text in missing {
+            diagnostics.warn(format_args!("{text}"));
+        }
+        return Ok(());
+    }
     anyhow::bail!("{}", diagnostics.apply_error_limit(missing).join("\n"));
 }
 
@@ -378,18 +387,10 @@ pub fn expand_undefined_globs<'link>(
 /// not carry `.deplibs`, and reading an extracted member's request after the
 /// fixpoint would be too late for that library to participate in extraction.
 fn dependent_library_inputs<'link>(
-    enabled: bool,
     command_inputs: &[Input<'_>],
     link_static: bool,
     raw: &[RawInput<'link>],
 ) -> Result<Vec<Input<'static>>> {
-    if !enabled
-        || !raw
-            .iter()
-            .any(|u| matches!(u, RawInput::Object(o) if o.has_deplibs))
-    {
-        return Ok(Vec::new());
-    }
     let mut named: Vec<String> = Vec::new();
     for unit in raw {
         let obj = match unit {
@@ -463,7 +464,17 @@ pub fn append_dependent_libraries<'link>(
     library_directories: &[std::path::PathBuf],
     raw: &mut Vec<RawInput<'link>>,
 ) -> Result<()> {
-    let extra = dependent_library_inputs(enabled, command_inputs, link_static, raw)?;
+    if !enabled
+        || !raw
+            .iter()
+            .any(|u| matches!(u, RawInput::Object(o) if o.has_deplibs))
+    {
+        return Ok(());
+    }
+    // A request is skipped when a direct input already names that library,
+    // so renaming one changes what this link reads.
+    bald_input_cache_state::veto_rename(input_context.cache_recorder());
+    let extra = dependent_library_inputs(command_inputs, link_static, raw)?;
     if extra.is_empty() {
         return Ok(());
     }

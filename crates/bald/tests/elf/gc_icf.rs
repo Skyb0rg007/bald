@@ -277,6 +277,18 @@ _start: call live
     assert_eq!(run(&exe).status.code(), Some(2));
     assert!(!readelf_stdout(&["-sW"], &exe).contains(" dead"));
 
+    // Through -r each entry stays a section of its own, linked to the one
+    // it describes, as in ld and lld, so a later collecting link still
+    // keeps exactly the live functions' entries.
+    let partial = t.path("partial.o");
+    std::fs::rename(t.link_ok(&["-r"]), &partial).unwrap();
+    let sections = readelf_stdout(&["-SW"], &partial);
+    assert_eq!(sections.matches(" meta ").count(), 3, "{sections}");
+    t.objects = vec![partial];
+    let exe = t.link_ok(&["--gc-sections"]);
+    assert_eq!(run(&exe).status.code(), Some(2));
+    assert!(!readelf_stdout(&["-sW"], &exe).contains(" dead"));
+
     let unreferenced = format!(
         "{META}
     .section .text._start,\"ax\",@progbits

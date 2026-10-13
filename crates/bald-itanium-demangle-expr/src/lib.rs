@@ -1,7 +1,7 @@
-//! The Itanium grammar's expressions, special names and entry point, on top
-//! of `bald-itanium-demangle-parse`'s names and types: which components each
-//! production makes follows GNU libiberty, so the printed name matches GNU
-//! ld's.
+//! The Itanium grammar's expressions, special and local names and entry
+//! point, on top of `bald-itanium-demangle-parse`'s names and types: which
+//! components each production makes follows GNU libiberty, so the printed
+//! name matches GNU ld's.
 
 mod expr;
 
@@ -26,6 +26,9 @@ fn parse_with(name: &[u8], unresolved_state: i8) -> Result<(Tree<'_>, Id), i8> {
         expression,
         expr_primary,
         special_name,
+        local_name,
+        module_name: bald_itanium_demangle_modern::module_name,
+        unnamed: bald_itanium_demangle_modern::unnamed,
     };
     let mut p = Parser::new(name, unresolved_state, hooks);
     let root = root(&mut p);
@@ -112,6 +115,44 @@ fn clone_suffix(p: &mut Parser<'_>, encoding: Id) -> Id {
     p.add(Kind::Clone, Some(encoding), Some(suffix))
 }
 
+/// `Z <encoding> E <entity> [<discriminator>]`: a name local to a
+/// function.
+fn local_name(p: &mut Parser<'_>) -> R<Id> {
+    if !p.check(b'Z') {
+        return None;
+    }
+    let function = p.encoding(false)?;
+    if !p.check(b'E') {
+        return None;
+    }
+    let name = if p.peek() == b's' {
+        p.pos += 1;
+        p.discriminator()?;
+        p.static_name(Kind::Name, "string literal")
+    } else {
+        let mut default_arg = None;
+        if p.check(b'd') {
+            default_arg = Some(p.compact_number()?);
+        }
+        let name = p.name()?;
+        if !matches!(p.tree.kind(name), Kind::Lambda | Kind::UnnamedType) {
+            p.discriminator()?;
+        }
+        match default_arg {
+            Some(num) => p.numbered(Kind::DefaultArg, Some(name), num),
+            None => name,
+        }
+    };
+    // The function's return type would read as the local entity's.
+    if p.tree.kind(function) == Kind::TypedName
+        && let Some(ft) = p.tree.right(function)
+        && p.tree.kind(ft) == Kind::FunctionType
+    {
+        p.tree.node_mut(ft).left = None;
+    }
+    Some(p.add(Kind::LocalName, Some(function), Some(name)))
+}
+
 fn special_name(p: &mut Parser<'_>) -> R<Id> {
     let (kind, c) = (p.bump(), p.bump());
     let unary =
@@ -186,6 +227,10 @@ fn special_name(p: &mut Parser<'_>) -> R<Id> {
             let n = p.number()?;
             let number = p.numbered(Kind::Number, None, n);
             Some(p.add(Kind::Reftemp, Some(name), Some(number)))
+        }
+        (b'G', b'I') => {
+            let module = bald_itanium_demangle_modern::module_name(p, None)?;
+            unary(p, Kind::ModuleInit, module)
         }
         (b'G', b'A') => {
             let e = p.encoding(false);

@@ -50,6 +50,12 @@ fn expression_2(p: &mut Parser<'_>) -> R<Id> {
             }
             Some(name)
         }
+        (b'u', _) => {
+            p.pos += 1;
+            let name = p.source_name()?;
+            let args = p.template_args_1()?;
+            Some(p.add(Kind::VendorExpr, Some(name), Some(args)))
+        }
         (b'i' | b't', b'l') => {
             p.pos += 2;
             let ty = if c == b't' { Some(p.ty()?) } else { None };
@@ -110,7 +116,7 @@ fn operator_expression(p: &mut Parser<'_>) -> R<Id> {
             let operand = if node.kind == Kind::Cast && p.check(b'_') {
                 exprlist(p, b'E')?
             } else if code == Some("sP") {
-                template_args_1(p)?
+                p.template_args_1()?
             } else {
                 expression_1(p)?
             };
@@ -185,21 +191,6 @@ fn operator_expression(p: &mut Parser<'_>) -> R<Id> {
         }
         _ => None,
     }
-}
-
-/// Template arguments without the opening `I`, for `sP`.
-fn template_args_1(p: &mut Parser<'_>) -> R<Id> {
-    if p.check(b'E') {
-        return Some(p.add(Kind::TemplateArgList, None, None));
-    }
-    let mut args = Vec::new();
-    loop {
-        args.push(p.template_arg()?);
-        if p.check(b'E') {
-            break;
-        }
-    }
-    Some(p.list(Kind::TemplateArgList, args))
 }
 
 fn exprlist(p: &mut Parser<'_>, terminator: u8) -> R<Id> {

@@ -14,11 +14,17 @@ use bald_itanium_demangle_ast::{
 const MAX_DEPTH: u32 = 256;
 
 /// The productions `bald-itanium-demangle-expr` supplies: expressions call
-/// back into types and names, so the grammar spans the two crates.
+/// back into types and names, so the grammar spans the crates. C++20's
+/// modules and closure types are `bald-itanium-demangle-modern`'s.
 pub struct Hooks {
     pub expression: fn(&mut Parser<'_>) -> R<Id>,
     pub expr_primary: fn(&mut Parser<'_>) -> R<Id>,
     pub special_name: fn(&mut Parser<'_>) -> R<Id>,
+    pub local_name: fn(&mut Parser<'_>) -> R<Id>,
+    /// `W [P] <source-name>`... after `module`, if any.
+    pub module_name: fn(&mut Parser<'_>, Option<Id>) -> R<Option<Id>>,
+    /// `Ul` closure types and `Ut` unnamed types.
+    pub unnamed: fn(&mut Parser<'_>) -> R<Id>,
 }
 
 pub struct Parser<'a> {
@@ -127,7 +133,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn add_substitution(&mut self, id: Id) {
+    pub fn add_substitution(&mut self, id: Id) {
         self.subs.push(id);
     }
 
@@ -156,7 +162,7 @@ impl<'a> Parser<'a> {
         if matches!(self.peek(), 0 | b'E') {
             return Some(name);
         }
-        let function = self.bare_function_type(self.has_return_type(name))?;
+        let mut function = self.bare_function_type(self.has_return_type(name))?;
         // A local name's own return type would read as the enclosing one's.
         if !top_level
             && self.tree.kind(name) == Kind::LocalName
@@ -164,7 +170,17 @@ impl<'a> Parser<'a> {
         {
             self.tree.node_mut(function).left = None;
         }
+        if self.peek() == b'Q' {
+            function = self.constraints(function)?;
+        }
         Some(self.add(Kind::TypedName, Some(name), Some(function)))
+    }
+
+    /// `Q <expression>`: a requires-clause on `id`.
+    fn constraints(&mut self, id: Id) -> R<Id> {
+        self.pos += 1;
+        let e = self.expression()?;
+        Some(self.add(Kind::Constraints, Some(id), Some(e)))
     }
 
     fn has_return_type(&self, id: Id) -> bool {
@@ -201,15 +217,29 @@ impl<'a> Parser<'a> {
     fn name_inner(&mut self) -> R<Id> {
         match self.peek() {
             b'N' => self.nested_name(),
-            b'Z' => self.local_name(),
+            b'Z' => (self.hooks.local_name)(self),
             b'U' => self.unqualified_name(None),
             b'S' => {
-                let (dc, subst) = if self.peek_next() != b't' {
-                    (self.substitution(false)?, true)
-                } else {
+                let mut scope = None;
+                if self.peek_next() == b't' {
                     self.pos += 2;
-                    let std = self.static_name(Kind::Name, "std");
-                    (self.unqualified_name(Some(std))?, false)
+                    scope = Some(self.static_name(Kind::Name, "std"));
+                }
+                let mut module = None;
+                let mut subst = false;
+                if self.peek() == b'S' {
+                    let sub = self.substitution(false)?;
+                    if self.tree.kind(sub).is_module() {
+                        module = Some(sub);
+                    } else if scope.is_some() {
+                        return None;
+                    } else {
+                        (scope, subst) = (Some(sub), true);
+                    }
+                }
+                let dc = match scope {
+                    Some(sub) if subst => sub,
+                    _ => self.module_entity(scope, module)?,
                 };
                 if self.peek() != b'I' {
                     return Some(dc);
@@ -235,6 +265,11 @@ impl<'a> Parser<'a> {
     fn nested_name(&mut self) -> R<Id> {
         if !self.check(b'N') {
             return None;
+        }
+        if self.check(b'H') {
+            let prefix = self.prefix(true)?;
+            let ret = self.add(Kind::XobjMemberFunction, Some(prefix), None);
+            return self.check(b'E').then_some(ret);
         }
         let qualifiers = self.cv_qualifiers(true)?;
         let ref_qualifier = self.ref_qualifier_kind();
@@ -346,11 +381,15 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 continue;
             } else if c == b'S' {
-                if ret.is_some() {
-                    return None;
+                let sub = self.substitution(true)?;
+                if !self.tree.kind(sub).is_module() {
+                    if ret.is_some() {
+                        return None;
+                    }
+                    ret = Some(sub);
+                    continue;
                 }
-                ret = Some(self.substitution(true)?);
-                continue;
+                ret = Some(self.module_entity(ret, Some(sub))?);
             } else {
                 ret = Some(self.unqualified_name(ret)?);
             }
@@ -365,6 +404,15 @@ impl<'a> Parser<'a> {
     }
 
     pub fn unqualified_name(&mut self, scope: Option<Id>) -> R<Id> {
+        self.module_entity(scope, None)
+    }
+
+    /// An unqualified name, attached to `module` and any module named
+    /// before it.
+    fn module_entity(&mut self, scope: Option<Id>, mut module: Option<Id>) -> R<Id> {
+        if self.peek() == b'W' {
+            module = (self.hooks.module_name)(self, module)?;
+        }
         let friend = self.check(b'F');
         let c = self.peek();
         let mut ret = if c.is_ascii_digit() {
@@ -408,19 +456,18 @@ impl<'a> Parser<'a> {
             self.discriminator()?;
             name
         } else if c == b'U' {
-            match self.peek_next() {
-                b'l' => self.lambda()?,
-                b't' => self.unnamed_type()?,
-                _ => return None,
-            }
+            (self.hooks.unnamed)(self)?
         } else {
             return None;
         };
-        if friend {
-            ret = self.add(Kind::Friend, Some(ret), None);
+        if let Some(module) = module {
+            ret = self.add(Kind::ModuleEntity, Some(ret), Some(module));
         }
         if self.peek() == b'B' {
             ret = self.abi_tags(ret)?;
+        }
+        if friend {
+            ret = self.add(Kind::Friend, Some(ret), None);
         }
         Some(match scope {
             Some(scope) => self.add(Kind::QualName, Some(scope), Some(ret)),
@@ -438,7 +485,7 @@ impl<'a> Parser<'a> {
         Some(dc)
     }
 
-    fn source_name(&mut self) -> R<Id> {
+    pub fn source_name(&mut self) -> R<Id> {
         let len = self.number()?;
         if len <= 0 {
             return None;
@@ -488,7 +535,7 @@ impl<'a> Parser<'a> {
         (num >= 0 && self.check(b'_')).then_some(num)
     }
 
-    fn discriminator(&mut self) -> R<()> {
+    pub fn discriminator(&mut self) -> R<()> {
         if self.peek() != b'_' {
             return Some(());
         }
@@ -502,7 +549,6 @@ impl<'a> Parser<'a> {
     }
 
     fn ctor_dtor_name(&mut self) -> R<Id> {
-        let last = self.last_name;
         match self.peek() {
             b'C' => {
                 let inheriting = self.peek_next() == b'I';
@@ -513,17 +559,21 @@ impl<'a> Parser<'a> {
                     return None;
                 }
                 self.pos += 2;
+                // An inheriting constructor is named after the base it
+                // inherits from: the last name its type read. (libiberty
+                // also goes on past a type that fails to parse; such
+                // garbage is refused here.)
                 if inheriting {
                     self.ty()?;
                 }
-                Some(self.add(Kind::Ctor, Some(last?), None))
+                Some(self.add(Kind::Ctor, Some(self.last_name?), None))
             }
             b'D' => {
                 if !matches!(self.peek_next(), b'0' | b'1' | b'2' | b'4' | b'5') {
                     return None;
                 }
                 self.pos += 2;
-                Some(self.add(Kind::Dtor, Some(last?), None))
+                Some(self.add(Kind::Dtor, Some(self.last_name?), None))
             }
             _ => None,
         }
@@ -551,66 +601,11 @@ impl<'a> Parser<'a> {
         Some(self.numbered(Kind::Operator, None, index))
     }
 
-    fn local_name(&mut self) -> R<Id> {
-        if !self.check(b'Z') {
-            return None;
-        }
-        let function = self.encoding(false)?;
-        if !self.check(b'E') {
-            return None;
-        }
-        let name = if self.peek() == b's' {
-            self.pos += 1;
-            self.discriminator()?;
-            self.static_name(Kind::Name, "string literal")
-        } else {
-            let mut default_arg = None;
-            if self.check(b'd') {
-                default_arg = Some(self.compact_number()?);
-            }
-            let name = self.name()?;
-            if !matches!(self.tree.kind(name), Kind::Lambda | Kind::UnnamedType) {
-                self.discriminator()?;
-            }
-            match default_arg {
-                Some(num) => self.numbered(Kind::DefaultArg, Some(name), num),
-                None => name,
-            }
-        };
-        if self.tree.kind(function) == Kind::TypedName
-            && let Some(ft) = self.tree.right(function)
-            && self.tree.kind(ft) == Kind::FunctionType
-        {
-            self.tree.node_mut(ft).left = None;
-        }
-        Some(self.add(Kind::LocalName, Some(function), Some(name)))
-    }
-
-    fn lambda(&mut self) -> R<Id> {
-        self.pos += 2;
-        let params = self.parmlist()?;
-        if !self.check(b'E') {
-            return None;
-        }
-        let num = self.compact_number()?;
-        // Unlike an unnamed type, a closure type is a candidate only as the
-        // name it ends.
-        Some(self.numbered(Kind::Lambda, Some(params), num))
-    }
-
-    fn unnamed_type(&mut self) -> R<Id> {
-        self.pos += 2;
-        let num = self.compact_number()?;
-        let ret = self.numbered(Kind::UnnamedType, None, num);
-        self.add_substitution(ret);
-        Some(ret)
-    }
-
     pub fn parmlist(&mut self) -> R<Id> {
         let mut types = Vec::new();
         loop {
             let c = self.peek();
-            if matches!(c, 0 | b'E' | b'.') {
+            if matches!(c, 0 | b'E' | b'.' | b'Q') {
                 break;
             }
             if matches!(c, b'R' | b'O') && self.peek_next() == b'E' {
@@ -750,11 +745,18 @@ impl<'a> Parser<'a> {
                 let next = self.peek_next();
                 if next.is_ascii_digit() || next == b'_' || next.is_ascii_uppercase() {
                     let mut ret = self.substitution(false)?;
+                    let module = self.tree.kind(ret).is_module();
+                    if module {
+                        ret = self.module_entity(None, Some(ret))?;
+                    }
                     if self.peek() == b'I' {
+                        if module {
+                            self.add_substitution(ret);
+                        }
                         let args = self.template_args()?;
                         ret = self.add(Kind::Template, Some(ret), Some(args));
                     } else {
-                        can_subst = false;
+                        can_subst = module;
                     }
                     ret
                 } else {
@@ -907,23 +909,32 @@ impl<'a> Parser<'a> {
     }
 
     fn template_args_inner(&mut self) -> R<Id> {
-        let hold = self.last_name;
         if !matches!(self.peek(), b'I' | b'J') {
             return None;
         }
         self.pos += 1;
+        self.template_args_1()
+    }
+
+    /// `<template-arg>* [Q <expression>] E`, after the `I`.
+    pub fn template_args_1(&mut self) -> R<Id> {
+        let hold = self.last_name;
         if self.check(b'E') {
             return Some(self.add(Kind::TemplateArgList, None, None));
         }
         let mut args = Vec::new();
-        loop {
+        while args.is_empty() || !matches!(self.peek(), b'E' | b'Q') {
             args.push(self.template_arg()?);
-            if self.check(b'E') {
-                break;
-            }
+        }
+        let mut list = self.list(Kind::TemplateArgList, args);
+        if self.peek() == b'Q' {
+            list = self.constraints(list)?;
+        }
+        if !self.check(b'E') {
+            return None;
         }
         self.last_name = hold;
-        Some(self.list(Kind::TemplateArgList, args))
+        Some(list)
     }
 
     pub fn template_arg(&mut self) -> R<Id> {

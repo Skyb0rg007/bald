@@ -35,6 +35,7 @@ pub struct DiscoveryOptions {
 pub fn discover<'a>(
     objects: &'a [CoffObject<'a>],
     comdat_kept: &[Vec<bool>],
+    selected: Option<&[Vec<bool>]>,
     folds: &FxHashMap<InputSectionRef, InputSectionRef>,
     DiscoveryOptions { guard_cf, lld_link }: DiscoveryOptions,
 ) -> Discovered<'a> {
@@ -50,8 +51,10 @@ pub fn discover<'a>(
             let mut contributions = Vec::new();
             let mut pl = vec![Placement::default(); o.sections.len()];
             for (si, sh) in o.sections.iter().enumerate() {
-                if o.is_droppable_section(si) && !o.is_kept_dwarf(si) || !comdat_kept[oi][si] {
+                let droppable = o.is_droppable_section(si) && !o.is_kept_dwarf(si);
+                if droppable || !comdat_kept[oi][si] {
                     pl[si].dropped = true;
+                    pl[si].collected = !droppable && selected.is_some_and(|s| s[oi][si]);
                     continue;
                 }
                 let (cn, mut key) = gnu_placement(o.section_name_at(si), lld_link).unwrap_or((
@@ -93,6 +96,7 @@ pub fn discover<'a>(
                     out: idx,
                     off: 0,
                     dropped: false,
+                    collected: false,
                     folded: false,
                 };
                 let input = InputSectionRef::from_indices_unchecked(oi, si);

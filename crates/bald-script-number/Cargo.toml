@@ -1,0 +1,7 @@
+[package]
+name = "bald-script-number"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true

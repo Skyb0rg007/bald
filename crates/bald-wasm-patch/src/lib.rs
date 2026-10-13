@@ -16,6 +16,9 @@ pub struct Patcher<'ctx, 'a, R, S> {
     pub address_limit: u64,
     pub tls_base: u64,
     pub data_addrs: &'ctx bald_ragged_table::RaggedTable<Option<u64>>,
+    /// Output indices of the linker's synthetic (or, for PIC, imported)
+    /// globals, by name.
+    pub synthetic_global_indices: &'ctx hashbrown::HashMap<String, u64>,
     pub resolve: R,
     pub is_stub: S,
 }
@@ -108,14 +111,15 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 (Some(value), _) => value,
                 // Like wasm-ld, custom-section relocations against dead
                 // symbols get the section's tombstone, or their addend when
-                // it has none. wasm-ld always defines its synthetic globals;
-                // bald creates them on first use, so a debug-only reference
-                // (a frame base) keeps its addend, wasm-ld's index 0. Without
-                // shared memory neither linker defines __tls_base, so its
-                // references get the tombstone.
+                // it has none. A debug-only reference to one of the linker's
+                // globals (a frame base) is not live, but still names the
+                // global that other inputs use. wasm-ld always defines its
+                // synthetic globals; bald creates them on first use, so a
+                // reference to an absent one keeps its addend, wasm-ld's
+                // index 0. Without shared memory neither linker defines
+                // __tls_base, so its references get the tombstone.
                 (None, Some(tombstone)) => {
-                    let synthetic = target.is_some_and(|t| {
-                        let symbol = &objects[t.0].symbols[t.1];
+                    let synthetic = target.map(|t| &objects[t.0].symbols[t.1]).filter(|symbol| {
                         symbol.kind == 2
                             && symbol.undefined()
                             && match symbol.name {
@@ -124,10 +128,14 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                                 _ => false,
                             }
                     });
-                    let value = if tombstone == 0 || synthetic {
-                        r.addend as u64
-                    } else {
-                        tombstone
+                    let value = match synthetic {
+                        Some(symbol) => self
+                            .synthetic_global_indices
+                            .get(symbol.name)
+                            .copied()
+                            .unwrap_or(r.addend as u64),
+                        None if tombstone == 0 => r.addend as u64,
+                        None => tombstone,
                     };
                     r.write_value(field, truncate(r.width(), value))?;
                     continue;

@@ -91,7 +91,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .elf_layout
             .section_start
             .push(parse_section_start(next(arg)?)?),
-        "--unresolved-symbols" => state.elf_link.unresolved = parse_unresolved(next(arg)?)?,
+        "--unresolved-symbols" => state.elf_link.set_unresolved(parse_unresolved(next(arg)?)?),
         "--undefined-glob" => state
             .elf_dynamic
             .undefined_glob

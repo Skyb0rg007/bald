@@ -43,17 +43,22 @@ impl Definitions {
 /// The definitions reachability has not asked for yet. Each name's atoms
 /// join the first dependency list that names it, from whichever thread; a
 /// later reference adds nothing, as the atoms are already on their way.
+/// With no `taken` list, every name yields its atoms and none is consumed:
+/// a probe of an atom's references that leaves reachability unchanged.
 pub struct Taken<'a> {
     pub definitions: &'a Definitions,
-    pub taken: &'a [std::sync::atomic::AtomicBool],
+    pub taken: Option<&'a [std::sync::atomic::AtomicBool]>,
 }
 
 impl Taken<'_> {
     pub fn take_into(&self, name: usize, dependencies: &mut Vec<AtomId>) {
         use std::sync::atomic::Ordering::Relaxed;
         // As with atoms, a name already taken is only read.
-        let first = (self.taken.get(name))
-            .is_some_and(|taken| !taken.load(Relaxed) && !taken.swap(true, Relaxed));
+        let first = self.taken.is_none_or(|taken| {
+            taken
+                .get(name)
+                .is_some_and(|taken| !taken.load(Relaxed) && !taken.swap(true, Relaxed))
+        });
         if first && let Some(atoms) = self.definitions.get(name) {
             dependencies.extend_from_slice(atoms);
         }
@@ -318,7 +323,7 @@ mod tests {
             .collect();
         let taker = Taken {
             definitions: &definitions,
-            taken: &taken,
+            taken: Some(&taken),
         };
         let mut dependencies = vec![b];
         for name in [0, 1, 1, 2, 2, 3] {

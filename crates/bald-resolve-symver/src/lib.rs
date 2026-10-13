@@ -7,17 +7,20 @@ use rustc_hash::FxHashMap;
 
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileRef, GlobalId, SymbolValue};
-use bald_resolve_types::{Definition, Global, RANK_UNDEF, Shard, lookup_gidx};
+use bald_resolve_types::{
+    Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, intern_alias, lookup_gidx,
+};
 use bald_version_script::VersionScript;
 
 const STV_HIDDEN: u8 = 2;
 
-#[derive(Clone, Copy)]
 pub struct SymverInputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
-    pub shards: &'a [Shard],
+    pub shards: &'a mut [Shard],
     pub name_hash_keys: &'a NameHashKeys,
     pub version_script: Option<&'a VersionScript>,
+    /// `-z muldefs`: two strong `foo`s keep the first instead of erroring.
+    pub allow_multiple_definitions: bool,
 }
 
 /// A versioned definition: its global, name, the `@`'s offset, and what
@@ -37,6 +40,7 @@ pub fn fold_versions<'link>(
         shards,
         name_hash_keys,
         version_script,
+        allow_multiple_definitions,
     } = inputs;
     let (defaults, compat): (Vec<Versioned<'link>>, Vec<Versioned<'link>>) = globals
         .par_iter()
@@ -79,6 +83,11 @@ pub fn fold_versions<'link>(
         }
         _ => false,
     };
+    // Input order, for "the first of two weak definitions wins".
+    let order = |def: Definition| match def {
+        Definition::Section(r) => Some((r.file.index(), r.sym.index())),
+        _ => None,
+    };
     // A default-version definition also satisfies unversioned references and
     // explicit requests for that same version. Preserve the definition's own
     // spelling for dynamic version metadata.
@@ -94,11 +103,46 @@ pub fn fold_versions<'link>(
         let mut versioned = name.to_vec();
         versioned.remove(at);
         for alias in [&name[..at], versioned.as_slice()] {
-            if let Some(index) = lookup_gidx(shards, name_hash_keys, alias) {
+            let found = lookup_gidx(shards, name_hash_keys, alias);
+            // No object names plain foo, but a shared library may: let foo
+            // find foo@@V, as in GNU ld and lld.
+            if found.is_none() && alias.len() == at {
+                intern_alias(shards, name_hash_keys, alias, canonical);
+            }
+            if let Some(index) = found {
                 let global = &mut globals[index.index()];
                 // A plain definition that is the versioned symbol itself
                 // folds into it, as in lld: only foo@@V is exported.
-                if global.rank == RANK_UNDEF || same_symbol(global.def, def) {
+                let mut folds = global.rank == RANK_UNDEF || same_symbol(global.def, def);
+                // Another plain definition is a second definition of foo,
+                // which foo@@V is: strong beats weak, the first of two weak
+                // ones wins, and two strong ones are a duplicate (GNU ld and
+                // lld). A losing foo@@V stays in the output hidden, as a
+                // losing weak definition does, and its references take foo.
+                if !folds
+                    && alias.len() == at
+                    && let (Some(plain), Some(versioned)) = (order(global.def), order(def))
+                {
+                    if global.rank == RANK_STRONG
+                        && rank == RANK_STRONG
+                        && !allow_multiple_definitions
+                    {
+                        errors.push(format!(
+                            "duplicate symbol: {} defined in both {} and {}",
+                            String::from_utf8_lossy(name),
+                            files[plain.0].name,
+                            files[versioned.0].name
+                        ));
+                    }
+                    folds = rank > global.rank || (rank == global.rank && versioned < plain);
+                    if !folds {
+                        globals[canonical.index()].visibility = STV_HIDDEN;
+                        aliases.insert(canonical, index);
+                        continue;
+                    }
+                }
+                if folds {
+                    let global = &mut globals[index.index()];
                     global.def = def;
                     global.value = value;
                     global.rank = rank;
@@ -121,7 +165,8 @@ pub fn fold_versions<'link>(
             continue;
         };
         let global = &mut globals[index.index()];
-        if global.rank == RANK_UNDEF || aliases.contains_key(&index) {
+        // A foo that is only foo@@V's other spelling is not plain foo.
+        if global.rank == RANK_UNDEF || aliases.contains_key(&index) || global.name != base {
             continue;
         }
         if same_symbol(global.def, def) {

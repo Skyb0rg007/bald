@@ -427,6 +427,35 @@ fn safeseh_accepts_resources_and_incremental_links() {
     }
 }
 
+/// Command-line directives (/include, /alternatename, /merge, /delayload,
+/// /defaultlib, ...) reach bald as a code-less object of its own, which /safeseh, as
+/// lld-link, accepts.
+#[test]
+fn safeseh_accepts_command_line_directives() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        TARGET,
+        "cl.c",
+        "int kept(void) { return 42; }\nint entry(void) { return 0; }\n",
+        &["-ffunction-sections"],
+    );
+    let flags = [
+        "/entry:entry",
+        "/include:_kept",
+        "/alternatename:_spare=_kept",
+        "/merge:.rdata=.text",
+    ];
+    bald_link(&t, "ours.exe", &flags, &[&object]);
+    run(Command::new("lld-link")
+        .args(["/subsystem:console", "/nodefaultlib"])
+        .args(flags)
+        .arg(format!("/out:{}", t.path("theirs.exe").display()))
+        .arg(&object));
+}
+
 /// lld-link's /entry:name, with no `_name` defined, is the one stdcall
 /// `_name@N`, from an object or a library.
 #[test]

@@ -105,8 +105,10 @@ pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8]
 }
 
 /// crtbegin/crtend, whose `.ctors`/`.dtors` are list terminators rather than
-/// constructor pointers (ld's default script excludes exactly these).
-fn is_crt_list_file(obj_name: &str) -> bool {
+/// constructor pointers (ld's default script excludes exactly these). The
+/// relink probe asks too: renaming a file into or out of this set reroutes
+/// its sections.
+pub fn is_crt_list_file(obj_name: &str) -> bool {
     let base = obj_name.rsplit('/').next().unwrap_or(obj_name);
     let base = base.rsplit('(').next().unwrap_or(base);
     base.starts_with("crtbegin") || base.starts_with("crtend")
@@ -533,12 +535,9 @@ pub fn bind_linker_file(script: &bald_script_sections::Sections, file: &str) {
         return;
     }
     let differs = |spec: &bald_script_sections::InputSpec| {
-        spec.matches_file(file) != spec.matches_file("")
-            && spec.sections.iter().any(|pattern| {
-                bald_script_sections::LINKER_MADE
-                    .iter()
-                    .any(|&(name, _)| pattern.matches(name))
-            })
+        bald_script_sections::LINKER_MADE
+            .iter()
+            .any(|&(name, _)| spec.takes(file, name) != spec.takes("", name))
     };
     if script.commands.iter().any(|command| match command {
         bald_script_sections::Command::Discard(specs) => specs.iter().any(differs),

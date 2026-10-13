@@ -29,6 +29,8 @@ pub fn plan_with_security_timed<'a>(
     phase("pe-comdat-info");
     let mut comdat_kept = select_comdats(objects, &comdat_info)?;
     phase("pe-comdat-select");
+    // What selection kept, to tell collected COMDATs from rejected ones.
+    let selected = gc.is_some().then(|| comdat_kept.clone());
     let definitions = gc
         .map(|options| {
             gc::retain_reachable(objects, &comdat_info, &mut comdat_kept, options, phase)
@@ -52,8 +54,13 @@ pub fn plan_with_security_timed<'a>(
         FxHashMap::default()
     };
     phase("pe-icf");
-    let mut discovered =
-        bald_pe_section_discovery::discover(objects, &comdat_kept, &folds, discovery);
+    let mut discovered = bald_pe_section_discovery::discover(
+        objects,
+        &comdat_kept,
+        selected.as_deref(),
+        &folds,
+        discovery,
+    );
     phase("pe-section-discovery");
     discovered.contributions = bald_pe_section_order::order(
         objects,

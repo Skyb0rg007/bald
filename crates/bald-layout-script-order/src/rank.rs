@@ -30,7 +30,7 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
             // leads the text there).
             b".lrodata" => 15,
             // Read-only *program* data: placed in its own R segment AFTER
-            // .text (ranks 27–29, between .fini=26 and .init_array=30), which
+            // .text (ranks 27–29, between .fini=26 and the writable data), which
             // is the conventional linker layout. Merging .rodata into the
             // leading metadata run (before .text) is legal but confuses debug
             // tooling — valgrind reports "Can't make sense of .rodata section
@@ -53,9 +53,11 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
         },
         (true, _) => {
             // TLS sections must be contiguous (they form the PT_TLS template
-            // image): .tdata directly followed by .tbss.
+            // image): .tdata directly followed by .tbss. The template is
+            // read-only once loaded, so it leads the RELRO run, as in ld
+            // and lld.
             if flags & SHF_TLS != 0 {
-                if sh_type == SHT_NOBITS { 34 } else { 33 }
+                if sh_type == SHT_NOBITS { 30 } else { 29 }
             } else if sh_type == SHT_NOBITS {
                 // Large-model zero data goes after all small data, as in
                 // GNU ld and lld.
@@ -68,29 +70,29 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
                     // (e.g. .preinit_array landing in the default bucket) would
                     // drag .got.plt into RELRO and, under lazy binding, make the
                     // loader's first PLT write fault on a now-read-only page.
-                    b".preinit_array" => 29,
-                    b".init_array" => 30,
-                    b".fini_array" => 31,
-                    b".dynamic" => 32,
-                    b".data.rel.ro" => 32,
-                    b".got" => 32, // writable in dynamic executables
+                    b".preinit_array" => 31,
+                    b".init_array" => 32,
+                    b".fini_array" => 33,
+                    b".dynamic" => 34,
+                    b".data.rel.ro" => 34,
+                    b".got" => 34, // writable in dynamic executables
                     // ppc64's TOC data, reached from r2 = .got + 0x8000 with a
                     // 16-bit displacement: it must follow .got (the name
                     // sorts right after it within the rank).
-                    b".toc" => 32,
+                    b".toc" => 34,
                     // ppc32 `-fPIC` code's address tables: filled by the
                     // loader, then read-only, as in GNU ld's RELRO.
-                    b".got2" => 32,
+                    b".got2" => 34,
                     // ppc64's `.plt` is its `.got.plt` (SPARC's, code too,
                     // is not).
-                    b".got.plt" => 33,
-                    b".plt" if !x => 33,
-                    b".data" => 35,
+                    b".got.plt" => 35,
+                    b".plt" if !x => 35,
+                    b".data" => 36,
                     // Large-model data: after .bss, outside the small-model
                     // window, as lld places it (in a LOAD of its own, since
                     // it follows NOBITS).
                     b".ldata" => 41,
-                    _ => 36,
+                    _ => 37,
                 }
             }
         }

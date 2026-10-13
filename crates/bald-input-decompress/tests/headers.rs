@@ -13,7 +13,7 @@ fn raw(size: u64, align: u64, reserved: u32) -> Vec<u8> {
     raw
 }
 fn rejected(raw: &[u8], section: Shdr) {
-    assert!(decompress_section(&LinkStorage::new(), raw, &section, false).is_err());
+    assert!(decompress_section(&LinkStorage::new(), raw, &section, false, false).is_err());
 }
 fn section() -> Shdr {
     let mut section = Shdr {
@@ -59,8 +59,27 @@ fn zero_and_unit_alignment_preserve_valid_empty_streams() {
     for align in [0, 1] {
         let storage = LinkStorage::new();
         let raw = raw(0, align, 0);
-        let (data, actual) = decompress_section(&storage, &raw, &section(), false).unwrap();
+        let (data, actual) = decompress_section(&storage, &raw, &section(), false, false).unwrap();
         assert!(data.is_empty());
         assert_eq!(actual, align);
     }
+}
+
+/// A file widened from ELFCLASS32 keeps its Elf32_Chdr: type, size and
+/// alignment as 32-bit words, the stream at byte 12.
+#[test]
+fn elf32_compression_header_is_twelve_bytes() {
+    let mut raw = Vec::new();
+    for word in [ELFCOMPRESS_ZLIB, 0, 4] {
+        raw.extend_from_slice(&word.to_le_bytes());
+    }
+    raw.extend_from_slice(&[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
+    let storage = LinkStorage::new();
+    let (data, align) = decompress_section(&storage, &raw, &section(), false, true).unwrap();
+    assert!(data.is_empty());
+    assert_eq!(align, 4);
+    // Read as an Elf64_Chdr, the size word lands in ch_reserved.
+    raw[4] = 1;
+    assert!(decompress_section(&storage, &raw, &section(), false, false).is_err());
+    assert!(decompress_section(&storage, &raw, &section(), false, true).is_err());
 }

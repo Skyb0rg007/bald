@@ -283,7 +283,15 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.script.script_position,
         state.script.script_sections.as_ref(),
     ) {
-        bald_args_script::load_named_files_first(position, sections, &mut state.input.inputs);
+        bald_args_script::load_named_files_first(
+            position,
+            sections,
+            &mut state.input.inputs,
+            &state.input.lib_dirs,
+            state.elf_link.sysroot.as_deref(),
+            state.common.chroot.as_deref(),
+            &mut state.common.aux_hash,
+        );
     }
     // RELR records only word-aligned places; R_X86_64_32 fields need not be.
     if state.elf_link.z.flags.no_reloc_overflow && state.elf_link.z.pack_relative_relocs {
@@ -805,6 +813,10 @@ fn finish_parse<'arg>(
     }
     if !state.input_stack.is_empty() {
         bail!("--push-state has no matching --pop-state");
+    }
+    // The kept records would name symbols the stripped table no longer has.
+    if state.optimization.emit_relocs && state.common.strip_all && !state.common.relocatable {
+        bail!("--strip-all and --emit-relocs may not be used together");
     }
     state.elf_link.keep_shared_unresolved(&state.common);
     let FinalizedPaths {

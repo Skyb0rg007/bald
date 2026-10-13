@@ -4045,6 +4045,90 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('conflicting export name', p.stderr)
 
+    def test_export_name_replaces_the_symbol_name(self):
+        # wasm-ld exports a function with an export name under that name
+        # alone, so two functions can swap names.
+        a = self.obj('renamed', '__attribute__((export_name("pretty"))) int ugly(void) { return 7; }'
+                     '__attribute__((export_name("b"))) int a(void) { return 1; }'
+                     '__attribute__((export_name("a"))) int b(void) { return 2; }')
+        self.compare([a], [], '[Object.keys(e).sort(), e.pretty(), e.a(), e.b()]',
+                     [['a', 'b', 'memory', 'pretty'], 7, 2, 1])
+
+    def test_exports_name_the_stack_pointer_and_table(self):
+        # wasm-ld 18 always defines a non-PIC __stack_pointer, used or not,
+        # and __indirect_function_table when the module has a table.
+        framed = self.obj('sp_framed', 'int f(int i) { volatile char b[64]; b[i] = i; return b[i]; }'
+                          'int (*fp)(int) = f; int g(void) { return fp(3); }')
+        leaf = self.obj('sp_leaf', 'int f(int x) { return x + 1; }')
+        js = ('console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module('
+              'require("fs").readFileSync(process.argv[1]))).map(e => e.name + ":" + e.kind).sort()))')
+        names = ['__stack_pointer', '__indirect_function_table']
+        for obj in [framed, leaf]:
+            for option in ['--export', '--export-if-defined']:
+                flags = ['--export=f', *(f'{option}={name}' for name in names)]
+                seen = []
+                for linker in [BINARY, LLD]:
+                    out = self.dir/'exports.wasm'
+                    p = run(linker, '--no-entry', *flags, obj, '-o', out, ok=False)
+                    seen.append(json.loads(run(NODE, '-e', js, out).stdout) if p.returncode == 0 else None)
+                self.assertEqual(seen[0], seen[1], (obj.name, option))
+                self.assertEqual(seen[0] is None, obj == leaf and option == '--export')
+                if seen[0] is not None:
+                    self.assertIn('__stack_pointer:global', seen[0])
+
+    def test_reactor_initialize_keeps_constructors_hidden(self):
+        # wasm-ld exports __wasm_call_ctors only when asked, even when code
+        # (a reactor's _initialize) calls it.
+        reactor = self.obj('reactor', 'int n; __attribute__((constructor)) static void init(void) { n += 1; }'
+                           'extern void __wasm_call_ctors(void);'
+                           'void _initialize(void) { __wasm_call_ctors(); } int get(void) { return n; }')
+        for extra in [[], ['--export=__wasm_call_ctors']]:
+            self.compare([reactor], ['--export=get', '--export=_initialize', *extra],
+                         '[Object.keys(e).sort(), (e._initialize(), e.get())]',
+                         [sorted(['_initialize', 'get', 'memory',
+                                  *(['__wasm_call_ctors'] if extra else [])]), 1])
+
+    def test_missing_export_follows_the_unresolved_symbol_policy(self):
+        # wasm-ld 18 leaves out a missing --export under --allow-undefined,
+        # ignore-all or import-dynamic, warns under
+        # --warn-unresolved-symbols and fails otherwise.
+        a = self.obj('missing_export', 'int f(int x) { return x + 1; }')
+        for flags, linked in [
+            (['--allow-undefined'], True),
+            (['--allow-undefined', '--unresolved-symbols=report-all'], True),
+            (['--unresolved-symbols=ignore-all'], True),
+            (['--unresolved-symbols=import-dynamic'], True),
+            (['--warn-unresolved-symbols'], True),
+            (['--import-undefined'], False),
+            ([], False),
+        ]:
+            for linker in [BINARY, LLD]:
+                out = self.dir/'missing.wasm'
+                p = run(linker, '--no-entry', '--export=f', '--export=absent', *flags, a, '-o', out, ok=False)
+                self.assertEqual(p.returncode == 0, linked, (flags, linker, p.stderr))
+                if linked:
+                    self.assertEqual(self.execute(out, '["f" in e, "absent" in e]'), [True, False], flags)
+                    self.assertEqual('--warn-unresolved-symbols' in flags, 'absent' in p.stderr, (flags, linker))
+
+    def test_debug_frame_base_names_the_stack_pointer(self):
+        # Every function's frame base names __stack_pointer, including one
+        # from an object whose code never uses the stack: that reference is
+        # not live, but must not fall back to its addend (global 0) when
+        # the stack pointer is another global, here a PIC import after the
+        # base globals.
+        leaf = self.obj('fb_leaf', 'int g; int leaf(void) { return g + 1; }', '-g', '-fPIC')
+        framed = self.obj('fb_framed', 'int frame(int i) { volatile char b[64]; b[i] = i; return b[i]; }',
+                          '-g', '-fPIC')
+        out = self.link([leaf, framed], '--shared', '--export-all')
+        imports = json.loads(run(NODE, '-e', 'console.log(JSON.stringify(WebAssembly.Module.imports('
+                                 'new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))'
+                                 ').filter(i => i.kind == "global").map(i => i.name)))', out).stdout)
+        stack_pointer = imports.index('__stack_pointer')
+        self.assertNotEqual(stack_pointer, 0)
+        bases = re.findall(r'DW_AT_frame_base\s+\(DW_OP_WASM_location 0x3 (0x[0-9a-f]+)',
+                           run('llvm-dwarfdump', '--debug-info', out).stdout)
+        self.assertEqual([int(base, 16) for base in bases], [stack_pointer] * 2)
+
     def test_memory64_data_function_pointers_and_stack(self):
         self.node_flags = MEMORY64_NODE_FLAGS
         a = self.obj('a', '''

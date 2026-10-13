@@ -131,6 +131,8 @@ class CorpusIntegrityTests(unittest.TestCase):
             process = root / "123"
             process.mkdir()
             (process / "comm").write_text("cargo\n")
+            # A running process; the check skips exited (Z/X) ones.
+            (process / "stat").write_text("123 (cargo) R 1 123 123\n")
             with patch.object(bench_host, "Path", return_value=root):
                 with self.assertRaisesRegex(RuntimeError, "compiler interference"):
                     bench_host.assert_no_compilers()

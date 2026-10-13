@@ -16,6 +16,7 @@ bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-reloc = { path = "../bald-macho-reloc" }
+bald-macho-thunks = { path = "../bald-macho-thunks" }
 bald-macho-unwind = { path = "../bald-macho-unwind" }
 bald-macho-unwind-write = { path = "../bald-macho-unwind-write" }
 bald-parallel-write = { path = "../bald-parallel-write" }

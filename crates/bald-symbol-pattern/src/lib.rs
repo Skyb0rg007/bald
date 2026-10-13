@@ -27,6 +27,9 @@ impl Pattern {
         if !b.iter().any(|c| matches!(c, b'*' | b'?' | b'[' | b'\\')) {
             return Pattern::Exact(s.to_string());
         }
+        if let Some(name) = escaped_literal(b) {
+            return Pattern::Exact(name);
+        }
         if b == b"*" {
             return Pattern::Any;
         }
@@ -80,6 +83,28 @@ impl Pattern {
             _ => self.text().into(),
         }
     }
+}
+
+/// `a\*b` or `fo\o`: backslashes but no wildcard they leave unescaped. GNU
+/// ld's `realsymbol` reads such a pattern as the one name it spells, with
+/// the escapes removed (a trailing backslash stays), and so gives it an
+/// exact name's priority.
+fn escaped_literal(b: &[u8]) -> Option<String> {
+    let mut name = Vec::with_capacity(b.len());
+    let mut escaped = false;
+    for &c in b {
+        if escaped {
+            *name.last_mut()? = c;
+            escaped = false;
+            continue;
+        }
+        if matches!(c, b'*' | b'?' | b'[') {
+            return None;
+        }
+        name.push(c);
+        escaped = c == b'\\';
+    }
+    String::from_utf8(name).ok()
 }
 
 /// A star-only glob with its middle runs' substring searchers built once:
@@ -311,6 +336,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn escapes_without_wildcards_are_exact_names() {
+        for (pattern, name) in [
+            (r"a\*b", "a*b"),
+            (r"fo\o", "foo"),
+            (r"x\\y", r"x\y"),
+            (r"z\", r"z\"),
+        ] {
+            assert!(
+                matches!(Pattern::parse(pattern), Pattern::Exact(ref n) if n == name),
+                "{pattern}"
+            );
+        }
+        assert!(Pattern::parse(r"a\**").is_wildcard());
+        assert!(Pattern::parse(r"a\**").matches(b"a*bc"));
     }
 
     #[test]

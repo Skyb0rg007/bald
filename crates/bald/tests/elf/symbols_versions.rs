@@ -1613,3 +1613,215 @@ fn overwritten_undefined_defsym_targets_are_still_errors() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("missing"));
 }
+
+/// An object after an archive does not keep the archive's member out for a
+/// reference read before the archive: as in GNU ld and lld, the member is
+/// extracted, its strong definition beats the later weak one, the first of
+/// two weak ones (or COMDAT copies) wins, and two strong ones collide. Only
+/// references read after the object bind to it alone.
+#[test]
+fn later_object_definition_does_not_shadow_an_earlier_archive_reference() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    const MAIN: &str =
+        ".text\n.globl _start\n_start:\n call f\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    const LATE_MAIN: &str =
+        ".text\n.globl _start\n_start:\n call g\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    const CALL_F: &str = ".text\n.globl g\ng:\n jmp f\n";
+    let define =
+        |bind: &str, value: u8| format!(".text\n{bind} f\nf:\n mov ${value}, %eax\n ret\n");
+    let comdat = |value: u8| {
+        format!(
+            ".section .text.f,\"axG\",@progbits,G,comdat\n.globl f\nf:\n mov ${value}, %eax\n ret\n"
+        )
+    };
+    let link = |main: &str, member: &str, later: &str, after: Option<&str>| {
+        let mut t = TestDir::new();
+        t.compile("main.s", main, &[]);
+        let member = t.obj("member.s", member, &[]);
+        t.archive("libm.a", &[&member], "rcs");
+        t.compile("later.s", later, &[]);
+        if let Some(after) = after {
+            t.compile("after.s", after, &[]);
+        }
+        let (exe, out) = t.link(&["-static"]);
+        (t, exe, out)
+    };
+    let exit_code = |main: &str, member: &str, later: &str, after: Option<&str>| {
+        let (_t, exe, out) = link(main, member, later, after);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        run(&exe).status.code()
+    };
+    // Strong member, later weak object.
+    assert_eq!(
+        exit_code(MAIN, &define(".globl", 1), &define(".weak", 2), None),
+        Some(1)
+    );
+    // Two weak definitions: the member, read first, wins.
+    assert_eq!(
+        exit_code(MAIN, &define(".weak", 1), &define(".weak", 2), None),
+        Some(1)
+    );
+    // COMDAT copies: the member's group is first.
+    assert_eq!(exit_code(MAIN, &comdat(1), &comdat(2), None), Some(1));
+    // A reference read only after the later object binds to it.
+    assert_eq!(
+        exit_code(
+            LATE_MAIN,
+            &define(".globl", 1),
+            &define(".weak", 2),
+            Some(CALL_F)
+        ),
+        Some(2)
+    );
+    // Two strong definitions are a duplicate.
+    let (_t, _, out) = link(MAIN, &define(".globl", 1), &define(".globl", 2), None);
+    assert!(!out.status.success(), "linked a duplicate f");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("duplicate symbol: f"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// `foo@@V` is a definition of `foo` as well, so it meets a plain `foo`
+/// with the usual precedence, as in GNU ld and lld: the strong one wins
+/// either way, the first of two weak ones wins, two strong ones are a
+/// duplicate, and a shared library exports the winner once.
+#[test]
+fn default_version_competes_with_a_plain_definition_by_binding() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    const MAIN: &str =
+        ".text\n.globl _start\n_start:\n call callfoo\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    let plain = |bind: &str| {
+        format!(
+            ".text\n{bind} foo\nfoo:\n mov $1, %eax\n ret\n.globl callfoo\ncallfoo:\n jmp foo\n"
+        )
+    };
+    let versioned = |bind: &str| {
+        format!(".text\n{bind} foo_v2\nfoo_v2:\n mov $2, %eax\n ret\n.symver foo_v2,foo@@V2\n")
+    };
+    let link = |plain: &str, versioned: &str, versioned_first: bool, args: &[&str]| {
+        let mut t = TestDir::new();
+        let script = t.path("v.map");
+        std::fs::write(&script, "V2 { global: foo; callfoo; local: *; };\n").unwrap();
+        t.compile("main.s", MAIN, &[]);
+        if versioned_first {
+            t.compile("b.s", versioned, &[]);
+            t.compile("a.s", plain, &[]);
+        } else {
+            t.compile("a.s", plain, &[]);
+            t.compile("b.s", versioned, &[]);
+        }
+        let script = format!("--version-script={}", script.display());
+        let mut all = vec![script.as_str()];
+        all.extend_from_slice(args);
+        let (exe, out) = t.link(&all);
+        (t, exe, out)
+    };
+    let exit_code = |plain: &str, versioned: &str, versioned_first: bool| {
+        let (_t, exe, out) = link(plain, versioned, versioned_first, &["-static"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        run(&exe).status.code()
+    };
+    assert_eq!(
+        exit_code(&plain(".weak"), &versioned(".globl"), false),
+        Some(2)
+    );
+    assert_eq!(
+        exit_code(&plain(".globl"), &versioned(".weak"), false),
+        Some(1)
+    );
+    assert_eq!(
+        exit_code(&plain(".weak"), &versioned(".weak"), false),
+        Some(1)
+    );
+    assert_eq!(
+        exit_code(&plain(".weak"), &versioned(".weak"), true),
+        Some(2)
+    );
+    let (_t, _, out) = link(&plain(".globl"), &versioned(".globl"), false, &["-static"]);
+    assert!(!out.status.success(), "linked a duplicate foo");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("duplicate symbol: foo@@V2"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (_t, library, out) = link(&plain(".weak"), &versioned(".globl"), false, &["-shared"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
+    let foos: Vec<&str> = dynsyms
+        .lines()
+        .filter(|line| {
+            line.split_whitespace()
+                .last()
+                .is_some_and(|name| name.starts_with("foo"))
+        })
+        .collect();
+    assert_eq!(foos.len(), 1, "{dynsyms}");
+    assert!(
+        foos[0].ends_with("foo@@V2") && foos[0].contains(" GLOBAL "),
+        "{dynsyms}"
+    );
+}
+
+/// An executable's `foo@@V` satisfies a shared library's plain `foo` even
+/// when no object of the link names plain `foo`, as in GNU ld and lld: the
+/// executable exports it and the library binds to it at load time.
+#[test]
+fn default_version_satisfies_a_shared_library_reference() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let interpreter = "/lib64/ld-linux-x86-64.so.2";
+    if !Path::new(interpreter).exists() {
+        eprintln!("skipping: x86-64 ELF interpreter not available");
+        return;
+    }
+    let mut lib = TestDir::new();
+    lib.compile(
+        "u.s",
+        ".text\n.globl bar\n.type bar,@function\nbar:\n jmp foo@PLT\n",
+        &[],
+    );
+    let library = lib.link_ok(&["-shared"]);
+    let mut t = TestDir::new();
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call bar@PLT\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    t.compile(
+        "v.s",
+        ".text\n.globl foo_v2\nfoo_v2:\n mov $2, %eax\n ret\n.symver foo_v2,foo@@V2\n",
+        &[],
+    );
+    let library = library.display().to_string();
+    let exe = t.link_ok(&["-dynamic-linker", interpreter, &library]);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &exe);
+    assert!(
+        dynsyms
+            .lines()
+            .any(|line| line.ends_with(" foo") || line.ends_with(" foo@@V2")),
+        "{dynsyms}"
+    );
+    assert_eq!(run(&exe).status.code(), Some(2));
+}

@@ -37,6 +37,7 @@ pub struct GcOptions<'a> {
     pub entry: &'a str,
     pub keep_exported: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
     /// `-z start-stop-gc`: no `__start_`/`__stop_` GC roots.
     pub start_stop_gc: bool,
     pub print_collected_sections: bool,
@@ -175,6 +176,7 @@ pub fn run<'link>(
                     script_reads: &script_reads,
                     phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
                     version_script: gc.version_script,
+                    allow_multiple_definitions: resolve.allow_multiple_definitions,
                 },
             )?;
             bald_script_rejected::install(rejected, &mut result);
@@ -348,6 +350,13 @@ pub fn run<'link>(
             &mut resolution,
         )?;
     }
+    bald_elf_section_edits::check_script_discarded_references(
+        diagnostics,
+        resolve.script.filter(|_| !resolve.relocatable),
+        files,
+        &discarded,
+        &resolution,
+    )?;
     resolve_run::diagnose_live_undefined(
         diagnostics,
         &mut resolution,
@@ -509,6 +518,7 @@ fn gc_inputs<'a, 'link>(
         keep_exported: options.keep_exported,
         dynamic_globals,
         version_script: options.version_script,
+        dynamic_list: options.dynamic_list,
         start_stop_gc: options.start_stop_gc,
         script: options.script,
     }

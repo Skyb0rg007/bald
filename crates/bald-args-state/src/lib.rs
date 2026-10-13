@@ -239,6 +239,20 @@ pub struct ElfLinkState {
 }
 
 impl ElfLinkState {
+    /// `--unresolved-symbols=MODE` also decides shared libraries' references,
+    /// replacing an earlier `--(no-)allow-shlib-undefined`, as in GNU ld.
+    pub fn set_unresolved(&mut self, mode: Unresolved) {
+        self.unresolved = mode;
+        self.allow_shlib_undefined = mode.ignores_shared_libs();
+    }
+
+    /// `--(no-)allow-shlib-undefined`, replacing the shared-library half of
+    /// an earlier `--unresolved-symbols=MODE`.
+    pub fn set_allow_shlib_undefined(&mut self, allow: bool) {
+        self.allow_shlib_undefined = allow;
+        self.unresolved = self.unresolved.with_shlib_undefined(allow);
+    }
+
     /// GNU ld's -shared makes unresolved symbols ignored unless a policy was
     /// given, and a later -pie or -no-pie makes an executable that keeps it;
     /// -z defs is a policy too.

@@ -79,6 +79,7 @@ pub fn update(
                 out: OutputSectionId::from_u32(p.out),
                 off: p.off,
                 dropped: false,
+                collected: false,
                 folded: false,
             };
             let header = &object.sections[p.section];

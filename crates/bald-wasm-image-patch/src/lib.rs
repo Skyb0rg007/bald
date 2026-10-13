@@ -25,6 +25,7 @@ pub struct Context<'ctx, 'a> {
     pub weak_start: u32,
     pub tls_id: u32,
     pub signature_stub_ids: &'ctx hashbrown::HashSet<u64>,
+    pub synthetic_global_indices: &'ctx hashbrown::HashMap<String, u64>,
 }
 impl Context<'_, '_> {
     pub fn resolve(&self, r: (usize, usize)) -> (usize, usize) {
@@ -53,6 +54,7 @@ impl Context<'_, '_> {
             address_limit: self.address_limit,
             tls_base: self.tls_base,
             data_addrs: self.data_addrs,
+            synthetic_global_indices: self.synthetic_global_indices,
             resolve: |r| self.resolve(r),
             is_stub: |v| self.is_stub(v),
         }

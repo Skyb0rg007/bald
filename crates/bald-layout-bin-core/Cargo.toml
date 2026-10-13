@@ -28,6 +28,7 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+bald-layout-zero-to-bss = { path = "../bald-layout-zero-to-bss" }
 
 [lints]
 workspace = true
