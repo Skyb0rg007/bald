@@ -326,3 +326,75 @@ fn bstatic_refuses_a_named_shared_library() {
         assert!(output.status.success(), "{input:?}");
     }
 }
+
+/// A script's `INPUT(-lfoo)` is searched like the command line's: under the
+/// `-Bstatic` in force where the script is read it takes the archive, and a
+/// shared library without DT_SONAME is recorded as `libfoo.so`, as GNU ld
+/// records it, not by the path the search found.
+#[test]
+fn script_library_follows_bstatic_and_records_its_name() {
+    if !["clang", "ld.lld", "llvm-ar", readelf()]
+        .into_iter()
+        .all(available)
+    {
+        eprintln!("skipping: ELF LLVM tools unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let lib = root.join("lib");
+    std::fs::create_dir(&lib).unwrap();
+    let compile = |name: &str, source: &str| {
+        let src = root.join(format!("{name}.c"));
+        let obj = root.join(format!("{name}.o"));
+        std::fs::write(&src, source).unwrap();
+        success(
+            Command::new("clang")
+                .args(["--target=x86_64-linux-gnu", "-fPIC", "-c"])
+                .arg(src)
+                .arg("-o")
+                .arg(&obj),
+        );
+        obj
+    };
+    let main = compile("main", "int real(void); void _start(void) { real(); }");
+    let real = compile("real", "int real(void) { return 1; }");
+    success(
+        Command::new("ld.lld")
+            .args(["-shared", "-o"])
+            .arg(lib.join("libreal.so"))
+            .arg(&real),
+    );
+    success(
+        Command::new("llvm-ar")
+            .arg("rcs")
+            .arg(lib.join("libreal.a"))
+            .arg(&real),
+    );
+    let script = root.join("real.ld");
+    std::fs::write(&script, "INPUT(-lreal)\n").unwrap();
+    for (flags, needed) in [(&[][..], Some("[libreal.so]")), (&["-Bstatic"], None)] {
+        let out = root.join("out");
+        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-o"])
+            .arg(&out)
+            .arg(&main)
+            .arg(format!("-L{}", lib.display()))
+            .args(flags)
+            .arg(&script)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{flags:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let tags = success(Command::new(readelf()).arg("-d").arg(&out));
+        let recorded = tags
+            .lines()
+            .find(|line| line.contains("(NEEDED)"))
+            .and_then(|line| line.split_whitespace().last());
+        assert_eq!(recorded, needed, "{flags:?}: {tags}");
+    }
+}

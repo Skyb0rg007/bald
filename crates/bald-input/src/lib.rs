@@ -119,24 +119,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             InputKind::Lib(name) => {
                 let resolved =
                     libraries.find(input_context, name, static_mode || input.link_static)?;
-                // -lfoo and -l:filename name a searched library rather
-                // than directly naming the path found below a -L entry.
-                // If it is a DSO without DT_SONAME, GNU records
-                // libfoo.so / filename in DT_NEEDED, not that resolved
-                // path. Static archives never consume this identity.
-                let identity = name.strip_prefix(':').map_or_else(
-                    || {
-                        resolved
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| resolved.to_string_lossy().into_owned())
-                    },
-                    str::to_string,
-                );
-                (
-                    retain_path(input_context.storage(), resolved),
-                    Some(retain_string(input_context.storage(), identity)),
-                )
+                searched_library(input_context.storage(), name, resolved)
             }
             // Frameworks are a Mach-O concept; reaching here means the
             // link was routed to the ELF backend, which cannot use one.
@@ -266,6 +249,31 @@ impl<'link> RawGroup<'link> {
             }
         }
     }
+}
+
+/// A library `-l<name>` found at `resolved`, and the name it goes by:
+/// -lfoo and -l:filename name a searched library rather than directly
+/// naming the path found below a -L entry. If it is a DSO without
+/// DT_SONAME, GNU records libfoo.so / filename in DT_NEEDED, not that
+/// resolved path. Static archives never consume this identity.
+fn searched_library<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    resolved: PathBuf,
+) -> (&'link str, Option<&'link str>) {
+    let identity = name.strip_prefix(':').map_or_else(
+        || {
+            resolved
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| resolved.to_string_lossy().into_owned())
+        },
+        str::to_string,
+    );
+    (
+        retain_path(storage, resolved),
+        Some(retain_string(storage, identity)),
+    )
 }
 
 fn retain_string(storage: &LinkStorage, value: String) -> &str {
@@ -694,15 +702,18 @@ fn expand_input_script<'link>(
     };
     let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
     for entry in script.inputs {
-        let resolved = if let Some(lib) = entry.path.strip_prefix("-l") {
-            context
-                .libraries
-                .find(context.input, lib, context.static_mode)?
+        let storage = context.input.storage();
+        // A script's -l is searched like the command line's, under the
+        // -Bstatic in force where the script was read.
+        let (resolved, dso_name) = if let Some(lib) = entry.path.strip_prefix("-l") {
+            let found =
+                (context.libraries).find(context.input, lib, context.static_mode || link_static)?;
+            searched_library(storage, lib, found)
         } else {
             let direct = context
                 .input
                 .script_input_path(Path::new(path), Path::new(&entry.path));
-            if direct.is_absolute() {
+            let resolved = if direct.is_absolute() {
                 probe(context.input, direct).unwrap_or_else(|path| path)
             } else {
                 probe(context.input, parent.join(&entry.path)).unwrap_or_else(|_| {
@@ -714,12 +725,13 @@ fn expand_input_script<'link>(
                         .find_map(|candidate| probe(context.input, candidate).ok())
                         .unwrap_or(direct)
                 })
-            }
+            };
+            (retain_path(storage, resolved), None)
         };
         let group = expand_path(
             ExpansionPath {
-                path: retain_path(context.input.storage(), resolved),
-                dso_name: None,
+                path: resolved,
+                dso_name,
                 as_needed: as_needed || entry.as_needed,
                 whole_archive,
                 binary: false,
