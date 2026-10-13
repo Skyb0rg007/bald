@@ -2862,3 +2862,44 @@ fn image_base_aliases_survive_replacing_patches() {
     assert!(file_has_u64(&t.path("app.exe"), base + 7));
     assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix-base"), 42);
 }
+
+/// A full link pulls no archive member for a name a loose object gives a
+/// weak alias, so an edit adding such an alias for a name a linked member
+/// defines must link in full rather than keep the member's definition.
+#[test]
+fn a_new_weak_alias_over_an_archive_member_links_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = cv(
+        &t,
+        "entry.c",
+        "int chosen(void);int other(void);int entry(void){return chosen()+other();}",
+    );
+    let member = cv(
+        &t,
+        "member.c",
+        "volatile unsigned long long marker = 0x5a17e0c3d2b1f48eULL;\
+         int chosen(void){return (int)marker;}",
+    );
+    let archive = t.llvm_ar("chosen.lib", &[&member]);
+    let helper = |body: &str| cv(&t, "helper.c", body);
+    let plain = "int other(void){return 1;}";
+    let weak = "int other(void){return 1;}__attribute__((weak)) int chosen(void){return 41;}";
+    let edited = "int other(void){return 2;}__attribute__((weak)) int chosen(void){return 41;}";
+    let extra = [entry.to_str().unwrap(), archive.to_str().unwrap()];
+    let object = helper(plain);
+    assert_full(&link_replacing(&t, &object, &extra), "first link");
+    assert!(file_has_u64(&t.path("app.exe"), 0x5a17_e0c3_d2b1_f48e));
+    helper(weak);
+    let out = link_replacing(&t, &object, &extra);
+    assert_full(&out, "weak alias added");
+    assert!(stderr(&out).contains("a weak alias"), "{}", stderr(&out));
+    assert!(!file_has_u64(&t.path("app.exe"), 0x5a17_e0c3_d2b1_f48e));
+    assert_exit(&t, 42);
+    // The alias, once linked, no longer stands in a patch's way.
+    helper(edited);
+    assert_patched(&link_replacing(&t, &object, &extra), "body edit");
+    assert_exit(&t, 43);
+}

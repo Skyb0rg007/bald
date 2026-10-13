@@ -115,6 +115,48 @@ fn selection(
     keep
 }
 
+/// A weak alias of the object's for a name another object's archive member
+/// defines. A full link pulls no member for a name a loose object already
+/// aliases, so the alias may now win over the member the image holds.
+fn alias_over_member<'o>(state: &State, oi: usize, object: &'o CoffObject<'_>) -> Option<&'o [u8]> {
+    let in_object = |o: &bald_pe_incr_state::state::ObjectState, rva: u64| {
+        let contains = |out: u32, off: u64, len: u64| {
+            let start =
+                state.outputs[(out & !bald_pe_incr_state::state::FIXED_RUN) as usize].rva + off;
+            (start..start + len.max(1)).contains(&rva)
+        };
+        match &o.detail {
+            Some(detail) => detail
+                .sections
+                .iter()
+                .any(|s| contains(s.out, s.off, s.capacity)),
+            None => o
+                .ranges
+                .iter()
+                .any(|&(out, off, len)| contains(out, off, len)),
+        }
+    };
+    object
+        .symbols
+        .iter()
+        .enumerate()
+        .find_map(|(index, symbol)| {
+            object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))?;
+            let name = object.symbol_name(symbol);
+            let Some(bald_pe_incr_state::state::Resolved::Defined { rva, .. }) =
+                state.resolve(name)
+            else {
+                return None;
+            };
+            let (definer, owner) = state
+                .objects
+                .iter()
+                .enumerate()
+                .find(|(_, o)| in_object(o, rva))?;
+            (definer != oi && owner.name.ends_with(')')).then_some(name)
+        })
+}
+
 pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<Layout, String> {
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
     let keys = bald_pe_incr_record::section_keys(object, &roles);
@@ -147,6 +189,13 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
     // Exports, aliases and other directives are the full link's to apply.
     if bald_pe_incr_state::state::directives_digest(object) != state.objects[oi].directives {
         return Err(format!("{}'s directives changed", object.name));
+    }
+    if let Some(name) = alias_over_member(state, oi, object) {
+        return Err(format!(
+            "{} gives `{}` a weak alias, which an archive member defines",
+            object.name,
+            String::from_utf8_lossy(name)
+        ));
     }
     // The image's headers point at these; their data cannot move or change.
     for name in [b"_load_config_used".as_slice(), b"_tls_used"] {
