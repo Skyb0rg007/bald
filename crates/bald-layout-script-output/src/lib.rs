@@ -45,28 +45,57 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
     } = inputs;
     let decls = sc.phdrs();
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); decls.len()];
+    let assigned = |os: &bald_script_sections::OutputSection| -> Result<Option<Vec<usize>>> {
+        if os.phdrs.is_empty() {
+            return Ok(None);
+        }
+        os.phdrs
+            .iter()
+            .filter_map(|n| {
+                let found = decls.iter().position(|d| &d.name == n);
+                // `:NONE` names no segment, for this section and the
+                // ones that follow it without a `:phdr` of their own.
+                (found.is_some() || n != "NONE").then(|| {
+                    found.ok_or_else(|| anyhow::anyhow!("linker script: no PHDRS segment `{n}`"))
+                })
+            })
+            .collect::<Result<_>>()
+            .map(Some)
+    };
     let mut current: Vec<usize> = Vec::new();
+    // The script commands read so far: a description that came out empty
+    // has no output section, but its `:phdr` still carries over to the
+    // sections after it, as in ld.
+    let mut read = 0;
     for &i in order {
         let si = i.index();
-        if outsecs[si].flags & SHF_ALLOC == 0 {
+        let output = &outsecs[si];
+        if output.flags & SHF_ALLOC == 0 {
             continue;
         }
-        if let Some(os) = bald_layout_script_types::output_description(sc, &outsecs[si])
-            && !os.phdrs.is_empty()
-        {
-            current = os
-                .phdrs
-                .iter()
-                .filter_map(|n| {
-                    let found = decls.iter().position(|d| &d.name == n);
-                    // `:NONE` names no segment, for this section and the
-                    // ones that follow it without a `:phdr` of their own.
-                    (found.is_some() || n != "NONE").then(|| {
-                        found
-                            .ok_or_else(|| anyhow::anyhow!("linker script: no PHDRS segment `{n}`"))
-                    })
-                })
-                .collect::<Result<_>>()?;
+        match output.script_index() {
+            Some(command) => {
+                for c in read.min(command)..=command {
+                    if let Some(Command::Output(os)) = sc.commands.get(c)
+                        && !sc.dropped(c)
+                        && let Some(segments) = assigned(os)?
+                    {
+                        current = segments;
+                    }
+                }
+                read = read.max(command + 1);
+            }
+            None => {
+                if let Some(os) = bald_layout_script_types::output_description(sc, output) {
+                    current = assigned(os)?.unwrap_or(current);
+                }
+            }
+        }
+        // A section with nothing in it is no section to ld (it strips the
+        // empty orphans `as` leaves, and the linker's own unused tables)
+        // and widens no segment.
+        if output.size == 0 {
+            continue;
         }
         for &d in &current {
             members[d].push(si);
