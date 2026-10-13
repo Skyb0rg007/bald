@@ -865,7 +865,8 @@ OPTIONS:
     -o <file>       Output path (default: a.out)
     -e <symbol>     Entry point symbol (default: _start)
     -L <dir>        Add a library search directory
-    -l <name>       Link lib<name>.a from the search path (-l:file for exact)
+    -l <name>       Link lib<name>.so, else lib<name>.a, from the search path
+                    (only .a under -Bstatic; -l:file for exact)
     -s              Omit the symbol table and debug info
     -S              Omit debug info, keep the symbol table
     -E, --export-dynamic  Export defined globals from the executable's dynsym
