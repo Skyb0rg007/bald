@@ -2552,3 +2552,56 @@ fn defsym_alias_of_a_common_is_an_object_in_dynsym_and_shares_its_slot_under_r()
     );
     assert!(symbol(&symbols, "f0").contains(" FUNC WEAK "), "{symbols}");
 }
+
+/// A linker script's `GROUP(...)` is a group of its own, as GNU ld reads
+/// it: a common in it after an archive it lists still takes the member's
+/// definition, while `INPUT(...)` or a separate `GROUP` has passed the
+/// archive. A script read inside `--start-group` belongs to that group.
+#[test]
+fn script_group_upgrades_a_common_like_start_group() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj(
+        "m.s",
+        ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 9\n",
+        &[],
+    );
+    t.archive("lib.a", &[&member], "rcs");
+    t.obj(
+        "late.s",
+        ".text\n.globl _start\n_start:\n mov x(%rip), %edi\n mov $60, %eax\n syscall\n\
+         .comm x,4,4\n",
+        &[],
+    );
+    let link = |args: &[&str], script: &str| {
+        std::fs::write(t.path("s.ld"), script).unwrap();
+        let exe = t.path("out");
+        output_ok(
+            Command::new(bald_executable())
+                .current_dir(t.path(""))
+                .args(["-static", "-o"])
+                .arg(&exe)
+                .args(args),
+            "bald",
+        );
+        run(&exe).status.code()
+    };
+    for spelling in [&["s.ld"][..], &["-T", "s.ld"]] {
+        assert_eq!(link(spelling, "GROUP(lib.a late.o)"), Some(9));
+        assert_eq!(link(spelling, "INPUT(lib.a late.o)"), Some(0));
+        assert_eq!(link(spelling, "GROUP(lib.a) GROUP(late.o)"), Some(0));
+    }
+    // A -T script with SECTIONS lists its files on the command line.
+    let sections = "SECTIONS { .text : { *(.text) } .data : { *(.data) } \
+                    .bss : { *(.bss) *(COMMON) } }";
+    for (files, code) in [("GROUP(lib.a late.o)", 9), ("INPUT(lib.a late.o)", 0)] {
+        let script = format!("{files} {sections}");
+        assert_eq!(link(&["-T", "s.ld"], &script), Some(code));
+    }
+    let grouped = ["--start-group", "lib.a", "s.ld", "--end-group"];
+    assert_eq!(link(&grouped, "INPUT(late.o)"), Some(9));
+    assert_eq!(link(&grouped[1..3], "INPUT(late.o)"), Some(0));
+}

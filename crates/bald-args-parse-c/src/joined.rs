@@ -269,6 +269,11 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             as_needed: state.input.as_needed,
             whole_archive: state.input.whole_archive,
             link_static: state.input.link_static,
+            group: if state.input.in_group {
+                state.input.groups
+            } else {
+                0
+            },
         },
     )?;
     if !default && state.script.script_position.is_none() && state.script.script_sections.is_some()

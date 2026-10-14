@@ -108,6 +108,8 @@ pub struct ScriptInputMode {
     pub as_needed: bool,
     pub whole_archive: bool,
     pub link_static: bool,
+    /// The `--start-group` the script was read in, or zero.
+    pub group: u32,
 }
 
 /// Read a `-T` linker script and apply all of it: the SECTIONS command and
@@ -132,16 +134,11 @@ pub fn apply_linker_script(
             link_static: mode.link_static,
             binary: false,
             lazy: false,
-            group: 0,
+            group: mode.group,
         }),
-        ScriptInputs::Entries(entries) => push_script_inputs(
-            entries,
-            path,
-            state.inputs,
-            state.root,
-            mode.whole_archive,
-            mode.link_static,
-        ),
+        ScriptInputs::Entries(entries) => {
+            push_script_inputs(entries, path, state.inputs, state.root, mode)
+        }
     }
     Ok(())
 }
@@ -341,11 +338,17 @@ fn push_script_inputs<'arg>(
     script_path: &str,
     inputs: &mut Vec<Input<'arg>>,
     root: Option<&Path>,
-    whole_archive: bool,
-    link_static: bool,
+    mode: ScriptInputMode,
 ) {
     let dir = Path::new(script_path).parent().unwrap_or(Path::new("."));
+    let groups = entries.iter().map(|e| e.group).max().unwrap_or(0);
+    let base = if groups != 0 && mode.group == 0 {
+        bald_args_common::fresh_groups(groups)
+    } else {
+        0
+    };
     for e in entries {
+        let group = bald_args_common::script_entry_group(mode.group, base, e.group);
         let kind = match e.path.strip_prefix("-l") {
             Some(lib) => InputKind::Lib(lib.to_string()),
             None => {
@@ -363,11 +366,11 @@ fn push_script_inputs<'arg>(
             direct: false,
             as_needed: e.as_needed,
             weak: false,
-            whole_archive,
-            link_static,
+            whole_archive: mode.whole_archive,
+            link_static: mode.link_static,
             binary: false,
             lazy: false,
-            group: 0,
+            group,
         });
     }
 }

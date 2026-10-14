@@ -59,7 +59,16 @@ impl<'a> TopParser for Parser<'a> {
                     acc.script.entry = Some(self.ident()?);
                     self.expect(")")?;
                 }
-                "INPUT" | "GROUP" => self.file_group(&mut acc.script.inputs, false)?,
+                "INPUT" => self.file_group(&mut acc.script.inputs, false)?,
+                "GROUP" => {
+                    let inputs = &mut acc.script.inputs;
+                    let group = inputs.iter().map(|input| input.group).max().unwrap_or(0);
+                    let start = inputs.len();
+                    self.file_group(inputs, false)?;
+                    inputs[start..]
+                        .iter_mut()
+                        .for_each(|input| input.group = group + 1);
+                }
                 "AS_NEEDED" => self.file_group(&mut acc.script.inputs, true)?,
                 "SEARCH_DIR" => acc.script.search_dirs.extend(parenthesized_words(self)?),
                 "OUTPUT_FORMAT" => parse_output_format(self, acc)?,
@@ -238,7 +247,11 @@ impl<'a> TopParser for Parser<'a> {
                 self.pos = save;
                 return Err(format!("unexpected `(` in a file list {}", self.here()).into());
             }
-            out.push(ScriptInput { path: w, as_needed });
+            out.push(ScriptInput {
+                path: w,
+                as_needed,
+                group: 0,
+            });
         }
     }
 

@@ -81,6 +81,8 @@ struct ExpansionPath<'link> {
     link_static: bool,
     /// The input's place in the archive scan (`Origin::rank`).
     rank: u32,
+    /// The ranks after `rank` free for a script's entries; zero in a group.
+    span: u32,
 }
 
 struct ExpansionContext<'work, 'link> {
@@ -142,6 +144,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             lazy: input.lazy && !input.whole_archive,
             link_static: input.link_static,
             rank,
+            span: if input.group == 0 { RANK_STEP } else { 0 },
         })
     };
 
@@ -196,10 +199,15 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     })
 }
 
-/// Each input's `Origin::rank`: the next even number, or its group's. The
-/// command line's start at two; inputs added after it (a plugin's or a
-/// script's libraries) rank after every one of those. Odd ranks are left
-/// for the inputs between two (a shared library), and zero means unknown.
+/// The ranks between two inputs' outside a group, for an input script's
+/// entries to divide (`expand_input_script`).
+const RANK_STEP: u32 = 1 << 10;
+
+/// Each input's `Origin::rank`: the next multiple of `RANK_STEP`, or its
+/// group's. Inputs added after the command line's (a plugin's or a script's
+/// libraries) rank after every one of those. Ranks stay even; odd ones are
+/// left for the inputs between two (a shared library), and zero means
+/// unknown.
 fn scan_ranks(inputs: &[Input<'_>], command_line: bool) -> Vec<u32> {
     let mut rank = if command_line { 0 } else { 1 << 31 };
     let mut group = 0;
@@ -207,7 +215,7 @@ fn scan_ranks(inputs: &[Input<'_>], command_line: bool) -> Vec<u32> {
         .iter()
         .map(|input| {
             if input.group == 0 || input.group != group {
-                rank += 2;
+                rank += RANK_STEP;
             }
             group = input.group;
             rank
@@ -709,7 +717,7 @@ fn expand_input_script<'link>(
     data: &'link [u8],
     as_needed: bool,
     whole_archive: bool,
-    (link_static, rank): (bool, u32),
+    (link_static, rank, span): (bool, u32, u32),
     context: &ExpansionContext<'_, 'link>,
     depth: u32,
 ) -> Result<RawGroup<'link>> {
@@ -739,7 +747,20 @@ fn expand_input_script<'link>(
         }
     };
     let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
+    // GNU ld reads INPUT's entries in turn but rescans a GROUP whole: each
+    // INPUT entry and each GROUP takes the next rank in the script's span.
+    // A script read in a group (no span) leaves every entry in the group.
+    let slot = |last: &mut u32, group: u32| {
+        let previous = std::mem::replace(last, group);
+        u32::from(group == 0 || group != previous)
+    };
+    let mut last = 0;
+    let slots: u32 = script.inputs.iter().map(|e| slot(&mut last, e.group)).sum();
+    let step = (span / slots.saturating_add(1)) & !1;
+    let (mut last, mut at) = (0, rank);
     for entry in script.inputs {
+        at += step * slot(&mut last, entry.group);
+        let span = if entry.group == 0 { step } else { 0 };
         let storage = context.input.storage();
         // A script's -l is searched like the command line's, under the
         // -Bstatic in force where the script was read.
@@ -775,7 +796,8 @@ fn expand_input_script<'link>(
                 binary: false,
                 lazy: false,
                 link_static,
-                rank,
+                rank: at,
+                span,
             },
             context,
             depth + 1,
@@ -799,6 +821,7 @@ fn expand_path<'link>(
         link_static,
         lazy,
         rank,
+        span,
         ..
     } = input;
     if depth > 8 {
@@ -834,7 +857,7 @@ fn expand_path<'link>(
             data,
             as_needed,
             whole_archive,
-            (link_static, rank),
+            (link_static, rank, span),
             context,
             depth,
         ),

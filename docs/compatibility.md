@@ -49,10 +49,11 @@ their own sections below.
   reading on; lld extracts depth-first), and each such reference settles
   before the next is looked at. Its common symbol does not pull in a member
   defining the name, while one read before the archive does, as in GNU ld,
-  and so does one inside the archive's `--start-group` (GNU ld rescans the
-  group's archives after the group's later inputs; a later archive's member
-  does not upgrade a common read between two providers, where GNU ld's
-  would). Besides `-u`, the entry symbol (`-e`,
+  and so does one inside the archive's `--start-group` or linker-script
+  `GROUP(...)` (GNU ld rescans the group's archives after the group's
+  later inputs; a script read inside `--start-group` belongs to that group;
+  a later archive's member does not upgrade a common read between two
+  providers, where GNU ld's would). Besides `-u`, the entry symbol (`-e`,
   `ENTRY`, or `_start` for an executable under the built-in layout) and every
   symbol a `--defsym` or script expression reads extract members, as in GNU
   ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`. As in GNU ld,

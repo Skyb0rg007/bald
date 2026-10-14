@@ -29,6 +29,24 @@ pub struct Input<'arg> {
     pub group: u32,
 }
 
+/// The first of `count` fresh group numbers for a linker script's
+/// `GROUP`s, above any `--start-group`'s; only equality matters.
+pub fn fresh_groups(count: u32) -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1 << 31);
+    NEXT.fetch_add(count, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The group of a script entry in its script's `GROUP` number `local`
+/// (zero for `INPUT`), given the script's `fresh_groups` base: a group
+/// the script was read in holds every entry, as GNU ld rescans it whole.
+pub fn script_entry_group(enclosing: u32, base: u32, local: u32) -> u32 {
+    match (enclosing, local) {
+        (0, 0) => 0,
+        (0, local) => base + local - 1,
+        (enclosing, _) => enclosing,
+    }
+}
+
 /// Script position and final mode for files implicitly loaded by SECTIONS.
 #[derive(Clone, Copy)]
 pub struct NamedFilePosition {
