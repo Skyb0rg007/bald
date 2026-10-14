@@ -658,7 +658,8 @@ fn large_section_alignments_are_honoured() {
 /// aligned to 2^28, the image passes 512 MiB though its contents are a few
 /// bytes, and ld64.lld links it with `_ro` at 0x110000000 and `_page` at
 /// 0x120000000. The alignments are patched into a small object, where
-/// clang's own would carry the padding in the file.
+/// clang's own would carry the padding in the file. That padding is not
+/// written.
 #[test]
 fn alignment_padding_does_not_count_as_image_contents() {
     if !have_arm64_clang() {
@@ -689,8 +690,20 @@ fn alignment_padding_does_not_count_as_image_contents() {
     );
     assert_eq!(sym_addr(&exe, "_ro"), 0x1_1000_0000);
     assert_eq!(sym_addr(&exe, "_page"), 0x1_2000_0000);
-    // Over 512 MiB of mostly zeros: free it rather than keep it until the
-    // test directory goes.
+    // The padding is left as holes, as in ld64.lld's output: the file is
+    // over 512 MiB but takes a few MiB of disk (the code signature's page
+    // hashes are 4 MiB).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let metadata = std::fs::metadata(&exe).unwrap();
+        assert!(metadata.len() > 512 << 20, "{}", metadata.len());
+        assert!(
+            metadata.blocks() * 512 < 64 << 20,
+            "{} blocks",
+            metadata.blocks()
+        );
+    }
     std::fs::remove_file(&exe).unwrap();
 }
 

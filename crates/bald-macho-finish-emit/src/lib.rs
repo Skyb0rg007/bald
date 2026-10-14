@@ -117,6 +117,8 @@ pub struct EmitInput<'a> {
 pub struct EmitOutput {
     /// The file up to its link-edit data.
     pub image: Vec<u8>,
+    /// Zero padding in `image` a fresh output file leaves unwritten.
+    pub holes: Vec<std::ops::Range<u64>>,
     /// The rest of the file, from `linkedit_start`: `image.len()`, or the
     /// code signature when `early` wrote the link-edit data before it.
     pub linkedit: Vec<u8>,
@@ -246,23 +248,34 @@ pub fn emit(
     let split = (32 + input.config.sizeofcmds as usize)
         .next_multiple_of(page)
         .min(image.len());
+    // The header is content too; padding that is not zero is written.
+    let contents = (input.image.sections.iter())
+        .filter(|section| !section.zerofill)
+        .map(|section| (u64::from(section.offset), section.size))
+        .chain([(0, split as u64)])
+        .collect();
+    let mut holes = bald_macho_linkedit::padding_holes(contents, image.len() as u64);
+    holes.retain(|hole| {
+        image[hole.start as usize..hole.end as usize]
+            .iter()
+            .all(|&b| b == 0)
+    });
     let (head, tail) = image.split_at_mut(split);
     let (emitted, early) = std::thread::scope(|scope| {
         let early = early_output.filter(|_| !tail.is_empty()).map(|file| {
-            let tail: &[u8] = tail;
+            let (tail, holes): (&[u8], &[_]) = (tail, &holes);
             scope.spawn(move || -> std::io::Result<Vec<[u8; 32]>> {
                 #[cfg(unix)]
                 {
-                    use std::os::unix::fs::FileExt as _;
                     let (written, hashes) = rayon::join(
-                        || file.write_all_at(tail, split as u64),
+                        || bald_macho_linkedit::write_around_holes(file, tail, split as u64, holes),
                         || bald_macho_sign::page_hashes(tail),
                     );
                     written.map(|()| hashes)
                 }
                 #[cfg(not(unix))]
                 {
-                    let _ = (file, tail);
+                    let _ = (file, tail, holes);
                     Err(std::io::Error::other("early output needs unix"))
                 }
             })
@@ -295,6 +308,7 @@ pub fn emit(
     }
     Ok(EmitOutput {
         image,
+        holes,
         linkedit,
         linkedit_start,
         map,

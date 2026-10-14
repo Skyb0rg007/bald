@@ -3802,6 +3802,7 @@ dependencies = [
  "bald-macho-incr-place",
  "bald-macho-input",
  "bald-macho-link",
+ "bald-macho-linkedit",
  "bald-macho-load-types",
  "bald-macho-patch",
  "bald-macho-rel",

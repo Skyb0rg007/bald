@@ -451,6 +451,52 @@ fn page_hashes(pieces: &[(usize, &[u8])], range: std::ops::Range<usize>) -> Vec<
         .collect()
 }
 
+/// The stretches of a fresh output file that alignment padding leaves zero
+/// (between `contents`, its `(offset, size)` byte ranges, and up to `end`):
+/// at least 1 MiB, in whole 64 KiB blocks. Left unwritten, they read as
+/// zeros without taking disk blocks, as in ld64.lld's mapped output.
+pub fn padding_holes(mut contents: Vec<(u64, u64)>, end: u64) -> Vec<std::ops::Range<u64>> {
+    const BLOCK: u64 = 1 << 16;
+    contents.retain(|&(_, size)| size != 0);
+    contents.sort_unstable();
+    let mut holes = Vec::new();
+    let mut at = 0u64;
+    for (offset, size) in contents.into_iter().chain([(end, 0)]) {
+        let (start, stop) = (at.next_multiple_of(BLOCK), offset / BLOCK * BLOCK);
+        if stop >= start + (1 << 20) {
+            holes.push(start..stop);
+        }
+        at = at.max(offset + size);
+    }
+    holes
+}
+
+/// Write `bytes` to `file` at `offset`, skipping what lies in `holes`
+/// (sorted file ranges, zero in `bytes`): `file` was created empty, and a
+/// later write past each hole makes it read as zeros.
+#[cfg(unix)]
+pub fn write_around_holes(
+    file: &std::fs::File,
+    bytes: &[u8],
+    offset: u64,
+    holes: &[std::ops::Range<u64>],
+) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt as _;
+    let end = offset + bytes.len() as u64;
+    let mut at = offset;
+    for hole in holes {
+        let (start, stop) = (hole.start.max(at), hole.end.min(end));
+        if start < stop {
+            file.write_all_at(
+                &bytes[(at - offset) as usize..(start - offset) as usize],
+                at,
+            )?;
+            at = stop;
+        }
+    }
+    file.write_all_at(&bytes[(at - offset) as usize..], at)
+}
+
 /// Write `write` of the file `gather` describes to `file`, gaps included,
 /// while taking the `page_hashes` of `hash`.
 #[cfg(unix)]
@@ -499,6 +545,25 @@ pub fn write_and_hash(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padding_holes_are_whole_blocks_of_large_gaps() {
+        let mib = 1 << 20;
+        // Header, a section at 3 MiB + 5, a small gap, then the end.
+        let contents = vec![(3 * mib + 5, 10), (0, 0x4000), (3 * mib + 0x8000, 4)];
+        assert_eq!(
+            padding_holes(contents.clone(), 3 * mib + 0x9000),
+            [std::ops::Range {
+                start: 0x10000,
+                end: 3 * mib
+            }]
+        );
+        assert_eq!(
+            padding_holes(contents, 5 * mib),
+            [0x10000..3 * mib, 3 * mib + 0x10000..5 * mib]
+        );
+        assert!(padding_holes(vec![(0, 0x4000), (mib, 1)], 2 * mib).is_empty());
+    }
 
     fn payload<'a>(bytes: &'a [u8]) -> LinkeditPayload<'a> {
         LinkeditPayload {
