@@ -4597,6 +4597,28 @@ value:
         allowed.write_text('missing\nabsent\n')
         self.compare([a], [*flags,'--allow-undefined-file='+str(allowed)], '[e.address(),e.call()]',[0,42],'{env:{missing:()=>42}}')
 
+    def test_ignored_undefined_function_addresses(self):
+        # As in wasm-ld, an ignored strong reference's address is a table
+        # slot holding a trap stub, one per symbol, shared by every object
+        # that refers to it, even weakly; a weak-only one stays null.
+        a = self.obj('ignored_a', '__attribute__((weak)) int x(void); __attribute__((weak)) int wk(void); long pa(void) { return (long)&x; } long pk(void) { return (long)&wk; } int ca(void) { return wk(); }')
+        b = self.obj('ignored_b', 'int x(void); int z(void); int w(int,int); int (*tablep)(void) = &x; long pb(void) { return (long)&x; } long pd(void) { return (long)tablep; } long pz(void) { return (long)&z; } long pw(void) { return (long)&w; } int cb(void) { return x() + z() + w(1,2); }')
+        flags = [f'--export={name}' for name in ('pa','pk','pb','pd','pz','pw','ca','cb')]
+        expression = '[e.pa(),e.pk(),e.pb(),e.pd(),e.pz(),e.pw(),...["ca","cb"].map(f=>{try{e[f]();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})]'
+        for policy in ('--unresolved-symbols=ignore-all', '--warn-unresolved-symbols'):
+            for inputs in ([a,b], [b,a]):
+                results = {linker: self.execute(self.link(inputs, *flags, policy, linker=linker), expression) for linker in (BINARY, LLD)}
+                self.assertEqual(results[BINARY], results[LLD], (policy, inputs))
+                self.assertEqual(results[BINARY][1], 0)
+                self.assertTrue(all(results[BINARY][i] > 0 for i in (0,2,3,4,5)))
+                self.assertEqual(results[BINARY][0], results[BINARY][2])
+                self.assertEqual(results[BINARY][-2:], [True,True])
+        # wasm-ld names these stubs for what they are, not for the symbol.
+        names = sorted(self.function_names(self.link([a,b], *flags, '--unresolved-symbols=ignore-all')).values())
+        self.assertIn('undefined_stub', names)
+        self.assertIn('undefined_weak:wk', names)
+        self.assertFalse(any(name.endswith(':x') for name in names))
+
     def test_import_undefined_covers_only_functions(self):
         # Like wasm-ld, --import-undefined turns only undefined functions into
         # imports; globals, tables and tags still follow the unresolved policy.

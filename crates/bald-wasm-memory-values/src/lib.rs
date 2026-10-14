@@ -51,6 +51,29 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
     for (i, (r, _)) in weak_functions.iter().enumerate() {
         values.insert(*r, u64::from(weak_start + i as u32));
     }
+    // A missing function's other references share its one stub.
+    if !weak_functions.is_empty() {
+        let stubs: std::collections::HashMap<&str, u64> = weak_functions
+            .iter()
+            .enumerate()
+            .map(|(i, (r, _))| {
+                (
+                    objects[r.0].symbols[r.1].name,
+                    u64::from(weak_start + i as u32),
+                )
+            })
+            .collect();
+        for r in &symbols {
+            let symbol = &objects[r.0].symbols[r.1];
+            if symbol.kind == 0
+                && symbol.undefined()
+                && values.get(r).is_none()
+                && let Some(&value) = stubs.get(symbol.name)
+            {
+                values.insert(*r, value);
+            }
+        }
+    }
     let tls_id = weak_start + weak_functions.len() as u32;
     let ctors_id = tls_id + u32::from(opts.shared_memory);
     let linker_value = |name: &str| match name {

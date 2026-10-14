@@ -23,7 +23,9 @@ pub struct Context<'ctx, 'a> {
     pub defs: &'ctx bald_wasm_definitions::definitions::Definitions<'a>,
     pub resolution_cache: &'ctx bald_wasm_values::values::FrozenResolution,
     pub weak_start: u32,
-    pub tls_id: u32,
+    /// The end of the weak undefined functions' stubs, which have no table
+    /// slot (see bald-wasm-image-layout).
+    pub weak_end: u32,
     pub signature_stub_ids: &'ctx hashbrown::HashSet<u64>,
     pub synthetic_global_indices: &'ctx hashbrown::HashMap<String, u64>,
 }
@@ -34,7 +36,7 @@ impl Context<'_, '_> {
         })
     }
     pub fn is_stub(&self, value: u64) -> bool {
-        (u64::from(self.weak_start)..u64::from(self.tls_id)).contains(&value)
+        (u64::from(self.weak_start)..u64::from(self.weak_end)).contains(&value)
             || self.signature_stub_ids.contains(&value)
     }
     fn patcher(

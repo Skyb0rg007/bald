@@ -8,7 +8,7 @@ use bald_input_archive::display_name as member;
 use bald_wasm_dso::interface::ExternalKind;
 use bald_wasm_resolution::link::function_type_index;
 use bald_wasm_select::select::{add_export, function_signature_is};
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct ImportsInputs<'ctx, 'a> {
@@ -690,6 +690,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     for (r, index) in synthetic_refs {
         values.insert(r, u64::from(global_imports.len() as u32 + index));
     }
+    if !weak_functions.is_empty() {
+        weak_functions = order_stubs(&objects, weak_functions);
+    }
     timer.phase("wasm-imports");
     Ok(Imports {
         active,
@@ -715,6 +718,33 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         want_ctors,
         weak_functions,
     })
+}
+
+/// Like wasm-ld, gives each missing function one stub, standing for all
+/// its references (bald-wasm-memory-values gives the rest its value), and
+/// takes any strong reference as making it strong: its address is then a
+/// table slot rather than null. Strong stubs follow the weak ones, so
+/// those that need no slot stay one range, and stand for a strong
+/// reference.
+fn order_stubs(
+    objects: &[bald_wasm_object::object::Object<'_>],
+    references: Vec<((usize, usize), u32)>,
+) -> Vec<((usize, usize), u32)> {
+    let symbol = |r: (usize, usize)| &objects[r.0].symbols[r.1];
+    let strong: HashSet<&str> = references
+        .iter()
+        .filter(|(r, _)| !symbol(*r).weak())
+        .map(|(r, _)| symbol(*r).name)
+        .collect();
+    let mut seen = HashSet::new();
+    let (strong, weak): (Vec<_>, Vec<_>) = references
+        .into_iter()
+        .filter(|(r, _)| {
+            let s = symbol(*r);
+            (!s.weak() || !strong.contains(s.name)) && seen.insert(s.name)
+        })
+        .partition(|(r, _)| !symbol(*r).weak());
+    weak.into_iter().chain(strong).collect()
 }
 
 /// The import module and explicit import name of each undefined function,

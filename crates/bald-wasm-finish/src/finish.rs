@@ -158,9 +158,16 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     *name = Cow::Borrowed("main");
                 }
             }
+            // wasm-ld names the stub of an ignored strong reference
+            // undefined_stub, not after the symbol (it shares one per
+            // signature).
             for (index, (r, _)) in weak_functions.iter().enumerate() {
-                names[weak_start as usize + index] =
-                    Some(format!("undefined_weak:{}", objects[r.0].symbols[r.1].name).into());
+                let symbol = &objects[r.0].symbols[r.1];
+                names[weak_start as usize + index] = Some(if symbol.weak() {
+                    format!("undefined_weak:{}", symbol.name).into()
+                } else {
+                    Cow::Borrowed("undefined_stub")
+                });
             }
             if opts.shared_memory {
                 names[tls_id as usize] = Some("__wasm_init_tls".into());
