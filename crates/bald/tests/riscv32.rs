@@ -643,7 +643,16 @@ fn dynamic_executable_plt_and_tls() {
     let lib = t.cc("lib", LIB_C, target, &["-fPIC"]);
     let libc = t.tls_libc(target);
     let so = t.bald_ok(&["-shared", "-soname", "libt.so"], &[lib, libc], "libt.so");
-    let interp = ["-dynamic-linker", "/lib/ld-linux-riscv32-ilp32d.so.1"];
+    // libt.so needs libc.so, which GNU ld finds through -rpath-link, not
+    // beside libt.so.
+    let dir = t.path("");
+    let dir = dir.to_str().unwrap();
+    let interp = [
+        "-dynamic-linker",
+        "/lib/ld-linux-riscv32-ilp32d.so.1",
+        "-rpath-link",
+        dir,
+    ];
     let app = t.cc("app", APP_C, target, &["-fno-pic"]);
     let exe = t.bald_ok(&interp, &[app, so.clone()], "app");
     let app_pie = t.cc("app-pie", APP_C, target, &["-fPIE"]);
