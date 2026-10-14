@@ -171,10 +171,10 @@ pub fn check_shlib_undefined<'link>(
         }) || providers.iter().any(|d| d.defs.contains_key(name))
     };
     // A reference that asks for a version wants a definition of that
-    // version: a library's, or an object's `.symver` one. Run as GNU ld
-    // nothing else answers it, not even the object's plain definition
-    // (`undefined reference to `lfun@V2'`); ld.lld takes any of the link's
-    // own definitions, as for a plain reference.
+    // version: a library's, or an object's `.symver` one. Nothing else
+    // answers it, not even the object's plain definition or one a version
+    // script versions (`undefined reference to `lfun@V2'`), in GNU ld and
+    // LLD 23 alike.
     let regular = |def: &resolve::Definition| {
         matches!(
             def,
@@ -189,7 +189,7 @@ pub fn check_shlib_undefined<'link>(
         let default = |dso: &&&bald_dynamic::SharedObject| {
             (dso.defs.get(name)).is_some_and(|symbol| symbol.version == Some(version))
         };
-        if providers.iter().any(|dso| default(&dso)) || (lld && defined(name)) {
+        if providers.iter().any(|dso| default(&dso)) {
             return None;
         }
         let key = [name, b"@", version].concat();
@@ -205,8 +205,13 @@ pub fn check_shlib_undefined<'link>(
                 continue;
             }
             match version {
+                // LLD 23 reads a version only from a library on the line
+                // named as `.gnu.version_r` names it, and checks nothing
+                // else: the reference may bind to any `name` at run time.
+                Some(version)
+                    if lld && !dsos.iter().any(|d| d.soname.as_bytes() == version.file) => {}
                 Some(version) => {
-                    if let Some(key) = versioned(name, version) {
+                    if let Some(key) = versioned(name, version.name) {
                         open.push((key.into(), &dso.name));
                     }
                 }

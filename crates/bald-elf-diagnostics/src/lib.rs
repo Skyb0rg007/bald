@@ -139,7 +139,7 @@ pub fn check<'link>(
         input_context,
         diagnostics,
         post_layout.shared_objects,
-        (dsos, needed),
+        (files, dsos, needed),
         resolution,
         layout.dynamic,
     )?;
@@ -289,12 +289,21 @@ fn check_shared_objects<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &Diagnostics,
     options: SharedObjectOptions<'_>,
-    (dsos, needed): (&[SharedObject<'link>], &NeededLibraries<'link>),
+    (files, dsos, needed): (
+        &[FileRef<'link>],
+        &[SharedObject<'link>],
+        &NeededLibraries<'link>,
+    ),
     resolution: &Resolution<'link>,
     dynamic: Option<&DynInfo>,
 ) -> Result<()> {
     if !options.check_undefined || dsos.is_empty() {
         return Ok(());
+    }
+    if options.ld_lld
+        && let Some(dynamic) = dynamic
+    {
+        check_non_exported(diagnostics, files, dsos, resolution, dynamic, options.warn)?;
     }
     let retained: rustc_hash::FxHashSet<&[u8]> = dynamic
         .into_iter()
@@ -310,11 +319,10 @@ fn check_shared_objects<'link>(
         })
         .collect();
     // GNU ld keeps those and, transitively, what it loaded for them; it
-    // warns of an entry one of those needs that it could not find.
+    // warns of an entry one of those needs that it could not find. LLD 23
+    // checks every library on the line, an --as-needed one it drops too.
     let kept: Vec<&SharedObject<'link>> = if options.ld_lld {
-        (dsos.iter())
-            .filter(|dso| retained.contains(dso.soname.as_bytes()))
-            .collect()
+        dsos.iter().collect()
     } else {
         let kept = closure(
             dsos,
@@ -340,6 +348,58 @@ fn check_shared_objects<'link>(
         options.gc_sections,
         options.warn,
     )
+}
+
+/// ld.lld's check of what the libraries on the line reference, kept or
+/// dropped: a strong, unversioned reference no library defines must not
+/// bind to a definition the executable keeps out of `.dynsym` (hidden,
+/// internal, `local:` in the version script, or --exclude-libs).
+fn check_non_exported(
+    diagnostics: &Diagnostics,
+    files: &[FileRef<'_>],
+    dsos: &[SharedObject<'_>],
+    resolution: &Resolution<'_>,
+    dynamic: &DynInfo,
+    warn: bool,
+) -> Result<()> {
+    use bald_resolve_types::Definition;
+    let exports: rustc_hash::FxHashSet<_> = dynamic.metadata.exports.iter().copied().collect();
+    let mut found = Vec::new();
+    for dso in dsos {
+        for reference in &dso.refs {
+            if reference.kind != bald_dynamic::DsoRefKind::Strong
+                || reference.versioned
+                || dsos
+                    .iter()
+                    .any(|other| other.defs.contains_key(reference.name))
+            {
+                continue;
+            }
+            let Some(gidx) = resolution.lookup_idx(reference.name) else {
+                continue;
+            };
+            let file = match resolution.globals[gidx.index()].def {
+                Definition::Section(r) => &files[r.file.index()],
+                _ => continue,
+            };
+            // A `.symver` default exports another spelling of the name.
+            if !exports.contains(&gidx) && !file.versioned_globals {
+                found.push(format!(
+                    "non-exported symbol '{}' in '{}' is referenced by DSO '{}'",
+                    diagnostics.symbol(reference.name),
+                    file.name,
+                    dso.name
+                ));
+            }
+        }
+    }
+    if warn || found.is_empty() {
+        for text in found {
+            diagnostics.warn(format_args!("{text}"));
+        }
+        return Ok(());
+    }
+    anyhow::bail!("{}", diagnostics.apply_error_limit(found).join("\n"));
 }
 
 fn check_cross_references<'link>(

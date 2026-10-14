@@ -8,15 +8,16 @@ use bald_layout_dyn_scan::ScanPrepareOptions;
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashSet;
 
-/// A shared library's strong reference that no shared library answers
-/// cannot bind to what --exclude-libs keeps out of an executable's .dynsym:
-/// lld refuses the link (GNU ld too, even under --allow-shlib-undefined)
-/// rather than leave the loader to fail. Nor can it bind to a hidden or
-/// internal definition: GNU ld refuses that whatever the options, and lld
-/// links a program the loader rejects. Only a library the output depends
+/// Run as GNU ld, a shared library's strong reference that no shared
+/// library answers cannot bind to what --exclude-libs keeps out of an
+/// executable's .dynsym: the link is refused (in lld's words; GNU ld
+/// refuses it even under --allow-shlib-undefined) rather than leave the
+/// loader to fail. Nor can it bind to a hidden or internal definition: GNU
+/// ld refuses that whatever the options. Only a library the output depends
 /// on counts: an --as-needed one the link drops takes its references with
-/// it, in both. `used_dsos` holds the --as-needed libraries kept. GNU ld
-/// counts a library it loads for a kept one's DT_NEEDED too.
+/// it. `used_dsos` holds the --as-needed libraries kept. GNU ld counts a
+/// library it loads for a kept one's DT_NEEDED too. Run as ld.lld, the
+/// post-layout library check refuses both, as lld does.
 pub fn check_excluded_references(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -26,12 +27,11 @@ pub fn check_excluded_references(
 ) -> Result<()> {
     let exclude_libs = opts.exclude_libs;
     let check_excluded = !opts.allow_shlib_undefined && !exclude_libs.is_empty();
-    let check_hidden = !opts.lld_exports;
-    if opts.shared || !(check_excluded || check_hidden) {
+    if opts.shared || opts.lld_exports {
         return Ok(());
     }
     let needed = opts.needed;
-    let kept = bald_layout_dyn_common::kept_libraries(dsos, used_dsos, needed, opts.lld_exports);
+    let kept = bald_layout_dyn_common::kept_libraries(dsos, used_dsos, needed, false);
     let defined_by_library = |name: &[u8]| {
         (dsos.iter().chain(&needed.libraries)).any(|other| other.defs.contains_key(name))
     };
@@ -50,8 +50,7 @@ pub fn check_excluded_references(
             // GNU ld's "hidden symbol `cb' in main.o is referenced by DSO";
             // a reference asking for a version names another symbol, and
             // what --exclude-libs hides is the check below.
-            if check_hidden
-                && !reference.versioned
+            if !reference.versioned
                 && let Definition::Section(r) = g.def
                 && matches!(g.visibility(), 1 | 2)
                 && !excluded(&&files[r.file.index()])

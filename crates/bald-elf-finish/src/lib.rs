@@ -674,7 +674,12 @@ pub fn finish_link_expanded<'link>(
                     rpath_link: &args.elf.dynamic.rpath_link,
                     rpath: &args.common.rpath,
                     gc_sections: args.elf.layout.gc_sections,
-                    warn: args.elf.linking.undef_action == bald_args_elf::UndefAction::Warn,
+                    // ld.lld only warns under --noinhibit-exec too.
+                    warn: match args.elf.linking.undef_action {
+                        bald_args_elf::UndefAction::Warn => true,
+                        bald_args_elf::UndefAction::ReportOnly => args.elf.linking.ld_lld,
+                        bald_args_elf::UndefAction::Fail => false,
+                    },
                     ld_lld: args.elf.linking.ld_lld,
                 },
                 no_cross_refs: &args.elf.linking.no_cross_refs,

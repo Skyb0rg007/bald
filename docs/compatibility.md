@@ -319,15 +319,21 @@ their own sections below.
   static PIE honours it.
 - An executable exports a definition a linked shared library defines or
   references, through the version script as any export: the script's node
-  versions it and `local:` keeps it out (as in lld; GNU ld refuses a
-  `local:` one a library references). A library's reference to a
-  definition `--exclude-libs` hides is an error unless
-  `--allow-shlib-undefined` (as in lld; GNU ld refuses it either way); an
-  `--as-needed` library the link drops counts for neither. An executable's
-  hidden or internal definition a kept library references is an error
-  whatever `--allow-shlib-undefined` says (`hidden symbol `cb' in main.o
-  is referenced by DSO`), as in GNU ld; lld links a program the loader
-  then rejects, and so does bald run as ld.lld. Run as ld.lld,
+  versions it and `local:` keeps it out (GNU ld refuses a `local:` one a
+  library references). A library's reference to a definition
+  `--exclude-libs` hides is an error unless `--allow-shlib-undefined`
+  (GNU ld refuses it either way); an `--as-needed` library the link drops
+  counts for neither. An executable's hidden or internal definition a kept
+  library references is an error whatever `--allow-shlib-undefined` says
+  (`hidden symbol `cb' in main.o is referenced by DSO`), as in GNU ld. Run
+  as ld.lld, bald follows LLD 23: wherever it checks shared libraries'
+  undefined references (see below), a strong, unversioned reference that
+  no library on the line defines and that binds to a definition the
+  output keeps out of `.dynsym` (hidden, internal, `local:`, or
+  `--exclude-libs`) is reported as `non-exported symbol 'cb' in 'main.o'
+  is referenced by DSO 'libl.so'`, for every library on the line, a
+  dropped `--as-needed` one too, and only a warning under
+  `--warn-unresolved-symbols` or `--noinhibit-exec`. Run as ld.lld,
   bald exports what a dropped library defines or references too, as lld
   does. For exports, a library on the line that a kept one names in
   DT_NEEDED counts as kept, as in GNU ld.
@@ -478,8 +484,11 @@ their own sections below.
   for a version (`lfun@V2`) wants a definition of that version, a
   library's or an object's `.symver` one: as in GNU ld, an unversioned or
   other-version definition is reported (`undefined reference to
-  `lfun@V2'`), and so is the program's plain definition, which ld.lld
-  takes. Run as ld.lld, the check
+  `lfun@V2'`), and so is the program's plain definition. Run as ld.lld,
+  bald checks such a reference, as LLD 23 does, only when the library its
+  version comes from is on the line. Run as ld.lld, the check covers
+  every library on the line, a dropped `--as-needed` one too, as LLD 23
+  does, warns rather than fails under `--noinhibit-exec`, and
   follows DT_NEEDED chains including `$ORIGIN` itself and, as lld does,
   reports nothing for a library whose dependencies are not all found. A name `-u` leaves undefined is not
   reported against a library that needs it (except under `--gc-sections`),

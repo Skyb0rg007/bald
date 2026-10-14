@@ -60,6 +60,14 @@ impl DsoSym<'_> {
     }
 }
 
+/// A version an undefined reference asks for, and the library its
+/// `.gnu.version_r` entry names (`vn_file`).
+#[derive(Clone, Copy)]
+pub struct NeededVersion<'link> {
+    pub name: &'link [u8],
+    pub file: &'link [u8],
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DsoRefKind {
     Strong,
@@ -89,8 +97,8 @@ pub struct SharedObject<'link> {
     /// The undefined dynsym names this library needs someone to define: a
     /// weak reference is allowed to stay unbound, a strong one is what
     /// `--no-allow-shlib-undefined` reports. Each with the version it asks
-    /// for (`.gnu.version_r`), if any.
-    pub strong_undefs: Vec<(&'link [u8], Option<&'link [u8]>)>,
+    /// for (`.gnu.version_r`), if any, and the library that version names.
+    pub strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)>,
     /// This library's own DT_NEEDED entries and DT_RUNPATH (else DT_RPATH)
     /// directories, used to follow its dependency chain.
     pub needed: Vec<&'link [u8]>,
@@ -225,9 +233,9 @@ impl<'link> SharedObject<'link> {
             .with_context(|| format!("{name}: bad section headers"))?;
 
         let mut defs: FxHashMap<&'link [u8], &'link DsoSym<'link>> = FxHashMap::default();
-        let mut strong_undefs: Vec<(&'link [u8], Option<&'link [u8]>)> = Vec::new();
+        let mut strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)> = Vec::new();
         // The versions references ask for, read once one does.
-        let mut verneed_names: Option<FxHashMap<u16, &'link [u8]>> = None;
+        let mut verneed_names: Option<FxHashMap<u16, NeededVersion<'link>>> = None;
         let mut needed: Vec<&'link [u8]> = Vec::new();
         let (mut runpath, mut rpath): (Vec<&'link [u8]>, Vec<&'link [u8]>) = Default::default();
         let mut refs: Vec<DsoRef<'link>> = Vec::new();
@@ -648,9 +656,12 @@ fn parse_verdef<'link>(
 }
 
 /// A DSO's .gnu.version_r as a map from version index (`vna_other`) to the
-/// version name a reference asks for. A malformed table yields what was
+/// version a reference asks for and its library. A malformed table yields what was
 /// read before the damage: the versions only sharpen a diagnostic.
-fn parse_verneed<'link>(data: &'link [u8], sections: &'link [Shdr]) -> FxHashMap<u16, &'link [u8]> {
+fn parse_verneed<'link>(
+    data: &'link [u8],
+    sections: &'link [Shdr],
+) -> FxHashMap<u16, NeededVersion<'link>> {
     let mut names = FxHashMap::default();
     let Some(header) = sections.iter().find(|s| s.sh_type == SHT_GNU_VERNEED) else {
         return names;
@@ -673,8 +684,12 @@ fn parse_verneed<'link>(data: &'link [u8], sections: &'link [Shdr]) -> FxHashMap
             let Ok(&[vernaux]) = cast_slice::<Vernaux>(data, aux, 1, "vernaux") else {
                 break;
             };
-            if let Some(version) = c_str(strtab, u64::from(vernaux.vna_name)) {
-                names.insert(vernaux.vna_other & !VERSYM_HIDDEN, version);
+            if let Some(name) = c_str(strtab, u64::from(vernaux.vna_name)) {
+                let file = c_str(strtab, u64::from(verneed.vn_file)).unwrap_or_default();
+                names.insert(
+                    vernaux.vna_other & !VERSYM_HIDDEN,
+                    NeededVersion { name, file },
+                );
             }
             if vernaux.vna_next == 0 {
                 break;

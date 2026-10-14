@@ -717,7 +717,9 @@ fn a_dropped_librarys_entries_do_not_decide_a_kept_ones() {
 /// `--no-allow-shlib-undefined` wants a definition of that version, from a
 /// library on the line or loaded for DT_NEEDED, or an object's `.symver`
 /// one. An unversioned libl.so, one that defines only another version, or
-/// the program's own plain definition does not answer it.
+/// the program's own plain definition does not answer it. LLD 23 checks
+/// the reference only when libl.so itself is on the line, the program's
+/// own definition included.
 #[test]
 fn a_versioned_reference_needs_a_definition_of_its_version() {
     if skip() {
@@ -755,18 +757,34 @@ fn a_versioned_reference_needs_a_definition_of_its_version() {
          __asm__(\".symver lfun_v2,lfun@V2\");\nint main(void) { return afun(); }\n",
     )
     .unwrap();
-    // (source, where libl.so comes from, whether the link succeeds)
-    let cases: [(&str, &[&str], bool); 7] = [
-        ("main.c", &["-Wl,-rpath-link,v2"], true),
-        ("main.c", &["-Wl,-rpath-link,v1"], false),
-        ("main.c", &["-Wl,-rpath-link,plain"], false),
-        ("main.c", &["-Lv2", "-ll"], true),
-        ("main.c", &["-Lv1", "-ll"], false),
-        ("own.c", &["-Wl,-rpath-link,v1"], false),
-        ("symver.c", &["-Wl,-rpath-link,v1"], true),
+    // (source, where libl.so comes from, whether GNU ld and LLD link)
+    let cases: [(&str, &[&str], bool, bool); 10] = [
+        ("main.c", &["-Wl,-rpath-link,v2"], true, true),
+        ("main.c", &["-Wl,-rpath-link,v1"], false, true),
+        ("main.c", &["-Wl,-rpath-link,plain"], false, true),
+        ("main.c", &["-Lv2", "-ll"], true, true),
+        ("main.c", &["-Lv1", "-ll"], false, false),
+        ("main.c", &["-Lplain", "-ll"], false, false),
+        ("own.c", &["-Wl,-rpath-link,v1"], false, true),
+        ("own.c", &["-Lv1", "-ll"], false, false),
+        ("symver.c", &["-Wl,-rpath-link,v1"], true, true),
+        ("symver.c", &["-Lv1", "-ll"], true, true),
     ];
+    for (source, flags, _, links) in cases {
+        for linker in [Linker::BaldLld, Linker::Lld] {
+            let mut args = vec![source, "-o", "out", "-Ldep", "-la"];
+            args.extend(flags);
+            let out = link(&t, linker, &args, &[]);
+            assert_eq!(
+                out.status.success(),
+                links,
+                "{linker:?} {source} {flags:?}: {}",
+                stderr(&out)
+            );
+        }
+    }
     for linker in gnu_linkers() {
-        for (source, flags, links) in cases {
+        for (source, flags, links, _) in cases {
             let mut args = vec![source, "-o", "out", "-Ldep", "-la"];
             args.extend(flags);
             let out = link(&t, linker, &args, &[]);
@@ -790,8 +808,11 @@ fn a_versioned_reference_needs_a_definition_of_its_version() {
 /// A hidden definition cannot answer a shared library's reference: GNU ld
 /// refuses the executable whatever `--allow-shlib-undefined` says, for a
 /// library on the line or one loaded for DT_NEEDED, but not for one the
-/// link drops or for a shared output. ld.lld links (the program then fails
-/// to start), and so does bald run as ld.lld.
+/// link drops or for a shared output. LLD 23 refuses it as it checks
+/// shared libraries' references: not under `--allow-shlib-undefined` or
+/// for a shared output unless asked, only a warning under
+/// `--warn-unresolved-symbols`, for every library on the line, a dropped
+/// one too, and none it does not load. So does bald run as ld.lld.
 #[test]
 fn a_hidden_definition_a_library_references_is_refused() {
     if skip() {
@@ -817,20 +838,54 @@ fn a_hidden_definition_a_library_references_is_refused() {
          int main(void) { return cb(); }\n",
     )
     .unwrap();
-    // (link flags, whether GNU ld refuses)
-    let cases: [(&[&str], bool); 6] = [
-        (&["hidden.c", "-Ldep", "-ll"], true),
+    // (link flags, whether GNU ld refuses, whether LLD does)
+    let cases: [(&[&str], bool, bool); 8] = [
+        (&["hidden.c", "-Ldep", "-ll"], true, true),
         (
             &["hidden.c", "-Ldep", "-ll", "-Wl,--allow-shlib-undefined"],
             true,
+            false,
         ),
-        (&["chain.c", "-Ldep", "-la", "-Wl,-rpath-link,dep"], true),
-        (&["unused.c", "-Wl,--as-needed", "-Ldep", "-ll"], false),
-        (&["unused.c", "-Wl,--no-as-needed", "-Ldep", "-ll"], true),
-        (&["-shared", "-fPIC", "hidden.c", "-Ldep", "-ll"], false),
+        (
+            &["hidden.c", "-Ldep", "-ll", "-Wl,--warn-unresolved-symbols"],
+            true,
+            false,
+        ),
+        (
+            &["chain.c", "-Ldep", "-la", "-Wl,-rpath-link,dep"],
+            true,
+            false,
+        ),
+        (
+            &["unused.c", "-Wl,--as-needed", "-Ldep", "-ll"],
+            false,
+            true,
+        ),
+        (
+            &["unused.c", "-Wl,--no-as-needed", "-Ldep", "-ll"],
+            true,
+            true,
+        ),
+        (
+            &["-shared", "-fPIC", "hidden.c", "-Ldep", "-ll"],
+            false,
+            false,
+        ),
+        (
+            &[
+                "-shared",
+                "-fPIC",
+                "hidden.c",
+                "-Ldep",
+                "-ll",
+                "-Wl,--no-allow-shlib-undefined",
+            ],
+            false,
+            true,
+        ),
     ];
     for linker in gnu_linkers() {
-        for (flags, refused) in cases {
+        for (flags, refused, _) in cases {
             let mut args = flags.to_vec();
             args.extend(["-o", "out"]);
             let out = link(&t, linker, &args, &[]);
@@ -852,13 +907,33 @@ fn a_hidden_definition_a_library_references_is_refused() {
             }
         }
     }
-    let mut lld = vec![Linker::BaldLld];
-    if installed("ld.lld") {
-        lld.push(Linker::Lld);
-    }
-    for linker in lld {
-        let out = link(&t, linker, &["hidden.c", "-o", "out", "-Ldep", "-ll"], &[]);
-        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+    let lld_cases = cases.iter().map(|&(flags, _, refused)| (flags, refused));
+    for (flags, refused) in lld_cases {
+        for linker in [Linker::BaldLld, Linker::Lld] {
+            let mut args = flags.to_vec();
+            args.extend(["-o", "out"]);
+            let out = link(&t, linker, &args, &[]);
+            assert_eq!(
+                !out.status.success(),
+                refused,
+                "{linker:?} {flags:?}: {}",
+                stderr(&out)
+            );
+            let lines = diagnostic_lines(&out, "non-exported symbol");
+            let warned = flags.contains(&"-Wl,--warn-unresolved-symbols");
+            assert_eq!(
+                lines.len(),
+                usize::from(refused || warned),
+                "{linker:?} {flags:?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .all(|line| line.starts_with("non-exported symbol 'cb' in '")
+                        && line.ends_with("' is referenced by DSO 'dep/libl.so'")),
+                "{linker:?} {flags:?}: {lines:?}"
+            );
+        }
     }
 }
 
