@@ -4173,6 +4173,14 @@ delta:
                         'int result(void) { return (&value ? value : 0)+(ptr ? *ptr : 0); }', '-fPIC')
         self.compare([weak], ['--export=result','--unresolved-symbols=import-dynamic','--import-memory'],
                      '(e.__wasm_apply_data_relocs(), e.result())',42,imports)
+        # The module still describes itself to the loader in dylink.0,
+        # weak import included.
+        dylink = {}
+        for linker in (BINARY, LLD):
+            out = self.link([weak], '--export=result', '--unresolved-symbols=import-dynamic', '--import-memory', linker=linker)
+            dylink[linker] = [p for k, p in wasm_sections(out.read_bytes()) if k == 0 and p[1:9] == b'dylink.0']
+        self.assertEqual(len(dylink[BINARY]), 1)
+        self.assertEqual(dylink[BINARY], dylink[LLD])
 
     def test_explicit_export_resolves_first_function_alias(self):
         # Both aliases name function zero. The first is weak and resolves to a

@@ -91,7 +91,9 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     } = input;
     let mut output = b"\0asm\x01\0\0\0".to_vec();
     let mut p = vec![];
-    if opts.pic() {
+    // Like wasm-ld, a non-PIC link that leaves symbols to the loader still
+    // describes itself to it, with no relocatable memory of its own.
+    if opts.pic() || opts.import_dynamic {
         let alignment = data
             .iter()
             .map(|&(oi, di)| objects[oi].data[di].alignment())
@@ -106,14 +108,19 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
             .max()
             .unwrap_or(0);
         let mut info = vec![];
+        let (memory_size, table_entries) = if opts.pic() {
+            (data_end, table_size)
+        } else {
+            (0, table_size.saturating_sub(opts.table_base))
+        };
         uint(
             &mut info,
-            data_end
+            memory_size
                 .try_into()
                 .context("dynamic memory exceeds dylink.0 size limit")?,
         );
         uint(&mut info, alignment);
-        uint(&mut info, table_size.try_into()?);
+        uint(&mut info, table_entries.try_into()?);
         uint(&mut info, 0);
         name(&mut p, "dylink.0");
         p.push(1);
@@ -158,7 +165,8 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
             if !sym.weak() || !sym.undefined() {
                 continue;
             }
-            if sym.kind == 0 {
+            // A non-PIC link stubs weak undefined functions instead.
+            if sym.kind == 0 && opts.pic() {
                 let import = &objects[r.0].imports[sym.index as usize];
                 weak.insert((import.module, import.name));
             }
