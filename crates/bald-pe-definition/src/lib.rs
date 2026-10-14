@@ -248,6 +248,13 @@ fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
                 "{source}:{line}: unsupported export attribute `{option}`"
             )));
         }
+        // `@ 7`, the ordinal apart from its `@`, is `@7`.
+        let spaced = match (option, tokens.get(at + 1).and_then(Token::word)) {
+            ("@", Some((number, false))) => Some(format!("@{number}")),
+            _ => None,
+        };
+        let option = spaced.as_deref().unwrap_or(option);
+        at += usize::from(spaced.is_some());
         if let Some(number) = option.strip_prefix('@') {
             let parsed = number
                 .parse::<u16>()
@@ -495,6 +502,9 @@ mod tests {
         let parsed =
             parse_module_definition("api.def", "\u{feff}EXPORTS answer @1\n".as_bytes()).unwrap();
         assert_eq!(parsed.exports, ["answer,@1"]);
+        // As lld-link reads it, an ordinal may stand apart from its `@`.
+        let parsed = parse_module_definition("api.def", b"EXPORTS\nanswer @ 2 NONAME\n").unwrap();
+        assert_eq!(parsed.exports, ["answer,@2,NONAME"]);
         assert_eq!(
             parse_module_definition("api.def", b"STACKSIZE 4096\n")
                 .unwrap()
