@@ -72,6 +72,9 @@ pub struct DynamicOutputOptions<'a> {
     pub ibt_plt: bool,
     /// `-z pac-plt`: AArch64 PLT entries authenticate their target.
     pub pac_plt: bool,
+    /// `-z retpolineplt`: x86 PLT and `.iplt` stubs branch through a
+    /// retpoline; it outranks `ibt_plt`, as in lld.
+    pub retpoline_plt: bool,
     pub spare_dynamic_tags: u64,
     /// `--section-start`/`-T` places a section by hand.
     pub placed_sections: bool,
@@ -359,7 +362,13 @@ pub fn build_dynamic_shape(
             opts.output,
         )
     });
-    let ifunc_sections = configure_ifunc_sections(outsecs, &iplt, ifunc_routing, opts.output.arch);
+    let ifunc_sections = configure_ifunc_sections(
+        outsecs,
+        &iplt,
+        ifunc_routing,
+        opts.output.arch,
+        opts.output.retpoline_plt,
+    );
     // SPARC code reaches its GOT with a `sethi`/`add` of the distance from
     // the PC, which `sethi` zero-extends: the GOT must lie above the code,
     // with the writable data, even in a static image. So it does wherever

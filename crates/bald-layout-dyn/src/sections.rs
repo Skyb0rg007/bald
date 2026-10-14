@@ -126,6 +126,8 @@ pub(super) fn configure_dynamic_sections(
             pads: opts.ibt_plt,
             pac: opts.pac_plt,
             arm_long: opts.arm_long_plt,
+            retpoline: opts.retpoline_plt,
+            bind_now: opts.bind_now,
         },
     );
     let reserved_got_plt = if plt.sections.is_none()

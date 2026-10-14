@@ -17,6 +17,7 @@ use bald_layout_types::OutputRelocationSection;
 use bald_output_apply_util::write32;
 use bald_output_build::DebugBlob;
 use bald_output_bytes::copy_bytes;
+use bald_x86_retpoline::{write_i386_iplt_stub, write_x86_64_iplt_stub};
 
 #[derive(Clone, Copy)]
 pub struct IpltLayout<'a> {
@@ -276,6 +277,20 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             write32(out, stub + 8, 0xe59c_f000); // ldr pc, [ip]
             let literal = slot_addr.wrapping_sub(stub_addr + 12) as u32;
             bald_elf_byteorder::write(out, stub + 12, 4, layout.arch.big_endian(), literal.into());
+        } else if sections.retpoline {
+            // `-z retpolineplt`: through the thunk past the stubs.
+            let thunk = iplt.addr + layout.resolvers.len() as u64 * 16;
+            let (code, ibt) = (&mut out[stub..], layout.ibt);
+            if layout.arch == Arch::X86 {
+                let slot = if layout.pic {
+                    slot_addr - layout.got_base
+                } else {
+                    slot_addr
+                };
+                write_i386_iplt_stub(code, ibt, layout.pic, [stub_addr, slot, thunk]);
+            } else {
+                write_x86_64_iplt_stub(code, ibt, [stub_addr, slot_addr, thunk]);
+            }
         } else if layout.arch == Arch::X86 {
             // i386 has no PC-relative addressing: the stub names
             // its slot outright in an absolute image, and reaches
@@ -338,6 +353,13 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 }
             }
         }
+    }
+    if sections.retpoline {
+        let thunk = iplt.offset + layout.resolvers.len() as u64 * 16;
+        bald_x86_retpoline::write_iplt_thunk(
+            &mut out[thunk as usize..],
+            layout.arch == Arch::X86_64,
+        );
     }
     Ok(())
 }

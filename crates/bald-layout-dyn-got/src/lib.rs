@@ -50,6 +50,7 @@ pub fn configure_ifunc_sections(
     iplt: &IpltTable,
     routing: IfuncRouting,
     arch: Arch,
+    retpoline: bool,
 ) -> Option<IfuncSections> {
     if iplt.keys.is_empty() {
         return None;
@@ -67,6 +68,10 @@ pub fn configure_ifunc_sections(
         // SPARC's canonical stubs call bodies placed after them.
         Arch::Sparc64 => bald_elf_sparc64::iplt_size(count),
         Arch::Ppc32 => count * bald_elf_ppc32::PLT_ENTRY_SIZE,
+        // `-z retpolineplt`: the stubs jump to a thunk after them.
+        Arch::X86_64 | Arch::X86 if retpoline => {
+            count * IPLT_ENTRY_SIZE + bald_x86_retpoline::IPLT_THUNK_SIZE
+        }
         _ => count * IPLT_ENTRY_SIZE,
     };
 
@@ -99,6 +104,7 @@ pub fn configure_ifunc_sections(
         iplt: iplt_section,
         igot: igot_section,
         rela_iplt,
+        retpoline: retpoline && matches!(arch, Arch::X86_64 | Arch::X86),
     })
 }
 

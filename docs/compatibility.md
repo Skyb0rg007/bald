@@ -160,7 +160,8 @@ their own sections below.
   merged as in GNU ld: one table whose FDEs, those of the functions the link
   keeps (after `--gc-sections` and ICF), are sorted by address and relative
   to the section, with `PT_GNU_SFRAME`. The x86-64 `.plt` gets GNU ld's
-  FDEs: one for its header, and one whose FREs repeat for every entry. `-r` and linker-script links keep
+  FDEs: one for its header, and one whose FREs repeat for every entry
+  (none for a `-z retpolineplt` PLT, which GNU ld cannot write). `-r` and linker-script links keep
   the input tables concatenated; a final link merges a `-r` output's tables.
   Inputs that do not parse stay concatenated with a warning. An edit that
   changes an object's table relinks in full rather than patching.
@@ -403,6 +404,21 @@ their own sections below.
   `-z rewrite-endbr` (x86-64 and aarch64) turns `endbr64`/`bti c` into NOP at
   the head of global functions only called directly (not address-taken,
   exported, loader-entered or veneer-entered).
+- `-z retpolineplt` (lld's Spectre v2 mitigation, x86-64 and i386; ignored
+  elsewhere, as in lld) writes lld 18's retpoline PLT byte for byte: x86-64's
+  48-byte header and 32-byte lazy entries (`mov slot(%rip),%r11; call
+  thunk`, lazy slots at the entry's `push`), its `-z now` form (32-byte
+  thunk header, 16-byte entries, slots left zero), and i386's PIC (`%ebx`)
+  and absolute forms, which always bind lazily. IFUNC stubs (bald's `.iplt`,
+  not lld's) load their slot into `%r11` (i386: `push %eax`, load into
+  `%eax`) and jump to a 32-byte retpoline thunk after the stubs, keeping
+  their `endbr` in an IBT output. It outranks the IBT PLT (`-z ibtplt`,
+  IBT-marked inputs), as in lld, whose output then keeps the IBT mark;
+  `-z force-ibt` and `-z ibt` are refused with it, as lld refuses
+  `-z force-ibt`, and so is `-z mark-plt`, whose glibc rewriting would put
+  indirect branches back. (lld 18 given IBT-marked inputs also writes an
+  unused all-zero `.plt` and moves the retpoline entries to `.plt.sec`;
+  bald writes the plain retpoline `.plt`.)
 - `-z pack-relative-relocs` sizes `.relr.dyn` as lld does: when its own
   growth moves the sites it encodes so that they need more words, the image
   is laid out again with the larger section, which never shrinks; an encoding
@@ -790,7 +806,7 @@ their own sections below.
   abbreviations are not accepted. Otherwise, as
   getopt allows, short options take joined values (`-uSYM`, `-RPATH`,
   `-aarchive`). An unknown `-z` keyword warns and is ignored (lld's
-  `-z retpolineplt`, `-z rel`, `-z nognustack` and
+  `-z rel`, `-z nognustack` and
   `-z dead-reloc-in-nonalloc=`, which change the output, are refused), and of
   `-shared`, `-pie` and `-no-pie` the last given wins, both as in GNU ld
   (`-shared -no-pie` links a position-dependent executable). As there,

@@ -40,6 +40,7 @@ mod provider_audit;
 mod relocatable;
 mod relro;
 mod relro_matrix;
+mod retpoline;
 mod script_symbols;
 mod size_got32;
 mod symbol_policy;

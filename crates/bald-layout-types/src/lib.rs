@@ -258,6 +258,8 @@ pub struct IfuncSections {
     pub iplt: OutputSectionId,
     pub igot: OutputSectionId,
     pub rela_iplt: Option<OutputSectionId>,
+    /// x86 stubs jump to a retpoline thunk after them (`-z retpolineplt`).
+    pub retpoline: bool,
 }
 
 impl IpltTable {
@@ -292,6 +294,8 @@ pub struct PltSections {
     pub ibt: bool,
     /// AArch64 entries authenticate their target (`-z pac-plt`).
     pub pac: bool,
+    /// x86 entries are lld's `-z retpolineplt` forms.
+    pub retpoline: bool,
 }
 
 impl PltSections {

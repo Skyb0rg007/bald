@@ -5,7 +5,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynsymMap, PltSections};
 use bald_output_apply_util::{write32, write64};
 use bald_output_plt::{
-    PltSymbols, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_loongarch,
+    PltSymbols, put_reloc, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_loongarch,
     write_plt_m68k, write_plt_ppc32, write_plt_riscv64, write_plt_s390x, write_plt_sh4,
     write_plt_sparc64, write_word,
 };
@@ -84,6 +84,11 @@ pub fn write(
             let tables = [plt, got_plt, rela_plt];
             write_plt_aarch64(out, symbols, tables, sections.ibt, sections.pac);
         }
+        Arch::X86_64 | Arch::X86 if sections.retpoline => {
+            write_word(out, arch, got_plt.offset as usize, dynamic_addr);
+            let tables = [plt, got_plt, rela_plt];
+            write_retpoline(out, arch, symbols, tables, pic, sections.entry_size)?;
+        }
         Arch::X86 => {
             // .got.plt[0] = &.dynamic, as on x86-64; [1] and [2] are the
             // loader's.
@@ -128,6 +133,59 @@ pub fn write(
             dynamic_addr,
             layout.mark_plt,
         ),
+    }
+    Ok(())
+}
+
+/// lld's `-z retpolineplt` PLT (see `bald_x86_retpoline`): x86-64's has
+/// 16-byte entries under `-z now`, and i386's reaches `.got.plt` through
+/// %ebx in a PIC image. Each slot's `JUMP_SLOT` record follows, as in the
+/// ordinary forms.
+fn write_retpoline(
+    out: &mut [u8],
+    arch: Arch,
+    symbols: PltSymbols<'_>,
+    [plt, got_plt, rela_plt]: [&OutputSection; 3],
+    pic: bool,
+    entry_size: u64,
+) -> Result<()> {
+    use bald_x86_retpoline::{
+        i386_lazy_slot, plt_geometry, write_i386_entry, write_i386_header, write_x86_64_entry,
+        write_x86_64_header, x86_64_lazy_slot,
+    };
+    let x86_64 = arch == Arch::X86_64;
+    let now = x86_64 && entry_size == 16;
+    let header = plt_geometry(x86_64, now).0;
+    let code = &mut out[plt.offset as usize..];
+    if x86_64 {
+        write_x86_64_header(code, plt.addr, got_plt.addr, now);
+    } else {
+        write_i386_header(code, got_plt.addr, pic);
+    }
+    let word = arch.word_size();
+    let mut at = rela_plt.offset as usize;
+    for (index, &global) in symbols.symbols.iter().enumerate() {
+        let index = index as u64;
+        let offset = header + index * entry_size;
+        let (entry, slot) = (plt.addr + offset, got_plt.addr + (3 + index) * word);
+        let code = &mut out[(plt.offset + offset) as usize..];
+        let lazy = if x86_64 {
+            write_x86_64_entry(code, [plt.addr, entry, slot], index, now);
+            x86_64_lazy_slot(entry, now)
+        } else {
+            let operand = if pic { slot - got_plt.addr } else { slot };
+            // The pushed index is a byte offset into `.rel.plt`.
+            write_i386_entry(code, [plt.addr, entry, operand], index * 8, pic);
+            i386_lazy_slot(entry, pic)
+        };
+        write_word(
+            out,
+            arch,
+            (got_plt.offset + (3 + index) * word) as usize,
+            lazy,
+        );
+        let relocation = symbols.jump_slot(arch, global, slot, 0);
+        put_reloc(out, arch, None, &mut at, relocation)?;
     }
     Ok(())
 }

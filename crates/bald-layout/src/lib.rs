@@ -925,11 +925,10 @@ fn prepare<'link>(
     let jump_sites = jump_sites?;
     (shape.eh_sec, shape.eh_hdr_sec) =
         bald_layout_dyn::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr);
-    // GNU ld describes the x86-64 PLT it writes in `.sframe`.
-    let plt = shape
-        .dyn_info
-        .as_ref()
-        .and_then(|info| info.layout.plt.entries());
+    // GNU ld describes the x86-64 PLT it writes in `.sframe`; none writes
+    // a retpoline one.
+    let plt = (shape.dyn_info.as_ref())
+        .and_then(|info| info.layout.plt.entries().filter(|plt| !plt.retpoline));
     if let (Some(sframe), Some(plt)) = (bin.metadata.sframe.as_mut(), plt)
         && options.scan.arch == bald_elf_types::Arch::X86_64
     {
