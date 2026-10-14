@@ -1,3 +1,7 @@
+//! The PE export table's requests: collected from directives, the command
+//! line and `.def` files, matched to the symbols they export, and given
+//! ordinals.
+
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
@@ -6,17 +10,25 @@ use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_pe_export as export;
 use bald_pe_write_plan::{AssignedExport, ExportRequest, Placement, collect_exports};
 
-use crate::ExportOptions;
 use bald_pe_write_types::{
     StdcallExports, find_mangle, kill_at, msvc_decorated, undecorate_export,
 };
 
-pub(super) struct ExportPlan {
+#[derive(Clone, Copy)]
+pub struct ExportOptions<'a> {
+    pub requests: &'a [String],
+    pub all_symbols: bool,
+    pub filter: bald_pe_write_plan::export_filter::AutoExportFilter<'a>,
+    pub dll_name: &'a str,
+    pub stdcall: bald_pe_write_types::StdcallExports,
+}
+
+pub struct ExportPlan {
     pub requests: Vec<AssignedExport>,
     pub edata: Option<export::Edata>,
 }
 
-pub(super) fn collect(
+pub fn collect(
     objects: &[CoffObject<'_>],
     opts: ExportOptions<'_>,
     i386: bool,
@@ -38,7 +50,7 @@ pub(super) fn collect(
     Ok(requests)
 }
 
-pub(super) fn plan(
+pub fn plan(
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
     commons: &FxHashMap<&[u8], u64>,

@@ -9,11 +9,12 @@ use bald_pe_incremental::incremental;
 use anyhow::{Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
+use bald_pe_write_exports::ExportOptions;
 use bald_pe_write_headers::{
     CoffOptions, HeaderInputs, HeaderOptions, OptionalHeaderOptions, write_headers,
 };
 use bald_pe_write_plan::{LinkOutput, PeOptions};
-use bald_pe_write_prepare::{ExportOptions, PrepareOptions, SyntheticOptions, prepare_timed};
+use bald_pe_write_prepare::{PrepareOptions, SyntheticOptions, prepare_timed};
 
 pub fn link_with_pdb_timed<'a>(
     objects: &'a [CoffObject<'a>],

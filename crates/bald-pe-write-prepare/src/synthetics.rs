@@ -12,7 +12,8 @@ use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{DebugPlan, OutSec, codeview_guid_and_digests};
 use bald_pe_write_types::OutputSectionId;
 
-use crate::{IdataSection, SyntheticOptions, exports::ExportPlan, imports::ImportPlan};
+use crate::{IdataSection, SyntheticOptions, imports::ImportPlan};
+use bald_pe_write_exports::ExportPlan;
 
 use bald_pe_range_thunks::RangeThunks;
 

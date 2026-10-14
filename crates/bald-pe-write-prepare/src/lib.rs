@@ -1,6 +1,5 @@
 //! Input-section planning for the PE image writer.
 
-mod exports;
 mod synthetics;
 
 use anyhow::Result;
@@ -78,17 +77,8 @@ pub struct PrepareOptions<'a> {
     pub force_multiple: bool,
     pub delay_load: &'a [String],
     pub validation: ValidationOptions,
-    pub exports: ExportOptions<'a>,
+    pub exports: bald_pe_write_exports::ExportOptions<'a>,
     pub synthetics: SyntheticOptions<'a>,
-}
-
-#[derive(Clone, Copy)]
-pub struct ExportOptions<'a> {
-    pub requests: &'a [String],
-    pub all_symbols: bool,
-    pub filter: bald_pe_write_plan::export_filter::AutoExportFilter<'a>,
-    pub dll_name: &'a str,
-    pub stdcall: bald_pe_write_types::StdcallExports,
 }
 
 #[derive(Clone, Copy)]
@@ -152,7 +142,7 @@ pub fn prepare_timed<'a>(
     let i386 = opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     // GC and safe ICF must see the same COFF targets as the export table,
     // including decorated names that resolve through weak/alternate aliases.
-    let export_requests = exports::collect(objects, opts.exports, i386)?;
+    let export_requests = bald_pe_write_exports::collect(objects, opts.exports, i386)?;
     let mut sections = plan_sections(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
@@ -190,7 +180,7 @@ pub fn prepare_timed<'a>(
         &symbols.coff_weak_by_source,
     )?;
     phase("pe-import-plan");
-    let exports = exports::plan(
+    let exports = bald_pe_write_exports::plan(
         objects,
         &sections.placements,
         &symbols.common_place,
@@ -234,7 +224,7 @@ pub fn prepare_timed<'a>(
         delay: delay_plan,
         mixed_out: _,
     } = imports;
-    let exports::ExportPlan {
+    let bald_pe_write_exports::ExportPlan {
         requests: export_requests,
         edata: edata_plan,
     } = exports;

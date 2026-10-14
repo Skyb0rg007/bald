@@ -6967,6 +6967,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-write-exports"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-export",
+ "bald-pe-write-plan",
+ "bald-pe-write-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-write-headers"
 version = "0.1.0"
 dependencies = [
@@ -7002,6 +7015,7 @@ dependencies = [
  "bald-pe-map",
  "bald-pe-pdb",
  "bald-pe-section-plan",
+ "bald-pe-write-exports",
  "bald-pe-write-headers",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -7049,6 +7063,7 @@ dependencies = [
  "bald-pe-section-gc",
  "bald-pe-section-icf",
  "bald-pe-section-plan",
+ "bald-pe-write-exports",
  "bald-pe-write-plan",
  "bald-pe-write-reloc",
  "bald-pe-write-sections",
