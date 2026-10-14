@@ -269,7 +269,9 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
             "maximum memory too large, cannot be greater than {max_bytes}"
         );
     }
-    let maximum = if opts.no_growable_memory {
+    // wasm-ld fixes no maximum at zero pages, so --no-growable-memory leaves
+    // a module with no memory of its own (PIC output without data) growable.
+    let maximum = if opts.no_growable_memory && initial != 0 {
         Some(initial)
     } else if let Some(bytes) = opts.max_memory {
         Some(bytes / page)

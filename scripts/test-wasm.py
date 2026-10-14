@@ -2120,6 +2120,11 @@ helper:
             self.assertIn('--max-memory is incompatible with --no-growable-memory', p.stderr, linker)
             out = self.link([obj], '--no-growable-memory', '--initial-memory=131072', linker=linker)
             self.assertEqual(memory_limits(out, False), (1, 2, 2, 16), linker)
+            # A side module without data needs no pages; a zero maximum
+            # would leave it no memory to instantiate with, so none is set.
+            pic = self.obj('fixed_memory_pic', 'int result(void) { return 42; }', '-fPIC')
+            out = self.link([pic], '--experimental-pic', '--shared', '--no-growable-memory', linker=linker)
+            self.assertEqual(memory_limits(out, True)[:2], (0, 0), linker)
 
     def test_build_ids(self):
         import hashlib
