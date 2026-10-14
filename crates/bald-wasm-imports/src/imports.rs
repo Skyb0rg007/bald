@@ -4,6 +4,7 @@ use crate::{
     object::{Import, Object, Symbol},
 };
 use anyhow::{Result, ensure};
+use bald_input_archive::display_name as member;
 use bald_wasm_dso::interface::ExternalKind;
 use bald_wasm_resolution::link::function_type_index;
 use bald_wasm_select::select::{add_export, function_signature_is};
@@ -177,7 +178,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         if report_dynamic && !allowed && !symbol.weak() {
             dynamic_unresolved.push((
                 symbol.name,
-                format!("undefined symbol: {} (in {})", symbol.name, object.name),
+                format!(
+                    "undefined symbol: {} (in {})",
+                    symbol.name,
+                    member(&object.name)
+                ),
             ));
         }
     };
@@ -187,7 +192,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         if warn_unresolved && !symbol.weak() && warned.insert(symbol.name.to_owned()) {
             diagnostics.warn(format_args!(
                 "undefined symbol: {} (in {})",
-                symbol.name, object.name
+                symbol.name,
+                member(&object.name)
             ));
         }
     };
@@ -260,7 +266,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         && (name != "__stack_pointer"
                             || o.globals[s.index as usize].ty & 0x100 != 0),
                     "invalid PIC global type for {name} in {}: {:#x}, expected {:#x}",
-                    o.name,
+                    member(&o.name),
                     o.globals[s.index as usize].ty,
                     global_imports[index as usize].ty
                 );
@@ -318,8 +324,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     || opts.allowed_undefined.contains(s.name)
                     || s.flags & 0x40 != 0;
                 if !(allowed || dynamic) {
-                    unresolved_errors
-                        .insert(format!("undefined symbol: {} (in {})", s.name, o.name));
+                    unresolved_errors.insert(format!(
+                        "undefined symbol: {} (in {})",
+                        s.name,
+                        member(&o.name)
+                    ));
                 }
                 check_dynamic(s, o, allowed);
                 if allowed && !opts.allowed_undefined.contains(s.name) && s.flags & 0x40 == 0 {
@@ -509,7 +518,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 values.insert(*r, u64::from(index));
             }
             _ => {
-                unresolved_errors.insert(format!("undefined symbol: {} (in {})", s.name, o.name));
+                unresolved_errors.insert(format!(
+                    "undefined symbol: {} (in {})",
+                    s.name,
+                    member(&o.name)
+                ));
             }
         }
     }
@@ -519,8 +532,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         ensure!(
             !(called_directly().contains(&first) && called_directly().contains(&other)),
             "function signature mismatch: {name} (called with different signatures in {} and {})",
-            objects[first.0].name,
-            objects[other.0].name
+            member(&objects[first.0].name),
+            member(&objects[other.0].name)
         );
     }
     // Such a function has no index of its own; GOT relocations use its
@@ -715,8 +728,8 @@ fn function_import_names<'a>(
                     "import name mismatch for symbol: {}\n>>> defined as {existing} in {}\n\
                      >>> defined as {name} in {}",
                     s.name,
-                    objects[*first].name,
-                    o.name
+                    member(&objects[*first].name),
+                    member(&o.name)
                 );
             }
             ensure!(
@@ -724,9 +737,9 @@ fn function_import_names<'a>(
                 "import module mismatch for symbol: {}\n>>> defined as {module} in {}\n\
                  >>> defined as {} in {}",
                 s.name,
-                objects[*first].name,
+                member(&objects[*first].name),
                 import.module,
-                o.name
+                member(&o.name)
             );
         }
     }

@@ -1,5 +1,6 @@
 //! Keep bitcode selection lazy and reuse bald's LLVM full/ThinLTO code generator.
 use anyhow::{Context, Result, ensure};
+use bald_input_archive::display_name as member;
 use bald_llvm_lto::Session;
 use bald_llvm_wasm_metadata::wasm_metadata::Metadata;
 use hashbrown::HashSet;
@@ -268,8 +269,8 @@ impl<'a> Lto<'a> {
                                 || opts.no_inhibit_exec,
                             "duplicate LTO symbol {} in {} and {}",
                             String::from_utf8_lossy(name),
-                            self.names[previous],
-                            self.names[i]
+                            member(&self.names[previous]),
+                            member(&self.names[i])
                         );
                         if !weak
                             && !was_weak
@@ -279,8 +280,8 @@ impl<'a> Lto<'a> {
                             diagnostics.warn(format_args!(
                                 "duplicate LTO symbol {} in {} and {}",
                                 String::from_utf8_lossy(name),
-                                self.names[previous],
-                                self.names[i]
+                                member(&self.names[previous]),
+                                member(&self.names[i])
                             ));
                         }
                         if (!weak && was_weak)

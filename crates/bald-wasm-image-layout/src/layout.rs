@@ -1,5 +1,6 @@
 use crate::{Options, object::Import};
 use anyhow::{Context, Result, ensure};
+use bald_input_archive::display_name as member;
 use bald_ragged_table::RaggedTable;
 use bald_wasm_binary::Ref;
 use bald_wasm_binary::binary::{uint, uint_len};
@@ -305,7 +306,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                         .iter()
                         .any(|(prefix, feature)| *prefix == b'+' && feature == "reference-types"),
                 "object without reference-types conflicts with imported table: {}",
-                o.name
+                member(&o.name)
             );
         }
     }

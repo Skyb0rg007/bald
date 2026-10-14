@@ -219,8 +219,9 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                     }
                 } else {
                     lazy.push(
-                        crate::archive::Lazy::new(member.name, member.data)
-                            .with_context(|| member.name.to_owned())?,
+                        crate::archive::Lazy::new(member.name, member.data).with_context(|| {
+                            bald_input_archive::display_name(member.name).into_owned()
+                        })?,
                     );
                 }
             }

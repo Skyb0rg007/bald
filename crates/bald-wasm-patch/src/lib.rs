@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, bail, ensure};
+use bald_input_archive::display_name as member;
 use bald_wasm_compress::compress::locations::Locations;
 use bald_wasm_object::object::Chunk;
 pub struct Patcher<'ctx, 'a, R, S> {
@@ -246,7 +247,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             {
                 bail!(
                     "{}: relocation R_WASM_MEMORY_ADDR_TLS_SLEB{} cannot be used against `{}` in non-TLS section: {}",
-                    objects[oi].name,
+                    member(&objects[oi].name),
                     if r.kind == 25 { "64" } else { "" },
                     symbol.name,
                     bald_wasm_segments::segments::name(

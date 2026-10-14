@@ -1,5 +1,6 @@
 //! Read only linking symbols until archive reachability selects a member.
 use anyhow::{Context, Result, bail, ensure};
+use bald_input_archive::display_name as member;
 use bald_wasm_binary::binary::Reader;
 pub mod pending;
 use bald_wasm_sections::Sections;
@@ -41,8 +42,8 @@ impl<'a> Lazy<'a> {
     pub fn new(name: &'a str, bytes: &'a [u8]) -> Result<Self> {
         let mut definitions = Vec::new();
         let mut found = false;
-        for payload in Sections::new(bytes).with_context(|| name.to_owned())? {
-            if let Some(s) = payload.with_context(|| name.to_owned())?.custom {
+        for payload in Sections::new(bytes).with_context(|| member(name).into_owned())? {
+            if let Some(s) = payload.with_context(|| member(name).into_owned())?.custom {
                 if s.name != "linking" {
                     continue;
                 }
@@ -96,7 +97,11 @@ impl<'a> Lazy<'a> {
                 }
             }
         }
-        ensure!(found, "{name}: archive member lacks linking metadata");
+        ensure!(
+            found,
+            "{}: archive member lacks linking metadata",
+            member(name)
+        );
         Ok(Self {
             name,
             bytes,

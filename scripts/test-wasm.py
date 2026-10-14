@@ -1982,6 +1982,39 @@ helper:
             self.assertIn(f'removing unused section {globals}:(unused_global)',report,linker)
             self.assertNotIn('(used_global)',report,linker)
 
+    def test_archive_member_names_match_wasm_ld(self):
+        # As in wasm-ld, reports and errors name an archive member
+        # `archive(member)`: by its stored name for a thin archive, and with
+        # no offset for members that share a name.
+        for d in ['one','two','sub/deep']: (self.dir/d).mkdir(parents=True)
+        self.obj('entry','extern int used(void); extern int first(void); int result(void){return used()+first();}')
+        self.obj('one/md','int first(void){return 1;} int first_dead(void){return 2;}')
+        self.obj('two/md','int second_dead(void){return 3;} int missing(void); int calls_missing(void){return missing();}')
+        self.obj('sub/deep/t','int used(void){return 41;} int thin_dead(void){return 5;}')
+        run(AR,'rcs',self.dir/'libdup.a',self.dir/'one/md.o')
+        run(AR,'qS',self.dir/'libdup.a',self.dir/'two/md.o')
+        run(AR,'s',self.dir/'libdup.a')
+        subprocess.run([AR,'rcsT','libt.a','deep/t.o'],cwd=self.dir/'sub',check=True)
+        def link(linker,*flags):
+            mode=shlex.split(os.environ.get('BALD_WASM_ARGS','')) if linker==BINARY else []
+            return subprocess.run([linker,*mode,'--no-entry','--export=result',*flags,'entry.o','libdup.a','sub/libt.a','-o','out.wasm'],
+                                  cwd=self.dir,capture_output=True,text=True)
+        def members(text):
+            return sorted({line for line in text.splitlines() if '.a(' in line and '<internal>' not in line})
+        reports={}
+        for linker in [BINARY,LLD]:
+            result=link(linker,'--print-gc-sections','--trace','--why-extract=why.tsv','--Map=out.map')
+            self.assertEqual(result.returncode,0,result.stderr)
+            names=re.findall(r'\S+\.a\([^)]*\)',(self.dir/'out.map').read_text())
+            reports[linker]=(members(result.stdout),members((self.dir/'why.tsv').read_text()),sorted(set(names)))
+            error=link(linker,'--whole-archive','--export=calls_missing')
+            self.assertNotEqual(error.returncode,0)
+            self.assertIn('libdup.a(md.o)',error.stderr,linker)
+            self.assertNotIn('(at ',error.stderr,linker)
+        self.assertEqual(reports[BINARY],reports[LLD])
+        self.assertIn('removing unused section libdup.a(md.o):(first_dead)',reports[LLD][0])
+        self.assertIn('removing unused section sub/libt.a(deep/t.o):(thin_dead)',reports[LLD][0])
+
     def test_start_lib_lazy_native_and_bitcode(self):
         for mode in [None,'full','thin']:
             flags=['-flto='+mode] if mode else []

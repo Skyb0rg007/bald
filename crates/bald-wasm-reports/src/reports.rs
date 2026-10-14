@@ -1,6 +1,7 @@
 //! Link reports use the same selected inputs and live chunks as code generation.
 use crate::{Options, object::Object};
 use anyhow::Result;
+use bald_input_archive::display_name as member;
 
 pub fn parse<'a>(opts: &Options, name: String, bytes: &'a [u8]) -> Result<Object<'a>> {
     let object = crate::parse::parse_for_link(opts, name, bytes)?;
@@ -13,13 +14,13 @@ pub fn parsed(opts: &Options, object: &Object<'_>) {
         return;
     }
     if opts.trace {
-        println!("{}", object.name);
+        println!("{}", member(&object.name));
     }
     for symbol in &object.symbols {
         if !symbol.local() && opts.trace_symbols.contains(symbol.name) {
             println!(
                 "{}: {} {}",
-                object.name,
+                member(&object.name),
                 if symbol.undefined() {
                     "reference to"
                 } else {
@@ -35,6 +36,7 @@ pub fn extracted(opts: &Options, rows: &[(String, String, String)]) -> Result<()
     if let Some(path) = &opts.why_extract {
         let mut text = String::from("reference\textracted\tsymbol\n");
         for (reference, extracted, symbol) in rows {
+            let (reference, extracted) = (member(reference), member(extracted));
             text.push_str(&format!("{reference}\t{extracted}\t{symbol}\n"));
         }
         write_report(path, &text)?;
@@ -80,21 +82,21 @@ pub fn garbage_collection(
                     .iter()
                     .find(|s| s.kind == 0 && s.index as usize == o.imports.len() + ci)
                     .map_or("<anonymous>", |s| s.name);
-                println!("removing unused section {}:({name})", o.name);
+                println!("removing unused section {}:({name})", member(&o.name));
             }
         }
         for (di, name) in o.data_names.iter().enumerate() {
             if !data.contains(&(oi, di)) {
-                println!("removing unused section {}:({name})", o.name);
+                println!("removing unused section {}:({name})", member(&o.name));
             }
         }
         for gi in (0..o.defined_globals.len()).filter(|gi| !globals.contains(&(oi, *gi))) {
             let name = defined(o, 2, o.globals.len() + gi);
-            println!("removing unused section {}:({name})", o.name);
+            println!("removing unused section {}:({name})", member(&o.name));
         }
         for ti in (0..o.tags.len()).filter(|ti| !tags.contains(&(oi, *ti))) {
             let name = defined(o, 4, o.tag_imports.len() + ti);
-            println!("removing unused section {}:({name})", o.name);
+            println!("removing unused section {}:({name})", member(&o.name));
         }
     }
 }
@@ -194,7 +196,7 @@ pub fn map(
         writeln!(
             text,
             "{address:8x} {offset:8x} {size:8x}         {}:({})",
-            symbol.source,
+            member(&symbol.source),
             crate::metadata::display_name(&symbol.name, opts.demangle)
         )?;
     }

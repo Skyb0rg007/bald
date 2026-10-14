@@ -7,6 +7,7 @@ edition.workspace = true
 bald-wasm-values = { path = "../bald-wasm-values" }
 bald-wasm-parse = { path = "../bald-wasm-parse" }
 bald-wasm-object = { path = "../bald-wasm-object" }
+bald-input-archive = { path = "../bald-input-archive" }
 bald-wasm-metadata = { path = "../bald-wasm-metadata" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-options = { path = "../bald-wasm-options" }

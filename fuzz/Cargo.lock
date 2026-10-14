@@ -1808,6 +1808,7 @@ name = "bald-wasm-archive"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-llvm-wasm-metadata",
  "bald-wasm-binary",
  "bald-wasm-sections",
@@ -1873,6 +1874,7 @@ dependencies = [
  "bald-archive-extract",
  "bald-args-diagnostics",
  "bald-env",
+ "bald-input-archive",
  "bald-input-storage",
  "bald-llvm-lto",
  "bald-timing",
@@ -2067,6 +2069,7 @@ name = "bald-wasm-gc-roots"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-wasm-binary",
  "bald-wasm-gc-types",
  "bald-wasm-object",
@@ -2157,6 +2160,7 @@ name = "bald-wasm-image-layout"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-ragged-table",
  "bald-timing",
  "bald-wasm-binary",
@@ -2231,6 +2235,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-input-archive",
  "bald-timing",
  "bald-wasm-definitions",
  "bald-wasm-dso",
@@ -2357,6 +2362,7 @@ dependencies = [
  "anyhow",
  "bald-archive-extract",
  "bald-args-diagnostics",
+ "bald-input-archive",
  "bald-llvm-lto",
  "bald-llvm-lto-adapter",
  "bald-llvm-lto-bridge",
@@ -2474,6 +2480,7 @@ name = "bald-wasm-parse"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-input-storage",
  "bald-wasm-binary",
  "bald-wasm-code-relocs",
@@ -2574,6 +2581,7 @@ name = "bald-wasm-patch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-ragged-table",
  "bald-wasm-compress",
  "bald-wasm-object",
@@ -2613,6 +2621,7 @@ name = "bald-wasm-reports"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-wasm-binary",
  "bald-wasm-metadata",
  "bald-wasm-object",
@@ -2654,6 +2663,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-input-archive",
  "bald-ragged-table",
  "bald-wasm-binary",
  "bald-wasm-compress",
@@ -2672,6 +2682,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-arithmetic",
  "bald-env",
+ "bald-input-archive",
  "bald-input-storage",
  "bald-pool",
  "bald-wasm-binary",
@@ -2702,6 +2713,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-input-archive",
  "bald-input-name",
  "bald-name-table",
  "bald-wasm-object",
@@ -2769,6 +2781,7 @@ name = "bald-wasm-variants"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-options",
