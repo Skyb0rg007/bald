@@ -2253,6 +2253,7 @@ dependencies = [
  "bald-timing",
  "bald-wasm-definitions",
  "bald-wasm-dso",
+ "bald-wasm-metadata",
  "bald-wasm-object",
  "bald-wasm-options",
  "bald-wasm-resolution",

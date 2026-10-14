@@ -13,6 +13,7 @@ bald-wasm-types = { path = "../bald-wasm-types" }
 bald-wasm-values = { path = "../bald-wasm-values" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-dso = { path = "../bald-wasm-dso" }
+bald-wasm-metadata = { path = "../bald-wasm-metadata" }
 bald-wasm-definitions = { path = "../bald-wasm-definitions" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 anyhow.workspace = true

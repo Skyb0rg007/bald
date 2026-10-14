@@ -4834,9 +4834,10 @@ delta:
         self.compare([b], ['--export=result','--unresolved-symbols=import-dynamic','--import-memory'],
                      '(e.__wasm_apply_data_relocs(), e.result())',22,imports)
         c = self.obj('absolute_code', 'extern int value; int *address(void) { return &value; }')
-        failed=run(BINARY,'--no-entry','--export=address','--unresolved-symbols=import-dynamic',c,'-o',self.dir/'bad.wasm',ok=False)
-        self.assertNotEqual(failed.returncode,0)
-        self.assertIn('compile input with -fPIC',failed.stderr)
+        for linker in (BINARY, LLD):
+            failed=run(linker,'--no-entry','--export=address','--unresolved-symbols=import-dynamic',c,'-o',self.dir/'bad.wasm',ok=False)
+            self.assertNotEqual(failed.returncode,0)
+            self.assertIn('relocation R_WASM_MEMORY_ADDR_SLEB cannot be used against symbol `value`; recompile with -fPIC',failed.stderr)
         # Weak undefined data is the loader's to supply too, in code and data.
         weak = self.obj('weak_dynamic', '__attribute__((weak)) extern int value; int *ptr=&value; '
                         'int result(void) { return (&value ? value : 0)+(ptr ? *ptr : 0); }', '-fPIC')
@@ -4871,6 +4872,37 @@ delta:
             failed = run(linker, '--no-entry', '--export=px', IMPORT_DYNAMIC, b, '-o', self.dir/'bad.wasm', ok=False)
             self.assertNotEqual(failed.returncode, 0, linker)
             self.assertIn('relocation R_WASM_TABLE_INDEX_SLEB cannot be used against symbol `x`; recompile with -fPIC', failed.stderr)
+
+    def test_absolute_relocations_against_dynamic_symbols(self):
+        # As in wasm-ld, PIC output, and non-PIC output against a symbol that
+        # import-dynamic imports, reject an absolute table index or memory
+        # address in code, function or data, wasm32 or wasm64, with one error
+        # per relocation in scan order, naming the demangled symbol.
+        cases = [
+            ('dynamic_data_address', 'extern int d; long get(void) { return (long)&d; }', 'c'),
+            ('dynamic_data_load', 'extern int d; int get(void) { return d; }', 'c'),
+            ('dynamic_weak_data', '__attribute__((weak)) extern int d; int get(void) { return d; }', 'c'),
+            ('dynamic_both', 'namespace n { extern int d; int f(int); }\n'
+             'extern "C" long get() { return n::d + (long)&n::f; }', 'c++'),
+        ]
+        for name, source, language in cases:
+            c = self.dir/f'{name}.src'
+            c.write_text(source)
+            for target in ['wasm32', 'wasm64']:
+                o = self.dir/f'{name}.{target}.o'
+                run(CLANG, f'--target={target}-unknown-unknown', '-x', language, '-O1', '-c', c, '-o', o)
+                width = ['-mwasm64'] if target == 'wasm64' else []
+                for flags in ([IMPORT_DYNAMIC], [IMPORT_DYNAMIC, '--no-demangle'],
+                              ['--experimental-pic', '--pie', '--import-memory', IMPORT_DYNAMIC]):
+                    errors = {}
+                    for linker in (BINARY, LLD):
+                        p = run(linker, '--no-entry', '--export=get', *width, *flags, o,
+                                '-o', self.dir/f'{name}.wasm', ok=False)
+                        self.assertNotEqual(p.returncode, 0, (linker, name, target, flags))
+                        errors[linker] = [re.sub(r'^(wasm-ld|bald[\w-]*): ((error|warning)[^:]*: )?', '', line)
+                                          for line in p.stderr.splitlines()]
+                    self.assertEqual(errors[BINARY], errors[LLD], (name, target, flags))
+                    self.assertIn('recompile with -fPIC', errors[LLD][0])
 
     def test_explicit_export_resolves_first_function_alias(self):
         # Both aliases name function zero. The first is weak and resolves to a

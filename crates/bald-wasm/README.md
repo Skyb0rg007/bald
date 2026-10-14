@@ -146,7 +146,12 @@ independently discardable.
 ## Shared libraries and PIE
 
 `--shared` emits position-independent side modules for either width. Compile
-inputs with `-fPIC`.
+inputs with `-fPIC`. As in wasm-ld, a live absolute table index or memory
+address (`R_WASM_TABLE_INDEX_SLEB`, `R_WASM_MEMORY_ADDR_LEB`/`SLEB` and their
+64-bit forms) is rejected in PIC output, and in non-PIC output against a
+symbol `--unresolved-symbols=import-dynamic` imports, one wasm-ld diagnostic
+per relocation ("cannot be used against symbol `name`; recompile with
+-fPIC").
 
 ```sh
 clang --target=wasm32-unknown-unknown -fPIC -fvisibility=default -c library.c -o library.o

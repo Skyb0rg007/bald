@@ -6,6 +6,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use bald_input_archive::display_name as member;
 use bald_wasm_dso::interface::ExternalKind;
+use bald_wasm_metadata::metadata::display_name;
 use bald_wasm_resolution::link::function_type_index;
 use bald_wasm_select::select::{add_export, function_signature_is};
 use hashbrown::{HashMap, HashSet};
@@ -584,13 +585,62 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             ""
         }
     );
+    // As in wasm-ld, neither PIC output nor a symbol that
+    // --unresolved-symbols=import-dynamic imports admits an absolute table
+    // index or memory address in a live chunk, in code or in data.
+    if opts.pic() || opts.import_dynamic {
+        let imported = |r: (usize, usize)| {
+            let s = &objects[r.0].symbols[r.1];
+            s.undefined()
+                && match s.kind {
+                    0 => values.get(&r).is_some(),
+                    1 => dynamic_got.contains_key(&r),
+                    _ => false,
+                }
+        };
+        // wasm-ld scans each object's functions, then its data segments.
+        let mut chunks: Vec<_> = (live_code.iter())
+            .map(|(oi, ci)| (oi, &objects[oi].code[ci]))
+            .chain(live_data.iter().map(|(oi, di)| (oi, &objects[oi].data[di])))
+            .collect();
+        chunks.sort_by_key(|&(oi, _)| oi);
+        let mut errors = Vec::new();
+        for (oi, chunk) in chunks {
+            for rel in objects[oi].relocs(chunk) {
+                let kind = match rel.kind {
+                    1 => "TABLE_INDEX_SLEB",
+                    3 => "MEMORY_ADDR_LEB",
+                    4 => "MEMORY_ADDR_SLEB",
+                    14 => "MEMORY_ADDR_LEB64",
+                    15 => "MEMORY_ADDR_SLEB64",
+                    18 => "TABLE_INDEX_SLEB64",
+                    _ => continue,
+                };
+                if opts.pic() || imported(resolve((oi, rel.index()))) {
+                    errors.push(format!(
+                        "{}: relocation R_WASM_{kind} cannot be used against symbol `{}`; \
+                         recompile with -fPIC",
+                        member(&objects[oi].name),
+                        display_name(objects[oi].symbols[rel.index()].name, opts.demangle)
+                    ));
+                }
+            }
+        }
+        ensure!(
+            errors.is_empty(),
+            "{}",
+            diagnostics.apply_error_limit(errors).join("\n")
+        );
+    }
     if opts.pic() {
+        // Compilers do not put these in code; wasm-ld would write them
+        // without the memory or table base.
         for (oi, ci) in live_code.iter() {
             ensure!(
                 !objects[oi]
                     .relocs(&objects[oi].code[ci])
                     .iter()
-                    .any(|r| matches!(r.kind, 1..=5 | 14..=16 | 18 | 19)),
+                    .any(|r| matches!(r.kind, 2 | 5 | 16 | 19)),
                 "PIC output requires position-independent code; compile with -fPIC"
             );
         }
@@ -648,33 +698,12 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     }
     // As in wasm-ld, non-PIC output takes a dynamically imported function's
     // address from a GOT.func import, which __wasm_apply_data_relocs stores
-    // in data; code cannot take it without -fPIC.
+    // in data; code cannot take it without -fPIC (checked above).
     if opts.import_dynamic && !opts.pic() {
         let imported = |r: (usize, usize)| {
             let s = &objects[r.0].symbols[r.1];
             s.kind == 0 && s.undefined() && values.get(&r).is_some()
         };
-        let mut code_errors = BTreeSet::new();
-        for (oi, ci) in live_code.iter() {
-            for rel in objects[oi].relocs(&objects[oi].code[ci]) {
-                if matches!(rel.kind, 1 | 18) && imported(resolve((oi, rel.index()))) {
-                    code_errors.insert(format!(
-                        "{}: relocation R_WASM_TABLE_INDEX_SLEB{} cannot be used against \
-                         symbol `{}`; recompile with -fPIC",
-                        member(&objects[oi].name),
-                        if rel.kind == 18 { "64" } else { "" },
-                        objects[oi].symbols[rel.index()].name
-                    ));
-                }
-            }
-        }
-        ensure!(
-            code_errors.is_empty(),
-            "{}",
-            diagnostics
-                .apply_error_limit(code_errors.into_iter().collect())
-                .join("\n")
-        );
         let mut imported_addresses = BTreeSet::new();
         for (oi, di) in live_data.iter() {
             let d = &objects[oi].data[di];
