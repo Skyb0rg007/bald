@@ -850,6 +850,17 @@ fn force_turns_unresolved_and_duplicate_symbols_into_warnings() {
             assert_eq!(code(&image), code(&lld));
         }
     }
+    // Unwind data naming a missing personality routine takes it at zero,
+    // less the image base, as lld-link writes it.
+    let eh = t.cc(
+        "eh.cpp",
+        "void may_throw();\n\
+         extern \"C\" int main(){ try { may_throw(); } catch (...) { return 1; } return 0; }\n",
+    );
+    let (image, output) = link("eh.exe", &["/force:unresolved"], &[&eh]);
+    assert_ok(&output);
+    let unwind = readobj(&["--unwind"], &image);
+    assert!(unwind.contains("Handler: (0x200000000)"), "{unwind}");
     // /WX makes the warnings fatal.
     let (_, output) = link("fatal.exe", &["/force:unresolved", "/wx"], &[&undefined]);
     assert!(!output.status.success());
