@@ -15,6 +15,7 @@ bald-coff-types = { path = "../bald-coff-types" }
 bald-pdb-model = { path = "../bald-pdb-model" }
 bald-pe-incremental = { path = "../bald-pe-incremental" }
 bald-pe-image-relocations = { path = "../bald-pe-image-relocations" }
+bald-pe-local-imports = { path = "../bald-pe-local-imports" }
 bald-pe-image-metadata = { path = "../bald-pe-image-metadata" }
 bald-pe-image-layout = { path = "../bald-pe-image-layout" }
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }

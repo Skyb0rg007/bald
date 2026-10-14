@@ -1,0 +1,231 @@
+//! lld-link's local imports (link.exe's LNK4217): a reference to `__imp_X`
+//! that nothing else resolves, where the link itself defines X, resolves to
+//! a pointer in `.rdata` holding X's address, with a base relocation, and
+//! each object (or `/INCLUDE`) naming it is warned of.
+
+use anyhow::{Context, Result, bail};
+use bald_coff::CoffObject;
+use bald_coff_archive::ShortImport;
+use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL};
+use bald_pe_image_layout::layout::reserve_rdata;
+use bald_pe_image_layout::symbols::{ImportAddresses, Symbols, import_addresses};
+use bald_pe_write_plan::{Def, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW};
+use bald_pe_write_prepare::Prepared;
+use bald_pe_write_reloc::{RelocTargetContext, resolve_name};
+use bald_pe_write_types::OutputSectionId;
+use rustc_hash::FxHashSet;
+
+/// The pointers reserved: each `__imp_X` with its offset in `out`.
+pub struct LocalImports<'a> {
+    out: Option<OutputSectionId>,
+    slots: Vec<(&'a [u8], u64)>,
+}
+
+/// Each undefined `__imp_X` an `/INCLUDE` or an input's symbol table names,
+/// that no import, alias or definition supplies while the link defines X
+/// (or X is an alias). lld-link makes such a pointer for every one, before
+/// it collects unreferenced sections.
+fn local_imports<'a>(
+    objects: &'a [CoffObject<'a>],
+    prepared: &Prepared<'a>,
+    imports: &[ShortImport],
+) -> Vec<&'a [u8]> {
+    let slots = import_addresses(prepared).slots;
+    let imported: FxHashSet<&[u8]> = (imports.iter().map(|import| import.name.as_bytes()))
+        .chain(slots.keys().map(String::as_bytes))
+        .collect();
+    let aliased = |name: &[u8]| {
+        prepared.alternate_by_source.contains_key(name)
+            || prepared.coff_weak_by_source.contains_key(name)
+    };
+    let undefined = (objects.iter()).flat_map(|object| {
+        (object.symbols.iter())
+            .filter(|symbol| {
+                symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                    && symbol.section_number == 0
+                    && symbol.value == 0
+            })
+            .map(|symbol| object.symbol_name(symbol))
+    });
+    let mut seen = FxHashSet::default();
+    let mut candidates: Vec<&[u8]> = (prepared.forced_symbols.iter().copied())
+        .chain(undefined)
+        .filter(|&name| {
+            name.strip_prefix(b"__imp_")
+                .is_some_and(|target| !aliased(name) && !imported.contains(target))
+                && seen.insert(name)
+        })
+        .collect();
+    if candidates.is_empty() {
+        return candidates;
+    }
+    // Which of the candidates and their targets the inputs define.
+    let wanted: FxHashSet<&[u8]> = (candidates.iter())
+        .flat_map(|&name| [name, &name[b"__imp_".len()..]])
+        .collect();
+    let mut defined: FxHashSet<&[u8]> = FxHashSet::default();
+    for (oi, object) in objects.iter().enumerate() {
+        for symbol in &object.symbols {
+            let name = object.symbol_name(symbol);
+            if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || !wanted.contains(name) {
+                continue;
+            }
+            let live = match symbol.section_number {
+                IMAGE_SYM_ABSOLUTE => true,
+                // A common symbol's value is its size.
+                0 => symbol.value != 0,
+                number if number > 0 => (prepared.placements[oi])
+                    .get(number as usize - 1)
+                    .is_some_and(|placement| !placement.dropped),
+                _ => false,
+            };
+            if live {
+                defined.insert(name);
+            }
+        }
+    }
+    candidates.retain(|&name| {
+        let target = &name[b"__imp_".len()..];
+        !defined.contains(name) && (defined.contains(target) || aliased(target))
+    });
+    candidates
+}
+
+/// Reserve the pointers of an lld-link-style link (`lld_link`); a
+/// GNU-style one leaves `__imp_X` undefined, as GNU ld does.
+pub fn reserve<'a>(
+    objects: &'a [CoffObject<'a>],
+    prepared: &mut Prepared<'a>,
+    imports: &[ShortImport],
+    lld_link: bool,
+) -> Result<LocalImports<'a>> {
+    let names = if lld_link {
+        local_imports(objects, prepared, imports)
+    } else {
+        Vec::new()
+    };
+    if names.is_empty() {
+        return Ok(LocalImports {
+            out: None,
+            slots: Vec::new(),
+        });
+    }
+    // An `/INCLUDE` of one is satisfied, as one of an import is.
+    for &name in &names {
+        if prepared.forced_symbols.contains(&name) {
+            prepared.forced_imports.insert(name);
+        }
+    }
+    let width: u64 = if prepared.i386 { 4 } else { 8 };
+    // `.rdata` offsets are 4-aligned; room to align the pointers to 8.
+    let (out, offset) = reserve_rdata(prepared, width * names.len() as u64 + width - 4)?;
+    let first = offset.next_multiple_of(width);
+    let slots = (names.into_iter().enumerate())
+        .map(|(index, name)| (name, first + index as u64 * width))
+        .collect();
+    Ok(LocalImports {
+        out: Some(out),
+        slots,
+    })
+}
+
+impl<'a> LocalImports<'a> {
+    /// Define each `__imp_X` as its pointer, and warn of each as lld-link
+    /// does: for each `/INCLUDE` of it, then for each input naming it.
+    pub fn resolve(
+        &self,
+        objects: &[CoffObject<'_>],
+        prepared: &Prepared<'_>,
+        symbols: &mut Symbols<'a>,
+        warnings: &mut Vec<String>,
+    ) {
+        let Some(out) = self.out else {
+            return;
+        };
+        let rva = prepared.outsecs[out.index()].rva;
+        let names: FxHashSet<&[u8]> = self.slots.iter().map(|&(name, _)| name).collect();
+        let warn = |warnings: &mut Vec<String>, file: &str, name: &[u8]| {
+            let target = &name[b"__imp_".len()..];
+            let definer = (symbols.definitions.get(target))
+                .and_then(|definition| definition.source_object())
+                .map_or("<internal>", |object| objects[object].name.as_str());
+            warnings.push(format!(
+                "{file}: locally defined symbol imported: {} (defined in {definer}) [LNK4217]",
+                String::from_utf8_lossy(target)
+            ));
+        };
+        for &name in prepared
+            .forced_symbols
+            .iter()
+            .filter(|name| names.contains(*name))
+        {
+            warn(warnings, "<root>", name);
+        }
+        for object in objects {
+            let mut warned = FxHashSet::default();
+            for symbol in &object.symbols {
+                let name = object.symbol_name(symbol);
+                if symbol.section_number == 0
+                    && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                    && names.contains(name)
+                    && warned.insert(name)
+                {
+                    warn(warnings, &object.name, name);
+                }
+            }
+        }
+        for &(name, offset) in &self.slots {
+            symbols.replace_definition(name, Def::synthetic(rva + offset, out));
+        }
+    }
+
+    /// Write each pointer, X's address, and return its base relocation.
+    pub fn write(
+        &self,
+        file: &mut [u8],
+        prepared: &Prepared<'_>,
+        symbols: &Symbols<'_>,
+        imports: &ImportAddresses,
+        image_base: u64,
+    ) -> Result<Vec<(u64, u16)>> {
+        let Some(out) = self.out else {
+            return Ok(Vec::new());
+        };
+        let context = RelocTargetContext {
+            absolutes: &symbols.absolutes,
+            definitions: &symbols.definitions,
+            alternate_names: &prepared.alternate_by_source,
+            coff_weak: &prepared.coff_weak_by_source,
+            local_rvas: &[],
+            placements: &[],
+            import_slot_rvas: &imports.slots,
+            thunk_rvas: &imports.thunks,
+        };
+        let section = &prepared.outsecs[out.index()];
+        let mut base_relocations = Vec::with_capacity(self.slots.len());
+        for &(name, offset) in &self.slots {
+            let target = &name[b"__imp_".len()..];
+            let Ok(target) = resolve_name(target, &context, || None) else {
+                bail!("undefined symbol `{}`", String::from_utf8_lossy(name));
+            };
+            let address = if target.absolute {
+                target.rva
+            } else {
+                image_base + target.rva
+            };
+            let at = usize::try_from(section.file_off + offset)?;
+            let (bytes, kind) = if prepared.i386 {
+                let address = u32::try_from(address).context("i386 address exceeds 32 bits")?;
+                (address.to_le_bytes().to_vec(), IMAGE_REL_BASED_HIGHLOW)
+            } else {
+                (address.to_le_bytes().to_vec(), IMAGE_REL_BASED_DIR64)
+            };
+            file.get_mut(at..at + bytes.len())
+                .context("local import pointer lies outside the image")?
+                .copy_from_slice(&bytes);
+            // lld-link relocates every pointer, an absolute value's too.
+            base_relocations.push((section.rva + offset, kind));
+        }
+        Ok(base_relocations)
+    }
+}

@@ -1371,6 +1371,17 @@ ones, from COFF objects, import libraries and static archives.
   the ordinal flag. `dlltool -y`
   delay-import libraries keep each DLL's header, members and tail together
   in `.idata$4`/`.idata$5`, as GNU ld's member-name order does.
+- **Local imports.** In an lld-link-style link, an undefined `__imp_X` that
+  no import library or alias supplies, where the link defines X itself,
+  resolves as lld-link resolves it: to a pointer in `.rdata` holding X's
+  address, with a base relocation, and with lld-link's warning ("a.obj:
+  locally defined symbol imported: X (defined in b.obj) [LNK4217]", or
+  `<root>:` for an `/INCLUDE`) for each object naming it. lld-link 23 does
+  not pull an archive member for it (the link fails) and never says
+  LNK4286; neither does bald. Under `/OPT:REF`, lld-link 23 collects a
+  definition only the pointer names and leaves the pointer at the image
+  base; bald keeps the definition alive. GNU-style links leave `__imp_X`
+  undefined, as GNU ld does.
 - **MinGW (GNU-style) links** follow GNU ld, so MinGW gcc can drive bald as
   its `ld`: a DLL exports every global symbol when the code exports none
   (GNU ld's built-in exclusions for runtime libraries, startup objects and

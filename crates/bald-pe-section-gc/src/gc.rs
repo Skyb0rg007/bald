@@ -504,7 +504,12 @@ impl Bindings<'_, '_> {
             {
                 return None;
             }
-            name = *self.alternate.get(name)?;
+            let Some(&next) = self.alternate.get(name) else {
+                // lld-link's local import: `__imp_X` that nothing imports
+                // is a pointer to the link's own X.
+                return self.resolve(name.strip_prefix(b"__imp_")?);
+            };
+            name = next;
         }
         None
     }

@@ -6930,6 +6930,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-local-imports"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-coff-archive",
+ "bald-coff-types",
+ "bald-pe-image-layout",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-pe-write-reloc",
+ "bald-pe-write-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-map"
 version = "0.1.0"
 dependencies = [
@@ -7186,6 +7202,7 @@ dependencies = [
  "bald-pe-incr-record",
  "bald-pe-incr-state",
  "bald-pe-incremental",
+ "bald-pe-local-imports",
  "bald-pe-map",
  "bald-pe-pdb",
  "bald-pe-section-discovery",

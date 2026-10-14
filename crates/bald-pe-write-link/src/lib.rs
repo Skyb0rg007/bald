@@ -197,6 +197,8 @@ fn link_output<'a>(
     }
     let mut security = security::reserve(objects, &mut prepared, opts)?;
     let pseudo_relocs = pseudo_reloc::reserve(objects, &mut prepared, opts)?;
+    let local_imports =
+        bald_pe_local_imports::reserve(objects, &mut prepared, imports, !opts.gnu_symbols)?;
     if opts.incremental
         && let Some(slotted) = &opts.incremental_inputs
     {
@@ -218,6 +220,7 @@ fn link_output<'a>(
         bald_pe_gnu_symbols::define(&mut symbols, objects, &prepared, &import_addresses, opts);
     }
     security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
+    local_imports.resolve(objects, &prepared, &mut symbols, &mut warnings);
     bald_pe_image_layout::unresolved::report(
         objects,
         &prepared,
@@ -263,6 +266,13 @@ fn link_output<'a>(
         &mut file,
         &prepared,
         &symbols,
+        opts.image_base,
+    )?);
+    base_relocations.extend(local_imports.write(
+        &mut file,
+        &prepared,
+        &symbols,
+        &import_addresses,
         opts.image_base,
     )?);
     security.write(&mut file, &prepared)?;

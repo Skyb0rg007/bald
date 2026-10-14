@@ -1,10 +1,11 @@
 //! Windows PE/COFF import and extended-relocation tests.
 
+use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_runs_42, bald, hex, pe_data_directory, read_u32, readobj, run,
-    run_err, tools,
+    P, assert_exit_in_prefix, assert_runs_42, bald, bald_as_lld_link, has, hex, pe_data_directory,
+    read_u32, readobj, run, run_err, stderr, tools,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// GNU dlltool: the cross-prefixed name, or the plain one a native MinGW host
@@ -185,6 +186,136 @@ void mainCRTStartup(void){ ExitProcess(42); }
     let lld = t.link_lld("a_lld.exe", "mainCRTStartup", &[&o, &lib]);
     let limp = readobj(&["--coff-imports"], &lld);
     assert!(limp.contains("ExitProcess"), "lld import differs");
+}
+
+/// lld-link's local imports (LNK4217): `__imp_foo` that no import library
+/// supplies, where the link defines `foo`, is a pointer to `foo` with a
+/// base relocation, and each object (or `/INCLUDE`) naming it is warned of.
+/// On x64, i386 and ARM64, in an executable and a DLL. GNU ld, which
+/// GNU-style links follow, leaves `__imp_foo` undefined.
+#[test]
+fn locally_defined_imports_become_pointers_like_lld() {
+    if !tools() || !has("llvm-dlltool") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let importer = "__declspec(dllimport) int foo(void);\n\
+                    __declspec(dllimport) extern int dat;\n\
+                    __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
+                    void mainCRTStartup(void){ ExitProcess(foo() + dat); }\n";
+    let definer = "int foo(void){ return 40; }\nint dat = 2;\n";
+    let kernel32 = t.import_lib("kernel32", &["ExitProcess"]).unwrap();
+    let definition = t.path("kernel32_i386.def");
+    std::fs::write(
+        &definition,
+        "LIBRARY kernel32.dll\nEXPORTS\nExitProcess@4\n",
+    )
+    .unwrap();
+    let kernel32_i386 = t.path("kernel32_i386.lib");
+    run(Command::new("llvm-dlltool")
+        .args(["-m", "i386", "-k", "-d"])
+        .arg(&definition)
+        .arg("-l")
+        .arg(&kernel32_i386));
+    let kernel32_arm64 = t.path("kernel32_arm64.lib");
+    run(Command::new("llvm-dlltool")
+        .args(["-m", "arm64", "-d"])
+        .arg(t.path("kernel32.def"))
+        .arg("-l")
+        .arg(&kernel32_arm64));
+    // The warnings, without the linker's name, and the base relocations.
+    let link = |mut command: Command, out: &Path, inputs: &[&Path], options: &[&str]| {
+        let output = command
+            .arg(format!("/out:{}", out.display()))
+            .args(options)
+            .args(inputs)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        let warnings: Vec<String> = stderr(&output)
+            .lines()
+            .filter_map(|line| {
+                line.split_once("warning: ")
+                    .map(|(_, rest)| rest.to_owned())
+            })
+            .collect();
+        let relocations = readobj(&["--coff-basereloc"], out)
+            .lines()
+            .filter(|line| line.contains("Type:"))
+            .count();
+        (warnings, relocations)
+    };
+    for (target, kernel32, machine, prefix) in [
+        ("x86_64-pc-windows-msvc", &kernel32, "/machine:x64", ""),
+        ("i686-pc-windows-msvc", &kernel32_i386, "/machine:x86", "_"),
+        (
+            "aarch64-pc-windows-msvc",
+            &kernel32_arm64,
+            "/machine:arm64",
+            "",
+        ),
+    ] {
+        let stem = &target[..4];
+        let a = t.cc_target(target, &format!("importer_{stem}.c"), importer);
+        let b = t.cc_target(target, &format!("definer_{stem}.c"), definer);
+        let include = format!("/include:__imp_{prefix}foo");
+        for (case, options) in [
+            ("exe", &["/entry:mainCRTStartup", "/subsystem:console"][..]),
+            (
+                "root",
+                &["/entry:mainCRTStartup", "/subsystem:console", &include],
+            ),
+            ("dll", &["/dll", "/noentry"]),
+        ] {
+            let options = [&["/nodefaultlib", machine][..], options].concat();
+            let inputs = [a.as_path(), b.as_path(), kernel32.as_path()];
+            let extension = if case == "dll" { "dll" } else { "exe" };
+            let out = t.path(&format!("local_{case}_{stem}.{extension}"));
+            let bald = link(bald_as_lld_link(t.dir.path()), &out, &inputs, &options);
+            let lld_out = t.path(&format!("local_{case}_{stem}_lld.{extension}"));
+            let lld = link(reference_lld(Flavor::LldLink), &lld_out, &inputs, &options);
+            assert_eq!(bald, lld, "{target} {case}");
+            let expected = format!(
+                "{}: locally defined symbol imported: {prefix}dat (defined in {}) [LNK4217]",
+                a.display(),
+                b.display()
+            );
+            assert!(bald.0.contains(&expected), "{:?}", bald.0);
+            if case == "exe" && !target.starts_with("aarch64") {
+                assert_runs_42(&out);
+            }
+        }
+    }
+
+    // lld-link 23 collects the definition under /OPT:REF and points at the
+    // image base; bald keeps what the pointer names.
+    let a = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "gc_importer.c",
+        importer,
+        &["-ffunction-sections", "-fdata-sections"],
+    );
+    let b = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "gc_definer.c",
+        definer,
+        &["-ffunction-sections", "-fdata-sections"],
+    );
+    let exe = t.path("local_gc.exe");
+    run(bald_as_lld_link(t.dir.path())
+        .args([
+            "/nodefaultlib",
+            "/entry:mainCRTStartup",
+            "/subsystem:console",
+            "/opt:ref",
+        ])
+        .arg(format!("/out:{}", exe.display()))
+        .args([&a, &b, &kernel32]));
+    assert_runs_42(&exe);
+
+    let error = run_err(bald("mainCRTStartup", &t.path("local_gnu.exe")).args([&a, &b, &kernel32]));
+    assert!(error.contains("undefined symbol `__imp_foo`"), "{error}");
 }
 
 /// COFF uses a synthetic first relocation to extend the 16-bit section count.
