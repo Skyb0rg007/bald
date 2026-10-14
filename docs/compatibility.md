@@ -1541,6 +1541,9 @@ whose type-server PDB is missing, unreadable or of another build links
 without its debug information, with lld-link's LNK4099 warning. PCH types
 use the scalar merger, and debug-type edits under PCH fall back to full links.
 As in lld-link's PDBs, publics include import slots (`__imp_x`) and thunks,
+and, as no functions, the delay-load code's symbols lld-link defines:
+each DLL's resolver `__tailMerge_<dll>` (lowercased) and each load thunk of
+an import by name `__imp___load_<name>`;
 an archive member's module is named for the member and its object for the
 absolute archive path, and relative object and source paths are made
 absolute (unlike lld-link, bald emits thunks only for imports called

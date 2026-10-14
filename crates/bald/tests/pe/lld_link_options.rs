@@ -961,6 +961,49 @@ fn pdb_has_no_module_for_the_command_lines_directives() {
     }
 }
 
+/// Each public's name and flags, as `name flags`.
+fn publics(pdb: &Path) -> Vec<String> {
+    let text = run(Command::new("llvm-pdbutil")
+        .args(["dump", "--publics"])
+        .arg(pdb));
+    let mut out = Vec::new();
+    let mut lines = text.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        if let Some(name) = line.split('`').nth(1).filter(|_| line.contains("S_PUB32")) {
+            let flags = lines.next().unwrap_or("").split(',').next().unwrap_or("");
+            out.push(format!("{name} {flags}"));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// lld-link names the delay-load code: each DLL's resolver
+/// `__tailMerge_<dll>` and each load thunk `__imp___load_<name>`, publics
+/// that are no functions, at the code's contributions.
+#[test]
+fn pdb_publics_name_lld_links_delay_load_code() {
+    let Some((_t, bald, lld)) = import_pdbs() else {
+        return;
+    };
+    let delay = |pdb: &Path| -> Vec<String> {
+        publics(pdb)
+            .into_iter()
+            .filter(|p| p.starts_with("__tailMerge_") || p.starts_with("__imp___load_"))
+            .collect()
+    };
+    assert_eq!(
+        delay(&bald),
+        [
+            "__imp___load_Foo flags = none",
+            "__tailMerge_foo.dll flags = none"
+        ]
+    );
+    if let Some(lld) = lld {
+        assert_eq!(delay(&bald), delay(&lld));
+    }
+}
+
 /// After each `S_SECTION`, the linker module has an `S_COFFGROUP` per name
 /// and characteristics of the input sections in it, and the import table's
 /// `.idata$2` to `.idata$7`, spanning their pieces, as lld-link writes them.

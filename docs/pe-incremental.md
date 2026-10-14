@@ -227,7 +227,10 @@ reference keeps its address:
    link, as a thunk no code calls and its DLL's modules do. Its re-placed
    modules' `.pdata` contributions start at their first record's place in
    the sorted table. An in-place patch that resizes a contribution resizes
-   the group the contribution ends, as a scratch link computes it.
+   the group the contribution ends, as a scratch link computes it. The
+   delay-load code's publics (`__tailMerge_<dll>`, `__imp___load_<name>`)
+   stay as they are: no patch moves that code, and an import a patch would
+   newly delay-load links in full.
 
    The relink fuzzer (`crates/bald/tests/pe/relink_fuzz.rs`) checks this:
    without Wine its programs also call imports, through thunks and

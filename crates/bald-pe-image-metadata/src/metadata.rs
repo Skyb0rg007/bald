@@ -439,8 +439,16 @@ fn import_publics(
         .thunks
         .iter()
         .map(|(name, &rva)| (name.clone(), rva, true));
+    // lld-link's synthetic symbols of the delay-load code, which its PDB
+    // lists as publics that are no functions.
+    let delay = prepared.delay_layout.map(|layout| {
+        let text = prepared.outsecs[layout.text.index()].rva + layout.text_off;
+        (prepared.delay_plan.code_symbols().into_iter())
+            .map(move |(name, offset)| (name, text + offset, false))
+    });
     let mut publics: Vec<_> = slots
         .chain(thunks)
+        .chain(delay.into_iter().flatten())
         .filter(|(name, _, _)| symbols.definitions.get(name.as_bytes()).is_none())
         .filter_map(|(name, rva, function)| {
             let (section, offset) = place(rva)?;
