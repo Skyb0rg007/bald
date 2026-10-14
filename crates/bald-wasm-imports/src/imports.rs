@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use bald_input_archive::display_name as member;
 use bald_wasm_dso::interface::ExternalKind;
 use bald_wasm_metadata::metadata::display_name;
-use bald_wasm_resolution::link::function_type_index;
+use bald_wasm_resolution::link::{function_type_index, same_function_type, signature_mismatch};
 use bald_wasm_select::select::{add_export, function_signature_is};
 use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,19 +132,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut synthetic_globals = Vec::new();
     let mut synthetic_global_ids = HashMap::new();
     let mut weak_functions = Vec::new();
-    // Each unresolved function's first signature, and later references
-    // that disagree with it.
-    let mut unresolved_signatures = HashMap::<&str, (u32, (usize, usize))>::new();
-    let mut signature_conflicts = Vec::new();
     // References that share an import but not its type, reported after
     // signature conflicts, which wasm-ld words as such.
     let mut import_mismatches = Vec::new();
-    let mut record_signature = |name, ty, r: (usize, usize)| {
-        let &mut (first, first_ref) = unresolved_signatures.entry(name).or_insert((ty, r));
-        if first != ty {
-            signature_conflicts.push((name, first_ref, r));
-        }
-    };
     let mut tag_imports = Vec::<(Import, u32)>::new();
     let mut tag_import_ids = HashMap::new();
     let mut tag_symbols = HashMap::<&str, u32>::new();
@@ -401,7 +391,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             {
                 warn(s, o);
                 let ty = type_maps[r.0][o.imports[s.index as usize].ty as usize];
-                record_signature(s.name, ty, *r);
                 weak_functions.push((*r, ty));
             }
             (0, _)
@@ -431,7 +420,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
                 let import = &o.imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
-                record_signature(s.name, ty, *r);
                 let index = if let Some(&(index, old_ty)) = import_symbols.get(s.name) {
                     if old_ty != ty {
                         import_mismatches.push(s.name);
@@ -546,16 +534,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
         }
     }
-    // As in current wasm-ld, nothing can stand in for a function that code
-    // calls with two signatures and nothing defines, weak or not.
-    for (name, first, other) in signature_conflicts {
-        ensure!(
-            !(called_directly().contains(&first) && called_directly().contains(&other)),
-            "function signature mismatch: {name} (called with different signatures in {} and {})",
-            member(&objects[first.0].name),
-            member(&objects[other.0].name)
-        );
-    }
+    signature_conflicts(&objects, &active, resolve)?;
     if let Some(name) = import_mismatches.first() {
         anyhow::bail!("import signature mismatch for {name}");
     }
@@ -895,4 +874,51 @@ fn function_import_names<'a>(
         }
     }
     Ok(names)
+}
+
+/// As in current wasm-ld, nothing can stand in for a function that code
+/// calls with two signatures and nothing defines, weak or not. wasm-ld
+/// keeps a variant per signature an object calls it with, live or not, and
+/// names the first two.
+fn signature_conflicts(
+    objects: &[Object<'_>],
+    active: &[bool],
+    resolve: impl Fn((usize, usize)) -> (usize, usize),
+) -> Result<()> {
+    let unresolved = || {
+        (objects.iter().enumerate())
+            .filter(|&(oi, _)| active[oi])
+            .flat_map(|(oi, o)| {
+                (o.symbols.iter().enumerate())
+                    .filter(|(_, s)| s.kind == 0 && s.undefined() && !s.local())
+                    .map(move |(si, s)| (s.name, (oi, si)))
+            })
+            .filter(|&(_, r)| resolve(r) == r)
+    };
+    // Signatures rarely disagree, so look for direct calls only then.
+    let mut first = HashMap::new();
+    let mut mixed = HashSet::new();
+    for (name, r) in unresolved() {
+        let &mut other = first.entry(name).or_insert(r);
+        if !same_function_type(objects, other, r)? {
+            mixed.insert(name);
+        }
+    }
+    if mixed.is_empty() {
+        return Ok(());
+    }
+    let mut called = HashMap::new();
+    let mut reported = HashSet::new();
+    let mut errors = Vec::new();
+    for (name, r) in unresolved().filter(|(name, _)| mixed.contains(name)) {
+        if !objects[r.0].is_called_directly(r.1) {
+            continue;
+        }
+        let &mut other = called.entry(name).or_insert(r);
+        if !same_function_type(objects, other, r)? && reported.insert(name) {
+            errors.push(signature_mismatch(objects, name, other, r)?);
+        }
+    }
+    ensure!(errors.is_empty(), "{}", errors.join("\n"));
+    Ok(())
 }

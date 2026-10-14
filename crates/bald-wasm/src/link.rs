@@ -4,6 +4,7 @@ use bald_wasm_options::Options;
 use bald_wasm_output::output::Linked;
 use bald_wasm_partial::partial;
 use bald_wasm_reports::reports;
+use bald_wasm_resolution::link::signature_mismatch;
 use bald_wasm_select::select::{
     make_signature_stub, normalize_import_signatures, recover_signature_mismatches,
 };
@@ -201,8 +202,9 @@ fn link_impl<'a>(
         if resolution.primary_loses {
             suppressed_exports.insert(name.clone());
         }
-        for refs in resolution.stubs {
-            diagnostics.warn(format_args!("function signature mismatch for {name}; calls through the incompatible variant will trap"));
+        for (variant, refs) in resolution.stubs {
+            let message = signature_mismatch(&objects, &name, variant, resolution.selected)?;
+            diagnostics.warn(format_args!("{message}"));
             for r in refs {
                 make_signature_stub(&mut objects, r, storage)?;
                 definition_stubs.insert(r);

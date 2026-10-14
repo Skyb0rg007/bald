@@ -1808,6 +1808,7 @@ dependencies = [
  "bald-wasm-parse",
  "bald-wasm-partial",
  "bald-wasm-reports",
+ "bald-wasm-resolution",
  "bald-wasm-select",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",
@@ -2659,6 +2660,7 @@ name = "bald-wasm-resolution"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-wasm-binary",
  "bald-wasm-definitions",
  "bald-wasm-object",

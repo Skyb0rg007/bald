@@ -12,7 +12,10 @@ use std::collections::BTreeMap;
 
 pub struct Resolution {
     pub selected: Ref,
-    pub stubs: Vec<Vec<Ref>>,
+    /// The references to each other variant, after the symbol that stands
+    /// for it in wasm-ld's warning: its definition, else the declaration
+    /// that made it.
+    pub stubs: Vec<(Ref, Vec<Ref>)>,
     pub primary_loses: bool,
 }
 struct Variant {
@@ -165,7 +168,7 @@ pub fn analyze(
                     .into_iter()
                     .enumerate()
                     .filter(|(i, _)| *i != winner)
-                    .map(|(_, v)| v.refs)
+                    .map(|(_, v)| (v.definition.unwrap_or(v.ty), v.refs))
                     .collect(),
             },
         );

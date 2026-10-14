@@ -106,8 +106,13 @@ rejects this recovery; suppressing warnings does not change the trap.
 Address-only declarations resolve to the definition without a warning, so
 function-pointer casts work. For unresolved functions, direct callers choose
 the import signature and address-only declarations share it; with no direct
-caller, the first declaration's signature is used. Indirect calls keep their
-runtime type checks.
+caller, the first declaration's signature is used. As in wasm-ld, two
+objects that call an undefined function with different signatures are an
+error, even when garbage collection removes the calls. Indirect calls keep
+their runtime type checks. The error and the warnings are wasm-ld's:
+`function signature mismatch: NAME`, then a `>>> defined as (PARAMS) ->
+RESULT in FILE` line for each of the two signatures, warning once per
+signature and naming the first object that uses it.
 
 Unresolved globals and tags without an import policy, incompatible direct-call
 import signatures, and mismatched competing definitions are errors. Partial

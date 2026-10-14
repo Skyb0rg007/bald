@@ -5153,8 +5153,11 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
     def test_undefined_calls_with_conflicting_signatures(self):
         # As in current wasm-ld, a function that code calls with two
         # signatures and nothing defines is an error, weak or not, stubbed or
-        # imported; references that only take its address are not checked,
-        # and a definition turns the mismatch into a trapping call.
+        # imported, and whether or not the calls are live: it keeps a variant
+        # for each signature an object calls it with. References that only
+        # take its address are not checked, and a definition turns the
+        # mismatch into a warning, once per signature, and a trapping call.
+        # The messages are wasm-ld's.
         weak_int = self.obj('conflict_weak_int', '__attribute__((weak)) extern int f(int); int a(void) { return f ? f(1) : 7; }')
         weak_void = self.obj('conflict_weak_void', '__attribute__((weak)) extern void f(void); int b(void) { if (f) f(); return 8; }')
         strong_void = self.obj('conflict_void', 'extern void f(void); int b(void) { f(); return 8; }')
@@ -5162,18 +5165,34 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
         address_int = self.obj('conflict_address_int', '__attribute__((weak)) extern int f(int); void *a(void) { return (void *)f; }')
         address_void = self.obj('conflict_address_void', '__attribute__((weak)) extern void f(void); void *b(void) { return (void *)f; }')
         definition = self.obj('conflict_definition', 'int f(int x) { return x + 40; }')
+        dead_wide = self.obj('conflict_dead_wide', '__attribute__((weak)) extern long long f(long long, double); long long dead(void) { return f(1, 2); }')
+        dead_wide2 = self.obj('conflict_dead_wide2', 'extern long long f(long long, double); long long dead2(void) { return f(3, 4); }')
+        dead_float = self.obj('conflict_dead_float', 'extern float f(float); float dead3(void) { return f(1); }')
+        weak_def_int = self.obj('conflict_weak_def_int', '__attribute__((weak)) int f(int x) { return x + 1; } int a(void) { return f(1); }')
+        weak_def_void = self.obj('conflict_weak_def_void', '__attribute__((weak)) void f(void) {} int b(void) { f(); return 2; }')
+        both = ['--export=a', '--export=b']
         for inputs, flags, linked in [
-                ([weak_int, weak_void], [], False),
-                ([weak_int, strong_void], ['--allow-undefined'], False),
-                ([strong_int, strong_void], ['--unresolved-symbols=ignore-all'], False),
-                ([address_int, address_void], [], True),
-                ([weak_int, weak_void, definition], [], True)]:
+                ([weak_int, weak_void], both, False),
+                ([weak_int, strong_void], both + ['--allow-undefined'], False),
+                ([strong_int, strong_void], both + ['--unresolved-symbols=ignore-all'], False),
+                ([address_int, address_void], both, True),
+                ([weak_int, weak_void, definition], both, True),
+                # Dead callers count.
+                ([strong_int, strong_void], ['--export=a', '--allow-undefined'], False),
+                ([dead_wide, weak_int], ['--export=a'], False),
+                ([address_void, dead_float, strong_int], ['--export=b', '--allow-undefined'], False),
+                ([dead_wide, dead_wide2, dead_float, strong_int], ['--export=a', '--allow-undefined'], False),
+                ([dead_wide, dead_wide2, weak_void, definition], ['--export=b'], True),
+                ([weak_def_int, weak_def_void], ['--export=a'], True)]:
+            stderr = {}
             for linker in [BINARY, LLD]:
-                p = run(linker, '--no-entry', '--export=a', '--export=b', *flags, *inputs,
-                        '-o', self.dir/'conflict.wasm', ok=False)
+                p = run(linker, '--no-entry', *flags, *inputs, '-o', self.dir/'conflict.wasm', ok=False)
                 self.assertEqual(p.returncode == 0, linked, ([i.name for i in inputs], flags, linker, p.stderr))
-                if not linked:
-                    self.assertIn('function signature mismatch: f', p.stderr, linker)
+                stderr[linker] = [re.sub(r'^(wasm-ld|bald[\w-]*): ((error|warning)[^:]*: )?', '', line)
+                                  for line in p.stderr.splitlines() if line]
+            self.assertEqual(stderr[BINARY], stderr[LLD], ([i.name for i in inputs], flags))
+            if inputs != [address_int, address_void]:
+                self.assertIn('function signature mismatch: f', stderr[LLD][0])
 
     def test_exports_name_the_stack_pointer_and_table(self):
         # An export can name the non-PIC __stack_pointer, used or not, and

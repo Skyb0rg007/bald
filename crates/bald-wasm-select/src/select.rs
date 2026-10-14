@@ -6,7 +6,9 @@ use anyhow::{Context, Result, ensure};
 use bald_input_archive::display_name as member;
 use bald_wasm_binary::Ref;
 use bald_wasm_definitions::definitions::Definitions;
-use bald_wasm_resolution::link::{function_type_index, resolve, same_function_type};
+use bald_wasm_resolution::link::{
+    function_type_index, resolve, same_function_type, signature_mismatch,
+};
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;
 
@@ -458,6 +460,9 @@ pub fn recover_signature_mismatches<'a>(
     aliases: Option<&[Ref]>,
 ) -> Result<HashSet<Ref>> {
     let mut mismatched_declarations = Vec::new();
+    // wasm-ld warns once for each signature the name is called with, naming
+    // the first object that calls it so.
+    let mut warned: Vec<Ref> = Vec::new();
     // Parallel prefill already identified every nonidentity resolution.
     // Use separate iteration paths so small/serial links keep their direct
     // object/symbol scan without a chained optional iterator on each symbol.
@@ -480,8 +485,14 @@ pub fn recover_signature_mismatches<'a>(
             if !o.is_called_directly(si) {
                 return Ok(());
             }
-            diagnostics.warn(format_args!("function signature mismatch for {} (declared in {}, defined in {}); calls through this declaration will trap",
-                    s.name, member(&o.name), member(&objects[target.0].name)));
+            if !(warned.iter()).any(|&r| {
+                objects[r.0].symbols[r.1].name == s.name
+                    && same_function_type(objects, r, (i, si)).unwrap_or(false)
+            }) {
+                warned.push((i, si));
+                let message = signature_mismatch(objects, s.name, (i, si), target)?;
+                diagnostics.warn(format_args!("{message}"));
+            }
             mismatched_declarations.push((i, si));
         }
         Ok(())
