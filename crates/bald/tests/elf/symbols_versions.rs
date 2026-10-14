@@ -12,6 +12,7 @@ use bald_test_support_dynamic::driver::{
 use bald_test_support_elf::elf_debug::readelf_dynamic;
 use bald_test_support_elf::elf_fixtures::START_EXIT_STATIC_VALUE;
 use std::{
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -2458,4 +2459,46 @@ fn defsym_alias_of_a_linker_made_symbol_is_exported() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// Inside `--start-group`, GNU ld rescans the group's archives after its
+/// later inputs, so a common read after an archive in the same group still
+/// pulls in the member defining the name and takes its data; an archive
+/// outside the group has been passed for good.
+#[test]
+fn common_after_an_archive_in_the_same_group_takes_the_member_definition() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj(
+        "m.s",
+        ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 9\n",
+        &[],
+    );
+    let archive = t.archive("lib.a", &[&member], "rcs");
+    let late = t.obj(
+        "late.s",
+        ".text\n.globl _start\n_start:\n mov x(%rip), %edi\n mov $60, %eax\n syscall\n\
+         .comm x,4,4\n",
+        &[],
+    );
+    let link = |args: &[&OsStr]| {
+        let exe = t.path("out");
+        output_ok(
+            Command::new(bald_executable())
+                .arg("-static")
+                .arg("-o")
+                .arg(&exe)
+                .args(args),
+            "bald",
+        );
+        run(&exe).status.code()
+    };
+    let (archive, late) = (archive.as_os_str(), late.as_os_str());
+    let (start, end) = (OsStr::new("--start-group"), OsStr::new("--end-group"));
+    assert_eq!(link(&[start, archive, late, end]), Some(9));
+    assert_eq!(link(&[archive, late]), Some(0));
+    assert_eq!(link(&[start, archive, end, late]), Some(0));
 }

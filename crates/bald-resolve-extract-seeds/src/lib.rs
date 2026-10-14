@@ -60,6 +60,9 @@ pub struct FileSeed<'link, 'table> {
     /// The input is a shared library linked --as-needed: its references
     /// extract members only once something before it needs the library.
     pub as_needed: bool,
+    /// Commons read after their first provider, settled once the
+    /// provider's place in the archive scan is known.
+    pub late_commons: Vec<(EntryRef<'table>, &'link [u8])>,
 }
 
 pub fn collect_eager_seeds<'link, 'table, T, R>(
@@ -133,6 +136,20 @@ where
                     }
                 }
                 ExtractionView::Summary { lazy: true, .. } => {}
+            }
+            for (target, name) in std::mem::take(&mut seed.late_commons) {
+                // GNU ld rescans a group's archives after the group's later
+                // inputs, so their commons still upgrade to the member's
+                // definition; a provider outside the group was passed. A
+                // group's inputs share one rank, and every other input
+                // that is not the provider's own archive has its own.
+                let rank = file.rank();
+                let member = target.as_match().member.index();
+                if rank != 0 && files[member].rank() == rank {
+                    upgrade_common(target, name, want_why, &mut seed);
+                } else {
+                    seed.shadows.push(target);
+                }
             }
             debug_assert!(!want_why || seed.names.len() == seed.queue.len());
             seed
@@ -297,7 +314,8 @@ fn define<'table>(
 /// A common symbol. One before the name's first archive provider may be
 /// upgraded to the member's real definition (GNU ld); one after it is read
 /// after the archive and, as in GNU ld and lld, extracts nothing: it shadows
-/// the provider like any later definition.
+/// the provider like any later definition, unless a group holding both
+/// rescans the archive (settled in `collect_eager_seeds`).
 #[inline(always)]
 fn common<'link, 'table>(
     file_index: usize,
@@ -307,9 +325,19 @@ fn common<'link, 'table>(
     seed: &mut FileSeed<'link, 'table>,
 ) {
     if file_index > target.as_match().member.index() {
-        seed.shadows.push(target);
+        seed.late_commons.push((target, name));
         return;
     }
+    upgrade_common(target, name, want_why, seed);
+}
+
+#[inline(always)]
+fn upgrade_common<'link, 'table>(
+    target: EntryRef<'table>,
+    name: &'link [u8],
+    want_why: bool,
+    seed: &mut FileSeed<'link, 'table>,
+) {
     seed.definitions
         .push(DefinitionSeed::new(target.as_match(), COMMON_DEF));
     seed.queue.push(QueueEntry::new(target, true));
