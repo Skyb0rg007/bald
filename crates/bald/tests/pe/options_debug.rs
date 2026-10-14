@@ -613,6 +613,10 @@ fn pdb_and_codeview_identity_match() {
     let info = pdb_stream(&pdb_bytes, 1);
     assert_eq!(&image[rsds + 4..rsds + 20], &info[12..28]);
     assert!(pdb_bytes.starts_with(b"Microsoft C/C++ MSF 7.00"));
+    // The DBI build number is in the new version format, 14.11, as
+    // lld-link and MSVC's linker write it.
+    let dbi = pdb_stream(&pdb_bytes, 3);
+    assert_eq!(u16::from_le_bytes([dbi[14], dbi[15]]), 0x8e0b);
 
     if has("llvm-pdbutil") {
         let summary = pdbutil(
