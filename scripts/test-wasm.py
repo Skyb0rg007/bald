@@ -501,8 +501,9 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
 
     def test_pic_address_only_functions_use_got_imports(self):
         # Like wasm-ld, PIC links import an undefined function only when code
-        # calls it, and a PIE resolves the linker's __wasm_apply_data_relocs
-        # locally; a shared library still lets the loader supply it.
+        # calls it. As in current wasm-ld, the linker's own
+        # __wasm_apply_data_relocs never resolves a reference, so a PIE, like
+        # a shared library, takes that address from a GOT.func import too.
         obj = self.obj('address_only', '''
             __attribute__((weak)) extern void weakf(void);
             extern int called(void);
@@ -512,18 +513,15 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             void *apply(void){ return (void*)__wasm_apply_data_relocs; }''', '-fPIC')
         listing = 'console.log(JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))).map(i=>i.module+"."+i.name)))'
         for linker in [BINARY, LLD]:
-            for flags, preempt in [(['--pie', '--import-memory'], False), (['--shared'], True)]:
+            for flags in [['--pie', '--import-memory'], ['--shared']]:
                 out = self.link([obj], *flags, '--allow-undefined', '--export=has_weak', '--export=call',
                                 '--export=apply', linker=linker)
                 imports = json.loads(run(NODE, '-e', listing, out).stdout)
                 self.assertIn('env.called', imports, linker)
                 self.assertIn('GOT.func.weakf', imports, linker)
                 self.assertNotIn('env.weakf', imports, linker)
-                self.assertEqual('GOT.func.__wasm_apply_data_relocs' in imports, preempt, (linker, flags))
-                # The second instance owns the loader's last GOT.func slots.
-                self.assertEqual(self.shared_execute(out,
-                    '[b.has_weak(),b.call(),table.get(b.apply())===b.__wasm_apply_data_relocs]'),
-                    [0, 0, True], (linker, flags))
+                self.assertIn('GOT.func.__wasm_apply_data_relocs', imports, (linker, flags))
+                self.assertEqual(self.shared_execute(out, '[b.has_weak(),b.call()]'), [0, 0], (linker, flags))
 
     def test_pic_emit_relocs_keep_got_func_references(self):
         # A function taken only by address has no index of its own, so its
@@ -3730,16 +3728,37 @@ counter:
 
     def test_apply_data_relocs_reference_after_memory_init(self):
         # Zeroing imported .bss adds __wasm_init_memory before
-        # __wasm_apply_data_relocs; a call to the latter must not reach it.
+        # __wasm_apply_data_relocs; the latter's export must not reach it.
         obj = self.obj('apply_relocs', '''
-            extern void __wasm_apply_data_relocs(void);
             int zeros[10]; int x=5; int *px=&x;
-            void reapply(void){__wasm_apply_data_relocs();}
             void set(int v){zeros[1]=v;}
             int get(void){return zeros[1]+*px;}''', '-fPIC', '-mbulk-memory')
         for linker in [BINARY, LLD]:
-            out = self.link([obj], '--experimental-pic', '--shared', '--export=reapply', '--export=set', '--export=get', linker=linker)
-            self.assertEqual(self.shared_execute(out, '[a.get(),(a.set(10),a.reapply(),a.get())]'), [5, 15], linker)
+            out = self.link([obj], '--experimental-pic', '--shared', '--export=set', '--export=get', linker=linker)
+            self.assertEqual(self.shared_execute(out, '[a.get(),(a.set(10),a.__wasm_apply_data_relocs(),a.get())]'),
+                             [5, 15], linker)
+
+    def test_apply_data_relocs_references_stay_undefined(self):
+        # Current wasm-ld synthesizes __wasm_apply_data_relocs after symbol
+        # resolution: a reference to it is an undefined symbol, an error
+        # unless the policy imports it, even beside the linker's own export.
+        obj = self.obj('apply_reference', '''
+            extern void __wasm_apply_data_relocs(void);
+            int x=5; int *px=&x;
+            int get(void){__wasm_apply_data_relocs(); return *px;}''', '-fPIC')
+        listing = ('const m=new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));'
+                   'console.log(JSON.stringify([WebAssembly.Module.imports(m).map(i=>i.module+"."+i.name).sort(),'
+                   'WebAssembly.Module.exports(m).map(e=>e.name).sort()]))')
+        for mode in [['--shared'], ['--pie', '--import-memory']]:
+            seen = []
+            for linker in [BINARY, LLD]:
+                p = run(linker, '--no-entry', *mode, '--export=get', obj, '-o', self.dir/'reference.wasm', ok=False)
+                self.assertIn('undefined symbol: __wasm_apply_data_relocs', p.stderr, (mode, linker))
+                out = self.link([obj], *mode, IMPORT_DYNAMIC, '--export=get', linker=linker)
+                seen.append(json.loads(run(NODE, '-e', listing, out).stdout))
+            self.assertEqual(seen[0], seen[1], mode)
+            self.assertIn('env.__wasm_apply_data_relocs', seen[0][0], mode)
+            self.assertIn('__wasm_apply_data_relocs', seen[0][1], mode)
 
     def test_debug_relocations_against_dead_symbols_use_tombstones(self):
         # wasm-ld writes -2 into .debug_ranges/.debug_loc and -1 into other

@@ -279,12 +279,6 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         s.kind == 0 && (objects[object].exports.iter()).any(|&(_, index)| index == s.index)
     };
     for name in roots {
-        if opts.apply_data_relocs()
-            && name == "__wasm_apply_data_relocs"
-            && !defs.contains_key(name.as_str())
-        {
-            continue;
-        }
         if synthesized(&name) {
             continue;
         }

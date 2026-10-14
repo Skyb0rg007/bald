@@ -126,7 +126,6 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         ref mut values,
         want_ctors,
         ref weak_functions,
-        synthetic_object,
         weak_start,
         ..
     } = input;
@@ -176,21 +175,6 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     let init_memory_id = ctors_id + u32::from(emit_ctors) + wrappers.len() as u32;
     let data_relocs_id = init_memory_id + u32::from(emit_memory_init);
     let global_relocs_id = data_relocs_id + 1;
-    // Synthetic function ids follow the input functions in one fixed order;
-    // references to __wasm_apply_data_relocs take its id from here, before
-    // any relocation turns the value into a table slot.
-    if opts.apply_data_relocs() {
-        for &r in symbols {
-            let s = &objects[r.0].symbols[r.1];
-            if r.0 != synthetic_object
-                && s.kind == 0
-                && s.undefined()
-                && s.name == "__wasm_apply_data_relocs"
-            {
-                values.insert(r, u64::from(data_relocs_id));
-            }
-        }
-    }
     let chunks = functions
         .iter()
         .map(|&(oi, ci)| (oi, &objects[oi].code[ci]))
