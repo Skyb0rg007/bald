@@ -73,7 +73,8 @@ their own sections below.
   extracting the member (GNU ld, lld). A shared library's versioned
   undefined reference (`memset@GLIBC_2.2.5`) extracts no archive member,
   as in GNU ld and lld. An `--as-needed` library's undefined references
-  extract members only once an input before it (an extracted member
+  extract members only once an input before it (an extracted member, or a
+  shared library the link keeps that does not list it in DT_NEEDED,
   included) needs a name it defines: GNU ld drops a library nothing needed
   at its position together with its references (lld instead keeps the
   library when such a member binds to it).

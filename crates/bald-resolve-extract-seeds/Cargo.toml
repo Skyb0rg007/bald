@@ -15,6 +15,7 @@ bald-resolve-extract-drain = { path = "../bald-resolve-extract-drain" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 
 [lints]
 workspace = true

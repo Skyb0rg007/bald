@@ -12,6 +12,8 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
 use bald_resolve_extract_drain::{COMMON_DEF, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+
+use bald_resolve_extract_demand::DemandScan;
 use bald_resolve_lazy_table::{EntryRef, LazyMatch, LazyTable, raise_definition_state};
 use bald_resolve_types::{name_confirm, name_hash};
 
@@ -64,6 +66,9 @@ pub struct FileSeed<'link, 'table> {
     /// Commons read after their first provider, settled once every
     /// input's are known (`settle_late_commons`).
     pub late_commons: Vec<(EntryRef<'table>, &'link [u8])>,
+    /// The names of `DemandScan` interest the input references strongly
+    /// (true) or defines, by slot.
+    pub demand_hits: Vec<(usize, bool)>,
 }
 
 pub fn collect_eager_seeds<'link, 'table, T, R>(
@@ -73,6 +78,7 @@ pub fn collect_eager_seeds<'link, 'table, T, R>(
     rename: &R,
     has_wrap: bool,
     want_why: bool,
+    demand: Option<&DemandScan>,
 ) -> Vec<FileSeed<'link, 'table>>
 where
     T: ExtractionInput<'link>,
@@ -95,6 +101,9 @@ where
                         want_why,
                         &mut seed,
                     );
+                    if let Some(demand) = demand {
+                        demand.note_object(name_hash_keys, object, &mut seed.demand_hits);
+                    }
                 }
                 ExtractionView::Summary {
                     syms,
@@ -113,6 +122,9 @@ where
                         want_why,
                         &mut seed,
                     );
+                    if let Some(demand) = demand {
+                        demand.note_summary(syms, meta, &mut seed.demand_hits);
+                    }
                 }
                 ExtractionView::Dso(dso) => {
                     seed.dso = true;
@@ -481,65 +493,4 @@ fn collect_dso_definitions<'link, 'table>(
             seed.codegen_shadows.push(target);
         }
     }
-}
-
-/// Whether a live input before the --as-needed shared library at `library`
-/// has a strong reference to a name the library defines that no live input
-/// or unconditional library before it defines: GNU ld keeps the library
-/// then, and otherwise drops it with its own references. Only libraries
-/// whose references would extract a member are asked, so this scan of the
-/// earlier inputs is rare.
-#[cold]
-pub fn as_needed_library_demanded<'link, T: ExtractionInput<'link>>(
-    files: &[T],
-    library: usize,
-    live: &[bool],
-) -> bool {
-    let ExtractionView::Dso(dso) = files[library].extraction_view() else {
-        return true;
-    };
-    let mut defined = std::collections::HashSet::new();
-    let mut wanted = Vec::new();
-    let mut libraries = Vec::new();
-    let mut note = |name: &'link [u8], reference: bool| {
-        if dso.defs.contains_key(name) {
-            if reference {
-                wanted.push(name);
-            } else {
-                defined.insert(name);
-            }
-        }
-    };
-    for (file, &is_live) in files[..library].iter().zip(live) {
-        if !is_live {
-            continue;
-        }
-        match file.extraction_view() {
-            ExtractionView::Object(object) => {
-                let first_global = object.first_global.min(object.symbols.len());
-                for symbol in &object.symbols[first_global..] {
-                    if symbol.is_undef() && symbol.binding() == STB_WEAK {
-                        continue;
-                    }
-                    note(object.sym_name(symbol), symbol.is_undef());
-                }
-            }
-            ExtractionView::Summary { syms, .. } => {
-                for symbol in syms {
-                    match *symbol {
-                        LazySym::StrongUndef(name) => note(name, true),
-                        LazySym::WeakUndef(_) => {}
-                        LazySym::Common(name) | LazySym::Def(name) | LazySym::StrongDef(name) => {
-                            note(name, false)
-                        }
-                    }
-                }
-            }
-            ExtractionView::Dso(other) if !other.as_needed => libraries.push(other),
-            ExtractionView::Dso(_) => {}
-        }
-    }
-    wanted.into_iter().any(|name| {
-        !defined.contains(name) && !libraries.iter().any(|other| other.defs.contains_key(name))
-    })
 }

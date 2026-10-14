@@ -148,6 +148,52 @@ fn an_unneeded_as_needed_librarys_references_extract_nothing() {
 }
 
 #[test]
+fn a_kept_librarys_reference_keeps_a_later_as_needed_library() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // GNU ld keeps an --as-needed library that a library it keeps needs
+    // (libA calls libB's b without a DT_NEEDED on it), and libB's own
+    // references then extract archive members (z from libz.a).
+    let t = TestDir::new();
+    write(&t, "a.c", "int b(void);\nint a(void) { return b() + 1; }\n");
+    write(&t, "b.c", "int z(void);\nint b(void) { return z() + 1; }\n");
+    write(&t, "z.c", "int z(void) { return 40; }\n");
+    write(&t, "m.c", "int a(void);\nint main(void) { return a(); }\n");
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-c", "a.c", "b.c", "z.c", "m.c"]);
+    with_bald_in_dir(&t, "gcc", &["-shared", "a.o", "-o", "libA.so"]);
+    with_bald_in_dir(&t, "gcc", &["-shared", "b.o", "-o", "libB.so"]);
+    output_ok(
+        Command::new("ar")
+            .current_dir(t.dir.path())
+            .args(["rcs", "libz.a", "z.o"]),
+        "ar",
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &[
+            "m.o",
+            "-L.",
+            "-Wl,--as-needed",
+            "-lA",
+            "-lB",
+            "libz.a",
+            "-Wl,--no-as-needed",
+            "-o",
+            "prog",
+        ],
+    );
+    let output = Command::new(t.path("prog"))
+        .env("LD_LIBRARY_PATH", t.dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(42));
+    let dynamic = readelf_stdout(&["-d", "-W"], &t.path("prog"));
+    assert!(dynamic.contains("[libA.so]") && dynamic.contains("[libB.so]"));
+}
+
+#[test]
 fn a_shared_definition_read_before_a_reference_keeps_an_earlier_archive_out() {
     if !elf_x86_64_host() {
         return;
