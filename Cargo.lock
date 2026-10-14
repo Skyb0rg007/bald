@@ -2777,6 +2777,7 @@ dependencies = [
  "bald-layout-dyn-init",
  "bald-layout-dyn-inputs",
  "bald-layout-dyn-plt",
+ "bald-layout-dyn-refs",
  "bald-layout-dyn-scan",
  "bald-layout-dyn-select",
  "bald-layout-merge-types",
@@ -2949,6 +2950,20 @@ dependencies = [
  "bald-layout-types",
  "bald-script-sections",
  "bald-x86-retpoline",
+]
+
+[[package]]
+name = "bald-layout-dyn-refs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic",
+ "bald-input-origin",
+ "bald-input-types",
+ "bald-layout-dyn-common",
+ "bald-layout-dyn-scan",
+ "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]

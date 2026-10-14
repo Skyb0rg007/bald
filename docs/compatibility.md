@@ -318,7 +318,11 @@ their own sections below.
   `local:` one a library references). A library's reference to a
   definition `--exclude-libs` hides is an error unless
   `--allow-shlib-undefined` (as in lld; GNU ld refuses it either way); an
-  `--as-needed` library the link drops counts for neither. Run as ld.lld,
+  `--as-needed` library the link drops counts for neither. An executable's
+  hidden or internal definition a kept library references is an error
+  whatever `--allow-shlib-undefined` says (`hidden symbol `cb' in main.o
+  is referenced by DSO`), as in GNU ld; lld links a program the loader
+  then rejects, and so does bald run as ld.lld. Run as ld.lld,
   bald exports what a dropped library defines or references too, as lld
   does. For exports, a library on the line that a kept one names in
   DT_NEEDED counts as kept, as in GNU ld.

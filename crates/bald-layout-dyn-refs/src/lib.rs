@@ -1,0 +1,94 @@
+//! What an executable's shared libraries may not reference: a definition
+//! `--exclude-libs` or a hidden visibility keeps out of its `.dynsym`.
+
+use anyhow::Result;
+use bald_input_origin::archive_member_is_excluded;
+use bald_input_types::{DsoId, FileRef};
+use bald_layout_dyn_scan::ScanPrepareOptions;
+use bald_resolve_types::{Definition, Resolution};
+use rustc_hash::FxHashSet;
+
+/// A shared library's strong reference that no shared library answers
+/// cannot bind to what --exclude-libs keeps out of an executable's .dynsym:
+/// lld refuses the link (GNU ld too, even under --allow-shlib-undefined)
+/// rather than leave the loader to fail. Nor can it bind to a hidden or
+/// internal definition: GNU ld refuses that whatever the options, and lld
+/// links a program the loader rejects. Only a library the output depends
+/// on counts: an --as-needed one the link drops takes its references with
+/// it, in both. `used_dsos` holds the --as-needed libraries kept. GNU ld
+/// counts a library it loads for a kept one's DT_NEEDED too.
+pub fn check_excluded_references(
+    files: &[FileRef],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &Resolution,
+    opts: &ScanPrepareOptions<'_>,
+    used_dsos: &FxHashSet<DsoId>,
+) -> Result<()> {
+    let exclude_libs = opts.exclude_libs;
+    let check_excluded = !opts.allow_shlib_undefined && !exclude_libs.is_empty();
+    let check_hidden = !opts.lld_exports;
+    if opts.shared || !(check_excluded || check_hidden) {
+        return Ok(());
+    }
+    let needed = opts.needed;
+    let kept = bald_layout_dyn_common::kept_libraries(dsos, used_dsos, needed, opts.lld_exports);
+    let defined_by_library = |name: &[u8]| {
+        (dsos.iter().chain(&needed.libraries)).any(|other| other.defs.contains_key(name))
+    };
+    let excluded = |obj: &&FileRef| {
+        archive_member_is_excluded(obj.name, obj.origin.archive_name_len(), exclude_libs)
+    };
+    for dso in kept {
+        for reference in &dso.refs {
+            if reference.kind != bald_dynamic::DsoRefKind::Strong {
+                continue;
+            }
+            let Some(gidx) = resolution.lookup_idx(reference.name) else {
+                continue;
+            };
+            let g = &resolution.globals[gidx.index()];
+            // GNU ld's "hidden symbol `cb' in main.o is referenced by DSO";
+            // a reference asking for a version names another symbol, and
+            // what --exclude-libs hides is the check below.
+            if check_hidden
+                && !reference.versioned
+                && let Definition::Section(r) = g.def
+                && matches!(g.visibility(), 1 | 2)
+                && !excluded(&&files[r.file.index()])
+                && !opts.excluded_lto_symbols.contains(g.name)
+                && !defined_by_library(reference.name)
+            {
+                anyhow::bail!(
+                    "{} symbol `{}' in {} is referenced by DSO",
+                    bald_resolve_types::visibility_name(g.visibility()),
+                    String::from_utf8_lossy(g.name),
+                    files[r.file.index()].name
+                );
+            }
+            if !check_excluded || defined_by_library(reference.name) {
+                continue;
+            }
+            let definer = match g.def {
+                Definition::Section(r) => Some(&files[r.file.index()]).filter(excluded),
+                // A COMMON is hidden if any excluded member declares it.
+                Definition::Common { .. } => files.iter().enumerate().find_map(|(i, obj)| {
+                    (excluded(&obj)
+                        && (resolution.file_globals[i].iter())
+                            .zip(&obj.symbols[obj.first_global..])
+                            .any(|(&id, symbol)| id == gidx && symbol.is_common()))
+                    .then_some(obj)
+                }),
+                _ => None,
+            };
+            if let Some(obj) = definer {
+                anyhow::bail!(
+                    "non-exported symbol '{}' in '{}' is referenced by DSO '{}'",
+                    String::from_utf8_lossy(g.name),
+                    obj.name,
+                    dso.name
+                );
+            }
+        }
+    }
+    Ok(())
+}

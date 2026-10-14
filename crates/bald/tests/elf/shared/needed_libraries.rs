@@ -793,3 +793,78 @@ fn a_versioned_reference_needs_a_definition_of_its_version() {
         }
     }
 }
+
+/// A hidden definition cannot answer a shared library's reference: GNU ld
+/// refuses the executable whatever `--allow-shlib-undefined` says, for a
+/// library on the line or one loaded for DT_NEEDED, but not for one the
+/// link drops or for a shared output. ld.lld links (the program then fails
+/// to start), and so does bald run as ld.lld.
+#[test]
+fn a_hidden_definition_a_library_references_is_refused() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    callback_chain(&t);
+    std::fs::write(
+        t.path("hidden.c"),
+        "extern int lfun(void);\n__attribute__((visibility(\"hidden\"))) int cb(void) { return 41; }\n\
+         int main(void) { return lfun(); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("chain.c"),
+        "extern int afun(void);\n__attribute__((visibility(\"hidden\"))) int cb(void) { return 41; }\n\
+         int main(void) { return afun(); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("unused.c"),
+        "__attribute__((visibility(\"hidden\"))) int cb(void) { return 41; }\n\
+         int main(void) { return cb(); }\n",
+    )
+    .unwrap();
+    // (link flags, whether GNU ld refuses)
+    let cases: [(&[&str], bool); 6] = [
+        (&["hidden.c", "-Ldep", "-ll"], true),
+        (
+            &["hidden.c", "-Ldep", "-ll", "-Wl,--allow-shlib-undefined"],
+            true,
+        ),
+        (&["chain.c", "-Ldep", "-la", "-Wl,-rpath-link,dep"], true),
+        (&["unused.c", "-Wl,--as-needed", "-Ldep", "-ll"], false),
+        (&["unused.c", "-Wl,--no-as-needed", "-Ldep", "-ll"], true),
+        (&["-shared", "-fPIC", "hidden.c", "-Ldep", "-ll"], false),
+    ];
+    for linker in gnu_linkers() {
+        for (flags, refused) in cases {
+            let mut args = flags.to_vec();
+            args.extend(["-o", "out"]);
+            let out = link(&t, linker, &args, &[]);
+            assert_eq!(
+                !out.status.success(),
+                refused,
+                "{linker:?} {flags:?}: {}",
+                stderr(&out)
+            );
+            if refused {
+                let lines = diagnostic_lines(&out, "hidden symbol");
+                assert_eq!(lines.len(), 1, "{linker:?} {flags:?}: {}", stderr(&out));
+                assert!(
+                    lines[0].starts_with("hidden symbol `cb' in ")
+                        && lines[0].ends_with(" is referenced by DSO"),
+                    "{linker:?} {flags:?}: {}",
+                    lines[0]
+                );
+            }
+        }
+    }
+    let mut lld = vec![Linker::BaldLld];
+    if installed("ld.lld") {
+        lld.push(Linker::Lld);
+    }
+    for linker in lld {
+        let out = link(&t, linker, &["hidden.c", "-o", "out", "-Ldep", "-ll"], &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+    }
+}

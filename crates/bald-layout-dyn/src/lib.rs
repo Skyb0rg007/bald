@@ -259,7 +259,7 @@ pub fn build_dynamic_shape(
             &import_order,
             &naked_dynamic_imports,
         )?;
-        bald_layout_dyn_scan::check_excluded_references(
+        bald_layout_dyn_refs::check_excluded_references(
             files,
             dsos,
             resolution,
