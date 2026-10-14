@@ -286,11 +286,11 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   in turn and before the file that needed it, which also decides COMDATs.
   Common symbols follow the BSS. `-O1` (default) shares identical strings and suffixes in
   mergeable data and DWARF string sections; `-O0` disables it. Defined static
-  memory omits BSS; shared-memory startup clears it once with `memory.fill`, and
-  each TLS block is cleared before its template is copied. Imported memory
+  memory omits BSS; shared-memory startup clears it once with `memory.fill`.
+  Imported memory
   clears BSS with `memory.fill` when bulk memory is available, including PIC
-  output; otherwise imported nonshared memory carries the zero bytes, as it
-  always does for TLS.
+  output; otherwise imported nonshared memory carries the zero bytes. As in
+  wasm-ld, TLS zeros stay in the one TLS segment each thread copies.
   `--page-size=1` emits one-byte custom pages and byte-granular bounds; the
   engine must support custom page sizes.
 - **Tables.** Imported and defined funcref/externref tables take part in final

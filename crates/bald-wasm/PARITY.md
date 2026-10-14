@@ -79,13 +79,13 @@ release or loader works.
   reader and runtime results.
 - **Discarded-function debug relocations.** Retained relocations omit the
   tombstoned debug records of discarded functions.
-- **Omitted zero data.** Where memory starts zeroed or startup clears it,
-  Bald leaves zero-filled BSS and TLS chunks out of the data section, so a
-  TLS block can span several segments; wasm-ld writes one `.tdata` segment.
-- **Unused shared-memory TLS synthetics.** wasm-ld 23 collects an unused
-  `__wasm_init_tls`, `__tls_size` and `__tls_align` (and `__tls_base`), and
-  `--print-gc-sections` lists them as `<internal>:(name)`; Bald always
-  provides them with shared memory, so it neither drops nor lists them.
+- **PIC TLS without shared memory.** wasm-ld 23 accepts thread-local data in
+  `--pie` and `--shared` output without `--shared-memory`, but its output
+  reads the wrong addresses: it combines the TLS segment into the single
+  active `.data` segment, still adds the TLS symbols' offsets within that
+  combined segment to `__tls_base`, and sets `__tls_base` to that segment
+  offset without `__memory_base`. Bald still requires `--shared-memory` for
+  dynamic TLS rather than produce that output.
 - **Malformed input.** Some policies, such as rejecting overlapping
   relocations, are stricter than LLD; see [VALIDATION.md](VALIDATION.md).
 - **GC and typed-reference objects.** LLVM 22 rejects these objects before

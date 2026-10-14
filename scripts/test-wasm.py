@@ -1014,6 +1014,33 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                        for linker in (BINARY, LLD)]
             self.assertEqual(results[0], results[1], inputs)
 
+    def test_tls_zeros_stay_in_the_tls_segment_as_in_wasm_ld(self):
+        # wasm-ld leaves only BSS out of the data section: zero-initialized
+        # TLS stays in the one .tdata segment that each thread copies.
+        def segments(path):
+            result = []
+            for kind, payload in wasm_sections(path.read_bytes()):
+                count, pos = read_leb(payload, 0)
+                for _ in range(count if kind == 11 else 0):
+                    flags, pos = read_leb(payload, pos)
+                    address = None
+                    if flags != 1:
+                        pos = read_leb(payload, pos)[1] if flags == 2 else pos
+                        address, pos = constant(payload, pos)
+                    length, pos = read_leb(payload, pos)
+                    result.append((flags, address, payload[pos:pos + length]))
+                    pos += length
+            return result
+        obj = self.obj('tls_zeros', '_Thread_local int first=7; _Thread_local int zero; _Thread_local char last=3;'
+                       '_Thread_local long long wide; int value=5; char zeros[3];'
+                       'int get(void){return first+zero+last+wide+value+zeros[1];}', '-matomics', '-mbulk-memory')
+        for flags in [[], ['--import-memory'], ['--shared-memory', '--max-memory=131072'],
+                      ['--shared-memory', '--import-memory', '--max-memory=131072']]:
+            outs = [self.link([obj], '--export=get', *flags, linker=linker) for linker in (BINARY, LLD)]
+            self.assertEqual(segments(outs[0]), segments(outs[1]), flags)
+            if '--import-memory' not in flags:
+                self.assertEqual(self.execute(outs[0], 'e.get()'), 15, flags)
+
     def test_memory_initialization_functions_match_wasm_ld(self):
         # wasm-ld creates __wasm_init_memory, and with shared memory
         # __wasm_init_memory_flag, only when some segment needs passive

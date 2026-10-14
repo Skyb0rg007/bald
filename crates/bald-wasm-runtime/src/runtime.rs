@@ -138,11 +138,19 @@ pub fn init_tls(segments: &[Segment], tls: &Tls<'_>, memory64: bool) -> Vec<u8> 
         body.extend([0x20, 0, 0x24]); // save allocation address in instance-local global
         uint(&mut body, tls.global);
         tls.update_got(&mut body, memory64);
-        // Clear alignment gaps as well as BSS, including reused allocations.
-        body.extend([0x20, 0]);
-        i32(&mut body, 0);
-        ptr(&mut body, tls.size, memory64);
-        body.extend([0xfc, 11, 0]); // memory.fill
+        // Clear alignment gaps and anything left out of the template,
+        // including reused allocations, unless one segment covers the block.
+        let mut templates = segments.iter().filter(|s| s.tls);
+        let covered = matches!(
+            (templates.next(), templates.next()),
+            (Some(s), None) if s.index.is_some() && s.address == tls.base && u64::from(s.size) == tls.size
+        );
+        if !covered {
+            body.extend([0x20, 0]);
+            i32(&mut body, 0);
+            ptr(&mut body, tls.size, memory64);
+            body.extend([0xfc, 11, 0]); // memory.fill
+        }
         for segment in segments.iter().filter(|s| s.tls) {
             let Some(index) = segment.index else { continue };
             body.extend([0x20, 0]);

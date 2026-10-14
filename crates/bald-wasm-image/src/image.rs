@@ -279,10 +279,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     let mut pending_segments =
         crate::segments::Pending::new(strings.pools.is_empty() && commons.is_empty());
     let zeroed = !opts.pic() && opts.import_memory.is_none();
+    // As in wasm-ld, only BSS is left out of the data section: TLS zeros
+    // stay in the one TLS segment that each thread's block copies.
     let zero_fill = !opts.emit_relocs && (emit_memory_init || zeroed);
-    // As in wasm-ld, imported unshared memory receives TLS zeros from its
-    // active segment; only BSS is cleared at startup.
-    let zero_fill_tls = zero_fill && (opts.shared_memory || zeroed);
     for &(oi, di) in &data {
         if objects[oi].data_strings[di] && strings.pool((oi, di)).is_some() {
             continue;
@@ -299,7 +298,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 Cow::Owned(patcher.patch(oi, d, Some(di), None, &code_offsets)?)
             },
             d.tls,
-            (name.starts_with(".bss") && zero_fill) || (d.tls && zero_fill_tls),
+            name.starts_with(".bss") && zero_fill,
         ));
     }
     for &(address, size) in commons.values() {
