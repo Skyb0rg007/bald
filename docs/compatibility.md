@@ -221,9 +221,10 @@ their own sections below.
 - Non-regular outputs (`-o /dev/null`, FIFOs, character devices) are written
   through a private temporary file and streamed into the path, never renamed
   over it; so is a path whose symbolic links pass through `/proc`
-  (`/dev/stdout`). An output that is a symbolic link to a regular file
-  replaces the file it names and keeps the link, as GNU ld writes through it.
-  The output keeps the name the command line gave it: a `--dependency-file`
+  (`/dev/stdout`, `/dev/fd/3`). An output that is a symbolic link to a
+  regular file replaces the file it names and keeps the link, as GNU ld
+  writes through it; links that loop are an error, as in GNU ld. The
+  output keeps the name the command line gave it: a `--dependency-file`
   rule's target, a PE DLL's own name, and the relink cache's location.
 - An input named by path (on the command line, in a linker script, or by
   `--just-symbols`) that is the existing output file, directly or through

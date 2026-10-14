@@ -30,11 +30,11 @@ pub struct Redirect {
 /// A symbolic link to a regular file is followed instead: the link writes
 /// its target, whose replacement leaves the link itself in place, as GNU ld
 /// writes through it.
-pub fn redirect(output: &mut PathBuf) -> Option<Redirect> {
-    if !is_special(output) {
-        let (target, _) = follow_links(output);
+pub fn redirect(output: &mut PathBuf) -> Result<Option<Redirect>> {
+    let (target, special) = follow_links(output)?;
+    if !special && !is_special_file(output) {
         *output = target;
-        return None;
+        return Ok(None);
     }
     // Unique among this process's links, which may start in one nanosecond.
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -49,11 +49,11 @@ pub fn redirect(output: &mut PathBuf) -> Option<Redirect> {
     let temporary = std::env::temp_dir().join(name);
     let target = std::mem::replace(output, temporary.clone());
     let null = is_null(&target);
-    Some(Redirect {
+    Ok(Some(Redirect {
         target,
         temporary,
         null,
-    })
+    }))
 }
 
 /// `/dev/null` itself, under whatever name: the same device node.
@@ -77,31 +77,50 @@ fn is_null(_: &Path) -> bool {
 /// `/proc/self/fd/1`): it names a file this process holds open, which may
 /// be regular (a shell's `> file`) but is the open file's, not a name's.
 pub fn is_special(path: &Path) -> bool {
-    follow_links(path).1
-        || std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir())
+    follow_links(path).is_ok_and(|(_, special)| special) || is_special_file(path)
+}
+
+/// An existing file that is neither regular nor a directory.
+fn is_special_file(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir())
 }
 
 /// The path `path`'s symbolic links lead to, and whether they pass through
 /// `/proc`, whose links are not followed: they name open files, not paths.
-fn follow_links(path: &Path) -> (PathBuf, bool) {
-    let mut path = path.to_owned();
+/// A link found in `/proc` through another name (`/dev/fd/3`, where `/dev/fd`
+/// is `/proc/self/fd`) counts too. Links that never end are an error, as
+/// GNU ld's open of the output reports them.
+fn follow_links(output: &Path) -> Result<(PathBuf, bool)> {
+    let mut path = output.to_owned();
     // The kernel's limit on links followed in one lookup.
     for _ in 0..40 {
         if !std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_symlink()) {
-            break;
+            return Ok((path, false));
         }
-        if path.starts_with("/proc") {
-            return (path, true);
+        if in_proc(&path) {
+            return Ok((path, true));
         }
         let Ok(target) = std::fs::read_link(&path) else {
-            break;
+            return Ok((path, false));
         };
         path = match path.parent() {
             Some(parent) => parent.join(target),
             None => target,
         };
     }
-    (path, false)
+    anyhow::bail!(
+        "cannot open output file {}: Too many levels of symbolic links",
+        output.display()
+    )
+}
+
+/// Whether the link `path` is in `/proc`, under whatever directory name.
+fn in_proc(path: &Path) -> bool {
+    path.starts_with("/proc")
+        || path
+            .parent()
+            .and_then(|parent| std::fs::canonicalize(parent).ok())
+            .is_some_and(|parent| parent.starts_with("/proc"))
 }
 
 /// The existing file an output path names, to tell an input that is the

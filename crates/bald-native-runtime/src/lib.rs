@@ -119,7 +119,8 @@ fn run(
             1,
         ));
     }
-    let redirect = bald_special_output::redirect(&mut parsed.common.output);
+    let redirect = bald_special_output::redirect(&mut parsed.common.output)
+        .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
     let worker_environment = bald_env::workers();
     if worker_environment.invalid() {
         return Err(invalid_worker_count());

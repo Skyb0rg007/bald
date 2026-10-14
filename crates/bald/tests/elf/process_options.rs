@@ -405,6 +405,51 @@ fn symbolic_link_outputs_are_written_through() {
     assert_eq!(std::fs::read(&target).unwrap(), expected);
 }
 
+/// Symbolic links that never end are an error, as GNU ld's open reports
+/// them; bald stopped following and replaced the first link with the
+/// output. And `/dev/fd/3` is a link in `/proc` though its own directory is
+/// not: GNU ld writes through the descriptor, keeping the file's inode and
+/// its hard links, where bald followed the link and replaced the file.
+#[test]
+fn symbolic_link_loops_and_descriptor_outputs() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        "void _start(void) { __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }",
+        &["-ffreestanding", "-fno-pic"],
+    );
+    let expected = std::fs::read(t.link_ok(&[])).unwrap();
+    std::os::unix::fs::symlink("lb", t.path("la")).unwrap();
+    std::os::unix::fs::symlink("la", t.path("lb")).unwrap();
+    let (_, output) = t.link(&["-o", t.path("la").to_str().unwrap()]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Too many levels of symbolic links"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        std::fs::symlink_metadata(t.path("la"))
+            .unwrap()
+            .is_symlink()
+    );
+
+    std::fs::write(t.path("f"), b"previous output").unwrap();
+    std::fs::hard_link(t.path("f"), t.path("f2")).unwrap();
+    let script = format!("exec \"$0\" -o /dev/fd/3 {} 3>f", t.objects[0].display());
+    let output = Command::new("sh")
+        .current_dir(t.path(""))
+        .args(["-c", &script, BALD])
+        .output()
+        .unwrap();
+    assert_success(&output);
+    assert_eq!(std::fs::read(t.path("f2")).unwrap(), expected);
+}
+
 /// An output reached through a symbolic link is still called by the name
 /// the command line gave: GNU ld (and ld.lld) write `link.out:` as the
 /// `--dependency-file` rule's target, which is what ninja checks for.
