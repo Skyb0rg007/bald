@@ -17,16 +17,12 @@ uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald-wasm
 BALD_WASM_ARGS=--wasm uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald
 ```
 
-`test-wasm.py` requires Clang, `llvm-ar`, `llvm-dwarfdump`, `wasm-ld` and Node
-(overridable with `CLANG`, `LLVM_AR`, `WASM_LD` and `NODE`). Bald follows the
-current wasm-ld release, so the reference `wasm-ld` must be LLD 23 or newer
-(the suite was last checked against 23.1.1) and older ones are refused.
-Rust's `rust-lld` is one, run through a link named `wasm-ld`:
-
-```sh
-ln -s "$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld" /tmp/wasm-ld
-WASM_LD=/tmp/wasm-ld uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald-wasm
-```
+`test-wasm.py` requires Clang, `llvm-ar`, `llvm-dwarfdump` and Node
+(overridable with `CLANG`, `LLVM_AR` and `NODE`). Bald follows the current
+wasm-ld release. The reference `wasm-ld` is the pinned Rust toolchain's
+`rust-lld` (LLD 23.1.1 today), which the suite finds through
+`scripts/reference_lld.py`; `WASM_LD` overrides it, and releases older than
+LLD 23 are refused.
 
 Where wasm-ld 23 cannot serve as the oracle, the test says so and checks
 Bald alone: it rejects or corrupts its own second `-r` output, drops

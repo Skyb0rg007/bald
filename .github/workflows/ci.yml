@@ -23,7 +23,9 @@ jobs:
       - name: Install uv-managed Python
         run: uv python install
       - name: Toolchain
-        run: rustup show active-toolchain
+        run: |
+          rustup show active-toolchain
+          "$(python3 scripts/reference_lld.py ld.lld)" --version
       - name: Crate size
         run: uv run --managed-python --script scripts/check-crate-size.py
       - name: Wildcard imports
@@ -62,15 +64,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install cross and PE toolchains
+        # The reference LLD is the pinned Rust toolchain's rust-lld, which the
+        # tests find themselves; no LLD package is needed.
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            clang lld llvm llvm-dev mingw-w64 wine \
+            clang llvm llvm-dev mingw-w64 wine \
             g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static
       - name: Toolchain preflight
         run: |
+          "$(python3 scripts/reference_lld.py lld-link)" --version
           for tool in \
-            clang llvm-mc llvm-readobj llvm-objdump llvm-nm llvm-dlltool lld-link \
+            clang llvm-mc llvm-readobj llvm-objdump llvm-nm llvm-dlltool \
             x86_64-w64-mingw32-dlltool aarch64-linux-gnu-g++ \
             riscv64-linux-gnu-g++ qemu-aarch64-static qemu-riscv64-static wine
           do
@@ -157,14 +162,15 @@ jobs:
       - name: Install uv-managed Python
         run: uv python install
       - name: LLVM tools
-        # llvm@18 is part of the hosted image but keg-only. It supplies both
-        # the structural oracles and ld64.lld without a network install.
+        # llvm@18 is part of the hosted image but keg-only. It supplies the
+        # structural oracles without a network install. The reference
+        # ld64.lld is the pinned Rust toolchain's rust-lld.
         run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
       - name: Toolchain
         run: |
           uname -m
           rustup show active-toolchain
-          ld64.lld --version
+          "$(python3 scripts/reference_lld.py ld64.lld)" --version
           llvm-config --version
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -184,7 +190,9 @@ jobs:
 
   windows:
     # Pin the OS/toolchain baseline. The hosted image supplies MSVC and the
-    # standalone LLVM tools used as PE/COFF structural and linker oracles.
+    # standalone LLVM tools used as PE/COFF structural oracles and to build the
+    # LTO runtime. The reference lld-link is the pinned Rust toolchain's
+    # rust-lld, which the tests copy under that name.
     runs-on: windows-2025
     # An uncached PE LTO runtime build adds about 20 minutes on a 4-core runner.
     timeout-minutes: 90
@@ -235,6 +243,7 @@ jobs:
         run: |
           rustup show active-toolchain
           rustc --version --verbose
+          python scripts/reference_lld.py lld-link
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Production release build
