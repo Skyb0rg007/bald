@@ -212,16 +212,16 @@ fn link_output<'a>(
     if opts.gnu_symbols {
         bald_pe_gnu_symbols::define(&mut symbols, objects, &prepared, &import_addresses, opts);
     }
+    security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
     bald_pe_image_layout::unresolved::report(
         objects,
         &prepared,
         &mut symbols,
-        &import_addresses,
+        (&import_addresses, imports),
         // `gnu_symbols`: a GNU-style link, which checks only what it keeps.
         (opts.force_unresolved, !opts.gnu_symbols),
         &mut warnings,
     )?;
-    security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
     phase("pe-symbols");
     let mut file = image::build(&prepared, &image_layout)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;

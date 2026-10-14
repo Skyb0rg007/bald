@@ -298,3 +298,53 @@ fn collected_comdat_references_must_resolve() {
     let output = link(&between, &[]);
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+/// What a collected COMDAT refers to resolves as a live reference would:
+/// through an import library's function (which then gets no import entry)
+/// and through the symbols lld-link defines only once it has laid out the
+/// load configuration's tables.
+#[test]
+fn collected_comdat_references_resolve_through_imports_and_linker_symbols() {
+    if !tools() {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let Some(library) = t.import_lib("foo2", &["fooget2"]) else {
+        eprintln!("skipping: llvm-dlltool unavailable");
+        return;
+    };
+    let imported = t.cc(
+        "imported.c",
+        "int fooget2(void);\n\
+         __declspec(selectany) void *p2 = (void *)&fooget2;\n\
+         int mainCRTStartup(void) { return 0; }\n",
+    );
+    let synthesized = t.cc(
+        "synthesized.c",
+        "extern char __guard_flags, __guard_fids_table, __guard_fids_count,\n\
+         __guard_iat_count, __guard_longjmp_table, __guard_eh_cont_table,\n\
+         __enclave_config;\n\
+         __declspec(selectany) void *p[] = {&__guard_flags, &__guard_fids_table,\n\
+         &__guard_fids_count, &__guard_iat_count, &__guard_longjmp_table,\n\
+         &__guard_eh_cont_table, &__enclave_config};\n\
+         int mainCRTStartup(void) { return 0; }\n",
+    );
+    for inputs in [vec![&imported, &library], vec![&synthesized]] {
+        let mut commands = vec![bald_as_lld_link(t.dir.path())];
+        if has("lld-link") {
+            commands.push(Command::new("lld-link"));
+        }
+        for mut command in commands {
+            let output = command
+                .args(["/entry:mainCRTStartup", "/subsystem:console"])
+                .args(["/nodefaultlib", "/opt:ref"])
+                .arg(format!("/out:{}", t.path("c.exe").display()))
+                .args(&inputs)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{command:?}: {}", stderr(&output));
+            assert_windows_exit(&t.path("c.exe"), 0);
+        }
+    }
+}

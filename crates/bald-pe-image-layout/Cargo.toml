@@ -10,6 +10,7 @@ bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
 bald-pe-write-headers = { path = "../bald-pe-write-headers" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
