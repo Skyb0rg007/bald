@@ -606,16 +606,18 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                     self.assertEqual(self.execute(out,'[e.read_value(),Number(e.address())]',imports),[42,4096])
 
     def test_pie_loader_owned_bounds_and_lto(self):
+        # A PIE imports the bounds wasm-ld leaves to the loader. (Current
+        # wasm-ld defines __wasm_first_page_end in a PIE itself.)
         for lto in [[],['-flto']]:
             obj=self.obj('bounds','''
-                extern char __heap_base[],__stack_low[],__stack_high[],__wasm_first_page_end[];
-                int result(void){return (__stack_high-__stack_low)+((unsigned long)__heap_base==131072 && (unsigned long)__wasm_first_page_end==65536);}
+                extern char __heap_base[],__stack_low[],__stack_high[];
+                int result(void){return (__stack_high-__stack_low)+((unsigned long)__heap_base==131072);}
             ''','-fPIC',*lto)
             for inputs in [[obj],[self.partial([obj])]]:
                 out=self.link(inputs,'--pie',IMPORT_DYNAMIC,'--import-memory','--export=result','--export=__wasm_call_ctors',
                     '--stack-first','-z','stack-size=65536','--initial-memory=262144')
                 self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]',
-                    '{__heap_base:131072,__stack_low:65536,__stack_high:65577,__wasm_first_page_end:65536}'),[42,42])
+                    '{__heap_base:131072,__stack_low:65536,__stack_high:65577}'),[42,42])
 
     def test_pie_rejects_incompatible_output_modes(self):
         obj=self.obj('pie_bad','int result(void){return 42;}','-fPIC')
@@ -771,21 +773,22 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             self.assertEqual(table_alignment,0)
             self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[42,42])
 
-    def test_export_all_exports_what_wasm_ld_18_defines(self):
-        # wasm-ld 18's --export-all exports __wasm_call_ctors, the table it
-        # defines and the non-PIC __memory_base and __table_base, but has no
-        # __wasm_first_page_end; a PIE exports __data_end and
-        # __wasm_apply_global_relocs too, a shared library neither.
+    def test_export_all_exports_what_wasm_ld_defines(self):
+        # --export-all exports what current wasm-ld defines: __wasm_call_ctors,
+        # __dso_handle, __wasm_first_page_end and an immutable __tls_base
+        # everywhere; for non-PIC output also the table it defines, the stack
+        # pointer and __memory_base and __table_base; a PIE exports __data_end
+        # and __wasm_apply_global_relocs too, a shared library neither.
         src='int counter=3; static int helper(int x){return x*2;} int (*fptr)(int)=helper; extern int ext_data; int ext_fn(int); int get(void){return counter+fptr(counter);} int call_ext(int x){return ext_fn(x)+ext_data;}'
         plain=self.obj('export_all_plain',src)
         pic=self.obj('export_all_pic',src,'-fPIC','-fvisibility=default')
         js='console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))).map(e=>e.name+":"+e.kind).sort()))'
-        common=['__wasm_call_ctors:function','__dso_handle:global']
+        common=['__wasm_call_ctors:function','__dso_handle:global','__wasm_first_page_end:global','__tls_base:global']
         for obj,flags,present,absent in [
-            (plain,[],common+['__indirect_function_table:table','__memory_base:global','__table_base:global'],['__wasm_first_page_end:global']),
+            (plain,[],common+['__indirect_function_table:table','__memory_base:global','__table_base:global','__stack_pointer:global'],[]),
             (plain,['--import-table'],common+['__memory_base:global','__table_base:global'],['__indirect_function_table:table']),
-            (pic,['--pie'],common+['__data_end:global','__wasm_apply_global_relocs:function'],['__memory_base:global','__wasm_first_page_end:global']),
-            (pic,['--shared'],common,['__data_end:global','__memory_base:global','__wasm_first_page_end:global']),
+            (pic,['--pie'],common+['__data_end:global','__wasm_apply_global_relocs:function'],['__memory_base:global','__stack_pointer:global']),
+            (pic,['--shared'],common,['__data_end:global','__memory_base:global']),
         ]:
             names={}
             for linker in [BINARY,LLD]:
@@ -793,7 +796,8 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                 names[linker]=json.loads(run(NODE,'-e',js,out).stdout)
             for name in present:self.assertIn(name,names[BINARY],flags)
             for name in absent:self.assertNotIn(name,names[BINARY],flags)
-            if LLD_MAJOR==18:self.assertEqual(names[BINARY],names[LLD],flags)
+            pending=lambda names:[n for n in names if not n.startswith(('__rodata_','__wasm_apply_data_relocs'))]
+            self.assertEqual(pending(names[BINARY]),pending(names[LLD]),flags)
 
     def test_shared_table_leaves_out_functions_the_loader_serves(self):
         # A called function whose address comes from a GOT.func import needs

@@ -81,13 +81,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     .map(str::to_owned)
     .collect();
     if opts.pic() {
-        for name in [
-            "__heap_base",
-            "__heap_end",
-            "__stack_low",
-            "__stack_high",
-            "__wasm_first_page_end",
-        ] {
+        for name in ["__heap_base", "__heap_end", "__stack_low", "__stack_high"] {
             linker_names.remove(name);
         }
     }
@@ -345,6 +339,11 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     }
     if opts.shared_memory && opts.export_all {
         runtime_exports.extend(runtime_names.map(str::to_owned));
+    }
+    // Without shared memory, wasm-ld defines an immutable __tls_base, the
+    // start of the TLS block, when it is used or --export-all asks for it.
+    if opts.export_all && !opts.relocatable && !defs.contains_key("__tls_base") {
+        runtime_exports.insert("__tls_base".to_owned());
     }
     // Current wasm-ld's non-PIC __stack_pointer has default visibility, so
     // --export-dynamic exports it as --export-all does (when the inputs allow

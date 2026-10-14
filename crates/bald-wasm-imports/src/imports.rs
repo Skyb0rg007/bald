@@ -618,6 +618,15 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         synthetic_global_ids.insert("__stack_pointer".into(), synthetic_globals.len() as u32);
         synthetic_globals.push(("__stack_pointer".into(), true));
     }
+    if opts.export_all
+        && !opts.relocatable
+        && !opts.shared_memory
+        && !defs.contains_key("__tls_base")
+        && !synthetic_global_ids.contains_key("__tls_base")
+    {
+        synthetic_global_ids.insert("__tls_base".into(), synthetic_globals.len() as u32);
+        synthetic_globals.push(("__tls_base".into(), false));
+    }
     if opts.shared_memory {
         for (name, mutable) in [
             ("__tls_base", true),
