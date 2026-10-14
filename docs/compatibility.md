@@ -560,7 +560,11 @@ their own sections below.
   the later `ORIGIN` and `LENGTH` apply, and both attribute lists (lld
   refuses the script). `objcopy -O binary` images are byte-identical
   to GNU ld's; a fuzzer compares against ld.
-- `PHDRS` (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`, `:NONE`); `BYTE`/`SHORT`/`LONG`/`QUAD`
+- `PHDRS` (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`, `:NONE`). As in GNU ld, a
+  declared LOAD lays its sections out in the file by load address
+  (offset = p_offset + lma - p_paddr) whatever their addresses, so one may
+  span a gap or hold `OVERLAY` members, and its memory size runs by load
+  address too; `BYTE`/`SHORT`/`LONG`/`QUAD`
   and `=fill`; `DATA_SEGMENT_ALIGN`/`DATA_SEGMENT_RELRO_END`/`DATA_SEGMENT_END`.
 - `OVERLAY` with `__load_start_*`/`__load_stop_*`.
 - lld's `OVERWRITE_SECTIONS`: each description replaces the `SECTIONS`

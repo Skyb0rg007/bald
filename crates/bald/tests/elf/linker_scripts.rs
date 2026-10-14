@@ -1074,6 +1074,68 @@ fn a_memory_only_script_places_sections_in_its_regions() {
     assert_eq!(find(&secs, ".data").1, 0xa00000, "{secs:?}");
 }
 
+/// Within a PHDRS LOAD, ld lays the sections out in the file by load
+/// address (offset = p_offset + lma - p_paddr), whatever their addresses:
+/// across a gap of more than a page, across one inside a page, for OVERLAY
+/// members at one address, and for an `AT()` that moves one. The segment's
+/// file and memory sizes run the same way. bald placed them by address, so
+/// such a LOAD did not cover its sections.
+#[test]
+fn a_phdrs_load_lays_its_sections_out_by_load_address() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.section .foo,\"a\"\n.byte 1\n\
+         .section .bar,\"a\"\n.byte 2\n",
+        &[],
+    );
+    let head =
+        "PHDRS { text PT_LOAD; data PT_LOAD; }\nSECTIONS { .text 0x10000 : { *(.text) } :text\n";
+    let layouts = [
+        ".foo 0x20000 : { *(.foo) } .bar 0x20001 : { *(.bar) } }",
+        ".foo 0x10100 : { *(.foo) } .bar 0x10800 : { *(.bar) } }",
+        "OVERLAY 0x20000 : { .foo { *(.foo) } .bar { *(.bar) } } :text }",
+        "OVERLAY 0x10100 : AT(0x10200) { .foo { *(.foo) } .bar { *(.bar) } :data } :text }",
+        ".foo 0x30000 : AT(0x10400) { *(.foo) } .bar 0x10800 : { *(.bar) } }",
+    ];
+    // The program headers, and each section's address and file offset.
+    let layout = |exe: &Path| -> String {
+        // An empty LOAD's offset is another matter: only those with bytes.
+        let phdrs: Vec<String> = readelf_stdout(&["-lW"], exe)
+            .lines()
+            .filter(|l| l.contains("LOAD") && !l.contains(" 0x000000 0x000000 "))
+            .map(str::to_string)
+            .collect();
+        let phdrs = phdrs.join("\n");
+        let sections: Vec<String> = readelf_stdout(&["-SW"], exe)
+            .lines()
+            .filter(|l| [".text ", ".foo ", ".bar "].iter().any(|n| l.contains(n)))
+            .map(|l| {
+                l.split_whitespace()
+                    .skip(1)
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        format!("{phdrs}\n{}", sections.join("\n"))
+    };
+    for (i, body) in layouts.iter().enumerate() {
+        let script = write_file(&t, &format!("l{i}.ld"), format!("{head}{body}\n"));
+        let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+        let theirs = t.path("gnu.out");
+        gnu_ld(ld, &[], &theirs, &script, &obj);
+        assert_eq!(layout(&ours), layout(&theirs), "{body}");
+    }
+}
+
 #[test]
 fn linker_script_top_level_commands_are_applied() {
     if !x86_64_host() {
