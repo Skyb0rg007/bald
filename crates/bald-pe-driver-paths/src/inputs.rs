@@ -31,8 +31,17 @@ pub fn expand_whole_archives<'a>(
         if mode.whole && coff_archive::is_archive(data) {
             let archive = coff_archive::Archive::parse(data)
                 .with_context(|| format!("cannot read archive {}", path.display()))?;
+            let imports = archive
+                .members
+                .iter()
+                .any(|(_, member)| matches!(member, coff_archive::Member::Import(_)));
             for ((_, member), name) in archive.members.iter().zip(&archive.names) {
                 let bytes = match member {
+                    // An import library's import descriptor and terminators:
+                    // the link writes its own import directory.
+                    coff_archive::Member::Coff(bytes) if imports && import_helper(bytes) => {
+                        continue;
+                    }
                     coff_archive::Member::Coff(bytes) => *bytes,
                     coff_archive::Member::Thin(name) => load_thin(
                         &path
@@ -54,6 +63,30 @@ pub fn expand_whole_archives<'a>(
     *paths = out_paths;
     *datas = out_datas;
     Ok(lazy)
+}
+
+/// Whether a member defines only an import library's helper names: its
+/// `__IMPORT_DESCRIPTOR_<dll>`, `__NULL_IMPORT_DESCRIPTOR` or
+/// `<dll>_NULL_THUNK_DATA`. The descriptor refers to the `.idata$4` and
+/// `.idata$5` tables by section symbols nothing defines.
+fn import_helper(bytes: &[u8]) -> bool {
+    let Ok(object) = bald_coff::CoffObject::parse("", bytes) else {
+        return false;
+    };
+    let mut defined = object
+        .symbols
+        .iter()
+        .filter(|s| {
+            s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0
+        })
+        .map(|s| object.symbol_name(s))
+        .peekable();
+    defined.peek().is_some()
+        && defined.all(|name| {
+            name.starts_with(b"__IMPORT_DESCRIPTOR_")
+                || name == b"__NULL_IMPORT_DESCRIPTOR"
+                || name.ends_with(b"_NULL_THUNK_DATA")
+        })
 }
 
 /// `/INCLUDEOPTIONAL` names that some library defines, and the names of

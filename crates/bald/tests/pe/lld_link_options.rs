@@ -925,6 +925,14 @@ fn wholearchive_and_lazy_objects() {
         (true, true)
     );
     assert_eq!(link("whole-again.exe", &[&lib, &whole]), (true, true));
+    // An import library's descriptor members refer to its tables by
+    // section symbols nothing defines: linked whole, the link still writes
+    // its own import directory.
+    if let Some(imports) = t.import_lib("kernel32", &["ExitProcess"]) {
+        let imports = imports.display().to_string();
+        let args = ["/wholearchive", &lib, &imports];
+        assert_eq!(link("whole-imports.exe", &args), (true, true));
+    }
     let a_path = a.display().to_string();
     let b_path = b.display().to_string();
     assert_eq!(
