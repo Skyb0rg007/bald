@@ -8,13 +8,45 @@ pub struct PublicSymbol<'a> {
     pub function: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Contribution {
     /// Zero-based DBI module index (unlike the one-based S_PROCREF module).
     pub module: u16,
     pub section: u16,
     pub offset: u32,
     pub size: u32,
+    pub characteristics: u32,
+}
+
+/// lld-link's `S_COFFGROUP`: the span its input sections of one name and
+/// characteristics cover in an output section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoffGroup {
+    pub name: Vec<u8>,
+    pub section: u16,
+    pub offset: u32,
+    pub size: u32,
+    pub characteristics: u32,
+}
+
+/// An import thunk's `S_THUNK32`, in its DLL's `Import:` module.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportThunk {
+    pub name: String,
+    pub section: u16,
+    pub offset: u32,
+    pub size: u16,
+}
+
+/// lld-link's two modules for the import thunks of one DLL: `<dll>`, with
+/// no stream, and `Import:<dll>`, whose stream holds the thunks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportModule {
+    pub dll: String,
+    /// The import library's absolute path, both modules' object name.
+    pub library: String,
+    pub thunks: Vec<ImportThunk>,
+    /// The thunks' output section characteristics.
     pub characteristics: u32,
 }
 

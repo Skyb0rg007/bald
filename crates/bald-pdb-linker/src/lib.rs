@@ -1,8 +1,13 @@
 //! The `* Linker *` module lld-link adds to every PDB: the linker's compile
 //! record, its environment block (working directory, program, PDB path and
-//! command line) and one `S_SECTION` per image section.
+//! command line) and one `S_SECTION` per image section, each followed by
+//! the `S_COFFGROUP`s of its input section groups. Also the `Import:<dll>`
+//! modules of import thunks.
 use anyhow::{Context, Result};
-use bald_pdb_model::{begin_symbol_record, finish_symbol_record, hash_string_v1, push16, push32};
+use bald_pdb_model::{
+    CoffGroup, ImportModule, begin_symbol_record, finish_symbol_record, hash_string_v1, push16,
+    push32,
+};
 
 /// The module's name, as lld-link and link.exe write it.
 pub const NAME: &str = "* Linker *";
@@ -16,20 +21,30 @@ pub struct Environment<'a> {
     pub command: &'a str,
 }
 
-/// The module's symbols after its `S_OBJNAME`: `S_COMPILE3`, `S_ENVBLOCK`
-/// and the image's sections (`image` may be empty, for none).
-pub fn symbols(machine: u16, environment: &Environment<'_>, image: &[u8]) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    // S_COMPILE3: lld's fillLinkerVerRecord(), language LINK, backend
-    // 14.10.25019 (debuggers want an MSVC linker version), no frontend.
-    let record = begin_symbol_record(&mut out, 0x113c);
-    push32(&mut out, 7);
-    push16(&mut out, codeview_machine(machine));
+/// S_COMPILE3: lld's fillLinkerVerRecord(), language LINK, backend
+/// 14.10.25019 (debuggers want an MSVC linker version), no frontend.
+fn compile_record(out: &mut Vec<u8>, machine: u16) -> Result<()> {
+    let record = begin_symbol_record(out, 0x113c);
+    push32(out, 7);
+    push16(out, codeview_machine(machine));
     for value in [0, 0, 0, 0, 14, 10, 25019, 0] {
-        push16(&mut out, value);
+        push16(out, value);
     }
     out.extend_from_slice(b"LLVM Linker\0");
-    finish_symbol_record(&mut out, record)?;
+    finish_symbol_record(out, record)
+}
+
+/// The module's symbols after its `S_OBJNAME`: `S_COMPILE3`, `S_ENVBLOCK`
+/// and the image's sections (`image` may be empty, for none), each with
+/// those of `groups` in it, in their order.
+pub fn symbols(
+    machine: u16,
+    environment: &Environment<'_>,
+    image: &[u8],
+    groups: &[CoffGroup],
+) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    compile_record(&mut out, machine)?;
     // S_ENVBLOCK: a reserved byte, then name/value strings and an empty one.
     // A command line too long for one record (0xFF00 bytes) is cut short.
     let fixed = 4
@@ -74,8 +89,62 @@ pub fn symbols(machine: u16, environment: &Environment<'_>, image: &[u8]) -> Res
         out.extend_from_slice(&section.name);
         out.push(0);
         finish_symbol_record(&mut out, record)?;
+        for group in groups.iter().filter(|g| g.section == section.number) {
+            group_record(&mut out, group)?;
+        }
     }
     Ok(out)
+}
+
+/// S_COFFGROUP.
+pub fn group_record(out: &mut Vec<u8>, group: &CoffGroup) -> Result<()> {
+    let record = begin_symbol_record(out, 0x1137);
+    push32(out, group.size);
+    push32(out, group.characteristics);
+    push32(out, group.offset);
+    push16(out, group.section);
+    out.extend_from_slice(&group.name);
+    out.push(0);
+    finish_symbol_record(out, record)
+}
+
+/// An `Import:<dll>` module's symbols, as lld-link writes them: for each
+/// thunk, `S_OBJNAME` (the DLL), `S_COMPILE3`, its `S_THUNK32` and an
+/// `S_END` (the module writer links the scope).
+pub fn import_symbols(machine: u16, module: &ImportModule) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    for thunk in &module.thunks {
+        thunk_symbols(&mut out, machine, &module.dll, thunk)?;
+    }
+    Ok(out)
+}
+
+/// One thunk's four records of an `Import:<dll>` module.
+pub fn thunk_symbols(
+    out: &mut Vec<u8>,
+    machine: u16,
+    dll: &str,
+    thunk: &bald_pdb_model::ImportThunk,
+) -> Result<()> {
+    let record = begin_symbol_record(out, 0x1101);
+    push32(out, 0);
+    out.extend_from_slice(dll.as_bytes());
+    out.push(0);
+    finish_symbol_record(out, record)?;
+    compile_record(out, machine)?;
+    let record = begin_symbol_record(out, 0x1102);
+    for _ in 0..3 {
+        push32(out, 0); // parent, end, next
+    }
+    push32(out, thunk.offset);
+    push16(out, thunk.section);
+    push16(out, thunk.size);
+    out.push(0); // THUNK_ORDINAL::NOTYPE, lld's "standard"
+    out.extend_from_slice(thunk.name.as_bytes());
+    out.push(0);
+    finish_symbol_record(out, record)?;
+    let record = begin_symbol_record(out, 0x0006);
+    finish_symbol_record(out, record)
 }
 
 /// The DBI's EC name table holding the PDB path, which the linker module
@@ -209,7 +278,7 @@ mod tests {
             pdb: "/w/a.pdb",
             command: "a.obj",
         };
-        let bytes = symbols(0x8664, &environment, &[]).unwrap();
+        let bytes = symbols(0x8664, &environment, &[], &[]).unwrap();
         let mut at = 0;
         let mut kinds = Vec::new();
         while at < bytes.len() {
@@ -225,7 +294,7 @@ mod tests {
             command: &command,
             ..environment
         };
-        let bytes = symbols(0x8664, &long, &[]).unwrap();
+        let bytes = symbols(0x8664, &long, &[], &[]).unwrap();
         let at = usize::from(u16::from_le_bytes([bytes[0], bytes[1]])) + 2;
         assert_eq!(u16::from_le_bytes([bytes[at], bytes[at + 1]]), 0xfefe);
         assert_eq!(bytes.len(), at + 0xff00);

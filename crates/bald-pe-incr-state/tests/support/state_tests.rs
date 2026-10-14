@@ -34,6 +34,7 @@ fn state_round_trips() {
                 dll: "k.dll".into(),
                 name: Some("F".into()),
                 hint: 3,
+                library: "k.lib".into(),
             }],
             names: vec![(9, 1)],
         },

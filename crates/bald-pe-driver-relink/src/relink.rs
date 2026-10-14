@@ -693,16 +693,18 @@ fn replace(
         })
         .collect();
     let source_path = (c.request.options.pdb_source_path.as_ref()).map(|p| p.to_string_lossy());
-    let input = pdb.as_ref().map(|(_, _, bytes)| bald_pe_incr::PdbInput {
-        bytes,
-        page_size: c.request.options.pdb_page_size,
-        code_publics: !c.request.options.lld_link,
-        uses: uses
-            .as_deref()
-            .and_then(|uses| Some([&uses.first()?[..], &uses.get(1)?[..]])),
-        source_path: source_path.as_deref(),
-        fixed_guid: !c.request.options.lld_link && c.request.gnu_build_id.flatten().is_some(),
-    });
+    let input = pdb
+        .as_ref()
+        .map(|(_, _, bytes)| bald_pe_incr_pdb::PdbInput {
+            bytes,
+            page_size: c.request.options.pdb_page_size,
+            code_publics: !c.request.options.lld_link,
+            uses: uses
+                .as_deref()
+                .and_then(|uses| Some([&uses.first()?[..], &uses.get(1)?[..]])),
+            source_path: source_path.as_deref(),
+            fixed_guid: !c.request.options.lld_link && c.request.gnu_build_id.flatten().is_some(),
+        });
     let patched = bald_pe_incr::patch(&state, changed, removed, &output, input, &mut |name| {
         timer.phase(name)
     })

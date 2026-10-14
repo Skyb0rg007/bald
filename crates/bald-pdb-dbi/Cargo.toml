@@ -1,0 +1,15 @@
+[package]
+name = "bald-pdb-dbi"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pdb-linker = { path = "../bald-pdb-linker" }
+bald-pdb-model = { path = "../bald-pdb-model" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

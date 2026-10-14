@@ -1,0 +1,14 @@
+[package]
+name = "bald-pdb-type-index"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-codeview-types = { path = "../bald-codeview-types" }
+anyhow.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

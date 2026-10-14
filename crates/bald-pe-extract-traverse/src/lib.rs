@@ -218,7 +218,9 @@ pub fn extract<'a>(
                         // archive resolution as object members, so the first
                         // archive's index picks the DLL when two import
                         // libraries export the same name.
-                        let import = coff_archive::parse_short_import(bytes)?;
+                        let mut import = coff_archive::parse_short_import(bytes)?;
+                        import.library = paths[loc.0].display().to_string();
+                        import.member = (loc.0, loc.1);
                         let public = names.intern(import.name.as_bytes());
                         let indirect =
                             names.intern_owned(format!("__imp_{}", import.name).into_bytes());

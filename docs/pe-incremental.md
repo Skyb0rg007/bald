@@ -104,8 +104,8 @@ reference keeps its address:
   * per archive, its selection digest, its symbol index as (name, member)
     pairs and a digest of its import records and bitcode;
   * every name whose first definer among the archives is an import
-    member, with its DLL and name or ordinal: what a full link would bind
-    it to.
+    member, with its DLL, name or ordinal and import library: what a full
+    link would bind it to, and the library its PDB module names.
 
   A patch reads at most 1 GiB of state and the in-place patch's
   snapshot at most 128 MiB; a full link writes neither when bigger.
@@ -204,6 +204,41 @@ reference keeps its address:
    take new pages at the end of the MSF file, under a new directory,
    rather than a repack. The image and PDB move to a new GUID together.
 
+   The records lld-link writes for the linker itself follow the image
+   too. A full link gives each import thunk an `S_THUNK32` in its DLL's
+   `Import:<dll>` module (after a stream-less `<dll>` one, both naming the
+   import library), each linker-made chunk a `* Linker *` contribution
+   (thunks and delay-load code, and, read back from the image, the import
+   and delay-import tables entry by entry, the export table, the base
+   relocation blocks, the debug directory and its data and the load
+   configuration's guard tables), and each output section an `S_COFFGROUP`
+   per name and characteristics of its input sections (and the import
+   table's `.idata$2` to `.idata$7`). A re-placing patch reads again the
+   tables whose directory entry or bytes it changed (a new import
+   directory, the rebuilt `.reloc`, a guard table that moved), before and
+   after, and replaces the contributions of the pieces that changed; each
+   jump it binds gets its thunk record and contribution, in its DLL's
+   module or a new pair of modules after the others; the groups grow to
+   the placed sections and new tables, and a name and characteristics no
+   group has get one. A group no section uses any more stays until a full
+   link, as a thunk no code calls and its DLL's modules do. Its re-placed
+   modules' `.pdata` contributions start at their first record's place in
+   the sorted table. An in-place patch that resizes a contribution resizes
+   the group the contribution ends, as a scratch link computes it.
+
+   The relink fuzzer (`crates/bald/tests/pe/relink_fuzz.rs`) checks this:
+   without Wine its programs also call imports, through thunks and
+   `__declspec(dllimport)`, from two DLLs and a delay-loaded third, which
+   body edits add and remove. After a re-placing patch the PDB must hold a
+   fresh link's records, addresses, output section sizes, stream offsets
+   and type indices aside: the same modules (by name and object), each
+   object module's symbols and contributions, the globals, and every
+   public. What a patch may leave behind may stay (publics of definitions
+   nothing uses, thunks no code calls and their DLLs' modules, the modules
+   of objects that are gone, groups and sections no longer needed), and
+   the linker module's contributions, which describe each image's own
+   layout, must name the output sections the fresh link's do.
+
 A link tries the re-placing patch first and the in-place patch second;
 whichever commits removes the other's state, since its proofs no longer
 hold. `BALD_INTERNAL_TEST_PE_REPLACE=0` keeps patches in place. Neither patch fsyncs:
@@ -233,3 +268,8 @@ digest, and hashes again only the chunks it changed.
 7. Chromium scale: `chrome.dll` (21,000 loose objects, a 7.5 GB PDB)
    patches in 0.9 s (a changed function body) to 1.6 s (a changed type
    graph) against a 12.5 s full link, on a Ryzen 9 9950X. (Done.)
+8. lld-link's linker records in patched PDBs: import thunk modules,
+   linker-made contributions and `S_COFFGROUP`s, kept as a fresh link
+   writes them by both patches, and fuzzed against fresh links with
+   imports, delay-load imports and archive members coming and going.
+   (Done.)

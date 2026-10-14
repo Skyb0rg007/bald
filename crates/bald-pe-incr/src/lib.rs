@@ -3,7 +3,6 @@
 //! base relocations and exception table are rebuilt around them. See
 //! docs/pe-incremental.md.
 pub mod emit;
-pub mod pdb;
 
 use bald_pe_incr_directories::{guard, guid, imports};
 use bald_pe_incr_expand as expand;
@@ -51,25 +50,9 @@ pub struct Patched {
     pub writes: Vec<(usize, Vec<u8>)>,
     pub len: usize,
     /// The PDB's writes and new length, when the link has one.
-    pub pdb: Option<pdb::PdbWrites>,
+    pub pdb: Option<bald_pe_incr_pdb::PdbWrites>,
     /// The state's new tail and where it starts (`State::tail`).
     pub state: (usize, Vec<u8>),
-}
-
-/// Each output section's 1-based number in the section headers, or 0 if the
-/// headers no longer list it.
-fn section_numbers(state: &State, headers: &Headers) -> Vec<u16> {
-    state
-        .outputs
-        .iter()
-        .map(|o| {
-            headers
-                .sections
-                .iter()
-                .position(|s| u64::from(s.rva) == o.rva)
-                .map_or(0, |i| i as u16 + 1)
-        })
-        .collect()
 }
 
 /// Merge overlapping or touching sorted ranges.
@@ -83,20 +66,6 @@ fn merged(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
         }
     }
     out
-}
-
-/// The PDB a patch updates with the image: its bytes and page size.
-pub struct PdbInput<'p> {
-    pub bytes: &'p [u8],
-    pub page_size: Option<u32>,
-    /// GNU ld's rule for public functions (`ModuleMetadata::code_publics`).
-    pub code_publics: bool,
-    /// The use-count tables (`bald_pdb_uses`) of the full link and patches.
-    pub uses: Option<[&'p [u8]; 2]>,
-    /// `/PDBSOURCEPATH`.
-    pub source_path: Option<&'p str>,
-    /// A GUID GNU `--build-id` fixed, which the patch keeps.
-    pub fixed_guid: bool,
 }
 
 /// A COFF object with nothing in it: what a removed input becomes.
@@ -114,7 +83,7 @@ pub fn patch<D: AsRef<[u8]>>(
     changed: &BTreeMap<String, D>,
     removed: &[String],
     output: &[u8],
-    pdb: Option<PdbInput<'_>>,
+    pdb: Option<bald_pe_incr_pdb::PdbInput<'_>>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Patched, Miss> {
     // Archives a patch reads to pull in new members, mapped once when it
@@ -335,7 +304,7 @@ fn finish(
     objects: Vec<(usize, bald_coff::CoffObject<'_>)>,
     mut tables: Tables<'_>,
     mut image: image::Image<'_>,
-    pdb: Option<PdbInput<'_>>,
+    pdb: Option<bald_pe_incr_pdb::PdbInput<'_>>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Patched, Miss> {
     // What the changed objects refer to is used from now on, by them. A
@@ -377,7 +346,7 @@ fn finish(
     }
     let imported = imports::bind(&mut state, tables.headers, &objects, &layouts, &mut image)?;
     // Each output section's 1-based header number, for SECTION relocations.
-    let numbers = section_numbers(&state, tables.headers);
+    let numbers = bald_pe_incr_pdb::section_numbers(&state, tables.headers);
     phase("pe-replace-place");
     let mut bases = Vec::new();
     let mut pdata = Vec::new();
@@ -422,7 +391,7 @@ fn finish(
     let sections = bald_pe_incr_directories::relocs::changed_sections(tables.headers, &image);
     let pdb = pdb
         .map(|pdb| {
-            pdb::update(
+            bald_pe_incr_pdb::update(
                 &state,
                 tables.headers,
                 &objects,

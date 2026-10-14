@@ -817,7 +817,13 @@ fn prepare_pdb_recorded(
             .map(|(c, o)| c.module(o))
             .collect::<Option<_>>()?;
         let mut update = bald_pdb_incremental::incremental::prepare(
-            old, plan.guid, &changes, None, page_size, None, phase,
+            old,
+            plan.guid,
+            &changes,
+            None,
+            page_size,
+            Default::default(),
+            phase,
         )
         .map_err(|error| *why = Some(error))
         .ok()?;

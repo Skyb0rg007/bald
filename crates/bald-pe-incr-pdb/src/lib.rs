@@ -1,6 +1,8 @@
 //! Bring the PDB along with a re-placing patch: rebuild the changed
 //! modules from their new layout, replace their section contributions and
 //! procedure references, and move the image and PDB to a new GUID.
+mod linker;
+mod pdata;
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
 use bald_pe_incr_place::place::Layout;
@@ -8,6 +10,36 @@ use bald_pe_incr_state::state::State;
 use bald_pe_incr_tables::headers::Headers;
 use bald_pe_write_plan::{Def, OutSec, Placement};
 use bald_pe_write_types::OutputSectionId;
+
+/// The PDB a patch updates with the image: its bytes and page size.
+pub struct PdbInput<'p> {
+    pub bytes: &'p [u8],
+    pub page_size: Option<u32>,
+    /// GNU ld's rule for public functions (`ModuleMetadata::code_publics`).
+    pub code_publics: bool,
+    /// The use-count tables (`bald_pdb_uses`) of the full link and patches.
+    pub uses: Option<[&'p [u8]; 2]>,
+    /// `/PDBSOURCEPATH`.
+    pub source_path: Option<&'p str>,
+    /// A GUID GNU `--build-id` fixed, which the patch keeps.
+    pub fixed_guid: bool,
+}
+
+/// Each output section's 1-based number in the section headers, or 0 if the
+/// headers no longer list it.
+pub fn section_numbers(state: &State, headers: &Headers) -> Vec<u16> {
+    state
+        .outputs
+        .iter()
+        .map(|o| {
+            headers
+                .sections
+                .iter()
+                .position(|s| u64::from(s.rva) == o.rva)
+                .map_or(0, |i| i as u16 + 1)
+        })
+        .collect()
+}
 
 pub struct PdbWrites {
     pub writes: Vec<(usize, Vec<u8>)>,
@@ -25,7 +57,7 @@ pub fn update(
     objects: &[(usize, CoffObject<'_>)],
     layouts: &[Layout],
     image: &mut bald_pe_incr_image::image::Image<'_>,
-    pdb_input: &crate::PdbInput<'_>,
+    pdb_input: &PdbInput<'_>,
     sections: Option<&[u8]>,
     retired: &rustc_hash::FxHashSet<u128>,
     imported: &[(Vec<u8>, u64, u32)],
@@ -41,7 +73,7 @@ pub fn update(
         return Err("the PDB does not match the image".into());
     }
     // Output sections in header order give the PDB's section numbers.
-    let numbers = crate::section_numbers(state, headers);
+    let numbers = section_numbers(state, headers);
     let outsecs: Vec<OutSec> = state
         .outputs
         .iter()
@@ -91,6 +123,10 @@ pub fn update(
                 characteristics: header.characteristics,
             });
         }
+        let module = u16::try_from(*index).map_err(|_| "too many PDB modules")?;
+        contributions.extend(pdata::contributions(
+            state, image, object, layout, &numbers, module,
+        ));
         // The object's own definitions, at their new addresses.
         let defs: Vec<(&[u8], Def)> = object
             .symbols
@@ -201,13 +237,33 @@ pub fn update(
             },
         )
         .collect();
+    let library = |path: &str| match pdb_input.source_path {
+        Some(base) => bald_pe_write_types::pdb_absolute_path(base, path),
+        None => std::path::absolute(path)
+            .map_or_else(|_| path.to_owned(), |path| path.display().to_string()),
+    };
+    let linker = linker::edits(
+        state,
+        &numbers,
+        objects,
+        layouts,
+        image,
+        imported,
+        &library,
+        !pdb_input.code_publics,
+    );
+    phase("pe-replace-pdb-linker");
+    let replacing = bald_pdb_incremental::incremental::Replacing {
+        uses: pdb_input.uses,
+        linker,
+    };
     let update = bald_pdb_incremental::incremental::prepare(
         pdb,
         guid,
         &changes,
         sections,
         pdb_input.page_size,
-        pdb_input.uses,
+        replacing,
         phase,
     )
     .map_err(|e| format!("the PDB update is outside the recorded proof: {e}"))?;

@@ -1,6 +1,5 @@
 //! Rebuild changed modules while retaining type and public/global identities.
 //! Type indices may be repaired globally; MSF allocation follows the normal writer.
-pub mod indexed;
 pub mod reindex;
 use reindex::Reindex;
 
@@ -42,18 +41,23 @@ pub struct Update {
     /// A re-placing patch's writes to the use-count tables.
     pub uses: Option<[FileWrites; 2]>,
 }
-/// `sections` is the image's new section header table, when the patch
-/// changed it; `uses`, a re-placing patch's use-count tables.
+/// A re-placing patch's use-count tables and edits of the linker's records.
+#[derive(Default)]
+pub struct Replacing<'a> {
+    pub uses: Option<[&'a [u8]; 2]>,
+    pub linker: bald_pdb_incremental_linker::LinkerEdits,
+}
+/// `sections` is the image's new section table, when the patch changed it.
 pub fn prepare(
     bytes: &[u8],
     guid: [u8; 16],
     changes: &[Change<'_>],
     sections: Option<&[u8]>,
     page_size: Option<u32>,
-    uses: Option<[&[u8]; 2]>,
+    replacing: Replacing<'_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Update, String> {
-    prepare_checked(bytes, guid, changes, sections, page_size, uses, phase)
+    prepare_checked(bytes, guid, changes, sections, page_size, replacing, phase)
         .map_err(|error| format!("{error:#}"))
 }
 fn prepare_checked(
@@ -62,7 +66,10 @@ fn prepare_checked(
     changes: &[Change<'_>],
     sections: Option<&[u8]>,
     page_size: Option<u32>,
-    uses: Option<[&[u8]; 2]>,
+    Replacing {
+        uses,
+        linker: edits,
+    }: Replacing<'_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Update> {
     let reader = crate::msf::Reader::new(bytes)?;
@@ -103,7 +110,7 @@ fn prepare_checked(
         hash_streams[0] = u16_at(&bytes, 20)?;
         let hashes = stream(usize::from(hash_streams[0]))?;
         phase("pe-patch-tpi-gather");
-        let records = indexed::records(bytes, &hashes)?;
+        let records = bald_pdb_type_index::records(bytes, &hashes)?;
         old_hashes[0] = Some(hashes);
         records
     } else {
@@ -113,7 +120,7 @@ fn prepare_checked(
     let ipi = stream(4)?;
     hash_streams[1] = u16_at(&ipi, 20)?;
     let ipi_hashes = stream(usize::from(hash_streams[1]))?;
-    let mut types = [tpi, indexed::records(ipi, &ipi_hashes)?];
+    let mut types = [tpi, bald_pdb_type_index::records(ipi, &ipi_hashes)?];
     old_hashes[1] = Some(ipi_hashes);
     let before = [types[0].len(), types[1].len()];
     let mut appended = false;
@@ -268,11 +275,20 @@ fn prepare_checked(
     phase("pe-patch-type-maps");
     let mut dbi = stream(3)?;
     let mut name_stream = stream(6)?;
-    // Modules the patch adds (objects it pulled in) come after the DBI's
-    // last, each with a new module stream.
+    // Modules the patch adds (objects it pulled in, and new import thunks'
+    // DLLs) come after the DBI's last, each with a new module stream. A
+    // change names its object; import thunks' modules are no objects'.
     let linker = bald_pdb_incremental_edits::edits::has_linker_module(&dbi)?;
-    let known = bald_pdb_incremental_edits::edits::module_count(&dbi)? - usize::from(linker);
+    let old_linker = bald_pdb_incremental_edits::edits::module_count(&dbi)? - 1;
+    let mut objects = bald_pdb_incremental_linker::object_modules(&dbi)?;
+    let known = objects.len();
     let added: Vec<&Change<'_>> = changes.iter().filter(|c| c.module >= known).collect();
+    let thunks = bald_pdb_incremental_linker::modules::existing_thunks(
+        &reader,
+        &mut dbi,
+        &edits,
+        &mut streams,
+    )?;
     if replacing {
         let strings = changes.iter().flat_map(|c| {
             c.input
@@ -288,13 +304,14 @@ fn prepare_checked(
             streams.insert(6, name_stream.clone());
         }
     }
-    if !added.is_empty() {
+    let inserted = !added.is_empty() || !thunks.is_empty();
+    if inserted {
         ensure!(
             added.iter().enumerate().all(|(k, c)| c.module == known + k),
             "new PDB modules out of order"
         );
         let first = reader.stream_count();
-        let records: Vec<((&str, &str), u16, u16)> = added
+        let mut records: Vec<((&str, &str), u16, u16)> = added
             .iter()
             .enumerate()
             .map(|(k, c)| {
@@ -307,14 +324,23 @@ fn prepare_checked(
                 ))
             })
             .collect::<Result<_>>()?;
+        records.extend(thunks.records(first + added.len())?);
         bald_pdb_incremental_edits::modules::add_modules(&mut dbi, &records)?;
-        let sources: Vec<&[String]> = added.iter().map(|c| c.input.sources.as_slice()).collect();
+        let mut sources: Vec<&[String]> =
+            added.iter().map(|c| c.input.sources.as_slice()).collect();
+        sources.resize(records.len(), &[]);
         bald_pdb_incremental_edits::modules::add_file_info(&mut dbi, &sources, linker)?;
         // A module stream of its signature and no global references.
         for k in 0..added.len() {
             streams.insert(first + k, vec![4, 0, 0, 0, 0, 0, 0, 0]);
         }
+        thunks.write(&mut dbi, &mut streams, first + added.len(), &edits)?;
     }
+    // Each change's object module, by its DBI index.
+    if inserted {
+        objects = bald_pdb_incremental_linker::object_modules(&dbi)?;
+    }
+    let index_of = |module: usize| objects.get(module).copied().context("no such PDB module");
     let names = bald_pdb_incremental_edits::edits::name_ids(&name_stream)?;
     let mut updates = Vec::new();
     for (change, state) in changes.iter().zip(&states) {
@@ -343,7 +369,8 @@ fn prepare_checked(
     phase("pe-patch-module-symbols");
     let mut module_streams = Vec::with_capacity(updates.len());
     for (change, built) in &mut updates {
-        let at = bald_pdb_incremental_edits::edits::module_record(&dbi, change.module)?;
+        let module = index_of(change.module)?;
+        let at = bald_pdb_incremental_edits::edits::module_record(&dbi, module)?;
         ensure!(at + 64 <= module_end, "wrong DBI module");
         let module_stream = usize::from(u16_at(&dbi, at + 34)?);
         module_streams.push(module_stream);
@@ -363,7 +390,7 @@ fn prepare_checked(
             old_size,
             &built.bytes,
             built.symbols_size,
-            change.module,
+            module,
             &mut global,
         );
         match patched {
@@ -380,7 +407,7 @@ fn prepare_checked(
                     old_size,
                     &built.bytes,
                     built.symbols_size,
-                    change.module,
+                    module,
                     &mut global,
                     globals_hash.as_mut().unwrap(),
                 )?;
@@ -390,7 +417,12 @@ fn prepare_checked(
         if let Some(first) = change.contributions.as_ref().and_then(|c| c.first()) {
             dbi.get_mut(at + 4..at + 32)
                 .context("truncated DBI module")?
-                .copy_from_slice(&bald_pdb_sections::sections::contribution(first));
+                .copy_from_slice(&bald_pdb_sections::sections::contribution(
+                    &bald_pdb_model::Contribution {
+                        module: u16::try_from(module)?,
+                        ..*first
+                    },
+                ));
         }
         let carried = crate::index::carry_global_references(
             old_module,
@@ -437,7 +469,7 @@ fn prepare_checked(
             for p in (module_end + 4..contribution_end).step_by(28) {
                 if u16_at(&dbi, p)? == section
                     && u32_at(&dbi, p + 4)? == offset
-                    && u16_at(&dbi, p + 16)? as usize == change.module
+                    && u16_at(&dbi, p + 16)? as usize == module
                 {
                     ensure!(
                         u32_at(&dbi, p + 8)? == old,
@@ -454,10 +486,27 @@ fn prepare_checked(
             }
         }
     }
-    if changes.iter().any(|c| c.contributions.is_some()) {
-        let replaced: Vec<(usize, &[bald_pdb_model::Contribution])> = changes
+    if changes.iter().any(|c| c.contributions.is_some()) || inserted || !edits.is_empty() {
+        let mut replaced: Vec<(usize, Vec<bald_pdb_model::Contribution>)> = Vec::new();
+        for c in changes {
+            if let Some(list) = &c.contributions {
+                let module = u16::try_from(index_of(c.module)?)?;
+                let list = list
+                    .iter()
+                    .map(|&c| bald_pdb_model::Contribution { module, ..c });
+                replaced.push((usize::from(module), list.collect()));
+            }
+        }
+        if linker && (inserted || !edits.removed.is_empty() || !edits.added.is_empty()) {
+            let at = module_end + 4..contribution_end;
+            let list = bald_pdb_incremental_linker::modules::contributions(
+                &dbi[at], old_linker, &edits, &dbi,
+            )?;
+            replaced.push((old_linker, list));
+        }
+        let replaced: Vec<(usize, &[bald_pdb_model::Contribution])> = replaced
             .iter()
-            .filter_map(|c| c.contributions.as_deref().map(|list| (c.module, list)))
+            .map(|(m, list)| (*m, list.as_slice()))
             .collect();
         bald_pdb_incremental_edits::edits::replace_contributions(
             &mut dbi,
@@ -489,20 +538,25 @@ fn prepare_checked(
         phase("pe-patch-publics");
     }
     streams.insert(records_stream, global);
-    if let Some(headers) = sections {
-        use bald_pdb_incremental_edits::{edits, sections};
-        if let Some(index) = sections::replace_section_map(&mut dbi, headers)? {
-            streams.insert(index, headers.to_vec());
-        }
-        if linker {
-            let at = edits::module_record(&dbi, edits::module_count(&dbi)? - 1)?;
-            let index = usize::from(u16_at(&dbi, at + 34)?);
-            let old = stream(index)?;
-            let (new, size) =
-                sections::refresh_linker_sections(&old, u32_at(&dbi, at + 36)? as usize, headers)?;
-            crate::put32(&mut dbi, at + 36, size);
-            streams.insert(index, new);
-        }
+    if let Some(headers) = sections
+        && let Some(index) =
+            bald_pdb_incremental_edits::sections::replace_section_map(&mut dbi, headers)?
+    {
+        streams.insert(index, headers.to_vec());
+    }
+    if linker {
+        let sizes: Vec<_> = changes
+            .iter()
+            .flat_map(|c| c.sizes.iter().copied())
+            .collect();
+        bald_pdb_incremental_linker::modules::refresh(
+            &reader,
+            &mut dbi,
+            &mut streams,
+            sections,
+            &sizes,
+            &edits.groups,
+        )?;
         phase("pe-patch-sections");
     }
     streams.insert(3, dbi);

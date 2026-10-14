@@ -1,0 +1,20 @@
+[package]
+name = "bald-pdb-incremental-linker"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-codeview-types = { path = "../bald-codeview-types" }
+bald-pdb-incremental-edits = { path = "../bald-pdb-incremental-edits" }
+bald-pdb-linker = { path = "../bald-pdb-linker" }
+bald-pdb-model = { path = "../bald-pdb-model" }
+bald-pdb-dbi = { path = "../bald-pdb-dbi" }
+bald-pdb-msf = { path = "../bald-pdb-msf" }
+bald-pdb-sections = { path = "../bald-pdb-sections" }
+rustc-hash.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

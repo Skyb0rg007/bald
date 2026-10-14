@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCRC";
+const MAGIC: &[u8; 8] = b"BPEINCRD";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -291,6 +291,7 @@ fn put_importable(out: &mut Vec<u8>, importable: &bald_pe_write_plan::Importable
         put(out, usize::from(spec.name.is_some()));
         blob(out, spec.name.as_deref().unwrap_or("").as_bytes());
         put(out, usize::from(spec.hint));
+        blob(out, spec.library.as_bytes());
     }
     put(out, importable.names.len());
     for &(key, spec) in &importable.names {
@@ -306,10 +307,12 @@ fn read_importable(c: &mut Cursor<'_>) -> Option<bald_pe_write_plan::Importable>
         let named = c.flag()?;
         let name = std::str::from_utf8(c.blob()?).ok()?.to_owned();
         let hint = u16::try_from(c.num()?).ok()?;
+        let library = std::str::from_utf8(c.blob()?).ok()?.to_owned();
         importable.specs.push(bald_pe_write_plan::ImportSpec {
             dll,
             name: named.then_some(name),
             hint,
+            library,
         });
     }
     for _ in 0..c.count(20)? {

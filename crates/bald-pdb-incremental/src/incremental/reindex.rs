@@ -217,13 +217,16 @@ pub(super) fn modules(
     while at < end {
         ensure!(at + 64 <= end, "truncated DBI module");
         let stream = u16_at(dbi, at + 34)? as usize;
-        ensure!(stream == 7 + modules.len(), "unexpected DBI module stream");
-        ensure!(u32_at(dbi, at + 40)? == 0, "unsupported C11 module lines");
-        modules.push((
-            stream,
-            u32_at(dbi, at + 36)? as usize,
-            u32_at(dbi, at + 44)? as usize,
-        ));
+        // An import library's `<dll>` module has no stream.
+        if stream != usize::from(u16::MAX) {
+            ensure!(stream == 7 + modules.len(), "unexpected DBI module stream");
+            ensure!(u32_at(dbi, at + 40)? == 0, "unsupported C11 module lines");
+            modules.push((
+                stream,
+                u32_at(dbi, at + 36)? as usize,
+                u32_at(dbi, at + 44)? as usize,
+            ));
+        }
         let a = types::cstring_end(dbi, at + 64)?;
         let b = types::cstring_end(dbi, a)?;
         at = b.checked_add(3).context("DBI alignment overflow")? & !3;

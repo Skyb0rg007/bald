@@ -135,7 +135,7 @@ pub fn record(
         .unzip();
     let archives: Vec<_> = parsed
         .into_iter()
-        .filter_map(|(_, archive)| archive)
+        .filter_map(|(path, archive)| Some((path, archive?)))
         .collect();
     let importable = importable_of(&archives, delay_load);
     bald_pe_write_plan::ArchiveRecord {
@@ -161,7 +161,7 @@ fn import_at<'a>(archive: &bald_coff_archive::Archive<'a>, offset: u64) -> Optio
 /// newly refer to it. Imports of delay-loaded DLLs and constants are left
 /// out.
 pub fn importable_of(
-    archives: &[bald_coff_archive::Archive<'_>],
+    archives: &[(String, bald_coff_archive::Archive<'_>)],
     delay_load: &[String],
 ) -> bald_pe_write_plan::Importable {
     use rayon::prelude::*;
@@ -169,7 +169,7 @@ pub fn importable_of(
     // Names import members offer, then each one's first definer.
     let offers: Vec<Vec<&[u8]>> = archives
         .par_iter()
-        .map(|archive| {
+        .map(|(_, archive)| {
             archive
                 .index
                 .iter()
@@ -180,26 +180,33 @@ pub fn importable_of(
         .collect();
     let offered: rustc_hash::FxHashSet<&[u8]> = offers.into_iter().flatten().collect();
     // Per archive: (name, its import member's body if it is one).
-    type Definers<'a> = Vec<(&'a [u8], Option<&'a [u8]>)>;
+    type Definers<'a> = Vec<(&'a [u8], Option<(&'a [u8], &'a str)>)>;
     let candidates: Vec<Definers<'_>> = archives
         .par_iter()
-        .map(|archive| {
+        .map(|(path, archive)| {
             archive
                 .index
                 .iter()
                 .filter(|(name, _)| offered.contains(name))
-                .map(|&(name, offset)| (name, import_at(archive, offset)))
+                .map(|&(name, offset)| {
+                    (
+                        name,
+                        import_at(archive, offset).map(|body| (body, path.as_str())),
+                    )
+                })
                 .collect()
         })
         .collect();
-    let mut first: FxHashMap<&[u8], Option<&[u8]>> = FxHashMap::default();
+    let mut first: FxHashMap<&[u8], Option<(&[u8], &str)>> = FxHashMap::default();
     for (name, body) in candidates.into_iter().flatten() {
         first.entry(name).or_insert(body);
     }
     let mut out = bald_pe_write_plan::Importable::default();
     let mut specs: FxHashMap<bald_pe_write_plan::ImportSpec, u32> = FxHashMap::default();
     for (name, body) in first {
-        let Some(import) = body.and_then(|b| bald_coff_archive::parse_short_import(b).ok()) else {
+        let Some((import, library)) = body.and_then(|(b, library)| {
+            Some((bald_coff_archive::parse_short_import(b).ok()?, library))
+        }) else {
             continue;
         };
         let delayed = delay_load
@@ -218,6 +225,7 @@ pub fn importable_of(
             name: (import.name_type != bald_coff_archive::IMPORT_NAME_ORDINAL)
                 .then_some(import.import_name),
             hint: import.ordinal_or_hint,
+            library: library.to_owned(),
         };
         let next = out.specs.len() as u32;
         let index = *specs.entry(spec.clone()).or_insert_with(|| {

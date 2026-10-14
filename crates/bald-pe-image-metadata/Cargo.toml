@@ -10,6 +10,8 @@ bald-pe-image-layout = { path = "../bald-pe-image-layout" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-pe-pdb-synthetic = { path = "../bald-pe-pdb-synthetic" }
 bald-pe-export = { path = "../bald-pe-export" }
 bald-pdb-linker = { path = "../bald-pdb-linker" }
 bald-pe-pdb = { path = "../bald-pe-pdb" }

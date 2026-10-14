@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use bald_coff::CoffObject;
+use bald_coff_archive::ShortImport;
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
 use bald_pe_export as export;
 use bald_pe_pdb as pdb;
@@ -155,7 +156,7 @@ pub fn pdb(
     options: &bald_pe_write_plan::PeOptions,
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
-    imports: &ImportAddresses,
+    (imports, short_imports): (&ImportAddresses, &[ShortImport]),
     section_numbers: &[u16],
     image: &[u8],
     phase: &mut dyn FnMut(&str),
@@ -285,7 +286,27 @@ pub fn pdb(
         contributions.extend(group);
     }
     phase("pe-pdb-collect");
+    let library = |path: &str| match &options.pdb_source_path {
+        Some(base) => source_path(base, path),
+        None => std::path::absolute(path)
+            .map_or_else(|_| path.to_owned(), |path| path.display().to_string()),
+    };
+    let synthetic = bald_pe_pdb_synthetic::synthetic(&bald_pe_pdb_synthetic::Inputs {
+        objects,
+        prepared,
+        imports: short_imports,
+        thunks: &imports.thunks,
+        image,
+        section_numbers,
+        inputs: &contributions,
+        library: &library,
+        groups: !options.gnu_symbols,
+    });
+    phase("pe-pdb-synthetic");
     let build_options = pdb::BuildOptions {
+        linker_contributions: &synthetic.contributions,
+        groups: &synthetic.groups,
+        imports: &synthetic.imports,
         incremental_inputs: record_patches
             .then_some(options.incremental_inputs.as_ref())
             .flatten(),
