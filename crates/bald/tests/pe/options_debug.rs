@@ -1033,6 +1033,58 @@ fn pdb_publics_truncate_overlong_names() {
     }
 }
 
+/// An incremental PDB patch replaces or retires a public whose name its
+/// record cuts short, leaving the publics a fresh link writes, not a stale
+/// duplicate.
+#[test]
+fn incremental_pdb_patches_replace_overlong_publics() {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let long = "L".repeat(70_000);
+    let big = format!("int big(void) __asm__(\"{long}\");\n");
+    let versions = [
+        format!("{big}int big(void){{ return 1; }}\nint start(void){{ return 0; }}\n"),
+        format!(
+            "{big}int pad(void){{ return 7; }}\nint big(void){{ return 2 + pad(); }}\nint start(void){{ return 0; }}\n"
+        ),
+        "int start(void){ return 0; }\nint other(void){ return 5; }\n".to_owned(),
+    ];
+    let publics = |object: &Path, name: &str, incremental: bool| {
+        let pdb = t.path(&format!("{name}.pdb"));
+        let mut command = bald("start", &t.path(&format!("{name}.exe")));
+        command
+            .args(["-m", "i386pep"])
+            .arg(format!("--pdb={}", pdb.display()))
+            .arg(object)
+            .env_remove("BALD_CACHE");
+        if incremental {
+            command.arg("--incremental");
+        }
+        run(&mut command);
+        let dump = pdbutil(&["dump", "--publics"], &pdb);
+        let mut names: Vec<String> = dump
+            .lines()
+            .filter_map(|line| line.split_once("S_PUB32 ").map(|(_, rest)| rest))
+            .map(|line| line.split('`').nth(1).unwrap_or_default().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    for src in &versions {
+        let object = t.cc_flags("x86_64-w64-mingw32", "v.c", src, &["-g", "-O1"]);
+        let patched = publics(&object, "inc", true);
+        let fresh = publics(&object, "fresh", false);
+        // Name lengths keep a failure's message short.
+        let lengths = |names: &[String]| names.iter().map(String::len).collect::<Vec<_>>();
+        assert!(!fresh.is_empty());
+        assert_eq!(lengths(&patched), lengths(&fresh));
+        assert!(patched == fresh);
+    }
+}
+
 /// x86 objects describe frame-pointer-omitted frames in DEBUG_S_FRAMEDATA:
 /// the PDB carries them, by RVA, in the New FPO stream debuggers unwind
 /// with, as lld-link writes it.
