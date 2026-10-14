@@ -568,6 +568,74 @@ fn a_phdrs_load_of_nobits_alone_keeps_its_offset_congruent() {
     }
 }
 
+/// A PHDRS LOAD that ends up with no sections keeps offset 0 and address 0,
+/// which are congruent modulo the page. bald deliberately differs from GNU
+/// ld here: ld.bfd keeps address 0 but writes its running file offset (the
+/// end of the headers, or of the previous LOAD's data), and glibc's loader
+/// checks every PT_LOAD, empty or not, so it refuses ld.bfd's library
+/// ("ELF load command address/offset not page-aligned"). ld.lld drops the
+/// empty LOAD instead.
+#[test]
+fn an_empty_phdrs_load_keeps_a_congruent_offset_and_loads() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "e.s",
+        ".text\n.globl f\nf:\n mov $7, %eax\n ret\n.data\n.quad 2\n",
+        &[],
+    );
+    let loader_src = write_file(
+        &t,
+        "dl.c",
+        "#include <dlfcn.h>\n#include <stdio.h>\n\
+         int main(int c, char **v) { (void)c; void *h = dlopen(v[1], RTLD_NOW);\n\
+         if (!h) { puts(dlerror()); return 1; }\n\
+         int (*f)(void) = (int (*)(void))dlsym(h, \"f\"); return f ? f() : 2; }\n",
+    );
+    let loader = t.path("dl");
+    output_ok(
+        Command::new("cc")
+            .arg(&loader_src)
+            .arg("-o")
+            .arg(&loader)
+            .arg("-ldl"),
+        "cc",
+    );
+    let body = "SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) } :text\n\
+                . = ALIGN(0x1000) + 0x123;\n  .data : { *(.data) } :data\n\
+                .dynamic : { *(.dynamic) } :data :dyn\n}\n";
+    for phdrs in [
+        "PHDRS { empty PT_LOAD; text PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; }",
+        "PHDRS { text PT_LOAD FILEHDR PHDRS; empty PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; }",
+    ] {
+        let script = write_file(&t, "e.ld", format!("{phdrs}\n{body}"));
+        let so = t.link_ok(&["-shared", "-T", script.to_str().unwrap()]);
+        let headers = readelf_stdout(&["-lW"], &so);
+        // Offset, address, file and memory size of each LOAD with neither.
+        let empty: Vec<Vec<u64>> = headers
+            .lines()
+            .filter(|l| l.trim_start().starts_with("LOAD"))
+            .map(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                [1, 2, 4, 5]
+                    .map(|i| u64::from_str_radix(&f[i][2..], 16).unwrap())
+                    .to_vec()
+            })
+            .filter(|f| f[2] == 0 && f[3] == 0)
+            .collect();
+        assert_eq!(empty, [vec![0, 0, 0, 0]], "{phdrs}\n{headers}");
+        let res = Command::new(&loader).arg(&so).output().unwrap();
+        assert_eq!(
+            res.status.code(),
+            Some(7),
+            "{phdrs}: {}",
+            String::from_utf8_lossy(&res.stdout)
+        );
+    }
+}
+
 #[test]
 fn linker_script_handles_gnu_lds_own_default_script() {
     if !x86_64_host() {
