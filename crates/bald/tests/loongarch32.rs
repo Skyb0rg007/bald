@@ -450,8 +450,6 @@ asm_checks:
 	li.w	$t2, 5
 	bne	$t1, $t3, .Lfail
 .endif
-	# ld.lld 18 knows neither of the next two sequences.
-.ifndef OLD_TLS
 	# Local-exec, the relaxable three-instruction form.
 	lu12i.w	$t0, %le_hi20_r(tls_word)
 	.reloc	., R_LARCH_TLS_LE_ADD_R, tls_word
@@ -467,7 +465,6 @@ asm_checks:
 	ld.w	$t1, $t0, 0
 	li.w	$t2, 7
 	bne	$t1, $t3, .Lfail
-.endif
 	# Data: a pointer and a PC-relative word.
 	la.local	$t0, ptr_word
 	ld.w	$t1, $t0, 0
@@ -639,15 +636,15 @@ fn static_programs_run_on_la64_qemu() {
     assert!(readelf(&["-SW"], &image).contains(".relr.dyn"));
 }
 
-/// The harness itself is checked against another linker: ld.lld 18 links
-/// the same program (minus the TLS sequences it predates) and it passes.
+/// The harness itself is checked against another linker: the reference
+/// ld.lld links the same program, TLS sequences included, and it passes.
 #[test]
 fn lld_output_passes_the_same_checks() {
     if !tools() || !available(QEMU) {
         return;
     }
     let t = T::new();
-    let exe = t.program(false, &["OLD_TLS"]);
+    let exe = t.program(false, &[]);
     let lld = reference_lld_path(Flavor::LdLld);
     run_ok(&t.link(&lld, &["-static"], &exe, "lld_static"), false);
     run_ok(&t.link(&bald(), &["-static"], &exe, "bald_static"), false);
