@@ -8101,6 +8101,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-test-support-lld"
+version = "0.1.0"
+
+[[package]]
 name = "bald-test-support-lto"
 version = "0.1.0"
 
