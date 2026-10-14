@@ -54,7 +54,13 @@ pub fn extract<'a>(
         .map(|(object, &slot)| (object.as_ref(), (slot, u64::MAX)))
         .collect();
     let mut summaries = cached_archive_symbols_all(&keyed, names, symbol_cache);
-    let weak_defined = weak_definitions(&objects, &summaries, object_slots, ar_index, names);
+    // GNU ld treats a weak external as no definition and pulls a member that
+    // defines the name; only lld-link lets the alias keep the member out.
+    let weak_defined = if exports.msvc {
+        weak_definitions(&objects, &summaries, object_slots, ar_index, names)
+    } else {
+        Vec::new()
+    };
     phase("pe-archive-names");
     // A command-line local export is the same liveness root as an embedded
     // `.drectve` export. Forwarders name another DLL and therefore pull no
@@ -338,8 +344,8 @@ pub fn extract<'a>(
     Ok((objects, imports))
 }
 
-/// The names the input objects' weak externals satisfy for archive
-/// extraction. lld-link pulls no member for a name an object already gives a
+/// The names the input objects' weak externals satisfy for lld-link's
+/// archive extraction. lld-link pulls no member for a name an object already gives a
 /// weak alias, even when another object references it strongly. Only when
 /// both the strong reference and the defining archive precede the first weak
 /// alias on the command line was the member already queued.

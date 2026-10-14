@@ -17,6 +17,7 @@ pub type ParsedCoff<'a> = Arc<coff::CoffObject<'a>>;
 pub struct ExportRoots<'a> {
     pub requests: &'a [String],
     pub i386: bool,
+    /// The lld-link driver, rather than a GNU-style (MinGW) one.
     pub msvc: bool,
     pub fixup: bool,
 }
