@@ -274,6 +274,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             } else {
                 0
             },
+            lazy: state.input.lazy_objects,
         },
     )?;
     if !default && state.script.script_position.is_none() && state.script.script_sections.is_some()

@@ -957,6 +957,23 @@ fn start_lib_objects_are_taken_only_when_needed() {
     assert_eq!(run(&exe).status.code(), Some(5));
     let names = static_symbol_names(&exe);
     assert!(!names.iter().any(|n| n == "never_called"), "{names:?}");
+    // So do a `-T` script's, with or without a SECTIONS command, as in lld.
+    let sections = t.path("lazy-sections.ld");
+    std::fs::write(
+        &sections,
+        format!(
+            "INPUT({} {})\nSECTIONS {{ .text : {{ *(.text*) }} }}\n",
+            used.display(),
+            unused.display()
+        ),
+    )
+    .unwrap();
+    for script in [&script, &sections] {
+        let exe = t.link_ok(&["--start-lib", "-T", script.to_str().unwrap(), "--end-lib"]);
+        assert_eq!(run(&exe).status.code(), Some(5), "{}", script.display());
+        let names = static_symbol_names(&exe);
+        assert!(!names.iter().any(|n| n == "never_called"), "{names:?}");
+    }
 
     // An archive or shared library between them links as it would outside,
     // as in lld: named, or found by `-l`.

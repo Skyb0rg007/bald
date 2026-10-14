@@ -110,6 +110,9 @@ pub struct ScriptInputMode {
     pub link_static: bool,
     /// The `--start-group` the script was read in, or zero.
     pub group: u32,
+    /// Between --start-lib and --end-lib: the script's objects stay lazy,
+    /// as in lld.
+    pub lazy: bool,
 }
 
 /// Read a `-T` linker script and apply all of it: the SECTIONS command and
@@ -133,7 +136,7 @@ pub fn apply_linker_script(
             whole_archive: mode.whole_archive,
             link_static: mode.link_static,
             binary: false,
-            lazy: false,
+            lazy: mode.lazy,
             group: mode.group,
         }),
         ScriptInputs::Entries(entries) => {
@@ -369,7 +372,7 @@ fn push_script_inputs<'arg>(
             whole_archive: mode.whole_archive,
             link_static: mode.link_static,
             binary: false,
-            lazy: false,
+            lazy: mode.lazy,
             group,
         });
     }
