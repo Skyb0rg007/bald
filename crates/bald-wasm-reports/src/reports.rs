@@ -13,7 +13,9 @@ pub fn parsed(opts: &Options, object: &Object<'_>) {
     if object.name.starts_with("<linker-") {
         return;
     }
-    if opts.trace {
+    // wasm-ld traces the bitcode that went into an LTO object, not the
+    // object itself.
+    if opts.trace && !object.name.starts_with("<LTO object ") {
         println!("{}", member(&object.name));
     }
     for symbol in &object.symbols {

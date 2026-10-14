@@ -2015,6 +2015,30 @@ helper:
         self.assertIn('removing unused section libdup.a(md.o):(first_dead)',reports[LLD][0])
         self.assertIn('removing unused section sub/libt.a(deep/t.o):(thin_dead)',reports[LLD][0])
 
+    def test_trace_names_bitcode_inputs_like_wasm_ld(self):
+        # As in wasm-ld, --trace and --trace-symbol report a bitcode file when
+        # it joins the link, loose, extracted from an archive or from
+        # --start-lib, and --trace leaves out the objects LTO compiles.
+        if not LTO_HELPER.is_file():self.skipTest('requires LLVM resolution worker')
+        for mode in ['full','thin']:
+            self.obj('entry','extern int middle(void); extern int native(void); int result(void){return middle()+native();}','-flto='+mode)
+            self.obj('native','extern int last(void); int native(void){return last();}')
+            self.obj('middle','int middle(void){return 1;}','-flto='+mode)
+            self.obj('last','int last(void){return 41;}','-flto='+mode)
+            (self.dir/'libbc.a').unlink(missing_ok=True)
+            run(AR,'rcs',self.dir/'libbc.a',self.dir/'middle.o')
+            reports={}
+            for linker in [BINARY,LLD]:
+                result=run(linker,'--no-entry','--export=result','--trace','--trace-symbol=middle','--trace-symbol=last',
+                           'entry.o','native.o','libbc.a','--start-lib','last.o','--end-lib','-o','out.wasm',cwd=self.dir)
+                # LTO objects carry their own names (wasm-ld: out.wasm.lto.o).
+                reports[linker]=[line for line in result.stdout.splitlines()
+                                 if not line.startswith('<LTO object ') and '.lto.' not in line]
+                self.assertEqual(self.execute(self.dir/'out.wasm','e.result()'),42)
+            self.assertEqual(reports[BINARY],reports[LLD],mode)
+            self.assertIn('libbc.a(middle.o)',reports[LLD])
+            self.assertIn('libbc.a(middle.o): definition of middle',reports[LLD])
+
     def test_start_lib_lazy_native_and_bitcode(self):
         for mode in [None,'full','thin']:
             flags=['-flto='+mode] if mode else []

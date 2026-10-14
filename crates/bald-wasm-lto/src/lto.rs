@@ -14,6 +14,28 @@ pub fn preselect_runtime(input_bytes: usize, runtime_bytes: usize) -> bool {
     runtime_bytes <= 64 * 1024 || runtime_bytes <= input_bytes / 2
 }
 
+/// Like wasm-ld, `--trace` and `--trace-symbol` report a bitcode file when
+/// it joins the link, eagerly or extracted from an archive.
+fn trace(name: &str, metadata: &Metadata<'_>, opts: &crate::Options) {
+    if opts.trace {
+        println!("{}", member(name));
+    }
+    if opts.trace_symbols.is_empty() {
+        return;
+    }
+    for (symbol, flags) in &metadata.symbols {
+        let symbol = String::from_utf8_lossy(symbol);
+        if opts.trace_symbols.contains(symbol.as_ref()) {
+            let kind = if matches!(flags & 0x700, 0x400 | 0x500) {
+                "reference to"
+            } else {
+                "definition of"
+            };
+            println!("{}: {kind} {symbol}", member(name));
+        }
+    }
+}
+
 fn worker_threads(opts: &crate::Options, pool_width: usize) -> usize {
     opts.lto_threads.or(opts.threads).unwrap_or(pool_width)
 }
@@ -155,6 +177,7 @@ impl<'a> Lto<'a> {
             "memory width mismatch in LTO input"
         );
         self.memory64 = Some(memory64);
+        trace(name, &metadata, opts);
         self.inputs.push((bytes, metadata));
         self.names.push(name.into());
         self.dirty = true;
