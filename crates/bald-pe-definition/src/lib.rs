@@ -134,10 +134,13 @@ fn lex_line(source: &str, line_number: usize, line: &str) -> Result<Vec<Token>> 
     Ok(tokens)
 }
 
+/// Whether `token` is `keyword`. Statement keywords are case sensitive in
+/// MSVC's, LLVM's and GNU's grammars: `name` or `data` in an EXPORTS block
+/// is an export.
 fn is_keyword(token: &Token, keyword: &str) -> bool {
     token
         .word()
-        .is_some_and(|(word, quoted)| !quoted && word.eq_ignore_ascii_case(keyword))
+        .is_some_and(|(word, quoted)| !quoted && word == keyword)
 }
 
 fn parse_number(source: &str, line: usize, what: &str, text: &str) -> Result<u64> {
@@ -529,6 +532,22 @@ mod tests {
         assert_eq!(parsed.stack, Some((4096, Some(512))));
         assert_eq!(parsed.exports, ["answer,@1"]);
         assert_eq!(parsed.directives, ["/section:.data,RW"]);
+    }
+
+    #[test]
+    fn statement_keywords_are_case_sensitive() {
+        let parsed = parse_module_definition(
+            "names.def",
+            b"LIBRARY api\nEXPORTS\n  data\n  version\n  name\n  Code\n  library\n  exports @7\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.name.as_deref(), Some("api"));
+        assert_eq!(
+            parsed.exports,
+            ["data", "version", "name", "Code", "library", "exports,@7"]
+        );
+        assert_eq!(parsed.image_version, None);
+        assert!(parse_module_definition("names.def", b"library api\n").is_err());
     }
 
     #[test]
