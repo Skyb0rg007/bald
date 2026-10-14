@@ -777,11 +777,24 @@ fn release_checksum_and_brepro_timestamp() {
         directory.contains(&format!("{:#X})", first.timestamp).replace("0X", "0x")),
         "debug directory timestamps follow /Brepro:\n{directory}"
     );
-    // The last of /Brepro and /TIMESTAMP wins.
+    // The directory ends with IMAGE_DEBUG_TYPE_REPRO, saying so, as
+    // lld-link's and link.exe's do: also with no other entry.
+    let types = |image: &Path| {
+        readobj(&["--coff-debug-directory"], image)
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("Type: "))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        headers(&link("stamped.exe", &["/Brepro", "/timestamp:7"])).timestamp,
-        7
+        types(&t.path("repro1.exe")),
+        ["ExtendedDLLCharacteristics (0x14)", "Repro (0x10)"]
     );
+    assert_eq!(types(&link("repro3.exe", &["/Brepro"])), ["Repro (0x10)"]);
+    // The last of /Brepro and /TIMESTAMP wins.
+    let stamped = link("stamped.exe", &["/Brepro", "/timestamp:7"]);
+    assert_eq!(headers(&stamped).timestamp, 7);
+    assert!(types(&stamped).is_empty());
 }
 
 /// /FORCE:UNRESOLVED and /FORCE:MULTIPLE turn errors into warnings: an

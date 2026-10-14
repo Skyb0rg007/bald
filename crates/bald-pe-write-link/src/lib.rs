@@ -148,6 +148,7 @@ fn link_output<'a>(
             machine: opts.machine,
             section_alignment: opts.section_alignment,
             pdb_path: opts.pdb_path.as_deref(),
+            repro: opts.repro,
         },
     };
     // Type graphs need no output addresses. Overlap their merge with COMDAT,

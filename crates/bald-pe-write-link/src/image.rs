@@ -364,6 +364,11 @@ pub fn finish(
                 .map(|entry| (start + u64::from(entry) * 28) as usize)
                 .collect()
         });
+        // The last entry, otherwise empty, is IMAGE_DEBUG_TYPE_REPRO: it says
+        // the timestamps are a hash, as lld-link and link.exe write it.
+        if let Some(&last) = entries.last() {
+            write_u32(file, last + 12, 16);
+        }
         bald_pe_write_headers::write_reproducible_timestamp(file, &entries);
     }
     if opts.checksum {

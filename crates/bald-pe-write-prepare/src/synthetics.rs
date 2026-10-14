@@ -191,7 +191,7 @@ fn add_debug_section(
     let ex = opts.ex_dll_characteristics;
     let unsigned_record = opts.pdb_path.is_none() && !opts.build_id && opts.debug_record;
     let build_id_only = opts.pdb_path.is_none() && opts.build_id || unsigned_record;
-    if opts.pdb_path.is_none() && !build_id_only && ex == 0 {
+    if opts.pdb_path.is_none() && !build_id_only && ex == 0 && !opts.repro {
         return Ok(None);
     }
     let path = opts.pdb_path.unwrap_or("");
@@ -218,7 +218,7 @@ fn add_debug_section(
     };
     let directory_off = align_up(sections.outsecs[index.index()].size, 4);
     let has_record = opts.pdb_path.is_some() || build_id_only;
-    let directory_size = (u32::from(has_record) + u32::from(ex != 0)) * 28;
+    let directory_size = (u32::from(has_record) + u32::from(ex != 0) + u32::from(opts.repro)) * 28;
     let record_off = directory_off + u64::from(directory_size);
     let record_size = if !has_record {
         0

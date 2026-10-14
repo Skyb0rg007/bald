@@ -110,6 +110,7 @@ pub struct SyntheticOptions<'a> {
     pub machine: u16,
     pub section_alignment: u32,
     pub pdb_path: Option<&'a str>,
+    pub repro: bool,
 }
 
 #[derive(Clone, Copy)]
