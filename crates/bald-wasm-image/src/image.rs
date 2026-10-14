@@ -27,6 +27,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             wrapper_ids,
             emit_memory_init,
             init_memory_id,
+            emit_data_relocs,
             data_relocs_id,
             global_relocs_id,
             emit_global_relocs,
@@ -201,6 +202,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         void_type,
         wrappers: &wrappers,
         emit_memory_init,
+        emit_data_relocs,
         emit_global_relocs,
         live_tags: &live_tags,
     })?;
@@ -228,6 +230,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         init_memory_id,
         emit_global_relocs,
         global_relocs_id,
+        emit_data_relocs,
         data_relocs_id,
         tables: &tables,
         table_functions,
@@ -433,8 +436,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 .collect();
             let mut stores = vec![];
             for &(oi, di) in &data {
-                for rel in objects[oi].relocs(&objects[oi].data[di]) {
-                    if matches!(rel.kind, 2 | 5 | 16 | 19) {
+                let d = &objects[oi].data[di];
+                for rel in objects[oi].relocs(d) {
+                    if !(opts.shared_memory && d.tls) && matches!(rel.kind, 2 | 5 | 16 | 19) {
                         ensure!(
                             rel.width() == if memory64 { 8 } else { 4 },
                             "dynamic data relocation width does not match memory width"
@@ -446,17 +450,19 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     }
                 }
             }
-            blob(
-                &mut tail,
-                &crate::shared::apply_relocations(&[], &stores, Some(0), memory64),
-            );
+            if emit_data_relocs {
+                blob(
+                    &mut tail,
+                    &crate::shared::apply_relocations(&[], &stores, Some(0), memory64),
+                );
+            }
             if emit_global_relocs {
                 blob(
                     &mut tail,
                     &crate::shared::apply_relocations(&initializers, &[], Some(0), memory64),
                 );
             }
-        } else if opts.apply_data_relocs() {
+        } else if emit_data_relocs {
             // Dynamic imports in non-PIC output: like wasm-ld, store the
             // imported data addresses that the patcher left zero.
             let mut stores = vec![];
@@ -673,6 +679,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         data_end,
         data_relocs_id,
         emit_ctors,
+        emit_data_relocs,
         emit_global_relocs,
         emit_memory_init,
         features,

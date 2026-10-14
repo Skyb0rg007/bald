@@ -54,6 +54,7 @@ pub struct Prefix<'ctx, 'a> {
     pub void_type: u32,
     pub wrappers: &'ctx [(u32, Vec<u8>)],
     pub emit_memory_init: bool,
+    pub emit_data_relocs: bool,
     pub emit_global_relocs: bool,
     pub live_tags: &'ctx std::collections::BTreeSet<(usize, usize)>,
 }
@@ -86,6 +87,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
         void_type,
         wrappers,
         emit_memory_init,
+        emit_data_relocs,
         emit_global_relocs,
         live_tags,
     } = input;
@@ -260,7 +262,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     for (ty, _) in wrappers {
         uint(&mut p, *ty);
     }
-    for _ in 0..(u32::from(emit_memory_init) + u32::from(opts.apply_data_relocs())) {
+    for _ in 0..(u32::from(emit_memory_init) + u32::from(emit_data_relocs)) {
         uint(&mut p, void_type);
     }
     if emit_global_relocs {

@@ -13,6 +13,7 @@ pub struct Finish<'ctx, 'a> {
     pub data_end: u64,
     pub data_relocs_id: u32,
     pub emit_ctors: bool,
+    pub emit_data_relocs: bool,
     pub emit_global_relocs: bool,
     pub emit_memory_init: bool,
     pub features: BTreeMap<String, u8>,
@@ -51,6 +52,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         data_end,
         data_relocs_id,
         emit_ctors,
+        emit_data_relocs,
         emit_global_relocs,
         emit_memory_init,
         features,
@@ -166,7 +168,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             if emit_memory_init {
                 names[init_memory_id as usize] = Some("__wasm_init_memory".into());
             }
-            if opts.apply_data_relocs() {
+            if emit_data_relocs {
                 names[data_relocs_id as usize] = Some("__wasm_apply_data_relocs".into());
             }
             if emit_global_relocs {

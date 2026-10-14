@@ -85,6 +85,7 @@ pub struct Layout<'a> {
     pub wrapper_ids: HashMap<Ref, u32>,
     pub emit_memory_init: bool,
     pub init_memory_id: u32,
+    pub emit_data_relocs: bool,
     pub data_relocs_id: u32,
     pub global_relocs_id: u32,
     pub emit_global_relocs: bool,
@@ -173,8 +174,25 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             }));
     let emit_memory_init = opts.shared_memory || initialize_imported_bss;
     let init_memory_id = ctors_id + u32::from(emit_ctors) + wrappers.len() as u32;
+    // As in current wasm-ld, __wasm_apply_data_relocs exists only when it
+    // applies a relocation: to PIC data (but TLS data under shared memory,
+    // which __wasm_init_tls relocates), or a dynamic data import stored in
+    // non-PIC data.
+    let emit_data_relocs = opts.apply_data_relocs()
+        && data.iter().any(|&(oi, di)| {
+            let d = &objects[oi].data[di];
+            objects[oi].relocs(d).iter().any(|rel| {
+                if opts.pic() {
+                    !(opts.shared_memory && d.tls) && matches!(rel.kind, 2 | 5 | 16 | 19)
+                } else {
+                    !d.tls
+                        && matches!(rel.kind, 5 | 16)
+                        && dynamic_got.contains_key(&resolve((oi, rel.index())))
+                }
+            })
+        });
     let data_relocs_id = init_memory_id + u32::from(emit_memory_init);
-    let global_relocs_id = data_relocs_id + 1;
+    let global_relocs_id = data_relocs_id + u32::from(emit_data_relocs);
     let chunks = functions
         .iter()
         .map(|&(oi, ci)| (oi, &objects[oi].code[ci]))
@@ -295,7 +313,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     let table_ids = crate::values::TableIndices::new(&table_functions, opts.table_base);
     let emit_global_relocs = opts.pic() && local_got_count != 0;
     let function_count = u32::from(emit_global_relocs)
-        + u32::from(opts.apply_data_relocs())
+        + u32::from(emit_data_relocs)
         + functions.len() as u32
         + u32::from(opts.shared_memory)
         + u32::from(emit_memory_init)
@@ -391,6 +409,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             wrapper_ids,
             emit_memory_init,
             init_memory_id,
+            emit_data_relocs,
             data_relocs_id,
             global_relocs_id,
             emit_global_relocs,

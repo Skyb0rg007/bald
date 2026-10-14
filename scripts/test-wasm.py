@@ -521,7 +521,9 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                 self.assertIn('GOT.func.weakf', imports, linker)
                 self.assertNotIn('env.weakf', imports, linker)
                 self.assertIn('GOT.func.__wasm_apply_data_relocs', imports, (linker, flags))
-                self.assertEqual(self.shared_execute(out, '[b.has_weak(),b.call()]'), [0, 0], (linker, flags))
+                # The loader finds neither function and leaves both slots 0.
+                self.assertEqual(self.shared_execute(out, '[b.has_weak(),b.call(),b.apply()]'),
+                                 [0, 0, 0], (linker, flags))
 
     def test_pic_emit_relocs_keep_got_func_references(self):
         # A function taken only by address has no index of its own, so its
@@ -539,11 +541,17 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         self.assertEqual(self.shared_execute(out, 'b.has_weak()'), 0)
 
     def test_synthetic_imports_and_exports_match_wasm_ld(self):
-        # wasm-ld 18 imports __stack_pointer only for code that uses it,
-        # exports a PIE's __wasm_call_ctors only when asked, and gives a
-        # non-PIC --unresolved-symbols=import-dynamic link an (empty)
-        # exported __wasm_apply_data_relocs.
+        # wasm-ld imports __stack_pointer only for code that uses it and
+        # exports a PIE's __wasm_call_ctors only when asked. As in current
+        # wasm-ld, __wasm_apply_data_relocs exists, and is exported, only when
+        # it applies a relocation: not for data without addresses, nor for a
+        # non-PIC --unresolved-symbols=import-dynamic link without dynamic
+        # data imports, nor for TLS data under shared memory.
         flat = self.obj('flat', 'int value = 42; int get(void) { return value; }', '-fPIC')
+        pointer = self.obj('pointer', 'int value = 42; int *p = &value; int get(void) { return *p; }', '-fPIC')
+        tls = self.obj('tls_pointer', 'int v; _Thread_local int *t = &v; int **get(void) { return &t; }',
+                       '-fPIC', '-matomics', '-mbulk-memory')
+        imported = self.obj('imported', 'extern int ext; int *p = &ext; int get(void) { return *p; }')
         framed = self.obj('framed', '''
             int use(int *p) { return *p; }
             int get(void) { volatile int x = 42; return use((int *)&x); }''', '-fPIC', '-O0')
@@ -558,6 +566,10 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             ([flat], ['--pie', '--import-memory', '--export=get']),
             ([flat], ['--pie', '--import-memory', '--export=get', '--export=__wasm_call_ctors']),
             ([plain], ['--export=get', '--unresolved-symbols=import-dynamic']),
+            ([imported], ['--export=get', '--unresolved-symbols=import-dynamic']),
+            ([pointer], ['--shared']),
+            ([pointer], ['--pie', '--import-memory', '--export=get']),
+            ([tls], ['--shared', '--shared-memory', '--export=get']),
         ]
         for objects, flags in cases:
             seen = [json.loads(run(NODE, '-e', listing, self.link(objects, *flags, linker=linker)).stdout)
@@ -822,8 +834,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                 names[linker]=json.loads(run(NODE,'-e',js,out).stdout)
             for name in present:self.assertIn(name,names[BINARY],flags)
             for name in absent:self.assertNotIn(name,names[BINARY],flags)
-            pending=lambda names:[n for n in names if not n.startswith('__wasm_apply_data_relocs')]
-            self.assertEqual(pending(names[BINARY]),pending(names[LLD]),flags)
+            self.assertEqual(names[BINARY],names[LLD],flags)
 
     def test_shared_table_leaves_out_functions_the_loader_serves(self):
         # A called function whose address comes from a GOT.func import needs
@@ -4561,8 +4572,7 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                         for linker in [BINARY, LLD]]
                 for names in seen:
                     self.assertEqual('__stack_pointer:global' in names, not cflags, (cflags, flags))
-                if '--export-all' not in flags:
-                    self.assertEqual(seen[0], seen[1], (cflags, flags))
+                self.assertEqual(seen[0], seen[1], (cflags, flags))
 
     def test_reactor_initialize_keeps_constructors_hidden(self):
         # wasm-ld exports __wasm_call_ctors only when asked, even when code

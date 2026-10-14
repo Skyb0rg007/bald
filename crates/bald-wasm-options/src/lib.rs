@@ -106,8 +106,9 @@ impl Options {
     pub fn pic(&self) -> bool {
         self.shared || self.pie
     }
-    /// Whether the module has `__wasm_apply_data_relocs`: wasm-ld makes it
-    /// for PIC output and for dynamic imports, where it may be empty.
+    /// Whether the module can have `__wasm_apply_data_relocs`: PIC output and
+    /// dynamic imports. As in current wasm-ld, image layout drops it when it
+    /// would apply no relocation.
     pub fn apply_data_relocs(&self) -> bool {
         self.pic() || self.import_dynamic
     }
