@@ -601,6 +601,12 @@ pub struct ScriptArgs {
     /// assignments: an ELF link evaluates them, other formats ignore them
     /// like any `--defsym`.
     pub defsyms_only: bool,
+    /// The `-T` scripts' `SEARCH_DIR`s (on the library path too), which GNU
+    /// ld also searches for the DT_NEEDED entries of shared libraries.
+    pub search_dirs: Vec<PathBuf>,
+    /// A `-T` (or `-dT`) script took the default script's place, so its
+    /// `SEARCH_DIR`s are not searched for DT_NEEDED entries.
+    pub replaces_default_script: bool,
 }
 
 /// Optional transformations and target-specific optimizations.

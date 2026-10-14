@@ -48,6 +48,9 @@ pub struct InputContext<'a> {
     cache: cache::CacheRecorder<'a>,
     dependencies: Mutex<Vec<PathBuf>>,
     record_dependencies: bool,
+    /// The `SEARCH_DIR`s of the scripts read as inputs, by the script's
+    /// rank: GNU ld adds them to its path, for DT_NEEDED entries too.
+    search_dirs: Mutex<Vec<(u32, String)>>,
     verbose: bool,
     remap: Option<Remap>,
     sysroot: Option<PathBuf>,
@@ -89,6 +92,7 @@ impl<'a> InputContext<'a> {
             cache,
             dependencies: Mutex::new(Vec::new()),
             record_dependencies,
+            search_dirs: Mutex::new(Vec::new()),
             verbose,
             remap,
             sysroot: None,
@@ -103,6 +107,20 @@ impl<'a> InputContext<'a> {
             read_cutoff: bald_performance_policy::input::PRODUCTION.read_cutoff(None, None),
             deferred: std::mem::ManuallyDrop::new(Mutex::new(Vec::new())),
         }
+    }
+
+    /// Note the `SEARCH_DIR`s of a script read as an input at `rank`.
+    pub fn note_search_dirs(&self, rank: u32, dirs: &[String]) {
+        let mut noted = self.search_dirs.lock_ignoring_poison();
+        noted.extend(dirs.iter().map(|dir| (rank, dir.clone())));
+    }
+
+    /// The `SEARCH_DIR`s of the scripts read as inputs, in command-line
+    /// order.
+    pub fn search_dirs(&self) -> Vec<String> {
+        let mut noted = self.search_dirs.lock_ignoring_poison().clone();
+        noted.sort_by_key(|&(rank, _)| rank);
+        noted.into_iter().map(|(_, dir)| dir).collect()
     }
 
     /// Run `job` once the link has completed and its waiter was released,

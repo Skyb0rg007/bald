@@ -55,7 +55,10 @@ struct Search<'s, 'link> {
     rpath_link: String,
     rpath: String,
     environment: Vec<String>,
-    default_dirs: Vec<String>,
+    /// The scripts' `SEARCH_DIR`s in the order GNU ld adds them: the `-T`
+    /// scripts', the default script's unless one replaced it, then those
+    /// of the scripts read as inputs. `-L` directories are not searched.
+    search_dirs: Vec<String>,
     ld_so_conf: Option<Option<String>>,
     probes: FxHashMap<String, Probe<'link>>,
     /// Whether each directory a failed probe was in exists: a missing
@@ -97,6 +100,11 @@ pub fn load<'link>(
             std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
         }));
     }
+    let default_dirs = if args.elf.script.replaces_default_script {
+        Vec::new()
+    } else {
+        paths::default_dirs(arch, &sysroot)
+    };
     let mut search = Search {
         input_context,
         line: dsos,
@@ -105,7 +113,11 @@ pub fn load<'link>(
         rpath_link,
         rpath,
         environment,
-        default_dirs: paths::default_dirs(arch, &sysroot),
+        search_dirs: (args.elf.script.search_dirs.iter())
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .chain(default_dirs)
+            .chain(input_context.search_dirs())
+            .collect(),
         sysroot,
         ld_so_conf: None,
         probes: FxHashMap::default(),
@@ -210,7 +222,7 @@ impl<'link> Search<'_, 'link> {
             {
                 return Ok(Some(found));
             }
-            for dir in self.default_dirs.clone() {
+            for dir in self.search_dirs.clone() {
                 if let Some(found) = self.try_in(&dir, &format!("{dir}/{name}"), force)? {
                     return Ok(Some(found));
                 }

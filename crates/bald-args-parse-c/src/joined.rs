@@ -249,6 +249,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             insert_text: &mut state.script.insert_text,
             entry: &mut state.script.script_entry,
             lib_dirs: &mut state.input.lib_dirs,
+            search_dirs: &mut state.script.search_dirs,
             aux_hash: &mut state.common.aux_hash,
             aux_files: &mut state.common.aux_files,
             targets: &mut state.script.script_targets,

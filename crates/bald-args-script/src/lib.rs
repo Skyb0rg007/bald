@@ -82,6 +82,10 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub insert_text: &'a mut bald_args_state::InsertScripts,
     pub entry: &'a mut Option<String>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
+    /// The scripts' `SEARCH_DIR`s, which GNU ld searches for DT_NEEDED
+    /// entries too, and whether a script took the default script's place
+    /// (and its directories with it): any but one that INSERTs.
+    pub search_dirs: &'a mut (Vec<PathBuf>, bool),
     pub aux_hash: &'a mut u64,
     pub aux_files: &'a mut Vec<PathBuf>,
     pub targets: &'a mut Vec<String>,
@@ -215,6 +219,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     };
     let mut text = text;
     let full = script.sections.as_ref().is_some_and(|new| !inserting(new));
+    state.search_dirs.1 |= !script.sections.as_ref().is_some_and(inserting);
     if !state.insert_text.text.is_empty()
         && state.sections.as_ref().is_some_and(inserting)
         && script.sections.is_some()
@@ -248,7 +253,8 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.entry.get_or_insert(e);
     }
     for dir in script.search_dirs {
-        state.lib_dirs.push(PathBuf::from(dir));
+        state.lib_dirs.push(PathBuf::from(&dir));
+        state.search_dirs.0.push(PathBuf::from(dir));
     }
     state.targets.extend(script.target_constraints);
     if let Some(o) = script.output {

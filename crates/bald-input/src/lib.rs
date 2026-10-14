@@ -773,6 +773,7 @@ fn expand_input_script<'link>(
     // SEARCH_DIR adds to the end of the path, for this script's libraries
     // and the ones the scripts it names name.
     let (dirs, libraries, searched);
+    context.input.note_search_dirs(rank, &script.search_dirs);
     let context = match script.search_dirs.is_empty() {
         true => context,
         false => {

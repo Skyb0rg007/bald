@@ -868,3 +868,25 @@ fn a_hidden_definition_a_library_references_is_refused() {
         assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
     }
 }
+
+/// A linker script's `SEARCH_DIR` joins the directories GNU ld searches
+/// for a DT_NEEDED entry, after the default ones; a `-L` directory does
+/// not.
+#[test]
+fn a_scripts_search_dir_is_searched_for_needed_libraries() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    callback_chain(&t);
+    let script = format!("SEARCH_DIR({})\n", t.path("dep").display());
+    std::fs::write(t.path("dirs.ld"), script).unwrap();
+    for linker in gnu_linkers() {
+        let args = ["main.c", "-o", "out", "-Ldep", "-la", "dirs.ld"];
+        let out = link(&t, linker, &args, &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        assert!(exported(&t.path("out")).contains(&"cb".to_string()));
+        let ran = run_with_library_path(&t.path("out"), t.path("dep"));
+        assert_eq!(ran.status.code(), Some(42), "{linker:?}: {}", stderr(&ran));
+    }
+}

@@ -379,6 +379,9 @@ pub struct ScriptState {
     pub insert_text: InsertScripts,
     /// Warnings the `-T` scripts raised, not yet reported.
     pub warnings: Vec<String>,
+    /// The `-T` scripts' `SEARCH_DIR`s, and whether one replaced the
+    /// default script.
+    pub search_dirs: (Vec<PathBuf>, bool),
 }
 
 /// The text of the INSERT scripts read so far, and of the files they

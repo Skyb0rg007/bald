@@ -334,9 +334,11 @@ their own sections below.
   `-rpath` (under `--sysroot`), `LD_RUN_PATH` when neither option is given
   and `LD_LIBRARY_PATH` (both only when the target is the host's), the
   needing library's DT_RUNPATH (else DT_RPATH) with `$ORIGIN` and `$LIB`
-  expanded, the directories `/etc/ld.so.conf` lists, then a Debian-style
-  GNU ld's default directories under the sysroot; `-L` directories are not
-  searched. An entry with a `/` names the file: an absolute one is opened
+  expanded, the directories `/etc/ld.so.conf` lists, then the scripts'
+  `SEARCH_DIR`s in GNU ld's order: a `-T` script's, a Debian-style GNU
+  ld's default ones under the sysroot unless a `-T` (or `-dT`) script
+  replaced the default script, then those of scripts read as inputs; `-L`
+  directories are not searched. An entry with a `/` names the file: an absolute one is opened
   as written, a relative one under each directory. Like GNU ld it first
   passes over a library that needs no libc or another version of a
   library on the line, and looks for an entry once, for the first library

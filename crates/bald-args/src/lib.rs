@@ -607,6 +607,7 @@ fn build_elf_args(
         defsyms_only,
         insert_text: _,
         warnings: _,
+        search_dirs: (search_dirs, replaces_default_script),
     } = script;
     let OptimizationState {
         unique_orphans,
@@ -766,6 +767,8 @@ fn build_elf_args(
             script_sections: script_sections.map(std::sync::Arc::new),
             script_targets,
             defsyms_only,
+            search_dirs,
+            replaces_default_script,
         },
         optimization: OptimizationArgs {
             android_relr_tags,
