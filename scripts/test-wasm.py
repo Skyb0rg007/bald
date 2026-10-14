@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Differential wasm32/wasm64 integration tests. Requires clang, llvm-ar, wasm-ld, Node,
+"""Differential wasm32/wasm64 integration tests. Requires clang, llvm-ar, Node,
 and the LLVM tools llvm-bcanalyzer, llvm-dis, llvm-dwarfdump, llvm-readobj and obj2yaml.
 
 Usage: python3 scripts/test-wasm.py [path/to/bald-wasm]
 The default binary is target/debug/bald-wasm. No timing assumptions.
 
 Bald follows the current wasm-ld release, and so does this suite: its reference
-is wasm-ld 23 (checked against LLD 23.1.1); older releases are rejected. Point
-WASM_LD at it, for example Rust's rust-lld through a symlink named wasm-ld:
-  ln -s "$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld" /tmp/wasm-ld
-  WASM_LD=/tmp/wasm-ld uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald-wasm
+is the pinned Rust toolchain's rust-lld run as wasm-ld (LLD 23.1.1 today; see
+scripts/reference_lld.py). WASM_LD overrides it; releases older than wasm-ld 23
+are rejected.
 """
 import json
 import os
@@ -23,9 +22,11 @@ import sys
 import tempfile
 import unittest
 
+from reference_lld import reference_lld
+
 BINARY = str(Path(sys.argv.pop(1) if len(sys.argv) > 1 else 'target/debug/bald-wasm').resolve())
 CLANG = os.environ.get('CLANG', 'clang')
-LLD = os.environ.get('WASM_LD', 'wasm-ld')
+LLD = os.environ.get('WASM_LD') or reference_lld('wasm-ld')
 AR = os.environ.get('LLVM_AR', 'llvm-ar')
 NODE = os.environ.get('NODE', 'node')
 for tool in [BINARY, CLANG, LLD, AR, NODE, 'llvm-bcanalyzer', 'llvm-dis', 'llvm-dwarfdump', 'llvm-readobj', 'obj2yaml']:
