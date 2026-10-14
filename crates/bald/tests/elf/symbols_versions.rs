@@ -2109,6 +2109,78 @@ fn reference_no_later_archive_provides_falls_back_to_the_first() {
     }
 }
 
+/// Two archives in a group each have a member defining `foo` and a member
+/// calling it, and both callers are extracted, as with libgcc.a's and
+/// libc.a's `__clz_tab` in a static glibc link. Each caller's own archive
+/// provides `foo`, but once one provider is extracted the name is defined:
+/// GNU ld extracts no other, and neither does bald, serially or with the
+/// references drained speculatively.
+#[test]
+fn references_in_a_group_extract_one_provider_of_a_name() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    // Exit with bar() + 10 * baz().
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call bar\n mov %eax, %ebx\n call baz\n \
+         imul $10, %eax\n add %ebx, %eax\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    // Each caller also calls `count` functions of another archive's
+    // member: enough references in one wave for the speculative drain.
+    let callers = |name: &str, count: usize| {
+        let mut source = format!(".text\n.globl {name}\n{name}:\n jmp foo\n");
+        for index in 0..count {
+            source.push_str(&format!(" call {name}_{index}\n"));
+        }
+        source
+    };
+    let objects = t.objects.clone();
+    for count in [0, 300] {
+        t.objects.clone_from(&objects);
+        t.objects.push(PathBuf::from("--start-group"));
+        for (archive, caller, value) in [("liba.a", "bar", 1), ("libb.a", "baz", 2)] {
+            let calls = t.obj(&format!("{caller}.s"), &callers(caller, count), &[]);
+            let defines = t.obj(
+                &format!("{caller}-foo.s"),
+                &define_foo(".globl", value),
+                &[],
+            );
+            t.archive(archive, &[&calls, &defines], "rcs");
+        }
+        t.objects.push(PathBuf::from("--end-group"));
+        let mut callees = String::from(".text\n");
+        for index in 0..count {
+            for caller in ["bar", "baz"] {
+                callees.push_str(&format!(".globl {caller}_{index}\n{caller}_{index}:\n"));
+            }
+        }
+        callees.push_str(" ret\n");
+        let callees = t.obj("callees.s", &callees, &[]);
+        t.archive("libg.a", &[&callees], "rcs");
+        let gnu = t.path("gnu.out");
+        output_ok(
+            Command::new("ld")
+                .args(["-static", "-o"])
+                .arg(&gnu)
+                .args(&t.objects),
+            "ld",
+        );
+        let (exe, out) = t.link(&["-static"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // liba.a's member, extracted first, defines foo for both.
+        assert_eq!(run(&gnu).status.code(), Some(11));
+        assert_eq!(run(&exe).status.code(), Some(11), "{count} references");
+    }
+}
+
 /// --warn-backrefs reports, in lld's words, a member extracted for a
 /// reference no archive GNU ld's scan reaches provides, unless the member's
 /// definition is weak or --warn-backrefs-exclude names the member; a later

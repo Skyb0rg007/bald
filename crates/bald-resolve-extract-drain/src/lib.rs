@@ -14,6 +14,10 @@
 //! held back until everything queued before them has settled, member chains
 //! included, and each one's own extractions settle before the next is
 //! decided. The result is defined by that serial order.
+//! References to a name more than one archive provides can pick different
+//! providers; the first one to extract its pick takes the name, and the
+//! rest extract nothing: GNU ld's serial scan extracts one provider, after
+//! which the name is defined.
 //! Large queues are drained speculatively instead: whether a reference
 //! extracts depends only on which members are live, so a segment's
 //! first reference to each member that is not live claims it, exactly as
@@ -120,6 +124,23 @@ impl<'table> QueueEntry<'table> {
     }
 }
 
+/// The provider chosen for each name more than one archive provides, by
+/// table entry: the pick the first plain reference to it extracted.
+#[derive(Default)]
+struct Chosen(FxHashMap<usize, usize>);
+
+impl Chosen {
+    /// Whether a plain reference may extract `member`, its pick: no
+    /// reference before it extracted another provider of the name.
+    #[inline]
+    fn admits(&mut self, entry: &QueueEntry<'_>, member: usize) -> bool {
+        if entry.upgrade_common || !entry.entry.multi() {
+            return true;
+        }
+        *self.0.entry(entry.entry.key()).or_insert(member) == member
+    }
+}
+
 /// A lazy member's symbols, their metadata and their resolved table
 /// entries, in symbol order.
 pub type MemberSymbols<'a, 'link, 'table> = (
@@ -196,8 +217,10 @@ where
 
     let late = take_late_references(queue, causes, want_why);
     let mut head = 0usize;
+    let mut chosen = Chosen::default();
     settle(
         lazy,
+        &mut chosen,
         members,
         rename,
         want_why,
@@ -219,6 +242,7 @@ where
         causes.extend(cause);
         settle(
             lazy,
+            &mut chosen,
             members,
             rename,
             want_why,
@@ -268,6 +292,7 @@ fn take_late_references<'link, 'table>(
 #[expect(clippy::too_many_arguments)]
 fn settle<'a, 'link, 'table, M, R, E>(
     lazy: &'table LazyTable,
+    chosen: &mut Chosen,
     members: &M,
     rename: &R,
     want_why: bool,
@@ -298,7 +323,7 @@ where
             let stop = segment_end.max(*head + 1).min(end);
             while *head < stop {
                 serial_step(
-                    lazy, members, rename, want_why, queue, causes, live, *head, on_extract,
+                    lazy, chosen, members, rename, want_why, queue, causes, live, *head, on_extract,
                 )?;
                 *head += 1;
             }
@@ -307,6 +332,7 @@ where
         *head = speculate(
             own_pool.get().then(drain_pool).flatten(),
             lazy,
+            chosen,
             members,
             rename,
             want_why,
@@ -323,6 +349,7 @@ where
 #[expect(clippy::too_many_arguments)]
 fn serial_step<'a, 'link, 'table, M, R, E>(
     lazy: &'table LazyTable,
+    chosen: &mut Chosen,
     members: &M,
     rename: &R,
     want_why: bool,
@@ -360,7 +387,7 @@ where
         return Ok(());
     };
     let member = member.index();
-    if live[member] {
+    if live[member] || !chosen.admits(&entry, member) {
         return Ok(());
     }
     live[member] = true;
@@ -480,6 +507,7 @@ fn on_drain_pool<R: Send>(pool: Option<&rayon::ThreadPool>, work: impl FnOnce() 
 fn speculate<'a, 'link, 'table, M, R, E>(
     pool: Option<&rayon::ThreadPool>,
     lazy: &'table LazyTable,
+    chosen: &mut Chosen,
     members: &M,
     rename: &R,
     want_why: bool,
@@ -501,7 +529,7 @@ where
     let segment = &queue[range];
     let claimed = {
         let live: &[bool] = live;
-        on_drain_pool(pool, || claim_segment(segment, live))
+        on_drain_pool(pool, || claim_segment(segment, live, chosen))
     };
     for &(offset, member) in &claimed {
         live[member] = true;
@@ -580,11 +608,15 @@ fn append_runs<'r, T: Copy + Send + Sync + 'r>(
 }
 
 /// Claimed (offset, member) pairs of a segment: the first reference to
-/// each member that is not live extracts it, as in the serial drain. A
-/// reference read after the provider's archive is queued alone, once
-/// everything before it has settled, and claims nothing once its symbol is
-/// defined.
-fn claim_segment(segment: &[QueueEntry<'_>], live: &[bool]) -> Vec<(usize, usize)> {
+/// each member that is not live extracts it, as in the serial drain, unless
+/// a reference before it took another provider of the name. A reference
+/// read after the provider's archive is queued alone, once everything
+/// before it has settled, and claims nothing once its symbol is defined.
+fn claim_segment(
+    segment: &[QueueEntry<'_>],
+    live: &[bool],
+    chosen: &mut Chosen,
+) -> Vec<(usize, usize)> {
     let tentative: Vec<(usize, usize)> = segment
         .par_iter()
         .enumerate()
@@ -597,7 +629,11 @@ fn claim_segment(segment: &[QueueEntry<'_>], live: &[bool]) -> Vec<(usize, usize
     let mut seen = FxHashSet::default();
     tentative
         .into_iter()
-        .filter(|&(_, member)| seen.insert(member))
+        .filter(|&(offset, member)| {
+            !seen.contains(&member)
+                && chosen.admits(&segment[offset], member)
+                && seen.insert(member)
+        })
         .collect()
 }
 

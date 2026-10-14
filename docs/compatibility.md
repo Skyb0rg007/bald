@@ -33,8 +33,16 @@ their own sections below.
   choice instead, the first provider on the command line (`--warn-backrefs`
   reports these); a later object's or unconditionally linked shared
   library's definition is what GNU ld binds such a reference to, and so does
-  bald. A reference extracts its member even when a member another reference
-  pulled in later defines the symbol too: a later weak definition loses to
+  bald. Once one reference to the symbol has extracted its provider, others
+  that would take another archive's provider extract nothing, as GNU ld
+  extracts one such provider and the symbol is defined from then on: a
+  static glibc link's `--start-group -lgcc -lgcc_eh -lc` gets one
+  `__clz_tab` where libgcc's and libc's references would each take their
+  own archive's. bald's first reference to extract, in extraction order,
+  need not be the one GNU ld's scan meets first, so the provider can differ
+  (libgcc's there, where GNU ld takes libc's). A reference extracts its
+  member even when a member another reference pulled in later defines the
+  symbol too: a later weak definition loses to
   it, and a later strong one is a duplicate. An input read after the archive extracts
   nothing for a name that what the inputs before it pull in defines, at the
   end of a member chain too (GNU ld scans an archive to completion before
