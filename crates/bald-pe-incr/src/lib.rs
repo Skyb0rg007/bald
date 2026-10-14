@@ -93,6 +93,8 @@ pub struct PdbInput<'p> {
     pub code_publics: bool,
     /// The use-count tables (`bald_pdb_uses`) of the full link and patches.
     pub uses: Option<[&'p [u8]; 2]>,
+    /// `/PDBSOURCEPATH`.
+    pub source_path: Option<&'p str>,
 }
 
 /// A COFF object with nothing in it: what a removed input becomes.

@@ -279,6 +279,47 @@ pub fn pdb_absolute_path(base: &str, path: &str) -> String {
     out
 }
 
+/// A patch's module's source names as a full link writes them: relative
+/// ones made absolute under `/PDBSOURCEPATH` (`source_path`) or else the
+/// working directory.
+pub fn absolute_sources(module: &mut bald_pdb_model::Module<'_>, source_path: Option<&str>) {
+    let cwd = || {
+        std::env::current_dir()
+            .ok()
+            .map(|d| d.display().to_string())
+    };
+    if let Some(base) = source_path.map(str::to_owned).or_else(cwd) {
+        let names = module.sources.iter_mut();
+        for name in names.chain(module.checksum_names.iter_mut().map(|(_, name)| name)) {
+            *name = pdb_absolute_path(&base, name);
+        }
+    }
+}
+
+/// A module a patch adds, named as a full link names it (`absolute_sources`,
+/// and lld-link's DBI names: an archive member, of one of `archives`, is its
+/// member name and the absolute archive path; any other object its absolute
+/// path for both).
+pub fn name_as_full_link<'a>(
+    module: &mut bald_pdb_model::Module<'_>,
+    archives: impl IntoIterator<Item = &'a str>,
+    source_path: Option<&str>,
+) {
+    absolute_sources(module, source_path);
+    let absolute = |path: &str| match source_path {
+        Some(base) => pdb_absolute_path(base, path),
+        None => {
+            std::path::absolute(path).map_or_else(|_| path.to_owned(), |p| p.display().to_string())
+        }
+    };
+    let member = archives.into_iter().find_map(|archive| {
+        let member = module.name.strip_prefix(archive)?.strip_prefix('(')?;
+        Some((member.strip_suffix(')')?.to_owned(), absolute(archive)))
+    });
+    module.dbi_name =
+        Some(member.unwrap_or_else(|| (absolute(&module.name), absolute(&module.name))));
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

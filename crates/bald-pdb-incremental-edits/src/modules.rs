@@ -67,10 +67,10 @@ pub fn extend_names<'a>(
     Ok(Some(out))
 }
 
-/// Append DBI module records for new modules: (name, module stream,
-/// source-file count), before a trailing `* Linker *` module. Their first
-/// contribution and sizes come later.
-pub fn add_modules(dbi: &mut Vec<u8>, new: &[(&str, u16, u16)]) -> Result<()> {
+/// Append DBI module records for new modules: (module and object names,
+/// module stream, source-file count), before a trailing `* Linker *`
+/// module. Their first contribution and sizes come later.
+pub fn add_modules(dbi: &mut Vec<u8>, new: &[((&str, &str), u16, u16)]) -> Result<()> {
     let module_end = if crate::edits::has_linker_module(dbi)? {
         let count = crate::edits::module_count(dbi)?;
         crate::edits::module_record(dbi, count - 1)?
@@ -78,13 +78,13 @@ pub fn add_modules(dbi: &mut Vec<u8>, new: &[(&str, u16, u16)]) -> Result<()> {
         64 + u32_at(dbi, 24)? as usize
     };
     let mut records = Vec::new();
-    for &(name, stream, sources) in new {
+    for &((module, object), stream, sources) in new {
         let mut record = vec![0u8; 64];
         record[34..36].copy_from_slice(&stream.to_le_bytes());
         // A module stream of just its CodeView signature.
         record[36..40].copy_from_slice(&4u32.to_le_bytes());
         record[48..50].copy_from_slice(&sources.to_le_bytes());
-        for _ in 0..2 {
+        for name in [module, object] {
             record.extend_from_slice(name.as_bytes());
             record.push(0);
         }

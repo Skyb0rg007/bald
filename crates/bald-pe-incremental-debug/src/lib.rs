@@ -12,7 +12,6 @@ use bald_coff_types::{
 use bald_pdb_incremental::incremental;
 use bald_pe_comdat::Comdat;
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
-use bald_pe_image_metadata::metadata::source_path;
 use bald_pe_write_plan::{self as plan, Def, OutSec, Placement};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::{RelocInput, RelocTargetContext, apply_reloc, resolve_target};
@@ -902,14 +901,8 @@ impl Change {
         )
         .ok()?;
         let mut input = modules.pop()?;
-        if !c.source_path.is_empty() {
-            for n in &mut input.sources {
-                *n = source_path(&c.source_path, n);
-            }
-            for (_, n) in &mut input.checksum_names {
-                *n = source_path(&c.source_path, n);
-            }
-        }
+        let base = (!c.source_path.is_empty()).then_some(c.source_path.as_str());
+        bald_pe_write_types::absolute_sources(&mut input, base);
         Some(incremental::Change {
             module: self.module,
             input,

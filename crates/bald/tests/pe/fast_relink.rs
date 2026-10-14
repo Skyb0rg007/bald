@@ -2847,10 +2847,73 @@ fn pulled_members_keep_the_pdb_valid() {
         modules.contains("near.obj") && modules.contains("near.c"),
         "{modules}"
     );
+    // Named as the full link names the member already linked: the member,
+    // and the archive's absolute path for its object.
+    let object_of = |member: &str| {
+        let mut lines = modules.lines().map(str::trim);
+        lines.find(|line| line.ends_with(&format!("| `{member}`:")));
+        lines.next().map(str::to_owned)
+    };
+    let archive = std::path::absolute(&archive).unwrap();
+    assert_eq!(
+        object_of("near.obj"),
+        Some(format!("Obj: `{}`:", archive.display())),
+        "{modules}"
+    );
+    assert_eq!(object_of("near.obj"), object_of("linked.obj"), "{modules}");
     let symbols = pdbutil(&["dump", "-symbols", "-globals"], &t.path("app.pdb"));
     assert!(symbols.contains("`near`"), "{symbols}");
     let publics = pdbutil(&["dump", "-publics"], &t.path("app.pdb"));
     assert_eq!(publics.matches("`near`").count(), 1, "{publics}");
+}
+
+/// Objects built with relative source names (`-fdebug-compilation-dir=.`,
+/// as reproducible builds do) get absolute ones in the PDB, and patches
+/// name them as a full link does: an in-place patch byte for byte, a
+/// re-placing one in the module's checksums and file list alike.
+#[test]
+fn patches_make_relative_source_names_absolute() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    let t = P::new();
+    let compile = |body: &str| {
+        fs::write(t.path("rel.c"), body).unwrap();
+        assert_ok(
+            &Command::new("clang")
+                .current_dir(t.dir.path())
+                .args([
+                    "--target=x86_64-pc-windows-msvc",
+                    "-c",
+                    "rel.c",
+                    "-o",
+                    "rel.obj",
+                ])
+                .args(CODEVIEW_O0)
+                .arg("-fdebug-compilation-dir=.")
+                .output()
+                .unwrap(),
+        );
+        t.path("rel.obj")
+    };
+    let base = "static int one(void){volatile int v=1;return v;}";
+    let object = compile(&format!("{base}int entry(void){{return one()+40;}}"));
+    let lines = |t: &P| pdbutil(&["dump", "-l", "-files"], &t.path("app.pdb"));
+    link(&t, &object, &[]);
+    assert!(!lines(&t).contains(".\\rel.c"), "{}", lines(&t));
+    compile(&format!("{base}int entry(void){{return one()+41;}}"));
+    assert_patched(&link(&t, &object, &[]), "in place");
+    equal_to_scratch(&t, &object, &[]);
+    compile(&format!(
+        "{base}static int more(int v){{return v+one();}}int entry(void){{return more(41);}}"
+    ));
+    assert_patched(&link_replacing(&t, &object, &[]), "re-placing");
+    let text = lines(&t);
+    assert!(
+        !text.contains(".\\rel.c") && !text.contains("no checksum"),
+        "{text}"
+    );
+    assert_eq!(text.matches("rel.c (MD5: ").count(), 1, "{text}");
 }
 
 /// An incremental link keeps what /OPT:REF would drop, so an edit may call

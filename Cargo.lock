@@ -7128,6 +7128,7 @@ name = "bald-pe-write-types"
 version = "0.1.0"
 dependencies = [
  "bald-id",
+ "bald-pdb-model",
 ]
 
 [[package]]

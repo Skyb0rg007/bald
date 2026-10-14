@@ -294,12 +294,14 @@ fn prepare_checked(
             "new PDB modules out of order"
         );
         let first = reader.stream_count();
-        let records: Vec<(&str, u16, u16)> = added
+        let records: Vec<((&str, &str), u16, u16)> = added
             .iter()
             .enumerate()
             .map(|(k, c)| {
+                let name = c.input.name.as_str();
                 Ok((
-                    c.input.name.as_str(),
+                    (c.input.dbi_name.as_ref())
+                        .map_or((name, name), |(m, o)| (m.as_str(), o.as_str())),
                     u16::try_from(first + k).context("too many PDB streams")?,
                     u16::try_from(c.input.sources.len()).context("too many source files")?,
                 ))

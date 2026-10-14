@@ -124,7 +124,7 @@ pub fn update(
             })
             .collect();
         let defs = bald_pe_names::names::NameMap::from_groups(&[defs], |_, _| {});
-        let input = bald_pe_write_debug::collect_pdb_modules_with_metadata(
+        let mut input = bald_pe_write_debug::collect_pdb_modules_with_metadata(
             std::slice::from_ref(object),
             &[placements],
             &defs,
@@ -142,6 +142,8 @@ pub fn update(
         .map_err(|e| format!("{}: {e:#}", object.name))?
         .pop()
         .ok_or("no PDB module was built")?;
+        let archives = state.archives.iter().map(|(path, _)| path.as_str());
+        bald_pe_write_types::name_as_full_link(&mut input, archives, pdb_input.source_path);
         // Names the patch defines anew get public symbols, and the first
         // module takes the imports it bound, as the full link names them: a
         // jump in code is a function, an address slot is data.

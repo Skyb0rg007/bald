@@ -692,6 +692,7 @@ fn replace(
             unsafe { memmap2::Mmap::map(&file) }.ok()
         })
         .collect();
+    let source_path = (c.request.options.pdb_source_path.as_ref()).map(|p| p.to_string_lossy());
     let input = pdb.as_ref().map(|(_, _, bytes)| bald_pe_incr::PdbInput {
         bytes,
         page_size: c.request.options.pdb_page_size,
@@ -699,6 +700,7 @@ fn replace(
         uses: uses
             .as_deref()
             .and_then(|uses| Some([&uses.first()?[..], &uses.get(1)?[..]])),
+        source_path: source_path.as_deref(),
     });
     let patched = bald_pe_incr::patch(&state, changed, removed, &output, input, &mut |name| {
         timer.phase(name)

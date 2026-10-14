@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-id = { path = "../bald-id" }
+bald-pdb-model = { path = "../bald-pdb-model" }
 
 [lints]
 workspace = true
