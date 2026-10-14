@@ -143,11 +143,15 @@ impl Islands {
             if total == 0 {
                 continue;
             }
-            for (&position, &count) in thunks
+            // Thunks first, then pads: the replayed script body makes room
+            // for both where they sit, or it puts an input section back on
+            // top of them.
+            let groups = (thunks
                 .iter()
-                .flat_map(|s| s.positions.iter().zip(&s.counts))
-            {
-                bin.insert_in_script(output, position, count as u64 * self.stride);
+                .flat_map(|s| s.positions.iter().zip(&s.counts)))
+            .map(|(&position, &count)| (position, count as u64 * self.stride));
+            for (position, bytes) in groups.chain(pads.iter().flat_map(|pads| pads.groups())) {
+                bin.insert_in_script(output, position, bytes);
             }
             bin.placements.par_iter_mut().for_each(|placements| {
                 for placement in placements.iter_mut() {

@@ -1732,7 +1732,7 @@ stubs; the same holds for 32-bit ARM's thunks.
   (24 bytes, as in GNU ld), IFUNC stubs, and a pad
   (`bti c; b target`) before the input section of any veneer target lacking
   a landing pad (as lld; compilers omit them from functions only called
-  directly). It also writes `DT_AARCH64_BTI_PLT`. `-z pac-plt`
+  directly), under a linker script too. It also writes `DT_AARCH64_BTI_PLT`. `-z pac-plt`
   authenticates the loaded address with `autia1716` before each entry's
   branch, writes `DT_AARCH64_PAC_PLT` and marks the output PAC. `-z
   force-bti` marks the output BTI and warns for each input lacking it;

@@ -644,11 +644,16 @@ far_global:
 }
 
 fn link_far(t: &A, out: &str, object: &Path) -> PathBuf {
+    link_far_with(t, out, object, &[])
+}
+
+fn link_far_with(t: &A, out: &str, object: &Path, args: &[&str]) -> PathBuf {
     let exe = t.path(out);
     let output = Command::new(bald_test_support_base::bald_executable())
         .args(["--no-fork", "-static", "-e", "_start", "-o"])
         .arg(&exe)
         .arg(object)
+        .args(args)
         .env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", "1048576")
         .output()
         .unwrap();
@@ -746,4 +751,51 @@ fn bti_veneers_run_under_qemu() {
         .status()
         .unwrap();
     assert_eq!(status.code(), Some(42), "{status:?}");
+}
+
+/// Under a linker script the pads keep their room, as lld places them: the
+/// script body, replayed at its final address, put the target's input
+/// section back over its pad, so `far_local` began `bti c; b` and ran into
+/// the pad's `nop`s. Also when the target opens its output section.
+#[test]
+fn bti_pads_survive_a_linker_script() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let qemu = ["qemu-aarch64-static", "qemu-aarch64"]
+        .into_iter()
+        .find(|qemu| available(qemu));
+    let t = A::new();
+    let object = far_calls(&t, Some(BTI));
+    for (name, script) in [
+        (
+            "one",
+            "SECTIONS { .text 0x400000 : { *(.text.start) *(.text.fill) *(.text.far) _etext = .; } }",
+        ),
+        (
+            "own",
+            "SECTIONS { .text 0x400000 : { *(.text.start) *(.text.fill) }\n\
+             .far : { _sfar = .; *(.text.far) _efar = .; } }",
+        ),
+    ] {
+        let path = t.path(&format!("{name}.ld"));
+        std::fs::write(&path, script).unwrap();
+        let exe = link_far_with(&t, name, &object, &["-T", path.to_str().unwrap()]);
+        let local = sym_addr(&exe, "far_local");
+        // `mov x0, #40` survives, and the veneer goes through a pad to it.
+        assert_eq!(words_at(&exe, local, 1), [0xd280_0500], "{name}");
+        let start = sym_addr(&exe, "_start");
+        let pad = veneer_target(&exe, branch_target(&exe, start + 4));
+        assert_eq!(words_at(&exe, pad, 1), [BTI_C], "{name}");
+        assert_eq!(branch_target(&exe, pad + 4), local, "{name}");
+        if let Some(qemu) = qemu {
+            let status = Command::new(qemu)
+                .args(["-cpu", "max"])
+                .arg(&exe)
+                .status()
+                .unwrap();
+            assert_eq!(status.code(), Some(42), "{name}: {status:?}");
+        }
+    }
 }
