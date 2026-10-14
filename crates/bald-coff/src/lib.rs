@@ -51,6 +51,26 @@ struct SectionName {
     end: usize,
 }
 
+/// A long section name's string-table offset, after the header's first
+/// `/`: decimal, or past 9,999,999 another `/` and six base-64 digits, as
+/// MSVC and LLVM write it.
+fn long_name_offset(text: &str) -> Option<usize> {
+    let Some(digits) = text.strip_prefix('/') else {
+        return text.parse().ok();
+    };
+    digits.bytes().try_fold(0usize, |offset, digit| {
+        let value = match digit {
+            b'A'..=b'Z' => digit - b'A',
+            b'a'..=b'z' => digit - b'a' + 26,
+            b'0'..=b'9' => digit - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        Some(offset * 64 + usize::from(value))
+    })
+}
+
 impl<'a> CoffObject<'a> {
     pub fn parse(name: impl Into<String>, data: &'a [u8]) -> bald_error::Result<CoffObject<'a>> {
         Self::parse_impl(name.into(), data).with_kind(ErrorKind::MalformedInput)
@@ -305,7 +325,7 @@ impl<'a> CoffObject<'a> {
                 let text = std::str::from_utf8(&digits[..end]).with_context(|| {
                     format!("{name}: section {i} has a non-ASCII long-name offset")
                 })?;
-                let offset = text.parse::<usize>().with_context(|| {
+                let offset = long_name_offset(text).with_context(|| {
                     format!("{name}: section {i} has invalid long-name offset `{text}`")
                 })?;
                 validate_string_offset(
@@ -415,14 +435,15 @@ impl<'a> CoffObject<'a> {
         self.defined_external_count
     }
 
-    /// A section's name (same encoding: inline, or `/<decimal>` string offset).
+    /// A section's name (same encoding: inline, or a `/<decimal>` or
+    /// `//<base64>` string offset).
     pub fn section_name<'s>(&'s self, sh: &'s SectionHeader) -> &'s [u8] {
         if sh.name[0] == b'/' {
             // "/<decimal offset>" into the string table (long section names).
             let s = &sh.name[1..];
             let end = memchr::memchr(0, s).unwrap_or(s.len());
             if let Ok(txt) = std::str::from_utf8(&s[..end])
-                && let Ok(off) = txt.parse::<usize>()
+                && let Some(off) = long_name_offset(txt)
             {
                 return self.string_at(self.string_table_off + off);
             }
@@ -762,6 +783,23 @@ mod tests {
         }
         put16(&mut bytes, 4, 3);
         assert!(CoffObject::parse("version", &bytes).is_err());
+    }
+
+    #[test]
+    fn long_section_names_take_decimal_and_base64_offsets() {
+        let names = b"\0\0\0\0.text$a_long_name\0";
+        for raw in [b"/4\0\0\0\0\0\0", b"//AAAAAE"] {
+            let mut bytes = object(60 + names.len(), 1, 60, 0);
+            bytes[20..28].copy_from_slice(raw);
+            bytes[60..].copy_from_slice(names);
+            put32(&mut bytes, 60, names.len() as u32);
+            let object = CoffObject::parse("long.obj", &bytes).unwrap();
+            assert_eq!(object.section_name_at(0), b".text$a_long_name");
+            assert_eq!(
+                object.section_name(&object.sections[0]),
+                b".text$a_long_name"
+            );
+        }
     }
 
     #[test]
