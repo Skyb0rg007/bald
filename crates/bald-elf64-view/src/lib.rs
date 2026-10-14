@@ -189,6 +189,11 @@ impl Symbol<'_> {
     }
 
     #[inline(always)]
+    pub fn other(self) -> u8 {
+        self.record.u8::<5>()
+    }
+
+    #[inline(always)]
     pub fn section_index(self) -> u16 {
         self.record.u16_le::<6>()
     }

@@ -278,6 +278,10 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         "now" => z.now = true,
         "pack-relative-relocs" => z.pack_relative_relocs = true,
         "nopack-relative-relocs" => z.pack_relative_relocs = false,
+        // glibc would rewrite the marked entries into indirect branches.
+        "mark-plt" if z.flags.cet.retpoline_plt => {
+            bail!("-z mark-plt may not be used with -z retpolineplt")
+        }
         "mark-plt" => z.mark_plt = true,
         "nomark-plt" => z.mark_plt = false,
         "lazy" => z.now = false,
@@ -354,14 +358,28 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
                     .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?,
             );
         }
-        "ibt" => {
+        "ibt" | "force-ibt" => {
+            // lld refuses a forced IBT mark over a PLT without landing pads.
+            if z.flags.cet.retpoline_plt {
+                bail!("-z {kw} may not be used with -z retpolineplt");
+            }
             z.flags.cet.ibt = true;
             z.flags.cet.ibt_plt = true;
+            z.flags.cet.force_ibt |= kw == "force-ibt";
         }
-        "force-ibt" => {
-            z.flags.cet.ibt = true;
-            z.flags.cet.ibt_plt = true;
-            z.flags.cet.force_ibt = true;
+        "retpolineplt" => {
+            if z.flags.cet.ibt {
+                let ibt = if z.flags.cet.force_ibt {
+                    "force-ibt"
+                } else {
+                    "ibt"
+                };
+                bail!("-z {ibt} may not be used with -z retpolineplt");
+            }
+            if z.mark_plt {
+                bail!("-z mark-plt may not be used with -z retpolineplt");
+            }
+            z.flags.cet.retpoline_plt = true;
         }
         "shstk" => z.flags.cet.shstk = true,
         "ibtplt" => z.flags.cet.ibt_plt = true,
@@ -439,11 +457,10 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         "execute-only" | "norelro-nonalloc" => {
             bail!("-z {kw} is not implemented")
         }
-        // lld's: a Spectre mitigation (retpoline PLT entries), REL rather
-        // than RELA dynamic relocations, no PT_GNU_STACK, and a chosen
-        // tombstone for dead debug references. Each changes the image, and
-        // the first must not be dropped with only a warning.
-        "retpolineplt" | "rel" | "nognustack" => bail!("-z {kw} is not implemented"),
+        // lld's: REL rather than RELA dynamic relocations, no PT_GNU_STACK,
+        // and a chosen tombstone for dead debug references. Each changes the
+        // image.
+        "rel" | "nognustack" => bail!("-z {kw} is not implemented"),
         s if s.starts_with("dead-reloc-in-nonalloc=") => bail!("-z {s} is not implemented"),
         s if s.starts_with("common-page-size=") => {
             let v = parse_u64(&s["common-page-size=".len()..])

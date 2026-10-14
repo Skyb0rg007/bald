@@ -28,6 +28,15 @@ impl<'table> DefinitionSeed<'table> {
         }
     }
 
+    /// A shared library's definition, which only default-visibility
+    /// references bind to.
+    fn shared(target: EntryRef<'table>) -> Self {
+        Self {
+            target: target.shared_state(),
+            state: REAL_DEF,
+        }
+    }
+
     #[inline]
     pub fn apply(&self) {
         raise_definition_state(self.target, self.state);
@@ -51,9 +60,6 @@ pub struct FileSeed<'link, 'table> {
     /// The input is a shared library linked --as-needed: its references
     /// extract members only once something before it needs the library.
     pub as_needed: bool,
-    /// Ascending `queue` positions of references with a non-default
-    /// visibility, which only a definition in the output satisfies.
-    pub local: Vec<u32>,
 }
 
 pub fn collect_eager_seeds<'link, 'table, T, R>(
@@ -244,11 +250,12 @@ fn record_object_hit<'link, 'table>(
 ) {
     if symbol.is_undef() {
         if symbol.binding() != STB_WEAK {
-            if symbol.st_other & 3 != 0 {
-                seed.local.push(seed.queue.len() as u32);
-            }
-            seed.queue
-                .push(QueueEntry::reference_from(target, file_index));
+            // Only a definition in the output satisfies a reference with a
+            // non-default visibility.
+            seed.queue.push(QueueEntry {
+                local: symbol.st_other & 3 != 0,
+                ..QueueEntry::reference_from(target, file_index)
+            });
             if want_why {
                 seed.names.push(name);
             }
@@ -387,8 +394,7 @@ fn collect_dso_definitions<'link, 'table>(
         // references. A library call LTO code generation adds is read after
         // every input and binds to either, as in lld.
         if file_index < target.as_match().member.index() {
-            seed.definitions
-                .push(DefinitionSeed::new(target.as_match(), REAL_DEF));
+            seed.definitions.push(DefinitionSeed::shared(target));
         } else if !dso.as_needed {
             seed.shadows.push(target);
         } else {

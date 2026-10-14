@@ -871,6 +871,8 @@ pub struct CetOptions {
     /// `-z ibtplt` (implied by `-z ibt`): landing pads in the PLT even when
     /// the inputs do not all carry IBT.
     pub ibt_plt: bool,
+    /// lld's `-z retpolineplt`: x86 PLT entries branch through a retpoline.
+    pub retpoline_plt: bool,
     pub report: CetReport,
     /// `-z x86-64-v2/v3/v4`: GNU_PROPERTY_X86_ISA_1_NEEDED bits to add.
     pub isa_level: u32,

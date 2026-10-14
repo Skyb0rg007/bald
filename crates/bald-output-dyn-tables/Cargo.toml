@@ -20,6 +20,7 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-output-plt = { path = "../bald-output-plt" }
 bald-output-plt-ppc64 = { path = "../bald-output-plt-ppc64" }
+bald-x86-retpoline = { path = "../bald-x86-retpoline" }
 
 [lints]
 workspace = true

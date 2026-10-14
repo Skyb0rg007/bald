@@ -376,8 +376,7 @@ pub fn incremental_slot_of(size: u64) -> u64 {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GsymMeta {
     pub len: u32,
-    /// [`GsymMeta::DEFAULT_VERSION`] on an archive member's `foo@@V`
-    /// definition; zero otherwise.
+    /// An archive member's `GsymMeta::*` bits for the symbol; zero otherwise.
     pub flags: u32,
     pub h: u64,
     pub c: u64,
@@ -386,6 +385,8 @@ pub struct GsymMeta {
 impl GsymMeta {
     /// The name spells a default version, `foo@@V`.
     pub const DEFAULT_VERSION: u32 = 1;
+    /// A hidden, internal or protected undefined reference.
+    pub const LOCAL_REFERENCE: u32 = 2;
 }
 
 /// Shared width of the name-route partitions used by resolution and COMDAT.
@@ -411,10 +412,9 @@ impl ComdatGroup<'_> {
 
 const _: [(); 32] = [(); std::mem::size_of::<ComdatGroup<'static>>()];
 
-/// Cached section-name length. Zero means the name was deliberately left for
-/// the cold bounded scanner; known lengths are stored as `length + 1`. This
-/// keeps the table four bytes per section without borrowing a valid length as
-/// a magic marker.
+/// Cached section-name length: zero leaves the name to the cold bounded
+/// scanner, and a known length is stored as `length + 1`, so the table stays
+/// four bytes per section without borrowing a valid length as a marker.
 #[repr(transparent)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct SectionNameLength(u32);

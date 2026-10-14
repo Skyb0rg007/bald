@@ -42,13 +42,18 @@ impl MemberIndex {
 }
 
 const _: [(); 4] = [(); std::mem::size_of::<Option<MemberIndex>>()];
+const _: [(); 24] = [(); std::mem::size_of::<LazyEntry>()];
 
 struct LazyEntry {
     confirm: u64,
     name_len: u32,
     any_member: MemberIndex,
     real_member: Option<MemberIndex>,
+    /// The definition state the regular inputs give the name.
     state: AtomicU8,
+    /// The same from shared libraries, which satisfy only references of
+    /// default visibility. It fits in the entry's padding.
+    shared: AtomicU8,
 }
 
 /// A resolved table entry. The table is never restructured while drained, so
@@ -62,13 +67,28 @@ impl<'table> EntryRef<'table> {
         &self.0.state
     }
 
+    /// The state shared libraries raise.
+    #[inline]
+    pub fn shared_state(self) -> &'table AtomicU8 {
+        &self.0.shared
+    }
+
+    /// The definition state any input gives the name, and its providers.
     #[inline]
     pub fn state_and_members(self) -> (u8, MemberIndex, Option<MemberIndex>) {
+        let state = self.0.state.load(Ordering::Relaxed);
         (
-            self.0.state.load(Ordering::Relaxed),
+            state.max(self.0.shared.load(Ordering::Relaxed)),
             self.0.any_member,
             self.0.real_member,
         )
+    }
+
+    /// The definition state the regular inputs alone give the name, which
+    /// is what a non-default-visibility reference binds to.
+    #[inline]
+    pub fn regular_state(self) -> u8 {
+        self.0.state.load(Ordering::Relaxed)
     }
 
     /// Hint that this entry is about to be read. The drain follows entries in
@@ -283,6 +303,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
                                 real_member: real
                                     .then(|| MemberIndex::from_usize_unchecked(file_index)),
                                 state: AtomicU8::new(NO_DEF),
+                                shared: AtomicU8::new(NO_DEF),
                             });
                         }
                     }
@@ -345,6 +366,7 @@ fn add_default_version_aliases<'link, T: ExtractionInput<'link>>(
                     any_member: member,
                     real_member: real.then_some(member),
                     state: AtomicU8::new(NO_DEF),
+                    shared: AtomicU8::new(NO_DEF),
                 });
         }
     }

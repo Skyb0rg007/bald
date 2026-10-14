@@ -2806,6 +2806,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-resolve-types",
+ "bald-x86-retpoline",
 ]
 
 [[package]]
@@ -2910,6 +2911,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-script-sections",
+ "bald-x86-retpoline",
 ]
 
 [[package]]
@@ -5511,6 +5513,7 @@ dependencies = [
  "bald-output-plt",
  "bald-output-plt-ppc64",
  "bald-resolve-types",
+ "bald-x86-retpoline",
  "bytemuck",
 ]
 
@@ -5885,6 +5888,7 @@ dependencies = [
  "bald-output-bytes",
  "bald-output-plt-ppc64",
  "bald-veneer-pads",
+ "bald-x86-retpoline",
  "bytemuck",
 ]
 
@@ -9085,6 +9089,10 @@ dependencies = [
  "rayon",
  "rustc-hash",
 ]
+
+[[package]]
+name = "bald-x86-retpoline"
+version = "0.1.0"
 
 [[package]]
 name = "bitflags"

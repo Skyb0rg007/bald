@@ -23,6 +23,10 @@ pub struct PltProtection {
     pub pac: bool,
     /// ARM `--long-plt`: four ARM instructions reach any `.got.plt` slot.
     pub arm_long: bool,
+    /// `-z retpolineplt` (x86 only), which takes the place of landing pads
+    /// as in lld; under `bind_now` x86-64's entries have no lazy path.
+    pub retpoline: bool,
+    pub bind_now: bool,
 }
 
 /// Size `.rel[a].plt` and the PLT's code and slot sections.
@@ -34,7 +38,9 @@ pub fn configure_plt_relocations(
     arch: Arch,
     protection: PltProtection,
 ) -> PltLayout {
-    let ibt = protection.pads;
+    let x86 = matches!(arch, Arch::X86_64 | Arch::X86);
+    let retpoline = protection.retpoline && x86;
+    let ibt = protection.pads && !retpoline;
     let word = arch.word_size();
     let rel_bytes = arch.reloc_entry_size();
     let ifunc_count = if routing.in_jmprel {
@@ -84,7 +90,10 @@ pub fn configure_plt_relocations(
     // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which
     // is also an import's canonical address, is the ARM code after it.
     let stub = if arch.is_arm() { 4 } else { 0 };
+    let (retpoline_header, retpoline_entry) =
+        bald_x86_retpoline::plt_geometry(arch == Arch::X86_64, protection.bind_now);
     let header_size = match arch {
+        _ if retpoline => retpoline_header,
         Arch::X86_64 if ibt => 32,
         // ppc64's header carries a lazy-binding stub per entry, and its call
         // stubs are repeated for Power10 callers after the ordinary ones.
@@ -95,7 +104,9 @@ pub fn configure_plt_relocations(
     // AArch64's `bti c` and `autia1716` do not fit the 16-byte entry; like
     // GNU ld, every entry then takes 24 bytes.
     let aarch64 = arch.is_aarch64();
-    let entry_size = if aarch64 && (protection.pads || protection.pac) {
+    let entry_size = if retpoline {
+        retpoline_entry
+    } else if aarch64 && (protection.pads || protection.pac) {
         24
     } else if arch.is_arm() && protection.arm_long {
         20
@@ -118,6 +129,7 @@ pub fn configure_plt_relocations(
                 entry_size,
                 ibt: false,
                 pac: false,
+                retpoline: false,
             }),
         };
     }
@@ -143,8 +155,9 @@ pub fn configure_plt_relocations(
             relocations: rela_plt,
             header_size,
             entry_size,
-            ibt: ibt && (aarch64 || matches!(arch, Arch::X86_64 | Arch::X86)),
+            ibt: ibt && (aarch64 || x86),
             pac: protection.pac && aarch64,
+            retpoline,
         }),
     }
 }

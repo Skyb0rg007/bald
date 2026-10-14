@@ -200,6 +200,7 @@ where
                     bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
                 ),
             pac_plt: opts.image.cet.pac_plt && opts.target.arch.is_aarch64(),
+            retpoline_plt: opts.image.cet.retpoline_plt,
             spare_dynamic_tags: opts.dynamic.spare_dynamic_tags,
             placed_sections: !opts.script.section_start.is_empty(),
         },

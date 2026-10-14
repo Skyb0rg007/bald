@@ -7,12 +7,14 @@
 //! since. GNU ld and lld behave this way: an earlier archive's strong
 //! definition beats a weak one, or collides with a strong one, that another
 //! reference pulled in from a later archive. An input read after the
-//! provider's archive is the exception: GNU ld has passed the archive, and
-//! in lld the definition is already there, so its reference extracts nothing
-//! once the symbol is defined. Its result is defined by that serial order.
+//! provider's archive is the exception: GNU ld has passed the archive and
+//! scanned it to completion before reading the input, so its reference
+//! extracts nothing once the symbol is defined. Such late references are
+//! held back until everything queued before them has settled, member chains
+//! included, and each one's own extractions settle before the next is
+//! decided. The result is defined by that serial order.
 //! Large queues are drained speculatively instead: whether a reference
-//! extracts depends only on which members are live (and, for one read after
-//! the provider, which earlier claims define its symbol), so a segment's
+//! extracts depends only on which members are live, so a segment's
 //! first reference to each member that is not live claims it, exactly as
 //! serially. The claimed members' references are found against the state
 //! at the segment start, and those that a member claimed no later in the
@@ -25,7 +27,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
 
-use bald_input_types::{FileId, LazySym};
+use bald_input_types::{FileId, GsymMeta, LazySym};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{EntryRef, raise_definition_state};
 
@@ -50,6 +52,9 @@ pub struct QueueEntry<'table> {
     /// An input read after the symbol's first archive provider made this
     /// plain reference: a definition raised since it was queued settles it.
     pub after_provider: bool,
+    /// A hidden, internal or protected reference: only a regular input's
+    /// definition settles it.
+    pub local: bool,
 }
 
 impl<'table> QueueEntry<'table> {
@@ -58,6 +63,7 @@ impl<'table> QueueEntry<'table> {
             entry,
             upgrade_common,
             after_provider: false,
+            local: false,
         }
     }
 
@@ -68,13 +74,30 @@ impl<'table> QueueEntry<'table> {
             entry,
             upgrade_common: false,
             after_provider: file > entry.as_match().member.index(),
+            local: false,
         }
+    }
+
+    /// Whether a reference read after its provider's archive needs nothing
+    /// more: a definition raised since settles it.
+    #[inline]
+    pub fn settled(&self) -> bool {
+        let state = if self.local {
+            self.entry.regular_state()
+        } else {
+            self.entry.state_and_members().0
+        };
+        self.after_provider && state != NO_DEF
     }
 }
 
-/// A lazy member's symbols and their resolved table entries, in symbol order.
-pub type MemberSymbols<'a, 'link, 'table> =
-    (&'link [LazySym<'link>], &'a [Option<EntryRef<'table>>]);
+/// A lazy member's symbols, their metadata and their resolved table
+/// entries, in symbol order.
+pub type MemberSymbols<'a, 'link, 'table> = (
+    &'link [LazySym<'link>],
+    &'link [GsymMeta],
+    &'a [Option<EntryRef<'table>>],
+);
 
 /// The drain's mutable state. `causes` is kept in lockstep with `queue` only
 /// when `want_why` is set.
@@ -140,33 +163,114 @@ where
         own_pool,
     } = state;
 
+    let late = take_late_references(queue, causes, want_why);
     let mut head = 0usize;
-    while head < queue.len() {
+    settle(
+        members,
+        rename,
+        want_why,
+        queue,
+        causes,
+        live,
+        own_pool,
+        &mut head,
+        &mut on_extract,
+        speculation_min,
+    )?;
+    // Each late reference is decided once everything read before it has
+    // settled, and what it extracts settles before the next one.
+    for (entry, cause) in late {
+        if entry.settled() || live[entry.entry.as_match().member.index()] {
+            continue;
+        }
+        queue.push(entry);
+        causes.extend(cause);
+        settle(
+            members,
+            rename,
+            want_why,
+            queue,
+            causes,
+            live,
+            own_pool,
+            &mut head,
+            &mut on_extract,
+            speculation_min,
+        )?;
+    }
+    Ok(())
+}
+
+/// Take the references read after their symbol's first provider out of the
+/// queue, in order, with their causes.
+fn take_late_references<'link, 'table>(
+    queue: &mut Vec<QueueEntry<'table>>,
+    causes: &mut Vec<Cause<'link>>,
+    want_why: bool,
+) -> Vec<(QueueEntry<'table>, Option<Cause<'link>>)> {
+    if !queue.iter().any(|entry| entry.after_provider) {
+        return Vec::new();
+    }
+    let mut late = Vec::new();
+    let mut kept = 0;
+    for index in 0..queue.len() {
+        let entry = queue[index];
+        let cause = want_why.then(|| causes[index]);
+        if entry.after_provider {
+            late.push((entry, cause));
+        } else {
+            queue[kept] = entry;
+            if let Some(cause) = cause {
+                causes[kept] = cause;
+            }
+            kept += 1;
+        }
+    }
+    queue.truncate(kept);
+    causes.truncate(if want_why { kept } else { causes.len() });
+    late
+}
+
+/// Drain the queue from `head` until nothing more is queued.
+#[expect(clippy::too_many_arguments)]
+fn settle<'a, 'link, 'table, M, R, E>(
+    members: &M,
+    rename: &R,
+    want_why: bool,
+    queue: &mut Vec<QueueEntry<'table>>,
+    causes: &mut Vec<Cause<'link>>,
+    live: &mut [bool],
+    own_pool: &Cell<bool>,
+    head: &mut usize,
+    on_extract: &mut E,
+    speculation_min: usize,
+) -> Result<()>
+where
+    'link: 'a,
+    'table: 'a,
+    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>> + Sync,
+    R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
+    E: FnMut(usize, Option<Cause<'link>>),
+{
+    while *head < queue.len() {
         let end = queue.len();
         // COMMON upgrades are decided serially: their state may still rise
         // into the value that extracts them.
-        let segment_end = queue[head..end]
+        let segment_end = queue[*head..end]
             .iter()
             .position(|entry| entry.upgrade_common)
-            .map_or(end, |offset| head + offset);
-        if segment_end - head < speculation_min.max(1) {
-            let stop = segment_end.max(head + 1).min(end);
-            while head < stop {
+            .map_or(end, |offset| *head + offset);
+        if segment_end - *head < speculation_min.max(1) {
+            let stop = segment_end.max(*head + 1).min(end);
+            while *head < stop {
                 serial_step(
-                    members,
-                    rename,
-                    want_why,
-                    queue,
-                    causes,
-                    live,
-                    head,
-                    &mut on_extract,
+                    members, rename, want_why, queue, causes, live, *head, on_extract,
                 )?;
-                head += 1;
+                *head += 1;
             }
             continue;
         }
-        head = speculate(
+        *head = speculate(
             own_pool.get().then(drain_pool).flatten(),
             members,
             rename,
@@ -174,8 +278,8 @@ where
             queue,
             causes,
             live,
-            head..segment_end,
-            &mut on_extract,
+            *head..segment_end,
+            on_extract,
         )?;
     }
     Ok(())
@@ -212,7 +316,7 @@ where
             return Ok(());
         }
         real_member
-    } else if entry.after_provider && state != NO_DEF {
+    } else if entry.settled() {
         return Ok(());
     } else {
         Some(any_member)
@@ -236,7 +340,7 @@ where
 }
 
 /// Raise every definition state a member contributes.
-fn raise_definitions((symbols, resolved): MemberSymbols<'_, '_, '_>) -> Result<()> {
+fn raise_definitions((symbols, _, resolved): MemberSymbols<'_, '_, '_>) -> Result<()> {
     for (index, (symbol, &entry)) in symbols.iter().zip(resolved).enumerate() {
         if let Some(Some(ahead)) = resolved.get(index + 8) {
             ahead.prefetch();
@@ -257,7 +361,7 @@ fn raise_definitions((symbols, resolved): MemberSymbols<'_, '_, '_>) -> Result<(
 /// were raised. Definition states only rise and members only become live,
 /// so an entry the drain would already skip is never queued.
 fn references<'link, 'table, R>(
-    (symbols, resolved): MemberSymbols<'_, 'link, 'table>,
+    (symbols, metadata, resolved): MemberSymbols<'_, 'link, 'table>,
     rename: &R,
     want_why: bool,
     member: usize,
@@ -269,14 +373,21 @@ where
     let referrer = WhyReferrer::File(FileId::from_usize_unchecked(member));
     let mut entries = Vec::new();
     let mut member_causes = Vec::new();
-    for (symbol, &entry) in symbols.iter().zip(resolved) {
+    for (index, (symbol, &entry)) in symbols.iter().zip(resolved).enumerate() {
         match *symbol {
             LazySym::StrongUndef(name) => {
                 let Some(entry) = entry else {
                     continue;
                 };
                 let (state, any_member, _) = entry.state_and_members();
-                if state != NO_DEF || live[any_member.index()] {
+                // A shared library's definition does not satisfy a hidden
+                // reference, which needs one in the output.
+                let unmet = state == NO_DEF
+                    || (entry.regular_state() == NO_DEF
+                        && metadata
+                            .get(index)
+                            .is_some_and(|meta| meta.flags & GsymMeta::LOCAL_REFERENCE != 0));
+                if !unmet || live[any_member.index()] {
                     continue;
                 }
                 entries.push(QueueEntry::new(entry, false));
@@ -346,7 +457,7 @@ where
     let segment = &queue[range];
     let claimed = {
         let live: &[bool] = live;
-        on_drain_pool(pool, || claim_segment(members, segment, live))
+        on_drain_pool(pool, || claim_segment(segment, live))
     };
     for &(offset, member) in &claimed {
         live[member] = true;
@@ -425,82 +536,25 @@ fn append_runs<'r, T: Copy + Send + Sync + 'r>(
 }
 
 /// Claimed (offset, member) pairs of a segment: the first reference to
-/// each member that is not live extracts it, as in the serial drain. One
-/// read after the provider's archive claims nothing once its symbol is
-/// defined, including by a member claimed earlier in the segment.
-fn claim_segment<'a, 'link, 'table, M>(
-    members: &M,
-    segment: &[QueueEntry<'table>],
-    live: &[bool],
-) -> Vec<(usize, usize)>
-where
-    'link: 'a,
-    'table: 'a,
-    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>> + Sync,
-{
+/// each member that is not live extracts it, as in the serial drain. A
+/// reference read after the provider's archive is queued alone, once
+/// everything before it has settled, and claims nothing once its symbol is
+/// defined.
+fn claim_segment(segment: &[QueueEntry<'_>], live: &[bool]) -> Vec<(usize, usize)> {
     let tentative: Vec<(usize, usize)> = segment
         .par_iter()
         .enumerate()
         .with_min_len(1024)
         .filter_map(|(offset, entry)| {
-            let (state, any_member, _) = entry.entry.state_and_members();
-            let settled = entry.after_provider && state != NO_DEF;
-            (!settled && !live[any_member.index()]).then_some((offset, any_member.index()))
+            let any_member = entry.entry.as_match().member;
+            (!entry.settled() && !live[any_member.index()]).then_some((offset, any_member.index()))
         })
         .collect();
     let mut seen = FxHashSet::default();
-    let late: FxHashSet<usize> = tentative
-        .iter()
-        .map(|&(offset, _)| &segment[offset])
-        .filter(|entry| entry.after_provider)
-        .map(|entry| entry.entry.key())
-        .collect();
-    if late.is_empty() {
-        return tentative
-            .into_iter()
-            .filter(|&(_, member)| seen.insert(member))
-            .collect();
-    }
-    // Which of those symbols each candidate defines, for the serial walk.
-    let candidates: Vec<usize> = tentative
-        .iter()
-        .map(|&(_, member)| member)
-        .filter(|&member| seen.insert(member))
-        .collect();
-    let defines: FxHashMap<usize, Vec<usize>> = candidates
-        .par_iter()
-        .filter_map(|&member| {
-            let (symbols, resolved) = members(member)?;
-            let keys: Vec<usize> = symbols
-                .iter()
-                .zip(resolved)
-                .filter(|(symbol, _)| {
-                    matches!(
-                        symbol,
-                        LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_)
-                    )
-                })
-                .filter_map(|(_, entry)| entry.map(EntryRef::key))
-                .filter(|key| late.contains(key))
-                .collect();
-            (!keys.is_empty()).then_some((member, keys))
-        })
-        .collect();
-    seen.clear();
-    let mut raised = FxHashSet::default();
-    let mut claimed = Vec::new();
-    for (offset, member) in tentative {
-        let entry = &segment[offset];
-        if seen.contains(&member) || (entry.after_provider && raised.contains(&entry.entry.key())) {
-            continue;
-        }
-        seen.insert(member);
-        claimed.push((offset, member));
-        if let Some(keys) = defines.get(&member) {
-            raised.extend(keys.iter().copied());
-        }
-    }
-    claimed
+    tentative
+        .into_iter()
+        .filter(|&(_, member)| seen.insert(member))
+        .collect()
 }
 
 /// Drop each claimed member's references to symbols that it, or a member
@@ -533,7 +587,7 @@ fn drop_defined_earlier<'a, 'link, 'table, M>(
         .par_iter()
         .enumerate()
         .fold(FxHashMap::default, |mut first, (position, &(_, member))| {
-            let Some((symbols, resolved)) = members(member) else {
+            let Some((symbols, _, resolved)) = members(member) else {
                 return first;
             };
             for (symbol, entry) in symbols.iter().zip(resolved) {

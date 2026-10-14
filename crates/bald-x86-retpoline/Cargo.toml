@@ -1,0 +1,9 @@
+[package]
+name = "bald-x86-retpoline"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1883,6 +1883,79 @@ fn object_after_an_archive_extracts_nothing_for_names_already_defined() {
     assert_eq!(link(" call get\n", &[data_c], late_c, true), Some(5));
 }
 
+/// GNU ld scans an archive to completion before it reads the next input, so
+/// a member chain an earlier object starts defines a name before a later
+/// object's reference to it is looked at; lld extracts depth-first and
+/// agrees. The later reference must not pull in the name's first provider
+/// beside the member at the chain's end, whether that defines the name
+/// strongly or weakly, and each late reference settles before the next.
+#[test]
+fn late_reference_waits_for_earlier_member_chains() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    const EXIT: &str = " mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    // Each archive is a list of members; `late` follows them all.
+    let link = |main: &str, archives: &[&[&str]], late: &str| {
+        let mut t = TestDir::new();
+        t.compile(
+            "main.s",
+            &format!(".text\n.globl _start\n_start:\n{main}{EXIT}"),
+            &[],
+        );
+        for (archive, members) in archives.iter().enumerate() {
+            let members: Vec<PathBuf> = members
+                .iter()
+                .enumerate()
+                .map(|(index, source)| t.obj(&format!("a{archive}m{index}.s"), source, &[]))
+                .collect();
+            let members: Vec<&Path> = members.iter().map(PathBuf::as_path).collect();
+            t.archive(&format!("lib{archive}.a"), &members, "rcs");
+        }
+        t.compile("late.s", late, &[]);
+        let (exe, out) = t.link(&["-static"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        run(&exe).status.code()
+    };
+    let define = |name: &str, value: u8, weak: bool| {
+        let binding = if weak { ".weak" } else { ".globl" };
+        format!(".text\n{binding} {name}\n{name}:\n mov ${value}, %eax\n ret\n")
+    };
+    let first = define("q", 1, false);
+    let chain = ".text\n.globl a\na:\n jmp b\n";
+    let late_q = ".text\n.globl g\ng:\n jmp q\n";
+    // main -> a -> b, whose member defines q after q's first provider.
+    for weak in [false, true] {
+        let end = format!("{}.globl b\nb:\n ret\n", define("q", 2, weak));
+        assert_eq!(
+            link(" call a\n call g\n", &[&[&first, chain, &end]], late_q),
+            Some(2)
+        );
+        assert_eq!(
+            link(" call a\n call g\n", &[&[&first, chain], &[&end]], late_q),
+            Some(2)
+        );
+    }
+    // late reads x, then y: x's member calls w, whose member defines y, so
+    // y's first provider (the first archive) stays out.
+    let x = ".text\n.globl x\nx:\n jmp w\n";
+    let w = format!("{}.globl w\nw:\n ret\n", define("y", 2, false));
+    let late_xy = ".text\n.globl g\ng:\n call x\n jmp y\n";
+    assert_eq!(
+        link(
+            " call g\n",
+            &[&[&define("y", 1, false)], &[&w], &[x]],
+            late_xy
+        ),
+        Some(2)
+    );
+}
+
 /// An object's own default version `foo@@V2` defines plain `foo` before an
 /// archive is read, as in GNU ld and lld: the object's reference to `foo`
 /// binds to it and does not pull in an archive member defining `foo`, which

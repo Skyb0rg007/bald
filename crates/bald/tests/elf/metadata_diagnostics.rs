@@ -499,12 +499,7 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     let (_, out) = t2.link(&["-z", "bogus-keyword", "--fatal-warnings"]);
     assert!(!out.status.success());
     // lld's keywords that change the output are refused, not ignored.
-    for keyword in [
-        "retpolineplt",
-        "rel",
-        "nognustack",
-        "dead-reloc-in-nonalloc=.debug_*=0",
-    ] {
+    for keyword in ["rel", "nognustack", "dead-reloc-in-nonalloc=.debug_*=0"] {
         let (_, out) = t2.link(&["-z", keyword]);
         assert!(!out.status.success(), "-z {keyword}");
         assert_stderr_has(&out, "is not implemented");

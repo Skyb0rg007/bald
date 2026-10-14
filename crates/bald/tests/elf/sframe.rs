@@ -164,6 +164,26 @@ fn the_plt_has_fdes_like_gnu_ld_gives_it() {
         let (_, starts) = fde_starts(&exe);
         assert!(starts.is_sorted(), "{name}: {starts:x?}");
     }
+    // GNU ld writes no retpoline PLT and lld no `.sframe`: the FREs above
+    // would misdescribe its thunk, so it has no FDEs.
+    for (name, header) in [("retpoline", 48), ("retpoline-now", 32)] {
+        let bind = if header == 32 {
+            "-Wl,-z,now"
+        } else {
+            "-Wl,-z,lazy"
+        };
+        let (exe, _) = link(&t, name, &[&plain], &["-Wl,-z,retpolineplt", bind]);
+        let sections = readelf_stdout(&["-SW"], &exe);
+        let row = sections
+            .lines()
+            .find(|line| line.contains(" .plt "))
+            .unwrap();
+        let cols: Vec<&str> = row.split_once(']').unwrap().1.split_whitespace().collect();
+        let plt = u64::from_str_radix(cols[2], 16).unwrap();
+        assert_eq!(fde_at(&exe, plt), None, "{name}: the PLT header");
+        assert_eq!(fde_at(&exe, plt + header), None, "{name}: the PLT entries");
+        assert!(sframe_section(&exe).is_some(), "{name}");
+    }
 }
 
 #[test]
