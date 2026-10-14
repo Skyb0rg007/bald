@@ -10,6 +10,7 @@ libc.workspace = true
 memmap2.workspace = true
 bald-output-populate = { path = "../bald-output-populate" }
 bald-error = { path = "../bald-error" }
+bald-special-output = { path = "../bald-special-output" }
 
 [dev-dependencies]
 tempfile.workspace = true

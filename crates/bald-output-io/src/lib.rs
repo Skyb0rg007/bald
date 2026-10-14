@@ -372,6 +372,11 @@ fn write_file_mode(
     mode: OutputMode,
     reuse: bool,
 ) -> Result<()> {
+    if let Some(mut file) = open_special(path)? {
+        return file
+            .write_all(bytes)
+            .with_context(|| format!("cannot write {}", path.display()));
+    }
     let (mut file, _) = open_output_mode(path, transaction, mode, reuse)?;
     #[cfg(windows)]
     if bytes.len() >= 64 * 1024 * 1024
@@ -409,8 +414,28 @@ fn write_file_mode(
 /// Side outputs are not on the ordinary link's hot path, so preserving their
 /// predecessor on failure is more valuable than reusing its page cache.
 pub fn create_artifact(path: &Path, transaction: &OutputTransaction) -> Result<std::fs::File> {
+    if let Some(file) = open_special(path)? {
+        return Ok(file);
+    }
     let (file, _) = open_output_mode(path, transaction, OutputMode::Regular, false)?;
     Ok(file)
+}
+
+/// A path naming a device, FIFO or `/dev/stdout` (see
+/// `bald_special_output::is_special`), opened to write through as GNU ld
+/// and lld do: renaming it aside, or publishing a working file over it,
+/// would replace the node with a regular file (`/dev/null` itself, for a
+/// link run as root) and leave a reader of the FIFO waiting forever.
+fn open_special(path: &Path) -> Result<Option<std::fs::File>> {
+    if !bald_special_output::is_special(path) {
+        return Ok(None);
+    }
+    OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(path)
+        .map(Some)
+        .with_context(|| format!("cannot open output file {}", path.display()))
 }
 
 /// Write a fully assembled side artifact while preserving any predecessor

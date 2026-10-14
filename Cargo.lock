@@ -5604,6 +5604,7 @@ dependencies = [
  "bald-input-name",
  "bald-output-populate",
  "bald-output-stage",
+ "bald-special-output",
  "libc",
  "memmap2",
  "rayon",
