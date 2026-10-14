@@ -173,7 +173,7 @@ pub fn parse_record<'a>(b: &'a [u8], refs: &mut Vec<Reference>) -> Result<Record
         )?,
         0x1503 | 0x151d | 0x1602 => add_refs(b, refs, 4, 2, Type)?,
         0x1504 | 0x1505 | 0x1519 | 0x1608 | 0x1609 | 0x160b => add_refs(b, refs, 8, 3, Type)?,
-        0x1506 => add_refs(b, refs, 8, 1, Type)?,
+        0x1506 | 0x160a => add_refs(b, refs, 8, 1, Type)?,
         0x1507 => add_refs(b, refs, 8, 2, Type)?,
         0x1601 => {
             add_refs(b, refs, 4, 1, Id)?;
@@ -293,7 +293,7 @@ pub fn parse_record<'a>(b: &'a [u8], refs: &mut Vec<Reference>) -> Result<Record
         0x1503 => {
             cstring_end(b, numeric_end(b, 12)?)?;
         }
-        0x1504 | 0x1505 | 0x1519 | 0x1506 | 0x1507 | 0x1608 | 0x1609 | 0x160b => {
+        0x1504 | 0x1505 | 0x1519 | 0x1506 | 0x1507 | 0x1608..=0x160b => {
             let (start, options) = udt_name(b, kind)?.context("not a user-defined type")?;
             let end = cstring_end(b, start)?;
             if options & 0x200 != 0 {
@@ -684,14 +684,15 @@ pub fn record_crc(bytes: &[u8]) -> u32 {
     })
 }
 
-/// A user-defined type record's name offset and property bits. The class
-/// kinds MSVC 2019 and later emit (LF_CLASS2, LF_STRUCTURE2 and
+/// A user-defined type record's name offset and property bits. The kinds
+/// MSVC 2019 and later emit (LF_CLASS2, LF_STRUCTURE2, LF_UNION2 and
 /// LF_INTERFACE2) widen the property field to 32 bits and move the member
-/// count after the vtable shape: references stay at the same offsets.
+/// count, a numeric leaf, after the type indices, which keep their offsets.
 pub fn udt_name(b: &[u8], kind: u16) -> Result<Option<(usize, u16)>> {
     Ok(Some(match kind {
         0x1504 | 0x1505 | 0x1519 => (numeric_end(b, 20)?, u16_at(b, 6)?),
-        0x1608 | 0x1609 | 0x160b => (numeric_end(b, 22)?, u16_at(b, 4)?),
+        0x1608 | 0x1609 | 0x160b => (numeric_end(b, numeric_end(b, 20)?)?, u16_at(b, 4)?),
+        0x160a => (numeric_end(b, numeric_end(b, 12)?)?, u16_at(b, 4)?),
         0x1506 => (numeric_end(b, 12)?, u16_at(b, 6)?),
         0x1507 => (16, u16_at(b, 6)?),
         _ => return Ok(None),

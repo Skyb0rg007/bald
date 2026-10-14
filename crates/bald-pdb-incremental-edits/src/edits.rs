@@ -230,12 +230,15 @@ pub fn retire_definitions(
         let (count, property, fields): (usize, usize, &[usize]) = match types::u16_at(record, 2)? {
             0x1504 | 0x1505 | 0x1519 => (4, 6, &[8, 12, 16]),
             0x1608 | 0x1609 | 0x160b => (20, 4, &[8, 12, 16]),
+            0x160a => (12, 4, &[8]),
             0x1506 => (4, 6, &[8]),
             0x1507 => (4, 6, &[12]),
             _ => continue,
         };
         let options = types::u16_at(record, property)?;
-        if options & 0x80 != 0 {
+        // The newer kinds' count is a numeric leaf: one of 0x8000 or more
+        // is longer than the zero that would replace it.
+        if options & 0x80 != 0 || (count != 4 && types::u16_at(record, count)? >= 0x8000) {
             continue;
         }
         let start = records.offsets[ordinal] as usize;

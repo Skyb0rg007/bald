@@ -379,6 +379,34 @@ mod tests {
         assert_eq!(u32_at(&merged.types[2], 8).unwrap(), FIRST);
         assert_eq!(u32_at(&merged.types[2], 20).unwrap(), FIRST + 1);
     }
+    /// LF_UNION2 has 32-bit properties and its field list ahead of the
+    /// member count, which in these records is a numeric leaf, as in
+    /// LF_STRUCTURE2: the name follows it, whatever its width.
+    #[test]
+    fn msvc_union2_and_long_member_counts_name_their_types() {
+        let mut union = 0x200u32.to_le_bytes().to_vec();
+        push32(&mut union, 0);
+        union.extend_from_slice(&[0x02, 0x80, 0x00, 0x90]); // LF_USHORT 0x9000
+        union.extend_from_slice(&8u16.to_le_bytes());
+        union.extend_from_slice(b"U\0.?ATU@@\0");
+        let mut structure = 0x200u32.to_le_bytes().to_vec();
+        for _ in 0..3 {
+            push32(&mut structure, 0);
+        }
+        structure.extend_from_slice(&[0x02, 0x80, 0x00, 0x90]);
+        structure.extend_from_slice(&4u16.to_le_bytes());
+        structure.extend_from_slice(b"T\0.?AUT@@\0");
+        let input = section(&[record(0x160a, &union), record(0x1609, &structure)]);
+        let merged = merge(&[module(&input)], None).unwrap();
+        assert_eq!(
+            hash_value(&merged.types[0]).unwrap(),
+            hash_string_v1(b"U") % 0x3ffff
+        );
+        assert_eq!(
+            hash_value(&merged.types[1]).unwrap(),
+            hash_string_v1(b"T") % 0x3ffff
+        );
+    }
     /// MSVC 2019 and later describe classes and structures with
     /// LF_CLASS2/LF_STRUCTURE2 (32-bit properties, then the field list,
     /// derivation list and vtable shape, then the member count): their
