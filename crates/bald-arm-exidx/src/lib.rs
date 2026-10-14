@@ -30,6 +30,7 @@ use anyhow::Result;
 use bald_elf_arm::{EXIDX_CANTUNWIND, SHT_ARM_EXIDX};
 use bald_elf_types::{EM_ARM, SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::FileRef;
+use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::Placement;
 use bald_layout_script_types::{ScriptItem, ScriptSecPlan};
@@ -261,9 +262,11 @@ pub fn reserve(
 /// Grow the table by an entry for each of `groups` groups of thunks the
 /// link inserts between the code: [`finish`] says no thunk can be unwound
 /// through, which takes at most one entry a group.
-pub fn reserve_thunks(files: &[FileRef], outsecs: &mut [OutputSection], groups: usize) {
+pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: usize) {
+    let outsecs = &mut bin.outsecs.secs;
     if let Some(exidx) = exidx_section(outsecs).filter(|_| arm(files)) {
-        outsecs[exidx].size += groups as u64 * 8;
+        let plans = &mut bin.script_plans;
+        grow(&bin.placements, plans, outsecs, exidx, groups as u64 * 8);
     }
 }
 

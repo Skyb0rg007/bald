@@ -1871,7 +1871,8 @@ including for `-r` and `--emit-relocs`.
   `--[no-]merge-exidx-entries` says. Tables a script leaves to orphan
   placement (`.ARM.exidx.ramfunc`) join `.ARM.exidx`, as in lld. A table a
   script places (`.ARM.exidx : { *(.ARM.exidx*) }`, or STM32CubeIDE's
-  `.ARM`) is completed the same way.
+  `.ARM`) is completed the same way, and what the script assigns after
+  its inputs (`__exidx_end = .`) lies past every entry, thunks' included.
   `PT_ARM_EXIDX` and
   `__exidx_start`/`__exidx_end` are provided. Under `--gc-sections` index
   entries live with their code; `-r` keeps `sh_link`.

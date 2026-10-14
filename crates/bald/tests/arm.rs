@@ -1895,3 +1895,20 @@ fn a_scripted_unwind_table_keeps_room_for_added_entries() {
         ],
     );
 }
+
+/// A thunk's CANTUNWIND entry lies before what a script assigns after the
+/// unwind table, as in GNU ld and ld.lld: the table grew past
+/// `__exidx_end`, so libgcc's bare-metal unwinder, which searches
+/// [`__exidx_start`, `__exidx_end`), missed its last entry.
+#[test]
+fn a_thunks_unwind_entry_lies_within_the_scripts_bounds() {
+    assert_bracketed_tables(
+        "thunk",
+        &[(
+            ".ARM",
+            "SECTIONS { .text 0x08000000 : { *(.text.start) *(.text.p) }\n\
+             .ARM : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; }\n\
+             .far 0x0a000000 : { *(.text.c) *(.text.d) } }\n",
+        )],
+    );
+}
