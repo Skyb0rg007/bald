@@ -1030,6 +1030,50 @@ fn an_overlays_trailing_phdrs_apply_to_its_members() {
     assert_eq!(headers(&ours), headers(&theirs));
 }
 
+/// A script of MEMORY alone lays the image out as an empty SECTIONS
+/// command would, every section placed in the region its attributes pick:
+/// GNU ld's layout under `-T`. Read as an input file it is accepted too,
+/// with no "did you forget -T?" warning.
+#[test]
+fn a_memory_only_script_places_sections_in_its_regions() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "m.s",
+        ".text\n.globl _start\n_start:\n mov dv(%rip), %edi\n sub $5, %edi\n\
+         mov $60, %eax\n syscall\n.data\ndv: .long 5\n.bss\n.long 0\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "m.ld",
+        "MEMORY { ROM (rx) : ORIGIN = 0x900000, LENGTH = 1M\n\
+         RAM (w) : ORIGIN = 0xa00000, LENGTH = 1M }\nfoo = 0x1234;\n",
+    );
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    assert_eq!(run(&ours).status.code(), Some(0));
+    let theirs = t.path("gnu.out");
+    gnu_ld(ld, &[], &theirs, &script, &obj);
+    assert_eq!(allocated(&ours), allocated(&theirs));
+    assert_eq!(load_segments(&ours), load_segments(&theirs));
+    assert_eq!(symbol_value(&ours, "foo"), Some(0x1234));
+
+    let (exe, out) = t.link(&[script.to_str().unwrap()]);
+    assert_success(&out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("did you forget -T"), "{stderr}");
+    assert_eq!(run(&exe).status.code(), Some(0));
+    let secs = allocated(&exe);
+    assert_eq!(find(&secs, ".text").1, 0x900000, "{secs:?}");
+    assert_eq!(find(&secs, ".data").1, 0xa00000, "{secs:?}");
+}
+
 #[test]
 fn linker_script_top_level_commands_are_applied() {
     if !x86_64_host() {

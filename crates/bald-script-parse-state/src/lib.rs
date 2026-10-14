@@ -52,12 +52,16 @@ impl Acc {
                 return Err(format!("REGION_ALIAS: no memory region `{target}`").into());
             }
         }
-        if self.saw_sections || !self.commands.is_empty() {
+        // MEMORY without SECTIONS lays the image out as an empty SECTIONS
+        // command would: every section an orphan, placed in the regions by
+        // their attributes, as GNU ld does.
+        let memory_only = !self.saw_sections && !self.regions.is_empty();
+        if self.saw_sections || memory_only || !self.commands.is_empty() {
             // Assignments without SECTIONS: a script that only defines
             // symbols. Nothing is placed, so it behaves like an INSERT with
             // no anchor — the layout is the linker's, and the values come
             // from the walk over it.
-            let inserts = if self.saw_sections {
+            let inserts = if self.saw_sections || memory_only {
                 self.inserts
             } else {
                 vec![Insert {
@@ -78,10 +82,9 @@ impl Acc {
                 sections.set_sane_expr();
             }
             self.script.sections = Some(sections);
-        } else if !self.regions.is_empty() || !self.phdrs.is_empty() {
-            return Err(
-                "a MEMORY or PHDRS command without a SECTIONS command places nothing".into(),
-            );
+        } else if !self.phdrs.is_empty() {
+            // GNU ld: "no sections assigned to phdrs".
+            return Err("a PHDRS command without a SECTIONS command places nothing".into());
         }
         Ok(self.script)
     }

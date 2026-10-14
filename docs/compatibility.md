@@ -547,7 +547,12 @@ their own sections below.
   rules: a section with no `AT`, `AT>` or address that runs in the same
   region as the one before it inherits its load region, and otherwise keeps
   the address-to-load-address difference of the last section in its region,
-  rounded up to its alignment. A region declared twice is GNU ld's warning:
+  rounded up to its alignment. A script of `MEMORY` without `SECTIONS`
+  lays the image out as an empty `SECTIONS` would, each section in the
+  region its attributes pick, which is GNU ld's layout under `-T`; read as
+  an input file it does the same, where GNU ld applies its default script
+  in those regions (so it loads the headers and puts `.note.*` first).
+  A region declared twice is GNU ld's warning:
   the later `ORIGIN` and `LENGTH` apply, and both attribute lists (lld
   refuses the script). `objcopy -O binary` images are byte-identical
   to GNU ld's; a fuzzer compares against ld.

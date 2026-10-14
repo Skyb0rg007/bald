@@ -678,7 +678,10 @@ fn replace_layout(
     path: &str,
     mut layout: Sections,
 ) -> Result<()> {
-    eprintln!("bald: warning: {path} contains output sections; did you forget -T?");
+    // A MEMORY command alone describes no output section: ld says nothing.
+    if (layout.commands.iter()).any(|command| matches!(command, Command::Output(_))) {
+        eprintln!("bald: warning: {path} contains output sections; did you forget -T?");
+    }
     let previous = elf.script.script_sections.take();
     if let Some(previous) = previous {
         if !elf.script.defsyms_only {
