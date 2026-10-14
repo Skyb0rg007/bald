@@ -1,4 +1,5 @@
 //! PE COMDAT reachability and its interaction with debug/import metadata.
+use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
     P, assert_windows_exit, bald, bald_as_lld_link, has, lld_link, readobj, run, run_err, stderr,
     tools,
@@ -49,20 +50,18 @@ int mainCRTStartup(void) { return live_function(41); }
             > fs::metadata(t.path("gc.exe")).unwrap().len() + 60_000
     );
     assert_only_live_function(&pdb_symbols(&pdb));
-    if has("lld-link") {
-        run(lld_link("mainCRTStartup", &t.path("lld.exe"))
-            .args(["/opt:ref", "/opt:noicf"])
-            .arg(&obj));
-        let unwind_count = |path: &Path| {
-            readobj(&["--unwind"], path)
-                .matches("RuntimeFunction {")
-                .count()
-        };
-        assert_eq!(
-            unwind_count(&t.path("gc.exe")),
-            unwind_count(&t.path("lld.exe"))
-        );
-    }
+    run(lld_link("mainCRTStartup", &t.path("lld.exe"))
+        .args(["/opt:ref", "/opt:noicf"])
+        .arg(&obj));
+    let unwind_count = |path: &Path| {
+        readobj(&["--unwind"], path)
+            .matches("RuntimeFunction {")
+            .count()
+    };
+    assert_eq!(
+        unwind_count(&t.path("gc.exe")),
+        unwind_count(&t.path("lld.exe"))
+    );
     if cfg!(windows) && Command::new("cl").arg("/?").output().is_ok() {
         let msvc = t.path("msvc.obj");
         run(Command::new("cl")
@@ -248,13 +247,11 @@ fn collected_comdat_still_duplicates_a_regular_definition() {
             );
             assert!(error.contains("duplicate symbol `value`"), "{gc}: {error}");
         }
-        if has("lld-link") {
-            run_err(
-                lld_link("mainCRTStartup", &t.path("lld.exe"))
-                    .arg("/opt:ref")
-                    .args(objects),
-            );
-        }
+        run_err(
+            lld_link("mainCRTStartup", &t.path("lld.exe"))
+                .arg("/opt:ref")
+                .args(objects),
+        );
     }
 }
 
@@ -332,9 +329,7 @@ fn collected_comdat_references_resolve_through_imports_and_linker_symbols() {
     );
     for inputs in [vec![&imported, &library], vec![&synthesized]] {
         let mut commands = vec![bald_as_lld_link(t.dir.path())];
-        if has("lld-link") {
-            commands.push(Command::new("lld-link"));
-        }
+        commands.push(reference_lld(Flavor::LldLink));
         for mut command in commands {
             let output = command
                 .args(["/entry:mainCRTStartup", "/subsystem:console"])

@@ -11,7 +11,7 @@ option where one exists.
 | `BALD_CACHE` | unset, `0`/`off`, or a path | Uses the default per-output cache (`<output>.bald-cache`), disables caching, or keeps the cache at that path. Outputs sharing a path reuse parse tables only; see the [compatibility reference](docs/compatibility.md#parse-cache-and-incremental-relinking). |
 | `RAYON_NUM_THREADS` | positive integer | Overrides automatic worker-pool sizing when `--threads` is absent. |
 | `BALD_LTO_ADAPTER` | path | Selects the LLVM LTO adapter, like `--lto-adapter=PATH` (see [the adapter](crates/bald-llvm-lto-adapter/README.md)). |
-| `BALD_LARGE_PAGES` | `0` | Windows only: disables large-page allocation, which is otherwise used when the account may lock pages in memory (see the [README](README.md#usage)). |
+| `BALD_LARGE_PAGES` | `0` | Windows only: disables large-page allocation, which is otherwise used when the account may lock pages in memory (see the [README](README.md#development)). |
 
 ## Private handshakes
 
@@ -32,5 +32,6 @@ are not user configuration.
 Test suites read `BALD_MOLD`, `BALD_TEST_CLANG`, `BALD_TEST_LTO_ADAPTER`,
 `BALD_TEST_LTO_LIBRARY`, `BALD_TEST_WASM_METADATA_BACKEND`,
 `BALD_REQUIRE_LLVM_MC` and `BALD_REQUIRE_PE_LTO` to locate or require
-optional tools. `BALD_TEST_CONFIGURED_RUNTIME_CHILD` and
+optional tools. `BALD_REFERENCE_LLD` replaces the pinned toolchain's
+`rust-lld` as the reference LLD (see the [README](README.md#development)). `BALD_TEST_CONFIGURED_RUNTIME_CHILD` and
 `BALD_TEST_LARGE_PAGE_BACKOFF_CHILD` mark test subprocesses.

@@ -141,7 +141,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         defs: &defs,
         resolution_cache: &resolution_cache,
         weak_start,
-        tls_id,
+        weak_end: weak_start
+            + weak_functions.partition_point(|&(r, _)| objects[r.0].symbols[r.1].weak()) as u32,
         signature_stub_ids: &signature_stub_ids,
         synthetic_global_indices: &synthetic_global_indices,
     };
@@ -493,13 +494,17 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             }
         } else if emit_data_relocs {
             // Dynamic imports in non-PIC output: like wasm-ld, store the
-            // imported data addresses that the patcher left zero.
+            // imported data and function addresses that the patcher left
+            // zero.
             let mut stores = vec![];
             for &(oi, di) in &data {
                 let d = &objects[oi].data[di];
                 for rel in objects[oi].relocs(d) {
                     let target = resolve((oi, rel.index()));
-                    if !d.tls && matches!(rel.kind, 5 | 16) && dynamic_got.contains_key(&target) {
+                    if !d.tls
+                        && matches!(rel.kind, 2 | 5 | 16 | 19)
+                        && dynamic_got.contains_key(&target)
+                    {
                         ensure!(
                             rel.width() == if memory64 { 8 } else { 4 },
                             "dynamic data relocation width does not match memory width"

@@ -1,5 +1,6 @@
 //! Replays Windows command-line and PDB options through the public driver.
 use bald_test_support_base::bald_executable;
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{
     P, assert_runs_42, assert_windows_exit, contains_bytes, has, header_field, pe_command,
     pe_data_directory, pe_section_bytes, read_at_rva, read_u32, readobj, run,
@@ -10,11 +11,11 @@ use std::process::Command;
 
 /// bald and the lld-link reference, for links compared option-for-option.
 fn linkers() -> [PathBuf; 2] {
-    [bald_executable(), PathBuf::from("lld-link")]
+    [bald_executable(), reference_lld_path(Flavor::LldLink)]
 }
 
 fn is_lld(linker: &Path) -> bool {
-    linker == Path::new("lld-link")
+    linker == reference_lld_path(Flavor::LldLink)
 }
 
 /// The `llvm-readobj --sections` block of the section named `name`.
@@ -863,16 +864,7 @@ _load_config_used:
                 let config = read_at_rva(&image, u64::from(rva), 296);
                 let u64_at = |at| read_u64(&config, at);
                 let actual_flags = read_u32(&config, 144);
-                if is_lld(&linker) && mode == "/GUARD:CF,EHCONT,NO" {
-                    // Older LLD releases omit CF_INSTRUMENTED when guard tables
-                    // are disabled. Current LLD and MSVC retain it, as Bald does.
-                    assert!(
-                        [0, flags].contains(&actual_flags),
-                        "{linker:?} {target} {mode}: {actual_flags:#x}"
-                    );
-                } else {
-                    assert_eq!(actual_flags, flags, "{linker:?} {target} {mode}");
-                }
+                assert_eq!(actual_flags, flags, "{linker:?} {target} {mode}");
                 assert_eq!(u64_at(272), count);
                 if count == 0 {
                     assert_eq!(u64_at(264), 0);
@@ -1275,8 +1267,8 @@ int hidden(void){return 11;}
 /// the largest `.tls` input alignment, for the loader's per-thread copies.
 #[test]
 fn tls_directory_carries_the_tls_alignment() {
-    if !tools() || !has("lld-link") {
-        eprintln!("skipping: tools or lld-link unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = P::new();
@@ -1312,8 +1304,8 @@ fn tls_directory_carries_the_tls_alignment() {
 /// module and object its absolute path.
 #[test]
 fn pdb_publics_and_module_names_match_lld_link() {
-    if !tools() || !has("lld-link") || !has("llvm-pdbutil") || !has("llvm-lib") {
-        eprintln!("skipping: tools, lld-link, llvm-lib or llvm-pdbutil unavailable");
+    if !tools() || !has("llvm-pdbutil") || !has("llvm-lib") {
+        eprintln!("skipping: tools, llvm-lib or llvm-pdbutil unavailable");
         return;
     }
     let t = P::new();
@@ -1393,8 +1385,8 @@ fn pdb_publics_and_module_names_match_lld_link() {
 /// their own; only GNU ld's script moves them into `.text` and `.data`.
 #[test]
 fn lld_link_keeps_gnu_script_sections_apart() {
-    if !tools() || !has("lld-link") {
-        eprintln!("skipping: tools or lld-link unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = P::new();

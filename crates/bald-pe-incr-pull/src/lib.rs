@@ -1,12 +1,14 @@
 //! Archive members a re-placing patch pulls in, as a full link would: the
 //! first definer, in link order, of each name the changed objects need
 //! that nothing in the image defines, and of each name a changed object
-//! gave up that something else still uses.
+//! gave up that something else still uses. `drop` finds members a full
+//! link would no longer pull in.
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_incr_state::state::{Pinned, State, name_key};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+pub mod drop;
 pub mod provide;
 
 /// Names changed objects gave up that something else still uses, outside

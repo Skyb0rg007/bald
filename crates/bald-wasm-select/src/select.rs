@@ -121,6 +121,33 @@ fn ordinary_winner(
     Some(if rank(symbol) > rank(prev) { new } else { old })
 }
 
+/// As in wasm-ld, a definition met first keeps its name against an equally
+/// strong one listed before it: one in a member that its own object, still
+/// being parsed, extracted (see load_order::Order::first_definitions).
+pub fn keep_first_definitions<'a>(
+    objects: &[Object<'a>],
+    lto: &crate::lto::Lto,
+    defs: &mut Definitions<'a>,
+    first: &[Ref],
+) {
+    for &r in first {
+        let symbol = &objects[r.0].symbols[r.1];
+        let Some(&current) = defs.get(symbol.name) else {
+            continue;
+        };
+        let other = &objects[current.0].symbols[current.1];
+        if current != r
+            && other.kind == symbol.kind
+            && rank(symbol) >= rank(other)
+            && !objects[r.0].discarded(symbol)
+            && !lto.winning_bitcode.contains(symbol.name)
+            && (symbol.kind != 0 || same_function_type(objects, r, current).unwrap_or(false))
+        {
+            defs.insert(symbol.name, r);
+        }
+    }
+}
+
 /// Definition strength: weak < common < strong.
 fn rank(s: &Symbol) -> u8 {
     if s.weak() {

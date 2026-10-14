@@ -1,4 +1,5 @@
 use bald_test_support_base::elf_tools::{available, readelf};
+use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 use std::{path::Path, process::Command};
 
 fn success(command: &mut Command) -> String {
@@ -13,7 +14,7 @@ fn success(command: &mut Command) -> String {
 
 #[test]
 fn indirect_search_paths_and_dynamic_tags() {
-    if !["clang", "ld.lld", readelf()].into_iter().all(available) {
+    if !["clang", readelf()].into_iter().all(available) {
         eprintln!("skipping: ELF LLVM tools unavailable");
         return;
     }
@@ -44,7 +45,7 @@ fn indirect_search_paths_and_dynamic_tags() {
     let main = compile("main", "int parent(void); void _start(void) { parent(); }");
     for (directory, object) in [("good", &child), ("bad", &wrong)] {
         success(
-            Command::new("ld.lld")
+            reference_lld(Flavor::LdLld)
                 .args(["-shared", "-soname", "libchild.so", "-o"])
                 .arg(root.join(directory).join("libchild.so"))
                 .arg(object),
@@ -52,7 +53,7 @@ fn indirect_search_paths_and_dynamic_tags() {
     }
     let library = root.join("libparent.so");
     success(
-        Command::new("ld.lld")
+        reference_lld(Flavor::LdLld)
             .args(["-shared", "-soname", "libparent.so", "-o"])
             .arg(&library)
             .arg(parent)
@@ -71,7 +72,8 @@ fn indirect_search_paths_and_dynamic_tags() {
     };
     let good = root.join("good").display().to_string();
     let bad = root.join("bad").display().to_string();
-    let mut linkers = vec![Path::new(env!("CARGO_BIN_EXE_bald")), Path::new("ld.lld")];
+    let lld = reference_lld_path(Flavor::LdLld);
+    let mut linkers = vec![Path::new(env!("CARGO_BIN_EXE_bald")), &lld];
     if cfg!(target_os = "linux") && Command::new("ld.bfd").arg("--version").output().is_ok() {
         linkers.push(Path::new("ld.bfd"));
     }
@@ -108,7 +110,7 @@ fn indirect_search_paths_and_dynamic_tags() {
         }
         // The first existing dependency wins; a later directory must not
         // replace it merely because it would satisfy more symbols.
-        if linker != Path::new("ld.lld") {
+        if linker != lld {
             assert!(
                 !link(linker, &[format!("-rpath-link={bad}:{good}")])
                     .output()
@@ -183,7 +185,7 @@ fn indirect_search_paths_and_dynamic_tags() {
 /// archive by its first object) and keeps searching.
 #[test]
 fn search_skips_incompatible_libraries() {
-    if !["clang", "ld.lld", "llvm-ar"].into_iter().all(available) {
+    if !["clang", "llvm-ar"].into_iter().all(available) {
         eprintln!("skipping: ELF LLVM tools unavailable");
         return;
     }
@@ -218,7 +220,7 @@ fn search_skips_incompatible_libraries() {
         std::fs::create_dir(root.join(directory)).unwrap();
     }
     success(
-        Command::new("ld.lld")
+        reference_lld(Flavor::LdLld)
             .args(["-m", "elf_i386", "-shared", "-o"])
             .arg(root.join("l32/libfoo.so"))
             .arg(&foo32),
@@ -270,7 +272,7 @@ fn search_skips_incompatible_libraries() {
 /// `-Bstatic` is refused as GNU ld and lld refuse it, not linked dynamically.
 #[test]
 fn bstatic_refuses_a_named_shared_library() {
-    if !["clang", "ld.lld", readelf()].into_iter().all(available) {
+    if !["clang", readelf()].into_iter().all(available) {
         eprintln!("skipping: ELF LLVM tools unavailable");
         return;
     }
@@ -293,7 +295,7 @@ fn bstatic_refuses_a_named_shared_library() {
     let foo = compile("foo", "int foo(void) { return 1; }");
     let library = root.join("libfoo.so");
     success(
-        Command::new("ld.lld")
+        reference_lld(Flavor::LdLld)
             .args(["-shared", "-o"])
             .arg(&library)
             .arg(&foo),
@@ -354,10 +356,7 @@ fn bstatic_refuses_a_named_shared_library() {
 /// records it, not by the path the search found.
 #[test]
 fn script_library_follows_bstatic_and_records_its_name() {
-    if !["clang", "ld.lld", "llvm-ar", readelf()]
-        .into_iter()
-        .all(available)
-    {
+    if !["clang", "llvm-ar", readelf()].into_iter().all(available) {
         eprintln!("skipping: ELF LLVM tools unavailable");
         return;
     }
@@ -381,7 +380,7 @@ fn script_library_follows_bstatic_and_records_its_name() {
     let main = compile("main", "int real(void); void _start(void) { real(); }");
     let real = compile("real", "int real(void) { return 1; }");
     success(
-        Command::new("ld.lld")
+        reference_lld(Flavor::LdLld)
             .args(["-shared", "-o"])
             .arg(lib.join("libreal.so"))
             .arg(&real),

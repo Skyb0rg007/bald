@@ -23,6 +23,8 @@ import sys
 import tempfile
 import time
 
+from reference_lld import reference_lld
+
 from fuzz_support import (
     make_argument_parser,
     make_assembler,
@@ -387,7 +389,7 @@ def link_and_partition(linker, output, mode, inputs, names, case, *, gold=False,
 
 def fuzz_case(case, bald, rng, mode):
     inputs, names, expected_partition, expected_exit = generate(case, rng, mode)
-    link_and_partition("ld.lld", "lld-program", mode, inputs, names, case)
+    link_and_partition(reference_lld("ld.lld"), "lld-program", mode, inputs, names, case)
     execute(case / "lld-program", case, expected_exit)
 
     if mode == "all":
@@ -419,7 +421,7 @@ def main():
     budget, seed, bald = parse_args(sys.argv)
     missing = [
         tool
-        for tool in ("clang", "ld.lld", "ld.gold", "readelf")
+        for tool in ("clang", "ld.gold", "readelf")
         if not shutil.which(tool)
     ]
     if missing:

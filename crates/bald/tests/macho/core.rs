@@ -4,8 +4,8 @@ use bald_test_support_macho::image::{
     LC_BUILD_VERSION, LC_CODE_SIGNATURE, be32, le32, le64, load_commands, read_at_vmaddr, section,
 };
 use bald_test_support_macho::macho::{
-    Md, exports_text, file_headers, fixups_text, have_clangxx, have_ld64, have_tools, ld64, nm,
-    objdump, objdump_d, sym_addr,
+    Md, exports_text, file_headers, fixups_text, have_clangxx, have_tools, ld64, nm, objdump,
+    objdump_d, sym_addr,
 };
 use std::process::Command;
 
@@ -132,8 +132,8 @@ fn dylib_exports_and_rebase() {
 /// name as a dependency.
 #[test]
 fn dylib_is_consumable_by_ld64() {
-    if !have_tools() || !have_ld64() {
-        eprintln!("skipping: arm64 toolchain or ld64.lld unavailable");
+    if !have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
         return;
     }
     let t = Md::new();
@@ -1015,7 +1015,7 @@ fn weak_import_symbols_carry_weak_ref() {
 
 #[test]
 fn common_visibility_and_export_lists_match_ld64() {
-    if !have_tools() || !have_ld64() {
+    if !have_tools() {
         return;
     }
     let t = Md::new();
@@ -1030,7 +1030,7 @@ fn common_visibility_and_export_lists_match_ld64() {
              int answer(void){ return visible + hidden; }",
             &["-fcommon", "-O1"],
         );
-        // LLD 18 does not apply export lists to commons. For list cases,
+        // ld64.lld (23 too) does not apply export lists to commons. For list cases,
         // compare its policy on equivalent zero-initialized definitions.
         let regular = t.compile(
             &["clang", "-target", target],
@@ -1104,7 +1104,7 @@ fn common_visibility_and_export_lists_match_ld64() {
 
 #[test]
 fn merged_commons_keep_public_visibility_in_either_order() {
-    if !have_tools() || !have_ld64() {
+    if !have_tools() {
         return;
     }
     let t = Md::new();
@@ -1212,7 +1212,7 @@ fn common_aliases_keep_visibility_before_export_filtering() {
 
 #[test]
 fn hidden_archives_hide_common_and_absolute_definitions() {
-    if !have_tools() || !have_ld64() {
+    if !have_tools() {
         return;
     }
     let t = Md::new();

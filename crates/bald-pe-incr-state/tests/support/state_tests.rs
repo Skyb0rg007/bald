@@ -84,6 +84,8 @@ fn state_round_trips() {
         rest_at: 0,
         stand_ins: vec![(7, 1)],
         kept_aliases: vec![(1, 9)],
+        chain_names: vec![(4, 0, 1), (4, u32::MAX, 0)],
+        exporters: vec![(1, vec![4, 6], None), (0, vec![8], Some(vec![2, 3]))],
         guid_imports: Some(vec![b"dll".to_vec()]),
         owners: Default::default(),
     };

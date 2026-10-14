@@ -308,8 +308,11 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             // unresolved-symbol policy: ignored, imported or warned about.
             let report =
                 entry || !(opts.ignore_undefined || opts.import_dynamic || opts.warn_unresolved);
+            if entry {
+                bail!("entry symbol not defined (pass --no-entry to suppress): {name}");
+            }
             if report {
-                bail!("exported symbol not defined: {name}");
+                bail!("symbol exported via --export not found: {name}");
             }
             if !(opts.ignore_undefined || opts.import_dynamic) {
                 diagnostics.warn(format_args!(

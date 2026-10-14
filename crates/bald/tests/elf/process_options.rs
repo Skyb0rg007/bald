@@ -406,7 +406,8 @@ fn symbolic_link_outputs_are_written_through() {
 }
 
 /// Run as ld.lld, bald replaces an output's symbolic link with the output,
-/// as ld.lld 18 does, a loop included; the GNU drivers write through it.
+/// as ld.lld does (18.1.3 and 23.1.1), a loop included; the GNU drivers
+/// write through it.
 #[test]
 fn ld_lld_replaces_a_symbolic_link_output() {
     if !elf_x86_64_host() {

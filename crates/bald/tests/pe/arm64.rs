@@ -65,8 +65,8 @@ int entry(void){ int r = helper(5); return fp(r) + global; }
 /// establish runtime order; command-line concatenation gives the wrong image.
 #[test]
 fn grouped_section_contributions_are_lexically_ordered() {
-    if !tools() || !has("lld-link") {
-        eprintln!("skipping: tools or lld-link unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = P::new();
@@ -112,8 +112,8 @@ fn grouped_section_contributions_are_lexically_ordered() {
 /// leaving their fields untouched corrupts the consumer's section/offset pair.
 #[test]
 fn allocated_section_relative_relocations_match_lld() {
-    if !tools() || !has("lld-link") {
-        eprintln!("skipping: tools or lld-link unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = P::new();
@@ -162,8 +162,8 @@ fn allocated_section_relative_relocations_match_lld() {
 /// so neither half can accidentally pass while left as zero.
 #[test]
 fn clang_tls_section_relative_relocations_match_lld() {
-    if !tools() || !has("lld-link") {
-        eprintln!("skipping: tools or lld-link unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = P::new();
@@ -219,7 +219,7 @@ fn clang_tls_section_relative_relocations_match_lld() {
 /// Verify both the encoded instruction and its executed result.
 #[test]
 fn arm64_high_section_relative_addends_are_byte_offsets() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         return;
     }
     let t = P::new();
@@ -262,8 +262,8 @@ fn arm64_high_section_relative_addends_are_byte_offsets() {
 /// encoding differs from scalar load/store sizes.
 #[test]
 fn arm64_page_relocations_preserve_addends_and_vector_scale() {
-    if !tools() || !has("lld-link") {
-        eprintln!("skipping: tools or lld-link unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = P::new();
@@ -312,7 +312,7 @@ fn arm64_page_relocations_preserve_addends_and_vector_scale() {
 /// not be mistaken for a zero addend or included in the addend respectively.
 #[test]
 fn arm64_branch_addends_reach_adjusted_bodies() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         return;
     }
     let t = P::new();
@@ -431,8 +431,8 @@ target:
 /// large fixture or output files.
 #[test]
 fn arm64_out_of_range_branches_use_veneers() {
-    if !tools() || !has("lld-link") {
-        eprintln!("skipping: tools or lld-link unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = P::new();
@@ -786,22 +786,20 @@ fn duplicate_import_name_uses_the_first_library() {
     assert!(imports.contains("first.dll"), "{imports}");
     assert!(!imports.contains("second.dll"), "{imports}");
 
-    if has("lld-link") {
-        let reference = t.link_lld(
-            "ordered-lld.exe",
-            "mainCRTStartup",
-            &[&object, &first, &second],
-        );
-        let reference_imports = readobj(&["--coff-imports"], &reference);
-        assert!(
-            reference_imports.contains("first.dll"),
-            "{reference_imports}"
-        );
-        assert!(
-            !reference_imports.contains("second.dll"),
-            "{reference_imports}"
-        );
-    }
+    let reference = t.link_lld(
+        "ordered-lld.exe",
+        "mainCRTStartup",
+        &[&object, &first, &second],
+    );
+    let reference_imports = readobj(&["--coff-imports"], &reference);
+    assert!(
+        reference_imports.contains("first.dll"),
+        "{reference_imports}"
+    );
+    assert!(
+        !reference_imports.contains("second.dll"),
+        "{reference_imports}"
+    );
 }
 
 #[test]

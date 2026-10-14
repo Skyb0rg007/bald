@@ -2,9 +2,10 @@
 
 mod map;
 
+use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_ok, bald, file_has_u64, has, header_field, lld_link,
-    output_with_timeout, pe_command, pe_section_bytes, readobj, run, run_err, stderr, tools,
+    P, assert_exit_in_prefix, assert_ok, bald, bald_as_lld_link, file_has_u64, has, header_field,
+    lld_link, output_with_timeout, pe_section_bytes, readobj, run, run_err, stderr, tools,
 };
 use std::{
     path::{Path, PathBuf},
@@ -87,7 +88,7 @@ fn duplicate_external_definitions_are_rejected_unless_allowed() {
 /// strong definition exists.
 #[test]
 fn weak_external_uses_its_auxiliary_fallback() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -112,7 +113,7 @@ fn weak_external_uses_its_auxiliary_fallback() {
 /// an absolute target unresolved when /INCLUDE forces the alias.
 #[test]
 fn absolute_definitions_take_precedence_over_fallback_aliases() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         return;
     }
     for (target, width, entry_body) in [
@@ -178,7 +179,7 @@ fn absolute_definitions_take_precedence_over_fallback_aliases() {
 
 #[test]
 fn include_accepts_fallback_aliases_to_absolute_symbols() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         return;
     }
     let t = P::new();
@@ -208,9 +209,13 @@ fn include_accepts_fallback_aliases_to_absolute_symbols() {
 
 /// Aliases to the linker-defined header address remain image addresses,
 /// including loader base relocations, rather than becoming absolute constants.
+/// A two-hop chain resolves only as lld-link 23 applies one: `chosen=middle`
+/// is refused while `middle` is still a bare undefined name, but
+/// `chosen=base_alias` takes the `/include`d `base_alias`, whose own
+/// alternate name sorts, and so applies, first.
 #[test]
 fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         return;
     }
     for (target, base_symbol, width, base) in [
@@ -235,55 +240,83 @@ fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
             &format!(".weak optional\n.set optional, {base_symbol}\n"),
             &[],
         );
-        for coff_weak in [false, true] {
-            for reverse in [false, true] {
-                for (tag, mut linker) in [
-                    (
-                        "bald",
-                        bald(
-                            if width == 4 { "_entry" } else { "entry" },
-                            &t.path("base.exe"),
-                        ),
+        for (coff_weak, reverse, chain) in
+            (0..12).map(|i| (i & 1 != 0, i & 2 != 0, ["", "middle", "base_alias"][i / 4]))
+        {
+            for (tag, mut linker) in [
+                // A GNU-style command line keeps following the chain.
+                (
+                    "gnu",
+                    bald(
+                        if width == 4 { "_entry" } else { "entry" },
+                        &t.path("base.exe"),
                     ),
-                    ("lld", lld_link("entry", &t.path("base_lld.exe"))),
-                ] {
-                    let last = if coff_weak { "optional" } else { base_symbol };
+                ),
+                ("bald", bald_lld_link(&t, "entry", &t.path("base.exe"))),
+                ("lld", lld_link("entry", &t.path("base_lld.exe"))),
+            ] {
+                let last = if coff_weak { "optional" } else { base_symbol };
+                linker.args([
+                    "/include:chosen".to_string(),
+                    format!("/include:{base_symbol}"),
+                    format!("/base:0x{base:x}"),
+                ]);
+                if !chain.is_empty() {
                     linker.args([
-                        "/include:chosen",
-                        &format!("/include:{base_symbol}"),
-                        "/alternatename:chosen=middle",
-                        &format!("/alternatename:middle={last}"),
-                        &format!("/base:0x{base:x}"),
+                        format!("/alternatename:chosen={chain}"),
+                        format!("/alternatename:{chain}={last}"),
+                        format!("/include:{chain}"),
                     ]);
-                    if width == 4 {
-                        linker.arg("/safeseh:no");
-                    }
-                    let inputs = if reverse {
-                        [&weak, &probe, &entry]
-                    } else {
-                        [&entry, &probe, &weak]
-                    };
-                    run(linker.args(inputs));
-                    let image = t.path(if tag == "bald" {
-                        "base.exe"
-                    } else {
-                        "base_lld.exe"
-                    });
-                    assert_eq!(header_field(&image, "ImageBase"), format!("0x{base:X}"));
-                    assert_eq!(
-                        &pe_section_bytes(&image, b".data")[..width],
-                        &(base + 7).to_le_bytes()[..width],
-                        "{target}/{coff_weak}/{reverse}/{tag}"
-                    );
-                    let relocations = readobj(&["--coff-basereloc"], &image);
-                    assert!(
-                        relocations.contains(if width == 8 { "DIR64" } else { "HIGHLOW" }),
-                        "{relocations}"
-                    );
+                } else {
+                    linker.arg(format!("/alternatename:chosen={last}"));
                 }
+                if width == 4 {
+                    linker.arg("/safeseh:no");
+                }
+                let inputs = if reverse {
+                    [&weak, &probe, &entry]
+                } else {
+                    [&entry, &probe, &weak]
+                };
+                if chain == "middle" && tag != "gnu" {
+                    let output = linker.args(inputs).output().unwrap();
+                    let error = stderr(&output);
+                    assert!(
+                        !output.status.success() && error.contains("chosen"),
+                        "{target}/{coff_weak}/{reverse}/{tag}: {error}"
+                    );
+                    continue;
+                }
+                run(linker.args(inputs));
+                let image = t.path(if tag == "lld" {
+                    "base_lld.exe"
+                } else {
+                    "base.exe"
+                });
+                assert_eq!(header_field(&image, "ImageBase"), format!("0x{base:X}"));
+                assert_eq!(
+                    &pe_section_bytes(&image, b".data")[..width],
+                    &(base + 7).to_le_bytes()[..width],
+                    "{target}/{coff_weak}/{reverse}/{chain}/{tag}"
+                );
+                let relocations = readobj(&["--coff-basereloc"], &image);
+                assert!(
+                    relocations.contains(if width == 8 { "DIR64" } else { "HIGHLOW" }),
+                    "{relocations}"
+                );
             }
         }
     }
+}
+
+/// Bald run as lld-link with [`lld_link`]'s console options.
+fn bald_lld_link(t: &P, entry: &str, out: &Path) -> Command {
+    let mut command = bald_as_lld_link(t.dir.path());
+    command
+        .arg(format!("/entry:{entry}"))
+        .args(["/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", out.display()));
+    command
 }
 
 /// `/ALTERNATENAME:from=to` activates only when `from` stays unresolved, may
@@ -291,7 +324,7 @@ fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
 /// COFF weak alias both take precedence.
 #[test]
 fn alternatename_fallbacks_are_lazy_and_respect_precedence() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -356,25 +389,23 @@ int chosen(void);
 int mainCRTStartup(void){ return chosen(); }
 "#,
     );
-    let chain_bald = t.link_bald("alternate_chain.exe", "mainCRTStartup", &[&chain, &library]);
-    if let Some(mut command) = pe_command(&chain_bald) {
-        let ran = command.output().unwrap();
-        assert_eq!(ran.status.code(), Some(42), "{}", chain_bald.display());
-    }
-    // Some lld-link releases resolve only one /alternatename hop; compare only
-    // against releases that chain.
-    let chain_lld = t.path("alternate_chain_lld.exe");
-    let linked = lld_link("mainCRTStartup", &chain_lld)
-        .args([&chain, &library])
-        .output()
-        .unwrap();
-    if linked.status.success() {
-        run_pair(&[chain_bald, chain_lld], 42);
-    } else {
+    // lld-link 23 applies one /alternatename hop here: `middle` is still a
+    // bare undefined name when `chosen=middle` is considered.
+    for (tag, mut linker) in [
+        (
+            "bald",
+            bald_lld_link(&t, "mainCRTStartup", &t.path("alternate_chain.exe")),
+        ),
+        (
+            "lld",
+            lld_link("mainCRTStartup", &t.path("alternate_chain_lld.exe")),
+        ),
+    ] {
+        let linked = linker.args([&chain, &library]).output().unwrap();
         let error = stderr(&linked);
         assert!(
-            error.contains("undefined symbol: chosen"),
-            "lld-link alternate_chain: {error}"
+            !linked.status.success() && error.contains("chosen"),
+            "{tag} alternate_chain: {error}"
         );
     }
 
@@ -447,7 +478,7 @@ int late(void) { return 42; }
 
 #[test]
 fn conflicting_alternatenames_are_rejected() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -474,7 +505,7 @@ fn conflicting_alternatenames_are_rejected() {
 /// objects fail, and an archive member counts only once it is pulled.
 #[test]
 fn fail_if_mismatch_checks_only_live_objects() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -561,7 +592,7 @@ int mainCRTStartup(void){ return 0; }
 /// extracted member's own request, and obeys `/NODEFAULTLIB:` stream order.
 #[test]
 fn default_library_directives_are_live_transitive_and_ordered() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -573,7 +604,7 @@ fn default_library_directives_are_live_transitive_and_ordered() {
             bald.arg("-nostdlib");
         }
         // Unlike `lld_link`, default libraries stay enabled unless requested.
-        let mut lld = Command::new("lld-link");
+        let mut lld = reference_lld(Flavor::LldLink);
         lld.args(["/entry:mainCRTStartup", "/subsystem:console"])
             .arg(format!("/libpath:{}", t.dir.path().display()))
             .arg(format!(
@@ -701,7 +732,7 @@ int mainCRTStartup(void){ return 0; }
 /// member and calls land on the imported function's thunk.
 #[test]
 fn alternatename_can_resolve_to_an_import() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }

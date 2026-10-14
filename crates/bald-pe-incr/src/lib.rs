@@ -248,6 +248,10 @@ pub fn patch<D: AsRef<[u8]>>(
         }
         phase("pe-replace-pull");
     }
+    // Members a full link would drop now, if dropping one may matter.
+    if let Some(reason) = pull::drop::dropped(&state, &objects) {
+        return Err(Miss { reason, cold });
+    }
     // A given-up name some object defines now keeps its old address, as a
     // jump to its new place or, for data, its new place in the old slot.
     state.vacated = pull::vacated(&state, &objects, &given_up);

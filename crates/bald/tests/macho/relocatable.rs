@@ -2,8 +2,8 @@
 
 use bald_test_support_macho::image::{le64, macho_sections, section, symbol_table};
 use bald_test_support_macho::macho::{
-    Md, assert_success, can_execute_macho, exit_code, exports_text, have_ld64, have_tools, ld64,
-    llvm_tool, native_sdk, nm_with, objdump, run,
+    Md, assert_success, can_execute_macho, exit_code, exports_text, have_tools, ld64, llvm_tool,
+    native_sdk, nm_with, objdump, run,
 };
 use std::{
     path::{Path, PathBuf},
@@ -363,32 +363,30 @@ fn r_merges_weak_no_dead_strip_annotations() {
                             );
                         }
                     }
-                    if have_ld64() {
-                        let reference = t.path("reference.dylib");
-                        let result = Command::new(ld64())
-                            .args([
-                                "-arch",
-                                arch,
-                                "-platform_version",
-                                "macos",
-                                "11",
-                                "11",
-                                "-dylib",
-                                "-dead_strip",
-                            ])
-                            .args(inputs)
-                            .arg("-o")
-                            .arg(&reference)
-                            .output()
-                            .unwrap();
-                        assert_success(&result, "ld64 retention");
-                        assert_eq!(
-                            nm_with(&["-m"], &reference)
-                                .lines()
-                                .any(|l| l.ends_with(" _keep")),
-                            retained
-                        );
-                    }
+                    let reference = t.path("reference.dylib");
+                    let result = Command::new(ld64())
+                        .args([
+                            "-arch",
+                            arch,
+                            "-platform_version",
+                            "macos",
+                            "11",
+                            "11",
+                            "-dylib",
+                            "-dead_strip",
+                        ])
+                        .args(inputs)
+                        .arg("-o")
+                        .arg(&reference)
+                        .output()
+                        .unwrap();
+                    assert_success(&result, "ld64 retention");
+                    assert_eq!(
+                        nm_with(&["-m"], &reference)
+                            .lines()
+                            .any(|l| l.ends_with(" _keep")),
+                        retained
+                    );
                 }
             }
         }
@@ -787,8 +785,8 @@ fn r_emits_a_debug_map_so_the_result_stays_debuggable() {
 /// functions as in a direct link, with lld and with bald.
 #[test]
 fn r_gives_x86_64_frame_pointers_extern_subtractor_pairs() {
-    if !have_tools() || !have_ld64() {
-        eprintln!("skipping: no cross toolchain or ld64.lld");
+    if !have_tools() {
+        eprintln!("skipping: no cross toolchain");
         return;
     }
     let t = Md::new();

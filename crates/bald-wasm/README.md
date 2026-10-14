@@ -78,13 +78,16 @@ Undefined globals, tables and tags are imported under `--allow-undefined`,
 | `--import-undefined` | Imported | Error |
 | `--allow-undefined` | Imported | Address 0 |
 | `--allow-undefined-file=FILE` | Like `--allow-undefined`, for listed names only | |
-| `--unresolved-symbols=ignore-all` | Trapping stub (imported in `--shared`/`--pie` links) | Address 0 |
-| `--unresolved-symbols=import-dynamic` | Imported | Mutable `GOT.mem` imports: PIC code reads them, and `__wasm_apply_data_relocs` stores them in data; absolute code relocations are rejected |
+| `--unresolved-symbols=ignore-all` | Trapping stub, with a table slot as its address (imported in `--shared`/`--pie` links) | Address 0 |
+| `--unresolved-symbols=import-dynamic` | Imported; in non-PIC output, an address stored in data comes from a `GOT.func` import that `__wasm_apply_data_relocs` stores, and an address taken in code is rejected | Mutable `GOT.mem` imports: PIC code reads them, and `__wasm_apply_data_relocs` stores them in data; absolute code relocations are rejected |
 
 ### Diagnostics and signature mismatches
 
 `--warn-unresolved-symbols` reports unresolved function and data symbols but
-still links them as trapping calls and zero addresses.
+still links them as trapping calls and, as `ignore-all` does, function
+addresses that are table slots of the trap stub and zero data addresses. As
+in wasm-ld, one strong reference makes the symbol strong; a weak undefined
+function's address is null.
 `--error-unresolved-symbols` restores errors; the later of the two wins.
 `--unresolved-symbols=ignore-all` and `import-dynamic` keep their own
 behavior. `--allow-undefined` overrides the unresolved policy regardless of

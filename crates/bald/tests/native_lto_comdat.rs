@@ -2,6 +2,7 @@
 use bald_llvm_lto::Session;
 use bald_llvm_lto::native::NativeInput;
 use bald_llvm_lto_types::CompileOptions;
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_lto::{HELPER_FILE_NAME, helper::native_helper, llvm_toolchain};
 use bald_test_support_pe::pe::read_at_rva;
 use std::{
@@ -66,10 +67,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
     let (bin, lib) = llvm_toolchain();
     let clang = bin.join("clang");
     let readobj = bin.join("llvm-readobj");
-    // Homebrew installs LLD in its own prefix, beside no llvm-config.
-    let lld = Some(bin.join("lld-link"))
-        .filter(|path| path.exists())
-        .unwrap_or_else(|| PathBuf::from("lld-link"));
+    let lld = reference_lld_path(Flavor::LldLink);
     let bald = Path::new(env!("CARGO_BIN_EXE_bald"));
     let root = tempfile::tempdir().unwrap();
     let session = Session::open(&lib).unwrap();
@@ -181,7 +179,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             // LLD's bitcode reader itself does not implement every selection.
             let reference = root.path().join("reference.dll");
             let expected = link(&lld, &native, &reference, false).output().unwrap();
-            // LLD 18 diagnoses duplicate associative globals when LARGEST
+            // LLD (18 and 23.1.1) diagnoses duplicate associative globals when LARGEST
             // replaces an earlier leader. Check Bald against the group rule
             // directly in that case; do not treat this reference bug as policy.
             let reference_largest_bug = winner == Some(1)

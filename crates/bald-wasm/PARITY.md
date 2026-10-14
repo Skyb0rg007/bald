@@ -114,6 +114,13 @@ release or loader works.
   marked TLS in `dylink.0`. `test_pic_tls_without_shared_memory` loads a PIE
   and a side module into one memory at several bases, in both widths;
   `test_tls_features` covers the feature policy and a TLS GOT entry.
+- **Equally weak definitions in bitcode.** When a weak definition in a
+  bitcode file competes with another weak definition, native or bitcode,
+  Bald's LTO resolution keeps the one whose input comes first on the command
+  line or in its archive; wasm-ld keeps the one it met first while loading,
+  which differs when a later archive member is extracted first. Native
+  definitions follow wasm-ld's order, including members extracted while
+  another member is being loaded.
 - **Malformed input.** Some policies, such as rejecting overlapping
   relocations, are stricter than LLD; see [VALIDATION.md](VALIDATION.md).
 - **GC and typed-reference objects.** LLVM 22 rejects these objects before

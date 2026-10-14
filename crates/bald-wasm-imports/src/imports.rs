@@ -8,7 +8,7 @@ use bald_input_archive::display_name as member;
 use bald_wasm_dso::interface::ExternalKind;
 use bald_wasm_resolution::link::function_type_index;
 use bald_wasm_select::select::{add_export, function_signature_is};
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct ImportsInputs<'ctx, 'a> {
@@ -112,6 +112,20 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 .collect::<hashbrown::HashSet<_>>()
         })
     };
+    // As in wasm-ld, one strong reference makes a missing function strong.
+    let strong_functions = std::cell::OnceCell::new();
+    let strongly_referenced = |name: &str| {
+        strong_functions
+            .get_or_init(|| {
+                symbols
+                    .iter()
+                    .map(|r| &objects[r.0].symbols[r.1])
+                    .filter(|s| s.kind == 0 && s.undefined() && !s.weak())
+                    .map(|s| s.name)
+                    .collect::<HashSet<_>>()
+            })
+            .contains(name)
+    };
     let mut address_only = hashbrown::HashSet::new();
     let mut values = crate::values::SymbolValues::for_sorted_keys(objects.len(), &symbols);
     let mut synthetic_globals = Vec::new();
@@ -121,6 +135,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // that disagree with it.
     let mut unresolved_signatures = HashMap::<&str, (u32, (usize, usize))>::new();
     let mut signature_conflicts = Vec::new();
+    // References that share an import but not its type, reported after
+    // signature conflicts, which wasm-ld words as such.
+    let mut import_mismatches = Vec::new();
     let mut record_signature = |name, ty, r: (usize, usize)| {
         let &mut (first, first_ref) = unresolved_signatures.entry(name).or_insert((ty, r));
         if first != ty {
@@ -374,7 +391,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             // from. PIC links import ignored functions instead of stubbing
             // them, so the dynamic loader can still supply them.
             (0, _)
-                if (s.weak() && !opts.pic())
+                if (s.weak() && !opts.pic() && !strongly_referenced(s.name))
                     || (((opts.ignore_undefined && !dynamic) || warn_unresolved)
                         && !opts.allow_undefined
                         && !opts.allowed_undefined.contains(s.name)
@@ -403,7 +420,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         || s.flags & 0x40 != 0,
                 );
                 ensure!(
-                    !s.weak() || opts.pic(),
+                    !s.weak() || opts.pic() || strongly_referenced(s.name),
                     "undefined weak function {} is unsupported",
                     s.name
                 );
@@ -415,7 +432,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 let ty = type_maps[r.0][import.ty as usize];
                 record_signature(s.name, ty, *r);
                 let index = if let Some(&(index, old_ty)) = import_symbols.get(s.name) {
-                    ensure!(old_ty == ty, "import signature mismatch for {}", s.name);
+                    if old_ty != ty {
+                        import_mismatches.push(s.name);
+                    }
                     index
                 } else {
                     let (module, name) = function_import_names
@@ -536,6 +555,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             member(&objects[other.0].name)
         );
     }
+    if let Some(name) = import_mismatches.first() {
+        anyhow::bail!("import signature mismatch for {name}");
+    }
     // Such a function has no index of its own; GOT relocations use its
     // GOT.func import.
     if !address_only.is_empty() {
@@ -624,6 +646,58 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             dynamic_got.insert(r, index);
         }
     }
+    // As in wasm-ld, non-PIC output takes a dynamically imported function's
+    // address from a GOT.func import, which __wasm_apply_data_relocs stores
+    // in data; code cannot take it without -fPIC.
+    if opts.import_dynamic && !opts.pic() {
+        let imported = |r: (usize, usize)| {
+            let s = &objects[r.0].symbols[r.1];
+            s.kind == 0 && s.undefined() && values.get(&r).is_some()
+        };
+        let mut code_errors = BTreeSet::new();
+        for (oi, ci) in live_code.iter() {
+            for rel in objects[oi].relocs(&objects[oi].code[ci]) {
+                if matches!(rel.kind, 1 | 18) && imported(resolve((oi, rel.index()))) {
+                    code_errors.insert(format!(
+                        "{}: relocation R_WASM_TABLE_INDEX_SLEB{} cannot be used against \
+                         symbol `{}`; recompile with -fPIC",
+                        member(&objects[oi].name),
+                        if rel.kind == 18 { "64" } else { "" },
+                        objects[oi].symbols[rel.index()].name
+                    ));
+                }
+            }
+        }
+        ensure!(
+            code_errors.is_empty(),
+            "{}",
+            diagnostics
+                .apply_error_limit(code_errors.into_iter().collect())
+                .join("\n")
+        );
+        let mut imported_addresses = BTreeSet::new();
+        for (oi, di) in live_data.iter() {
+            let d = &objects[oi].data[di];
+            for rel in objects[oi].relocs(d) {
+                let r = resolve((oi, rel.index()));
+                if !d.tls
+                    && matches!(rel.kind, 2 | 19)
+                    && imported(r)
+                    && !dynamic_got.contains_key(&r)
+                {
+                    imported_addresses.insert(r);
+                }
+            }
+        }
+        for r in imported_addresses {
+            dynamic_got.insert(r, global_imports.len() as u32);
+            global_imports.push(Import {
+                module: "GOT.func",
+                name: objects[r.0].symbols[r.1].name,
+                ty: 0x100 | u32::from(pointer_type),
+            });
+        }
+    }
     // An export can name the non-PIC stack pointer even when no code uses
     // it, and --export-all and --export-dynamic export it, as in wasm-ld
     // (see bald-wasm-gc-roots).
@@ -690,6 +764,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     for (r, index) in synthetic_refs {
         values.insert(r, u64::from(global_imports.len() as u32 + index));
     }
+    if !weak_functions.is_empty() {
+        weak_functions = order_stubs(&objects, weak_functions);
+    }
     timer.phase("wasm-imports");
     Ok(Imports {
         active,
@@ -715,6 +792,33 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         want_ctors,
         weak_functions,
     })
+}
+
+/// Like wasm-ld, gives each missing function one stub, standing for all
+/// its references (bald-wasm-memory-values gives the rest its value), and
+/// takes any strong reference as making it strong: its address is then a
+/// table slot rather than null. Strong stubs follow the weak ones, so
+/// those that need no slot stay one range, and stand for a strong
+/// reference.
+fn order_stubs(
+    objects: &[bald_wasm_object::object::Object<'_>],
+    references: Vec<((usize, usize), u32)>,
+) -> Vec<((usize, usize), u32)> {
+    let symbol = |r: (usize, usize)| &objects[r.0].symbols[r.1];
+    let strong: HashSet<&str> = references
+        .iter()
+        .filter(|(r, _)| !symbol(*r).weak())
+        .map(|(r, _)| symbol(*r).name)
+        .collect();
+    let mut seen = HashSet::new();
+    let (strong, weak): (Vec<_>, Vec<_>) = references
+        .into_iter()
+        .filter(|(r, _)| {
+            let s = symbol(*r);
+            (!s.weak() || !strong.contains(s.name)) && seen.insert(s.name)
+        })
+        .partition(|(r, _)| !symbol(*r).weak());
+    weak.into_iter().chain(strong).collect()
 }
 
 /// The import module and explicit import name of each undefined function,

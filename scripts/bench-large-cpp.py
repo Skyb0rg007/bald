@@ -38,6 +38,7 @@ from bench_stats import (
 from elf_exports import dynamic_exports
 from elf_crel_probe import validate_crel_support
 from large_cpp_corpus import SUITES, verify_inventory
+from reference_lld import linker_version, reference_lld
 from large_cpp_validate import (
     runtime_environment, smoke, validate_reused_bytes, elf_identity,
     optional_reference_exports, output_digest,
@@ -232,11 +233,15 @@ def main():
                         "qemu-aarch64-static (scripts/fetch-arm64-runtime.sh builds one; "
                         "default $BALD_ARM64_RUNTIME); without it they are not run")
     parser.add_argument("--reference", type=Path,
-                        help="export reference linker (default: ld.lld for full suite, GNU ld for article)")
+                        help="export reference linker (default: the pinned toolchain's ld.lld, "
+                        "scripts/reference_lld.py, for the full suite; GNU ld for article)")
     args = parser.parse_args()
-    reference_binary = str(args.reference.absolute()) if args.reference else shutil.which(
-        "ld.lld" if args.suite == "mold-readme" else "ld"
-    )
+    if args.reference:
+        reference_binary = str(args.reference.absolute())
+    elif args.suite == "mold-readme":
+        reference_binary = reference_lld("ld.lld")
+    else:
+        reference_binary = shutil.which("ld")
     if not reference_binary:
         parser.error("reference linker missing; provide --reference")
     workloads = list(SUITES[args.suite])
@@ -281,7 +286,8 @@ def main():
         "excluded_workloads": sorted(args.exclude_workload),
         "expected_cells": len(workloads) * 4,
         "failures": {},
-        "reference": {"path": reference_binary, "sha256": sha256(Path(reference_binary))},
+        "reference": {"path": reference_binary, "sha256": sha256(Path(reference_binary)),
+                      "version": linker_version(reference_binary)},
         "validation_scope": "ELF identity and export names; runtime smoke only where supported",
         "complete": False,
         "input_manifest_sha256": manifest_hash,

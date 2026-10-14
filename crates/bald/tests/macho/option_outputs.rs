@@ -1,6 +1,6 @@
 //! Mach-O backend tests: option outputs.
 
-use bald_test_support_macho::macho::{Md, have_arm64_clang, sdk_path};
+use bald_test_support_macho::macho::{Md, have_arm64_clang, ld64, sdk_path};
 use std::path::Path;
 use std::process::Command;
 
@@ -90,7 +90,7 @@ fn library_warnings_follow_live_references_and_warning_controls() {
 
 #[test]
 fn ast_paths_match_reference_debug_map() {
-    if !have_arm64_clang() || Command::new("ld64.lld").arg("--version").output().is_err() {
+    if !have_arm64_clang() {
         eprintln!("skipping: Mach-O LLVM tools unavailable");
         return;
     }
@@ -98,7 +98,8 @@ fn ast_paths_match_reference_debug_map() {
     let object = t.cc("main.c", "int main(void) { return 0; }");
     let first = t.path("one.swiftmodule");
     let second = t.path("two.swiftmodule");
-    for linker in [env!("CARGO_BIN_EXE_bald"), "ld64.lld"] {
+    let lld = ld64();
+    for linker in [Path::new(env!("CARGO_BIN_EXE_bald")), &lld] {
         let out = t.path("out");
         success(
             Command::new(linker)
@@ -118,7 +119,7 @@ fn ast_paths_match_reference_debug_map() {
                 .arg("-add_ast_path")
                 .arg(&second)
                 // No dylib: Bald, like Apple ld, then wants -static.
-                .args((linker != "ld64.lld").then_some("-static")),
+                .args((linker != lld).then_some("-static")),
         );
         let table = success(Command::new("dsymutil").arg("-s").arg(&out));
         let rows: Vec<_> = table
@@ -286,7 +287,7 @@ fn binary_reexport_override_matches_apple_linker() {
     let umbrella_dylib = t.path("umbrella.dylib");
     let replacement = t.path("relocated.dylib");
     let base = || {
-        let mut command = Command::new("ld64.lld");
+        let mut command = Command::new(ld64());
         command.args([
             "-arch",
             "arm64",

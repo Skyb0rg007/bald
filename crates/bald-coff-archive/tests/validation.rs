@@ -69,3 +69,50 @@ fn gnu_64_bit_symbol_indices_are_metadata_and_resolve_members() {
     assert!(matches!(archive.members[0].1, Member::Meta));
     assert_eq!(archive.index, [(b"foo".as_slice(), 88)]);
 }
+
+fn short_import(machine: u16) -> Vec<u8> {
+    let names = b"FooFn\0k32.dll\0";
+    let mut bytes = vec![0, 0, 0xff, 0xff, 0, 0];
+    bytes.extend_from_slice(&machine.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&(names.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&[0, 0, 1 << 2, 0]);
+    bytes.extend_from_slice(names);
+    bytes
+}
+
+/// An ARM64X library, as the Windows SDK ships for ARM64, holds an ARM64EC
+/// symbol index and ARM64EC import members beside the native ones; an ARM64
+/// link reads the native ones.
+#[test]
+fn arm64x_libraries_keep_their_native_imports() {
+    let mut bytes = b"!<arch>\n".to_vec();
+    let mut index = 1u32.to_be_bytes().to_vec();
+    index.extend_from_slice(&[0; 4]);
+    index.extend_from_slice(b"__imp_FooFn\0");
+    member(&mut bytes, "/", &index);
+    member(
+        &mut bytes,
+        "/<ECSYMBOLS>/",
+        &[1, 0, 0, 0, 1, 0, b'#', b'F', 0],
+    );
+    member(&mut bytes, "k32.dll/", &short_import(0xA641));
+    let native = bytes.len() as u32;
+    member(&mut bytes, "k32.dll/", &short_import(0xAA64));
+    bytes[72..76].copy_from_slice(&native.to_be_bytes());
+    let archive = Archive::parse(&bytes).unwrap();
+    let machines: Vec<_> = archive
+        .members
+        .iter()
+        .map(|(_, member)| match member {
+            Member::Import(body) => parse_short_import(body).unwrap().machine,
+            Member::Meta => 0,
+            _ => u16::MAX,
+        })
+        .collect();
+    assert_eq!(machines, [0, 0, 0, 0xAA64]);
+    assert_eq!(
+        archive.index,
+        [(b"__imp_FooFn".as_slice(), u64::from(native))]
+    );
+}

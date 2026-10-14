@@ -2,6 +2,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -17,10 +18,10 @@ impl Fixture {
             target,
         };
         let probe = fixture.compile("probe", ".text\n.long 0\n");
-        if probe.is_ok_and(|out| out.status.success()) && available("ld.lld") {
+        if probe.is_ok_and(|out| out.status.success()) {
             Some(fixture)
         } else {
-            eprintln!("skip: assembler/linker unavailable for {target}");
+            eprintln!("skip: assembler unavailable for {target}");
             None
         }
     }
@@ -87,7 +88,7 @@ impl Fixture {
         } else if self.target == "m68k" {
             self.tool("m68k-linux-gnu-ld")
         } else {
-            Command::new("ld.lld")
+            reference_lld(Flavor::LdLld)
         };
         if self.target == "sh4eb" {
             linker.arg("-EB");

@@ -288,7 +288,8 @@ their own sections below.
 - A TLS (STT_TLS) reference resolved to a non-TLS definition, or a non-TLS
   reference to a TLS definition, from an object, COMMON, absolute symbol or
   shared library, fails the link as in GNU ld ("x: TLS reference in a.o
-  mismatches non-TLS definition in b.o section .data"); lld 18 accepted it.
+  mismatches non-TLS definition in b.o section .data"); lld (18.1.3 and
+  23.1.1) accepts it.
   This holds on every ELF target. An untyped definition in a TLS section
   counts as TLS.
 - Text relocations: `-z text` is the default on every ELF target except
@@ -506,8 +507,8 @@ their own sections below.
   the head of global functions only called directly (not address-taken,
   exported, loader-entered or veneer-entered).
 - `-z retpolineplt` (lld's Spectre v2 mitigation, x86-64 and i386; ignored
-  elsewhere, as in lld) writes lld 18's retpoline PLT byte for byte: x86-64's
-  48-byte header and 32-byte lazy entries (`mov slot(%rip),%r11; call
+  elsewhere, as in lld) writes lld's retpoline PLT byte for byte (checked
+  against 18.1.3 and 23.1.1): x86-64's 48-byte header and 32-byte lazy entries (`mov slot(%rip),%r11; call
   thunk`, lazy slots at the entry's `push`), its `-z now` form (32-byte
   thunk header, 16-byte entries, slots left zero), and i386's PIC (`%ebx`)
   and absolute forms, which always bind lazily. IFUNC stubs (bald's `.iplt`,
@@ -1188,7 +1189,7 @@ negated offset (`R_386_TLS_TPOFF32`); an executable relaxes `@indntpoff`
 and a PIC output refuses it otherwise. `R_386_TLS_LE`/`LE_32` are refused in
 a shared library, as by lld (GNU ld emits a dynamic `R_386_TLS_TPOFF`). `R_386_SIZE32` is the
 symbol's size, or a dynamic `R_386_SIZE32` when the loader binds the symbol,
-as on x86-64 (GNU ld; lld 18 has no SIZE32). `R_386_GOT32`/`GOT32X` without
+as on x86-64 (GNU ld; lld, 23.1.1 included, has no i386 SIZE32). `R_386_GOT32`/`GOT32X` without
 a base register is the slot's absolute address, refused in PIC output as by
 GNU ld and lld. An `R_386_32` word naming an import is a symbolic dynamic
 `R_386_32` in a PIE or a shared library (an i386 PIC PLT entry jumps through
@@ -1448,7 +1449,13 @@ ones, from COFF objects, import libraries and static archives.
   fixpoint, including roots from `.drectve` `/INCLUDE:` and transitive
   `/DEFAULTLIB:` (with ordered `/NODEFAULTLIB:` suppression).
   `/ALTERNATENAME:from=to` fallbacks resolve lazily without overriding real
-  or COFF weak definitions. `/FAILIFMISMATCH:key=value` rejects
+  or COFF weak definitions. As in lld-link 23, the lld-link driver applies
+  them in one pass in byte order of `from` (repeated only when a pass pulls
+  an archive member), and only to a `to` that is by then defined, lazy, a
+  COFF weak alias or an already applied alternate name: a chain `a=b`,
+  `b=c` leaves `a` undefined unless `b` is referenced and sorts first.
+  GNU-style links, whose `--defsym` and stdcall fixups become such
+  directives, follow chains (GNU ld itself ignores `-alternatename`). `/FAILIFMISMATCH:key=value` rejects
   ABI-incompatible live objects.
 - `.drectve` (`#pragma comment(linker, ...)`) takes lld-link's image
   settings, the last of each winning: `/SUBSYSTEM` and `/STACK` replace the

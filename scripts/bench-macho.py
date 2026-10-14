@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import bench_env
 import bench_exec
+from reference_lld import linker_version, reference_lld
 from script_support import sha256_file as sha256
 
 
@@ -102,7 +103,7 @@ def build_corpus(d: Path, n: int, clang: str) -> None:
 
 
 def linkers(sdk: str, sdk_ver: str, objs: list, out_stem: Path,
-            apple_ld: str, bald: Path) -> dict:
+            apple_ld: str, bald: Path, ld64_lld: str) -> dict:
     """argv per linker. Each gets the minimal set it needs for the same job.
 
     The flag sets differ because the drivers differ (bald infers the arch and
@@ -117,7 +118,7 @@ def linkers(sdk: str, sdk_ver: str, objs: list, out_stem: Path,
                  *objs, "-lSystem", "-L", libdir],
         "bald --no-fork": [str(bald), "--no-fork",
                            "-o", f"{out_stem}.baldnf", *objs, "-lSystem", "-L", libdir],
-        "ld64.lld": ["ld64.lld", "-o", f"{out_stem}.lld", *objs,
+        "ld64.lld": [ld64_lld, "-o", f"{out_stem}.lld", *objs,
                      "-lSystem", "-L", libdir, *common_ld64],
         "ld (Apple)": [apple_ld, "-o", f"{out_stem}.ld", *objs,
                        "-lSystem", "-L", libdir, *common_ld64],
@@ -197,11 +198,14 @@ def main() -> int:
     ap.add_argument("--bald", default=str(ROOT / "target/release/bald"),
                     help="Bald executable to benchmark (default: target/release/bald)")
     ap.add_argument("--keep", action="store_true", help="keep linked outputs")
+    ap.add_argument("--ld64-lld", default=None,
+                    help="ld64.lld to compare with (default: the pinned toolchain's, "
+                    "scripts/reference_lld.py)")
     args = ap.parse_args()
 
-    for tool in ("xcrun", "ld64.lld"):
-        if shutil.which(tool) is None:
-            raise SystemExit(f"missing {tool}; ld64.lld comes from `brew install lld`")
+    if shutil.which("xcrun") is None:
+        raise SystemExit("missing xcrun")
+    ld64_lld = args.ld64_lld or reference_lld("ld64.lld")
 
     sdk = sdk_path()
     sdk_ver = sdk_version()
@@ -224,7 +228,7 @@ def main() -> int:
     print(f"\n== corpus: {args.n} objects, {corpus}")
     print(f"== host:   {os.uname().machine}, {os.cpu_count()} logical CPUs, SDK {Path(sdk).name}")
     print("\n== correctness (every linker's output is executed)")
-    cmds = linkers(sdk, sdk_ver, objs, out_stem, apple_ld, bald)
+    cmds = linkers(sdk, sdk_ver, objs, out_stem, apple_ld, bald, ld64_lld)
     outs = {"bald": f"{out_stem}.bald", "bald --no-fork": f"{out_stem}.baldnf",
             "ld64.lld": f"{out_stem}.lld", "ld (Apple)": f"{out_stem}.ld"}
     cwd = os.getcwd()
@@ -235,6 +239,7 @@ def main() -> int:
             executable = Path(argv[0]) if "/" in argv[0] else Path(shutil.which(argv[0]) or "")
             executable = executable.resolve(strict=True)
             print(f"    {name:<15} {sha256(executable)}  {executable}")
+        print(f"    ld64.lld version: {linker_version(ld64_lld)}")
         for name, argv in cmds.items():
             verify(name, argv, outs[name], expected_exit(args.n))
 

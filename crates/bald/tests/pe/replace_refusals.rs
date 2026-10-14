@@ -216,6 +216,48 @@ fn changed_directives_link_in_full() {
     assert!(exports.contains("Name: h"), "{exports}");
 }
 
+/// An archive member a full link would no longer pull in takes its
+/// exports and static initializers with it, so a patch that leaves it
+/// unreferenced links in full.
+#[test]
+fn members_no_longer_needed_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let cases = [
+        ("export", "__declspec(dllexport) int g(int x){return x+2;}"),
+        (
+            "initializer",
+            "extern int counter;static void init(void){counter+=100;}\n\
+             #pragma section(\".CRT$XCU\", read)\n\
+             __declspec(allocate(\".CRT$XCU\")) void (*init_ptr)(void)=init;\n\
+             int g(int x){return x+2;}",
+        ),
+    ];
+    for (case, provider) in cases {
+        let t = P::new();
+        let main = cc(
+            &t,
+            "m.c",
+            "int f(int);int counter;int entry(void){return f(3);}",
+        );
+        let caller = |body: &str| cc(&t, "a.c", &format!("int g(int);int f(int x){{{body}}}"));
+        let a = caller("return g(x)+1;");
+        let lib = t.llvm_ar("lib.a", &[&cc(&t, "b.c", provider)]);
+        let inputs: [&Path; 3] = [&main, &a, &lib];
+        link(&t, &inputs);
+        caller("return g(x)+5;");
+        assert_patched(&link(&t, &inputs), case);
+        caller("return x+7;");
+        assert_full(&link(&t, &inputs), case, "no longer");
+        let app = fs::read(t.path("app.exe")).unwrap();
+        let fresh = fs::read(scratch(&t, &inputs, &[])).unwrap();
+        assert_eq!(app.len(), fresh.len(), "{case}");
+        let exports = readobj(&["--coff-exports"], &t.path("app.exe"));
+        assert!(!exports.contains("Name: g"), "{case}: {exports}");
+    }
+}
+
 /// An entry of a table between `$a` and `$z` markers that outgrows its
 /// place cannot move to the reserve, past the end marker.
 #[test]

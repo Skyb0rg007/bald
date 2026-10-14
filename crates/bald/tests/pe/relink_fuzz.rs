@@ -596,7 +596,7 @@ fn pdb_summary(pdb: &Path) -> Result<PdbSummary, String> {
 /// link's (`scratch`) does. What patches leave behind may stay, as for the
 /// image (pe-incremental.md): publics of definitions nothing uses, import
 /// thunks no code calls any more (and their DLLs' modules), the modules of
-/// objects that are gone (defining nothing, with no contributions), and
+/// objects that are gone (defining nothing, their contributions empty), and
 /// `S_COFFGROUP`s a patch's sections no longer need. The linker module's
 /// contributions describe each image's own layout: the live ones must name
 /// every output section the scratch ones do.
@@ -631,17 +631,11 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
         .flat_map(|m| &m.contributions)
         .filter_map(|c| c.split_once("] ").map(|(section, _)| section))
         .collect();
-    for (name, want) in &scratch.modules {
-        let Some(have) = live.modules.get(name) else {
-            return Err(format!("module {name} missing"));
-        };
+    let same = |name: &str, have: &ModuleRecords, want: &ModuleRecords| {
         if have.object != want.object {
-            return Err(format!(
-                "module {name}: object {} vs {}",
-                have.object, want.object
-            ));
+            return false;
         }
-        let ok = if name == "* Linker *" {
+        if name == "* Linker *" {
             let kept = |m: &ModuleRecords| -> Vec<String> {
                 m.symbols
                     .iter()
@@ -701,22 +695,41 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
                 ..have.clone()
             };
             have == *want
-        };
-        if !ok {
-            return Err(format!(
-                "module {name} differs:\nlive {have:#?}\nscratch {want:#?}"
-            ));
         }
+    };
+    // A patch adds a module for an object it re-places under a new path,
+    // and the old path's may stay (`name+` for a second module of a name):
+    // any live module of the name may be the one a fresh link writes.
+    let base = |name: &str| name.trim_end_matches('+').to_owned();
+    let mut matched = BTreeSet::new();
+    for (name, want) in &scratch.modules {
+        let candidates: Vec<(&String, &ModuleRecords)> = (live.modules.iter())
+            .filter(|(key, _)| base(key) == base(name) && !matched.contains(*key))
+            .collect();
+        let Some(&(_, first)) = candidates.first() else {
+            return Err(format!("module {name} missing"));
+        };
+        let Some(&(key, _)) = candidates.iter().find(|(_, have)| same(name, have, want)) else {
+            return Err(format!(
+                "module {name} differs:\nlive {first:#?}\nscratch {want:#?}"
+            ));
+        };
+        matched.insert(key.clone());
     }
     for (name, have) in &live.modules {
-        if scratch.modules.contains_key(name) {
+        if matched.contains(name) {
             continue;
         }
-        let empty = have.contributions.is_empty()
-            && have
-                .symbols
+        // A gone object is re-placed as one that defines nothing: its
+        // module may keep contributions, all empty.
+        let empty = have.contributions.iter().all(|c| {
+            c.split_once("] ")
+                .is_some_and(|(_, rest)| rest.split(" |").next() == Some("0"))
+        }) && have.symbols.iter().all(|s| {
+            ["S_OBJNAME", "S_COMPILE3", "S_BUILDINFO"]
                 .iter()
-                .all(|s| s.starts_with("S_OBJNAME") || s.starts_with("S_COMPILE3"));
+                .any(|k| s.starts_with(k))
+        });
         let import =
             name.starts_with("Import:") || live.modules.contains_key(&format!("Import:{name}"));
         if !empty && !import {

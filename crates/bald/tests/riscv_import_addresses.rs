@@ -1,5 +1,6 @@
 //! Executable PC-relative imports need addresses supplied by the loader.
 
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -36,14 +37,10 @@ impl Fixture {
             .arg(fixture.dir.path().join("probe.o"))
             .output()
             .is_ok_and(|output| output.status.success());
-        let lld = Command::new("ld.lld")
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success());
-        if ok && lld {
+        if ok {
             Some(fixture)
         } else {
-            eprintln!("skip: {arch} clang/lld unavailable");
+            eprintln!("skip: {arch} clang unavailable");
             None
         }
     }
@@ -70,7 +67,7 @@ impl Fixture {
             if protected { ".protected func" } else { "" }
         ));
         let library = self.dir.path().join("libprovider.so");
-        let output = Command::new("ld.lld")
+        let output = reference_lld(Flavor::LdLld)
             .args([
                 "-m",
                 if self.arch == "riscv32" {

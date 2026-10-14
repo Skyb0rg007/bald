@@ -1,6 +1,7 @@
 //! Windows PE/COFF core and end-to-end runtime tests.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_lld::fuse_ld_lld;
 use bald_test_support_pe::pe::{P, header_field, hex, pe_command, readobj, run, tools};
 use std::{
     path::{Path, PathBuf},
@@ -1085,7 +1086,6 @@ fn gnu_ld_links_against_bald_import_libraries() {
         eprintln!("skipping: no PE runner");
         return;
     }
-    let lld = Command::new("ld.lld").arg("--version").output().is_ok();
     for (arch, dll) in [
         ("x86_64", "mid"),
         ("i686", "mid"),
@@ -1135,19 +1135,11 @@ fn gnu_ld_links_against_bald_import_libraries() {
             t.dir.path(),
             &["use.o", "-L.", "-lmid", "-o", "bald.exe"],
         );
-        let mut exes = vec!["gnu.exe", "bald.exe"];
-        if lld {
-            run(Command::new(&gcc).current_dir(t.dir.path()).args([
-                "-fuse-ld=lld",
-                "use.o",
-                "-L.",
-                "-lmid",
-                "-o",
-                "lld.exe",
-            ]));
-            exes.push("lld.exe");
-        }
-        for exe in exes {
+        run(Command::new(&gcc)
+            .current_dir(t.dir.path())
+            .args(fuse_ld_lld())
+            .args(["use.o", "-L.", "-lmid", "-o", "lld.exe"]));
+        for exe in ["gnu.exe", "bald.exe", "lld.exe"] {
             let out = pe_command(&t.path(exe))
                 .expect("PE runner")
                 .env("WINEPREFIX", t.path("wineprefix"))

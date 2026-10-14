@@ -72,6 +72,14 @@ scripts/build-release.sh -p bald # release executables land in target/release/
 scripts/bench.sh      # synthetic benchmark vs system linkers
 ```
 
+Where a test compares Bald with LLD, the reference is the pinned Rust
+toolchain's `rust-lld` (see `rust-toolchain.toml`), run as `ld.lld`,
+`lld-link`, `wasm-ld` or `ld64.lld`. Every machine and CI job therefore checks
+against the same LLD release, and no host LLD is needed. Bumping the toolchain
+moves the reference: tests whose expectations change with the new LLD are
+updated to it. `BALD_REFERENCE_LLD` names another `rust-lld` (LLD 23 or newer).
+`crates/bald-test-support-lld` and `scripts/reference_lld.py` resolve it.
+
 `bald` detects the native input format and also supports `--wasm`. For a
 standalone linker with only one format's linking pipeline, build its package:
 

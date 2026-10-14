@@ -4,6 +4,7 @@ use bald_test_support_base::elf_tools::{
     AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr, sym_addr_opt,
 };
 use bald_test_support_elf::aarch64::{A, objdump, tools};
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::process::Command;
 
 #[test]
@@ -340,8 +341,8 @@ fn dynamic_link_against_shared_library() {
     // function routes through a PLT entry (JUMP_SLOT), and a read of imported
     // data goes through a GLOB_DAT GOT slot. Validate the PLT encoding, the
     // relocations, and that the call/GOT-load target the right slots.
-    if !tools() || Command::new("ld.lld").arg("--version").output().is_err() {
-        eprintln!("skipping: tools/lld unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = A::new();
@@ -353,7 +354,7 @@ fn dynamic_link_against_shared_library() {
     );
     let so = t.path("libfoo.so");
     assert!(
-        Command::new("ld.lld")
+        reference_lld(Flavor::LdLld)
             .args(["-m", "aarch64linux", "-shared", "-o"])
             .arg(&so)
             .arg(&libo)

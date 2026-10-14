@@ -2,6 +2,8 @@
 //! real lld-link where it is installed.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::fs::make_file_link;
+use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 use bald_test_support_pe::pe::{
     P, assert_ok, assert_runs_42, bald, bald_as_lld_link, contains_bytes, file_has_u64, has,
     header_field, hex, pe_has_section, pe_section_bytes, readobj, run, run_err, stderr, tools,
@@ -72,7 +74,7 @@ fn inputs() -> Option<Inputs> {
     Some(Inputs { t, dll, exe })
 }
 
-/// Link with Bald as `lld-link`, and with lld-link when it is installed.
+/// Link with Bald as `lld-link`, and with the reference lld-link.
 fn link_both(t: &P, name: &str, args: &[&str], input: &Path) -> (Headers, Option<Headers>) {
     let bald = t.path(&format!("{name}.bald"));
     run(bald_as_lld_link(t.dir.path())
@@ -80,37 +82,25 @@ fn link_both(t: &P, name: &str, args: &[&str], input: &Path) -> (Headers, Option
         .args(args)
         .arg(format!("/out:{}", bald.display()))
         .arg(input));
-    let lld = has("lld-link").then(|| t.path(&format!("{name}.lld")));
-    let lld = lld.filter(|lld| {
-        let output = Command::new("lld-link")
-            .args(["/nologo", "/nodefaultlib", "/timestamp:0"])
-            .args(args)
-            .arg(format!("/out:{}", lld.display()))
-            .arg(input)
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        // An older lld-link takes an option it predates for an input file.
-        if let Some(option) = args
-            .iter()
-            .find(|option| stderr.contains(&format!("could not open '{option}'")))
-        {
-            eprintln!(
-                "skipping: lld-link comparison for {args:?}: this lld-link predates {option}"
-            );
-            return false;
-        }
-        assert!(output.status.success(), "lld-link {args:?}: {stderr}");
-        true
-    });
-    let lld = lld.map(|lld| {
-        assert_eq!(
-            debug_directory(&bald),
-            debug_directory(&lld),
-            "debug directories differ for {args:?}"
-        );
-        headers(&lld)
-    });
+    let lld = t.path(&format!("{name}.lld"));
+    let output = reference_lld(Flavor::LldLink)
+        .args(["/nologo", "/nodefaultlib", "/timestamp:0"])
+        .args(args)
+        .arg(format!("/out:{}", lld.display()))
+        .arg(input)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "lld-link {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        debug_directory(&bald),
+        debug_directory(&lld),
+        "debug directories differ for {args:?}"
+    );
+    let lld = Some(headers(&lld));
     (headers(&bald), lld)
 }
 
@@ -439,13 +429,11 @@ fn last_debug_option_decides_pdb_dwarf_and_symbol_table() {
             expected,
             "{options:?}"
         );
-        if has("lld-link") {
-            assert_eq!(
-                link(Command::new("lld-link")),
-                expected,
-                "lld-link {options:?}"
-            );
-        }
+        assert_eq!(
+            link(reference_lld(Flavor::LldLink)),
+            expected,
+            "lld-link {options:?}"
+        );
     }
     assert!(!t.path("x.pdb").exists());
 }
@@ -488,9 +476,10 @@ fn debug_symtab_lists_linker_symbols_inputs_use() {
     };
     let bald = names(bald_as_lld_link(t.dir.path()), &t.path("b.exe"));
     assert_eq!(bald, ["__guard_fids_count", "count", "main"], "{bald:?}");
-    if has("lld-link") {
-        assert_eq!(bald, names(Command::new("lld-link"), &t.path("l.exe")));
-    }
+    assert_eq!(
+        bald,
+        names(reference_lld(Flavor::LldLink), &t.path("l.exe"))
+    );
 }
 
 /// `#pragma comment(linker, ...)` /SUBSYSTEM, /STACK and /RELEASE replace
@@ -551,9 +540,7 @@ fn drectve_image_settings_match_lld_link() {
         if name == "plain" {
             assert_runs_42(&out);
         }
-        if has("lld-link") {
-            assert_eq!(bald, link(Command::new("lld-link")).0, "{name}");
-        }
+        assert_eq!(bald, link(reference_lld(Flavor::LldLink)).0, "{name}");
     }
 }
 
@@ -640,10 +627,8 @@ fn pdb_source_path_names_modules_and_sources() {
                 && bald.iter().any(|line| line.ends_with(source)),
             "{base}: {bald:#?}"
         );
-        if has("lld-link") {
-            let lld = names(Command::new("lld-link"), base);
-            assert_eq!(bald, lld, "{base}");
-        }
+        let lld = names(reference_lld(Flavor::LldLink), base);
+        assert_eq!(bald, lld, "{base}");
     }
 }
 
@@ -707,28 +692,13 @@ fn pdb_has_lld_links_linker_module() {
             .arg(t.path("m.pdb")))
         .contains("S_SECTION")
     );
-    if has("lld-link") {
-        // lld-link names itself by its argv[0], made absolute.
-        let lld = dump(Command::new("lld-link"))
-            .into_iter()
-            .map(|line| {
-                line.replace(
-                    &t.path("lld-link").display().to_string(),
-                    &bald_executable().display().to_string(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let bald = bald
-            .into_iter()
-            .map(|line| {
-                line.replace(
-                    &t.path("lld-link").display().to_string(),
-                    &bald_executable().display().to_string(),
-                )
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(bald, lld);
-    }
+    // lld-link names itself by its argv[0], made absolute: run the reference
+    // under the name Bald ran as, so both PDBs record the same path.
+    let name = t.path(&format!("lld-link{}", std::env::consts::EXE_SUFFIX));
+    fs::remove_file(&name).unwrap();
+    make_file_link(reference_lld_path(Flavor::LldLink), &name).unwrap();
+    let lld = dump(Command::new(&name));
+    assert_eq!(bald, lld);
 }
 
 /// A program calling imports through thunks, from two DLLs and a
@@ -782,7 +752,7 @@ fn import_pdbs() -> Option<(P, std::path::PathBuf, Option<std::path::PathBuf>)> 
         t.path(&format!("{dir}/x.pdb"))
     };
     let bald = link(bald_as_lld_link(t.dir.path()), "bld");
-    let lld = has("lld-link").then(|| link(Command::new("lld-link"), "lld"));
+    let lld = Some(link(reference_lld(Flavor::LldLink), "lld"));
     Some((t, bald, lld))
 }
 
@@ -1072,7 +1042,7 @@ fn data_pdbs() -> Option<(P, std::path::PathBuf, Option<std::path::PathBuf>)> {
         t.path(&format!("{dir}/x.pdb"))
     };
     let bald = link(bald_as_lld_link(t.dir.path()), "bld");
-    let lld = has("lld-link").then(|| link(Command::new("lld-link"), "lld"));
+    let lld = Some(link(reference_lld(Flavor::LldLink), "lld"));
     Some((t, bald, lld))
 }
 
@@ -1177,7 +1147,7 @@ fn mingw_pdbs() -> Option<(P, std::path::PathBuf, Option<std::path::PathBuf>)> {
     let mut command = Command::new(bald_executable());
     command.arg("--no-fork");
     let bald = link(command, "bld");
-    let lld = has("ld.lld").then(|| link(Command::new("ld.lld"), "lld"));
+    let lld = Some(link(reference_lld(Flavor::LdLld), "lld"));
     Some((t, bald, lld))
 }
 
@@ -1253,10 +1223,8 @@ fn pdb_contributions_cover_common_symbols_like_lld_link() {
     let bss = groups.iter().find(|g| g.starts_with(".bss ")).unwrap();
     let length: u32 = bss.split(' ').nth(3).unwrap().parse().unwrap();
     assert!(length >= 4 + 4 + 256, "{groups:?}");
-    if has("lld-link") {
-        let lld = link(Command::new("lld-link"), "lld");
-        assert_eq!(commons(&bald), commons(&lld));
-    }
+    let lld = link(reference_lld(Flavor::LldLink), "lld");
+    assert_eq!(commons(&bald), commons(&lld));
 }
 
 /// After each `S_SECTION`, the linker module has an `S_COFFGROUP` per name
@@ -1392,15 +1360,13 @@ fn force_turns_unresolved_and_duplicate_symbols_into_warnings() {
                 && warnings.contains("undefined symbol `missing_data`"),
             "{warnings}"
         );
-        if has("lld-link") {
-            let lld = t.path("unresolved-lld.exe");
-            run(Command::new("lld-link")
-                .args(["/entry:main", "/nodefaultlib", "/timestamp:0", force])
-                .arg(format!("/out:{}", lld.display()))
-                .arg(&undefined));
-            let code = |image: &Path| pe_section_bytes(image, b".text");
-            assert_eq!(code(&image), code(&lld));
-        }
+        let lld = t.path("unresolved-lld.exe");
+        run(reference_lld(Flavor::LldLink)
+            .args(["/entry:main", "/nodefaultlib", "/timestamp:0", force])
+            .arg(format!("/out:{}", lld.display()))
+            .arg(&undefined));
+        let code = |image: &Path| pe_section_bytes(image, b".text");
+        assert_eq!(code(&image), code(&lld));
     }
     // Unwind data naming a missing personality routine takes it at zero,
     // less the image base, as lld-link writes it.
@@ -1743,14 +1709,12 @@ fn include_discard_and_padding_options() {
     let text = pe_section_bytes(&padded, b".text");
     assert_eq!(&text[..16], &[0xcc; 16]);
     assert_eq!(text[16..32], pe_section_bytes(&plain, b".text")[..16]);
-    if has("lld-link") {
-        let lld = t.path("padded-lld.exe");
-        run(Command::new("lld-link")
-            .args(["/entry:main", "/nodefaultlib", "/functionpadmin:16"])
-            .arg(format!("/out:{}", lld.display()))
-            .arg(&hot));
-        assert_eq!(text[..32], pe_section_bytes(&lld, b".text")[..32]);
-    }
+    let lld = t.path("padded-lld.exe");
+    run(reference_lld(Flavor::LldLink)
+        .args(["/entry:main", "/nodefaultlib", "/functionpadmin:16"])
+        .arg(format!("/out:{}", lld.display()))
+        .arg(&hot));
+    assert_eq!(text[..32], pe_section_bytes(&lld, b".text")[..32]);
     // Objects not compiled for hot patching get no padding.
     let image = link(
         "not-hot.exe",
@@ -2145,22 +2109,20 @@ fn section_option_replaces_memory_attributes() {
         run(&mut command);
         assert_eq!(characteristics(&image, ".data"), data, "{attributes:?}");
         assert_eq!(characteristics(&image, ".text"), 0x6000_0020);
-        if has("lld-link") {
-            let reference = t.path("section_lld.exe");
-            let mut command = Command::new("lld-link");
-            command
-                .args(["/entry:main", "/subsystem:console", "/nodefaultlib"])
-                .arg(format!("/out:{}", reference.display()))
-                .arg(&object);
-            if let Some(attributes) = attributes {
-                command.arg(format!("/section:.data,{attributes}"));
-            }
-            run(&mut command);
-            assert_eq!(
-                characteristics(&reference, ".data"),
-                data,
-                "lld {attributes:?}"
-            );
+        let reference = t.path("section_lld.exe");
+        let mut command = reference_lld(Flavor::LldLink);
+        command
+            .args(["/entry:main", "/subsystem:console", "/nodefaultlib"])
+            .arg(format!("/out:{}", reference.display()))
+            .arg(&object);
+        if let Some(attributes) = attributes {
+            command.arg(format!("/section:.data,{attributes}"));
         }
+        run(&mut command);
+        assert_eq!(
+            characteristics(&reference, ".data"),
+            data,
+            "lld {attributes:?}"
+        );
     }
 }

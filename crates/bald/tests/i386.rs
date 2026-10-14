@@ -1285,7 +1285,7 @@ fn i386_pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libr
     );
 }
 
-/// `R_386_SIZE32` is the symbol's size (GNU ld; lld 18 has no i386 SIZE32),
+/// `R_386_SIZE32` is the symbol's size (GNU ld; lld 23 has no i386 SIZE32),
 /// a dynamic record of its own type when the loader binds the symbol. And
 /// `R_386_GOT32` without a base register (`movl foo@GOT, %eax`, non-PIC
 /// code) is the slot's absolute address, which a PIC image refuses, as lld

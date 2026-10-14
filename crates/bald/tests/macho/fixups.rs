@@ -6,8 +6,8 @@ use bald_test_support_macho::image::{
     read_at_vmaddr, section, segments, symbol_table,
 };
 use bald_test_support_macho::macho::{
-    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, have_arm64_clang, have_ld64,
-    have_tools, ld64, native_sdk, nm, nm_has, objdump, objdump_d, run, sym_addr,
+    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, have_arm64_clang, have_tools,
+    ld64, native_sdk, nm, nm_has, objdump, objdump_d, run, sym_addr,
 };
 use std::{path::PathBuf, process::Command};
 
@@ -1006,9 +1006,11 @@ fn segment_boundary_symbols_resolve_and_create_missing_segments() {
         bald_test_support_base::bald_executable().to_str().unwrap(),
         "b.dylib",
     ));
-    if have_ld64() {
-        assert_eq!(ours, check(&link(ld64(), "l.dylib")), "segment order");
-    }
+    assert_eq!(
+        ours,
+        check(&link(ld64().to_str().unwrap(), "l.dylib")),
+        "segment order"
+    );
     // __LINKEDIT's bounds are not known until it is written.
     let linkedit = t.cc(
         "linkedit.s",
@@ -1234,31 +1236,27 @@ fn aliases_inherit_definition_attributes() {
                         .iter()
                         .all(|symbol| symbol.n_type & 1 != 0)
                 );
-                if have_ld64() {
-                    let reference = t.path("reference.dylib");
-                    output_ok(
-                        Command::new(ld64())
-                            .args(&flags)
-                            .arg(&object)
-                            .arg("-o")
-                            .arg(&reference),
-                        "ld64 aliases",
+                let reference = t.path("reference.dylib");
+                output_ok(
+                    Command::new(ld64())
+                        .args(&flags)
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(&reference),
+                    "ld64 aliases",
+                );
+                let expected = objdump(&["--macho", "--exports-trie"], &reference);
+                for name in ["_alias", "_chain"] {
+                    let flags_for = |text: &str| {
+                        text.lines()
+                            .find(|line| line.split_whitespace().any(|word| word == name))
+                            .map(|line| (line.contains("weak_def"), line.contains("per-thread")))
+                    };
+                    assert_eq!(
+                        flags_for(&exports),
+                        flags_for(&expected),
+                        "{arch}/{label}: {expected}"
                     );
-                    let expected = objdump(&["--macho", "--exports-trie"], &reference);
-                    for name in ["_alias", "_chain"] {
-                        let flags_for = |text: &str| {
-                            text.lines()
-                                .find(|line| line.split_whitespace().any(|word| word == name))
-                                .map(|line| {
-                                    (line.contains("weak_def"), line.contains("per-thread"))
-                                })
-                        };
-                        assert_eq!(
-                            flags_for(&exports),
-                            flags_for(&expected),
-                            "{arch}/{label}: {expected}"
-                        );
-                    }
                 }
             }
         }
@@ -1550,20 +1548,18 @@ fn empty_dylib_export_commands_do_not_leak_symbol_table_definitions() {
                     "{arch}: chains={chains}, size={size}: {stderr}"
                 );
                 assert_eq!(std::fs::read(&output).unwrap(), b"existing output");
-                if have_ld64() {
-                    let control = Command::new(ld64())
-                        .args(flags)
-                        .arg("-o")
-                        .arg(t.path("llvm-user.dylib"))
-                        .args([&user, &library])
-                        .output()
-                        .unwrap();
-                    let stderr = String::from_utf8_lossy(&control.stderr);
-                    assert!(
-                        !control.status.success() && stderr.contains("undefined symbol: _hidden"),
-                        "LLVM: {stderr}"
-                    );
-                }
+                let control = Command::new(ld64())
+                    .args(flags)
+                    .arg("-o")
+                    .arg(t.path("llvm-user.dylib"))
+                    .args([&user, &library])
+                    .output()
+                    .unwrap();
+                let stderr = String::from_utf8_lossy(&control.stderr);
+                assert!(
+                    !control.status.success() && stderr.contains("undefined symbol: _hidden"),
+                    "LLVM: {stderr}"
+                );
             }
         }
     }

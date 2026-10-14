@@ -73,6 +73,9 @@ pub fn dbi_stream(
     put32(&mut out, 4, 19_990_903); // V70 DBI
     put32(&mut out, 8, 1); // age
     put16(&mut out, 12, extra.global_index); // globals stream
+    // Build 14.11 in the new version format (the high bit), as lld-link
+    // writes it.
+    put16(&mut out, 14, 0x8e0b);
     put16(&mut out, 16, extra.global_index + 1); // publics stream
     put16(&mut out, 20, extra.global_index + 2); // symbol-record stream
     put32(

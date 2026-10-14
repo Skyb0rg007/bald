@@ -10,6 +10,7 @@
 //! calls, thread-locals and gp-relative accesses — and checks what it
 //! prints.
 
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -146,7 +147,7 @@ impl R {
     fn lld_shared(&self, out: &str, obj: &Path) -> PathBuf {
         let so = self.path(out);
         assert!(
-            Command::new("ld.lld")
+            reference_lld(Flavor::LdLld)
                 .args(["-m", "elf64lriscv", "-shared", "-o"])
                 .arg(&so)
                 .arg(obj)
@@ -978,10 +979,6 @@ fn cc_pic(t: &R, name: &str, src: &str) -> PathBuf {
     )
 }
 
-fn lld_available() -> bool {
-    Command::new("ld.lld").arg("--version").output().is_ok()
-}
-
 #[test]
 fn pie_emits_relative_relocs() {
     // A PIE (ET_DYN, base 0) bakes link-time addresses into R_RISCV_64 data
@@ -1064,8 +1061,8 @@ fn dynamic_link_against_shared_library() {
     // through a GOT slot filled by a symbolic R_RISCV_64. Validate the PLT
     // encoding, the relocations, and that the call/GOT-load target the right
     // slots.
-    if !tools() || !lld_available() {
-        eprintln!("skipping: tools/lld unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = R::new();
@@ -1232,8 +1229,8 @@ fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
     // Non-PIC code builds an imported symbol's address with lui/addi, and the
     // linker owes it one out of the executable's own image: a canonical PLT
     // for a function, a copy relocation for data, as GNU ld emits.
-    if !tools() || !lld_available() {
-        eprintln!("skipping: tools/lld unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = R::new();

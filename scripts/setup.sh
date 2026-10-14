@@ -48,7 +48,8 @@ BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
 # --- apt packages ---------------------------------------------------------
 # Everything the test suite and benchmarks need beyond the base image:
 #   hyperfine        benchmark driver (scripts/bench*.sh)
-#   lld              lld-link reference for PE differential tests
+#   lld              ld.lld/wasm-ld for benchmarks and LLVM builds (the tests'
+#                    reference LLD is the pinned Rust toolchain's rust-lld)
 #   llvm             llvm-lib / llvm-dlltool for PE archive and import cases
 #   llvm-dev         LLVM headers/llvm-config for the native LTO helper below
 #   mingw-w64        Windows CRT + headers/import libs, so the PE backend can
@@ -177,23 +178,10 @@ rustup toolchain install --profile minimal "$WILD_TOOLCHAIN"
     cargo build --release --locked --bin wild )
 "$REF/wild/target/release/wild" --version | head -1
 
-# --- ld64.lld symlink (Mach-O flavor of LLD) ------------------------------
-# lld is a multiplexer selected by argv[0]; Ubuntu ships lld-NN but not the
-# ld64.lld alias, so the Mach-O differential test in tests/macho_core.rs
-# (dylib_is_consumable_by_ld64) silently skips without it. Symlink it so that
-# test runs. The ELF/binutils/clang/musl/static-glibc toolchains the rest of
-# the test suite and benchmarks use are already provided by the base image.
-if ! command -v ld64.lld >/dev/null 2>&1; then
-    LLD_BIN="$(command -v lld-18 || command -v lld || true)"
-    if [ -n "$LLD_BIN" ]; then
-        log "symlinking ld64.lld -> $LLD_BIN"
-        $SUDO ln -sf "$LLD_BIN" /usr/local/bin/ld64.lld
-        $SUDO ln -sf "$LLD_BIN" /usr/local/bin/ld64.lld-18
-    else
-        log "lld not found; Mach-O differential tests will skip"
-    fi
-fi
-command -v ld64.lld >/dev/null 2>&1 && ld64.lld --version | head -1 || true
+# --- reference LLD ---------------------------------------------------------
+# Tests compare against the pinned Rust toolchain's rust-lld in every flavor
+# (ld.lld, lld-link, wasm-ld, ld64.lld); show which release that is.
+"$(python3 "$ROOT/scripts/reference_lld.py" ld.lld)" --version | head -1
 
 # --- benchmark workloads + byte-identity references ------------------------
 # Everything the perf harness needs (workload objects, the mold self-link

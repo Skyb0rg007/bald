@@ -40,6 +40,7 @@ jobs:
       - name: Benchmark corpus and runtime contracts (no performance gate)
         run: |
           sudo apt-get install --no-install-recommends -y strace
+          # The lld arm is the pinned toolchain's wasm-ld (scripts/reference_lld.py).
           python3 scripts/prepare-wasm-benchmarks.py --directory "$RUNNER_TEMP/wasm-bench-core" \
             --bald "$PWD/target/ci-test/bald-wasm"
           python3 scripts/bench-wasm-scorecard.py \
@@ -48,9 +49,8 @@ jobs:
             --smoke
       - name: Differential links and runtime tests
         run: |
-          # The reference is the current wasm-ld: the pinned toolchain's rust-lld.
-          ln -s "$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld" "$RUNNER_TEMP/wasm-ld"
-          export WASM_LD="$RUNNER_TEMP/wasm-ld"
+          # The reference wasm-ld is the pinned toolchain's rust-lld, which
+          # test-wasm.py finds itself (scripts/reference_lld.py).
           python3 scripts/test-wasm.py target/ci-test/bald-wasm
           BALD_WASM_ARGS=--wasm python3 scripts/test-wasm.py target/ci-test/bald
           python3 scripts/test-wasm-relink.py target/ci-test/bald --seeds 8

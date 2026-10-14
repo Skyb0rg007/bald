@@ -22,6 +22,7 @@ import subprocess
 import bench_env
 import bench_exec
 import bench_stats
+from reference_lld import linker_version, reference_lld
 from script_support import sha256_file as digest
 
 
@@ -55,7 +56,7 @@ assert(#t==n); print(n,sum,t[1].k,t[n].k)
 """
 
 
-def compile_app(name, source, work, cc, env):
+def compile_app(name, source, work, cc, env, lld):
     directory = work / name
     directory.mkdir(parents=True, exist_ok=True)
     sources = ([source / 'sqlite3.c', source / 'shell.c'] if name == 'sqlite'
@@ -98,7 +99,7 @@ def compile_app(name, source, work, cc, env):
     merged = directory / 'startup.profdata'
     checked([str(Path(cc).with_name('llvm-profdata')), 'merge', *profiles, '-o', merged], env, work)
     reference = directory / 'reference'
-    checked([cc, '--ld-path=' + str(Path(cc).with_name('ld.lld')), *objects['plain'],
+    checked([cc, '--ld-path=' + str(lld), *objects['plain'],
              '-Wl,--gc-sections', '-lm', '-ldl', '-pthread', '-o', reference], env, work)
     expected = {key: checked([reference, *args], env, work) for key, args in workloads.items()}
     return dict(directory=directory, objects=objects['plain'], profile=merged,
@@ -138,16 +139,21 @@ def main():
     parser.add_argument('--startup-rounds', type=int, default=160)
     parser.add_argument('--compute-rounds', type=int, default=32)
     parser.add_argument('--perf-rounds', type=int, default=0)
+    parser.add_argument('--reference-lld', default=None,
+                        help='ld.lld linking the reference outputs (default: the pinned '
+                        'toolchain\'s, scripts/reference_lld.py)')
     args = parser.parse_args()
     work = args.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
     bald = args.bald.resolve()
     cc = str(Path(args.clang).absolute())
+    lld = args.reference_lld or reference_lld('ld.lld')
     env = bench_env.controlled_environment()
     link_cpus = list(range(args.cpu, args.cpu+8))
     os.sched_setaffinity(0, link_cpus)
     result = {'commit': checked(['git', 'rev-parse', 'HEAD'], env, Path.cwd()).strip(),
               'bald_sha256': digest(bald), 'clang': checked([cc, '--version'], env, work),
+              'reference_lld': {'path': str(lld), 'version': linker_version(lld)},
               'python': platform.python_version(), 'host': platform.platform(), 'cpuinfo': Path('/proc/cpuinfo').read_text().split('\n\n')[0],
               'harness_sha256': digest(__file__), 'arguments': {k: str(v) if isinstance(v, Path) else v for k,v in vars(args).items()},
               'link_cpus': link_cpus, 'runtime_cpu': args.cpu,
@@ -158,7 +164,7 @@ def main():
     apps = {}
     for name, source in [('sqlite', args.sqlite_source.resolve()), ('lua', args.lua_source.resolve())]:
         print(f'Preparing {name}', flush=True)
-        apps[name] = compile_app(name, source, work, cc, env)
+        apps[name] = compile_app(name, source, work, cc, env, lld)
     for name, app in apps.items():
         profile_flags = ['--bp-startup-sort=function', '--irpgo-profile=' + str(app['profile'])]
         options = {'baseline': [], 'startup': profile_flags,

@@ -1,6 +1,7 @@
 //! Windows PE/COFF archive and COMDAT tests.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{
     P, assert_runs_42, assert_windows_exit, bald, contains_bytes, file_has_u64, has, header_field,
     hex, lld_link, pe_command, pe_data_directory, pe_has_section, pe_section, pe_section_bytes,
@@ -43,7 +44,7 @@ fn defaultlib_primary_definition_replaces_a_previous_fallback() {
             }
         );
         let object = t.cc("root.c", &source);
-        for linker in [bald_executable(), PathBuf::from("lld-link")] {
+        for linker in [bald_executable(), reference_lld_path(Flavor::LldLink)] {
             let image = t.path("result.exe");
             run(Command::new(linker)
                 .env("LIB", "")
@@ -221,7 +222,7 @@ fn defaultlib_reuses_an_explicit_archive_outside_the_search_path() {
     let implementation = t.cc("answer.c", "int answer(void) { return 42; }");
     std::fs::create_dir(t.path("private")).unwrap();
     let library = t.llvm_ar("private/python311.lib", &[&implementation]);
-    for linker in [bald_executable(), PathBuf::from("lld-link")] {
+    for linker in [bald_executable(), reference_lld_path(Flavor::LldLink)] {
         let image = t.path("default.exe");
         run(Command::new(linker)
             .env("LIB", "")
@@ -250,7 +251,7 @@ fn bigobj_archive_and_wide_associative_comdat_sections_link() {
     assert_eq!(&bytes[..6], &[0, 0, 255, 255, 2, 0]);
     let library = t.llvm_ar("big.lib", &[&obj]);
     for input in [&obj, &library] {
-        for linker in [bald_executable(), PathBuf::from("lld-link")] {
+        for linker in [bald_executable(), reference_lld_path(Flavor::LldLink)] {
             let image = t.path("big.exe");
             run(Command::new(linker)
                 .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/OPT:REF,ICF"])
@@ -267,7 +268,7 @@ fn bigobj_archive_and_wide_associative_comdat_sections_link() {
 /// or unwinding cannot find a function's unwind info.
 #[test]
 fn exception_directory_is_registered_and_sorted() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -320,7 +321,7 @@ int mainCRTStartup(void){ return a(3) + b(2); }
 /// Only static-library members that define a referenced symbol are pulled.
 #[test]
 fn static_archive_members_are_pulled_lazily() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -359,7 +360,7 @@ fn static_archive_members_are_pulled_lazily() {
 /// relocation; directives in a pulled member can force further members.
 #[test]
 fn include_directives_force_transitive_archive_members() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -428,7 +429,7 @@ int missing_entry(void){ return 0; }
 /// live without any relocation.
 #[test]
 fn include_directive_keeps_an_unreferenced_import() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -460,7 +461,7 @@ int mainCRTStartup(void){ return 0; }
 /// The entry point is a link root, so it may live only in a static library.
 #[test]
 fn archive_entry_symbol_is_pulled_without_an_eager_reference() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -484,8 +485,8 @@ fn archive_entry_symbol_is_pulled_without_an_eager_reference() {
 /// drops the other's .pdata/.xdata), matching lld-link's .text.
 #[test]
 fn comdat_sections_are_deduplicated() {
-    if !tools() || !has("lld-link") {
-        eprintln!("skipping: tools or lld-link unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = P::new();
@@ -513,8 +514,8 @@ fn comdat_sections_are_deduplicated() {
 /// is exact: bald and LLD agree on accepted and rejected pairs.
 #[test]
 fn comdat_selection_constraints_match_lld() {
-    if !tools() || !has("lld-link") {
-        eprintln!("skipping: tools or lld-link unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = P::new();
@@ -602,8 +603,8 @@ fn comdat_selection_constraints_match_lld() {
 /// together with its associative sections.
 #[test]
 fn largest_comdat_and_associates_are_order_independent() {
-    if !tools() || !has("lld-link") {
-        eprintln!("skipping: tools or lld-link unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = P::new();
@@ -695,8 +696,8 @@ large_marker:
 /// Import-free images have no import directory, IAT or synthetic `.idata`.
 #[test]
 fn import_free_images_omit_import_sections_and_directories() {
-    if !tools() || !has("lld-link") {
-        eprintln!("skipping: tools or lld-link unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = P::new();
@@ -1056,9 +1057,7 @@ fn a_weak_alias_keeps_archive_definitions_out_unless_queued_first() {
             .arg(format!("/out:{}", image.display()))
             .args(order));
         let mut images = vec![image];
-        if has("lld-link") {
-            images.push(t.link_lld("weak_alias_lld.exe", "entry", &order));
-        }
+        images.push(t.link_lld("weak_alias_lld.exe", "entry", &order));
         for image in images {
             assert_eq!(
                 contains_bytes(&pe_section_bytes(&image, b".text"), &marker),

@@ -1,8 +1,8 @@
 //! Windows PE/COFF import and extended-relocation tests.
 
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_runs_42, bald, has, hex, pe_data_directory, read_u32, readobj,
-    run, run_err, tools,
+    P, assert_exit_in_prefix, assert_runs_42, bald, hex, pe_data_directory, read_u32, readobj, run,
+    run_err, tools,
 };
 use std::path::PathBuf;
 use std::process::Command;
@@ -26,7 +26,7 @@ fn gnu_dlltool() -> Option<&'static str> {
 }
 
 fn gnu_dlltool_available() -> bool {
-    tools() && gnu_dlltool().is_some() && has("lld-link")
+    tools() && gnu_dlltool().is_some()
 }
 
 /// A GNU (traditional, non-short-import) kernel32 import library exporting
@@ -50,7 +50,7 @@ fn gnu_kernel32_import_lib(t: &P, stem: &str) -> PathBuf {
 #[test]
 fn traditional_mingw_import_library_builds_a_loadable_table() {
     if !gnu_dlltool_available() {
-        eprintln!("skipping: GNU dlltool, LLVM tools, or lld-link unavailable");
+        eprintln!("skipping: GNU dlltool or LLVM tools unavailable");
         return;
     }
     let t = P::new();
@@ -88,7 +88,7 @@ fn traditional_mingw_import_library_builds_a_loadable_table() {
 #[test]
 fn traditional_and_short_import_libraries_share_one_table() {
     if !gnu_dlltool_available() {
-        eprintln!("skipping: GNU dlltool, LLVM tools, or lld-link unavailable");
+        eprintln!("skipping: GNU dlltool or LLVM tools unavailable");
         return;
     }
     let t = P::new();
@@ -182,11 +182,9 @@ void mainCRTStartup(void){ ExitProcess(42); }
     );
 
     // Differential: lld-link produces the same import for the same inputs.
-    if has("lld-link") {
-        let lld = t.link_lld("a_lld.exe", "mainCRTStartup", &[&o, &lib]);
-        let limp = readobj(&["--coff-imports"], &lld);
-        assert!(limp.contains("ExitProcess"), "lld import differs");
-    }
+    let lld = t.link_lld("a_lld.exe", "mainCRTStartup", &[&o, &lib]);
+    let limp = readobj(&["--coff-imports"], &lld);
+    assert!(limp.contains("ExitProcess"), "lld import differs");
 }
 
 /// COFF uses a synthetic first relocation to extend the 16-bit section count.
@@ -194,7 +192,7 @@ void mainCRTStartup(void){ ExitProcess(42); }
 /// during parsing instead of truncating, over-allocating, or indexing past EOF.
 #[test]
 fn extended_coff_relocation_counts_are_supported_and_validated() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }

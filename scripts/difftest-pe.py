@@ -31,9 +31,12 @@ comparison fail, which is the check that this is testing anything at all.
 
 Usage: difftest-pe.py [iterations] [--seed N] [--bald PATH] [--keep] [--no-wine]
 
-Skips loudly without clang's MSVC target or lld-link.
+Skips loudly without clang's MSVC target. The reference is the pinned
+toolchain's lld-link (scripts/reference_lld.py).
 """
 import hashlib, os, random, re, shutil, struct, subprocess, sys, tempfile
+
+from reference_lld import reference_lld
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.path.join(ROOT, "target", "release", "bald" + (".exe" if os.name == "nt" else ""))
@@ -512,7 +515,7 @@ def make_semantic_cases(root, have):
         fixture_dll = os.path.join(d, "fixture.dll")
         fixture_lib = os.path.join(d, "fixture.lib")
         r = subprocess.run([
-            "lld-link", "/dll", "/noentry", "/nodefaultlib",
+            reference_lld("lld-link"), "/dll", "/noentry", "/nodefaultlib",
             f"/out:{fixture_dll}", f"/implib:{fixture_lib}", fixture_obj], capture_output=True)
         if r.returncode != 0:
             raise RuntimeError("lld-link could not build fixture DLL: "
@@ -544,7 +547,7 @@ def run_semantic_case(case, bald, runner, wine_env):
     bald_exe, lld_exe = os.path.join(d, "bald.exe"), os.path.join(d, "lld.exe")
     rb = subprocess.run([bald, "--no-fork", "-e", "mainCRTStartup", "-o", bald_exe, *inputs],
                         capture_output=True)
-    rl = subprocess.run(["lld-link", "/entry:mainCRTStartup", "/subsystem:console",
+    rl = subprocess.run([reference_lld("lld-link"), "/entry:mainCRTStartup", "/subsystem:console",
                          "/nodefaultlib", "/opt:noref", f"/out:{lld_exe}", *inputs],
                         capture_output=True)
     bad = []
@@ -589,8 +592,8 @@ def main():
     probe = subprocess.run(["clang", f"--target={TARGET}", "-c", "-x", "c", "-",
                             "-o", os.devnull], input=b"int f(void){return 0;}",
                            capture_output=True)
-    if not have("lld-link") or probe.returncode != 0:
-        print("skipping: needs clang with the MSVC target and lld-link")
+    if probe.returncode != 0:
+        print("skipping: needs clang with the MSVC target")
         print("skipping: this is a loud skip, not a pass: no PE links were compared")
         return 0
 
@@ -663,7 +666,7 @@ def main():
         # COMDAT and the two .text sections legitimately differ in size. This is
         # the PE analogue of Mach-O's -ignore_optimization_hints: turn off the
         # optimisation bald has not implemented, or compare nothing useful.
-        rl = subprocess.run(["lld-link", "/entry:mainCRTStartup", "/subsystem:console",
+        rl = subprocess.run([reference_lld("lld-link"), "/entry:mainCRTStartup", "/subsystem:console",
                              "/nodefaultlib", "/opt:noref", f"/out:{le}"] + link_inputs,
                             capture_output=True)
         if rl.returncode != 0:

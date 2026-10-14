@@ -209,7 +209,10 @@ pub fn parse(
                 opts.map = None;
             }
             "--wrap" | "-wrap" => {
-                opts.wrap.insert(value()?.to_owned());
+                let name = value()?;
+                if opts.wrap.insert(name.to_owned()) {
+                    opts.wrap_order.push(name.to_owned());
+                }
             }
             "--trace" | "-t" => opts.trace = true,
             "--time" => opts.time = true,

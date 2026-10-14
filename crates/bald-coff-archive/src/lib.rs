@@ -7,6 +7,8 @@ use bald_binary_read::FixedRecord;
 const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
 const IMAGE_FILE_MACHINE_I386: u16 = 0x14C;
+const IMAGE_FILE_MACHINE_ARM64EC: u16 = 0xA641;
+const IMAGE_FILE_MACHINE_ARM64X: u16 = 0xA64E;
 
 pub fn is_archive(data: &[u8]) -> bool {
     data.starts_with(ARCHIVE_MAGIC) || data.starts_with(THIN_MAGIC)
@@ -99,6 +101,11 @@ impl<'a> Archive<'a> {
             } else if name == "//" {
                 long_names = body;
                 Member::Meta
+            } else if name == "/<ECSYMBOLS>/" {
+                // An ARM64X library's index of its ARM64EC symbols. Bald
+                // links no ARM64EC image, so it reads only the native index,
+                // as lld-link does for an ARM64 image.
+                Member::Meta
             } else if external {
                 let path = if let Some(offset) = name.strip_prefix('/') {
                     let offset: usize = offset
@@ -124,11 +131,20 @@ impl<'a> Archive<'a> {
                     prefix.u16_le::<0>() == 0 && prefix.u16_le::<2>() == 0xffff
                 })
             {
-                // Validate every member eagerly, but retain the borrowed
-                // record and allocate its strings only if archive extraction
-                // actually selects it.
-                parse_short_import_ref(body)?;
-                Member::Import(body)
+                if matches!(
+                    FixedRecord::<8>::at(body, 0).map(|header| header.u16_le::<6>()),
+                    Some(IMAGE_FILE_MACHINE_ARM64EC | IMAGE_FILE_MACHINE_ARM64X)
+                ) {
+                    // An ARM64X library's ARM64EC import, which only the
+                    // ARM64EC index names.
+                    Member::Meta
+                } else {
+                    // Validate every member eagerly, but retain the borrowed
+                    // record and allocate its strings only if archive
+                    // extraction actually selects it.
+                    parse_short_import_ref(body)?;
+                    Member::Import(body)
+                }
             } else {
                 Member::Coff(body)
             };

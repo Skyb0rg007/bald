@@ -134,10 +134,13 @@ fn lex_line(source: &str, line_number: usize, line: &str) -> Result<Vec<Token>> 
     Ok(tokens)
 }
 
+/// Whether `token` is `keyword`. Statement keywords are case sensitive in
+/// MSVC's, LLVM's and GNU's grammars: `name` or `data` in an EXPORTS block
+/// is an export.
 fn is_keyword(token: &Token, keyword: &str) -> bool {
     token
         .word()
-        .is_some_and(|(word, quoted)| !quoted && word.eq_ignore_ascii_case(keyword))
+        .is_some_and(|(word, quoted)| !quoted && word == keyword)
 }
 
 fn parse_number(source: &str, line: usize, what: &str, text: &str) -> Result<u64> {
@@ -245,6 +248,13 @@ fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
                 "{source}:{line}: unsupported export attribute `{option}`"
             )));
         }
+        // `@ 7`, the ordinal apart from its `@`, is `@7`.
+        let spaced = match (option, tokens.get(at + 1).and_then(Token::word)) {
+            ("@", Some((number, false))) => Some(format!("@{number}")),
+            _ => None,
+        };
+        let option = spaced.as_deref().unwrap_or(option);
+        at += usize::from(spaced.is_some());
         if let Some(number) = option.strip_prefix('@') {
             let parsed = number
                 .parse::<u16>()
@@ -492,6 +502,9 @@ mod tests {
         let parsed =
             parse_module_definition("api.def", "\u{feff}EXPORTS answer @1\n".as_bytes()).unwrap();
         assert_eq!(parsed.exports, ["answer,@1"]);
+        // As lld-link reads it, an ordinal may stand apart from its `@`.
+        let parsed = parse_module_definition("api.def", b"EXPORTS\nanswer @ 2 NONAME\n").unwrap();
+        assert_eq!(parsed.exports, ["answer,@2,NONAME"]);
         assert_eq!(
             parse_module_definition("api.def", b"STACKSIZE 4096\n")
                 .unwrap()
@@ -529,6 +542,22 @@ mod tests {
         assert_eq!(parsed.stack, Some((4096, Some(512))));
         assert_eq!(parsed.exports, ["answer,@1"]);
         assert_eq!(parsed.directives, ["/section:.data,RW"]);
+    }
+
+    #[test]
+    fn statement_keywords_are_case_sensitive() {
+        let parsed = parse_module_definition(
+            "names.def",
+            b"LIBRARY api\nEXPORTS\n  data\n  version\n  name\n  Code\n  library\n  exports @7\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.name.as_deref(), Some("api"));
+        assert_eq!(
+            parsed.exports,
+            ["data", "version", "name", "Code", "library", "exports,@7"]
+        );
+        assert_eq!(parsed.image_version, None);
+        assert!(parse_module_definition("names.def", b"library api\n").is_err());
     }
 
     #[test]

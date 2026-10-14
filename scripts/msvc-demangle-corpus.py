@@ -21,7 +21,7 @@ lines with mangled names, and once with the default /demangle.
         requires the same maps: Bald must demangle or reject a malformed name
         exactly as lld-link does.
 
-Options: --lld-link (default `lld-link`), --llvm-mc and --llvm-nm (default
+Options: --lld-link (default the pinned toolchain's, scripts/reference_lld.py), --llvm-mc and --llvm-nm (default
 the LLVM 18 tools), --corpus (default the committed corpus).
 """
 
@@ -31,6 +31,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from reference_lld import reference_lld
 
 ROOT = Path(__file__).resolve().parent.parent
 CORPUS = ROOT / "crates/bald-msvc-demangle/tests/data/lld-link-23.1.1.tsv.zst"
@@ -178,7 +180,8 @@ def fuzz(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--lld-link", default="lld-link")
+    parser.add_argument("--lld-link", default=None,
+                        help="lld-link to compare with (default: the reference, scripts/reference_lld.py)")
     parser.add_argument("--llvm-mc", default=str(LLVM_BIN / "llvm-mc"))
     parser.add_argument("--llvm-nm", default=str(LLVM_BIN / "llvm-nm"))
     parser.add_argument("--corpus", default=str(CORPUS))
@@ -193,6 +196,7 @@ def main():
     fuzz_parser.add_argument("-n", "--count", type=int, default=20000)
     fuzz_parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
+    args.lld_link = args.lld_link or reference_lld("lld-link")
     if args.command == "generate":
         generate(args)
     elif not {"check": check, "fuzz": fuzz}[args.command](args):

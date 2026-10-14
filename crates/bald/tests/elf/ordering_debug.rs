@@ -8,6 +8,7 @@ use bald_test_support_dynamic::driver::{assert_success, with_bald};
 use bald_test_support_elf::elf_fixtures::PLAIN;
 use bald_test_support_elf::elf_metadata::crc32;
 use bald_test_support_elf::elf_script::symbol_value;
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::{
     path::Path,
     process::Command,
@@ -214,8 +215,9 @@ fn sized_functions(sizes: &[u32]) -> TestDir {
     t
 }
 
-/// Both of lld's algorithms give lld's order, ties and self-calls included
-/// (orders taken from ld.lld 18).
+/// Both of lld's algorithms give lld's order, ties and self-calls included:
+/// the written orders are ld.lld's (18.1.3 and 23.1.1 agree), and the
+/// reference ld.lld must still produce them.
 #[test]
 fn call_graph_profile_sort_algorithms_match_lld() {
     if !elf_x86_64_host() {
@@ -236,14 +238,31 @@ fn call_graph_profile_sort_algorithms_match_lld() {
     ] {
         let exe = t.link_ok(&[&graph, &format!("--call-graph-profile-sort={algorithm}")]);
         assert_eq!(text_symbol_order(&exe).join(" "), expected, "{algorithm}");
+        let lld = t.path("lld");
+        output_ok(
+            reference_lld(Flavor::LdLld)
+                .args([
+                    graph.as_str(),
+                    &format!("--call-graph-profile-sort={algorithm}"),
+                    "-o",
+                ])
+                .arg(&lld)
+                .args(&t.objects),
+            "ld.lld",
+        );
+        assert_eq!(
+            text_symbol_order(&lld).join(" "),
+            expected,
+            "lld {algorithm}"
+        );
     }
 }
 
 /// Random call graphs give ld.lld's order under both algorithms.
 #[test]
 fn call_graph_profile_sort_agrees_with_lld_on_random_graphs() {
-    if !elf_x86_64_host() || Command::new("ld.lld").arg("--version").output().is_err() {
-        eprintln!("skipping: needs x86-64 and ld.lld");
+    if !elf_x86_64_host() {
+        eprintln!("skipping: needs x86-64");
         return;
     }
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
@@ -273,7 +292,7 @@ fn call_graph_profile_sort_agrees_with_lld_on_random_graphs() {
             let ours = text_symbol_order(&t.link_ok(&[&graph_arg, &algorithm]));
             let lld = t.path("lld");
             output_ok(
-                Command::new("ld.lld")
+                reference_lld(Flavor::LdLld)
                     .args([graph_arg.as_str(), algorithm.as_str(), "-o"])
                     .arg(&lld)
                     .args(&t.objects),

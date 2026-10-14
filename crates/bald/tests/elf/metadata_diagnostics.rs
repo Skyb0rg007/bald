@@ -9,6 +9,7 @@ use bald_test_support_elf::elf_fixtures::PLAIN;
 use bald_test_support_elf::elf_harness::{assert_success, driver, write_file, x86_64_host};
 use bald_test_support_elf::elf_metadata::static_symbol_names;
 use bald_test_support_elf::elf_script::{section_table, symbol_value, system_ld};
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::{
     path::Path,
     process::{Command, Output},
@@ -894,8 +895,12 @@ fn dependent_libraries_are_added_on_the_two_stage_route() {
 #[test]
 fn no_documented_option_of_another_linker_is_an_unknown_flag() {
     let mut checked = 0;
-    for linker in ["ld", "ld.gold", "ld.lld"] {
-        let Ok(help) = Command::new(linker).arg("--help").output() else {
+    for (linker, mut command) in [
+        ("ld", Command::new("ld")),
+        ("ld.gold", Command::new("ld.gold")),
+        ("ld.lld", reference_lld(Flavor::LdLld)),
+    ] {
+        let Ok(help) = command.arg("--help").output() else {
             eprintln!("note: {linker} not installed, its options not checked");
             continue;
         };
@@ -965,7 +970,7 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
         ("--lto-partitions=x", "number expected, but got 'x'"),
         ("--lto-partitions=0", "number of threads must be > 0"),
         ("--thinlto-jobs=x", "invalid job count: x"),
-        // lld 18 reads both counts in radix 10.
+        // ld.lld reads both counts in radix 10.
         ("--thinlto-jobs=0x10", "invalid job count: 0x10"),
         ("--lto-partitions=0x10", "number expected, but got '0x10'"),
         ("--thinlto-cache-policy=x", "Unknown key: 'x'"),

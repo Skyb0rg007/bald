@@ -1,3 +1,4 @@
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -135,9 +136,9 @@ pub fn bald_as_lld_link(dir: &Path) -> Command {
     command
 }
 
-/// A freestanding console `lld-link` invocation, ready for inputs and flags.
+/// A freestanding console invocation of the reference `lld-link`, ready for inputs and flags.
 pub fn lld_link(entry: &str, out: &Path) -> Command {
-    let mut command = Command::new("lld-link");
+    let mut command = reference_lld(Flavor::LldLink);
     command
         .arg(format!("/entry:{entry}"))
         .args(["/subsystem:console", "/nodefaultlib"])

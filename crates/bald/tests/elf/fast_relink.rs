@@ -1531,11 +1531,6 @@ fn lto_relink_never_takes_the_null_path() {
         eprintln!("skipping: glibc static or LLVMgold not installed");
         return;
     }
-    // clang rejects the -fuse-ld=lld below when lld is not installed.
-    if Command::new("ld.lld").arg("--version").output().is_err() {
-        eprintln!("skipping: tools/lld unavailable");
-        return;
-    }
     let t = TestDir::new();
     let src = write_file(
         &t,
@@ -1555,7 +1550,6 @@ fn lto_relink_never_takes_the_null_path() {
     let link = || {
         output_ok(
             driver(&t, "clang")
-                .args(["-fuse-ld=lld"]) // ignored: -B wins; keeps clang from probing
                 .args(["-flto", "-no-pie", "-o"])
                 .arg(&exe)
                 .arg(&obj)
@@ -1567,6 +1561,7 @@ fn lto_relink_never_takes_the_null_path() {
     assert_eq!(run(&exe).status.code(), Some(42));
     let second = link();
     let err = String::from_utf8_lossy(&second.stderr);
+    assert!(err.contains("bald:"), "bald did not link:\n{err}");
     assert!(!err.contains("null-link"), "LTO relink null-linked:\n{err}");
     assert_eq!(run(&exe).status.code(), Some(42));
 }

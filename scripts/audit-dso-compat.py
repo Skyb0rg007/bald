@@ -17,6 +17,8 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 
+from reference_lld import reference_lld
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BALD = os.path.join(ROOT, "target", "release", "bald")
@@ -450,7 +452,7 @@ def output_signature(path):
 
 def link_one(linker, bald, case_dir, start):
     output = os.path.join(case_dir, linker + ".out")
-    binary = {"gnu": "ld.bfd", "lld": "ld.lld", "bald": bald}[linker]
+    binary = {"gnu": "ld.bfd", "lld": reference_lld("ld.lld"), "bald": bald}[linker]
     try:
         result = run(
             [
@@ -494,8 +496,8 @@ def main():
     args = parser.parse_args()
     if not os.path.isfile(args.bald):
         parser.error(f"Bald binary not found: {args.bald}")
-    if shutil.which("ld.bfd") is None or shutil.which("ld.lld") is None:
-        parser.error("both ld.bfd and ld.lld are required")
+    if shutil.which("ld.bfd") is None:
+        parser.error("ld.bfd is required")
     work = tempfile.mkdtemp(prefix="bald-dso-audit-")
     try:
         build_seed(work)

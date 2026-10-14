@@ -1,3 +1,4 @@
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -377,16 +378,9 @@ pub fn exports_text(exe: &Path) -> String {
     objdump(&["--macho", "--exports-trie"], exe)
 }
 
-pub fn have_ld64() -> bool {
-    available("ld64.lld-18") || available("ld64.lld")
-}
-
-pub fn ld64() -> &'static str {
-    if available("ld64.lld-18") {
-        "ld64.lld-18"
-    } else {
-        "ld64.lld"
-    }
+/// The reference `ld64.lld`: the pinned toolchain's LLD.
+pub fn ld64() -> PathBuf {
+    reference_lld_path(Flavor::Ld64Lld)
 }
 
 /// `llvm-objdump args path`, stdout as text.

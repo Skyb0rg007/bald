@@ -1,4 +1,5 @@
 use super::*;
+use bald_test_support_lld::{Flavor, reference_lld_path};
 
 #[test]
 fn shared_gc_keeps_exported_definitions_live() {
@@ -411,12 +412,10 @@ fn a_dropped_as_needed_library_exports_nothing_under_gnu_ld() {
                 "ld.bfd {inputs:?}"
             );
         }
-        if installed("ld.lld") {
-            assert_eq!(
-                exported(Path::new("ld.lld"), inputs),
-                *lld,
-                "real {inputs:?}"
-            );
-        }
+        assert_eq!(
+            exported(&reference_lld_path(Flavor::LdLld), inputs),
+            *lld,
+            "real {inputs:?}"
+        );
     }
 }

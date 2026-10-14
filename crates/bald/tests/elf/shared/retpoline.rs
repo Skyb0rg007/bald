@@ -2,6 +2,7 @@
 //! through a retpoline instead of an indirect `jmp`.
 
 use super::*;
+use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 
 const CALLS: &str = ".text\n.globl call_all\n.type call_all, @function\ncall_all:\n \
     call lib_a@PLT\n call lib_b@PLT\n call lib_c@PLT\n ret\n";
@@ -15,10 +16,6 @@ const PINNED: &str = "SECTIONS {\n . = 0x1000;\n .interp : { *(.interp) }\n \
     .rel.dyn : { *(.rel.dyn) }\n .rel.plt : { *(.rel.plt) }\n . = 0x10000;\n \
     .plt : { *(.plt) }\n .text : { *(.text) }\n . = 0x30000;\n .got.plt : { *(.got.plt) }\n \
     .dynamic : { *(.dynamic) }\n .got : { *(.got) }\n}\n";
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok()
-}
 
 /// The bytes of section `name` of `image`, located by `readelf -SW`.
 fn section_bytes(image: &Path, name: &str) -> Option<Vec<u8>> {
@@ -42,11 +39,11 @@ fn disassemble(image: &Path, section: &str) -> String {
 }
 
 /// x86-64's lazy and `-z now` forms and i386's PIC and absolute ones are
-/// ld.lld 18's byte for byte, `.got.plt`'s lazy slots included.
+/// the reference ld.lld's byte for byte, `.got.plt`'s lazy slots included.
 #[test]
 fn retpoline_plts_match_lld() {
-    if !elf_x86_64_host() || !have("ld.lld") {
-        eprintln!("skipping: needs an x86-64 host and ld.lld");
+    if !elf_x86_64_host() {
+        eprintln!("skipping: needs an x86-64 host");
         return;
     }
     let mut t = TestDir::new();
@@ -63,7 +60,7 @@ fn retpoline_plts_match_lld() {
             "elf_x86_64"
         };
         checked(
-            Command::new("ld.lld")
+            reference_lld(Flavor::LdLld)
                 .args(["-m", emulation, "-shared", "-soname", "libcallees.so", "-o"])
                 .args([&library, &callees]),
         );
@@ -76,7 +73,7 @@ fn retpoline_plts_match_lld() {
             ("-no-pie", true),
         ] {
             let mut images = Vec::new();
-            for linker in [bald_executable(), PathBuf::from("ld.lld")] {
+            for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
                 let image = t.path(&format!("out{bits}{kind}{now}{}", images.len()));
                 let mut command = Command::new(linker);
                 command.args([

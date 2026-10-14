@@ -4,10 +4,8 @@ use bald_test_support_base::elf_tools::{
     AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr,
 };
 use bald_test_support_elf::aarch64::{A, objdump, tools};
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use bald_test_support_lld::{Flavor, reference_lld};
+use std::path::{Path, PathBuf};
 
 /// Compile with an explicit TLS model (initial-exec forces the GOT sequence
 /// even for module-local thread-locals).
@@ -29,7 +27,7 @@ fn cc_tls(t: &A, name: &str, src: &str, model: &str, pic: &str) -> PathBuf {
 fn lld_shared(t: &A, obj: &Path, soname: &str) -> PathBuf {
     let so = t.path(soname);
     assert!(
-        Command::new("ld.lld")
+        reference_lld(Flavor::LdLld)
             .args(["-m", "aarch64linux", "-shared", "-o"])
             .arg(&so)
             .arg(obj)
@@ -187,8 +185,8 @@ fn tls_imported_from_shared_library() {
     // cannot be resolved at link time: the loader fills the GOT slot via a
     // symbolic R_AARCH64_TLS_TPREL64 dynamic relocation. Verify the reloc and
     // the DT_NEEDED. (The DSO is built with lld; bald linking the client.)
-    if !tools() || Command::new("ld.lld").arg("--version").output().is_err() {
-        eprintln!("skipping: tools/lld unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = A::new();
@@ -298,8 +296,8 @@ fn tls_general_dynamic_relaxes_to_initial_exec() {
     // the symbol's TP offset from a GOT slot the loader fills via
     // R_AARCH64_TLS_TPREL64. Verify the ADD/CALL slots became nops and the
     // dynamic relocation is present.
-    if !tools() || Command::new("ld.lld").arg("--version").output().is_err() {
-        eprintln!("skipping: tools/lld unavailable");
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = A::new();

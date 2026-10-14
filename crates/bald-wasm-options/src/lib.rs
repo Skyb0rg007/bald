@@ -34,6 +34,9 @@ pub struct Options {
     pub pie: bool,
     pub symbolic: bool,
     pub wrap: BTreeSet<String>,
+    /// The `--wrap` names in command-line order, without repeats: wasm-ld
+    /// adds their symbols, so extracts archive members, in this order.
+    pub wrap_order: Vec<String>,
     pub check_features: bool,
     pub features: Option<BTreeSet<String>>,
     pub extra_features: BTreeSet<String>,
@@ -149,6 +152,7 @@ impl Default for Options {
             pie: false,
             symbolic: false,
             wrap: Default::default(),
+            wrap_order: Vec::new(),
             check_features: true,
             features: None,
             extra_features: Default::default(),

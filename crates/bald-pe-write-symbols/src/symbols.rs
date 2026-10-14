@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use bald_pe_names::names::NameMap;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
@@ -27,14 +27,16 @@ pub struct SymbolPlan<'a> {
     pub common_spans: Vec<(u64, u64)>,
 }
 
+/// `one_hop_alternates`: apply `/ALTERNATENAME` as lld-link does (see
+/// [`one_hop_alternate_names`]) rather than following every chain.
 pub fn plan<'a>(
     objects: &'a [CoffObject<'a>],
     sections: &mut SectionPlan<'a>,
+    one_hop_alternates: bool,
 ) -> Result<SymbolPlan<'a>> {
     let (mut defined, references_ctor_list, references_dtor_list) =
         collect_definitions(objects, &sections.placements);
-    let directive_aliases = bald_coff::alternate_names(objects)?;
-    let alternate_by_source = directive_aliases.iter().copied().collect();
+    let mut directive_aliases = bald_coff::alternate_names(objects)?;
     let weak_aliases = collect_weak_aliases(objects)?;
     let mut coff_weak_by_source = FxHashMap::default();
     for &(source, fallback) in &weak_aliases {
@@ -61,6 +63,15 @@ pub fn plan<'a>(
         .flatten();
     let (common_place, common_out, common_spans) =
         allocate_commons(objects, sections, &mut defined)?;
+    if one_hop_alternates {
+        one_hop_alternate_names(
+            objects,
+            &mut directive_aliases,
+            &defined,
+            &coff_weak_by_source,
+        );
+    }
+    let alternate_by_source = directive_aliases.iter().copied().collect();
 
     Ok(SymbolPlan {
         defined,
@@ -112,6 +123,66 @@ fn collect_definitions<'a>(
     let dtor = scanned.iter().any(|(_, _, flag)| *flag);
     let groups: Vec<_> = scanned.into_iter().map(|(group, _, _)| group).collect();
     (NameMap::from_groups(&groups, |_, _| {}), ctor, dtor)
+}
+
+/// lld-link 23 applies the `/ALTERNATENAME:from=to` pairs in byte order of
+/// `from`, giving an undefined `from` its fallback only when `to` is by then
+/// in the symbol table as something other than a bare undefined name, and
+/// repeats the pass only after one loads an archive member. So a chain `a=b`,
+/// `b=c` leaves `a` undefined unless `b` is referenced and sorts first, or
+/// applying `b=c` pulled `c` from an archive. Only a `to` that is itself an
+/// alias source tells this from following the chain; drop such pairs that
+/// lld-link would leave unapplied.
+fn one_hop_alternate_names<'a>(
+    objects: &'a [CoffObject<'a>],
+    aliases: &mut Vec<(&'a [u8], &'a [u8])>,
+    defined: &NameMap<'a, ()>,
+    coff_weak: &FxHashMap<&'a [u8], &'a [u8]>,
+) {
+    let sources: FxHashSet<&[u8]> = aliases.iter().map(|&(from, _)| from).collect();
+    if !aliases.iter().any(|(_, to)| sources.contains(to)) {
+        return;
+    }
+    // Names the symbol table holds as undefined references, and the
+    // definitions only an archive member supplies (lazy until referenced).
+    let mut referenced: FxHashSet<&[u8]> = FxHashSet::default();
+    let mut in_members: FxHashSet<&[u8]> = FxHashSet::default();
+    for object in objects {
+        let member = object.name.ends_with(')') && object.name.contains('(');
+        for symbol in &object.symbols {
+            if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
+                continue;
+            }
+            if symbol.section_number == IMAGE_SYM_UNDEFINED {
+                referenced.insert(object.symbol_name(symbol));
+            } else if member {
+                in_members.insert(object.symbol_name(symbol));
+            }
+        }
+        referenced.extend(object.directive_values(b"include"));
+    }
+    referenced.extend(coff_weak.values().copied());
+    let resolves = |name: &[u8]| defined.contains_key(name) || coff_weak.contains_key(name);
+    let mut ordered = aliases.clone();
+    ordered.sort_unstable();
+    let mut applied: FxHashSet<&[u8]> = FxHashSet::default();
+    loop {
+        let mut loaded = false;
+        for &(from, to) in &ordered {
+            if applied.contains(from) || resolves(from) || !referenced.contains(from) {
+                continue;
+            }
+            if !sources.contains(to) || resolves(to) || applied.contains(to) {
+                applied.insert(from);
+                // A lazy target is now referenced, and its member loads.
+                loaded |= in_members.contains(to) && referenced.insert(to);
+            }
+        }
+        if !loaded {
+            break;
+        }
+    }
+    aliases.retain(|&(from, to)| applied.contains(from) || !sources.contains(to) || resolves(to));
 }
 
 fn collect_weak_aliases<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<(&'a [u8], &'a [u8])>> {

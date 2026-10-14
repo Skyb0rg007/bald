@@ -8,7 +8,9 @@ use bald_wasm_object::object::Object;
 use bald_wasm_options::Options;
 use bald_wasm_parse::parse;
 use bald_wasm_reports::reports;
-use bald_wasm_select::select::{definitions, record_definition, select_comdats};
+use bald_wasm_select::select::{
+    definitions, keep_first_definitions, record_definition, select_comdats,
+};
 use bald_wasm_wrap::wrap;
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;
@@ -401,6 +403,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     Action::Generated => incremental_needed = false,
                 }
             } else {
+                let mut first_definitions = Vec::new();
                 if member_objects.iter().any(Option::is_some)
                     && let Some(order) = wasm_ld_order(Reorder {
                         opts,
@@ -416,6 +419,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         bitcode_positions: &bitcode_positions,
                         bitcode_members: &member_bitcode,
                         lto: &mut lto,
+                        first_definitions: &mut first_definitions,
                     })
                     && let Some(slots) = &mut retained_definitions
                     && replay_definitions(
@@ -434,13 +438,11 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 }
                 let mut duplicate_warnings = Vec::new();
                 if let Some(slots) = retained_definitions {
-                    break (
-                        Definitions::Interned { names, slots },
-                        BTreeMap::new(),
-                        duplicate_warnings,
-                    );
+                    let mut defs = Definitions::Interned { names, slots };
+                    keep_first_definitions(&objects, &lto, &mut defs, &first_definitions);
+                    break (defs, BTreeMap::new(), duplicate_warnings);
                 }
-                let (defs, variants) = definitions(
+                let (mut defs, variants) = definitions(
                     &objects,
                     &active,
                     opts,
@@ -448,6 +450,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     &lto,
                     archive_pool.as_deref(),
                 )?;
+                keep_first_definitions(&objects, &lto, &mut defs, &first_definitions);
                 break (defs, variants, duplicate_warnings);
             }
         };
@@ -485,6 +488,9 @@ struct Reorder<'x, 'a> {
     bitcode_positions: &'x [(usize, usize)],
     bitcode_members: &'x [Option<usize>],
     lto: &'x mut bald_wasm_lto::lto::Lto<'a>,
+    /// Set to the definitions wasm-ld met first although another definition
+    /// of their name is listed before them, at the new object indices.
+    first_definitions: &'x mut Vec<(usize, usize)>,
 }
 
 /// Put the objects in the order wasm-ld lists them, with COMDATs selected in
@@ -505,10 +511,12 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         bitcode_positions,
         bitcode_members,
         lto,
+        first_definitions,
     } = input;
     // wasm-ld's references after the inputs: -u, --export-if-defined and
     // --export through a string set, the entry, the destructor dispatcher
-    // when nothing uses the constructors, then wrapping.
+    // when nothing uses the constructors, then wrapping, in command-line
+    // order.
     let ctors = "__wasm_call_ctors";
     let exports = load_order::string_set_order(
         opts.export_if_defined
@@ -532,7 +540,7 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         }
     }
     let wrapped: Vec<_> = opts
-        .wrap
+        .wrap_order
         .iter()
         .filter(|name| names.find(name).is_some())
         .flat_map(|name| [format!("__real_{name}"), format!("__wrap_{name}")])
@@ -580,18 +588,29 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         active,
         names: names.symbol_count(),
     });
+    let first = |position: &dyn Fn(usize) -> usize| {
+        (order.first_definitions.iter())
+            .filter_map(|&(id, object)| {
+                let symbol = (symbols.get(object).iter())
+                    .find(|symbol| symbol.definition && symbol.id as usize == id)?;
+                Some((position(object), symbol.index as usize))
+            })
+            .collect()
+    };
     if order
         .list
         .iter()
         .enumerate()
         .all(|(i, &object)| i == object)
     {
+        *first_definitions = first(&|object| object);
         return None;
     }
     let mut position = vec![0; objects.len()];
     for (index, &object) in order.list.iter().enumerate() {
         position[object] = index;
     }
+    *first_definitions = first(&|object| position[object]);
     // Follow each cycle of the permutation with swaps, in place.
     let mut done = vec![false; objects.len()];
     for start in 0..objects.len() {

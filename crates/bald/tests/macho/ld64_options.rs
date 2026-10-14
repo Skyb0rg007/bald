@@ -10,7 +10,7 @@ use bald_test_support_macho::image::{
 };
 use bald_test_support_macho::macho::{
     Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, fixups_text,
-    have_arm64_clang, have_ld64, have_tools, ld64, llvm_tool, nm, nm_with, sym_addr,
+    have_arm64_clang, have_tools, ld64, llvm_tool, nm, nm_with, sym_addr,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -894,27 +894,25 @@ fn no_pie_makes_an_x86_64_executable_fixed() {
     // A fixed image never slides, so nothing is rebased.
     let fixed = ld64_link_ok(&t, "x86_64", "fixed", &[&object, &stub], &["-no_pie"]);
     assert_eq!((le32(&fixed, 24) & MH_PIE, rebase_size(&fixed)), (0, 0));
-    if have_ld64() {
-        let out = t.path("lld-fixed");
-        let lld = Command::new(ld64())
-            .args([
-                "-arch",
-                "x86_64",
-                "-platform_version",
-                "macos",
-                "11.0",
-                "11.0",
-                "-no_pie",
-                "-o",
-            ])
-            .arg(&out)
-            .args([&object, &stub])
-            .output()
-            .unwrap();
-        assert_success(&lld, "ld64.lld");
-        let lld = std::fs::read(out).unwrap();
-        assert_eq!((le32(&lld, 24) & MH_PIE, rebase_size(&lld)), (0, 0));
-    }
+    let out = t.path("lld-fixed");
+    let lld = Command::new(ld64())
+        .args([
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11.0",
+            "11.0",
+            "-no_pie",
+            "-o",
+        ])
+        .arg(&out)
+        .args([&object, &stub])
+        .output()
+        .unwrap();
+    assert_success(&lld, "ld64.lld");
+    let lld = std::fs::read(out).unwrap();
+    assert_eq!((le32(&lld, 24) & MH_PIE, rebase_size(&lld)), (0, 0));
     let arm = t.cc("pointers_arm.c", POINTERS);
     let (path, output) = ld64_link(&t, "arm64", "arm", &[&arm, &stub], &["-no_pie"]);
     assert_success(&output, "bald -no_pie");
@@ -1121,40 +1119,38 @@ fn renames_and_data_const_follow_lld() {
         no_data_const.contains(&"__DATA,__const".to_string()),
         "{no_data_const:?}"
     );
-    if have_ld64() {
-        for flags in [
-            &[][..],
-            &["-data_const"],
-            &["-no_data_const"],
-            &["-rename_segment", "__DATA", "__MYDATA", "-no_data_const"],
-        ] {
-            let out = t.path("lld.dylib");
-            let lld = Command::new(ld64())
-                .args([
-                    "-arch",
-                    "arm64",
-                    "-platform_version",
-                    "macos",
-                    "11.0",
-                    "11.0",
-                    "-dylib",
-                    "-o",
-                ])
-                .arg(&out)
-                .args([&lib, &stub])
-                .args(flags)
-                .output()
-                .unwrap();
-            assert_success(&lld, "ld64.lld");
-            let mut lld = section_names(&std::fs::read(out).unwrap());
-            let mut ours = link("cmp.dylib", flags);
-            lld.sort();
-            ours.sort();
-            // lld keeps an empty __unwind_info; the data sections must agree.
-            lld.retain(|name| !name.starts_with("__TEXT"));
-            ours.retain(|name| !name.starts_with("__TEXT"));
-            assert_eq!(ours, lld, "{flags:?}");
-        }
+    for flags in [
+        &[][..],
+        &["-data_const"],
+        &["-no_data_const"],
+        &["-rename_segment", "__DATA", "__MYDATA", "-no_data_const"],
+    ] {
+        let out = t.path("lld.dylib");
+        let lld = Command::new(ld64())
+            .args([
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "11.0",
+                "11.0",
+                "-dylib",
+                "-o",
+            ])
+            .arg(&out)
+            .args([&lib, &stub])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_success(&lld, "ld64.lld");
+        let mut lld = section_names(&std::fs::read(out).unwrap());
+        let mut ours = link("cmp.dylib", flags);
+        lld.sort();
+        ours.sort();
+        // lld keeps an empty __unwind_info; the data sections must agree.
+        lld.retain(|name| !name.starts_with("__TEXT"));
+        ours.retain(|name| !name.starts_with("__TEXT"));
+        assert_eq!(ours, lld, "{flags:?}");
     }
 }
 

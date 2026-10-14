@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Differential wasm32/wasm64 integration tests. Requires clang, llvm-ar, wasm-ld, Node,
+"""Differential wasm32/wasm64 integration tests. Requires clang, llvm-ar, Node,
 and the LLVM tools llvm-bcanalyzer, llvm-dis, llvm-dwarfdump, llvm-readobj and obj2yaml.
 
 Usage: python3 scripts/test-wasm.py [path/to/bald-wasm]
 The default binary is target/debug/bald-wasm. No timing assumptions.
 
 Bald follows the current wasm-ld release, and so does this suite: its reference
-is wasm-ld 23 (checked against LLD 23.1.1); older releases are rejected. Point
-WASM_LD at it, for example Rust's rust-lld through a symlink named wasm-ld:
-  ln -s "$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld" /tmp/wasm-ld
-  WASM_LD=/tmp/wasm-ld uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald-wasm
+is the pinned Rust toolchain's rust-lld run as wasm-ld (LLD 23.1.1 today; see
+scripts/reference_lld.py). WASM_LD overrides it; releases older than wasm-ld 23
+are rejected.
 """
 import json
 import os
@@ -23,9 +22,11 @@ import sys
 import tempfile
 import unittest
 
+from reference_lld import reference_lld
+
 BINARY = str(Path(sys.argv.pop(1) if len(sys.argv) > 1 else 'target/debug/bald-wasm').resolve())
 CLANG = os.environ.get('CLANG', 'clang')
-LLD = os.environ.get('WASM_LD', 'wasm-ld')
+LLD = os.environ.get('WASM_LD') or reference_lld('wasm-ld')
 AR = os.environ.get('LLVM_AR', 'llvm-ar')
 NODE = os.environ.get('NODE', 'node')
 for tool in [BINARY, CLANG, LLD, AR, NODE, 'llvm-bcanalyzer', 'llvm-dis', 'llvm-dwarfdump', 'llvm-readobj', 'obj2yaml']:
@@ -2360,6 +2361,30 @@ helper:
         b = self.obj('b', 'int value(void) { return 42; }')
         self.compare([a, b], ['--export=result'], 'e.result()', 42)
 
+    def test_equally_weak_definitions_keep_the_first_met(self):
+        # wasm-ld keeps the weak definition it meets first. The second member
+        # defines weak `value` before its reference to `other` extracts the
+        # first member, and weak `data` after it, so `value` comes from the
+        # member listed second and `data` from the one listed first.
+        first = self.obj('weak_met_first', '__attribute__((weak)) int value(void) { return 1; } '
+                         '__attribute__((weak)) int data = 2; int other(void) { return 3; }')
+        second = self.obj('weak_met_second', '__attribute__((weak)) int value(void) { return 10; } int other(void); '
+                          'int use(void) { return other(); } int entry(void) { return 4; } '
+                          '__attribute__((weak)) int data = 20;')
+        main = self.obj('weak_met_main', 'int entry(void); __attribute__((weak)) int value(void); '
+                        '__attribute__((weak)) extern int data; '
+                        'int result(void) { return entry() * 1000 + value() * 100 + data; }')
+        results = []
+        for members in ([first, second], [second, first]):
+            archive = self.dir/'weak_met.a'
+            archive.unlink(missing_ok=True)
+            run(AR, 'rcs', archive, *members)
+            for inputs in ([main, archive], [archive, main], [main, '--start-lib', *members, '--end-lib']):
+                expected = self.execute(self.link(inputs, '--export=result', linker=LLD), 'e.result()')
+                self.compare(inputs, ['--export=result'], 'e.result()', expected, linkers=[BINARY])
+                results.append(expected)
+        self.assertIn(5002, results)
+
     def test_constructor_dispatch(self):
         a = self.obj('a', 'volatile int x; __attribute__((constructor)) void init(void) { x+=42; } int result(void) { return x; }')
         self.compare([a], ['--export=result', '--export=__wasm_call_ctors'], '(e.__wasm_call_ctors(), e.result())', 42)
@@ -2780,6 +2805,23 @@ helper:
             self.assertIn('value',failed.stderr)
             out=self.link([original],'--wrap=absent','--export=value',linker=linker)
             self.assertEqual(self.execute(out,'e.value(41)'),42)
+
+    def test_wrap_extracts_wrappers_in_command_line_order(self):
+        # wasm-ld adds each --wrap's symbols in command-line order, so the
+        # archive members defining the wrappers, and their data, follow it.
+        main = self.obj('wrap_order_main', 'long a(void), b(void), c(void); long run(int k) { return k == 0 ? a() : k == 1 ? b() : c(); }')
+        defs = self.obj('wrap_order_defs', 'long a(void) { return 1; } long b(void) { return 2; } long c(void) { return 3; }')
+        members = [self.obj(f'wrap_order_{n}', f'long __real_{n}(void); int {n}data[4] = {{{i}}}; '
+                            f'long __wrap_{n}(void) {{ return (long){n}data * 8 + __real_{n}(); }}')
+                   for i, n in enumerate('abc', 1)]
+        archive = self.dir/'wrap_order.a'
+        run(AR, 'rcs', archive, members[2], members[0], members[1])
+        expression = '[0,1,2].map(k=>e.run(k))'
+        for order in (['b','a','c'], ['c','b','a']):
+            for inputs in ([main, defs, archive], [archive, main, defs]):
+                flags = ['--export=run', *(f'--wrap={n}' for n in order)]
+                expected = self.execute(self.link(inputs, *flags, linker=LLD), expression)
+                self.assertEqual(self.execute(self.link(inputs, *flags), expression), expected, (order, inputs))
 
     def test_variant_diagnostics_precede_ordinary_duplicates(self):
         # A later signature-variant group has a duplicate of its own. Variant
@@ -4597,6 +4639,38 @@ value:
         allowed.write_text('missing\nabsent\n')
         self.compare([a], [*flags,'--allow-undefined-file='+str(allowed)], '[e.address(),e.call()]',[0,42],'{env:{missing:()=>42}}')
 
+    def test_ignored_undefined_function_addresses(self):
+        # As in wasm-ld, an ignored strong reference's address is a table
+        # slot holding a trap stub, one per symbol, shared by every object
+        # that refers to it, even weakly; a weak-only one stays null.
+        a = self.obj('ignored_a', '__attribute__((weak)) int x(void); __attribute__((weak)) int wk(void); long pa(void) { return (long)&x; } long pk(void) { return (long)&wk; } int ca(void) { return wk(); }')
+        b = self.obj('ignored_b', 'int x(void); int z(void); int w(int,int); int (*tablep)(void) = &x; long pb(void) { return (long)&x; } long pd(void) { return (long)tablep; } long pz(void) { return (long)&z; } long pw(void) { return (long)&w; } int cb(void) { return x() + z() + w(1,2); }')
+        flags = [f'--export={name}' for name in ('pa','pk','pb','pd','pz','pw','ca','cb')]
+        expression = '[e.pa(),e.pk(),e.pb(),e.pd(),e.pz(),e.pw(),...["ca","cb"].map(f=>{try{e[f]();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})]'
+        for policy in ('--unresolved-symbols=ignore-all', '--warn-unresolved-symbols'):
+            for inputs in ([a,b], [b,a]):
+                results = {linker: self.execute(self.link(inputs, *flags, policy, linker=linker), expression) for linker in (BINARY, LLD)}
+                self.assertEqual(results[BINARY], results[LLD], (policy, inputs))
+                self.assertEqual(results[BINARY][1], 0)
+                self.assertTrue(all(results[BINARY][i] > 0 for i in (0,2,3,4,5)))
+                self.assertEqual(results[BINARY][0], results[BINARY][2])
+                self.assertEqual(results[BINARY][-2:], [True,True])
+        # wasm-ld names these stubs for what they are, not for the symbol.
+        names = sorted(self.function_names(self.link([a,b], *flags, '--unresolved-symbols=ignore-all')).values())
+        self.assertIn('undefined_stub', names)
+        self.assertIn('undefined_weak:wk', names)
+        self.assertFalse(any(name.endswith(':x') for name in names))
+
+    def test_weak_reference_to_imported_function(self):
+        # One strong reference makes a missing function strong, so a weak
+        # reference elsewhere shares its import and its address, as in wasm-ld.
+        a = self.obj('weak_import_a', '__attribute__((weak)) int x(void); long pa(void) { return (long)&x; } int ca(void) { return &x ? x() : 0; }')
+        b = self.obj('weak_import_b', 'int x(void); int (*tablep)(void) = &x; long pb(void) { return (long)&x; } long pd(void) { return (long)tablep; }')
+        for policy in (['--allow-undefined'], ['--import-undefined'], ['--unresolved-symbols=ignore-all', '--allow-undefined']):
+            for inputs in ([a,b], [b,a]):
+                self.compare(inputs, ['--export=pa','--export=pb','--export=pd','--export=ca', *policy],
+                             '[e.pa(),e.pb(),e.pd(),e.ca()]', [1,1,1,42], '{env:{x:()=>42}}')
+
     def test_import_undefined_covers_only_functions(self):
         # Like wasm-ld, --import-undefined turns only undefined functions into
         # imports; globals, tables and tags still follow the unresolved policy.
@@ -4776,6 +4850,27 @@ delta:
             dylink[linker] = [p for k, p in wasm_sections(out.read_bytes()) if k == 0 and p[1:9] == b'dylink.0']
         self.assertEqual(len(dylink[BINARY]), 1)
         self.assertEqual(dylink[BINARY], dylink[LLD])
+
+    def test_dynamic_function_address_in_static_module(self):
+        # As in wasm-ld, non-PIC data holds the loader's table index for an
+        # imported function, from its GOT.func import, stored by
+        # __wasm_apply_data_relocs; the module's own table has no slot for it,
+        # so defined functions keep wasm-ld's slots. Explicitly named imports
+        # count too.
+        a = self.obj('dynamic_function', 'int x(void); __attribute__((import_name("imp"))) int named(void); '
+                     'int defined(void) { return 4; } __attribute__((visibility("hidden"))) int hidden(void) { return 5; } '
+                     'int (*fx)(void) = &x; int (*fd)(void) = &defined; int (*fh)(void) = &hidden; int (*fn)(void) = &named; '
+                     'long px(void) { return (long)fx; } long pd(void) { return (long)fd; } long ph(void) { return (long)fh; } '
+                     'long pn(void) { return (long)fn; } long pcode(void) { return (long)&defined; } int cx(void) { return x(); }')
+        imports = '{env:{x:()=>6,imp:()=>7},"GOT.func":{x:new WebAssembly.Global({value:"i32",mutable:true},40),named:new WebAssembly.Global({value:"i32",mutable:true},41)}}'
+        self.compare([a], ['--export=px','--export=pd','--export=ph','--export=pn','--export=pcode','--export=cx',IMPORT_DYNAMIC],
+                     '(e.__wasm_apply_data_relocs(), [e.px(),e.pd(),e.ph(),e.pn(),e.pcode(),e.cx()])', [40,1,2,41,1,6], imports)
+        # Code cannot take the address without -fPIC.
+        b = self.obj('dynamic_function_code', 'int x(void); long px(void) { return (long)&x; }')
+        for linker in (BINARY, LLD):
+            failed = run(linker, '--no-entry', '--export=px', IMPORT_DYNAMIC, b, '-o', self.dir/'bad.wasm', ok=False)
+            self.assertNotEqual(failed.returncode, 0, linker)
+            self.assertIn('relocation R_WASM_TABLE_INDEX_SLEB cannot be used against symbol `x`; recompile with -fPIC', failed.stderr)
 
     def test_explicit_export_resolves_first_function_alias(self):
         # Both aliases name function zero. The first is weak and resolves to a
@@ -5120,6 +5215,13 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                 if linked:
                     self.assertEqual(self.execute(out, '["f" in e, "absent" in e]'), [True, False], flags)
                     self.assertEqual('--warn-unresolved-symbols' in flags, 'absent' in p.stderr, (flags, linker))
+                else:
+                    self.assertIn('symbol exported via --export not found: absent', p.stderr, linker)
+                # A missing entry is an error under every policy, worded as
+                # wasm-ld words it.
+                p = run(linker, '--entry=absent', *flags, a, '-o', out, ok=False)
+                self.assertNotEqual(p.returncode, 0, (flags, linker))
+                self.assertIn('entry symbol not defined (pass --no-entry to suppress): absent', p.stderr, linker)
 
     def test_debug_frame_base_names_the_stack_pointer(self):
         # Every function's frame base names __stack_pointer, including one

@@ -2,6 +2,7 @@
 //! it with `-lfoo`, where it would use an import library. Each test links the
 //! same command with GNU ld and bald and compares the import tables.
 
+use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, has, pe_command, pe_section, read_u32, run, run_err, stderr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -178,7 +179,7 @@ fn assert_exit(image: &Path, expected: i32) {
 /// image must execute just like the provider's explicit import library.
 #[test]
 fn dll_inputs_classify_reordered_forwarded_and_custom_exports() {
-    if !has("lld-link") || !has("clang") {
+    if !has("clang") {
         return;
     }
     for triple in ["x86_64-w64-mingw32", "i686-w64-mingw32"] {
@@ -211,7 +212,7 @@ fn dll_inputs_classify_reordered_forwarded_and_custom_exports() {
         let dummy = t.cc_flags(target, "dummy.c", "int unused(void) { return 0; }", &[]);
         let forward = t.path("forward.dll");
         let forward_lib = t.path("forward.lib");
-        run(Command::new("lld-link")
+        run(reference_lld(Flavor::LldLink)
             // LLVM 18's i386 DEF parser prefixes the forwarder's DLL name
             // with '_'; the command-line export preserves the requested name.
             .args([

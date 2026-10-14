@@ -1,3 +1,4 @@
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -21,14 +22,10 @@ impl Fixture {
             .arg(t.dir.path().join("probe.o"))
             .output()
             .is_ok_and(|out| out.status.success());
-        let lld = Command::new("ld.lld")
-            .arg("--version")
-            .output()
-            .is_ok_and(|out| out.status.success());
-        if clang && lld {
+        if clang {
             Some(t)
         } else {
-            eprintln!("skip: aarch64 clang/lld unavailable");
+            eprintln!("skip: aarch64 clang unavailable");
             None
         }
     }
@@ -65,7 +62,7 @@ impl Fixture {
     }
     fn library(&self, name: &str, object: &Path) -> PathBuf {
         let file = self.dir.path().join(name);
-        let out = Command::new("ld.lld")
+        let out = reference_lld(Flavor::LdLld)
             .args(["-m", "aarch64linux", "-shared", "-soname", name, "-o"])
             .arg(&file)
             .arg(object)

@@ -47,6 +47,7 @@ dependencies = [
  "bald-test-support-base",
  "bald-test-support-dynamic",
  "bald-test-support-elf",
+ "bald-test-support-lld",
  "bald-test-support-lto",
  "bald-test-support-macho",
  "bald-test-support-pe",
@@ -8119,6 +8120,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-test-support-lld"
+version = "0.1.0"
+
+[[package]]
 name = "bald-test-support-lto"
 version = "0.1.0"
 
@@ -8127,6 +8132,7 @@ name = "bald-test-support-macho"
 version = "0.1.0"
 dependencies = [
  "bald-test-support-base",
+ "bald-test-support-lld",
  "tempfile",
 ]
 
@@ -8135,6 +8141,7 @@ name = "bald-test-support-pe"
 version = "0.1.0"
 dependencies = [
  "bald-test-support-base",
+ "bald-test-support-lld",
  "tempfile",
 ]
 
