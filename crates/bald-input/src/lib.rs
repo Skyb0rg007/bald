@@ -787,6 +787,7 @@ fn expand_input_script<'link>(
                         .unwrap_or(direct)
                 })
             };
+            context.input.check_not_output(&entry.path, &resolved)?;
             (retain_path(storage, resolved), None)
         };
         let group = expand_path(

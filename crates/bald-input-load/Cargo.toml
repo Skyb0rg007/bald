@@ -10,6 +10,7 @@ memmap2.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-chroot = { path = "../bald-chroot" }
+bald-special-output = { path = "../bald-special-output" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-name = { path = "../bald-input-name" }

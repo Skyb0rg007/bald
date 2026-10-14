@@ -816,6 +816,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-performance-policy",
+ "bald-special-output",
  "libc",
  "memmap2",
  "rayon",

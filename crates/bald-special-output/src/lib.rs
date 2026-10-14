@@ -104,6 +104,43 @@ fn follow_links(path: &Path) -> (PathBuf, bool) {
     (path, false)
 }
 
+/// The existing file an output path names, to tell an input that is the
+/// output itself: GNU ld refuses such a link ("input file 'a.o' is the same
+/// as output file"), which would overwrite the input with the output. Like
+/// GNU ld, which compares real paths, a hard link to an input is another
+/// file: the output replaces its name, not the input.
+pub struct OutputFile {
+    canonical: PathBuf,
+    /// The output's own file name and its target's: only an input with one
+    /// of them can be the same file, so the rest are never looked up.
+    names: [std::ffi::OsString; 2],
+}
+
+impl OutputFile {
+    /// `None` when `output` does not exist yet.
+    pub fn existing(output: &Path) -> Option<Self> {
+        let canonical = std::fs::canonicalize(output).ok()?;
+        let names = [
+            output.file_name()?.to_owned(),
+            canonical.file_name()?.to_owned(),
+        ];
+        Some(Self { canonical, names })
+    }
+
+    /// Whether `input` is this output file, through whatever symbolic links.
+    pub fn is(&self, input: &Path) -> bool {
+        input
+            .file_name()
+            .is_some_and(|name| self.names.iter().any(|output| output == name))
+            && std::fs::canonicalize(input).is_ok_and(|input| input == self.canonical)
+    }
+
+    /// The error GNU ld reports for `input`, as the command line named it.
+    pub fn error(input: &str) -> anyhow::Error {
+        anyhow::anyhow!("input file '{input}' is the same as output file")
+    }
+}
+
 impl Redirect {
     /// After a successful link: write the finished image through the
     /// original path — except to `/dev/null`, where the bytes would go

@@ -2105,7 +2105,7 @@ fn alignment_padding_refuses_malformed_runs() {
                     continue;
                 }
                 let (_, result) = t.bald(
-                    &format!("{stem}.{stage}"),
+                    &format!("{stem}.{stage}.out"),
                     &["--relax", "-e", "_start"],
                     &[input],
                 );
@@ -2169,7 +2169,7 @@ fn branch_displacements_preserve_halfword_alignment() {
                 let partial = t.bald_ok(&format!("{stem}.partial"), &["-r"], &[&object]);
                 for (stage, input) in [("direct", &object), ("partial", &partial)] {
                     let (_, result) = t.bald(
-                        &format!("{stem}.{stage}"),
+                        &format!("{stem}.{stage}.out"),
                         &["--no-relax", "-e", "_start"],
                         &[input],
                     );

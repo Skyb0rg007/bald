@@ -434,6 +434,62 @@ fn symbolic_link_outputs_keep_their_name() {
     assert!(!t.path("real/target.out.bald-cache").exists());
 }
 
+/// An input that is the output file itself is refused, as GNU ld refuses it
+/// ("input file 'a.o' is the same as output file"): named directly, through
+/// an output that is a symbolic link to it, from a linker script, or in a
+/// relocatable link. bald overwrote the input with the output. Like GNU ld,
+/// a hard link to an input and a `-l` search are not checked: the output
+/// replaces the name, and the input keeps its bytes.
+#[test]
+fn inputs_that_are_the_output_file_are_refused() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "start.s",
+        ".globl _start\n_start:\n mov $60, %eax\n xor %edi, %edi\n syscall\n",
+        &[],
+    );
+    let original = std::fs::read(&object).unwrap();
+    let dir = t.path("");
+    std::fs::write(t.path("in.ld"), "INPUT(start.o)\n").unwrap();
+    std::fs::copy(&object, t.path("copy.o")).unwrap();
+    std::os::unix::fs::symlink("start.o", t.path("link.out")).unwrap();
+    for args in [
+        &["start.o", "-o", "start.o"][..],
+        &["start.o", "-o", "./start.o"],
+        &["start.o", "-o", "link.out"],
+        &["-r", "start.o", "-o", "link.out"],
+        &["-T", "in.ld", "-o", "start.o"],
+        &["in.ld", "-o", "link.out"],
+        &["copy.o", "--just-symbols=start.o", "-o", "start.o"],
+    ] {
+        let output = bald(&dir, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            stderr.contains("input file 'start.o' is the same as output file"),
+            "{args:?}: {stderr}"
+        );
+        assert_eq!(std::fs::read(&object).unwrap(), original, "{args:?}");
+    }
+    std::fs::hard_link(&object, t.path("peer.o")).unwrap();
+    assert_success(&bald(&dir, &["start.o", "-o", "peer.o"]));
+    assert_eq!(std::fs::read(&object).unwrap(), original);
+    output_ok(
+        Command::new("ar")
+            .current_dir(&dir)
+            .args(["rcs", "libstart.a", "start.o"]),
+        "ar",
+    );
+    assert_success(&bald(
+        &dir,
+        &["-u", "_start", "-L.", "-lstart", "-o", "libstart.a"],
+    ));
+}
+
 #[test]
 fn fork_reports_a_link_process_killed_by_a_signal() {
     // A 4 MiB output under a 100 KiB file-size limit: the forked link process

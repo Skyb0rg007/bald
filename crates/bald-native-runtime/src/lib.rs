@@ -45,6 +45,28 @@ fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
         .is_some_and(|name| name == "ld.lld" || name.starts_with("ld.lld-"))
 }
 
+/// An input named on the command line by path (not a `-l` search, which
+/// GNU ld exempts) that is the existing output file, which the link would
+/// overwrite.
+fn input_named_as_output(
+    parsed: &Args<'_>,
+    output: &bald_special_output::OutputFile,
+) -> Option<String> {
+    let root = parsed.common.chroot.as_deref();
+    let files = parsed
+        .common
+        .inputs
+        .iter()
+        .filter_map(|input| match &input.kind {
+            bald_args_common::InputKind::File(path) => Some(path.as_ref()),
+            _ => None,
+        });
+    let mut files = files.chain(parsed.elf.linking.just_symbols.iter().map(String::as_str));
+    files
+        .find(|name| output.is(&bald_chroot::resolve(root, std::path::Path::new(name))))
+        .map(str::to_owned)
+}
+
 fn run(
     argv: &[&str],
     invocation: Invocation,
@@ -86,6 +108,17 @@ fn run(
     // The output as the command line names it, which `redirect` may point
     // elsewhere: what a build's rules, and so `--dependency-file`, call it.
     let named_output = parsed.common.output.clone();
+    let existing_output = bald_special_output::OutputFile::existing(&parsed.common.output);
+    if let Some(input) = existing_output
+        .as_ref()
+        .and_then(|output| input_named_as_output(&parsed, output))
+    {
+        return Err(CliFailure::categorized(
+            ErrorKind::InvalidInvocation,
+            bald_special_output::OutputFile::error(&input),
+            1,
+        ));
+    }
     let redirect = bald_special_output::redirect(&mut parsed.common.output);
     let worker_environment = bald_env::workers();
     if worker_environment.invalid() {
@@ -466,6 +499,7 @@ fn run(
     )
     .with_sysroot(parsed.elf.linking.sysroot.as_deref())
     .with_chroot(parsed.common.chroot.as_deref())
+    .with_output(existing_output)
     .with_read_cutoff(
         full_input_bytes,
         initial_pool

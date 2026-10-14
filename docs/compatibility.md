@@ -225,6 +225,12 @@ their own sections below.
   replaces the file it names and keeps the link, as GNU ld writes through it.
   The output keeps the name the command line gave it: a `--dependency-file`
   rule's target, a PE DLL's own name, and the relink cache's location.
+- An input named by path (on the command line, in a linker script, or by
+  `--just-symbols`) that is the existing output file, directly or through
+  a symbolic link, is refused as GNU ld refuses it ("input file 'a.o' is
+  the same as output file"), in every driver and for `-r` too. As in GNU
+  ld, a `-l` search and a hard link to an input are not checked: the
+  output replaces the name and leaves the input's bytes alone.
 
 ### Relocations and TLS (x86-64)
 
