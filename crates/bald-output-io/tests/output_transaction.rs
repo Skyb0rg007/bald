@@ -158,7 +158,9 @@ fn rollback_restores_an_output_renamed_aside() {
 fn rollback_removes_a_reused_output_inode() {
     let directory = TestDirectory::new();
     let output = directory.path("output");
-    let transaction = replace_existing(&output, 0o755, b"partial replacement");
+    // The mode a full link creates, under whatever umask: reused in place.
+    let mode = bald_output_stage::output_mode(true);
+    let transaction = replace_existing(&output, mode, b"partial replacement");
 
     transaction.rollback().unwrap();
     assert!(!output.exists());
