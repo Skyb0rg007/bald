@@ -1004,6 +1004,114 @@ fn pdb_publics_name_lld_links_delay_load_code() {
     }
 }
 
+/// One section contribution, as llvm-pdbutil prints it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Contribution {
+    /// The module's name, without its directory.
+    module: String,
+    size: i64,
+    characteristics: String,
+    data_crc: u32,
+}
+
+/// The PDB's section contributions, in its order.
+fn contributions(pdb: &Path) -> Vec<Contribution> {
+    let names = module_names(pdb);
+    let text = run(Command::new("llvm-pdbutil")
+        .args(["dump", "--section-contribs"])
+        .arg(pdb));
+    let mut out = Vec::new();
+    let mut lines = text.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        let Some(rest) = line.split("| mod = ").nth(1) else {
+            continue;
+        };
+        let field = |key: &str| rest.split(key).nth(1)?.split(',').next();
+        let module = rest.split(',').next().unwrap().parse::<usize>().unwrap();
+        let mut characteristics = String::new();
+        while let Some(next) = lines.next_if(|l| l.starts_with("IMAGE_SCN")) {
+            characteristics.push_str(next);
+        }
+        out.push(Contribution {
+            module: names.get(module).cloned().unwrap_or_default(),
+            size: field("size = ").unwrap().parse().unwrap(),
+            characteristics,
+            data_crc: field("data crc = ").unwrap().parse().unwrap(),
+        });
+    }
+    out
+}
+
+/// Two objects, one with uninitialized data and one with neither data nor
+/// uninitialized data, linked `/debug` by Bald and, where installed,
+/// lld-link. Returns the PDBs.
+fn data_pdbs() -> Option<(P, std::path::PathBuf, Option<std::path::PathBuf>)> {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return None;
+    }
+    let t = P::new();
+    t.cc(
+        "a.c",
+        "int g = 3; int z; int other(void);\n\
+         int entry(void){ return g + z + other(); }\n",
+    );
+    t.cc("b.c", "int other(void){ return 1; }\n");
+    let link = |mut command: Command, dir: &str| {
+        fs::create_dir_all(t.path(dir)).unwrap();
+        run(command
+            .current_dir(t.dir.path())
+            .args([
+                "/nodefaultlib",
+                "/entry:entry",
+                "/subsystem:console",
+                "/debug",
+            ])
+            .args(["a.obj", "b.obj"])
+            .arg(format!("/out:{dir}/x.exe")));
+        t.path(&format!("{dir}/x.pdb"))
+    };
+    let bald = link(bald_as_lld_link(t.dir.path()), "bld");
+    let lld = has("lld-link").then(|| link(Command::new("lld-link"), "lld"));
+    Some((t, bald, lld))
+}
+
+/// The objects' contributions, by module, size and characteristics.
+fn object_contributions(pdb: &Path) -> Vec<Contribution> {
+    let mut out: Vec<Contribution> = contributions(pdb)
+        .into_iter()
+        .filter(|c| c.module.ends_with(".obj"))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Like lld-link, a PDB has a contribution for every section in the image,
+/// empty ones included: `b.obj`'s `.data` and `.bss`.
+#[test]
+fn pdb_contributions_include_empty_sections_like_lld_link() {
+    let Some((_t, bald, lld)) = data_pdbs() else {
+        return;
+    };
+    let empty: Vec<String> = object_contributions(&bald)
+        .into_iter()
+        .filter(|c| c.size == 0)
+        .map(|c| format!("{} {}", c.module, c.characteristics))
+        .collect();
+    assert_eq!(empty.len(), 2, "{empty:?}");
+    assert!(empty[0].starts_with("b.obj IMAGE_SCN_CNT_INITIALIZED_DATA"));
+    assert!(empty[1].starts_with("b.obj IMAGE_SCN_CNT_UNINITIALIZED_DATA"));
+    if let Some(lld) = lld {
+        let without_crc = |pdb: &Path| {
+            object_contributions(pdb)
+                .into_iter()
+                .map(|c| Contribution { data_crc: 0, ..c })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(without_crc(&bald), without_crc(&lld));
+    }
+}
+
 /// After each `S_SECTION`, the linker module has an `S_COFFGROUP` per name
 /// and characteristics of the input sections in it, and the import table's
 /// `.idata$2` to `.idata$7`, spanning their pieces, as lld-link writes them.

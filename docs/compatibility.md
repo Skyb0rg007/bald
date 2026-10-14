@@ -1553,7 +1553,13 @@ not); a GNU-style link's `--pdb` follows GNU ld instead, flagging every
 public defined in code. The object Bald makes for the command line's
 directives (`/include`, `/alternatename`, `/defaultlib`, and `/delayload`'s
 `/include:__delayLoadHelper2`) and the one for `--defsym` get no module, as
-lld-link and GNU ld have no such objects. The last module is lld-link's `* Linker *`: the PDB path in the DBI's
+lld-link and GNU ld have no such objects. Each input section in the image
+has a section contribution, empty ones included, as in lld-link, but for
+one case: lld-link merges `.bss` into `.data`, so when every `.bss` input
+is empty it still records them, and their `S_COFFGROUP`, with no length
+at the end of `.data`; Bald keeps `.bss` a section of its own and leaves
+an empty one out of the image, so those empty inputs have no section to
+be recorded in. The last module is lld-link's `* Linker *`: the PDB path in the DBI's
 EC name table, the linker's `S_COMPILE3`, an `S_ENVBLOCK` (working
 directory or `/PDBSOURCEPATH`, program, PDB and the options after
 response-file expansion, inputs and bald's own process controls left out)

@@ -112,7 +112,7 @@ pub fn update(
                 header.size_of_raw_data
             };
             let number = numbers[p.out as usize];
-            if size == 0 || number == 0 {
+            if number == 0 {
                 continue;
             }
             contributions.push(bald_pdb_model::Contribution {

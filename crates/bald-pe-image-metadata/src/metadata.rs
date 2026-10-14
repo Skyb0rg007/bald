@@ -265,7 +265,7 @@ pub fn pdb(
                 } else {
                     section.size_of_raw_data
                 };
-                if placement.dropped || placement.folded || size == 0 {
+                if placement.dropped || placement.folded {
                     continue;
                 }
                 let number = section_numbers[placement.out.index()];
