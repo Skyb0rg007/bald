@@ -127,6 +127,28 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 )
             };
             literal.extend(literal_functions.into_iter().map(|index| (1, index)));
+            // --wrap gives the original definition the wrapper's symbol name
+            // and a `__real_` alias; wasm-ld still names that body after the
+            // wrapped symbol.
+            if !opts.wrap.is_empty() {
+                for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+                    for s in &object.symbols {
+                        if s.kind == 0
+                            && !s.undefined()
+                            && let Some(name) = s
+                                .name
+                                .strip_prefix("__real_")
+                                .filter(|name| opts.wrap.contains(*name))
+                            && let Some(index) = (s.index as usize)
+                                .checked_sub(object.imports.len())
+                                .and_then(|ci| function_ids[oi].get(ci).copied().flatten())
+                            && !literal.contains(&(1, index))
+                        {
+                            names[index as usize] = Some(Cow::Borrowed(name));
+                        }
+                    }
+                }
+            }
             // wasm-ld shows the `main` that takes arguments as `main`, even
             // without --demangle.
             for name in names.iter_mut().flatten() {
