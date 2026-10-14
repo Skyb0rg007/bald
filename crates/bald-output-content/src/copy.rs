@@ -11,7 +11,7 @@ use bald_output_apply::apply_relocations;
 use bald_output_apply_types::prefetch_job_source;
 use bald_output_apply_types::{Job, JobGap, JobSpan, OutputRange, RelocationLayout};
 use bald_output_bytes::{copy_bytes, copy_bytes_unchecked};
-use bald_output_patch::DIGEST_CHUNK;
+use bald_output_digest::DIGEST_CHUNK;
 use bald_parallel_write::SharedMut;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;

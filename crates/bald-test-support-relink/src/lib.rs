@@ -5,5 +5,6 @@
 //! `macho_relink_fuzz`, `wasm_relink_fuzz`) implement [`session::Format`];
 //! `scripts/README.md` describes the long mode.
 
+pub mod coarse_mount;
 pub mod exec;
 pub mod session;

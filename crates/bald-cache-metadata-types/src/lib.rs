@@ -1,5 +1,37 @@
 use std::fmt;
 
+/// The hashes of a link's arguments its relink cache is keyed by.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ArgumentIdentity {
+    args_hash: u64,
+    rename_args_hash: u64,
+    churn_args_hash: u64,
+}
+
+impl ArgumentIdentity {
+    pub fn new(args_hash: u64, rename_args_hash: u64, churn_args_hash: u64) -> Self {
+        Self {
+            args_hash,
+            rename_args_hash,
+            churn_args_hash,
+        }
+    }
+
+    pub fn args_hash(self) -> u64 {
+        self.args_hash
+    }
+
+    pub fn rename_args_hash(self) -> u64 {
+        self.rename_args_hash
+    }
+
+    /// The arguments without rustc's codegen-unit objects (PE only): a PE
+    /// patch keeps its own record of it, to add and remove those objects.
+    pub fn churn_args_hash(self) -> u64 {
+        self.churn_args_hash
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OutputMetadataKind {
     BuildId,

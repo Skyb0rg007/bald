@@ -30,6 +30,7 @@ bald-output-build = { path = "../bald-output-build" }
 bald-output-code-fill = { path = "../bald-output-code-fill" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
+bald-output-digest = { path = "../bald-output-digest" }
 bald-output-synthetic = { path = "../bald-output-synthetic" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }

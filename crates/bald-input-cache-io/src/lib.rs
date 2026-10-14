@@ -2,6 +2,8 @@
 use bald_input_name::file_identity;
 use bald_input_name::{MetadataIdentity, NoteTime, changed_recently, metadata_identity, note_time};
 
+pub mod output_digest;
+
 /// Whether the file's mtime can still move when its dirty pages are written
 /// back. Local Linux filesystems stamp mtime at the write fault, so a
 /// finished output's mtime is already final; network and FUSE filesystems

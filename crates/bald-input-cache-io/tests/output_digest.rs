@@ -1,0 +1,100 @@
+//! The output digest that proves an output unchanged where coarse
+//! timestamps cannot: a rewrite at the same size within their tick keeps
+//! every time the cache recorded.
+
+use bald_input_cache_format::{CacheOutputIdentity, OUTPUT_DIGEST_LEN};
+use bald_input_cache_io::output_digest::{matches, seal};
+use bald_input_name::MetadataIdentity;
+use std::path::{Path, PathBuf};
+
+fn scratch(name: &str, bytes: &[u8]) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "bald-output-digest-{name}-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// The identity a stat of `path` gives, with every time at `time_ns`.
+fn identity_at(path: &Path, time_ns: u64) -> CacheOutputIdentity {
+    let size = std::fs::metadata(path).unwrap().len();
+    let identity = MetadataIdentity {
+        size,
+        mtime_ns: time_ns,
+        inode: 1,
+        device: 2,
+    };
+    CacheOutputIdentity::new(identity, time_ns)
+}
+
+/// Whole seconds: HFS+, ext4 with 128-byte inodes, many FUSE mounts.
+const COARSE: u64 = 1_700_000_001_000_000_000;
+/// A nanosecond clock's time.
+const FINE: u64 = 1_700_000_001_123_456_789;
+
+fn rewrite_last_byte(path: &Path) {
+    let mut bytes = std::fs::read(path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn only_coarse_times_need_a_digest() {
+    let path = scratch("tick", b"output");
+    assert!(identity_at(&path, COARSE).coarse());
+    assert!(identity_at(&path, 1_700_000_002_000_000_000).coarse());
+    // exFAT's ten milliseconds.
+    assert!(identity_at(&path, 1_700_000_001_120_000_000).coarse());
+    assert!(!identity_at(&path, FINE).coarse());
+    // Fine times are sealed with no digest, read nothing, and pass.
+    let fine = seal(identity_at(&path, FINE), &path, None);
+    assert_eq!(fine.digest(), None);
+    std::fs::remove_file(&path).unwrap();
+    assert!(matches(fine, &path), "a fine record costs no read");
+}
+
+#[test]
+fn a_coarse_record_proves_only_the_bytes_it_digested() {
+    let path = scratch("coarse", &vec![7u8; (1 << 20) + 333]);
+    let recorded = seal(identity_at(&path, COARSE), &path, None);
+    assert!(recorded.digest().is_some());
+    assert!(matches(recorded, &path));
+    // Rewritten at the same size within the tick: the times would match.
+    rewrite_last_byte(&path);
+    assert!(!matches(recorded, &path));
+    // No digest (an older cache, a failed read) proves nothing.
+    assert!(!matches(identity_at(&path, COARSE), &path));
+    // Nor does a missing output.
+    let resealed = seal(identity_at(&path, COARSE), &path, None);
+    assert!(matches(resealed, &path));
+    std::fs::remove_file(&path).unwrap();
+    assert!(!matches(resealed, &path));
+}
+
+#[test]
+fn a_content_hash_build_id_is_the_digest() {
+    // An output whose build ID at `at` is the digest of the rest, as a full
+    // link and a patch write it.
+    let at = 4096;
+    let mut bytes: Vec<u8> = (0..3 * 4096).map(|i| (i % 251) as u8).collect();
+    bytes[at..at + OUTPUT_DIGEST_LEN].fill(0);
+    let id = bald_output_digest::build_id_digest(&bytes);
+    bytes[at..at + OUTPUT_DIGEST_LEN].copy_from_slice(&id);
+    let path = scratch("build-id", &bytes);
+    let recorded = seal(identity_at(&path, COARSE), &path, Some(at as u64));
+    let digest = recorded.digest().unwrap();
+    assert_eq!(
+        (digest.build_id_at(), digest.bytes()),
+        (Some(at as u64), id)
+    );
+    assert!(matches(recorded, &path));
+    // An edit elsewhere leaves the ID as it was, and no longer its digest.
+    rewrite_last_byte(&path);
+    assert!(!matches(recorded, &path));
+    // A build ID past the end is no digest at all.
+    let past = seal(identity_at(&path, COARSE), &path, Some(bytes.len() as u64));
+    assert_eq!(past.digest(), None);
+    std::fs::remove_file(&path).unwrap();
+}

@@ -28,6 +28,7 @@ bald-output-io = { path = "../bald-output-io" }
 bald-timing = { path = "../bald-timing" }
 bald-env = { path = "../bald-env" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-fast-relink = { path = "../bald-fast-relink" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }

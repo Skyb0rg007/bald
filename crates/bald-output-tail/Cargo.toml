@@ -14,7 +14,7 @@ bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-output-patch = { path = "../bald-output-patch" }
+bald-output-digest = { path = "../bald-output-digest" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 
 [lints]

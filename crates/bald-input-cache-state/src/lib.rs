@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use bald_cache_metadata_types::{BuildIdRecord, CacheInvariantError, OutputMetadataKind};
+use bald_cache_metadata_types::{
+    ArgumentIdentity, BuildIdRecord, CacheInvariantError, OutputMetadataKind,
+};
 
 /// Poison is not propagated here: a poisoned lock means another thread
 /// already panicked; take the guard and let that error surface.
@@ -146,29 +148,6 @@ const _: [(); std::mem::size_of::<Option<&CacheSession<'_>>>()] =
 const _: [(); std::mem::size_of::<Option<&CacheSession<'_>>>()] =
     [(); std::mem::size_of::<CacheCommit<'_>>()];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ArgumentIdentity {
-    args_hash: u64,
-    rename_args_hash: u64,
-    churn_args_hash: u64,
-}
-
-impl ArgumentIdentity {
-    pub fn args_hash(self) -> u64 {
-        self.args_hash
-    }
-
-    pub fn rename_args_hash(self) -> u64 {
-        self.rename_args_hash
-    }
-
-    /// The arguments without rustc's codegen-unit objects (PE only): a PE
-    /// patch keeps its own record of it, to add and remove those objects.
-    pub fn churn_args_hash(self) -> u64 {
-        self.churn_args_hash
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct OutputSymbolTables {
     symtab_offset: Option<u64>,
@@ -273,6 +252,13 @@ pub fn settled_output(cache: CacheRead<'_>) -> Option<CacheOutputIdentity> {
     cache
         .0
         .and_then(|session| session.status.settled_output.get().copied())
+}
+
+/// The build ID the write phase recorded, before recording finishes.
+pub fn recorded_build_id(cache: CacheRead<'_>) -> Option<BuildIdRecord> {
+    cache
+        .0
+        .and_then(|session| session.recording.output.snapshot().build_id())
 }
 
 /// Flags that really can change from multiple link workers.
@@ -522,7 +508,7 @@ pub fn needs_direct_inputs(cache: CacheCommit<'_>) -> bool {
         return false;
     }
     let eff_args = if session.status.null_allowed.load(Ordering::Relaxed) {
-        session.configuration.arguments.args_hash
+        session.configuration.arguments.args_hash()
     } else {
         0
     };
@@ -554,11 +540,11 @@ pub fn veto_rename(cache: CacheRecorder<'_>) {
 
 pub fn args_identity(cache: CacheRead<'_>) -> Option<ArgumentIdentity> {
     cache.0.map(|session| {
-        let mut arguments = session.configuration.arguments;
-        if !session.status.rename_allowed.load(Ordering::Relaxed) {
-            arguments.rename_args_hash = 0;
+        let arguments = session.configuration.arguments;
+        if session.status.rename_allowed.load(Ordering::Relaxed) {
+            return arguments;
         }
-        arguments
+        ArgumentIdentity::new(arguments.args_hash(), 0, arguments.churn_args_hash())
     })
 }
 
@@ -863,11 +849,7 @@ pub fn open_for_output<'link>(
         output.to_path_buf(),
         name_hash_keys,
         loaded,
-        ArgumentIdentity {
-            args_hash: args_hash.max(1),
-            rename_args_hash: rename_args_hash.max(1),
-            churn_args_hash,
-        },
+        ArgumentIdentity::new(args_hash.max(1), rename_args_hash.max(1), churn_args_hash),
         incremental,
     ))
 }
@@ -973,11 +955,7 @@ mod tests {
             PathBuf::from("output"),
             names.keys(),
             None,
-            ArgumentIdentity {
-                args_hash: 1,
-                rename_args_hash: 1,
-                churn_args_hash: 0,
-            },
+            ArgumentIdentity::new(1, 1, 0),
             false,
         );
         let handles = CacheHandles::new(Some(&session));
