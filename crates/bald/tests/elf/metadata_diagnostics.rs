@@ -970,7 +970,7 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
         ("--lto-partitions=x", "number expected, but got 'x'"),
         ("--lto-partitions=0", "number of threads must be > 0"),
         ("--thinlto-jobs=x", "invalid job count: x"),
-        // lld 18 reads both counts in radix 10.
+        // ld.lld reads both counts in radix 10.
         ("--thinlto-jobs=0x10", "invalid job count: 0x10"),
         ("--lto-partitions=0x10", "number expected, but got '0x10'"),
         ("--thinlto-cache-policy=x", "Unknown key: 'x'"),

@@ -1030,7 +1030,7 @@ fn common_visibility_and_export_lists_match_ld64() {
              int answer(void){ return visible + hidden; }",
             &["-fcommon", "-O1"],
         );
-        // LLD 18 does not apply export lists to commons. For list cases,
+        // ld64.lld (23 too) does not apply export lists to commons. For list cases,
         // compare its policy on equivalent zero-initialized definitions.
         let regular = t.compile(
             &["clang", "-target", target],

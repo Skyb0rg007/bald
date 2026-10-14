@@ -179,7 +179,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             // LLD's bitcode reader itself does not implement every selection.
             let reference = root.path().join("reference.dll");
             let expected = link(&lld, &native, &reference, false).output().unwrap();
-            // LLD 18 diagnoses duplicate associative globals when LARGEST
+            // LLD (18 and 23.1.1) diagnoses duplicate associative globals when LARGEST
             // replaces an earlier leader. Check Bald against the group rule
             // directly in that case; do not treat this reference bug as policy.
             let reference_largest_bug = winner == Some(1)
