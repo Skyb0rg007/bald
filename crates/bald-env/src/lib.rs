@@ -33,6 +33,15 @@ fn cache_mode_value(value: Option<OsString>) -> CacheMode {
     match value {
         None => CacheMode::Default,
         Some(value) if value == "0" || value == "off" => CacheMode::Disabled,
+        // A device or FIFO (`BALD_CACHE=/dev/null`) holds no cache: reading
+        // a FIFO waits for a writer that never comes, and the rename that
+        // stores a cache would replace the node itself.
+        Some(value)
+            if std::fs::metadata(&value)
+                .is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir()) =>
+        {
+            CacheMode::Disabled
+        }
         Some(value) => CacheMode::Path(PathBuf::from(value)),
     }
 }
@@ -121,6 +130,29 @@ mod tests {
             cache_mode_value(Some(OsString::from("/tmp/shared.cache"))),
             CacheMode::Path(PathBuf::from("/tmp/shared.cache"))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_device_or_fifo_cache_path_disables_the_cache() {
+        assert_eq!(
+            cache_mode_value(Some(OsString::from("/dev/null"))),
+            CacheMode::Disabled
+        );
+        let directory = std::env::temp_dir().join(format!("bald-env-fifo-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let fifo = directory.join("cache");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|status| status.success());
+        if made {
+            assert_eq!(
+                cache_mode_value(Some(fifo.clone().into_os_string())),
+                CacheMode::Disabled
+            );
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]
