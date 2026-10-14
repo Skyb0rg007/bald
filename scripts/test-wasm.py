@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 import shutil
 import shlex
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1799,6 +1800,32 @@ helper:
                                 '--allow-undefined', linker=linker)
                 self.assertEqual(self.execute(out, '(e.__wasm_call_ctors(), [e.result(), calls])', imports),
                                  expected, (linker, flags))
+
+    def test_local_no_strip_does_not_make_archive_member_live(self):
+        # wasm-ld roots only global NO_STRIP symbols, so a member extracted
+        # for dead code keeps neither its constructors nor a local `used`
+        # static. bald keeps that static only once the member is live.
+        lib = self.obj('used_lib', 'int dead_fn(void); int lib_func(void) { return 1; } '
+                       'int unused_lib_func(void) { return dead_fn(); }')
+        member = self.obj('used_member', 'extern void hook(int); int dead_fn(void) { return 2; } '
+                          '__attribute__((used)) static int keepme[4] = {0x5eed1, 0x5eed2, 0x5eed3, 0x5eed4}; '
+                          '__attribute__((constructor)) static void init(void) { hook(40); }')
+        archive = self.dir / 'libused.a'
+        run(AR, 'rcs', archive, lib, member)
+        imports = '(()=>{globalThis.calls=[];return {env:{hook:v=>calls.push(v)}}})()'
+        keepme = struct.pack('<4I', 0x5eed1, 0x5eed2, 0x5eed3, 0x5eed4)
+        for source, expected in [
+                ('int lib_func(void); int result(void) { return lib_func(); }', [1, []]),
+                ('int lib_func(void), dead_fn(void); int result(void) { return lib_func() + dead_fn(); }',
+                 [3, [40]])]:
+            main = self.obj('used_main', source)
+            for linker in (BINARY, LLD):
+                out = self.link([main, archive], '--export=result', '--export=__wasm_call_ctors',
+                                '--allow-undefined', linker=linker)
+                self.assertEqual(self.execute(out, '(e.__wasm_call_ctors(), [e.result(), calls])', imports),
+                                 expected, linker)
+                if expected[1] == [] or linker == BINARY:
+                    self.assertEqual(keepme in out.read_bytes(), expected[1] != [], linker)
 
     def test_undefined_option_extracts_without_rooting(self):
         # As in wasm-ld, -u NAME extracts the archive member that defines

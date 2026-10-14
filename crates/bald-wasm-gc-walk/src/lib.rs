@@ -4,7 +4,7 @@ use bald_wasm_values::reachable::Reachable;
 use std::collections::BTreeSet;
 
 use bald_wasm_gc_types::{Live, Prepared};
-use bald_wasm_object::object::{Chunk, Object};
+use bald_wasm_object::object::{Chunk, Object, Symbol};
 use bald_wasm_reachability::reachability;
 use bald_wasm_resolution::link::function_type_index;
 use bald_wasm_select::select::add_export;
@@ -21,6 +21,10 @@ fn push_relocs(queue: &mut Vec<(usize, usize)>, object: &Object<'_>, oi: usize, 
 }
 
 /// Queue an object's constructors and mark its retained segments live.
+fn local_no_strip(s: &Symbol<'_>) -> bool {
+    s.kind != 3 && s.local() && s.flags & 0x80 != 0
+}
+
 fn root_file(
     queue: &mut Vec<(usize, usize)>,
     live_data: &mut Reachable,
@@ -29,6 +33,13 @@ fn root_file(
 ) {
     for &(_, si) in &object.constructors {
         if !object.discarded(&object.symbols[si]) {
+            queue.push((oi, si));
+        }
+    }
+    // Deliberately honor local NO_STRIP in a live file, unlike wasm-ld, which
+    // roots only global symbols. It never makes the file live by itself.
+    for (si, s) in object.symbols.iter().enumerate() {
+        if local_no_strip(s) && !object.discarded(s) {
             queue.push((oi, si));
         }
     }
@@ -114,8 +125,9 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                         dynamic_definition = Some(r);
                         objects[r.0].symbols[r.1].flags & 4 == 0
                     }));
-            // Deliberately honor local NO_STRIP as well as global retention.
-            let keep = s.flags & 0x80 != 0 || (!opts.gc && s.kind == 5);
+            // Local NO_STRIP roots with its file (see `root_file`), so it
+            // cannot promote a deferred archive member.
+            let keep = (s.flags & 0x80 != 0 && !s.local()) || (!opts.gc && s.kind == 5);
             if !export && !keep {
                 continue;
             }
@@ -167,7 +179,11 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         // An archive member's constructors and retained segments wait until
         // one of its definitions is live, as in wasm-ld.
         let defer = opts.gc && o.lazy;
-        if defer && (!o.constructors.is_empty() || o.data.iter().any(|d| d.retain)) {
+        if defer
+            && (!o.constructors.is_empty()
+                || o.data.iter().any(|d| d.retain)
+                || o.symbols.iter().any(local_no_strip))
+        {
             pending.push(i);
         }
         if !defer {
