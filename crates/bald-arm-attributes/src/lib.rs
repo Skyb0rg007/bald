@@ -33,6 +33,77 @@ const TAG_CONFORMANCE: u64 = 67;
 const VFP_ARGS_VFP: u64 = 1;
 const VFP_ARGS_COMPATIBLE: u64 = 3;
 
+const X: u8 = u8::MAX;
+/// GNU ld's Tag_CPU_arch merge (binutils 2.42): row `a` gives the merge of
+/// `a` with each `b <= a`, `X` where ld refuses the pair. ld refuses v8.1-A
+/// to v8.3-A (18 to 20) with anything; they and later architectures merge
+/// to the higher here.
+const ARCH_MERGE: [&[u8]; 18] = [
+    &[0],
+    &[1, 1],
+    &[2, 2, 2],
+    &[3, 3, 3, 3],
+    &[4, 4, 4, 4, 4],
+    &[5, 5, 5, 5, 5, 5],
+    &[6, 6, 6, 6, 6, 6, 6],
+    &[7, 7, 7, 7, 7, 7, 7, 7],
+    &[8, 8, 8, 8, 8, 8, 8, 10, 8],
+    &[9, 9, 9, 9, 9, 9, 9, 7, 10, 9],
+    &[10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10],
+    &[X, X, 9, 9, 9, 9, 9, 7, 10, 9, 10, 11],
+    &[X, X, 9, 9, 9, 9, 9, 7, 10, 9, 10, 12, 12],
+    &[X, X, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13],
+    &[14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14],
+    &[
+        15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 14, 15,
+    ],
+    &[X, X, X, X, X, X, X, X, X, X, X, 16, 16, X, X, X, 16],
+    &[X, X, X, X, X, X, X, X, X, X, 17, 17, 17, 17, X, X, 17, 17],
+];
+/// The architectures before v8.1-M mainline (21) that it merges with, to
+/// itself; v9 (22) merges with every one.
+const V8_1M_WITH: [u64; 6] = [10, 11, 12, 13, 16, 17];
+const ARCH_NAMES: &str = "Pre v4,ARM v4,ARM v4T,ARM v5T,ARM v5TE,ARM v5TEJ,ARM v6,ARM v6KZ,\
+    ARM v6T2,ARM v6K,ARM v7,ARM v6-M,ARM v6S-M,ARM v7E-M,ARM v8,ARM v8-R,ARM v8-M.baseline,\
+    ARM v8-M.mainline,ARM v8.1-A,ARM v8.2-A,ARM v8.3-A,ARM v8.1-M.mainline,ARM v9";
+
+/// Tag_CPU_arch of objects for `a` and `b` linked together, as GNU ld
+/// merges them; `None` where it refuses them.
+fn merge_arch(a: u64, b: u64) -> Option<u64> {
+    let (high, low) = (a.max(b), a.min(b));
+    match high {
+        0..18 => Some(ARCH_MERGE[high as usize][low as usize])
+            .filter(|&v| v != X)
+            .map(u64::from),
+        21 if low < 18 => V8_1M_WITH.contains(&low).then_some(21),
+        _ => Some(high),
+    }
+}
+
+fn arch_name(arch: u64) -> String {
+    (ARCH_NAMES.split(',').nth(arch as usize))
+        .map_or_else(|| format!("architecture {arch}"), str::to_string)
+}
+
+/// Tag_CPU_arch_profile of objects for `out` and `input`, as GNU ld merges
+/// them: none goes with anything, 'S' with 'A' or 'R' gives that, and any
+/// other pair of different profiles is refused.
+fn merge_profile(out: u64, input: u64, name: &str) -> Result<u64> {
+    let system = |a: u64, b: u64| a == u64::from(b'S') && matches!(b, 0x41 | 0x52);
+    if out == input || input == 0 || system(input, out) {
+        Ok(out)
+    } else if out == 0 || system(out, input) {
+        Ok(input)
+    } else {
+        let letter = |profile: u64| char::from_u32(profile as u32).unwrap_or('?');
+        bail!(
+            "{name}: conflicting architecture profiles {}/{}",
+            letter(input),
+            letter(out)
+        )
+    }
+}
+
 fn is_string(tag: u64) -> bool {
     matches!(
         tag,
@@ -53,7 +124,24 @@ fn parse(
 /// Merge one input's file attributes into `out`, GNU ld's way.
 fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str) -> Result<()> {
     let first = out.is_empty();
-    let arch_raised = int(&input, TAG_CPU_ARCH) > int(out, TAG_CPU_ARCH);
+    let (was, theirs) = (int(out, TAG_CPU_ARCH), int(&input, TAG_CPU_ARCH));
+    let arch = if first {
+        theirs
+    } else {
+        merge_arch(was, theirs).ok_or_else(|| {
+            anyhow::anyhow!(
+                "conflicting CPU architectures {} vs {} in {name}",
+                arch_name(was),
+                arch_name(theirs)
+            )
+        })?
+    };
+    let profile = int(&input, TAG_CPU_ARCH_PROFILE);
+    let profile = if first {
+        profile
+    } else {
+        merge_profile(int(out, TAG_CPU_ARCH_PROFILE), profile, name)?
+    };
     // Tag_ABI_VFP_args: a mismatch matters only when both sides pass
     // floating-point values at all.
     let (a, b) = (int(out, TAG_ABI_VFP_ARGS), int(&input, TAG_ABI_VFP_ARGS));
@@ -73,18 +161,28 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
              hard-float and soft-float code cannot be linked together"
             );
         };
+    // The CPU names follow the architecture: the input's (or none) when the
+    // merge took its architecture, none when it took a third.
+    if !first && arch != was {
+        for tag in [TAG_CPU_NAME, TAG_CPU_RAW_NAME] {
+            match input.get(&tag).filter(|_| arch == theirs) {
+                Some(value) => out.insert(tag, value.clone()),
+                None => out.remove(&tag),
+            };
+        }
+    }
     let preserved = int(out, TAG_ABI_ALIGN_PRESERVED).min(int(&input, TAG_ABI_ALIGN_PRESERVED));
     let unaligned = int(out, TAG_CPU_UNALIGNED_ACCESS).min(int(&input, TAG_CPU_UNALIGNED_ACCESS));
     for (tag, value) in input {
         match (tag, value) {
             (TAG_NODEFAULTS, _) => {}
-            // The CPU names follow the highest architecture.
             (TAG_CPU_NAME | TAG_CPU_RAW_NAME, value) => {
-                if first || arch_raised || !out.contains_key(&tag) {
+                if first {
                     out.insert(tag, value);
                 }
             }
-            (TAG_CPU_ARCH_PROFILE | TAG_ABI_PCS_WCHAR_T | TAG_ABI_ENUM_SIZE, value) => {
+            (TAG_CPU_ARCH | TAG_CPU_ARCH_PROFILE, _) => {}
+            (TAG_ABI_PCS_WCHAR_T | TAG_ABI_ENUM_SIZE, value) => {
                 if int(out, tag) == 0 {
                     out.insert(tag, value);
                 }
@@ -97,6 +195,13 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
             (_, value) => {
                 out.entry(tag).or_insert(value);
             }
+        }
+    }
+    for (tag, v) in [(TAG_CPU_ARCH, arch), (TAG_CPU_ARCH_PROFILE, profile)] {
+        if v == 0 {
+            out.remove(&tag);
+        } else {
+            out.insert(tag, Value::Int(v));
         }
     }
     let known = !first;
@@ -216,6 +321,44 @@ mod tests {
         out.extend_from_slice(&((5 + body.len()) as u32).to_le_bytes());
         out.extend_from_slice(&body);
         out
+    }
+
+    fn merged(inputs: &[&[(u64, u64)]]) -> Result<BTreeMap<u64, Value>> {
+        let mut out = BTreeMap::new();
+        for (index, attrs) in inputs.iter().enumerate() {
+            let parsed = parse(&section(attrs), false, &mut BTreeMap::new()).unwrap();
+            merge(&mut out, parsed, &format!("in{index}"))?;
+        }
+        Ok(out)
+    }
+
+    /// As GNU ld: v7-M with v6S-M is v7, not the later-numbered v6S-M, and
+    /// A- and M-profile code do not mix, whichever comes first.
+    #[test]
+    fn architectures_and_profiles_merge_as_gnu_ld_merges_them() {
+        let (v7m, v6sm, v7a) = (
+            &[(6, 10), (7, 0x4d)],
+            &[(6, 12), (7, 0x4d)],
+            &[(6, 10), (7, 0x41)],
+        );
+        for order in [[v7m, v6sm], [v6sm, v7m]] {
+            let out = merged(&[order[0], order[1]]).unwrap();
+            assert_eq!(int(&out, TAG_CPU_ARCH), 10);
+            assert_eq!(int(&out, TAG_CPU_ARCH_PROFILE), 0x4d);
+        }
+        assert_eq!(merge_arch(7, 8), Some(10));
+        assert_eq!(merge_arch(1, 11), None);
+        let error = merged(&[v7a, v7m]).unwrap_err().to_string();
+        assert_eq!(error, "in1: conflicting architecture profiles M/A");
+        assert!(merged(&[v7m, v7a]).is_err());
+        let error = merged(&[&[(6, 1)], &[(6, 11)]]).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            "conflicting CPU architectures ARM v4 vs ARM v6-M in in1"
+        );
+        // 'S' goes with 'A' and gives it; no profile goes with any.
+        let out = merged(&[&[(7, 0x53)], &[(7, 0x41)], &[(6, 10)]]).unwrap();
+        assert_eq!(int(&out, TAG_CPU_ARCH_PROFILE), 0x41);
     }
 
     #[test]

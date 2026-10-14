@@ -1900,8 +1900,11 @@ including for `-r` and `--emit-relocs`.
   `__exidx_start`/`__exidx_end` are provided. Under `--gc-sections` index
   entries live with their code; `-r` keeps `sh_link`.
 - **Flags and attributes.** Inputs must be EABI5; BE8 inputs are refused
-  here. `.ARM.attributes` are merged (highest architecture; 8-byte stack
-  alignment only if all inputs preserve it). `e_flags` state the hard/soft float ABI
+  here. `.ARM.attributes` are merged (the architecture as GNU ld combines
+  them, so ARMv7-M with ARMv6-M is v7; 8-byte stack alignment only if all
+  inputs preserve it). Architectures GNU ld cannot combine (ARMv4 with
+  ARMv6-M, ARMv8-A with ARMv8-M) and different profiles other than 'S'
+  with 'A' or 'R' (A- with M-profile code) are refused, as in GNU ld. `e_flags` state the hard/soft float ABI
   that the merged `Tag_ABI_VFP_args` describes; mixing VFP-register and core-register argument passing
   fails naming the input.
 - **Layout.** Non-PIE base 0x10000; 64 KiB segment alignment (mold's). Code

@@ -1682,6 +1682,60 @@ fn cortex_m_range_thunks_stay_in_thumb_state() {
     }
 }
 
+/// Build attributes merge as GNU ld merges them: ARMv7-M with ARMv6-M code
+/// is v7 (bald took the later-numbered v6S-M and gave v7-M code the slower
+/// v6-M thunks), and A-profile code does not link with M-profile code
+/// (bald took the first input's profile, and with it ARM-state thunks a
+/// Cortex-M cannot run).
+#[test]
+fn architecture_profiles_merge_or_conflict_as_in_gnu_ld() {
+    let dir = tempfile::tempdir().unwrap();
+    let far = "__attribute__((section(\".ramfunc\"),noinline)) int fast(int x){ return x*3; }\n";
+    let start = "int fast(int);\nint _start(void){ return fast(2); }\n";
+    let script = dir.path().join("l.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text 0x08000000 : { *(.text*) } .ramfunc 0x20000000 : { *(.ramfunc) } }\n",
+    )
+    .unwrap();
+    let script = script.to_str().unwrap();
+    let objects = ["thumbv7m", "thumbv6m", "armv7a"].map(|cpu| {
+        let (name, source) = if cpu == "thumbv7m" {
+            ("start", start)
+        } else {
+            ("far", far)
+        };
+        bare_object(dir.path(), cpu, name, source, false)
+    });
+    let [Some(caller), Some(v6m), Some(v7a)] = objects else {
+        return;
+    };
+    let (caller, v6m, v7a) = (caller.as_path(), v6m.as_path(), v7a.as_path());
+    for (name, inputs) in [("first", [caller, v6m]), ("last", [v6m, caller])] {
+        let image = dir.path().join(format!("{name}.elf"));
+        elf_tools::bald_ok(&image, &["-T", script], &inputs);
+        let start = sym_addr(&image, "_start") & !1;
+        let thunk = thumb_branch_target(start, &elf_tools::read_at_va(&image, start, 16));
+        // movw ip, #:lower16:fast, not v6-M's push {r0, r1}.
+        let code = elf_tools::read_at_va(&image, thunk, 2);
+        assert_eq!(code, [0x40, 0xf2], "{name}: thunk at {thunk:#x}");
+    }
+    for inputs in [[caller, v7a], [v7a, caller]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-T", script, "-o"])
+            .arg(dir.path().join("mixed.elf"))
+            .args(inputs)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "linked A and M code");
+        assert!(
+            stderr.contains("conflicting architecture profiles"),
+            "{stderr}"
+        );
+    }
+}
+
 /// A thunk group sits on a word of the image, not just of its section:
 /// a 2-aligned Thumb `.text` after a section of odd halfwords started at
 /// 0x08000002, and the ARMv6-M thunk's `ldr r0, [pc, #4]` read its literal
