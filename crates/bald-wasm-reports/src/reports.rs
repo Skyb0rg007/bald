@@ -37,6 +37,17 @@ pub fn extracted(opts: &Options, rows: &[(String, String, String)]) -> Result<()
         for (reference, extracted, symbol) in rows {
             text.push_str(&format!("{reference}\t{extracted}\t{symbol}\n"));
         }
+        write_report(path, &text)?;
+    }
+    Ok(())
+}
+
+/// Like wasm-ld, a report written to `-` goes to standard output.
+fn write_report(path: &std::path::Path, text: &str) -> Result<()> {
+    if path.as_os_str() == "-" {
+        use std::io::Write;
+        std::io::stdout().lock().write_all(text.as_bytes())?;
+    } else {
         std::fs::write(path, text)?;
     }
     Ok(())
@@ -191,7 +202,7 @@ pub fn map(
         print!("{text}");
     }
     if let Some(path) = &opts.map {
-        std::fs::write(path, text)?;
+        write_report(path, &text)?;
     }
     Ok(())
 }

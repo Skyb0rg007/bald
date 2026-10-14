@@ -1728,6 +1728,12 @@ helper:
             self.assertEqual(rows[0],['reference','extracted','symbol'])
             self.assertEqual([row[2] for row in rows[1:]],['middle','last'])
             self.assertEqual(self.execute(out,'e.result()'),42)
+            # `-` names standard output, not a file.
+            result=subprocess.run([linker,'--no-entry','--export=result','--why-extract=-','--Map=-',entry,archive,'-o',out],
+                                  cwd=self.dir,capture_output=True,text=True,check=True)
+            self.assertIn('reference\textracted\tsymbol\n',result.stdout,linker)
+            self.assertIn('Addr      Off     Size Out     In      Symbol',result.stdout,linker)
+            self.assertFalse((self.dir/'-').exists(),linker)
         # Collected globals are reported too, by their symbol names.
         source=self.dir/'report_globals.s'
         source.write_text('.globaltype used_global, i32\n.globl used_global\nused_global:\n'
