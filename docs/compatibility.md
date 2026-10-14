@@ -1689,7 +1689,8 @@ TLSDESC, kept in shared objects and relaxed to LE/IE in executables); IFUNC
 thunk islands distributed through `.text`, so `.text` size is unbounded.
 An island after a script's last input section goes before the section's
 trailing commands (`. = ALIGN(8); _etext = .;`), as GNU ld places its
-stubs; the same holds for 32-bit ARM's thunks.
+stubs, so a trailing alignment absorbs it rather than the section growing
+past the script's end; the same holds for 32-bit ARM's thunks.
 
 - **GOT relaxation** (as lld and mold): an `adrp`/`ldr` GOT load
   (`R_AARCH64_ADR_GOT_PAGE` then `R_AARCH64_LD64_GOT_LO12_NC` on the next

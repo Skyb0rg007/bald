@@ -145,13 +145,15 @@ impl Islands {
             }
             // Thunks first, then pads: the replayed script body makes room
             // for both where they sit, or it puts an input section back on
-            // top of them.
+            // top of them. Replaying it then sizes the section, which a
+            // trailing `. = ALIGN(n)` may not grow.
             let groups = (thunks
                 .iter()
                 .flat_map(|s| s.positions.iter().zip(&s.counts)))
             .map(|(&position, &count)| (position, count as u64 * self.stride));
+            let mut scripted = true;
             for (position, bytes) in groups.chain(pads.iter().flat_map(|pads| pads.groups())) {
-                bin.insert_in_script(output, position, bytes);
+                scripted &= bytes == 0 || bin.insert_in_script(output, position, bytes);
             }
             bin.placements.par_iter_mut().for_each(|placements| {
                 for placement in placements.iter_mut() {
@@ -166,6 +168,9 @@ impl Islands {
                     placement.offset += pads.map_or(0, |pads| pads.shift(offset, true));
                 }
             });
+            if scripted {
+                continue;
+            }
             // A group after the last section starts at its next word.
             let size = bin.outsecs.secs[output.index()].size;
             let padding = thunks

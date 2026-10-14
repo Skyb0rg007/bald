@@ -483,3 +483,57 @@ fn veneer_after_the_last_input_ends_before_etext() {
         "veneer {veneer:#x} past _etext {etext:#x}"
     );
 }
+
+/// A trailing `. = ALIGN(0x1000)` absorbs the veneers before it, and the
+/// section then ends where the script does, as in GNU ld: `.text` was still
+/// grown by the veneers' size past `_etext`, so `.rodata` began 0x30 bytes
+/// late and SIZEOF(.text) overstated the code.
+#[test]
+fn trailing_alignment_absorbs_veneers() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let o = clang_object(
+        &t.path("nb.s"),
+        ".section .text.start,\"ax\"\n.globl _start\n_start:\n bl far1\n bl far2\n bl far3\n\
+         mov x8, #93\n svc #0\n.section .text.fill,\"ax\"\n .space 0x200000\n\
+         .section .text.far,\"ax\"\nfar1: mov x0, #40\n ret\nfar2: mov x0, #41\n ret\n\
+         far3: mov x0, #42\n ret\n",
+        &["--target=aarch64-linux-gnu"],
+    );
+    let script = t.path("nb.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text 0x400000 : { *(.text.start) *(.text.fill) *(.text.far)\n\
+         . = ALIGN(0x1000); _etext = .; } .rodata : { LONG(0xabcdabcd) } }\n",
+    )
+    .unwrap();
+    let exe = t.path("nb.elf");
+    let script = script.to_str().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-static", "-e", "_start", "-T", script, "-o"])
+        .arg(&exe)
+        .arg(&o)
+        .env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", "1048576")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(veneers(&exe).len(), 3, "{}", objdump(&exe, "_start"));
+    let etext = sym_addr(&exe, "_etext");
+    assert_eq!(etext, 0x60_1000);
+    let sections = readelf_stdout(&["-S", "-W"], &exe);
+    let line = |name: &str| {
+        let line = sections.lines().find(|line| line.contains(name)).unwrap();
+        let columns: Vec<&str> = line.split(']').nth(1).unwrap().split_whitespace().collect();
+        let field = |at: usize| u64::from_str_radix(columns[at], 16).unwrap();
+        (field(2), field(4))
+    };
+    assert_eq!(line(" .text "), (0x40_0000, 0x20_1000), "{sections}");
+    assert_eq!(line(" .rodata ").0, etext, "{sections}");
+}
