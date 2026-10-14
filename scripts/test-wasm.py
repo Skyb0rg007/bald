@@ -1996,9 +1996,7 @@ helper:
         run(AR,'s',self.dir/'libdup.a')
         subprocess.run([AR,'rcsT','libt.a','deep/t.o'],cwd=self.dir/'sub',check=True)
         def link(linker,*flags):
-            mode=shlex.split(os.environ.get('BALD_WASM_ARGS','')) if linker==BINARY else []
-            return subprocess.run([linker,*mode,'--no-entry','--export=result',*flags,'entry.o','libdup.a','sub/libt.a','-o','out.wasm'],
-                                  cwd=self.dir,capture_output=True,text=True)
+            return run(linker,'--no-entry','--export=result',*flags,'entry.o','libdup.a','sub/libt.a','-o','out.wasm',ok=False,cwd=self.dir)
         def members(text):
             return sorted({line for line in text.splitlines() if '.a(' in line and '<internal>' not in line})
         reports={}
