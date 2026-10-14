@@ -86,6 +86,10 @@ pub struct Islands {
     /// ppc64, whose r2-saving thunks take two slots when their `b` cannot
     /// reach (`bald_reloc_scan_ppc64::calls::thunk_slots`).
     ppc64: bool,
+    /// The least alignment of a section holding thunks: 32-bit ARM's start
+    /// with ARM code or a literal load, at a word GNU ld's 8-aligned stub
+    /// sections give them even in 2-aligned Thumb code.
+    align: u64,
     /// BTI landing pads; at an input boundary they follow any thunk group.
     pads: Pads,
 }
@@ -142,6 +146,10 @@ impl Islands {
             let total = prefix.last().copied().unwrap() + pads.map_or(0, |pads| pads.total());
             if total == 0 {
                 continue;
+            }
+            if prefix.last() != Some(&0) {
+                let section = &mut bin.outsecs.secs[output.index()];
+                section.align = section.align.max(self.align);
             }
             // Thunks first, then pads: the replayed script body makes room
             // for both where they sit, or it puts an input section back on
@@ -302,50 +310,6 @@ impl Plan {
     }
 }
 
-/// Where the last input section of `output` ends (or the section, with
-/// none): a group after it goes there, ahead of what a script's trailing
-/// commands add (`. = ALIGN(8); _etext = .`), as GNU ld places its stubs.
-fn inputs_end(files: &[FileRef], layout: VeneerLayout<'_, '_>, output: OutputSectionId) -> u64 {
-    (layout.placements.par_iter().zip(files))
-        .filter_map(|(placements, file)| {
-            (placements.iter().enumerate())
-                .filter(|(_, placement)| placement.out_sec.output_section() == Some(output))
-                .map(|(index, placement)| placement.offset + file.section_geometry(index).0)
-                .max()
-        })
-        .max()
-        .unwrap_or(layout.outsecs[output.index()].size)
-}
-
-/// The last input-section boundary of `output` (or the end of its inputs,
-/// `end`) strictly below `limit`. Planning asks this a few times per group,
-/// so a parallel scan beats collecting and sorting every boundary of a
-/// large section.
-fn boundary_below(
-    layout: VeneerLayout<'_, '_>,
-    output: OutputSectionId,
-    limit: u64,
-    end: u64,
-) -> Option<u64> {
-    layout
-        .placements
-        .par_iter()
-        .filter_map(|placements| {
-            placements
-                .iter()
-                .filter(|placement| placement.out_sec.output_section() == Some(output))
-                .map(|placement| placement.offset)
-                // ARM thunks start with ARM code, and an ARM link's
-                // Thumb sections may be only 2-byte aligned.
-                .filter(|&offset| offset < limit && offset.is_multiple_of(4))
-                .max()
-        })
-        .max()
-        // After the last section, a Thumb one ending mid-word included: the
-        // group starts at the next word, past two bytes of padding.
-        .max(Some(end.next_multiple_of(4)).filter(|&end| end < limit))
-}
-
 fn preceding_shift(groups: &IslandSection, offset: u64, stride: u64) -> u64 {
     groups
         .positions
@@ -491,7 +455,7 @@ pub fn plan(
             counts: Vec::new(),
         };
         let section_index = sections.len();
-        let end = inputs_end(files, layout, output);
+        let end = layout.inputs_end(files, output);
         // Calls below this offset belong to groups already placed.
         let mut lower = 0u64;
 
@@ -511,7 +475,8 @@ pub fn plan(
             // The farthest boundary strictly after the first site and within
             // the leading reach.
             let reach = first_offset.saturating_add(leading_reach);
-            let mut group_position = boundary_below(layout, output, reach, end)
+            let mut group_position = layout
+                .boundary_below(output, reach, end)
                 .filter(|&position| position > first_offset)
                 .ok_or_else(|| {
                     anyhow::anyhow!(
@@ -595,8 +560,9 @@ pub fn plan(
                 // Move the boundary earlier and split it instead of rejecting
                 // a valid image. Each retry strictly shortens the batch.
                 let midpoint = first_offset + (group_position - first_offset) / 2;
-                let Some(position) =
-                    boundary_below(layout, output, midpoint + 1, end).filter(|&p| p > first_offset)
+                let Some(position) = layout
+                    .boundary_below(output, midpoint + 1, end)
+                    .filter(|&p| p > first_offset)
                 else {
                     return Err(anyhow::anyhow!(
                         "aarch64 thunk group at {:#x} needs {bytes} bytes, exceeding its \
@@ -634,6 +600,7 @@ pub fn plan(
             sections,
             stride,
             ppc64: layout.ppc64.is_some(),
+            align: if layout.arm.is_some() { 8 } else { 1 },
             pads,
         },
         bases,

@@ -1682,6 +1682,51 @@ fn cortex_m_range_thunks_stay_in_thumb_state() {
     }
 }
 
+/// A thunk group sits on a word of the image, not just of its section:
+/// a 2-aligned Thumb `.text` after a section of odd halfwords started at
+/// 0x08000002, and the ARMv6-M thunk's `ldr r0, [pc, #4]` read its literal
+/// from the wrong word. The section holding thunks is 8-aligned instead,
+/// as GNU ld aligns its stub sections, so `.text` starts at 0x08000008.
+#[test]
+fn thunks_are_word_aligned_in_the_image() {
+    if !elf_tools::available("clang") {
+        eprintln!("skipping: no clang");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let object = elf_tools::clang_object(
+        &dir.path().join("al.s"),
+        ".syntax unified\n.thumb\n\
+         .section .text.a,\"ax\"\n.p2align 1\n.globl afn\n.thumb_func\nafn:\n nop\n\
+         .section .text.start,\"ax\"\n.p2align 1\n.globl _start\n.type _start,%function\n\
+         .thumb_func\n_start:\n bl far\n nop\n\
+         .section .text.c,\"ax\"\n.p2align 1\n.globl far\n.type far,%function\n\
+         .thumb_func\nfar:\n bx lr\n",
+        &["--target=thumbv6m-none-eabi"],
+    );
+    let script = dir.path().join("al.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .a 0x08000000 : { *(.text.a) } .text : { *(.text.start) }\n\
+         .far 0x20000000 : { *(.text.c) } }\n",
+    )
+    .unwrap();
+    let image = dir.path().join("al.elf");
+    elf_tools::bald_ok(&image, &["-T", script.to_str().unwrap()], &[&object]);
+    let start = sym_addr(&image, "_start") & !1;
+    assert_eq!(start, 0x0800_0008);
+    let thunk = thumb_branch_target(start, &elf_tools::read_at_va(&image, start, 4));
+    assert_eq!(thunk % 4, 0, "{thunk:#x}");
+    // push {r0, r1}; ldr r0, [pc, #4]; str r0, [sp, #4]; pop {r0, pc}; far
+    let expected: Vec<u8> = [0xb403u16, 0x4801, 0x9001, 0xbd01]
+        .map(u16::to_le_bytes)
+        .concat()
+        .into_iter()
+        .chain(0x2000_0001u32.to_le_bytes())
+        .collect();
+    assert_eq!(elf_tools::read_at_va(&image, thunk, 12), expected);
+}
+
 /// Thunks after a script's last input section go before its trailing
 /// assignments, as GNU ld places its stubs: `_etext` ended ahead of them.
 /// And a group between two input sections moves the second along, where

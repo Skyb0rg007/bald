@@ -8019,6 +8019,7 @@ dependencies = [
  "bald-ppc64-calls",
  "bald-reloc-scan-ppc32",
  "bald-veneer-bins",
+ "rayon",
 ]
 
 [[package]]

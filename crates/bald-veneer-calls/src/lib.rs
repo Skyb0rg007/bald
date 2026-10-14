@@ -4,10 +4,11 @@
 use bald_elf_arm::branch::thunk_target;
 use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
 use bald_input_types::{FileRef, GlobalId, SymbolId, SymbolValue};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::{DynInfo, Layout};
 use bald_veneer_bins::{Call, Origin};
+use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
 pub struct VeneerLayout<'view, 'link> {
@@ -28,6 +29,47 @@ pub struct VeneerLayout<'view, 'link> {
     /// An aarch64 BTI image: a veneer's `br x16` needs a landing pad at its
     /// target (see `bald-veneer-pads`).
     pub bti: bool,
+}
+
+impl VeneerLayout<'_, '_> {
+    /// Where the last input section of `output` ends (or the section, with
+    /// none): a group after it goes there, ahead of what a script's trailing
+    /// commands add (`. = ALIGN(8); _etext = .`), as GNU ld places its stubs.
+    pub fn inputs_end(&self, files: &[FileRef], output: OutputSectionId) -> u64 {
+        (self.placements.par_iter().zip(files))
+            .filter_map(|(placements, file)| {
+                (placements.iter().enumerate())
+                    .filter(|(_, placement)| placement.out_sec.output_section() == Some(output))
+                    .map(|(index, placement)| placement.offset + file.section_geometry(index).0)
+                    .max()
+            })
+            .max()
+            .unwrap_or(self.outsecs[output.index()].size)
+    }
+
+    /// The last input-section boundary of `output` (or the end of its inputs,
+    /// `end`) strictly below `limit`. Planning asks this a few times per group,
+    /// so a parallel scan beats collecting and sorting every boundary of a
+    /// large section.
+    pub fn boundary_below(&self, output: OutputSectionId, limit: u64, end: u64) -> Option<u64> {
+        self.placements
+            .par_iter()
+            .filter_map(|placements| {
+                placements
+                    .iter()
+                    .filter(|placement| placement.out_sec.output_section() == Some(output))
+                    .map(|placement| placement.offset)
+                    // ARM thunks start with ARM code, and an ARM link's
+                    // Thumb sections may be only 2-byte aligned. (A section
+                    // holding them is 8-aligned, as in GNU ld.)
+                    .filter(|&offset| offset < limit && offset.is_multiple_of(4))
+                    .max()
+            })
+            .max()
+            // After the last section, a Thumb one ending mid-word included: the
+            // group starts at the next word, past two bytes of padding.
+            .max(Some(end.next_multiple_of(4)).filter(|&end| end < limit))
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -1873,9 +1873,10 @@ including for `-r` and `--emit-relocs`.
   and ARM entries) in islands planned like aarch64's. An M-profile core
   (Cortex-M) has no ARM state, so its thunks are lld's Thumb-only ones:
   `movw`/`movt`/`bx ip` for ARMv7-M and ARMv8-M, and the `push`/`ldr`/`pop
-  {r0, pc}` sequence for ARMv6-M (PC-relative forms in PIC output). Calls to
-  undefined weak
-  symbols become NOPs. A conditional Thumb B.W (`THM_JUMP19`) to an import or
+  {r0, pc}` sequence for ARMv6-M (PC-relative forms in PIC output). An
+  output section holding thunks is 8-aligned, as GNU ld aligns its stub
+  sections, so they sit on a word even in 2-aligned Thumb code. Calls to
+  undefined weak symbols become NOPs. A conditional Thumb B.W (`THM_JUMP19`) to an import or
   a preemptible export goes to the PLT entry's Thumb stub, as in GNU ld and
   lld (it has no thunk, so the stub must be within ±1 MiB).
 - **PLT/GOT.** GNU ld's 20-byte PLT0 and 16-byte entries (Thumb `bx pc` stub
