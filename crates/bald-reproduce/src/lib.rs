@@ -198,8 +198,9 @@ pub fn write(
             }
             continue;
         }
-        // lld-link's spellings, `/reproduce:` and `/linkrepro:`, in any case.
-        if windows && lld_link_reproduce(arg) {
+        // lld-link's spellings, `/reproduce:` and `/linkrepro:`, in any
+        // case, with or without an `/out:` to tell the flavour by.
+        if lld_link_reproduce(arg) {
             continue;
         }
         // The archive holds every file at its logical path, so the replay
