@@ -42,6 +42,29 @@ pub struct WriteBack {
     pub how: &'static str,
 }
 
+/// Which of `blocks` pages are in use: the superblock, every interval's
+/// free-page maps, the directory's block map, the directory and `streams`.
+fn owned_pages<'p>(
+    blocks: usize,
+    bs: usize,
+    map: u32,
+    directory: &[u32],
+    streams: impl Iterator<Item = &'p u32>,
+) -> Vec<bool> {
+    let mut owned: Vec<bool> = (0..blocks)
+        .map(|page| page == 0 || matches!(page % bs, 1 | 2))
+        .collect();
+    for page in std::iter::once(map)
+        .chain(directory.iter().copied())
+        .chain(streams.copied())
+    {
+        if let Some(used) = owned.get_mut(page as usize) {
+            *used = true;
+        }
+    }
+    owned
+}
+
 impl<'a> Reader<'a> {
     /// Replace `updates` in the file: in their own pages if they fit, else
     /// (with `grow`) in new pages at its end, else by repacking it.
@@ -188,10 +211,13 @@ impl<'a> Reader<'a> {
         Ok(Some(PagePatch { writes }))
     }
     /// Replace streams whose page counts change without repacking: each
-    /// keeps its pages, grows onto new ones appended to the file, and a new
-    /// directory and block map follow them. Pages a stream no longer needs
-    /// stay allocated. Returns the writes and the file's new length, or
-    /// `None` if the page size would change.
+    /// keeps its pages and grows onto new ones, and a new directory and
+    /// block map follow them. New pages are those the file holds but its
+    /// directory does not use (what earlier growth left), then ones
+    /// appended to it; the pages this growth leaves (a shrunk stream's
+    /// tail, the old directory and map) are marked free for the next. Returns
+    /// the writes and the file's new length, or `None` if the page size
+    /// would change.
     pub fn grow_streams(
         &self,
         updates: &std::collections::BTreeMap<usize, Vec<u8>>,
@@ -212,6 +238,27 @@ impl<'a> Reader<'a> {
         }
         let old_blocks = self.bytes.len() / bs;
         let mut next = u32::try_from(old_blocks).context("PDB block count exceeds u32")?;
+        // The pages the old directory leaves unused, lowest first. They are
+        // reused, not the pages it uses: an interrupted write leaves the old
+        // directory and what it names intact.
+        let old_map = u32_at(self.bytes, 52)?;
+        let old_directory = (0..(u32_at(self.bytes, 44)? as usize).div_ceil(bs))
+            .map(|i| u32_at(self.bytes, old_map as usize * bs + i * 4))
+            .collect::<Result<Vec<u32>>>()?;
+        let old_streams = self.streams.iter().flatten().flat_map(|(_, list)| list);
+        let old_owned = owned_pages(old_blocks, bs, old_map, &old_directory, old_streams);
+        let mut spare: Vec<u32> = (0..old_blocks as u32)
+            .rev()
+            .filter(|&page| !old_owned[page as usize])
+            .collect();
+        let mut take = |next: &mut u32, count: usize| -> Result<Vec<u32>> {
+            let reused = count.min(spare.len());
+            let mut pages = spare.split_off(spare.len() - reused);
+            pages.reverse();
+            let rest = u32::try_from(count - reused).context("PDB stream too large")?;
+            pages.extend(allocate_blocks(next, rest, bs)?);
+            Ok(pages)
+        };
         let mut streams = self.streams.clone();
         // Updates past the last stream add streams; any gap is empty.
         if let Some(&last) = updates.keys().next_back()
@@ -228,8 +275,7 @@ impl<'a> Reader<'a> {
                 .context("missing replacement stream")?;
             let count = data.len().div_ceil(bs);
             if count > list.len() {
-                let extra = u32::try_from(count - list.len()).context("PDB stream too large")?;
-                list.extend(allocate_blocks(&mut next, extra, bs)?);
+                list.extend(take(&mut next, count - list.len())?);
             }
             list.truncate(count);
             *size = data.len();
@@ -269,8 +315,8 @@ impl<'a> Reader<'a> {
             directory_count <= bs / 4,
             "PDB stream directory is too large for one block map"
         );
-        let directory_blocks = allocate_blocks(&mut next, directory_count as u32, bs)?;
-        let map = allocate_blocks(&mut next, 1, bs)?[0];
+        let directory_blocks = take(&mut next, directory_count)?;
+        let map = take(&mut next, 1)?[0];
         let mut map_bytes = vec![0; bs];
         for (i, (&block, chunk)) in directory_blocks
             .iter()
@@ -284,8 +330,10 @@ impl<'a> Reader<'a> {
         }
         pages.insert(map as usize, map_bytes);
         let blocks = next as usize;
-        // Free-page maps: every interval's two reserved pages exist, and each
-        // new block (reserved pages included) is marked used.
+        let new_streams = streams.iter().flatten().flat_map(|(_, list)| list);
+        let owned = owned_pages(blocks, bs, map, &directory_blocks, new_streams);
+        // Free-page maps: every interval's two reserved pages exist, each
+        // page in use is marked used and every other page free.
         let fpm = |page: usize, pages: &mut std::collections::BTreeMap<usize, Vec<u8>>| {
             pages.entry(page).or_insert_with(|| {
                 if page < old_blocks {
@@ -302,12 +350,27 @@ impl<'a> Reader<'a> {
                 }
             }
         }
-        for block in old_blocks..blocks {
-            let bit = block % (bs * 8);
+        // A byte of the map at a time: eight pages.
+        for (index, eight) in owned.chunks(8).enumerate() {
+            let at = index % bs;
             for slot in [1, 2] {
-                let map_block = block / (bs * 8) * bs + slot;
-                fpm(map_block, &mut pages);
-                pages.get_mut(&map_block).unwrap()[bit / 8] &= !(1 << (bit % 8));
+                let map_block = index / bs * bs + slot;
+                let old = if map_block < old_blocks {
+                    self.bytes[map_block * bs + at]
+                } else {
+                    0xff
+                };
+                let new = eight.iter().enumerate().fold(old, |byte, (bit, &used)| {
+                    if used {
+                        byte & !(1 << bit)
+                    } else {
+                        byte | 1 << bit
+                    }
+                });
+                if new != old || map_block >= old_blocks {
+                    fpm(map_block, &mut pages);
+                    pages.get_mut(&map_block).unwrap()[at] = new;
+                }
             }
         }
         let mut header = self.bytes[..bs].to_vec();
@@ -523,6 +586,52 @@ mod tests {
             }
             file = next;
         }
+    }
+
+    /// Growth after growth reuses the pages earlier ones left, so a file
+    /// patched over and over stops growing, and its free-page map marks
+    /// exactly the pages in use.
+    #[test]
+    fn repeated_growth_reuses_the_pages_it_leaves() {
+        let streams: Vec<Vec<u8>> = (0..40u8).map(|i| vec![i; 900]).collect();
+        let mut file = build_msf_with_block_size(&streams, 512).unwrap();
+        let mut lens = Vec::new();
+        for round in 0..30usize {
+            let reader = Reader::new(&file).unwrap();
+            let updates = std::collections::BTreeMap::from([
+                (2usize, vec![round as u8; 3000 + (round % 2) * 4000]),
+                (7usize, vec![1; 600 + (round % 3) * 900]),
+            ]);
+            let (patch, len) = reader.grow_streams(&updates, None).unwrap().unwrap();
+            file.resize(len.max(file.len()), 0);
+            for (at, bytes) in patch.writes {
+                file[at..at + bytes.len()].copy_from_slice(&bytes);
+            }
+            file.truncate(len);
+            let reader = Reader::new(&file).unwrap();
+            reader.unaliased().unwrap();
+            assert_eq!(reader.stream(2).unwrap().unwrap(), updates[&2]);
+            assert_eq!(reader.stream(7).unwrap().unwrap(), updates[&7]);
+            assert_eq!(reader.stream(9).unwrap().unwrap(), streams[9]);
+            let map = u32_at(&file, 52).unwrap();
+            let directory: Vec<u32> = (0..(u32_at(&file, 44).unwrap() as usize).div_ceil(512))
+                .map(|i| u32_at(&file, map as usize * 512 + i * 4).unwrap())
+                .collect();
+            let pages = reader.streams.iter().flatten().flat_map(|(_, list)| list);
+            let owned = owned_pages(file.len() / 512, 512, map, &directory, pages);
+            for (page, &used) in owned.iter().enumerate() {
+                for slot in [1, 2] {
+                    let byte = file[(page / 4096 * 512 + slot) * 512 + page % 4096 / 8];
+                    assert_eq!(
+                        byte >> (page % 8) & 1 == 0,
+                        used,
+                        "round {round} page {page}"
+                    );
+                }
+            }
+            lens.push(len);
+        }
+        assert_eq!(lens[29], lens[9], "{lens:?}");
     }
 
     use bald_pdb_msf_write::write::build_msf_with_block_size;
