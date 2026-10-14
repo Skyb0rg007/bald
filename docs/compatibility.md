@@ -223,6 +223,8 @@ their own sections below.
   over it; so is a path whose symbolic links pass through `/proc`
   (`/dev/stdout`). An output that is a symbolic link to a regular file
   replaces the file it names and keeps the link, as GNU ld writes through it.
+  The output keeps the name the command line gave it: a `--dependency-file`
+  rule's target, a PE DLL's own name, and the relink cache's location.
 
 ### Relocations and TLS (x86-64)
 

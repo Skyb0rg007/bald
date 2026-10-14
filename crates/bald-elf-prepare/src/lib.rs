@@ -63,7 +63,7 @@ pub fn prepare_link_expanded<'link>(
                 plugin: lto::PluginOptions {
                     path: args.elf.linking.plugin.as_deref(),
                     arguments: &args.elf.linking.plugin_opts,
-                    output: &args.common.output,
+                    output: &args.common.output_name,
                     kind: lto_output_kind,
                     save_temps: args.elf.diagnostics.save_temps,
                 },

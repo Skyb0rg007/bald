@@ -433,6 +433,7 @@ fn build_common_args<'arg>(
     CommonArgs {
         inputs,
         lib_dirs: library_dirs,
+        output_name: output.clone(),
         output,
         entry,
         entry_explicit,

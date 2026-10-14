@@ -106,7 +106,16 @@ fn run(
     // The argument hashes key only the relink cache, and hashing a large
     // command line costs milliseconds (Chrome: 1.9 MB), so skip it when the
     // cache is off.
-    let cache_mode = bald_env::cache(parsed.common.chroot.is_some() || redirect.is_some());
+    let mut cache_mode = bald_env::cache(parsed.common.chroot.is_some() || redirect.is_some());
+    // An output reached through a symbolic link keeps its cache beside the
+    // name the build uses, not beside wherever the link points today.
+    if matches!(cache_mode, bald_env::CacheMode::Default)
+        && parsed.common.output != parsed.common.output_name
+    {
+        let mut path = parsed.common.output_name.clone().into_os_string();
+        path.push(".bald-cache");
+        cache_mode = bald_env::CacheMode::Path(path.into());
+    }
     let hash_arguments = !matches!(cache_mode, bald_env::CacheMode::Disabled);
     let exe_arg_identity = hash_arguments
         .then(bald_relink_args::exe_identity)

@@ -58,6 +58,9 @@ pub struct LinkRequest<'view, 'arg> {
     pub inputs: &'view [Input<'arg>],
     pub lib_dirs: &'view [std::path::PathBuf],
     pub output: &'view std::path::Path,
+    /// `/out:` or `-o` as named: the DLL's own name and the manifest's
+    /// base, wherever the image is written.
+    pub output_name: &'view std::path::Path,
     pub output_transaction: &'view bald_output_io::OutputTransaction,
     pub entry: &'view str,
     pub shared: bool,
@@ -105,7 +108,7 @@ impl<'view> LinkRequest<'view, '_> {
         .into_iter()
         .flatten()
         .cloned()
-        .chain(manifest_path(self.options, self.output))
+        .chain(manifest_path(self.options, self.output_name))
         .chain(
             self.map_files()
                 .into_iter()

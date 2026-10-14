@@ -405,6 +405,35 @@ fn symbolic_link_outputs_are_written_through() {
     assert_eq!(std::fs::read(&target).unwrap(), expected);
 }
 
+/// An output reached through a symbolic link is still called by the name
+/// the command line gave: GNU ld (and ld.lld) write `link.out:` as the
+/// `--dependency-file` rule's target, which is what ninja checks for.
+/// bald named the link's target, and kept its relink cache beside it.
+#[test]
+fn symbolic_link_outputs_keep_their_name() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        "void _start(void) { __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }",
+        &["-ffreestanding", "-fno-pic"],
+    );
+    std::fs::create_dir_all(t.path("real")).unwrap();
+    std::os::unix::fs::symlink("real/target.out", t.path("link.out")).unwrap();
+    let mut args = vec!["-o", "link.out", "--dependency-file=dep.d"];
+    let objects: Vec<String> = t.objects.iter().map(|o| o.display().to_string()).collect();
+    args.extend(objects.iter().map(String::as_str));
+    let output = bald(&t.path(""), &args);
+    assert_success(&output);
+    let rule = std::fs::read_to_string(t.path("dep.d")).unwrap();
+    assert!(rule.starts_with("link.out:"), "{rule}");
+    assert!(t.path("real/target.out").is_file());
+    assert!(!t.path("real/target.out.bald-cache").exists());
+}
+
 #[test]
 fn fork_reports_a_link_process_killed_by_a_signal() {
     // A 4 MiB output under a 100 KiB file-size limit: the forked link process

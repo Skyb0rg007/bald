@@ -72,7 +72,12 @@ pub enum IcfArg {
 pub struct CommonArgs<'arg> {
     pub inputs: Vec<Input<'arg>>,
     pub lib_dirs: Vec<PathBuf>,
+    /// Where the output is written: `-o` as named, until the runtime follows
+    /// a symbolic link or redirects a device (see `bald_special_output`).
     pub output: PathBuf,
+    /// `-o` as named: what reports call the output (a dependency file's
+    /// target, a plugin's output name), wherever it is written.
+    pub output_name: PathBuf,
     pub entry: String,
     /// Whether `-e` named the entry, rather than the format's default.
     pub entry_explicit: bool,
