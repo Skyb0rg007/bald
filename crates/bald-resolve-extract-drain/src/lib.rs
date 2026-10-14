@@ -27,7 +27,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
 
-use bald_input_types::{FileId, LazySym};
+use bald_input_types::{FileId, GsymMeta, LazySym};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{EntryRef, raise_definition_state};
 
@@ -52,6 +52,9 @@ pub struct QueueEntry<'table> {
     /// An input read after the symbol's first archive provider made this
     /// plain reference: a definition raised since it was queued settles it.
     pub after_provider: bool,
+    /// A hidden, internal or protected reference: only a regular input's
+    /// definition settles it.
+    pub local: bool,
 }
 
 impl<'table> QueueEntry<'table> {
@@ -60,6 +63,7 @@ impl<'table> QueueEntry<'table> {
             entry,
             upgrade_common,
             after_provider: false,
+            local: false,
         }
     }
 
@@ -70,13 +74,30 @@ impl<'table> QueueEntry<'table> {
             entry,
             upgrade_common: false,
             after_provider: file > entry.as_match().member.index(),
+            local: false,
         }
+    }
+
+    /// Whether a reference read after its provider's archive needs nothing
+    /// more: a definition raised since settles it.
+    #[inline]
+    pub fn settled(&self) -> bool {
+        let state = if self.local {
+            self.entry.regular_state()
+        } else {
+            self.entry.state_and_members().0
+        };
+        self.after_provider && state != NO_DEF
     }
 }
 
-/// A lazy member's symbols and their resolved table entries, in symbol order.
-pub type MemberSymbols<'a, 'link, 'table> =
-    (&'link [LazySym<'link>], &'a [Option<EntryRef<'table>>]);
+/// A lazy member's symbols, their metadata and their resolved table
+/// entries, in symbol order.
+pub type MemberSymbols<'a, 'link, 'table> = (
+    &'link [LazySym<'link>],
+    &'link [GsymMeta],
+    &'a [Option<EntryRef<'table>>],
+);
 
 /// The drain's mutable state. `causes` is kept in lockstep with `queue` only
 /// when `want_why` is set.
@@ -159,8 +180,7 @@ where
     // Each late reference is decided once everything read before it has
     // settled, and what it extracts settles before the next one.
     for (entry, cause) in late {
-        let (state, any_member, _) = entry.entry.state_and_members();
-        if state != NO_DEF || live[any_member.index()] {
+        if entry.settled() || live[entry.entry.as_match().member.index()] {
             continue;
         }
         queue.push(entry);
@@ -296,7 +316,7 @@ where
             return Ok(());
         }
         real_member
-    } else if entry.after_provider && state != NO_DEF {
+    } else if entry.settled() {
         return Ok(());
     } else {
         Some(any_member)
@@ -320,7 +340,7 @@ where
 }
 
 /// Raise every definition state a member contributes.
-fn raise_definitions((symbols, resolved): MemberSymbols<'_, '_, '_>) -> Result<()> {
+fn raise_definitions((symbols, _, resolved): MemberSymbols<'_, '_, '_>) -> Result<()> {
     for (index, (symbol, &entry)) in symbols.iter().zip(resolved).enumerate() {
         if let Some(Some(ahead)) = resolved.get(index + 8) {
             ahead.prefetch();
@@ -341,7 +361,7 @@ fn raise_definitions((symbols, resolved): MemberSymbols<'_, '_, '_>) -> Result<(
 /// were raised. Definition states only rise and members only become live,
 /// so an entry the drain would already skip is never queued.
 fn references<'link, 'table, R>(
-    (symbols, resolved): MemberSymbols<'_, 'link, 'table>,
+    (symbols, metadata, resolved): MemberSymbols<'_, 'link, 'table>,
     rename: &R,
     want_why: bool,
     member: usize,
@@ -353,14 +373,21 @@ where
     let referrer = WhyReferrer::File(FileId::from_usize_unchecked(member));
     let mut entries = Vec::new();
     let mut member_causes = Vec::new();
-    for (symbol, &entry) in symbols.iter().zip(resolved) {
+    for (index, (symbol, &entry)) in symbols.iter().zip(resolved).enumerate() {
         match *symbol {
             LazySym::StrongUndef(name) => {
                 let Some(entry) = entry else {
                     continue;
                 };
                 let (state, any_member, _) = entry.state_and_members();
-                if state != NO_DEF || live[any_member.index()] {
+                // A shared library's definition does not satisfy a hidden
+                // reference, which needs one in the output.
+                let unmet = state == NO_DEF
+                    || (entry.regular_state() == NO_DEF
+                        && metadata
+                            .get(index)
+                            .is_some_and(|meta| meta.flags & GsymMeta::LOCAL_REFERENCE != 0));
+                if !unmet || live[any_member.index()] {
                     continue;
                 }
                 entries.push(QueueEntry::new(entry, false));
@@ -519,9 +546,8 @@ fn claim_segment(segment: &[QueueEntry<'_>], live: &[bool]) -> Vec<(usize, usize
         .enumerate()
         .with_min_len(1024)
         .filter_map(|(offset, entry)| {
-            let (state, any_member, _) = entry.entry.state_and_members();
-            let settled = entry.after_provider && state != NO_DEF;
-            (!settled && !live[any_member.index()]).then_some((offset, any_member.index()))
+            let any_member = entry.entry.as_match().member;
+            (!entry.settled() && !live[any_member.index()]).then_some((offset, any_member.index()))
         })
         .collect();
     let mut seen = FxHashSet::default();
@@ -561,7 +587,7 @@ fn drop_defined_earlier<'a, 'link, 'table, M>(
         .par_iter()
         .enumerate()
         .fold(FxHashMap::default, |mut first, (position, &(_, member))| {
-            let Some((symbols, resolved)) = members(member) else {
+            let Some((symbols, _, resolved)) = members(member) else {
                 return first;
             };
             for (symbol, entry) in symbols.iter().zip(resolved) {

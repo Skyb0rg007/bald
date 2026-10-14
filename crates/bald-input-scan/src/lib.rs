@@ -392,14 +392,18 @@ fn scan_member_impl<'link>(
             // Find the NUL and build both hashes in the summary's first walk.
             // Resolution and any later full parse consume these exact bits.
             let (nm, h, c) = c_str_hash2(name_hash_keys, strtab, st_name);
+            let undefined = st_shndx == SHN_UNDEF;
+            // A non-default-visibility reference needs a definition in the
+            // output: no shared library satisfies it.
+            let local = undefined && symbol.other() & 3 != 0;
             globals[gi] = GsymMeta {
                 len: nm.len() as u32,
-                flags: 0,
+                flags: if local { GsymMeta::LOCAL_REFERENCE } else { 0 },
                 h,
                 c,
             };
             let binding = st_info >> 4;
-            let summary = if st_shndx == SHN_UNDEF {
+            let summary = if undefined {
                 if binding == STB_WEAK {
                     LazySym::WeakUndef(nm)
                 } else {

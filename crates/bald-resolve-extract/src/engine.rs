@@ -45,6 +45,9 @@ impl DsoShadows {
     /// Whether a plain reference from input `file` binds to a later input.
     #[inline]
     fn hides(&self, entry: &QueueEntry<'_>, file: usize) -> bool {
+        if entry.local {
+            return self.hides_regular(entry, file);
+        }
         if (self.first.is_empty() && self.codegen.is_empty()) || entry.upgrade_common {
             return false;
         }
@@ -373,61 +376,26 @@ fn merge_file_seeds<'link, 'table>(
     let parallel = EXTRACTION.parallel_seed_merge(seeds);
     // Definition states form a monotone max lattice, so this fold is order
     // independent and runs per file in parallel.
-    let apply = |dso: bool| {
-        let apply_file = |file: &FileSeed<'link, 'table>| {
-            if file.dso == dso {
-                for definition in &file.definitions {
-                    definition.apply();
-                }
-            }
-        };
-        if parallel {
-            file_seeds.par_iter().for_each(apply_file);
-        } else {
-            file_seeds.iter().for_each(apply_file);
+    let apply_file = |file: &FileSeed<'link, 'table>| {
+        for definition in &file.definitions {
+            definition.apply();
         }
     };
-    // A hidden or protected reference needs a definition in the output, as
-    // in GNU ld and lld: settle those before shared definitions count.
-    apply(false);
-    let local: Vec<Vec<bool>> = if file_seeds.iter().any(|file| !file.local.is_empty()) {
-        file_seeds
-            .iter()
-            .enumerate()
-            .map(|(file_index, file)| {
-                file.local
-                    .iter()
-                    .map(|&position| {
-                        let entry = &file.queue[position as usize];
-                        keeps_seed(entry) && !shadows.hides_regular(entry, file_index)
-                    })
-                    .collect()
-            })
-            .collect()
+    if parallel {
+        file_seeds.par_iter().for_each(apply_file);
     } else {
-        Vec::new()
-    };
-    apply(true);
+        file_seeds.iter().for_each(apply_file);
+    }
     // Queue seeds remain in file/symbol order: each file filters its own
     // after every definition.
     let filter = |file_index: usize, file: &FileSeed<'link, 'table>| {
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(file_index));
-        let decided = local.get(file_index).map_or(&[][..], Vec::as_slice);
-        let mut next_local = 0;
         let mut entries = Vec::new();
         let mut file_causes = Vec::new();
         for (symbol_index, entry) in file.queue.iter().enumerate() {
-            let mut entry = *entry;
-            let keep = if file.local.get(next_local) == Some(&(symbol_index as u32)) {
-                next_local += 1;
-                // A shared definition may have raised the state since.
-                entry.after_provider = false;
-                decided[next_local - 1]
-            } else {
-                keeps_seed(&entry) && !shadows.hides(&entry, file_index)
-            };
+            let keep = keeps_seed(entry) && !shadows.hides(entry, file_index);
             if keep {
-                entries.push(entry);
+                entries.push(*entry);
                 if want_why {
                     file_causes.push((file.names[symbol_index], referrer));
                 }
@@ -454,9 +422,13 @@ fn merge_file_seeds<'link, 'table>(
 }
 
 /// Whether a seed reference still needs a provider once every definition is
-/// applied.
+/// applied. A hidden or protected one needs a definition in the output, as
+/// in GNU ld and lld, so a shared library's does not count.
 #[inline]
 fn keeps_seed(entry: &QueueEntry<'_>) -> bool {
+    if entry.local {
+        return entry.entry.regular_state() == NO_DEF;
+    }
     let (state, _, _) = entry.entry.state_and_members();
     if entry.upgrade_common {
         state != REAL_DEF
@@ -531,8 +503,13 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
             };
             if SHADOWS
                 && matches!(symbol, LazySym::StrongUndef(_))
-                && slot
-                    .is_some_and(|entry| self.shadows.hides(&QueueEntry::new(entry, false), index))
+                && slot.is_some_and(|entry| {
+                    let reference = QueueEntry {
+                        local: meta.flags & GsymMeta::LOCAL_REFERENCE != 0,
+                        ..QueueEntry::new(entry, false)
+                    };
+                    self.shadows.hides(&reference, index)
+                })
             {
                 *slot = None;
             }
@@ -713,8 +690,11 @@ where
 {
     let members = |index: usize| match files[index].extraction_view() {
         ExtractionView::Summary {
-            syms, lazy: true, ..
-        } => Some((syms, resolved.member(index))),
+            syms,
+            meta,
+            lazy: true,
+            ..
+        } => Some((syms, meta, resolved.member(index))),
         _ => None,
     };
     bald_resolve_extract_drain::drain(

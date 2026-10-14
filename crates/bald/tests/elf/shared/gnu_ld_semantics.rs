@@ -318,6 +318,56 @@ fn a_hidden_reference_extracts_a_member_despite_an_earlier_shared_definition() {
 }
 
 #[test]
+fn a_members_hidden_reference_extracts_a_member_despite_an_earlier_shared_definition() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // The same for an archive member's hidden reference: GNU ld and lld
+    // extract the member defining the name rather than letting the shared
+    // library's definition satisfy it.
+    let t = TestDir::new();
+    write(&t, "dso.c", "int helper(void) { return 1; }\n");
+    write(&t, "hp.c", "int helper(void) { return 2; }\n");
+    write(
+        &t,
+        "user.c",
+        "__attribute__((visibility(\"hidden\"))) int helper(void);\n\
+         int use_helper(void) { return helper(); }\n",
+    );
+    write(
+        &t,
+        "mn.c",
+        "#include <stdio.h>\nint use_helper(void);\n\
+         int main(void) { printf(\"%d\\n\", use_helper()); return 0; }\n",
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-fPIC", "-c", "dso.c", "hp.c", "user.c", "mn.c"],
+    );
+    with_bald_in_dir(&t, "gcc", &["-shared", "dso.o", "-o", "libplain.so"]);
+    output_ok(
+        Command::new("ar")
+            .current_dir(t.dir.path())
+            .args(["rcs", "libhp.a", "user.o", "hp.o"]),
+        "ar",
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &[
+            "-Wl,--no-as-needed",
+            "mn.o",
+            "./libplain.so",
+            "libhp.a",
+            "-o",
+            "hidden",
+        ],
+    );
+    assert_eq!(run_here(&t, "hidden"), "2\n");
+}
+
+#[test]
 fn function_pointers_in_data_stay_symbolic_so_protected_functions_compare_equal() {
     if !elf_x86_64_host() {
         return;

@@ -128,7 +128,13 @@ fn run(
         .collect();
     let mut live = vec![false; members.len()];
     let mut order = Vec::new();
-    let member_symbols = |index: usize| Some((syms[index].as_slice(), resolved[index].as_slice()));
+    let member_symbols = |index: usize| {
+        Some((
+            syms[index].as_slice(),
+            metas[index].as_slice(),
+            resolved[index].as_slice(),
+        ))
+    };
     drain_with_threshold(
         &member_symbols,
         &|_: &[u8]| None,
