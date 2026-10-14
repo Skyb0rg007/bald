@@ -11,9 +11,22 @@ struct Base<'a> {
     chroot: Option<&'a Path>,
 }
 
-/// Convert a command-line path into a traversal-free tar member path without
-/// requiring the file to keep existing after the link consumed it.
+/// Convert a command-line file path into a traversal-free tar member path
+/// without requiring the file to keep existing after the link consumed it.
+/// The file keeps the name it was opened by: a library found by `-l` is
+/// often a symbolic link (`libfoo.so` to `libfoo.so.1`), and the replay
+/// searches for that name.
 fn stored_path(path: &Path, base: &Base<'_>) -> String {
+    stored(path, base, false)
+}
+
+/// `stored_path` for a search directory, whose own symbolic links are
+/// resolved as those of the files found in it are.
+fn stored_dir(path: &Path, base: &Base<'_>) -> String {
+    stored(path, base, true)
+}
+
+fn stored(path: &Path, base: &Base<'_>, directory: bool) -> String {
     let candidate = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -24,7 +37,13 @@ fn stored_path(path: &Path, base: &Base<'_>) -> String {
     // disappear after the link read it, so the safe lexical candidate is the
     // deliberate fallback in that case. Under --chroot an absolute path is
     // logical: the host's symlinks say nothing about it, so it stays lexical.
-    let absolute = match std::fs::canonicalize(&candidate) {
+    let canonical = match (directory, candidate.parent(), candidate.file_name()) {
+        (false, Some(parent), Some(name)) => {
+            std::fs::canonicalize(parent).map(|parent| parent.join(name))
+        }
+        _ => std::fs::canonicalize(&candidate),
+    };
+    let absolute = match canonical {
         Ok(absolute) if !(path.is_absolute() && base.chroot.is_some()) => absolute,
         _ => candidate,
     };
@@ -54,7 +73,7 @@ fn stored_search_path(value: &str, base: &Base<'_>) -> String {
             if entry.contains("$ORIGIN") || entry.contains("${ORIGIN}") {
                 entry.to_string()
             } else {
-                stored_path(Path::new(entry), base)
+                stored_dir(Path::new(entry), base)
             }
         })
         .collect::<Vec<_>>()
@@ -200,9 +219,9 @@ pub fn write(
         {
             format!("{flag}={}", stored_search_path(value, &base))
         } else if let Some(dir) = arg.strip_prefix("-L").filter(|d| !d.is_empty()) {
-            format!("-L{}", stored_path(Path::new(dir), &base))
+            format!("-L{}", stored_dir(Path::new(dir), &base))
         } else if let Some(dir) = arg.strip_prefix("--library-path=") {
-            format!("--library-path={}", stored_path(Path::new(dir), &base))
+            format!("--library-path={}", stored_dir(Path::new(dir), &base))
         } else if let Some(replacement) = rewritten.get(*arg) {
             replacement.clone()
         } else if let Some((flag, value)) = arg.split_once('=')
@@ -243,7 +262,7 @@ pub fn write(
         } else if (line == "-L" || line == "--library-path")
             && let Some(dir) = lines.next()
         {
-            fixed.push_str(&stored_path(Path::new(dir), &base));
+            fixed.push_str(&stored_dir(Path::new(dir), &base));
             fixed.push('\n');
         }
     }
@@ -435,6 +454,30 @@ mod tests {
         };
         let stored = stored_path(Path::new("missing/../gone.o"), &cwd);
         assert!(stored.ends_with("gone.o"), "{stored}");
+    }
+
+    /// `-lfoo` finds `libfoo.a` even when it is a symbolic link, so the tar
+    /// stores it by that name, under the directory `-L` names.
+    #[cfg(unix)]
+    #[test]
+    fn stored_files_keep_their_symlink_names_under_resolved_directories() {
+        let root = std::env::temp_dir().join(format!("bald-repro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        std::fs::write(root.join("real/libfoo.a.1"), b"!<arch>\n").unwrap();
+        std::os::unix::fs::symlink("libfoo.a.1", root.join("real/libfoo.a")).unwrap();
+        std::os::unix::fs::symlink("real", root.join("lib")).unwrap();
+        let base = Base {
+            cwd: root.clone(),
+            chroot: None,
+        };
+        let dir = stored_dir(Path::new("lib"), &base);
+        assert!(dir.ends_with("/real"), "{dir}");
+        assert_eq!(
+            stored_path(Path::new("lib/libfoo.a"), &base),
+            format!("{dir}/libfoo.a")
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
