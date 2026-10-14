@@ -1,0 +1,12 @@
+[package]
+name = "bald-pe-pdb-chunks"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pdb-model = { path = "../bald-pdb-model" }
+
+[dev-dependencies]
+
+[lints]
+workspace = true

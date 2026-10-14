@@ -174,12 +174,13 @@ impl IcfMode {
 pub type ArchiveIndex = (String, [u8; 16], Vec<(u64, u64)>);
 
 /// An import a re-placing patch may add: the DLL, the name to import (by
-/// ordinal when `None`), and the hint or ordinal.
+/// ordinal when `None`), the hint or ordinal, and the import library.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ImportSpec {
     pub dll: String,
     pub name: Option<String>,
     pub hint: u16,
+    pub library: String,
 }
 
 /// Names a full link would bind to an import it has not made yet.

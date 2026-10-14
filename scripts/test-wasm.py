@@ -4,6 +4,12 @@ and the LLVM tools llvm-bcanalyzer, llvm-dis, llvm-dwarfdump, llvm-readobj and o
 
 Usage: python3 scripts/test-wasm.py [path/to/bald-wasm]
 The default binary is target/debug/bald-wasm. No timing assumptions.
+
+Bald follows the current wasm-ld release, and so does this suite: its reference
+is wasm-ld 23 (checked against LLD 23.1.1); older releases are rejected. Point
+WASM_LD at it, for example Rust's rust-lld through a symlink named wasm-ld:
+  ln -s "$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld" /tmp/wasm-ld
+  WASM_LD=/tmp/wasm-ld uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald-wasm
 """
 import json
 import os
@@ -72,11 +78,14 @@ def llvm_major(tool):
 
 LLD_MAJOR = llvm_major(LLD)
 CLANG_MAJOR = llvm_major(CLANG)
+# The oldest wasm-ld whose behaviour the tests assert; see the docstring.
+REFERENCE_MAJOR = 23
+if LLD_MAJOR < REFERENCE_MAJOR:
+    raise SystemExit(f'{LLD} is LLD {LLD_MAJOR}; the suite expects wasm-ld {REFERENCE_MAJOR} or newer (set WASM_LD)')
 
 
-# Like wasm-ld 19+, bald reports undefined symbols in --shared and --pie
-# links; tests that expect the loader to supply them ask for it. wasm-ld 18
-# imports them anyway and accepts the option.
+# Like wasm-ld, bald reports undefined symbols in --shared and --pie
+# links; tests that expect the loader to supply them ask for it.
 IMPORT_DYNAMIC = '--unresolved-symbols=import-dynamic'
 
 
@@ -84,10 +93,10 @@ def differential_linkers(wide):
     """Return the linkers whose wasm32 or wasm64 output a test can compare.
 
     LLVM 19 made wasm64 indirect function tables 64-bit in clang and wasm-ld
-    together. An older clang still wraps call_indirect indices to i32, so a
-    newer wasm-ld turns its objects into invalid wasm64 modules.
+    together. An older clang still wraps call_indirect indices to i32, so the
+    reference wasm-ld turns its objects into invalid wasm64 modules.
     """
-    return [BINARY] if wide and LLD_MAJOR >= 19 > CLANG_MAJOR else [BINARY, LLD]
+    return [BINARY] if wide and CLANG_MAJOR < 19 else [BINARY, LLD]
 
 
 def uleb(value):
@@ -501,8 +510,9 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
 
     def test_pic_address_only_functions_use_got_imports(self):
         # Like wasm-ld, PIC links import an undefined function only when code
-        # calls it, and a PIE resolves the linker's __wasm_apply_data_relocs
-        # locally; a shared library still lets the loader supply it.
+        # calls it. As in current wasm-ld, the linker's own
+        # __wasm_apply_data_relocs never resolves a reference, so a PIE, like
+        # a shared library, takes that address from a GOT.func import too.
         obj = self.obj('address_only', '''
             __attribute__((weak)) extern void weakf(void);
             extern int called(void);
@@ -512,23 +522,22 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             void *apply(void){ return (void*)__wasm_apply_data_relocs; }''', '-fPIC')
         listing = 'console.log(JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))).map(i=>i.module+"."+i.name)))'
         for linker in [BINARY, LLD]:
-            for flags, preempt in [(['--pie', '--import-memory'], False), (['--shared'], True)]:
+            for flags in [['--pie', '--import-memory'], ['--shared']]:
                 out = self.link([obj], *flags, '--allow-undefined', '--export=has_weak', '--export=call',
                                 '--export=apply', linker=linker)
                 imports = json.loads(run(NODE, '-e', listing, out).stdout)
                 self.assertIn('env.called', imports, linker)
                 self.assertIn('GOT.func.weakf', imports, linker)
                 self.assertNotIn('env.weakf', imports, linker)
-                self.assertEqual('GOT.func.__wasm_apply_data_relocs' in imports, preempt, (linker, flags))
-                # The second instance owns the loader's last GOT.func slots.
-                self.assertEqual(self.shared_execute(out,
-                    '[b.has_weak(),b.call(),table.get(b.apply())===b.__wasm_apply_data_relocs]'),
-                    [0, 0, True], (linker, flags))
+                self.assertIn('GOT.func.__wasm_apply_data_relocs', imports, (linker, flags))
+                # The loader finds neither function and leaves both slots 0.
+                self.assertEqual(self.shared_execute(out, '[b.has_weak(),b.call(),b.apply()]'),
+                                 [0, 0, 0], (linker, flags))
 
     def test_pic_emit_relocs_keep_got_func_references(self):
         # A function taken only by address has no index of its own, so its
         # retained GOT reference names the GOT.func import, an undefined
-        # global. (wasm-ld 18 crashes writing this symbol table.)
+        # global. (wasm-ld, still in 23, crashes writing this symbol table.)
         obj = self.obj('address_only_relocs', '''
             __attribute__((weak)) extern int weakf(int);
             int has_weak(void){ return weakf ? 1 : 0; }''', '-fPIC')
@@ -541,11 +550,17 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         self.assertEqual(self.shared_execute(out, 'b.has_weak()'), 0)
 
     def test_synthetic_imports_and_exports_match_wasm_ld(self):
-        # wasm-ld 18 imports __stack_pointer only for code that uses it,
-        # exports a PIE's __wasm_call_ctors only when asked, and gives a
-        # non-PIC --unresolved-symbols=import-dynamic link an (empty)
-        # exported __wasm_apply_data_relocs.
+        # wasm-ld imports __stack_pointer only for code that uses it and
+        # exports a PIE's __wasm_call_ctors only when asked. As in current
+        # wasm-ld, __wasm_apply_data_relocs exists, and is exported, only when
+        # it applies a relocation: not for data without addresses, nor for a
+        # non-PIC --unresolved-symbols=import-dynamic link without dynamic
+        # data imports, nor for TLS data under shared memory.
         flat = self.obj('flat', 'int value = 42; int get(void) { return value; }', '-fPIC')
+        pointer = self.obj('pointer', 'int value = 42; int *p = &value; int get(void) { return *p; }', '-fPIC')
+        tls = self.obj('tls_pointer', 'int v; _Thread_local int *t = &v; int **get(void) { return &t; }',
+                       '-fPIC', '-matomics', '-mbulk-memory')
+        imported = self.obj('imported', 'extern int ext; int *p = &ext; int get(void) { return *p; }')
         framed = self.obj('framed', '''
             int use(int *p) { return *p; }
             int get(void) { volatile int x = 42; return use((int *)&x); }''', '-fPIC', '-O0')
@@ -560,6 +575,10 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             ([flat], ['--pie', '--import-memory', '--export=get']),
             ([flat], ['--pie', '--import-memory', '--export=get', '--export=__wasm_call_ctors']),
             ([plain], ['--export=get', '--unresolved-symbols=import-dynamic']),
+            ([imported], ['--export=get', '--unresolved-symbols=import-dynamic']),
+            ([pointer], ['--shared']),
+            ([pointer], ['--pie', '--import-memory', '--export=get']),
+            ([tls], ['--shared', '--shared-memory', '--export=get']),
         ]
         for objects, flags in cases:
             seen = [json.loads(run(NODE, '-e', listing, self.link(objects, *flags, linker=linker)).stdout)
@@ -693,8 +712,8 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             obj = self.obj(f'named-exports-{count}', ''.join(
                 f'__attribute__((export_name("export{i}"))) int func{i}(void){{return {i};}}'
                 for i in range(count)))
-            # LLVM 18 drops export_name aliases in its own partial output.
-            # Both final consumers can check Bald's preserved names and bodies.
+            # wasm-ld (still 23) drops export_name aliases in its own partial
+            # output. Both final consumers can check Bald's preserved names and bodies.
             partial = self.dir/'named-exports.o'
             run(BINARY,'-r',obj,'-o',partial)
             for consumer in [BINARY,LLD]:
@@ -720,9 +739,11 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                     exported = winner % 2 == 0
                     for producer in [BINARY,LLD]:
                         inputs = [caller,hidden_decl,definitions[a],definitions[b]]
-                        # LLVM 18's second -r stage writes truncated linking
-                        # metadata, which its own final linker also rejects.
-                        stages = 2 if producer == LLD and LLD_MAJOR < 19 else 3
+                        # wasm-ld 23 writes a malformed name section when it
+                        # partially links its own -r output, and then crashes
+                        # reading it, so only bald produces the second stage;
+                        # both linkers still consume each stage.
+                        stages = 2 if producer == LLD else 3
                         for stage in range(stages):
                             for consumer in [BINARY,LLD]:
                                 out = self.link(inputs,'--export-dynamic',linker=consumer)
@@ -824,8 +845,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                 names[linker]=json.loads(run(NODE,'-e',js,out).stdout)
             for name in present:self.assertIn(name,names[BINARY],flags)
             for name in absent:self.assertNotIn(name,names[BINARY],flags)
-            pending=lambda names:[n for n in names if not n.startswith('__wasm_apply_data_relocs')]
-            self.assertEqual(pending(names[BINARY]),pending(names[LLD]),flags)
+            self.assertEqual(names[BINARY],names[LLD],flags)
 
     def test_shared_table_leaves_out_functions_the_loader_serves(self):
         # A called function whose address comes from a GOT.func import needs
@@ -906,9 +926,8 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]',memory64=True),[42,42])
 
     def test_pic_links_report_undefined_symbols(self):
-        # wasm-ld 19+ reports undefined symbols in --shared and --pie links
+        # wasm-ld reports undefined symbols in --shared and --pie links
         # under the usual policies; only import-dynamic asks the loader.
-        # wasm-ld 18 imports them regardless.
         both=self.obj('pic_undefined','extern int callback(int); extern int external; int result(void){return callback(16)+external;}','-fPIC')
         function=self.obj('pic_undefined_function','extern int callback(int); int result(void){return callback(21);}','-fPIC')
         data=self.obj('pic_undefined_data','extern int external; int result(void){return external;}','-fPIC')
@@ -917,7 +936,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         listed=self.dir/'pic-undefined.txt';listed.write_text('callback\nexternal\n')
         for mode in ['--shared','--pie']:
             for linker in [BINARY,LLD]:
-                strict=linker==BINARY or LLD_MAJOR>=19
+                strict=True
                 for obj,flags,success,warning in [
                     (function,[],False,False),
                     (data,[],False,False),
@@ -1055,10 +1074,9 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                     (['-static',str(provider)],None),
                     (['-Bstatic','-Bdynamic',str(provider)],['libprovider.so']),
                     (['-Bdynamic','-l:libprovider.a'],[])]:
-                    if needed is None and (linker == BINARY or LLD_MAJOR >= 20):
-                        # Like ELF linkers, wasm-ld 20+ rejects a shared object
-                        # named in a static link mode; wasm-ld 18 and 19 link it
-                        # dynamically.
+                    if needed is None:
+                        # Like ELF linkers, wasm-ld rejects a shared object
+                        # named in a static link mode.
                         out=self.dir/'static.wasm';out.write_bytes(b'previous')
                         p=run(linker,'--no-entry',mode,'--export=result','-L'+str(self.dir),*flags,source,
                               '-o',out,ok=False)
@@ -1090,7 +1108,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
     def test_shared_signature_check_override(self):
         provider=self.make_dso('int callback(int x){return x;}')
         obj=self.obj('sigcheck','extern int callback(void); int result(void){return callback();}','-fPIC')
-        for linker in [BINARY]+([LLD] if 'LLD 18.' not in run(LLD,'--version').stdout else []):
+        for linker in [BINARY,LLD]:
             out=self.link([obj,provider],'--shared','--export=result','--no-shlib-sigcheck',linker=linker)
             self.assertEqual(self.execute(out,'e.result()', '{env:{callback:()=>42,memory:new WebAssembly.Memory({initial:4}),__memory_base:0,__table_base:0,__stack_pointer:new WebAssembly.Global({value:"i32",mutable:true},200000),__indirect_function_table:new WebAssembly.Table({initial:16,element:"anyfunc"})}}'),42)
 
@@ -1192,8 +1210,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             altered=self.dir/('elements'+str(flags)+'.o')
             altered.write_bytes(original[:start]+b'\x09'+uleb(len(body))+body+original[end:])
             for inputs in [[altered],[self.partial([altered])]]:
-                linkers=[BINARY] if flags>=3 and inputs==[altered] and 'LLD 18.' in run(LLD,'--version').stdout else [BINARY,LLD]
-                self.compare(inputs,['--export=result'],'e.result()',42,linkers=linkers)
+                self.compare(inputs,['--export=result'],'e.result()',42)
             if flags in [0,2,3]:
                 # Even discarded pointer metadata must check its final index.
                 bad=header+uleb(2)+uleb(functions[0])+uleb(0xffffffff)
@@ -1359,8 +1376,8 @@ int main(int argc, char **argv) { return i(argc) + f(2) + Pc(3) + St(4) + alias(
         obj.write_bytes(b'\0asm\1\0\0\0'+section(1,bytes([1,0x60,1,0x69,1,0x69]))+
             section(3,bytes([1,0]))+section(10,bytes([1,4,0,0x20,0,0x0b]))+
             section(0,string('linking')+bytes([2,8,len(sym)])+sym))
-        # LLVM 22 accepts exnref; LLD 18/Node 20 do not implement this proposal.
-        # Bald's mandatory wasmparser output validation checks both final links.
+        # Bald's mandatory wasmparser output validation checks both final links
+        # of this exnref fixture, which older engines cannot run.
         for inputs in [[obj],[self.partial([obj])]]:
             out=self.link(inputs,'--export=identity')
             self.assertIn(bytes([0x60,1,0x69,1,0x69]),out.read_bytes())
@@ -1413,8 +1430,6 @@ int main(int argc, char **argv) { return i(argc) + f(2) + Pc(3) + St(4) + alias(
             for linker in [BINARY,LLD]:
                 for objects in [[obj],[self.partial([obj])]]:
                     for extra in [[],['--strip-all','--compress-relocations']]:
-                        if linker==LLD and extra:
-                            continue # LLD 18 crashes compressing this shared TLS fixture.
                         out=self.link(objects,'--shared','--shared-memory','--max-memory=524288','--export=__wasm_init_tls',
                             '--export=__tls_base','--export=__tls_size','--export=__tls_align',
                             *(['-mwasm64'] if wide else []),*extra,linker=linker)
@@ -2182,11 +2197,10 @@ helper:
                 self.assertEqual(limits[0], limits[1])
 
     def test_fixed_memory_rejects_a_maximum(self):
-        # wasm-ld 19 added --no-growable-memory (18 lacks it) and rejects a
-        # --max-memory beside it instead of picking one of the two.
+        # wasm-ld rejects a --max-memory beside --no-growable-memory instead
+        # of picking one of the two.
         obj = self.obj('fixed_memory', 'int result(void) { return 42; }')
-        linkers = [BINARY] + ([LLD] if '--no-growable-memory' in run(LLD, '--help').stdout else [])
-        for linker in linkers:
+        for linker in [BINARY, LLD]:
             p = run(linker, '--no-entry', '--no-growable-memory', '--max-memory=131072', obj,
                     '-o', self.dir/'fixed.wasm', ok=False)
             self.assertIn('--max-memory is incompatible with --no-growable-memory', p.stderr, linker)
@@ -2455,8 +2469,7 @@ helper:
                     continue
                 for partial in [False,True]:
                     results=[]
-                    # LLD 18 can emit invalid function relocations when partially
-                    # linking competing definitions; verify bald's object with both consumers.
+                    # Verify bald's partial object with both consumers.
                     inputs=[self.partial(objects)] if partial else objects
                     for linker in [BINARY,LLD]:
                         flags=['--export=good','--export=bad']+(['--export=caller'] if decl in objects else [])
@@ -3066,17 +3079,15 @@ counter:
                 '-O0','-Xclang','-disable-O0-optnone','-flto='+mode)
             for linker in [BINARY,LLD]:
                 sizes=[]
-                dump_object=linker==BINARY or 'LLD 18.' not in run(linker,'--version').stdout
                 for level in [0,3]:
                     native=self.dir/(linker.split('/')[-1]+mode+str(level)+'.o')
                     out=self.link([obj],'--export=result','--lto-O'+str(level),
-                        '--thinlto-jobs=1','--disable-verify',*(['--lto-obj-path='+str(native)] if dump_object else []),linker=linker)
+                        '--thinlto-jobs=1','--disable-verify','--lto-obj-path='+str(native),linker=linker)
                     self.assertEqual(self.execute(out,'e.result(4)'),42)
                     sizes.append(out.stat().st_size)
-                    if dump_object:
-                        self.assertTrue(native.read_bytes().startswith(b'\0asm'))
-                        again=self.link(sorted(self.dir.glob(native.name+'*')),'--export=result',linker=linker)
-                        self.assertEqual(self.execute(again,'e.result(4)'),42)
+                    self.assertTrue(native.read_bytes().startswith(b'\0asm'))
+                    again=self.link(sorted(self.dir.glob(native.name+'*')),'--export=result',linker=linker)
+                    self.assertEqual(self.execute(again,'e.result(4)'),42)
                 self.assertLess(sizes[1],sizes[0])
 
     def test_full_and_thin_lto_with_lazy_archives(self):
@@ -3414,9 +3425,8 @@ counter:
                         else:
                             last = flag=='--noinhibit-exec' and not native_weak
                             expected=42 if inputs[-2 if last else 0]==ir else 21
-                        if 'LLD 18.' not in run(LLD,'--version').stdout:
-                            reference=self.execute(self.link(inputs,'--export=result',flag,linker=LLD),'e.result()')
-                            self.assertEqual(reference,expected)
+                        reference=self.execute(self.link(inputs,'--export=result',flag,linker=LLD),'e.result()')
+                        self.assertEqual(reference,expected)
                         actual=self.execute(self.link(inputs,'--export=result',flag,'--lto-adapter='+str(worker)),'e.result()')
                         self.assertEqual(actual,expected,(mode,native_weak,ir_weak,inputs,flag))
 
@@ -3503,7 +3513,6 @@ counter:
         a=self.obj('index_main','int result(void){return 42;}','-flto=thin')
         unused=self.obj('index_unused','int unused(void){return 9;}','-flto=thin')
         for linker in [BINARY,LLD]:
-            if linker != BINARY and 'LLD 18.' in run(linker,'--version').stdout:continue
             destination=self.dir/(Path(linker).name+'.indexes')
             destination.mkdir()
             native=self.dir/'native'
@@ -3528,21 +3537,19 @@ counter:
             for linker in [BINARY,LLD]:
                 for cgo in [0,3]:
                     native=self.dir/(Path(linker).name+mode+str(cgo)+'.native')
-                    dump_objects=linker==BINARY or 'LLD 18.' not in run(linker,'--version').stdout
                     out=self.link([a,b],'--export=result','--lto-O2','--lto-CGO'+str(cgo),
                         '--lto-partitions=2','--thinlto-jobs=2','--save-temps',
-                        *(['--lto-obj-path='+str(native)] if dump_objects else []),linker=linker)
+                        '--lto-obj-path='+str(native),linker=linker)
                     self.assertEqual(self.execute(out,'e.result(20)'),42)
                     saved=list(self.dir.glob('*.bc'))
                     self.assertTrue(saved)
                     for bitcode in saved:
                         if bitcode.stat().st_size:
                             run('llvm-bcanalyzer',bitcode)
-                    if dump_objects:
-                        objects=sorted(self.dir.glob(native.name+'*'))
-                        self.assertGreaterEqual(len(objects),2)
-                        out=self.link(objects,'--export=result',linker=linker)
-                        self.assertEqual(self.execute(out,'e.result(20)'),42)
+                    objects=sorted(self.dir.glob(native.name+'*'))
+                    self.assertGreaterEqual(len(objects),2)
+                    out=self.link(objects,'--export=result',linker=linker)
+                    self.assertEqual(self.execute(out,'e.result(20)'),42)
 
     def test_distributed_thinlto_and_cache_policy(self):
         worker=LTO_HELPER
@@ -3551,8 +3558,6 @@ counter:
         a=self.obj('distributed_a','extern int twice(int); int result(int x){return twice(x)+2;}','-flto=thin')
         b=self.obj('distributed_b','int twice(int x){return x*2;}','-flto=thin')
         for linker in [BINARY,LLD]:
-            if linker != BINARY and 'LLD 18.' in run(linker,'--version').stdout:
-                continue
             cache=self.dir/(Path(linker).name+'.cache')
             for _ in range(2):
                 out=self.link([a,b],'--export=result','--thinlto-emit-index-files','--thinlto-emit-imports-files',
@@ -3632,8 +3637,6 @@ counter:
         b = self.obj('duplicate_last', 'int value(void){return 42;}')
         caller = self.obj('duplicate_caller', 'extern int value(void); int result(void){return value();}')
         for linker in [BINARY, LLD]:
-            if linker != BINARY and 'LLD 18.' in run(linker, '--version').stdout:
-                continue
             for extra, expected in [([],42), (['--allow-multiple-definition'],21), (['-z','muldefs'],21)]:
                 out = self.dir/'duplicate.wasm'
                 p = run(linker, '--no-entry', '--export=result', '--noinhibit-exec', *extra, caller,a,b,'-o',out)
@@ -3730,16 +3733,37 @@ counter:
 
     def test_apply_data_relocs_reference_after_memory_init(self):
         # Zeroing imported .bss adds __wasm_init_memory before
-        # __wasm_apply_data_relocs; a call to the latter must not reach it.
+        # __wasm_apply_data_relocs; the latter's export must not reach it.
         obj = self.obj('apply_relocs', '''
-            extern void __wasm_apply_data_relocs(void);
             int zeros[10]; int x=5; int *px=&x;
-            void reapply(void){__wasm_apply_data_relocs();}
             void set(int v){zeros[1]=v;}
             int get(void){return zeros[1]+*px;}''', '-fPIC', '-mbulk-memory')
         for linker in [BINARY, LLD]:
-            out = self.link([obj], '--experimental-pic', '--shared', '--export=reapply', '--export=set', '--export=get', linker=linker)
-            self.assertEqual(self.shared_execute(out, '[a.get(),(a.set(10),a.reapply(),a.get())]'), [5, 15], linker)
+            out = self.link([obj], '--experimental-pic', '--shared', '--export=set', '--export=get', linker=linker)
+            self.assertEqual(self.shared_execute(out, '[a.get(),(a.set(10),a.__wasm_apply_data_relocs(),a.get())]'),
+                             [5, 15], linker)
+
+    def test_apply_data_relocs_references_stay_undefined(self):
+        # Current wasm-ld synthesizes __wasm_apply_data_relocs after symbol
+        # resolution: a reference to it is an undefined symbol, an error
+        # unless the policy imports it, even beside the linker's own export.
+        obj = self.obj('apply_reference', '''
+            extern void __wasm_apply_data_relocs(void);
+            int x=5; int *px=&x;
+            int get(void){__wasm_apply_data_relocs(); return *px;}''', '-fPIC')
+        listing = ('const m=new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));'
+                   'console.log(JSON.stringify([WebAssembly.Module.imports(m).map(i=>i.module+"."+i.name).sort(),'
+                   'WebAssembly.Module.exports(m).map(e=>e.name).sort()]))')
+        for mode in [['--shared'], ['--pie', '--import-memory']]:
+            seen = []
+            for linker in [BINARY, LLD]:
+                p = run(linker, '--no-entry', *mode, '--export=get', obj, '-o', self.dir/'reference.wasm', ok=False)
+                self.assertIn('undefined symbol: __wasm_apply_data_relocs', p.stderr, (mode, linker))
+                out = self.link([obj], *mode, IMPORT_DYNAMIC, '--export=get', linker=linker)
+                seen.append(json.loads(run(NODE, '-e', listing, out).stdout))
+            self.assertEqual(seen[0], seen[1], mode)
+            self.assertIn('env.__wasm_apply_data_relocs', seen[0][0], mode)
+            self.assertIn('__wasm_apply_data_relocs', seen[0][1], mode)
 
     def test_debug_relocations_against_dead_symbols_use_tombstones(self):
         # wasm-ld writes -2 into .debug_ranges/.debug_loc and -1 into other
@@ -3808,7 +3832,7 @@ counter:
 
     def test_table_index_relocation_in_custom_section(self):
         # A table-index relocation outside code and data does not give a
-        # function a table slot; wasm-ld 18 writes 0 there.
+        # function a table slot; wasm-ld writes 0 there.
         obj = self.assembled('custom_table_index', '''
 .functype f () -> (i32)
 .section .text.f,"",@
@@ -3948,7 +3972,6 @@ x:
 
     def test_tls_in_unshared_memory(self):
         a = self.obj('a', '_Thread_local int value=21; int result(void) { return value*2; }', '-matomics', '-mbulk-memory', '-ftls-model=local-exec')
-        # LLVM 18 mishandles single-thread TLS; LLVM 22 and bald return 42.
         self.assertEqual(self.execute(self.link([a], '--export=result'), 'e.result()'), 42)
 
     def test_many_common_symbols_keep_maxima_and_allocation_order(self):
@@ -4304,7 +4327,7 @@ delta:
                 out=self.link(inputs,'--export=result','--no-gc-sections')
                 self.assertEqual(functions(out),3)
             # Global NO_STRIP agrees with LLD. Local NO_STRIP deliberately
-            # retains in bald even though pinned LLD 18/22 drop it.
+            # retains in bald even though wasm-ld drops it.
             out=self.link([obj],'--export=result',linker=LLD)
             self.assertEqual(functions(out),2 if flags==0x80 else 1)
 
@@ -4345,8 +4368,8 @@ delta:
         obj.write_bytes(b'\0asm\1\0\0\0'+section(1,bytes([1,0x60,0,1,0x7f]))+
                         section(3,bytes([2,0,0]))+section(10,code)+section(0,blob(b'anchors')+bytes(4))+
                         section(0,metadata)+section(0,blob(b'reloc.CODE')+reloc)+section(0,blob(b'reloc.anchors')+anchor))
-        # LLD 18 leaves custom function-offset addends stale under compression.
-        # Validate the fixture with LLD without compression, then bald's remapping.
+        # wasm-ld (still 23) leaves custom function-offset addends stale under
+        # compression. Validate the fixture with it uncompressed, then bald's remapping.
         for linker,compress in ((BINARY,True),(LLD,False)):
             flags=['--export=result','--strip-debug']
             if compress: flags.append('--compress-relocations')
@@ -4506,8 +4529,8 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
             self.compare([a], flags, '[Object.keys(e).includes("ugly"), e.pretty()]', [False, 7])
 
     def test_exports_name_the_stack_pointer_and_table(self):
-        # wasm-ld 18 always defines a non-PIC __stack_pointer, used or not,
-        # and __indirect_function_table when the module has a table.
+        # An export can name the non-PIC __stack_pointer, used or not, and
+        # __indirect_function_table when the module has a table, as in wasm-ld.
         framed = self.obj('sp_framed', 'int f(int i) { volatile char b[64]; b[i] = i; return b[i]; }'
                           'int (*fp)(int) = f; int g(void) { return fp(3); }')
         leaf = self.obj('sp_leaf', 'int f(int x) { return x + 1; }')
@@ -4542,8 +4565,7 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                         for linker in [BINARY, LLD]]
                 for names in seen:
                     self.assertEqual('__stack_pointer:global' in names, not cflags, (cflags, flags))
-                if '--export-all' not in flags:
-                    self.assertEqual(seen[0], seen[1], (cflags, flags))
+                self.assertEqual(seen[0], seen[1], (cflags, flags))
 
     def test_reactor_initialize_keeps_constructors_hidden(self):
         # wasm-ld exports __wasm_call_ctors only when asked, even when code
@@ -4558,7 +4580,7 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                                   *(['__wasm_call_ctors'] if extra else [])]), 1])
 
     def test_missing_export_follows_the_unresolved_symbol_policy(self):
-        # wasm-ld 18 leaves out a missing --export under --allow-undefined,
+        # wasm-ld leaves out a missing --export under --allow-undefined,
         # ignore-all or import-dynamic, warns under
         # --warn-unresolved-symbols and fails otherwise.
         a = self.obj('missing_export', 'int f(int x) { return x + 1; }')
@@ -4597,6 +4619,24 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
         bases = re.findall(r'DW_AT_frame_base\s+\(DW_OP_WASM_location 0x3 (0x[0-9a-f]+)',
                            run('llvm-dwarfdump', '--debug-info', out).stdout)
         self.assertEqual([int(base, 16) for base in bases], [stack_pointer] * 2)
+
+    def test_debug_frame_base_of_an_absent_stack_pointer_is_a_tombstone(self):
+        # As in current wasm-ld, a frame base naming a __stack_pointer that
+        # the output does not have, because no code uses it, gets the -1
+        # tombstone; one that an export keeps names it.
+        leaf = self.obj('fb_unused', 'int g; int leaf(void) { return g + 1; }', '-g')
+        pic = self.obj('fb_unused_pic', 'int g; int leaf(void) { return g + 1; }', '-g', '-fPIC')
+        for obj, flags, base in [
+                (leaf, ['--export=leaf'], 0xffffffff),
+                (leaf, ['--export=leaf', '--export-dynamic'], 0),
+                (leaf, ['--export=leaf', '--export-if-defined=__stack_pointer'], 0),
+                (pic, ['--shared', '--export-all'], 0xffffffff),
+                (pic, ['--pie', '--import-memory', '--export=leaf'], 0xffffffff)]:
+            for linker in [BINARY, LLD]:
+                out = self.link([obj], *flags, linker=linker)
+                bases = re.findall(r'DW_AT_frame_base\s+\(DW_OP_WASM_location 0x3 (0x[0-9a-f]+)',
+                                   run('llvm-dwarfdump', '--debug-info', out).stdout)
+                self.assertEqual([int(b, 16) for b in bases], [base], (flags, linker))
 
     def test_memory64_data_function_pointers_and_stack(self):
         self.node_flags = MEMORY64_NODE_FLAGS
@@ -4657,7 +4697,6 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
             extern void __wasm_init_tls(void *);
             void reset(void *p) { __wasm_init_tls(p); }
         ''', '--target=wasm64', '-matomics', '-mbulk-memory')
-        # LLD 18 crashes on TLS SLEB64 compression; retain its uncompressed oracle.
         for extra in [[], ['--strip-all', '--compress-relocations']]:
             self.compare([obj], ['-mwasm64', '--shared-memory', '--max-memory=262144',
                 '--export=result', '--export=set', '--export=reset', '--export=__tls_size',
@@ -4667,7 +4706,7 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                     return [Number(first), Number(fresh), Number(e.result()),
                         Number(e.__tls_align.value), e.__tls_size.value > 0n,
                         e.memory.buffer instanceof SharedArrayBuffer];
-                })()''', [42, 42, 42, 64, True, True], linkers=[BINARY] if extra else None)
+                })()''', [42, 42, 42, 64, True, True])
 
     def test_memory64_imported_memory(self):
         self.node_flags = MEMORY64_NODE_FLAGS
@@ -4771,9 +4810,7 @@ end_function
                     run(linker,'--no-entry','--export=result',*flags,obj,'-o'+str(out))
                     self.assertEqual(self.execute(out,'e.result()'),42)
         for linker in [BINARY,LLD]:
-            # -V was added after the LLVM 18 reference used by the base suite.
-            if linker == BINARY or '-V ' in run(linker,'--help').stdout:
-                self.assertEqual(run(linker,'-V').returncode,0)
+            self.assertEqual(run(linker,'-V').returncode,0)
         lib=self.obj('library','int answer(void){return 42;}')
         run(AR,'rcs',self.dir/'libanswer.a',lib)
         for flags in [['--library-path',self.dir,'--library','answer'],
@@ -4789,11 +4826,11 @@ end_function
             (['--export-memory=heap','--export-memory'],None,'heap'),
             (['--export-memory=heap','--import-memory=host,heap'],['host','heap'],'heap'),
             (['--shared','--import-memory=host,heap'],['host','heap'],None),
-            # wasm-ld 22+ imports a bare name from env; older ones took it as the module.
+            # wasm-ld imports a bare name from env.
             (['--import-memory=heap'],['env','heap'],None)]
         for flags,expected_import,expected_export in cases:
             with self.subTest(flags=flags):
-                for linker in [BINARY,LLD] if LLD_MAJOR >= 22 or flags != ['--import-memory=heap'] else [BINARY]:
+                for linker in [BINARY,LLD]:
                     out=self.link([obj],*flags,linker=linker)
                     result=json.loads(run(NODE,'-e','''const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));
 const i=WebAssembly.Module.imports(m).find(x=>x.kind==='memory');

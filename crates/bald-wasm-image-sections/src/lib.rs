@@ -29,6 +29,7 @@ pub struct Input<'ctx, 'a> {
     pub init_memory_id: u32,
     pub emit_global_relocs: bool,
     pub global_relocs_id: u32,
+    pub emit_data_relocs: bool,
     pub data_relocs_id: u32,
     pub tables: &'ctx bald_wasm_tables::tables::Tables<'a>,
     pub table_functions: Vec<u64>,
@@ -65,6 +66,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         init_memory_id,
         emit_global_relocs,
         global_relocs_id,
+        emit_data_relocs,
         data_relocs_id,
         tables,
         table_functions,
@@ -202,7 +204,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             _ => bail!("unsupported export {name}"),
         }
     }
-    if opts.apply_data_relocs() {
+    if emit_data_relocs {
         export_rows.push(("__wasm_apply_data_relocs".into(), 0, data_relocs_id));
     }
     // wasm-ld's synthetic functions are exported by --export-all.

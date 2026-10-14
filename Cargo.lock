@@ -5941,6 +5941,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pdb-dbi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-pdb-linker",
+ "bald-pdb-model",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pdb-globals"
 version = "0.1.0"
 dependencies = [
@@ -5963,12 +5973,14 @@ dependencies = [
  "bald-codeview-types",
  "bald-pdb-globals",
  "bald-pdb-incremental-edits",
+ "bald-pdb-incremental-linker",
  "bald-pdb-incremental-state",
  "bald-pdb-index",
  "bald-pdb-model",
  "bald-pdb-msf",
  "bald-pdb-sections",
  "bald-pdb-symbols",
+ "bald-pdb-type-index",
  "bald-pdb-uses",
  "rayon",
  "rustc-hash",
@@ -5985,6 +5997,21 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "twox-hash",
+]
+
+[[package]]
+name = "bald-pdb-incremental-linker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-codeview-types",
+ "bald-pdb-dbi",
+ "bald-pdb-incremental-edits",
+ "bald-pdb-linker",
+ "bald-pdb-model",
+ "bald-pdb-msf",
+ "bald-pdb-sections",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -6068,6 +6095,15 @@ dependencies = [
  "bald-codeview-types",
  "bald-pdb-model",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-pdb-type-index"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-codeview-types",
+ "rayon",
 ]
 
 [[package]]
@@ -6371,6 +6407,7 @@ dependencies = [
  "bald-pdb-uses",
  "bald-pe-driver-types",
  "bald-pe-incr",
+ "bald-pe-incr-pdb",
  "bald-pe-incremental",
  "bald-pe-write-plan",
  "bald-pool-policy",
@@ -6537,12 +6574,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-coff",
+ "bald-coff-archive",
  "bald-coff-types",
  "bald-pdb-linker",
  "bald-pdb-model",
  "bald-pe-export",
  "bald-pe-image-layout",
  "bald-pe-pdb",
+ "bald-pe-pdb-synthetic",
  "bald-pe-write-debug",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -6609,6 +6648,7 @@ dependencies = [
  "bald-pe-incr-directories",
  "bald-pe-incr-expand",
  "bald-pe-incr-image",
+ "bald-pe-incr-pdb",
  "bald-pe-incr-place",
  "bald-pe-incr-pull",
  "bald-pe-incr-state",
@@ -6676,6 +6716,34 @@ name = "bald-pe-incr-image"
 version = "0.1.0"
 dependencies = [
  "rayon",
+ "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-pdb"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pdb-globals",
+ "bald-pdb-incremental",
+ "bald-pdb-incremental-edits",
+ "bald-pdb-incremental-linker",
+ "bald-pdb-incremental-state",
+ "bald-pdb-model",
+ "bald-pdb-uses",
+ "bald-pe-incr-directories",
+ "bald-pe-incr-image",
+ "bald-pe-incr-place",
+ "bald-pe-incr-state",
+ "bald-pe-incr-tables",
+ "bald-pe-names",
+ "bald-pe-pdb",
+ "bald-pe-pdb-chunks",
+ "bald-pe-write-debug",
+ "bald-pe-write-plan",
+ "bald-pe-write-types",
+ "rustc-hash",
  "twox-hash",
 ]
 
@@ -6824,6 +6892,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
+ "bald-pdb-dbi",
  "bald-pdb-incremental-state",
  "bald-pdb-index",
  "bald-pdb-linker",
@@ -6835,6 +6904,28 @@ dependencies = [
  "bald-pdb-type-merge",
  "bald-pdb-type-server",
  "bald-pdb-uses",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-pdb-chunks"
+version = "0.1.0"
+dependencies = [
+ "bald-pdb-model",
+]
+
+[[package]]
+name = "bald-pe-pdb-synthetic"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-archive",
+ "bald-coff-types",
+ "bald-pdb-model",
+ "bald-pe-pdb-chunks",
+ "bald-pe-write-prepare",
+ "bald-pe-write-types",
  "rayon",
  "rustc-hash",
 ]

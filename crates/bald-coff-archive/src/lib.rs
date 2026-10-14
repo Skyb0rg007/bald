@@ -30,6 +30,12 @@ pub struct ShortImport {
     pub import_type: u16,
     pub name_type: u16,
     pub ordinal_or_hint: u16,
+    /// The import library that provided it, as the link named it; empty
+    /// until extraction selects the member.
+    pub library: String,
+    /// Where the link found it: the library's input index and the member's
+    /// offset. lld-link meets import members in this order.
+    pub member: (usize, u64),
 }
 
 pub enum Member<'a> {
@@ -240,6 +246,8 @@ pub fn parse_short_import(body: &[u8]) -> Result<ShortImport> {
         import_type: import.import_type,
         name_type: import.name_type,
         ordinal_or_hint: import.ordinal_or_hint,
+        library: String::new(),
+        member: (0, 0),
     })
 }
 

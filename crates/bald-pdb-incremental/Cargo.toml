@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 bald-pdb-uses = { path = "../bald-pdb-uses" }
+bald-pdb-incremental-linker = { path = "../bald-pdb-incremental-linker" }
+bald-pdb-type-index = { path = "../bald-pdb-type-index" }
 bald-pdb-index = { path = "../bald-pdb-index" }
 bald-pdb-globals = { path = "../bald-pdb-globals" }
 bald-pdb-symbols = { path = "../bald-pdb-symbols" }

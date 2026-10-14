@@ -166,6 +166,15 @@ if [ "$FULL" = 1 ]; then
         echo "$out" | tail -1
         echo "$out" | grep -E "^(skipping|\[)" | head -3 | sed 's/^/      /'
     done
+    # PE /incremental patches against scratch links, compared by emulated
+    # behaviour: a few seeds per architecture with a patch path.
+    for arch in x64 arm64; do
+        printf '  %-24s ' "fuzz-pe-relink-behavior.py ($arch)"
+        out=$(uv run --managed-python --script scripts/fuzz-pe-relink-behavior.py \
+              --arch "$arch" --seeds 1000 --steps 15 --seconds "$FUZZ_SECS" 2>&1) || fuzz_fail=1
+        echo "$out" | tail -1
+        echo "$out" | grep -E "^(skipping|FINDING)" | head -3 | sed 's/^/      /'
+    done
     [ "$fuzz_fail" = 0 ] || { echo "FUZZ SWEEP FAILED"; exit 1; }
     echo
     echo "== incremental soak =="

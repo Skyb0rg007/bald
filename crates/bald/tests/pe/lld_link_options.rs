@@ -731,6 +731,227 @@ fn pdb_has_lld_links_linker_module() {
     }
 }
 
+/// A program calling imports through thunks, from two DLLs and a
+/// delay-loaded third, linked `/debug /opt:ref` by Bald (as lld-link) into
+/// `bld/` and, where installed, by lld-link into `lld/`: directories of the
+/// same length, so both PDB paths are too. Returns the PDBs.
+fn import_pdbs() -> Option<(P, std::path::PathBuf, Option<std::path::PathBuf>)> {
+    if !tools() || !has("llvm-pdbutil") || !has("llvm-dlltool") {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return None;
+    }
+    let t = P::new();
+    fs::write(
+        t.path("a.c"),
+        "void *__stdcall Foo(int);void *__stdcall Bar(int);int Tick(void);\
+         __declspec(dllimport) void __stdcall ExitProcess(unsigned);\
+         int helper(int x){return x*2;}int g=3;\
+         void entry(void){Foo(1);Bar(2);Tick();ExitProcess(helper(g));}\
+         void *__delayLoadHelper2(unsigned *d,void **slot){(void)d;return *slot;}\n",
+    )
+    .unwrap();
+    run(Command::new("clang").current_dir(t.dir.path()).args([
+        "--target=x86_64-pc-windows-msvc",
+        "-g",
+        "-gcodeview",
+        "-O1",
+        "-c",
+        "a.c",
+    ]));
+    let libraries = [
+        t.import_lib("kernel32", &["ExitProcess", "Tick"])?,
+        t.import_lib("foo", &["Foo"])?,
+        t.import_lib("bar", &["Bar"])?,
+    ];
+    let link = |mut command: Command, dir: &str| {
+        fs::create_dir_all(t.path(dir)).unwrap();
+        run(command
+            .current_dir(t.dir.path())
+            .args([
+                "/nodefaultlib",
+                "/entry:entry",
+                "/subsystem:console",
+                "/debug",
+                "/opt:ref",
+                "/delayload:foo.dll",
+            ])
+            .arg(format!("/out:{dir}/x.exe"))
+            .arg("a.o")
+            .args(&libraries));
+        t.path(&format!("{dir}/x.pdb"))
+    };
+    let bald = link(bald_as_lld_link(t.dir.path()), "bld");
+    let lld = has("lld-link").then(|| link(Command::new("lld-link"), "lld"));
+    Some((t, bald, lld))
+}
+
+/// `line` without what differs between the linkers' layouts: module
+/// indices, addresses and stream numbers.
+fn layout_free(line: &str) -> String {
+    let words: Vec<&str> = line.split(' ').collect();
+    let mut out = Vec::with_capacity(words.len());
+    for (i, word) in words.iter().enumerate() {
+        let core = word.trim_end_matches(',');
+        let rest = &word[core.len()..];
+        let after = |key: &[&str]| i >= key.len() && words[i - key.len()..i] == *key;
+        let masked = if core.len() > 5 && core.as_bytes()[4] == b':' {
+            "S:O"
+        } else if (after(&["mod", "="]) || after(&["stream:"])) && core != "65535" {
+            "N"
+        } else {
+            core
+        };
+        out.push(format!("{masked}{rest}"));
+    }
+    out.join(" ")
+}
+
+/// Each `<dll>` and `Import:<dll>` module's record and symbols.
+fn import_modules(pdb: &Path) -> Vec<String> {
+    let text = run(Command::new("llvm-pdbutil")
+        .args(["dump", "--modules", "--symbols", "--section-contribs"])
+        .arg(pdb));
+    let mut out = Vec::new();
+    let mut keep = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with("Mod ") {
+            let name = line.split('`').nth(1).unwrap_or("");
+            keep = name.ends_with(".dll");
+            if keep {
+                out.push(format!("Mod {name}"));
+            }
+        } else if line.ends_with("Contributions") {
+            keep = false;
+        } else if keep && !line.is_empty() && !line.starts_with("Error loading") {
+            out.push(layout_free(line));
+        }
+    }
+    out
+}
+
+/// The `* Linker *` module's records of one kind's lines, and its
+/// contributions' sizes.
+fn linker_records(pdb: &Path) -> (Vec<String>, Vec<u32>) {
+    let modules = run(Command::new("llvm-pdbutil")
+        .args(["dump", "--modules"])
+        .arg(pdb));
+    let index = modules
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("Mod "))
+        .find(|l| l.contains("* Linker *"))
+        .and_then(|l| l.split(' ').next()?.parse::<usize>().ok())
+        .unwrap();
+    let symbols = run(Command::new("llvm-pdbutil")
+        .args(["dump", "--symbols", &format!("--modi={index}")])
+        .arg(pdb));
+    // Each S_COFFGROUP's name, then its length and characteristics.
+    let mut groups = Vec::new();
+    let mut lines = symbols.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        if line.contains("S_COFFGROUP") {
+            let mut group = line.split('`').nth(1).unwrap().to_owned();
+            while let Some(next) = lines.next_if(|l| !l.contains(" | S_")) {
+                if next.starts_with("length = ") {
+                    group.push_str(&format!(" {}", next.split(',').next().unwrap()));
+                } else if !next.starts_with("characteristics") && !next.starts_with("Mod ") {
+                    group.push_str(&format!(" {next}"));
+                }
+            }
+            if !group.contains("length = 0") {
+                groups.push(group);
+            }
+        }
+    }
+    groups.sort();
+    let contributions = run(Command::new("llvm-pdbutil")
+        .args(["dump", "--section-contribs"])
+        .arg(pdb));
+    let mut sizes: Vec<u32> = contributions
+        .lines()
+        .filter(|l| l.contains(&format!("| mod = {index},")))
+        .filter_map(|l| l.split("size = ").nth(1)?.split(',').next()?.parse().ok())
+        .collect();
+    sizes.sort_unstable();
+    (groups, sizes)
+}
+
+/// Like lld-link's, a PDB has modules for import thunks: per DLL, `<dll>`
+/// with no stream and `Import:<dll>` with an `S_OBJNAME`, `S_COMPILE3`,
+/// `S_THUNK32` and `S_END` per thunk, both naming the import library, the
+/// second's first contribution its last thunk.
+#[test]
+fn pdb_has_lld_links_import_thunk_modules() {
+    let Some((_t, bald, lld)) = import_pdbs() else {
+        return;
+    };
+    let modules = import_modules(&bald);
+    let text = modules.join("\n");
+    for expected in [
+        "Mod foo.dll",
+        "Mod Import:foo.dll",
+        "Mod Import:bar.dll",
+        "Mod Import:kernel32.dll",
+        "S_THUNK32 [size = 32] `Foo`",
+        "S_THUNK32 [size = 32] `Bar`",
+        "S_THUNK32 [size = 32] `Tick`",
+        "kind = thunk, size = 6, addr = S:O",
+        "debug stream: 65535, # files: 0, has ec info: false",
+        "SC[???]  | mod = 65535, 65535:0000, size = -1, data crc = 0, reloc crc = 0",
+    ] {
+        assert!(text.contains(expected), "{expected}:\n{text}");
+    }
+    if let Some(lld) = lld {
+        assert_eq!(modules, import_modules(&lld));
+    }
+}
+
+/// The linker module has a contribution for each piece of the image the
+/// linker made, as lld-link chunks them: import thunks, the import and
+/// delay-import tables entry by entry, the delay-load code and its unwind
+/// data, the debug directory and record, and base relocation blocks.
+#[test]
+fn pdb_contributions_cover_linker_made_chunks_like_lld_link() {
+    let Some((_t, bald, lld)) = import_pdbs() else {
+        return;
+    };
+    let (_, sizes) = linker_records(&bald);
+    // Three thunks, a descriptor per DLL and the null one, delay-load
+    // descriptors, the delay resolver and load thunk.
+    for (size, count) in [(6, 3), (20, 3), (32, 2), (119, 1), (12, 3)] {
+        assert!(
+            sizes.iter().filter(|&&s| s == size).count() >= count,
+            "{size} x{count}: {sizes:?}"
+        );
+    }
+    if let Some(lld) = lld {
+        assert_eq!(sizes, linker_records(&lld).1);
+    }
+}
+
+/// After each `S_SECTION`, the linker module has an `S_COFFGROUP` per name
+/// and characteristics of the input sections in it, and the import table's
+/// `.idata$2` to `.idata$7`, spanning their pieces, as lld-link writes them.
+#[test]
+fn pdb_linker_module_has_lld_links_coff_groups() {
+    let Some((_t, bald, lld)) = import_pdbs() else {
+        return;
+    };
+    let (groups, _) = linker_records(&bald);
+    let names: Vec<&str> = groups
+        .iter()
+        .map(|g| g.split(' ').next().unwrap())
+        .collect();
+    for name in [
+        ".text", ".data", ".xdata", ".pdata", ".idata$2", ".idata$4", ".idata$5", ".idata$6",
+        ".idata$7",
+    ] {
+        assert!(names.contains(&name), "{name}: {groups:?}");
+    }
+    if let Some(lld) = lld {
+        assert_eq!(groups, linker_records(&lld).0);
+    }
+}
+
 /// /RELEASE writes the PE checksum; /Brepro replaces the timestamps with a
 /// hash of the image, the same for the same inputs.
 #[test]

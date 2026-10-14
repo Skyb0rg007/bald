@@ -7,7 +7,7 @@
 use bald_pdb_index::index;
 use bald_pdb_model::{
     Contribution, Module, ModuleStream, OutputWriter, TypeSource, hash_string_v1, info_stream,
-    injected, pad4, push16, push32, put16, put32,
+    injected, push32,
 };
 use bald_pdb_msf::msf;
 use bald_pdb_sections::sections;
@@ -53,6 +53,12 @@ pub struct BuildOptions<'a> {
     pub injected_sources: &'a [(String, Vec<u8>)],
     /// lld-link's `* Linker *` module, last, when given.
     pub linker: Option<bald_pdb_linker::Environment<'a>>,
+    /// The linker module's contributions (their module is set) and its
+    /// sections' `S_COFFGROUP`s.
+    pub linker_contributions: &'a [Contribution],
+    pub groups: &'a [bald_pdb_model::CoffGroup],
+    /// Import thunks' modules, after the objects'.
+    pub imports: &'a [bald_pdb_model::ImportModule],
 }
 
 /// What a PDB write reports beyond the file itself.
@@ -103,7 +109,7 @@ pub fn write_pdb_with_prepared_types_timed(
     writer: &mut OutputWriter<'_>,
 ) -> Result<Written> {
     // Thirteen fixed/index/hash streams; 0xffff is the invalid stream-index sentinel.
-    if modules.len() > usize::from(u16::MAX) - 13 {
+    if modules.len() + 2 * options.imports.len() > usize::from(u16::MAX) - 13 {
         bail!("too many COFF modules for a PDB DBI stream");
     }
 
@@ -158,40 +164,68 @@ pub fn write_pdb_with_prepared_types_timed(
                 .with_context(|| format!("{}: writing PDB module", module.name))
         })
         .collect();
-    // The linker module has no types or lines of its own.
+    // Import thunks' modules and the linker module have no types or lines
+    // of their own. An import library's `<dll>` module has no stream: it
+    // takes a placeholder here, which keeps module streams in module order
+    // for the global index, and none in the file.
+    let synthetic = |name: String, object: String, symbols: Vec<u8>| Module {
+        name: name.clone(),
+        dbi_name: Some((name, object)),
+        symbols: Vec::new(),
+        types: &[],
+        codeview_symbols: vec![symbols],
+        symbol_names: Vec::new(),
+        inlinee_indices: Vec::new(),
+        frame_data: Vec::new(),
+        old_fpo: Vec::new(),
+        c13: Vec::new(),
+        c13_patches: Vec::new(),
+        checksum_names: Vec::new(),
+        sources: Vec::new(),
+    };
+    let import_modules = options
+        .imports
+        .iter()
+        .map(|import| {
+            Ok(synthetic(
+                format!("Import:{}", import.dll),
+                import.library.clone(),
+                bald_pdb_linker::import_symbols(machine, import)?,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let linker = options
         .linker
         .map(|environment| -> Result<Module<'_>> {
-            Ok(Module {
-                name: bald_pdb_linker::NAME.into(),
-                dbi_name: Some((bald_pdb_linker::NAME.into(), String::new())),
-                symbols: Vec::new(),
-                types: &[],
-                codeview_symbols: vec![bald_pdb_linker::symbols(machine, &environment, image)?],
-                symbol_names: Vec::new(),
-                inlinee_indices: Vec::new(),
-                frame_data: Vec::new(),
-                old_fpo: Vec::new(),
-                c13: Vec::new(),
-                c13_patches: Vec::new(),
-                checksum_names: Vec::new(),
-                sources: Vec::new(),
-            })
+            Ok(synthetic(
+                bald_pdb_linker::NAME.into(),
+                String::new(),
+                bald_pdb_linker::symbols(machine, &environment, image, options.groups)?,
+            ))
         })
         .transpose()?;
-    let linker_stream = linker.as_ref().map(|module| {
-        build_module_stream(
-            module,
-            &name_ids,
-            &bald_codeview_types::Map::embedded(Vec::new()),
-            &merged.ids,
-        )
-    });
+    let no_types = bald_codeview_types::Map::embedded(Vec::new());
+    let placeholder = || {
+        Ok(ModuleStream {
+            bytes: vec![4, 0, 0, 0, 0, 0, 0, 0],
+            symbols_size: 4,
+            c13_size: 0,
+            globals: Vec::new(),
+        })
+    };
+    let synthetic_streams = import_modules
+        .iter()
+        .flat_map(|module| [None, Some(module)])
+        .chain(linker.as_ref().map(Some))
+        .map(|module| match module {
+            Some(module) => build_module_stream(module, &name_ids, &no_types, &merged.ids),
+            None => placeholder(),
+        });
     let mut module_streams = Vec::with_capacity(built.len() + 1);
     let mut sym_sizes = Vec::with_capacity(built.len() + 1);
     let mut c13_sizes = Vec::with_capacity(built.len() + 1);
     let mut module_globals = Vec::with_capacity(built.len() + 1);
-    for stream in built.into_iter().chain(linker_stream) {
+    for stream in built.into_iter().chain(synthetic_streams) {
         let stream = stream?;
         module_streams.push(stream.bytes);
         sym_sizes.push(stream.symbols_size);
@@ -202,8 +236,13 @@ pub fn write_pdb_with_prepared_types_timed(
 
     // Fixed streams retain the conventional indices. Module streams begin at
     // seven, which keeps the named-stream map in stream 1 stable.
-    let hash_index =
-        u16::try_from(7 + module_streams.len()).context("too many PDB module streams")?;
+    let streamless = |i: usize| {
+        i >= modules.len()
+            && i < modules.len() + 2 * import_modules.len()
+            && (i - modules.len()).is_multiple_of(2)
+    };
+    let stream_count = module_streams.len() - import_modules.len();
+    let hash_index = u16::try_from(7 + stream_count).context("too many PDB module streams")?;
     let id_hash_index = hash_index
         .checked_add(1)
         .context("too many PDB module streams")?;
@@ -232,9 +271,25 @@ pub fn write_pdb_with_prepared_types_timed(
     }
     phase("pe-pdb-indexes");
     let section_headers = sections::headers(image)?;
-    let all_modules: Vec<&Module<'_>> = modules.iter().chain(&linker).collect();
+    let module_count = module_streams.len();
+    let linker_index = u16::try_from(module_count.saturating_sub(1))?;
+    let all_contributions: Vec<Contribution> = contributions
+        .iter()
+        .copied()
+        .chain(
+            options
+                .linker_contributions
+                .iter()
+                .filter(|_| linker.is_some())
+                .map(|c| Contribution {
+                    module: linker_index,
+                    ..*c
+                }),
+        )
+        .collect();
     let section_contributions =
-        sections::contributions(contributions, &section_headers, all_modules.len())?;
+        sections::contributions(&all_contributions, &section_headers, module_count)?;
+    drop(all_contributions);
     let section_map = sections::map(&section_headers)?;
     let (type_stream, type_hashes) = bald_codeview_types::stream(merged.types, hash_index)?;
     let (id_stream, id_hashes) = bald_codeview_types::stream(merged.ids, id_hash_index)?;
@@ -247,7 +302,15 @@ pub fn write_pdb_with_prepared_types_timed(
         Vec::new(), // /LinkInfo
         names_stream,
     ];
-    streams.extend(module_streams);
+    let mut stream_indexes = Vec::with_capacity(module_count);
+    for (i, stream) in module_streams.into_iter().enumerate() {
+        if streamless(i) {
+            stream_indexes.push(None);
+        } else {
+            stream_indexes.push(Some(u16::try_from(streams.len())?));
+            streams.push(stream);
+        }
+    }
     streams.push(type_hashes);
     streams.push(id_hashes);
     let global_index = u16::try_from(streams.len())?;
@@ -284,21 +347,78 @@ pub fn write_pdb_with_prepared_types_timed(
     if old_fpo_index.is_some() {
         streams.push(old_fpo);
     }
-    streams[3] = dbi_stream(
+    // Each module's first contribution: an object's first in input order;
+    // an import module's, its last thunk, as lld-link sets it.
+    let mut firsts = vec![None; module_count];
+    for c in contributions {
+        firsts[c.module as usize].get_or_insert(sections::contribution(c));
+    }
+    let names: Vec<(String, String)> = import_modules
+        .iter()
+        .zip(options.imports)
+        .flat_map(|(module, import)| {
+            [
+                (import.dll.clone(), import.library.clone()),
+                module.dbi_name.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    for (k, import) in options.imports.iter().enumerate() {
+        let at = modules.len() + 2 * k;
+        firsts[at] = Some(bald_pdb_dbi::NO_CONTRIBUTION);
+        firsts[at + 1] = import.thunks.last().map(|thunk| {
+            sections::contribution(&Contribution {
+                module: (at + 1) as u16,
+                section: thunk.section,
+                offset: thunk.offset,
+                size: u32::from(thunk.size),
+                characteristics: import.characteristics,
+            })
+        });
+    }
+    if linker.is_some() {
+        firsts[module_count - 1] = Some(bald_pdb_dbi::NO_CONTRIBUTION);
+    }
+    let dbi_modules: Vec<bald_pdb_dbi::DbiModule<'_>> = (0..module_count)
+        .map(|i| {
+            let (module_name, obj_name, sources): (&str, &str, &[String]) =
+                if let Some(module) = modules.get(i) {
+                    let (m, o) = module
+                        .dbi_name
+                        .as_ref()
+                        .map_or((&module.name, &module.name), |(m, o)| (m, o));
+                    (m, o, &module.sources)
+                } else if let Some((m, o)) = names.get(i - modules.len()) {
+                    (m, o, &[])
+                } else {
+                    (bald_pdb_linker::NAME, "", &[])
+                };
+            let streamless = stream_indexes[i].is_none();
+            bald_pdb_dbi::DbiModule {
+                module_name,
+                obj_name,
+                stream: stream_indexes[i],
+                symbols_size: if streamless { 0 } else { sym_sizes[i] },
+                c13_size: if streamless { 0 } else { c13_sizes[i] },
+                sources,
+                first: firsts[i],
+                ec_name: u32::from(linker.is_some() && i + 1 == module_count),
+            }
+        })
+        .collect();
+    streams[3] = bald_pdb_dbi::dbi_stream(
         machine,
-        &all_modules,
-        &sym_sizes,
-        &c13_sizes,
-        &DbiExtra {
+        &dbi_modules,
+        &bald_pdb_dbi::DbiExtra {
             global_index,
             section_contributions,
             section_map,
-            contributions,
             linker_pdb: options.linker.map(|environment| environment.pdb),
             new_fpo,
             old_fpo: old_fpo_index,
         },
     )?;
+    drop(dbi_modules);
     // What re-placing patches retire by: use counts, for every incremental
     // link, even one that records no module's type map (precompiled types,
     // or no object recorded in detail): patches can still re-place them.
@@ -333,191 +453,6 @@ pub fn write_pdb_with_prepared_types_timed(
         uses,
         warnings,
     })
-}
-
-struct DbiExtra<'a> {
-    global_index: u16,
-    section_contributions: Vec<u8>,
-    section_map: Vec<u8>,
-    contributions: &'a [Contribution],
-    /// The PDB path the last module, `* Linker *`, names in the EC table.
-    linker_pdb: Option<&'a str>,
-    /// The New FPO and FPO streams, for an image with x86 frame data.
-    new_fpo: Option<u16>,
-    old_fpo: Option<u16>,
-}
-
-fn dbi_stream(
-    machine: u16,
-    modules: &[&Module<'_>],
-    sym_sizes: &[u32],
-    c13_sizes: &[u32],
-    extra: &DbiExtra<'_>,
-) -> Result<Vec<u8>> {
-    let mut first_contribution = vec![None; modules.len()];
-    for c in extra.contributions {
-        first_contribution[c.module as usize].get_or_insert(c);
-    }
-    let mut modi = Vec::new();
-    for (i, module) in modules.iter().enumerate() {
-        let start = modi.len();
-        modi.resize(start + 64, 0);
-        if let Some(c) = first_contribution[i] {
-            modi[start + 4..start + 32].copy_from_slice(&sections::contribution(c));
-        }
-        let stream = u16::try_from(
-            i.checked_add(7)
-                .context("PDB module stream index overflows usize")?,
-        )
-        .context("PDB module stream index exceeds u16")?;
-        put16(&mut modi, start + 34, stream); // module stream
-        put32(&mut modi, start + 36, sym_sizes[i]);
-        put32(&mut modi, start + 44, c13_sizes[i]);
-        put16(
-            &mut modi,
-            start + 48,
-            u16::try_from(module.sources.len())
-                .context("too many source files in one PDB module")?,
-        );
-        if extra.linker_pdb.is_some() && i + 1 == modules.len() {
-            // lld-link's: no first contribution, and the PDB's EC name.
-            modi[start + 4..start + 32].copy_from_slice(&[
-                0xff, 0xff, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0xff, 0xff, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0,
-            ]);
-            put32(&mut modi, start + 60, 1);
-        }
-        let (module_name, obj_name) = module
-            .dbi_name
-            .as_ref()
-            .map_or((&module.name, &module.name), |(module, obj)| (module, obj));
-        modi.extend_from_slice(module_name.as_bytes());
-        modi.push(0);
-        modi.extend_from_slice(obj_name.as_bytes());
-        modi.push(0);
-        pad4(&mut modi);
-    }
-
-    let file_info = build_file_info(modules)?;
-    let mut out = vec![0u8; 64];
-    put32(&mut out, 0, u32::MAX); // version signature
-    put32(&mut out, 4, 19_990_903); // V70 DBI
-    put32(&mut out, 8, 1); // age
-    put16(&mut out, 12, extra.global_index); // globals stream
-    put16(&mut out, 16, extra.global_index + 1); // publics stream
-    put16(&mut out, 20, extra.global_index + 2); // symbol-record stream
-    put32(
-        &mut out,
-        24,
-        u32::try_from(modi.len()).context("PDB module table is too large")?,
-    );
-    put32(
-        &mut out,
-        36,
-        u32::try_from(file_info.len()).context("PDB file table is too large")?,
-    );
-    put32(
-        &mut out,
-        28,
-        u32::try_from(extra.section_contributions.len())?,
-    );
-    put32(&mut out, 32, u32::try_from(extra.section_map.len())?);
-    put32(&mut out, 48, 22); // eleven optional-debug stream indices
-    // The EC name table (module NIs address it): the PDB path for the
-    // linker module, else empty.
-    let ec_names = extra.linker_pdb.map_or_else(
-        || {
-            vec![
-                0xfe, 0xef, 0xfe, 0xef, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                0,
-            ]
-        },
-        bald_pdb_linker::ec_names,
-    );
-    put32(
-        &mut out,
-        52,
-        u32::try_from(ec_names.len()).context("PDB EC name table is too large")?,
-    );
-    put16(&mut out, 58, machine);
-    out.extend_from_slice(&modi);
-    out.extend_from_slice(&extra.section_contributions);
-    out.extend_from_slice(&extra.section_map);
-    out.extend_from_slice(&file_info);
-    out.extend_from_slice(&ec_names);
-    for i in 0..11 {
-        push16(
-            &mut out,
-            match i {
-                5 if !extra.section_map.is_empty() => extra.global_index + 3,
-                0 => extra.old_fpo.unwrap_or(u16::MAX),
-                9 => extra.new_fpo.unwrap_or(u16::MAX),
-                _ => u16::MAX,
-            },
-        );
-    }
-    Ok(out)
-}
-
-fn build_file_info(modules: &[&Module<'_>]) -> Result<Vec<u8>> {
-    let total = modules.iter().try_fold(0usize, |total, module| {
-        total
-            .checked_add(module.sources.len())
-            .context("PDB source-file count overflows usize")
-    })?;
-    let mut out = Vec::new();
-    push16(
-        &mut out,
-        u16::try_from(modules.len()).context("PDB module count exceeds u16")?,
-    );
-    // NumSourceFiles is a legacy, saturated count of unique names. Readers
-    // derive the actual offset-array length from the per-module file counts.
-    push16(&mut out, 0);
-    for index in 0..modules.len() {
-        push16(
-            &mut out,
-            u16::try_from(index).context("PDB module index exceeds u16")?,
-        );
-    }
-    for module in modules {
-        push16(
-            &mut out,
-            u16::try_from(module.sources.len())
-                .context("PDB module source-file count exceeds u16")?,
-        );
-    }
-    let offsets_at = out.len();
-    let offsets_size = total
-        .checked_mul(4)
-        .context("PDB source-file offset table overflows usize")?;
-    let offsets_end = offsets_at
-        .checked_add(offsets_size)
-        .context("PDB source-file offset table overflows usize")?;
-    out.resize(offsets_end, 0);
-    let mut name_bytes = Vec::new();
-    let mut names = FxHashMap::default();
-    let mut index = 0usize;
-    for module in modules {
-        for source in &module.sources {
-            let offset = match names.get(source.as_str()) {
-                Some(&offset) => offset,
-                None => {
-                    let offset =
-                        u32::try_from(name_bytes.len()).context("PDB source names exceed 4 GiB")?;
-                    names.insert(source.as_str(), offset);
-                    name_bytes.extend_from_slice(source.as_bytes());
-                    name_bytes.push(0);
-                    offset
-                }
-            };
-            put32(&mut out, offsets_at + index * 4, offset);
-            index += 1;
-        }
-    }
-    put16(&mut out, 2, names.len().min(u16::MAX as usize) as u16);
-    out.extend_from_slice(&name_bytes);
-    pad4(&mut out);
-    Ok(out)
 }
 
 fn build_names_with_extra<'a>(
@@ -752,40 +687,6 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn source_file_table_supports_more_than_u16_total_references() {
-        let modules: Vec<_> = (0..2)
-            .map(|i| Module {
-                name: format!("{i}.obj"),
-                dbi_name: None,
-                symbols: vec![],
-                types: &[],
-                codeview_symbols: vec![],
-                symbol_names: vec![],
-                inlinee_indices: vec![],
-                frame_data: Vec::new(),
-                old_fpo: Vec::new(),
-                c13: vec![],
-                c13_patches: Vec::new(),
-                checksum_names: vec![],
-                sources: (0..40_000).map(|n| format!("{n}.h")).collect(),
-            })
-            .collect();
-        let table = build_file_info(&modules.iter().collect::<Vec<_>>()).unwrap();
-        let read16 = |at| u16::from_le_bytes(table[at..at + 2].try_into().unwrap());
-        assert_eq!(read16(0), 2);
-        assert_eq!(read16(2), 40_000);
-        assert_eq!((read16(4), read16(6)), (0, 1));
-        assert_eq!((read16(8), read16(10)), (40_000, 40_000));
-        let names_at = 12 + 80_000 * 4;
-        for i in 0..40_000 {
-            let at = 12 + i * 4;
-            let offset = u32::from_le_bytes(table[at..at + 4].try_into().unwrap()) as usize;
-            assert_eq!(&table[at..at + 4], &table[at + 160_000..at + 160_004]);
-            assert!(table[names_at + offset..].starts_with(format!("{i}.h\0").as_bytes()));
-        }
     }
 
     #[test]

@@ -241,12 +241,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         }
         match (s.kind, s.name) {
             (0, "__wasm_call_ctors") => want_ctors = true,
-            (0, "__wasm_apply_data_relocs") if opts.pic() => {
-                ensure!(
-                    function_signature_is(&objects, *r, &[])?,
-                    "invalid __wasm_apply_data_relocs signature"
-                );
-            }
             (2, name @ ("__memory_base" | "__table_base" | "__stack_pointer")) if opts.pic() => {
                 // LLVM objects may declare base globals mutable. The PIC ABI
                 // supplies immutable bases; the stack pointer remains mutable.
@@ -571,7 +565,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 let synthetic = || {
                     s.kind == 0
                         && match s.name {
-                            "__wasm_call_ctors" | "__wasm_apply_data_relocs" => true,
+                            "__wasm_call_ctors" => true,
                             "__wasm_init_tls" => opts.shared_memory,
                             _ => false,
                         }

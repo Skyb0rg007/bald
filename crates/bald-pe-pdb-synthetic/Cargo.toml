@@ -1,0 +1,20 @@
+[package]
+name = "bald-pe-pdb-synthetic"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-pdb-model = { path = "../bald-pdb-model" }
+bald-pe-pdb-chunks = { path = "../bald-pe-pdb-chunks" }
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+rustc-hash.workspace = true
+rayon.workspace = true
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+
+[dev-dependencies]
+
+[lints]
+workspace = true

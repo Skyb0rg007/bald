@@ -18,7 +18,21 @@ BALD_WASM_ARGS=--wasm uv run --managed-python --script scripts/test-wasm.py targ
 ```
 
 `test-wasm.py` requires Clang, `llvm-ar`, `llvm-dwarfdump`, `wasm-ld` and Node
-(overridable with `CLANG`, `LLVM_AR`, `WASM_LD` and `NODE`). It compares
+(overridable with `CLANG`, `LLVM_AR`, `WASM_LD` and `NODE`). Bald follows the
+current wasm-ld release, so the reference `wasm-ld` must be LLD 23 or newer
+(the suite was last checked against 23.1.1) and older ones are refused.
+Rust's `rust-lld` is one, run through a link named `wasm-ld`:
+
+```sh
+ln -s "$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld" /tmp/wasm-ld
+WASM_LD=/tmp/wasm-ld uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald-wasm
+```
+
+Where wasm-ld 23 cannot serve as the oracle, the test says so and checks
+Bald alone: it rejects or corrupts its own second `-r` output, drops
+`export_name` aliases from partial output, crashes writing an `--emit-relocs`
+symbol table for a GOT.func reference and leaves custom-section function
+offsets stale under `--compress-relocations`. It compares
 runtime behavior against LLD and covers a WASI program, malformed inputs and
 preservation of existing output. LTO tests need the helper beside the binary
 (the build command above writes `target/ci-test/libbald-lto.so`) or
@@ -211,7 +225,7 @@ On Linux:
 ```sh
 uv run --managed-python --script scripts/test-wasm-malformed.py \
   --linker target/release/bald-wasm --linker target/release/bald \
-  --reference /usr/bin/wasm-ld-18 --directory /tmp/wasm-malformed
+  --reference /tmp/wasm-ld --directory /tmp/wasm-malformed
 ```
 
 The corpus covers both widths, final and partial output, invalid section

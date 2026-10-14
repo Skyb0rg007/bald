@@ -112,6 +112,56 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
     })
 }
 
+/// The code lld-link makes chunks of, as (offset in the delay code, size):
+/// each DLL's resolver, then its imports' load thunks; and each resolver's
+/// unwind record, as (offset in the reserved records, size). The shared
+/// unwind information is [`Plan::unwind_size`] bytes.
+pub struct CodeChunks {
+    pub text: Vec<(u64, u64)>,
+    pub pdata: Vec<(u64, u64)>,
+}
+
+impl Plan {
+    pub fn code_chunks(&self) -> CodeChunks {
+        let resolver = if self.arm64 {
+            arm64::resolver()
+        } else if self.i386 {
+            tail_merge_x86()
+        } else {
+            resolver_code()
+        }
+        .0
+        .len() as u64;
+        // lld-link's x86 thunk is `mov eax, slot; jmp`: ten bytes.
+        let thunk = if self.i386 { 10 } else { 12 };
+        let record = if self.arm64 { 8 } else { 12 };
+        let mut chunks = CodeChunks {
+            text: Vec::new(),
+            pdata: Vec::new(),
+        };
+        for (i, dll) in self.dlls.iter().enumerate() {
+            chunks.text.push((dll.resolver, resolver));
+            for import in &dll.imports {
+                chunks.text.push((import.thunk, thunk));
+            }
+            if !self.i386 {
+                chunks.pdata.push((i as u64 * record, record));
+            }
+        }
+        chunks
+    }
+
+    pub fn unwind_size(&self) -> u64 {
+        if self.i386 {
+            0
+        } else if self.arm64 {
+            arm64::UNWIND.len() as u64
+        } else {
+            8
+        }
+    }
+}
+
 /// RVA-dependent data/code plus the base relocation sites for initialized IAT pointers.
 pub struct Output {
     pub data: Vec<u8>,

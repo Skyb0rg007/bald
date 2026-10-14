@@ -1996,6 +1996,119 @@ fn re_placed_objects_may_add_imports() {
     }
 }
 
+/// Each `S_THUNK32` of a PDB, with its module's name and object, and its
+/// size: lld-link's import modules.
+fn pdb_thunks(pdb: &Path) -> Vec<String> {
+    let dump = pdbutil(&["dump", "-modules", "-symbols"], pdb);
+    let mut objects = std::collections::BTreeMap::new();
+    let (mut module, mut thunks) = (String::new(), Vec::new());
+    let mut part = "";
+    for line in dump.lines().map(str::trim) {
+        if line == "Modules" || line == "Symbols" {
+            part = line;
+        } else if let Some(name) = line.strip_prefix("Mod ").and_then(|l| l.split('`').nth(1)) {
+            module = name.to_owned();
+        } else if part == "Modules" && line.starts_with("Obj: ") {
+            objects.insert(module.clone(), line.split('`').nth(1).unwrap().to_owned());
+        } else if part == "Symbols" && line.contains("S_THUNK32") {
+            thunks.push((module.clone(), line.split('`').nth(1).unwrap().to_owned()));
+        } else if part == "Symbols" && line.starts_with("kind = thunk") {
+            let size = line.split(", ").nth(1).unwrap();
+            let (module, name) = thunks.pop().unwrap();
+            thunks.push((module, format!("{name} {size}")));
+        }
+    }
+    let mut out: Vec<String> = thunks
+        .into_iter()
+        .map(|(module, thunk)| format!("{module} ({}): {thunk}", objects[&module]))
+        .collect();
+    out.sort();
+    out
+}
+
+/// A re-placing patch that binds new imports gives their jumps lld-link's
+/// thunk records, in the `Import:<dll>` module of a DLL the PDB has or in a
+/// new pair of modules, and the linker module contributions for the jumps
+/// and the new import directory, as a fresh link describes them.
+#[test]
+fn re_placed_imports_get_the_thunk_records_of_a_fresh_link() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    let t = P::new();
+    let (Some(kernel32), Some(ntdll)) = (
+        t.import_lib("kernel32", &["GetTickCount", "GetCurrentProcessId"]),
+        t.import_lib("ntdll", &["RtlGetCurrentProcessorNumber"]),
+    ) else {
+        return;
+    };
+    let entry = cv(
+        &t,
+        "entry.c",
+        "unsigned long GetTickCount(void);int helper(void);\
+         int entry(void){return helper()+(int)(GetTickCount()&0);}",
+    );
+    let helper = |body: &str| cv(&t, "helper.c", body);
+    let extra = [
+        entry.to_str().unwrap(),
+        kernel32.to_str().unwrap(),
+        ntdll.to_str().unwrap(),
+    ];
+    let object = helper("int helper(void){return 42;}");
+    link_replacing(&t, &object, &extra);
+    let scratch = |t: &P| {
+        let mut scratch = incremental(t, "scratch");
+        let scratch = scratch.arg(&object).args(extra).env("BALD_CACHE", "0");
+        assert_ok(&scratch.output().unwrap());
+    };
+    for (body, what) in [
+        (
+            "unsigned long GetCurrentProcessId(void);\
+             int helper(void){return 42+(GetCurrentProcessId()!=0);}",
+            "a DLL's second thunk",
+        ),
+        (
+            "unsigned long GetCurrentProcessId(void);unsigned long RtlGetCurrentProcessorNumber(void);\
+             int helper(void){return 42+(GetCurrentProcessId()!=0)+(RtlGetCurrentProcessorNumber()<9);}",
+            "a new DLL's thunk",
+        ),
+    ] {
+        helper(body);
+        let out = link_replacing(&t, &object, &extra);
+        assert!(
+            stderr(&out).contains(" pe-replace:"),
+            "{what}: {}",
+            stderr(&out)
+        );
+        scratch(&t);
+        let thunks = pdb_thunks(&t.path("app.pdb"));
+        assert_eq!(thunks, pdb_thunks(&t.path("scratch.pdb")), "{what}");
+        assert!(thunks.iter().any(|t| t.contains("Import:ntdll.dll")) == what.contains("new DLL"));
+        // The linker module describes the import directory the patch wrote.
+        let (rva, _) = pe_data_directory(&t.path("app.exe"), 1);
+        let sections = readobj(&["--sections"], &t.path("app.exe"));
+        let contributions = pdbutil(&["dump", "-section-contribs"], &t.path("app.pdb"));
+        let (mut size, mut number, mut place) = (0, 0, None);
+        for line in sections.lines().map(str::trim) {
+            if let Some(value) = line.strip_prefix("VirtualSize: 0x") {
+                size = u32::from_str_radix(value, 16).unwrap();
+            }
+            if let Some(value) = line.strip_prefix("VirtualAddress: 0x") {
+                let base = u32::from_str_radix(value, 16).unwrap();
+                number += 1;
+                if (base..base + size).contains(&rva) {
+                    place = Some(format!("{number:04}:{:04}, size = 20,", rva - base));
+                }
+            }
+        }
+        let place = place.unwrap();
+        assert!(
+            contributions.lines().any(|l| l.contains(&place)),
+            "{what}: no contribution at {place}:\n{contributions}"
+        );
+    }
+}
+
 /// The PDB's public symbol names, sorted; empty without `llvm-pdbutil`.
 fn pdb_publics(pdb: &Path) -> Vec<String> {
     if !has("llvm-pdbutil") {

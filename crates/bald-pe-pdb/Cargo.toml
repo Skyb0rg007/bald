@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-pdb-uses = { path = "../bald-pdb-uses" }
 bald-pdb-linker = { path = "../bald-pdb-linker" }
+bald-pdb-dbi = { path = "../bald-pdb-dbi" }
 bald-pdb-msf-write = { path = "../bald-pdb-msf-write" }
 bald-pdb-incremental-state = { path = "../bald-pdb-incremental-state" }
 bald-codeview-types = { path = "../bald-codeview-types" }
