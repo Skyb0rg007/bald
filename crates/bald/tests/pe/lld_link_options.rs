@@ -774,6 +774,7 @@ fn import_pdbs() -> Option<(P, std::path::PathBuf, Option<std::path::PathBuf>)> 
                 "/debug",
                 "/opt:ref",
                 "/delayload:foo.dll",
+                "/include:helper",
             ])
             .arg(format!("/out:{dir}/x.exe"))
             .arg("a.o")
@@ -925,6 +926,38 @@ fn pdb_contributions_cover_linker_made_chunks_like_lld_link() {
     }
     if let Some(lld) = lld {
         assert_eq!(sizes, linker_records(&lld).1);
+    }
+}
+
+/// Each module's name, without its directory.
+fn module_names(pdb: &Path) -> Vec<String> {
+    run(Command::new("llvm-pdbutil")
+        .args(["dump", "--modules"])
+        .arg(pdb))
+    .lines()
+    .filter_map(|line| line.trim().strip_prefix("Mod "))
+    .filter_map(|line| line.split('`').nth(1))
+    .map(|name| name.rsplit(['/', '\\']).next().unwrap().to_owned())
+    .collect()
+}
+
+/// The object Bald makes for the command line's directives (here
+/// `/delayload`'s `/include:__delayLoadHelper2` and an `/include`) gets no
+/// PDB module: lld-link's PDB has only the inputs', the import thunks' and
+/// its own.
+#[test]
+fn pdb_has_no_module_for_the_command_lines_directives() {
+    let Some((_t, bald, lld)) = import_pdbs() else {
+        return;
+    };
+    let names = module_names(&bald);
+    assert_eq!(names.first().map(String::as_str), Some("a.o"), "{names:?}");
+    assert!(
+        !names.iter().any(|n| n.contains("<command line>")),
+        "{names:?}"
+    );
+    if let Some(lld) = lld {
+        assert_eq!(names, module_names(&lld));
     }
 }
 

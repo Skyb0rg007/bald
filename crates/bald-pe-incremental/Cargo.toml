@@ -18,6 +18,7 @@ bald-coff-archive = { path = "../bald-coff-archive" }
 bald-pe-pdb = { path = "../bald-pe-pdb" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
 twox-hash.workspace = true
 
 [lints]

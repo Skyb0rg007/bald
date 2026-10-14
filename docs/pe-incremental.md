@@ -161,8 +161,11 @@ reference keeps its address:
 6. `.reloc`: rebuild from the image's own blocks less the changed
    objects' old ranges, plus their new sites; the section and
    `SizeOfImage` grow as needed.
-7. PDB: an added object gets a DBI module record after the others and a
-   new module stream, its source files in the DBI file information and
+7. PDB: objects keep their modules in object order, less the leading
+   objects of the command line's directives and `--defsym`, which a full
+   link gives none (see [Compatibility](compatibility.md#pdb)); a patch
+   that would change one links in full. An added object gets a DBI module
+   record after the others and a new module stream, its source files in the DBI file information and
    any new strings in `/names`. Names the patch defines anew get public
    symbols, replacing any of the same name; names the changed objects
    stopped defining lose theirs. Then, as for every module:

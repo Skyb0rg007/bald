@@ -1547,7 +1547,10 @@ absolute (unlike lld-link, bald emits thunks only for imports called
 directly). A public is a function only when its COFF symbol has the
 function type, as in lld (a MinGW import library's untyped thunks are
 not); a GNU-style link's `--pdb` follows GNU ld instead, flagging every
-public defined in code. The last module is lld-link's `* Linker *`: the PDB path in the DBI's
+public defined in code. The object Bald makes for the command line's
+directives (`/include`, `/alternatename`, `/defaultlib`, and `/delayload`'s
+`/include:__delayLoadHelper2`) and the one for `--defsym` get no module, as
+lld-link and GNU ld have no such objects. The last module is lld-link's `* Linker *`: the PDB path in the DBI's
 EC name table, the linker's `S_COMPILE3`, an `S_ENVBLOCK` (working
 directory or `/PDBSOURCEPATH`, program, PDB and the options after
 response-file expansion, inputs and bald's own process controls left out)
