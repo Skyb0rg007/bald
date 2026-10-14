@@ -544,9 +544,29 @@ pub fn path_note_time(path: &std::path::Path) -> Option<(u64, NoteTime)> {
 /// (git's "racily clean" index entries). A relink cache records its stamp as
 /// zero, which sends it to the content check next time.
 pub fn changed_recently(md: &std::fs::Metadata) -> bool {
+    changed_at(md).is_none_or(|changed| racy_at(changed, std::time::SystemTime::now()))
+}
+
+/// Whether a file whose change time reads `changed` may still change, at
+/// `now`, without moving it. A filesystem with coarse timestamps (FAT's two
+/// seconds, whole seconds on HFS+ or 128-byte ext4 inodes) truncates them: a
+/// rewrite later in the same tick reads the same. Such a time shows its tick
+/// in its trailing zeros, which a nanosecond clock almost never writes.
+pub fn racy_at(changed: std::time::SystemTime, now: std::time::SystemTime) -> bool {
+    use std::time::Duration;
     /// Wider than a kernel timestamp tick (a jiffy, up to 10 ms).
-    const RACY: std::time::Duration = std::time::Duration::from_millis(25);
-    changed_at(md).is_none_or(|changed| changed.elapsed().map_or(true, |age| age < RACY))
+    const RACY: Duration = Duration::from_millis(25);
+    let since = changed
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let tick = match since.subsec_nanos() {
+        0 if since.as_secs().is_multiple_of(2) => Duration::from_secs(2),
+        0 => Duration::from_secs(1),
+        nanos if nanos.is_multiple_of(10_000_000) => Duration::from_millis(10),
+        _ => Duration::ZERO,
+    };
+    now.duration_since(changed)
+        .map_or(true, |age| age < tick + RACY)
 }
 
 #[cfg(unix)]
