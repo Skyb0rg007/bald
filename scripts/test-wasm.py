@@ -2253,23 +2253,23 @@ helper:
             return obj
         used=object_with_features('used',[('+','simd128')])
         banned=object_with_features('banned',[('-','simd128')])
-        required=object_with_features('required',[('=','simd128')])
-        empty=object_with_features('empty',[])
         for linker in [BINARY,LLD]:
             for inputs,flags,success in [
                 ([used,banned],[],False),([used,banned],['--no-check-features'],True),
                 ([used],['--features='],False),([used],['--features=simd128'],True),
                 ([used],['--features=','--extra-features=simd128'],True),
                 ([used],['--features=','--no-check-features'],True),
-                ([required,empty],[],False),([required,used],[],True),
-                ([required,empty],['--no-check-features'],True),
             ]:
                 out=self.dir/'features.wasm'
                 result=run(linker,'--no-entry',*flags,*inputs,'-o',out,ok=False)
-                # LLVM 22 removed the legacy required-feature prefix accepted by LLVM 18.
-                if linker == LLD and 'unknown feature policy prefix' in result.stderr:
-                    continue
                 self.assertEqual(result.returncode==0,success,(linker,inputs,flags,result.stderr))
+            # As in current wasm-ld, LLVM 18's required-feature prefix (=) is
+            # not a policy, in final and partial links alike.
+            required=object_with_features('required',[('=','simd128')])
+            for flags in [[],['--no-check-features'],['-r']]:
+                result=run(linker,'--no-entry',*flags,required,used,'-o',self.dir/'features.wasm',ok=False)
+                self.assertNotEqual(result.returncode,0,(linker,flags))
+                self.assertIn('unknown feature policy prefix',result.stderr,(linker,flags))
 
     def test_keep_synthesized_metadata_when_stripping(self):
         obj=self.obj('metadata', 'int result(void){return 42;}')

@@ -124,9 +124,12 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                     "target_features" => {
                         for _ in 0..s.u32()? {
                             let prefix = s.byte()?;
+                            // Current wasm-ld knows only used (+) and
+                            // disallowed (-) features, not LLVM 18's
+                            // required (=) prefix.
                             ensure!(
-                                matches!(prefix, b'+' | b'-' | b'='),
-                                "invalid feature prefix"
+                                matches!(prefix, b'+' | b'-'),
+                                "unknown feature policy prefix"
                             );
                             let feature = s.name()?;
                             ensure!(

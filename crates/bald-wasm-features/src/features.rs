@@ -15,17 +15,12 @@ pub fn collect(
         .map(|(_, o)| o)
         .collect();
     let mut used = BTreeSet::new();
-    let mut required = BTreeSet::new();
     let mut disallowed = BTreeSet::new();
     for object in &live {
         for (prefix, name) in &object.features {
             match prefix {
                 b'+' => {
                     used.insert(name.clone());
-                }
-                b'=' => {
-                    used.insert(name.clone());
-                    required.insert(name.clone());
                 }
                 b'-' => {
                     disallowed.insert(name.clone());
@@ -49,18 +44,6 @@ pub fn collect(
                 allowed.contains(feature),
                 "target feature {feature} is not allowed"
             );
-        }
-        for object in &live {
-            for feature in &required {
-                ensure!(
-                    object
-                        .features
-                        .iter()
-                        .any(|(p, n)| *p != b'-' && n == feature),
-                    "missing required target feature {feature} in {}",
-                    object.name
-                );
-            }
         }
         if opts.shared_memory {
             ensure!(
