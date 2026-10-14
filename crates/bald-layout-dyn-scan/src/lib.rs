@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use bald_elf_types::{Arch, SHT_NOBITS, STB_WEAK, STT_GNU_IFUNC, STT_OBJECT};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionFold};
+use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSectionId, SectionFold};
 use bald_layout_dyn_common::split_symver;
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
@@ -138,6 +138,64 @@ impl ScanPrepare {
         Ok(())
     }
 }
+/// A shared library's strong reference that no shared library answers
+/// cannot bind to what --exclude-libs keeps out of an executable's .dynsym:
+/// lld refuses the link (GNU ld too, even under --allow-shlib-undefined)
+/// rather than leave the loader to fail. Only a library the output depends
+/// on counts: an --as-needed one the link drops takes its references with
+/// it, in both. `used_dsos` holds the --as-needed libraries kept.
+pub fn check_excluded_references(
+    files: &[FileRef],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &Resolution,
+    opts: &ScanPrepareOptions<'_>,
+    used_dsos: &FxHashSet<DsoId>,
+) -> Result<()> {
+    let exclude_libs = opts.exclude_libs;
+    if opts.shared || opts.allow_shlib_undefined || exclude_libs.is_empty() {
+        return Ok(());
+    }
+    let kept = dsos.iter().enumerate().filter(|(index, dso)| {
+        !dso.as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(*index))
+    });
+    for (_, dso) in kept {
+        for reference in &dso.refs {
+            if reference.kind != bald_dynamic::DsoRefKind::Strong
+                || (dsos.iter()).any(|other| other.defs.contains_key(reference.name))
+            {
+                continue;
+            }
+            let Some(gidx) = resolution.lookup_idx(reference.name) else {
+                continue;
+            };
+            let g = &resolution.globals[gidx.index()];
+            let excluded = |obj: &&FileRef| {
+                archive_member_is_excluded(obj.name, obj.origin.archive_name_len(), exclude_libs)
+            };
+            let definer = match g.def {
+                Definition::Section(r) => Some(&files[r.file.index()]).filter(excluded),
+                // A COMMON is hidden if any excluded member declares it.
+                Definition::Common { .. } => files.iter().enumerate().find_map(|(i, obj)| {
+                    (excluded(&obj)
+                        && (resolution.file_globals[i].iter())
+                            .zip(&obj.symbols[obj.first_global..])
+                            .any(|(&id, symbol)| id == gidx && symbol.is_common()))
+                    .then_some(obj)
+                }),
+                _ => None,
+            };
+            if let Some(obj) = definer {
+                anyhow::bail!(
+                    "non-exported symbol '{}' in '{}' is referenced by DSO '{}'",
+                    String::from_utf8_lossy(g.name),
+                    obj.name,
+                    dso.name
+                );
+            }
+        }
+    }
+    Ok(())
+}
 
 pub fn scan_prepare(
     files: &[FileRef],
@@ -160,7 +218,7 @@ pub fn scan_prepare(
         pie_loader,
         script,
         gc_sections: _,
-        allow_shlib_undefined,
+        allow_shlib_undefined: _,
     } = opts;
     // A script's assignments define symbols as an object would, and ld
     // exports them alike: `g = 5;` in a shared library's script is in
@@ -473,53 +531,6 @@ pub fn scan_prepare(
         };
         for gidx in found.into_iter().flatten() {
             consider(gidx);
-        }
-    }
-
-    // A shared library's strong reference that no shared library answers
-    // cannot bind to what --exclude-libs keeps out of an executable's
-    // .dynsym: lld refuses the link (GNU ld too, even under
-    // --allow-shlib-undefined) rather than leave the loader to fail.
-    if !shared && !allow_shlib_undefined && !exclude_libs.is_empty() {
-        for dso in dsos {
-            for reference in &dso.refs {
-                if reference.kind != bald_dynamic::DsoRefKind::Strong
-                    || (dsos.iter()).any(|other| other.defs.contains_key(reference.name))
-                {
-                    continue;
-                }
-                let Some(gidx) = resolution.lookup_idx(reference.name) else {
-                    continue;
-                };
-                let g = &resolution.globals[gidx.index()];
-                let excluded = |obj: &&FileRef| {
-                    archive_member_is_excluded(
-                        obj.name,
-                        obj.origin.archive_name_len(),
-                        exclude_libs,
-                    )
-                };
-                let definer = match g.def {
-                    Definition::Section(r) => Some(&files[r.file.index()]).filter(excluded),
-                    // A COMMON is hidden if any excluded member declares it.
-                    Definition::Common { .. } => files.iter().enumerate().find_map(|(i, obj)| {
-                        (excluded(&obj)
-                            && (resolution.file_globals[i].iter())
-                                .zip(&obj.symbols[obj.first_global..])
-                                .any(|(&id, symbol)| id == gidx && symbol.is_common()))
-                        .then_some(obj)
-                    }),
-                    _ => None,
-                };
-                if let Some(obj) = definer {
-                    anyhow::bail!(
-                        "non-exported symbol '{}' in '{}' is referenced by DSO '{}'",
-                        String::from_utf8_lossy(g.name),
-                        obj.name,
-                        dso.name
-                    );
-                }
-            }
         }
     }
 

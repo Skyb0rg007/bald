@@ -303,7 +303,8 @@ their own sections below.
   versions it and `local:` keeps it out (as in lld; GNU ld refuses a
   `local:` one a library references). A library's reference to a
   definition `--exclude-libs` hides is an error unless
-  `--allow-shlib-undefined` (as in lld; GNU ld refuses it either way).
+  `--allow-shlib-undefined` (as in lld; GNU ld refuses it either way); an
+  `--as-needed` library the link drops counts for neither.
 - Past 65,279 output sections, `-r` and final links alike use extended
   section numbering: a `.symtab` symbol in a higher section says
   SHN_XINDEX and `.symtab_shndx` holds its index; `.dynsym`, which has no

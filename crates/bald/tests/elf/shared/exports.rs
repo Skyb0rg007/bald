@@ -242,3 +242,57 @@ fn exclude_libs_hides_common_symbols() {
     let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &shared);
     assert!(!dynsyms.contains(" c\n"), "{dynsyms}");
 }
+
+/// An --as-needed library the link drops takes its references with it: one
+/// to a definition --exclude-libs hides is no error then, as in GNU ld and
+/// lld.
+#[test]
+fn a_dropped_as_needed_librarys_reference_to_an_excluded_definition_links() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let interpreter = "/lib64/ld-linux-x86-64.so.2";
+    if !Path::new(interpreter).exists() {
+        eprintln!("skipping: x86-64 ELF interpreter not available");
+        return;
+    }
+    let mut lib = TestDir::new();
+    lib.compile(
+        "l.s",
+        ".text\n.globl lf\n.type lf,@function\nlf:\n jmp cb@PLT\n",
+        &[],
+    );
+    let library = lib.link_ok(&["-shared"]).display().to_string();
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call helper\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let member = t.obj(
+        "cb.s",
+        ".text\n.globl cb\n.type cb,@function\ncb:\n mov $5, %eax\n ret\n\
+         .globl helper\n.type helper,@function\nhelper:\n mov $1, %eax\n ret\n",
+        &[],
+    );
+    let archive = t.path("libcb.a");
+    output_ok(
+        Command::new("ar").arg("rcs").arg(&archive).arg(&member),
+        "ar",
+    );
+    let (main, archive) = (main.display().to_string(), archive.display().to_string());
+    let exe = t.link_ok(&[
+        "-pie",
+        "-dynamic-linker",
+        interpreter,
+        &main,
+        &archive,
+        "--exclude-libs=ALL",
+        "--as-needed",
+        &library,
+        "--no-as-needed",
+    ]);
+    assert!(!readelf_stdout(&["-d", "-W"], &exe).contains("NEEDED"));
+    assert_eq!(run(&exe).status.code(), Some(1));
+}
