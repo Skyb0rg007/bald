@@ -190,7 +190,11 @@ pub fn update(
     for (index, _) in objects {
         guid_input.extend_from_slice(&state.objects[*index].digest);
     }
-    let guid = twox_hash::XxHash3_128::oneshot(&guid_input).to_le_bytes();
+    let guid = if pdb_input.fixed_guid {
+        old_guid
+    } else {
+        twox_hash::XxHash3_128::oneshot(&guid_input).to_le_bytes()
+    };
     // Names the changed objects stopped defining lose their public symbols.
     let retire = |name: &[u8]| retired.contains(&bald_pe_incr_state::state::name_key(name));
     let retire = (!retired.is_empty()).then_some(&retire as bald_pdb_globals::globals::Retired<'_>);

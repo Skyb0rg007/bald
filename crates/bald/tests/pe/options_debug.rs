@@ -1315,6 +1315,44 @@ fn gnu_build_id_writes_a_codeview_record() {
     );
 }
 
+/// A GUID `--build-id=0x<hex>` fixes stays in the image and the PDB across
+/// incremental relinks, re-placing or in place, as a fresh link writes it.
+#[test]
+fn gnu_build_id_guid_survives_incremental_pdb_relinks() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let image = t.path("q.exe");
+    let pdb = t.path("q.pdb");
+    for replace in ["1", "0"] {
+        for src in [
+            "int start(void){ return 3; }\n",
+            "int start(void){ return 4; }\n",
+            "int h(void){ return 5; }\nint start(void){ return h() + 4; }\n",
+        ] {
+            let object = t.cc_flags("x86_64-w64-mingw32", "q.c", src, &["-g"]);
+            run(bald("start", &image)
+                .args(["-m", "i386pep", "--incremental", "--build-id=0x1234"])
+                .arg(format!("--pdb={}", pdb.display()))
+                .arg(&object)
+                .env_remove("BALD_CACHE")
+                .env("BALD_INTERNAL_TEST_PE_REPLACE", replace));
+            let text = readobj(&["--coff-debug-directory"], &image);
+            assert!(
+                text.contains("PDBGUID: (00 00 34 12 00 00 00 00 00 00 00 00 00 00 00 00)"),
+                "{replace} {src}: {text}"
+            );
+            let summary = pdbutil(&["dump", "-summary"], &pdb);
+            assert!(
+                summary.contains("GUID: {12340000-0000-0000-0000-000000000000}"),
+                "{replace} {src}: {summary}"
+            );
+        }
+    }
+}
+
 /// GNU ld's `-x` leaves the inputs' local symbols out of the COFF symbol
 /// table, `--retain-symbols-file` lists only the names it holds, and `-N`
 /// makes `.text` writable.

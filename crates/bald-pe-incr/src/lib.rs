@@ -95,6 +95,8 @@ pub struct PdbInput<'p> {
     pub uses: Option<[&'p [u8]; 2]>,
     /// `/PDBSOURCEPATH`.
     pub source_path: Option<&'p str>,
+    /// A GUID GNU `--build-id` fixed, which the patch keeps.
+    pub fixed_guid: bool,
 }
 
 /// A COFF object with nothing in it: what a removed input becomes.
