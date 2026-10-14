@@ -1,12 +1,11 @@
 //! Mach-O backend tests: lto features.
 
-use bald_test_support_base::elf_tools::available;
 use bald_test_support_macho::image::{
     LC_ID_DYLIB, LC_LOAD_WEAK_DYLIB, le32, load_commands, section_size,
 };
 use bald_test_support_macho::macho::{
     Md, Sdk, assert_success, can_execute_macho, exit_code, fixups_text, have_clangxx, have_tools,
-    llvm_tool, native_sdk, nm, nm_has, nm_with, run, sdk_path,
+    ld64, llvm_tool, native_sdk, nm, nm_has, nm_with, run, sdk_path,
 };
 use std::{
     path::{Path, PathBuf},
@@ -518,10 +517,6 @@ fn ignored_flags_are_actually_inert() {
         eprintln!("skipping: not a macOS arm64 host");
         return;
     }
-    if !available("ld64.lld") {
-        eprintln!("skipping: ld64.lld unavailable — inertness NOT checked");
-        return;
-    }
     let Some(sdk) = Sdk::find() else {
         return;
     };
@@ -544,7 +539,7 @@ fn ignored_flags_are_actually_inert() {
     // What ld64 produced: exit code and symbol count (bytes differ by UUID).
     let fingerprint = |extra: &[&str], tag: &str| -> Option<(Option<i32>, usize)> {
         let out = t.path(&format!("inert_{tag}"));
-        let r = Command::new("ld64.lld")
+        let r = Command::new(ld64())
             .args([
                 "-arch",
                 "arm64",

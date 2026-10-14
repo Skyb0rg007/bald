@@ -5,6 +5,7 @@
 //! type in both reference linkers, which the loader fills.
 
 use super::*;
+use bald_test_support_lld::fuse_ld_lld;
 
 /// The library: `dsovar` for the program to size, and `libobj`, which the
 /// program interposes with a bigger definition the library's own SIZE
@@ -100,23 +101,13 @@ int main(void) {
 }
 "#;
 
-fn lld_available() -> bool {
-    Command::new("ld.lld")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-
-/// The linkers to compare: bald, the system's GNU ld, and lld if present.
+/// The linkers to compare: bald, the system's GNU ld, and the reference lld.
 fn linkers(t: &TestDir) -> Vec<(&'static str, Vec<String>)> {
-    let mut linkers = vec![
+    vec![
         ("bald", vec![format!("-B{}", bald_as_ld(t).display())]),
         ("GNU ld", vec!["-fuse-ld=bfd".to_string()]),
-    ];
-    if lld_available() {
-        linkers.push(("lld", vec!["-fuse-ld=lld".to_string()]));
-    }
-    linkers
+        ("lld", fuse_ld_lld().to_vec()),
+    ]
 }
 
 #[test]

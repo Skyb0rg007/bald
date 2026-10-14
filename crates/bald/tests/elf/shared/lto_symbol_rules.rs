@@ -1,6 +1,7 @@
 //! How IR definitions compete with native ones and each other, `--wrap`
 //! across LTO, ThinLTO archive members and plugin diagnostics.
 use super::*;
+use bald_test_support_lld::fuse_ld_lld;
 
 /// The compilers and LTO modes to try: GCC's plugin, then LLVMgold in
 /// full and thin mode, as available.
@@ -207,33 +208,31 @@ fn plugin_messages_are_formatted_and_fatal_ones_fail_the_link() {
 }
 
 /// What the compiler's usual linker prints for the same link: GNU ld for
-/// GCC, lld for clang. `None` when that linker is not installed.
+/// GCC, the reference lld for clang.
 fn reference_output(
     t: &TestDir,
     compiler: &str,
     flag: &str,
     args: &[&str],
     inputs: &[&Path],
-) -> Option<String> {
-    let linker = if compiler == "gcc" { "bfd" } else { "lld" };
-    if linker == "lld"
-        && !Command::new("ld.lld")
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
-    {
-        return None;
-    }
+) -> String {
+    let linker = if compiler == "gcc" {
+        vec!["-fuse-ld=bfd".to_string()]
+    } else {
+        fuse_ld_lld().to_vec()
+    };
     let exe = t.path("reference.out");
     output_ok(
         Command::new(compiler)
-            .args(["-O2", flag, &format!("-fuse-ld={linker}"), "-o"])
+            .args(["-O2", flag])
+            .args(linker)
+            .arg("-o")
             .arg(&exe)
             .args(args)
             .args(inputs),
         "reference LTO link",
     );
-    Some(String::from_utf8_lossy(&run(&exe).stdout).into_owned())
+    String::from_utf8_lossy(&run(&exe).stdout).into_owned()
 }
 
 /// Link `inputs` with bald, check the program prints `expected`, and check
@@ -252,9 +251,11 @@ fn assert_runs_like_reference(
         expected,
         "{compiler} {flag}: {what}"
     );
-    if let Some(reference) = reference_output(t, compiler, flag, args, inputs) {
-        assert_eq!(reference, expected, "{compiler} {flag}: reference {what}");
-    }
+    assert_eq!(
+        reference_output(t, compiler, flag, args, inputs),
+        expected,
+        "{compiler} {flag}: reference {what}"
+    );
 }
 
 fn archive(t: &TestDir, name: &str, members: &[&Path]) -> PathBuf {

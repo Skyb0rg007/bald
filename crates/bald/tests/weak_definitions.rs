@@ -2,6 +2,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout};
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -16,8 +17,8 @@ impl Fixture {
             dir: tempfile::tempdir().unwrap(),
             target,
         };
-        if !available("clang") || !available("ld.lld") || !available(readelf()) {
-            eprintln!("skip: clang, lld or readelf unavailable");
+        if !available("clang") || !available(readelf()) {
+            eprintln!("skip: clang or readelf unavailable");
             return None;
         }
         std::fs::write(t.path("probe.s"), ".text\n.long 0\n").unwrap();
@@ -98,7 +99,7 @@ fn tls(target: &'static str) {
     assert!(out.status.success(), "{out:?}");
     for shared_provider in [false, true] {
         let library = t.path("libprovider.so");
-        let mut linker = Command::new("ld.lld");
+        let mut linker = reference_lld(Flavor::LdLld);
         linker
             .args(["-shared", "-soname", "libprovider.so"])
             .arg(t.path("helpers.o"));

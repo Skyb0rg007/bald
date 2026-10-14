@@ -7,6 +7,7 @@
 //! the reference linker when it is installed.
 
 use super::*;
+use bald_test_support_lld::fuse_ld_lld;
 
 /// How a test links: through gcc, with bald or a reference linker under
 /// the name it runs as.
@@ -64,7 +65,7 @@ fn link(t: &TestDir, linker: Linker, args: &[&str], env: &[(&str, String)]) -> O
             command.arg("-fuse-ld=lld");
         }
         Linker::Lld => {
-            command.arg("-fuse-ld=lld");
+            command.args(fuse_ld_lld());
         }
     }
     command
@@ -167,11 +168,7 @@ fn a_needed_librarys_reference_is_exported_and_binds_at_run_time() {
             "{linker:?} added libl.so: {needed}"
         );
     }
-    let mut lld = vec![Linker::BaldLld];
-    if installed("ld.lld") {
-        lld.push(Linker::Lld);
-    }
-    for linker in lld {
+    for linker in [Linker::BaldLld, Linker::Lld] {
         let out = link(&t, linker, &args, &[]);
         assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
         assert!(
@@ -422,11 +419,7 @@ fn a_needed_library_nowhere_to_be_found_is_warned_of() {
             stderr(&out)
         );
     }
-    let mut lld = vec![Linker::BaldLld];
-    if installed("ld.lld") {
-        lld.push(Linker::Lld);
-    }
-    for linker in lld {
+    for linker in [Linker::BaldLld, Linker::Lld] {
         let out = link(&t, linker, &args, &[]);
         assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
         assert!(!stderr(&out).contains("needed by"), "{linker:?}");

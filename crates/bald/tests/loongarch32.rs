@@ -12,6 +12,7 @@
 //! library's dynamic relocations with ld.lld's, its PLT entries decoded back
 //! to the slots their JUMP_SLOTs fill, and relaxed code with mold's.
 
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -642,12 +643,12 @@ fn static_programs_run_on_la64_qemu() {
 /// the same program (minus the TLS sequences it predates) and it passes.
 #[test]
 fn lld_output_passes_the_same_checks() {
-    if !tools() || !available(QEMU) || !available("ld.lld") {
+    if !tools() || !available(QEMU) {
         return;
     }
     let t = T::new();
     let exe = t.program(false, &["OLD_TLS"]);
-    let lld = PathBuf::from("ld.lld");
+    let lld = reference_lld_path(Flavor::LdLld);
     run_ok(&t.link(&lld, &["-static"], &exe, "lld_static"), false);
     run_ok(&t.link(&bald(), &["-static"], &exe, "bald_static"), false);
 }
@@ -686,14 +687,19 @@ fn relaxation_matches_mold() {
 /// load exactly the .got.plt slot their JUMP_SLOT fills.
 #[test]
 fn shared_library_matches_lld() {
-    if !tools() || !available("ld.lld") {
+    if !tools() {
         return;
     }
     let t = T::new();
     let src = LIB_C.replace("int lib_ifunc(void)", "static int lib_ifunc(void)");
     let obj = t.cc("lib", &src, &["-fPIC"]);
     let ours = t.link(&bald(), &["-shared"], std::slice::from_ref(&obj), "ours.so");
-    let lld = t.link(Path::new("ld.lld"), &["-shared"], &[obj], "lld.so");
+    let lld = t.link(
+        &reference_lld_path(Flavor::LdLld),
+        &["-shared"],
+        &[obj],
+        "lld.so",
+    );
     let strip = |v: Vec<String>| -> Vec<String> {
         v.into_iter()
             .filter(|r| !r.contains("IRELATIVE") && !r.contains("lib_ifunc"))
@@ -718,7 +724,7 @@ fn shared_library_matches_lld() {
     let args = ["-dynamic-linker", "/lib/ld.so", "--allow-shlib-undefined"];
     let exe_ours = t.link(&bald(), &args, &[exe_obj.clone(), ours.clone()], "ours.exe");
     let exe_lld = t.link(
-        Path::new("ld.lld"),
+        &reference_lld_path(Flavor::LdLld),
         &args,
         &[exe_obj, ours.clone()],
         "lld.exe",

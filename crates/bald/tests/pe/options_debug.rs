@@ -5,6 +5,7 @@ mod lld_link_options;
 mod lto;
 
 use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
     P, assert_runs_42, bald, bald_as_lld_link, has, header_field, pdb_stream, read_u32, readobj,
     run, run_err, stderr, tools,
@@ -101,7 +102,7 @@ fn precompiled_codeview_types_match_lld() {
             bald.args(["--no-fork", "/incremental", "--stats"]);
             bald
         } else {
-            Command::new("lld-link")
+            reference_lld(Flavor::LldLink)
         };
         command
             .args([
@@ -693,10 +694,8 @@ fn mingw_export_side_outputs_are_reusable() {
             && imports.contains("exported_data"),
         "{imports}"
     );
-    if has("lld-link") {
-        let lld_exe = t.link_lld("client-lld.exe", "mainCRTStartup", &inputs);
-        assert!(readobj(&["--coff-imports"], &lld_exe).contains("provider.dll"));
-    }
+    let lld_exe = t.link_lld("client-lld.exe", "mainCRTStartup", &inputs);
+    assert!(readobj(&["--coff-imports"], &lld_exe).contains("provider.dll"));
     assert_runs_42(&exe);
 }
 
@@ -996,9 +995,7 @@ fn pdb_public_function_flags_follow_each_linker() {
         ["flags = function", "flags = none", "flags = none"],
         "{bald:?}"
     );
-    if has("lld-link") {
-        assert_eq!(bald, lld_link(&mut Command::new("lld-link")));
-    }
+    assert_eq!(bald, lld_link(&mut reference_lld(Flavor::LldLink)));
 }
 
 /// A public too long for one CodeView record (64 KiB at most) keeps its
@@ -1032,9 +1029,7 @@ fn pdb_publics_truncate_overlong_names() {
     let bald = publics(&mut bald_as_lld_link(t.dir.path()), "bald");
     let record = format!("S_PUB32 [size = 65280] `long_{}`", "x".repeat(65260));
     assert!(bald.contains(&record), "{}", &bald[..bald.len().min(400)]);
-    if has("lld-link") {
-        assert_eq!(bald, publics(&mut Command::new("lld-link"), "lld"));
-    }
+    assert_eq!(bald, publics(&mut reference_lld(Flavor::LldLink), "lld"));
 }
 
 /// An incremental PDB patch replaces or retires a public whose name its
@@ -1127,9 +1122,7 @@ fn i386_pdbs_carry_new_fpo_frame_data() {
         bald.contains("$T0 .raSearch = $eip $T0 ^ = $esp $T0 4 + ="),
         "{bald}"
     );
-    if has("lld-link") {
-        assert_eq!(bald, fpo(&mut Command::new("lld-link"), "lld"));
-    }
+    assert_eq!(bald, fpo(&mut reference_lld(Flavor::LldLink), "lld"));
 }
 
 /// MSVC's x86 objects carry FPO_DATA records in `.debug$F`: the PDB's old
@@ -1180,9 +1173,7 @@ fn i386_pdbs_carry_old_fpo_records() {
         "{bald}"
     );
     assert!(bald.contains("|   false |      Trap"), "{bald}");
-    if has("lld-link") {
-        assert_eq!(bald, dump(&mut Command::new("lld-link"), "lld"));
-    }
+    assert_eq!(bald, dump(&mut reference_lld(Flavor::LldLink), "lld"));
 }
 
 /// A procedure's S_SEPCODE scope keeps its place in the module stream, and

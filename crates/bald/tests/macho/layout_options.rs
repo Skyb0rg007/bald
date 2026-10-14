@@ -6,7 +6,7 @@ use bald_test_support_macho::image::{
 };
 use bald_test_support_macho::macho::{
     ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, have_arm64_clang,
-    have_clangxx, have_ld64, have_tools, ld64, native_sdk, nm, nm_has, objdump_d, sym_addr,
+    have_clangxx, have_tools, ld64, native_sdk, nm, nm_has, objdump_d, sym_addr,
 };
 use std::{
     path::{Path, PathBuf},
@@ -1012,28 +1012,26 @@ fn dead_strip_dylib_roots_follow_weak_resolution() {
                     expected.len() as u64,
                     "losing copy survived: {kind}, {reverse}"
                 );
-                if have_ld64() {
-                    let reference = t.path("reference.dylib");
-                    let result = Command::new(ld64())
-                        .args(flags)
-                        .args(objects)
-                        .arg("-o")
-                        .arg(&reference)
-                        .output()
-                        .unwrap();
-                    assert_success(&result, "ld64 weak roots");
-                    assert!(exports_text(&reference).contains("_answer [weak_def]"));
-                    let reference_data = std::fs::read(&reference).unwrap();
-                    assert_eq!(
-                        read_at_vmaddr(
-                            &reference_data,
-                            sym_addr(&reference, "_answer"),
-                            expected.len()
-                        )
-                        .as_ref(),
-                        Some(expected)
-                    );
-                }
+                let reference = t.path("reference.dylib");
+                let result = Command::new(ld64())
+                    .args(flags)
+                    .args(objects)
+                    .arg("-o")
+                    .arg(&reference)
+                    .output()
+                    .unwrap();
+                assert_success(&result, "ld64 weak roots");
+                assert!(exports_text(&reference).contains("_answer [weak_def]"));
+                let reference_data = std::fs::read(&reference).unwrap();
+                assert_eq!(
+                    read_at_vmaddr(
+                        &reference_data,
+                        sym_addr(&reference, "_answer"),
+                        expected.len()
+                    )
+                    .as_ref(),
+                    Some(expected)
+                );
             }
         }
     }

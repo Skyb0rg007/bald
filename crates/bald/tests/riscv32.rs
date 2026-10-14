@@ -14,6 +14,7 @@
 //! that use them — is compared with ld.lld's output of the same objects:
 //! dynamic symbols, relocation types, dynamic tags and program headers.
 
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -207,10 +208,6 @@ fn qemu() -> bool {
     available("qemu-riscv32-static")
 }
 
-fn lld() -> bool {
-    available("ld.lld")
-}
-
 struct T {
     dir: tempfile::TempDir,
 }
@@ -309,7 +306,7 @@ impl T {
         self.lld_ok(&["-shared", "-soname", "libc.so"], &[libc], "libc.so")
     }
     fn lld_ok(&self, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
-        let o = Command::new("ld.lld")
+        let o = reference_lld(Flavor::LdLld)
             .args(["-m", "elf32lriscv"])
             .args(args)
             .args(objs)
@@ -500,11 +497,9 @@ fn relocatable_output_is_elf32_rela_and_links_again() {
     );
     let inputs = vec![objs[0].clone(), combined];
     let exe = t.bald_ok(&["-static"], &inputs, "again");
-    if lld() {
-        let other = t.lld_ok(&["-static"], &inputs, "again-lld");
-        if qemu() {
-            run_ok(&other);
-        }
+    let other = t.lld_ok(&["-static"], &inputs, "again-lld");
+    if qemu() {
+        run_ok(&other);
     }
     if qemu() {
         run_ok(&exe);
@@ -585,7 +580,7 @@ fn dynamic_shape(file: &Path) -> Vec<String> {
 
 #[test]
 fn shared_library_matches_lld() {
-    if !compiler() || !lld() {
+    if !compiler() {
         return;
     }
     for desc in [false, true] {
@@ -635,7 +630,7 @@ fn shared_library_matches_lld() {
 
 #[test]
 fn dynamic_executable_plt_and_tls() {
-    if !compiler() || !lld() {
+    if !compiler() {
         return;
     }
     let t = T::new();

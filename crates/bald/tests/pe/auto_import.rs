@@ -1,7 +1,7 @@
 use super::link_log;
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, has, header_field, hex, lld_link, pe_command, pe_section, read_at_rva,
-    read_u32, run, run_err, tools,
+    P, assert_runs_42, header_field, hex, lld_link, pe_command, pe_section, read_at_rva, read_u32,
+    run, run_err, tools,
 };
 use std::{path::Path, process::Command};
 
@@ -93,25 +93,23 @@ fn auto_import_table_preserves_addends_and_relative_bias() {
         i64::from(read_u32(&data, 24) as i32) + correction as i64,
         imported as i64 - (base + data_rva + 28) as i64
     );
-    if has("lld-link") {
-        let reference = t.path("reference.exe");
-        run(lld_link("entry", &reference)
-            .args(["/lldmingw", "/opt:noref"])
-            .args([&obj, &lib]));
-        let (_, expected) = table(&reference);
-        assert_eq!(
-            entries.iter().map(|e| e[2]).collect::<Vec<_>>(),
-            expected.iter().map(|e| e[2]).collect::<Vec<_>>()
-        );
-        let (rva, _) = pe_section(&reference, b".data");
-        assert_eq!(
-            expected
-                .iter()
-                .map(|e| u64::from(e[1]) - rva)
-                .collect::<Vec<_>>(),
-            vec![16, 24]
-        );
-    }
+    let reference = t.path("reference.exe");
+    run(lld_link("entry", &reference)
+        .args(["/lldmingw", "/opt:noref"])
+        .args([&obj, &lib]));
+    let (_, expected) = table(&reference);
+    assert_eq!(
+        entries.iter().map(|e| e[2]).collect::<Vec<_>>(),
+        expected.iter().map(|e| e[2]).collect::<Vec<_>>()
+    );
+    let (rva, _) = pe_section(&reference, b".data");
+    assert_eq!(
+        expected
+            .iter()
+            .map(|e| u64::from(e[1]) - rva)
+            .collect::<Vec<_>>(),
+        vec![16, 24]
+    );
     let disabled = run_err(&mut link(
         &t,
         &[&obj, &lib],

@@ -1,6 +1,7 @@
 //! Windows PE/COFF export tests.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
     P, assert_runs_42, bald_as_lld_link, contains_bytes, has, header_field, hex, readobj, run,
     run_err, tools,
@@ -18,7 +19,7 @@ fn bald_dll(dll: &Path) -> Command {
 
 /// `lld-link /dll /noentry /nodefaultlib /out:<dll>`, ready for flags and inputs.
 fn lld_dll(dll: &Path) -> Command {
-    let mut command = Command::new("lld-link");
+    let mut command = reference_lld(Flavor::LldLink);
     command
         .args(["/dll", "/noentry", "/nodefaultlib"])
         .arg(format!("/out:{}", dll.display()));
@@ -59,7 +60,7 @@ fn assert_client_exits_42(t: &P, stem: &str, source: &str, implib: &Path) -> Opt
 /// (names sorted, ordinals assigned, IMAGE_FILE_DLL set). Verified vs lld-link.
 #[test]
 fn dll_output_exports_declspec_symbols() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -111,7 +112,7 @@ int internal(int x){ return x; }
 /// library so a second image can bind and call it through the Windows loader.
 #[test]
 fn dll_export_aliases_resolve_targets_and_feed_import_libraries() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -155,7 +156,7 @@ fn dll_export_aliases_resolve_targets_and_feed_import_libraries() {
 /// corresponding address from the DLL itself.
 #[test]
 fn explicit_export_ordinals_noname_and_private_match_lld() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -285,7 +286,7 @@ fn invalid_export_requests_are_diagnosed() {
 /// this DLL and generated definition files preserve the forwarding contract.
 #[test]
 fn forwarded_exports_match_lld_and_bind_through_the_loader() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -336,7 +337,7 @@ fn forwarded_exports_match_lld_and_bind_through_the_loader() {
 /// member before the export table resolves the alias.
 #[test]
 fn local_export_aliases_pull_archive_members() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -381,7 +382,7 @@ fn local_export_aliases_pull_archive_members() {
 /// library must bind both forms for a real consumer.
 #[test]
 fn command_line_exports_match_lld_and_pull_archive_members() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -428,7 +429,7 @@ fn command_line_exports_match_lld_and_pull_archive_members() {
 /// as `/EXPORT:`, and supplies the DLL name recorded in the import library.
 #[test]
 fn module_definition_exports_match_lld_and_bind_at_runtime() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -541,7 +542,7 @@ fn module_definition_exports_match_lld_and_bind_at_runtime() {
 /// GNU ld's export directory and import library both name the `LIBRARY`.
 #[test]
 fn extensionless_library_names_take_dll() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -575,7 +576,7 @@ fn extensionless_library_names_take_dll() {
         "DLL name: bald.dll"
     );
     assert_eq!(
-        lld_link(&mut Command::new("lld-link"), "lld"),
+        lld_link(&mut reference_lld(Flavor::LldLink), "lld"),
         "DLL name: lld.dll"
     );
     let gnu = t.path("gnu.dll");
@@ -594,7 +595,7 @@ fn extensionless_library_names_take_dll() {
 /// (the host's: `/` everywhere), whatever dots the directory has.
 #[test]
 fn library_names_lose_their_directory_in_lld_link_import_libraries() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -603,7 +604,10 @@ fn library_names_lose_their_directory_in_lld_link_import_libraries() {
     let definition = t.path("library_dir.def");
     for (library, expected) in [("\"d/x\"", "x.dll"), ("d/x.y/z", "z.dll")] {
         std::fs::write(&definition, format!("LIBRARY {library}\nEXPORTS answer\n")).unwrap();
-        let mut linkers = [bald_as_lld_link(t.dir.path()), Command::new("lld-link")];
+        let mut linkers = [
+            bald_as_lld_link(t.dir.path()),
+            reference_lld(Flavor::LldLink),
+        ];
         for linker in &mut linkers {
             let implib = t.path("library_dir.lib");
             run(linker
@@ -627,7 +631,7 @@ fn library_names_lose_their_directory_in_lld_link_import_libraries() {
 /// otherwise after the first input that is not the `/DEF` file.
 #[test]
 fn definition_names_the_output_without_out() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -652,7 +656,7 @@ fn definition_names_the_output_without_out() {
             let mut command = if linker == "bald" {
                 bald_as_lld_link(t.dir.path())
             } else {
-                Command::new("lld-link")
+                reference_lld(Flavor::LldLink)
             };
             run(command.current_dir(&dir).args([
                 "/dll",
@@ -676,7 +680,7 @@ fn definition_names_the_output_without_out() {
 /// expose an export directory without acquiring IMAGE_FILE_DLL semantics.
 #[test]
 fn pe_executables_honor_export_directives() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -748,7 +752,7 @@ fn export_side_outputs_do_not_change_the_image() {
 /// data. A strong definition must override a tentative one in either order.
 #[test]
 fn auto_exports_include_allocated_commons_as_data() {
-    if !tools() || !has("ld.lld") {
+    if !tools() {
         eprintln!("skipping: COFF tools unavailable");
         return;
     }
@@ -809,7 +813,7 @@ fn auto_exports_include_allocated_commons_as_data() {
                 let imports = readobj(&["--all"], &implib);
                 assert!(imports.contains("Type: data"), "{imports}");
                 let reference = t.path("common-lld.dll");
-                run(Command::new("ld.lld")
+                run(reference_lld(Flavor::LdLld)
                     .args([
                         "-m",
                         machine,
@@ -841,7 +845,7 @@ fn auto_exports_include_allocated_commons_as_data() {
 
 #[test]
 fn explicit_i386_exports_find_decorated_common_targets() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: COFF tools unavailable");
         return;
     }
@@ -883,7 +887,7 @@ fn explicit_i386_exports_find_decorated_common_targets() {
 /// its import library had importers load `mul`.
 #[test]
 fn i386_lld_link_exports_with_an_at_name_symbols_as_spelled() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: COFF tools unavailable");
         return;
     }
@@ -898,7 +902,7 @@ fn i386_lld_link_exports_with_an_at_name_symbols_as_spelled() {
     for option in ["/export:mul@8", def.as_str()] {
         let flags = ["/dll", "/noentry", "/nodefaultlib", "/machine:x86", option];
         let theirs = run_err(
-            Command::new("lld-link")
+            reference_lld(Flavor::LldLink)
                 .args(flags)
                 .arg(format!("/out:{}", t.path("theirs.dll").display()))
                 .arg(&object),
@@ -923,7 +927,7 @@ fn i386_lld_link_exports_with_an_at_name_symbols_as_spelled() {
 
 #[test]
 fn i386_exports_resolve_weak_and_alternate_names_before_gc() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: COFF tools unavailable");
         return;
     }
@@ -990,7 +994,7 @@ fn i386_exports_resolve_weak_and_alternate_names_before_gc() {
 
 #[test]
 fn i386_command_line_exports_are_gc_roots_and_safe_icf_constraints() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: COFF tools unavailable");
         return;
     }
@@ -1042,7 +1046,7 @@ fn i386_command_line_exports_are_gc_roots_and_safe_icf_constraints() {
 
 #[test]
 fn decorated_exports_pull_static_library_members() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: COFF tools unavailable");
         return;
     }
@@ -1131,7 +1135,7 @@ fn decorated_exports_pull_static_library_members() {
 
 #[test]
 fn a_default_library_can_supply_a_decorated_export() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: COFF tools unavailable");
         return;
     }
@@ -1169,7 +1173,7 @@ fn a_default_library_can_supply_a_decorated_export() {
             "/EXPORT:chosen",
         ])
         .arg(format!("/OUT:{}", dll.display()));
-        let mut lld = Command::new("lld-link");
+        let mut lld = reference_lld(Flavor::LldLink);
         lld.args(["/DLL", "/NOENTRY", "/MACHINE:X86", "/EXPORT:chosen"])
             .arg(format!("/OUT:{}", reference.display()));
         for command in [&mut bald, &mut lld] {
@@ -1187,7 +1191,7 @@ fn a_default_library_can_supply_a_decorated_export() {
 
 #[test]
 fn decorated_archive_candidates_do_not_replace_existing_exports() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: COFF tools unavailable");
         return;
     }
@@ -1226,7 +1230,7 @@ fn decorated_archive_candidates_do_not_replace_existing_exports() {
 
 #[test]
 fn a_weak_export_does_not_pull_an_unreferenced_strong_archive_definition() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: COFF tools unavailable");
         return;
     }
@@ -1290,7 +1294,7 @@ fn a_weak_export_does_not_pull_an_unreferenced_strong_archive_definition() {
 /// ordinal requested twice fails the link, even for one export.
 #[test]
 fn conflicting_duplicate_exports_resolve_like_lld() {
-    if !tools() || !has("lld-link") || !has("llvm-nm") {
+    if !tools() || !has("llvm-nm") {
         eprintln!("skipping: tools unavailable");
         return;
     }

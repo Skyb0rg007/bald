@@ -2,13 +2,14 @@
 
 mod map;
 
+use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
     P, assert_exit_in_prefix, assert_ok, bald, file_has_u64, has, header_field, lld_link,
     output_with_timeout, pe_command, pe_section_bytes, readobj, run, run_err, stderr, tools,
 };
 use std::{
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::Output,
     time::Duration,
 };
 
@@ -87,7 +88,7 @@ fn duplicate_external_definitions_are_rejected_unless_allowed() {
 /// strong definition exists.
 #[test]
 fn weak_external_uses_its_auxiliary_fallback() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -112,7 +113,7 @@ fn weak_external_uses_its_auxiliary_fallback() {
 /// an absolute target unresolved when /INCLUDE forces the alias.
 #[test]
 fn absolute_definitions_take_precedence_over_fallback_aliases() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         return;
     }
     for (target, width, entry_body) in [
@@ -178,7 +179,7 @@ fn absolute_definitions_take_precedence_over_fallback_aliases() {
 
 #[test]
 fn include_accepts_fallback_aliases_to_absolute_symbols() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         return;
     }
     let t = P::new();
@@ -210,7 +211,7 @@ fn include_accepts_fallback_aliases_to_absolute_symbols() {
 /// including loader base relocations, rather than becoming absolute constants.
 #[test]
 fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         return;
     }
     for (target, base_symbol, width, base) in [
@@ -291,7 +292,7 @@ fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
 /// COFF weak alias both take precedence.
 #[test]
 fn alternatename_fallbacks_are_lazy_and_respect_precedence() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -447,7 +448,7 @@ int late(void) { return 42; }
 
 #[test]
 fn conflicting_alternatenames_are_rejected() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -474,7 +475,7 @@ fn conflicting_alternatenames_are_rejected() {
 /// objects fail, and an archive member counts only once it is pulled.
 #[test]
 fn fail_if_mismatch_checks_only_live_objects() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -561,7 +562,7 @@ int mainCRTStartup(void){ return 0; }
 /// extracted member's own request, and obeys `/NODEFAULTLIB:` stream order.
 #[test]
 fn default_library_directives_are_live_transitive_and_ordered() {
-    if !tools() || !has("llvm-lib") || !has("lld-link") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -573,7 +574,7 @@ fn default_library_directives_are_live_transitive_and_ordered() {
             bald.arg("-nostdlib");
         }
         // Unlike `lld_link`, default libraries stay enabled unless requested.
-        let mut lld = Command::new("lld-link");
+        let mut lld = reference_lld(Flavor::LldLink);
         lld.args(["/entry:mainCRTStartup", "/subsystem:console"])
             .arg(format!("/libpath:{}", t.dir.path().display()))
             .arg(format!(
@@ -701,7 +702,7 @@ int mainCRTStartup(void){ return 0; }
 /// member and calls land on the imported function's thunk.
 #[test]
 fn alternatename_can_resolve_to_an_import() {
-    if !tools() || !has("lld-link") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }

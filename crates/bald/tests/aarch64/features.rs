@@ -5,6 +5,7 @@ use bald_test_support_base::elf_tools::{
 };
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_elf::aarch64::{A, tools};
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::process::Command;
 
 #[test]
@@ -86,15 +87,6 @@ fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
         eprintln!("skipping: tools unavailable");
         return;
     }
-    if !Command::new("ld.lld")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-    {
-        eprintln!("skipping: ld.lld unavailable");
-        return;
-    }
     let t = A::new();
     let libo = clang_object(
         &t.path("lib.c"),
@@ -103,7 +95,7 @@ fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
     );
     let so = t.path("libimp.so");
     assert!(
-        Command::new("ld.lld")
+        reference_lld(Flavor::LdLld)
             .args([
                 "-m",
                 "aarch64linux",

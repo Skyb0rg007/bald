@@ -1,11 +1,10 @@
 //! Mach-O backend tests: icf dynamic.
 
-use bald_test_support_base::elf_tools::available;
 use bald_test_support_macho::image::{
     LC_LOAD_DYLIB, LC_RPATH, dylib_commands, load_commands, segments,
 };
 use bald_test_support_macho::macho::{
-    ARM64, Md, Sdk, can_execute_macho, exit_code, have_clangxx, have_tools, native_sdk, nm,
+    ARM64, Md, Sdk, can_execute_macho, exit_code, have_clangxx, have_tools, ld64, native_sdk, nm,
     nm_with, run,
 };
 use std::collections::{HashMap, HashSet};
@@ -392,10 +391,6 @@ fn macho_symbol_table_is_not_thinner_than_ld64s() {
         return;
     }
     let sdk = Sdk::or_stand_in();
-    if !available("ld64.lld") {
-        eprintln!("skipping: ld64.lld unavailable — symbol tables NOT compared");
-        return;
-    }
     let t = Md::new();
     let o = t.cc(
         "syms.c",
@@ -407,7 +402,7 @@ fn macho_symbol_table_is_not_thinner_than_ld64s() {
     let bald_out = t.link_to_ok("syms.bald", &[&o], &sdk.libs());
 
     let lld_out = t.path("syms.lld");
-    let r = Command::new("ld64.lld")
+    let r = Command::new(ld64())
         .args([
             "-arch",
             "arm64",

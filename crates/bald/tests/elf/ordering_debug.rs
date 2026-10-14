@@ -8,6 +8,7 @@ use bald_test_support_dynamic::driver::{assert_success, with_bald};
 use bald_test_support_elf::elf_fixtures::PLAIN;
 use bald_test_support_elf::elf_metadata::crc32;
 use bald_test_support_elf::elf_script::symbol_value;
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::{
     path::Path,
     process::Command,
@@ -242,8 +243,8 @@ fn call_graph_profile_sort_algorithms_match_lld() {
 /// Random call graphs give ld.lld's order under both algorithms.
 #[test]
 fn call_graph_profile_sort_agrees_with_lld_on_random_graphs() {
-    if !elf_x86_64_host() || Command::new("ld.lld").arg("--version").output().is_err() {
-        eprintln!("skipping: needs x86-64 and ld.lld");
+    if !elf_x86_64_host() {
+        eprintln!("skipping: needs x86-64");
         return;
     }
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
@@ -273,7 +274,7 @@ fn call_graph_profile_sort_agrees_with_lld_on_random_graphs() {
             let ours = text_symbol_order(&t.link_ok(&[&graph_arg, &algorithm]));
             let lld = t.path("lld");
             output_ok(
-                Command::new("ld.lld")
+                reference_lld(Flavor::LdLld)
                     .args([graph_arg.as_str(), algorithm.as_str(), "-o"])
                     .arg(&lld)
                     .args(&t.objects),

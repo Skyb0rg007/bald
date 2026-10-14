@@ -1,6 +1,7 @@
 //! 32-bit x86 (PE32) links in lld-link's style: SafeSEH, the PDB, delayed
 //! imports and LTO, each against what lld-link writes.
 
+use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_lto::helper::native_helper;
 use bald_test_support_pe::pe::{P, has, pe_command, readobj, run};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,6 @@ const KERNEL32: &str = "/usr/i686-w64-mingw32/lib/libkernel32.a";
 fn tools() -> bool {
     let ready = [
         "clang",
-        "lld-link",
         "llvm-readobj",
         "llvm-mc",
         "llvm-pdbutil",
@@ -22,7 +22,7 @@ fn tools() -> bool {
     .all(has)
         && Path::new(KERNEL32).exists();
     if !ready {
-        eprintln!("skipping: clang/lld-link/LLVM tools or i686 mingw-w64 libraries missing");
+        eprintln!("skipping: clang/LLVM tools or i686 mingw-w64 libraries missing");
     }
     ready
 }
@@ -131,7 +131,7 @@ fn safeseh_tables_list_each_objects_handlers() {
         .arg(t.path("seh.obj")));
     let ours = bald_link(&t, "seh.exe", &["/entry:entry"], &[&t.path("seh.obj")]);
     let theirs = t.path("lld.exe");
-    run(Command::new("lld-link")
+    run(reference_lld(Flavor::LldLink)
         .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
         .arg(format!("/out:{}", theirs.display()))
         .arg(t.path("seh.obj")));
@@ -273,7 +273,7 @@ fn seh_handlers_run_and_safeseh_settings_match_lld_link() {
             &[&t.path("fault.obj"), &t.path("k.lib")],
         );
         let theirs = t.path("theirs.exe");
-        run(Command::new("lld-link")
+        run(reference_lld(Flavor::LldLink)
             .args(["/entry:entry", "/subsystem:console", "/nodefaultlib", mode])
             .arg(format!("/out:{}", theirs.display()))
             .arg(t.path("fault.obj"))
@@ -316,7 +316,7 @@ fn an_i386_load_configuration_finds_the_decorated_guard_symbols() {
     for flags in [&["/entry:entry"][..], &["/entry:entry", "/guard:cf"]] {
         let ours = bald_link(&t, "ours.exe", flags, &[&object]);
         let theirs = t.path("theirs.exe");
-        run(Command::new("lld-link")
+        run(reference_lld(Flavor::LldLink)
             .args(["/subsystem:console", "/nodefaultlib"])
             .args(flags)
             .arg(format!("/out:{}", theirs.display()))
@@ -354,7 +354,7 @@ fn msvc_export_directives_export_lld_link_names() {
         &[&library],
     );
     let theirs = t.path("theirs.dll");
-    run(Command::new("lld-link")
+    run(reference_lld(Flavor::LldLink)
         .args(["/nodefaultlib"])
         .args(flags)
         .arg(format!("/out:{}", theirs.display()))
@@ -449,7 +449,7 @@ fn safeseh_accepts_command_line_directives() {
         "/merge:.rdata=.text",
     ];
     bald_link(&t, "ours.exe", &flags, &[&object]);
-    run(Command::new("lld-link")
+    run(reference_lld(Flavor::LldLink)
         .args(["/subsystem:console", "/nodefaultlib"])
         .args(flags)
         .arg(format!("/out:{}", t.path("theirs.exe").display()))
@@ -529,7 +529,7 @@ fn command_line_exports_and_entries_find_decorated_definitions() {
         &[&c, &cpp],
     );
     let theirs = t.path("theirs.dll");
-    run(Command::new("lld-link")
+    run(reference_lld(Flavor::LldLink)
         .args(["/nodefaultlib"])
         .args(flags)
         .arg(format!("/out:{}", theirs.display()))

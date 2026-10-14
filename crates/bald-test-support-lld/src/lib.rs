@@ -77,6 +77,19 @@ pub fn reference_lld_dir() -> &'static Path {
     })
 }
 
+/// gcc or clang flags that make the driver link with the reference LLD: the
+/// flavor directory as a program prefix, then `-fuse-ld=lld`.
+pub fn fuse_ld_lld() -> [String; 2] {
+    [
+        format!(
+            "-B{}{}",
+            reference_lld_dir().display(),
+            std::path::MAIN_SEPARATOR
+        ),
+        "-fuse-ld=lld".to_string(),
+    ]
+}
+
 /// `PATH` with [`reference_lld_dir`] in front, for child processes.
 pub fn path_with_reference_lld() -> OsString {
     let mut paths = vec![reference_lld_dir().to_path_buf()];

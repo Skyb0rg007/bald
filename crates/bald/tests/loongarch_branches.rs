@@ -1,3 +1,4 @@
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -78,7 +79,7 @@ impl Fixture {
     fn library(&self, name: &str, source: &str) -> PathBuf {
         let object = self.compile(name, source);
         let library = self.path(name);
-        let out = Command::new("ld.lld")
+        let out = reference_lld(Flavor::LdLld)
             .args(["-shared", "-soname", name])
             .arg(object)
             .arg("-o")

@@ -1,6 +1,6 @@
 //! Windows PE/COFF relocation and Rust runtime tests.
 
-use bald_test_support_pe::pe::{P, first_pointer_in, has, header_field, hex, tools};
+use bald_test_support_pe::pe::{P, first_pointer_in, header_field, hex, tools};
 use std::path::Path;
 #[cfg(windows)]
 use {
@@ -40,9 +40,7 @@ int entry(void){ return pick(1) + pfn(2) + table[0]; }
 ",
     );
     check(&t.link_bald("r_bald.exe", "entry", &[&o]));
-    if has("lld-link") {
-        check(&t.link_lld("r_lld.exe", "entry", &[&o]));
-    }
+    check(&t.link_lld("r_lld.exe", "entry", &[&o]));
 }
 
 /// A real Rust std program (rlibs, TLS, threads, SEH unwinding, system import
