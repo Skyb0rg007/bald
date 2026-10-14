@@ -224,7 +224,16 @@ reference keeps its address:
    module or a new pair of modules after the others; the groups grow to
    the placed sections and new tables, and a name and characteristics no
    group has get one. A group no section uses any more stays until a full
-   link, as a thunk no code calls and its DLL's modules do. Its re-placed
+   link, as a thunk no code calls and its DLL's modules do. That is
+   deliberate: a re-placing patch frees neither a thunk nor its import
+   entries nor an old placement's bytes, so the records still describe
+   what the patched image holds, and a fresh link, which has none of
+   them, drops them. Removing a module would also renumber every module
+   after it (the other import modules, modules a patch added, `* Linker *`)
+   in the section contributions and the global records' `S_PROCREF`s, a
+   rewrite of the whole global record stream where the patch otherwise
+   edits by bucket and appends; the use-count machinery counts and
+   retires type and global records, not modules. Its re-placed
    modules' `.pdata` contributions start at their first record's place in
    the sorted table. An in-place patch that resizes a contribution resizes
    the group the contribution ends, as a scratch link computes it, and
