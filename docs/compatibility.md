@@ -38,7 +38,11 @@ their own sections below.
   extracts one such provider and the symbol is defined from then on: a
   static glibc link's `--start-group -lgcc -lgcc_eh -lc` gets one
   `__clz_tab` where libgcc's and libc's references would each take their
-  own archive's. bald's first reference to extract, in extraction order,
+  own archive's. The same holds for every other such symbol the extracted
+  member defines, so twin archives built from the same sources (Chrome's
+  `libicuuc.a` and `libicuuc_hidden_visibility.a`) or an archive named
+  twice give one copy of each member; only where both references take the
+  first provider on the command line, as lld would, are both extracted. bald's first reference to extract, in extraction order,
   need not be the one GNU ld's scan meets first, so the provider can differ
   (libgcc's there, where GNU ld takes libc's). A reference extracts its
   member even when a member another reference pulled in later defines the

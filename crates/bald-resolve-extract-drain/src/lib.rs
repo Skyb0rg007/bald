@@ -15,9 +15,10 @@
 //! included, and each one's own extractions settle before the next is
 //! decided. The result is defined by that serial order.
 //! References to a name more than one archive provides can pick different
-//! providers; the first one to extract its pick takes the name, and the
-//! rest extract nothing: GNU ld's serial scan extracts one provider, after
-//! which the name is defined.
+//! providers; the first one to extract its pick takes the name, and every
+//! other such name the member defines, and the rest extract nothing: GNU
+//! ld's serial scan extracts one provider, after which the names it
+//! defines are defined.
 //! Large queues are drained speculatively instead: whether a reference
 //! extracts depends only on which members are live, so a segment's
 //! first reference to each member that is not live claims it, exactly as
@@ -124,20 +125,96 @@ impl<'table> QueueEntry<'table> {
     }
 }
 
+/// How a name more than one archive provides got its provider in `Chosen`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Claim {
+    /// The pick of the first plain reference to the name that extracted.
+    Picked,
+    /// Defined by a member a reference to another name extracted, where
+    /// that reference took the first provider on the command line, as lld
+    /// would: GNU ld's scan may still reach the name's own pick first.
+    Lld,
+    /// Defined by a member a reference to another name extracted, where
+    /// that reference took a provider only GNU ld's scan order picks.
+    Scan,
+}
+
 /// The provider chosen for each name more than one archive provides, by
-/// table entry: the pick the first plain reference to it extracted.
+/// table entry, and how.
 #[derive(Default)]
-struct Chosen(FxHashMap<usize, usize>);
+struct Chosen(FxHashMap<usize, (usize, Claim)>);
 
 impl Chosen {
     /// Whether a plain reference may extract `member`, its pick: no
-    /// reference before it extracted another provider of the name.
+    /// reference before it extracted another provider of the name, and no
+    /// member extracted since defines it, unless that member came by lld's
+    /// choice and this pick is lld's choice too (lld extracts both then).
     #[inline]
     fn admits(&mut self, entry: &QueueEntry<'_>, member: usize) -> bool {
         if entry.upgrade_common || !entry.entry.multi() {
             return true;
         }
-        *self.0.entry(entry.entry.key()).or_insert(member) == member
+        let chosen = self
+            .0
+            .entry(entry.entry.key())
+            .or_insert((member, Claim::Picked));
+        match *chosen {
+            (provider, _) if provider == member => true,
+            (_, Claim::Lld) if !Self::scan_pick(entry, member) => {
+                *chosen = (member, Claim::Picked);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a plain reference's pick `member` is one only GNU ld's scan
+    /// order makes: not the name's first provider, which lld takes.
+    #[inline]
+    fn scan_pick(entry: &QueueEntry<'_>, member: usize) -> bool {
+        !entry.upgrade_common
+            && entry.entry.multi()
+            && entry.entry.as_match().member.index() != member
+    }
+
+    /// Record `member`, just extracted for `entry`, as the provider of every
+    /// name more than one archive provides that it defines: GNU ld finds
+    /// those names defined from then on, so no later reference extracts
+    /// another provider of one of them (an archive and its twin built with
+    /// other flags define the same names in different members, and an
+    /// archive named twice has two copies of each member). Where both
+    /// `entry` and a later reference to such a name take lld's choice,
+    /// lld extracts both members, and so does bald.
+    fn claim_names(
+        &mut self,
+        entry: &QueueEntry<'_>,
+        member: usize,
+        names: impl IntoIterator<Item = usize>,
+    ) {
+        let claim = if Self::scan_pick(entry, member) {
+            Claim::Scan
+        } else {
+            Claim::Lld
+        };
+        for key in names {
+            self.0.entry(key).or_insert((member, claim));
+        }
+    }
+
+    /// The table keys of the names more than one archive provides that a
+    /// member defines.
+    fn multi_names(
+        (symbols, _, resolved): MemberSymbols<'_, '_, '_>,
+    ) -> impl Iterator<Item = usize> {
+        symbols
+            .iter()
+            .zip(resolved)
+            .filter_map(|(symbol, entry)| match (symbol, entry) {
+                (LazySym::Def(_) | LazySym::StrongDef(_), Some(entry)) if entry.multi() => {
+                    Some(entry.key())
+                }
+                _ => None,
+            })
     }
 }
 
@@ -393,6 +470,7 @@ where
     live[member] = true;
     on_extract(member, causes.get(position).copied());
     if let Some(symbols) = members(member) {
+        chosen.claim_names(&entry, member, Chosen::multi_names(symbols));
         raise_definitions(symbols)?;
         let (entries, member_causes) = references(lazy, symbols, rename, want_why, member, live);
         queue.extend(entries);
@@ -529,7 +607,7 @@ where
     let segment = &queue[range];
     let claimed = {
         let live: &[bool] = live;
-        on_drain_pool(pool, || claim_segment(segment, live, chosen))
+        on_drain_pool(pool, || claim_segment(segment, live, chosen, members))
     };
     for &(offset, member) in &claimed {
         live[member] = true;
@@ -612,11 +690,17 @@ fn append_runs<'r, T: Copy + Send + Sync + 'r>(
 /// a reference before it took another provider of the name. A reference
 /// read after the provider's archive is queued alone, once everything
 /// before it has settled, and claims nothing once its symbol is defined.
-fn claim_segment(
-    segment: &[QueueEntry<'_>],
+fn claim_segment<'a, 'link, 'table, M>(
+    segment: &[QueueEntry<'table>],
     live: &[bool],
     chosen: &mut Chosen,
-) -> Vec<(usize, usize)> {
+    members: &M,
+) -> Vec<(usize, usize)>
+where
+    'link: 'a,
+    'table: 'a,
+    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>> + Sync,
+{
     let tentative: Vec<(usize, usize)> = segment
         .par_iter()
         .enumerate()
@@ -626,13 +710,32 @@ fn claim_segment(
             (!entry.settled() && !live[member]).then_some((offset, member))
         })
         .collect();
-    let mut seen = FxHashSet::default();
+    // Each candidate member's names more than one archive provides, found
+    // in parallel; the claims themselves follow segment order.
+    let mut slots = FxHashMap::default();
+    let mut candidates = Vec::new();
+    for &(_, member) in &tentative {
+        slots.entry(member).or_insert_with(|| {
+            candidates.push(member);
+            candidates.len() - 1
+        });
+    }
+    let names: Vec<Vec<usize>> = candidates
+        .par_iter()
+        .with_min_len(64)
+        .map(|&member| members(member).map_or_else(Vec::new, |s| Chosen::multi_names(s).collect()))
+        .collect();
+    let mut taken = vec![false; candidates.len()];
     tentative
         .into_iter()
         .filter(|&(offset, member)| {
-            !seen.contains(&member)
-                && chosen.admits(&segment[offset], member)
-                && seen.insert(member)
+            let slot = slots[&member];
+            if taken[slot] || !chosen.admits(&segment[offset], member) {
+                return false;
+            }
+            taken[slot] = true;
+            chosen.claim_names(&segment[offset], member, names[slot].iter().copied());
+            true
         })
         .collect()
 }

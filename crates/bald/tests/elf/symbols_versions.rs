@@ -2182,6 +2182,76 @@ fn references_in_a_group_extract_one_provider_of_a_name() {
     }
 }
 
+/// Two archives with a member each defining both `x` and `y`, as Chrome's
+/// libicuuc.a and libicuuc_hidden_visibility.a do. main.o's `y` extracts
+/// the first archive's member, which defines `x` too, so GNU ld extracts
+/// nothing for the later reference to `x` from liba.a, even though the
+/// scan from there reaches the second archive's member first. bald took
+/// both and reported every name they share as a duplicate.
+#[test]
+fn a_provider_extracted_for_one_name_settles_its_other_names() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    // Exit with geta() + 10 * y().
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call geta\n mov %eax, %ebx\n call y\n \
+         imul $10, %eax\n add %ebx, %eax\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let twin = |value: u8| {
+        format!(
+            ".text\n.globl x\nx:\n mov ${value}, %eax\n ret\n\
+             .globl y\ny:\n mov ${}, %eax\n ret\n",
+            value + 1
+        )
+    };
+    let objects = t.objects.clone();
+    for count in [0, 300] {
+        t.objects.clone_from(&objects);
+        let first = t.obj("x1.s", &twin(1), &[]);
+        t.archive("libx1.a", &[&first], "rcs");
+        // geta also calls `count` functions of a later archive: enough
+        // references in one wave for the speculative drain.
+        let mut geta = String::from(".text\n.globl geta\ngeta:\n");
+        for index in 0..count {
+            geta.push_str(&format!(" call geta_{index}\n"));
+        }
+        geta.push_str(" jmp x\n");
+        let geta = t.obj("a.s", &geta, &[]);
+        t.archive("liba.a", &[&geta], "rcs");
+        let second = t.obj("x2.s", &twin(3), &[]);
+        t.archive("libx2.a", &[&second], "rcs");
+        let mut callees = String::from(".text\n");
+        for index in 0..count {
+            callees.push_str(&format!(".globl geta_{index}\ngeta_{index}:\n"));
+        }
+        callees.push_str(" ret\n");
+        let callees = t.obj("callees.s", &callees, &[]);
+        t.archive("libg.a", &[&callees], "rcs");
+        let gnu = t.path("gnu.out");
+        output_ok(
+            Command::new("ld")
+                .args(["-static", "-o"])
+                .arg(&gnu)
+                .args(&t.objects),
+            "ld",
+        );
+        let (exe, out) = t.link(&["-static"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // libx1.a's member defines both: 1 + 10 * 2.
+        assert_eq!(run(&gnu).status.code(), Some(21));
+        assert_eq!(run(&exe).status.code(), Some(21), "{count} references");
+    }
+}
+
 /// --warn-backrefs reports, in lld's words, a member extracted for a
 /// reference no archive GNU ld's scan reaches provides, unless the member's
 /// definition is weak or --warn-backrefs-exclude names the member; a later
