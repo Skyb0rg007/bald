@@ -953,6 +953,51 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             self.assertEqual(segments[0], segments[1], pic)
             self.assertEqual(len(segments[0]), len([name for name in names if not name.startswith('c_')]), pic)
 
+    def test_archive_members_load_where_wasm_ld_loads_them(self):
+        # wasm-ld processes the inputs in one pass: a strong reference to a
+        # name an offered archive member (or --start-lib file) provides
+        # extracts it at once, and an extracted member is listed, after its
+        # own extractions, before the file that needed it. -u, --export (in
+        # its string set's order), wrapping and bitcode references extract
+        # too. Functions and data follow that object order.
+        def obj(name, source, *flags):
+            return self.obj('order_' + name, source, *flags)
+        def archive(name, *members):
+            path = self.dir/f'order_{name}.a'
+            path.unlink(missing_ok=True)
+            run(AR, 'rcs', path, *members)
+            return path
+        a = obj('a', 'extern int c_data; int c_fn(void); int a_data=1; int a_fn(void){return c_fn()+c_data+a_data;}')
+        c = obj('c', 'int d_fn(void); int c_data=4; int c_fn(void){return c_data+d_fn();}')
+        d = obj('d', 'int d_data=9; int d_fn(void){return d_data;}')
+        b = obj('b', 'int b_data=2; int b_fn(void){return b_data;}')
+        e = obj('e', 'int e_data=5; int e_fn(void){return e_data;}')
+        f = obj('f', 'int e_fn(void); int f_data=6; int f_fn(void){return e_fn()+f_data;}')
+        exported = [obj(f'x{i}', f'int x{i}_data={i}; int x{i}(void){{return x{i}_data;}}') for i in range(12)]
+        wrap = obj('wrap', 'int __real_c_fn(void); int __wrap_c_fn(void){return __real_c_fn()+1;}')
+        bitcode = obj('bitcode', 'int c_fn(void); int bitcode_fn(void){return c_fn();}', '-flto')
+        all_ = ['--no-entry', '--export-all']
+        cases = [
+            (all_, [a, archive('dc', d, c), b]),
+            (all_, [a, archive('cd', c, d), b]),
+            (all_, [archive('cd2', c, d), a, b]),
+            (all_, [a, archive('c', c), b, archive('d', d)]),
+            (all_ + ['--start-lib', c, d, '--end-lib'], [a, b]),
+            (['--no-entry', '-u', 'f_fn', '-u', 'e_fn', '--export-all'], [a, archive('efcd', e, f, c, d)]),
+            (['--no-entry', *[f'--export=x{i}' for i in range(12)]], [a, archive('x', c, d, *exported)]),
+            (['--no-entry', '--export=a_fn', '--wrap=c_fn'], [a, archive('wrap', c, d, wrap)]),
+        ]
+        if LTO_HELPER.is_file():
+            cases.append((all_ + ['--lto-adapter=' + str(LTO_HELPER)], [bitcode, archive('lto', c, d), b]))
+        for flags, inputs in cases:
+            results = []
+            for linker in (BINARY, LLD):
+                out = self.link(inputs, *[flag for flag in flags if linker == BINARY or not str(flag).startswith('--lto-adapter')], linker=linker)
+                names = self.function_names(out)
+                functions = [names[i] for i in sorted(names) if not names[i].startswith(('__wasm', 'undefined'))]
+                results.append((functions, data_layout(out)))
+            self.assertEqual(results[0], results[1], (flags, inputs))
+
     def test_memory_initialization_functions_match_wasm_ld(self):
         # wasm-ld creates __wasm_init_memory, and with shared memory
         # __wasm_init_memory_flag, only when some segment needs passive

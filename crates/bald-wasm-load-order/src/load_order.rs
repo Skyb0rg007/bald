@@ -1,0 +1,390 @@
+//! Replay current wasm-ld's one-pass symbol processing to find the order in
+//! which it parses and lists objects.
+//!
+//! wasm-ld adds the inputs in command-line order. A file's symbols are
+//! processed in symbol order: a definition defines its name, and a strong
+//! reference to a name a lazy member provides extracts that member at once.
+//! An archive member (or `--start-lib` file) offers its definitions at its own
+//! position; a name already strongly referenced extracts it there, and
+//! otherwise the first member to offer a name provides it. An extracted member
+//! is parsed, and its own extractions resolved, before the file that needed it
+//! continues, and objects are listed when their parse finishes. Bitcode files
+//! take part in this but are not listed. After the inputs, `-u`, `--export`
+//! (in its string set's order), the entry and wrapping references extract
+//! members, then LTO objects follow.
+
+//
+//! The replay does not offer every member's names. The first member to offer
+//! a name is its first provider, so a reference extracts that provider when
+//! it has been offered, and otherwise marks it to check its names when it is.
+
+/// Names neither defined nor strongly referenced yet.
+const ABSENT: u8 = 0;
+/// Names strongly referenced but not defined.
+const UNDEFINED: u8 = 1;
+const DEFINED: u8 = 2;
+
+/// A global symbol: its name ID, its index in its file and whether it is a
+/// definition (otherwise a strong reference).
+#[derive(Clone, Copy)]
+pub struct Symbol {
+    pub id: u32,
+    pub index: u32,
+    pub definition: bool,
+}
+impl Symbol {
+    pub fn new(id: usize, index: usize, definition: bool) -> Self {
+        Self {
+            id: id as u32,
+            index: index as u32,
+            definition,
+        }
+    }
+}
+
+/// Files' global symbols in one allocation.
+#[derive(Default)]
+pub struct Symbols {
+    symbols: Vec<Symbol>,
+    ranges: Vec<(u32, u32)>,
+}
+impl Symbols {
+    /// Start recording `file`'s symbols again, discarding earlier ones.
+    pub fn start(&mut self, file: usize) {
+        if self.ranges.len() <= file {
+            self.ranges.resize(file + 1, (0, 0));
+        }
+        let start = self.symbols.len() as u32;
+        self.ranges[file] = (start, start);
+    }
+    /// Record a symbol of the file started last.
+    pub fn push(&mut self, file: usize, symbol: Symbol) {
+        self.symbols.push(symbol);
+        self.ranges[file].1 = self.symbols.len() as u32;
+    }
+    /// A file's symbols; files never started have none.
+    pub fn get(&self, file: usize) -> &[Symbol] {
+        let (start, end) = self.ranges.get(file).copied().unwrap_or((0, 0));
+        &self.symbols[start as usize..end as usize]
+    }
+    /// Every recorded symbol, including ones of files started again.
+    pub fn all(&self) -> &[Symbol] {
+        &self.symbols
+    }
+}
+
+pub struct Input<'x> {
+    /// The command-line objects, which lead the object list in their order.
+    pub eager: usize,
+    /// For each lazy member, how many command-line objects precede it.
+    pub positions: &'x [usize],
+    /// Each lazy member's definition IDs in symbol order.
+    pub definitions: &'x [&'x [usize]],
+    /// The first lazy member defining a name.
+    pub provider: &'x dyn Fn(usize) -> Option<usize>,
+    /// The object each loaded lazy member became.
+    pub members: &'x [Option<usize>],
+    /// Each object's global symbols in symbol order.
+    pub symbols: &'x Symbols,
+    /// The same for each bitcode file.
+    pub bitcode: &'x Symbols,
+    /// For each command-line bitcode file, which lead the bitcode files, how
+    /// many command-line objects and lazy members precede it.
+    pub bitcode_positions: &'x [(usize, usize)],
+    /// The bitcode file each loaded lazy member became.
+    pub bitcode_members: &'x [Option<usize>],
+    /// Name IDs referenced after the inputs, in wasm-ld's order.
+    pub roots: &'x [usize],
+    /// LTO objects, parsed after the roots.
+    pub generated: &'x [usize],
+    pub active: &'x [bool],
+    pub names: usize,
+}
+
+/// Object indices in wasm-ld's parse order, which selects COMDATs, and in its
+/// object list order, which lays out the output.
+pub struct Order {
+    pub parse: Vec<usize>,
+    pub list: Vec<usize>,
+}
+
+struct Replay<'x> {
+    input: &'x Input<'x>,
+    state: Vec<u8>,
+    extracted: Vec<bool>,
+    /// Members offered so far, which are those before this index.
+    offered: usize,
+    /// Members whose names were strongly referenced before their offer.
+    pending: Vec<bool>,
+    placed: Vec<bool>,
+    /// Open parses: a file (objects, then bitcode files) and its next symbol.
+    stack: Vec<(usize, usize)>,
+    order: Order,
+}
+
+impl Replay<'_> {
+    fn begin(&mut self, object: usize) {
+        if self.input.active[object] && !self.placed[object] {
+            self.placed[object] = true;
+            self.order.parse.push(object);
+            self.stack.push((object, 0));
+        }
+    }
+
+    fn begin_bitcode(&mut self, file: usize) {
+        self.stack.push((self.input.active.len() + file, 0));
+    }
+
+    /// Finish the open parses, innermost first, extracting as they go.
+    fn drain(&mut self) {
+        let objects = self.input.active.len();
+        while let Some((file, next)) = self.stack.last_mut() {
+            let symbols = match file.checked_sub(objects) {
+                None => self.input.symbols.get(*file),
+                Some(bitcode) => self.input.bitcode.get(bitcode),
+            };
+            let Some(&Symbol { id, definition, .. }) = symbols.get(*next) else {
+                if *file < objects {
+                    self.order.list.push(*file);
+                }
+                self.stack.pop();
+                continue;
+            };
+            *next += 1;
+            if definition {
+                self.state[id as usize] = DEFINED;
+            } else {
+                self.reference(id as usize);
+            }
+        }
+    }
+
+    fn reference(&mut self, id: usize) {
+        if self.state[id] == DEFINED {
+            return;
+        }
+        self.state[id] = UNDEFINED;
+        if let Some(member) = (self.input.provider)(id)
+            && !self.extracted[member]
+        {
+            if member < self.offered {
+                self.extract(member);
+            } else {
+                self.pending[member] = true;
+            }
+        }
+    }
+
+    fn extract(&mut self, member: usize) {
+        if std::mem::replace(&mut self.extracted[member], true) {
+            return;
+        }
+        if let Some(object) = self.input.members[member] {
+            self.begin(object);
+        } else if let Some(file) = self.input.bitcode_members[member] {
+            self.begin_bitcode(file);
+        } else {
+            // A member this link does not select still defines its names.
+            for &id in self.input.definitions[member] {
+                self.state[id] = DEFINED;
+            }
+        }
+    }
+
+    fn offer(&mut self, member: usize) {
+        self.offered = member + 1;
+        if self.pending[member]
+            && (self.input.definitions[member].iter()).any(|&id| self.state[id] == UNDEFINED)
+        {
+            self.extract(member);
+            self.drain();
+        }
+    }
+}
+
+pub fn order(input: &Input<'_>) -> Order {
+    let objects = input.active.len();
+    let mut replay = Replay {
+        input,
+        state: vec![ABSENT; input.names],
+        extracted: vec![false; input.positions.len()],
+        offered: 0,
+        pending: vec![false; input.positions.len()],
+        placed: vec![false; objects],
+        stack: Vec::new(),
+        order: Order {
+            parse: Vec::with_capacity(objects),
+            list: Vec::with_capacity(objects),
+        },
+    };
+    let mut members = 0;
+    let mut bitcode = 0;
+    for object in 0..=input.eager {
+        // Lazy members and bitcode files before this object, in their order.
+        loop {
+            let member = (members < input.positions.len() && input.positions[members] <= object)
+                .then_some(members);
+            let file = input
+                .bitcode_positions
+                .get(bitcode)
+                .filter(|&&(objects, _)| objects <= object);
+            match (member, file) {
+                (Some(_), Some(&(_, lazy))) if lazy <= members => {}
+                (Some(member), _) => {
+                    replay.offer(member);
+                    members += 1;
+                    continue;
+                }
+                (None, Some(_)) => {}
+                (None, None) => break,
+            }
+            replay.begin_bitcode(bitcode);
+            replay.drain();
+            bitcode += 1;
+        }
+        if object < input.eager {
+            replay.begin(object);
+            replay.drain();
+        }
+    }
+    for &id in input.roots {
+        if replay.state[id] != DEFINED
+            && let Some(member) = (input.provider)(id)
+        {
+            replay.extract(member);
+            replay.drain();
+        }
+    }
+    for &object in input.generated {
+        replay.begin(object);
+        replay.drain();
+    }
+    // Objects the replay did not reach keep their relative order.
+    for object in 0..objects {
+        if !replay.placed[object] {
+            replay.order.parse.push(object);
+            replay.order.list.push(object);
+        }
+    }
+    replay.order
+}
+
+/// The iteration order of an LLVM `StringSet` built by inserting `keys` in
+/// order: buckets indexed by the low 32 bits of the XXH3 hash, linear
+/// probing, starting at 16 buckets and doubling when more than 3/4 full.
+pub fn string_set_order<'s>(keys: impl IntoIterator<Item = &'s str>) -> Vec<&'s str> {
+    fn place<'s>(buckets: &mut [Option<(u32, &'s str)>], hash: u32, key: &'s str) -> bool {
+        let mask = buckets.len() - 1;
+        let mut bucket = hash as usize & mask;
+        loop {
+            match buckets[bucket] {
+                None => {
+                    buckets[bucket] = Some((hash, key));
+                    return true;
+                }
+                Some((h, k)) if h == hash && k == key => return false,
+                _ => bucket = (bucket + 1) & mask,
+            }
+        }
+    }
+    let mut buckets: Vec<Option<(u32, &str)>> = vec![None; 16];
+    let mut items = 0;
+    for key in keys {
+        let hash = twox_hash::XxHash3_64::oneshot(key.as_bytes()) as u32;
+        if place(&mut buckets, hash, key) {
+            items += 1;
+            if items * 4 > buckets.len() * 3 {
+                let mut grown = vec![None; buckets.len() * 2];
+                for &(hash, key) in buckets.iter().flatten() {
+                    place(&mut grown, hash, key);
+                }
+                buckets = grown;
+            }
+        }
+    }
+    buckets.into_iter().flatten().map(|(_, key)| key).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(files: &[&[(usize, bool)]]) -> Symbols {
+        let mut symbols = Symbols::default();
+        for (file, list) in files.iter().enumerate() {
+            symbols.start(file);
+            for &(id, definition) in *list {
+                symbols.push(file, Symbol::new(id, 0, definition));
+            }
+        }
+        symbols
+    }
+
+    #[test]
+    fn extracted_members_precede_the_file_that_needs_them() {
+        // Names: 0 a, 1 c, 2 d, 3 b. Object 0 defines a and needs c; member 0
+        // (object 2) defines d; member 1 (object 3) defines c and needs d;
+        // object 1 defines b and follows the archive.
+        let symbols = table(&[
+            &[(0, true), (1, false)],
+            &[(3, true)],
+            &[(2, true)],
+            &[(1, true), (2, false)],
+        ]);
+        let definitions: [&[usize]; 2] = [&[2], &[1]];
+        let input = Input {
+            eager: 2,
+            positions: &[1, 1],
+            definitions: &definitions,
+            provider: &|id| [None, Some(1), Some(0), None][id],
+            members: &[Some(2), Some(3)],
+            symbols: &symbols,
+            bitcode: &Symbols::default(),
+            bitcode_positions: &[],
+            bitcode_members: &[None, None],
+            roots: &[],
+            generated: &[],
+            active: &[true; 4],
+            names: 4,
+        };
+        let order = order(&input);
+        assert_eq!(order.parse, [0, 3, 2, 1]);
+        assert_eq!(order.list, [0, 2, 3, 1]);
+    }
+
+    #[test]
+    fn bitcode_references_extract_where_the_bitcode_file_is() {
+        // A bitcode file before the archive needs c; member 0 (object 1)
+        // defines c, and object 0 follows the archive.
+        let symbols = table(&[&[(1, true)], &[(0, true)]]);
+        let definitions: [&[usize]; 1] = [&[0]];
+        let input = Input {
+            eager: 1,
+            positions: &[0],
+            definitions: &definitions,
+            provider: &|id| (id == 0).then_some(0),
+            members: &[Some(1)],
+            symbols: &symbols,
+            bitcode: &table(&[&[(0, false)]]),
+            bitcode_positions: &[(0, 0)],
+            bitcode_members: &[None],
+            roots: &[],
+            generated: &[],
+            active: &[true; 2],
+            names: 2,
+        };
+        assert_eq!(order(&input).list, [1, 0]);
+    }
+
+    #[test]
+    fn string_set_order_is_deterministic_and_deduplicated() {
+        let keys: Vec<String> = (0..100).map(|i| format!("symbol{i}")).collect();
+        let order = string_set_order(keys.iter().map(String::as_str).chain(["symbol3"]));
+        assert_eq!(order.len(), 100);
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 100);
+        assert_eq!(string_set_order(["only"]), ["only"]);
+    }
+}

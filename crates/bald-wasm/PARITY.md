@@ -79,13 +79,6 @@ release or loader works.
   reader and runtime results.
 - **Discarded-function debug relocations.** Retained relocations omit the
   tombstoned debug records of discarded functions.
-- **Archive member order.** Data and functions follow Bald's object order:
-  the command-line objects, then archive members in the order they are
-  extracted. wasm-ld instead places a member where it is extracted, after the
-  objects before it and before the member that needed it, so a member
-  extracted ahead of later objects gets different addresses and function
-  indices. Within that order, data layout matches wasm-ld 23
-  (`test_data_layout_matches_wasm_ld`).
 - **Omitted zero data.** Where memory starts zeroed or startup clears it,
   Bald leaves zero-filled BSS and TLS chunks out of the data section, so a
   TLS block can span several segments; wasm-ld writes one `.tdata` segment.

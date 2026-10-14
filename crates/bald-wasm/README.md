@@ -281,6 +281,9 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   data, other section names, TLS and BSS; each output segment starts where its
   first chunk appears in input order, at its largest alignment, and keeps its
   chunks in input order. Partial output orders its segments the same way.
+  Objects are in the order wasm-ld lists them: an archive member (or
+  `--start-lib` file) where it is extracted, after the members it extracts
+  in turn and before the file that needed it, which also decides COMDATs.
   Common symbols follow the BSS. `-O1` (default) shares identical strings and suffixes in
   mergeable data and DWARF string sections; `-O0` disables it. Defined static
   memory omits BSS; shared-memory startup clears it once with `memory.fill`, and

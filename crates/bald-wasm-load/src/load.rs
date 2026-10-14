@@ -17,6 +17,11 @@ pub struct Loaded<'ctx, 'a> {
     pub environment: bald_env::WorkerConfig,
     pub input_names: Vec<Cow<'ctx, str>>,
     pub lazy: Vec<bald_wasm_archive::archive::Lazy<'a>>,
+    /// For each lazy member, how many eager objects precede it.
+    pub lazy_positions: Vec<usize>,
+    /// How many eager objects and lazy members precede each bitcode input,
+    /// in LTO input order.
+    pub bitcode_positions: Vec<(usize, usize)>,
     pub libraries: Vec<bald_wasm_dso::dso::Library>,
     pub lto: bald_wasm_lto::lto::Lto<'a>,
     pub objects: Vec<bald_wasm_object::object::Object<'a>>,
@@ -49,6 +54,10 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     let mut input_names = Vec::new();
     let mut files = Vec::new();
     // Parse queued native inputs before anything that depends on their order.
+    // Queued eager inputs always precede queued lazy ones, so a lazy member
+    // follows every object parsed by the time it is queued or flushed.
+    let mut lazy_positions = Vec::new();
+    let mut bitcode_positions = Vec::new();
     macro_rules! flush {
         () => {
             parse_native_inputs(
@@ -60,6 +69,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                 environment,
                 &mut archive_pool,
             )
+            .map(|()| lazy_positions.resize(lazy.len(), objects.len()))
         };
     }
     for (input_index, (path, whole)) in opts.inputs.iter().enumerate() {
@@ -204,6 +214,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                     objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
                     if *whole {
                         lto.add(member.name, member.data, opts)?;
+                        bitcode_positions.push((objects.len(), lazy.len()));
                     } else {
                         let metadata = lto.metadata(member.data, opts)?;
                         lazy.push(crate::archive::Lazy::bitcode(
@@ -211,6 +222,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                             member.data,
                             metadata,
                         )?);
+                        lazy_positions.push(objects.len());
                     }
                 } else if *whole {
                     eager.0.push((member.name.to_owned(), member.data));
@@ -223,6 +235,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                             bald_input_archive::display_name(member.name).into_owned()
                         })?,
                     );
+                    lazy_positions.push(objects.len());
                 }
             }
         } else if opts.lazy_inputs.contains(&input_index) && !whole {
@@ -234,6 +247,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                 flush!()?;
                 let metadata = lto.metadata(bytes, opts)?;
                 lazy.push(crate::archive::Lazy::bitcode(name, bytes, metadata)?);
+                lazy_positions.push(objects.len());
             } else {
                 if let Some(file) = files.last_mut() {
                     file.kind = InputKind::Object;
@@ -243,6 +257,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         } else if bald_llvm_lto::is_bitcode(bytes) {
             flush!()?;
             lto.add(&path.display().to_string(), bytes, opts)?;
+            bitcode_positions.push((objects.len(), lazy.len()));
         } else {
             if !pending_lazy.0.is_empty() {
                 flush!()?;
@@ -275,6 +290,8 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         environment,
         input_names,
         lazy,
+        lazy_positions,
+        bitcode_positions,
         libraries,
         lto,
         objects,
