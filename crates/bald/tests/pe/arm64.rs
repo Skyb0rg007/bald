@@ -714,6 +714,54 @@ fn arm64_imports_from_a_dll() {
     );
 }
 
+/// Two DLLs take three 20-byte import descriptors, which end at a multiple
+/// of four. The lookup and address tables after them still start at a
+/// multiple of eight, as lld-link places them: an ARM64 `ldr x` reaches an
+/// IAT slot only there.
+#[test]
+fn arm64_import_tables_after_an_odd_descriptor_count_are_aligned() {
+    if !tools() || !has("llvm-dlltool") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let mut libraries = Vec::new();
+    for (dll, export) in [("kernel32", "ExitProcess"), ("answer", "Answer")] {
+        let def = t.path(&format!("{dll}.def"));
+        std::fs::write(&def, format!("LIBRARY {dll}.dll\nEXPORTS\n{export}\n")).unwrap();
+        let library = t.path(&format!("{dll}_arm64.lib"));
+        run(Command::new("llvm-dlltool")
+            .args(["-m", "arm64", "-d"])
+            .arg(&def)
+            .arg("-l")
+            .arg(&library));
+        libraries.push(library);
+    }
+    let object = t.cc_arm64(
+        "two_dlls.c",
+        "__declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
+         __declspec(dllimport) unsigned Answer(void);\n\
+         void mainCRTStartup(void){ ExitProcess(Answer()); }\n",
+    );
+    let exe = t.link_bald(
+        "two_dlls.exe",
+        "mainCRTStartup",
+        &[&object, &libraries[0], &libraries[1]],
+    );
+    let imports = readobj(&["--coff-imports"], &exe);
+    let tables: Vec<u64> = imports
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("ImportLookupTableRVA: ")
+                .or_else(|| line.strip_prefix("ImportAddressTableRVA: "))
+        })
+        .map(hex)
+        .collect();
+    assert_eq!(tables.len(), 4, "{imports}");
+    assert!(tables.iter().all(|rva| rva % 8 == 0), "{imports}");
+}
+
 /// Import libraries are archives, so normal first-definer ordering applies.
 /// Making every short-import member globally visible causes the last library
 /// to win when two DLLs export the same name.

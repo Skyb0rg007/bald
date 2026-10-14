@@ -195,7 +195,10 @@ fn plan_inner(needed: &[Needed], entry: u64) -> DiagnosticResult<Idata> {
     let groups = group(needed);
 
     let dir_size = bytes_for(groups.len(), 1, 20)?;
-    let ilt_off = dir_size;
+    // Lookup and address entries are naturally aligned, as lld-link lays
+    // them out: an ARM64 `ldr x` reaches an IAT slot only at a multiple of
+    // eight, and an odd number of 20-byte descriptors ends at four.
+    let ilt_off = align_up(dir_size, entry)?;
     let ilt_size = groups.iter().try_fold(0u64, |size, (_, imports)| {
         add(size, bytes_for(imports.len(), 1, entry)?)
     })?;
@@ -480,6 +483,23 @@ mod tests {
             .collect();
         assert!(entries.iter().any(|entry| entry >> 63 == 0));
         assert!(entries.contains(&((1 << 63) | 42)));
+    }
+
+    #[test]
+    fn tables_after_an_odd_descriptor_count_are_naturally_aligned() {
+        let mut needed = imports();
+        needed[1] = Needed {
+            dll: "user32.dll".to_string(),
+            symbol: "__imp_MessageBeep".to_string(),
+            name: "MessageBeep".to_string(),
+            hint: 0,
+            by_ordinal: false,
+        };
+        let plan = plan(&needed, 8).unwrap();
+        assert_eq!(plan.dir_size, 60);
+        for dll in &plan.dlls {
+            assert_eq!((dll.ilt_off % 8, dll.iat_off % 8), (0, 0));
+        }
     }
 
     #[test]
