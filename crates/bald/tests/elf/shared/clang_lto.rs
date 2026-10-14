@@ -531,9 +531,13 @@ fn bitcode_only_links_take_elf_from_the_emulation_or_ld_lld() {
     let two = clang_object(&t, "two", "int two(void){return 2;}", &["-flto"]);
     let lld = t.path("ld.lld");
     std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    // Windows' name, which lld reads without its `.exe`, in any case.
+    let lld_exe = t.path("ld.lld.EXE");
+    std::os::unix::fs::symlink(bald_executable(), &lld_exe).unwrap();
     for (name, program, extra) in [
         ("emulation", bald_executable(), &["-m", "elf_x86_64"][..]),
         ("ld-lld", lld.clone(), &[][..]),
+        ("ld-lld-exe", lld_exe.clone(), &[][..]),
     ] {
         let out = t.path(&format!("{name}.o"));
         output_ok(

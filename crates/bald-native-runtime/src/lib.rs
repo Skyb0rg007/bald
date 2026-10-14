@@ -37,12 +37,23 @@ pub fn link(
     run(argv, invocation, color, target, backend).map_err(|failure| failure.with_color(color))
 }
 
-/// Whether `program` was run as ld.lld (or a versioned `ld.lld-18`).
+/// Whether `program` was run as ld.lld (or a versioned `ld.lld-18`), with
+/// or without Windows' `.exe`, which lld drops in any case before reading
+/// its name. (`file_stem` would leave `ld` of `ld.lld`.)
 fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
-    std::path::Path::new(program)
+    let Some(name) = std::path::Path::new(program)
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name == "ld.lld" || name.starts_with("ld.lld-"))
+    else {
+        return false;
+    };
+    let name = match name.len().checked_sub(4) {
+        Some(stem) if name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".exe") => {
+            &name[..stem]
+        }
+        _ => name,
+    };
+    name == "ld.lld" || name.starts_with("ld.lld-")
 }
 
 /// An input named on the command line by path (not a `-l` search, which
