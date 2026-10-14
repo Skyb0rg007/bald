@@ -103,18 +103,18 @@ fn a_cache_never_vouches_for_inputs_a_full_link_read_differently() {
     // A vetoed link with nothing worth storing.
     links.full(30, None, true);
     assert_eq!(links.stored().0, 0);
-    // A rewrite that fails: the cache's directory is read-only.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        links.full(20, Some(parsed(3, true)), false);
-        let cache = links.0.join("cache");
-        let mode = |mode| std::fs::Permissions::from_mode(mode);
-        std::fs::set_permissions(&cache, mode(0o555)).unwrap();
-        links.full(40, Some(parsed(3, true)), false);
-        std::fs::set_permissions(&cache, mode(0o755)).unwrap();
-        assert_ne!(links.stored(), (7, 20));
-    }
+    // A rewrite that fails: a directory occupies the temporary file the
+    // rewrite is written to, which stops root as well as anyone else (a
+    // read-only directory does not stop root). The old cache is disowned.
+    links.full(20, Some(parsed(3, true)), false);
+    assert_eq!(links.stored(), (7, 20));
+    let temporary = links
+        .0
+        .join(format!("cache/out.bald-cache.tmp.{}", std::process::id()));
+    std::fs::create_dir(&temporary).unwrap();
+    links.full(40, Some(parsed(3, true)), false);
+    std::fs::remove_dir(&temporary).unwrap();
+    assert_eq!(links.stored().0, 0);
 }
 
 /// A link whose recording cannot be finished stores no rewrite either: the
