@@ -97,6 +97,27 @@ fn codegen_level(text: &str) -> Result<u8> {
     Ok(level)
 }
 
+/// Read a -z value as wasm-ld does, with a C-style radix prefix: 0x, 0b,
+/// 0o or a leading 0.
+fn auto_radix(text: &str) -> Result<u64> {
+    let prefixed = |p: [&str; 2]| text.strip_prefix(p[0]).or_else(|| text.strip_prefix(p[1]));
+    let (radix, digits) = if let Some(digits) = prefixed(["0x", "0X"]) {
+        (16, digits)
+    } else if let Some(digits) = prefixed(["0b", "0B"]) {
+        (2, digits)
+    } else if let Some(digits) = prefixed(["0o", "0O"]) {
+        (8, digits)
+    } else if text.len() > 1
+        && let Some(digits) = text.strip_prefix('0')
+    {
+        (8, digits)
+    } else {
+        (10, text)
+    };
+    ensure!(!digits.starts_with('+'), "invalid digit found in string");
+    Ok(u64::from_str_radix(digits, radix)?)
+}
+
 fn feature_list(text: &str) -> std::collections::BTreeSet<String> {
     text.split(',')
         .filter(|s| !s.is_empty())
@@ -465,7 +486,7 @@ pub fn parse(
                     continue;
                 }
                 if let Some(size) = v.strip_prefix("stack-size=") {
-                    opts.stack_size = size.parse().context("invalid stack size")?;
+                    opts.stack_size = auto_radix(size).context("invalid stack size")?;
                 } else {
                     unknown_z.push(v.to_owned());
                 }
@@ -662,5 +683,28 @@ mod tests {
         // Without --shared or --pie, inputs are static until -Bdynamic.
         assert_eq!(static_inputs(&["a.o", "-Bdynamic", "b.o"]), [0]);
         assert!(static_inputs(&["b.o", "--shared"]).is_empty());
+    }
+
+    #[test]
+    fn stack_size_takes_a_radix_prefix_like_wasm_ld() {
+        let stack = |value: &str| {
+            parse(&["-z", &format!("stack-size={value}"), "a.o"], false)
+                .map(|parsed| parsed.unwrap().0.stack_size)
+                .ok()
+        };
+        for (value, expected) in [
+            ("65536", Some(65536)),
+            ("0x10000", Some(65536)),
+            ("0X20", Some(32)),
+            ("010", Some(8)),
+            ("0b11", Some(3)),
+            ("0o17", Some(15)),
+            ("0", Some(0)),
+            ("0x", None),
+            ("09", None),
+            ("+5", None),
+        ] {
+            assert_eq!(stack(value), expected, "{value}");
+        }
     }
 }
