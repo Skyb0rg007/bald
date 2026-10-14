@@ -116,6 +116,16 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut synthetic_globals = Vec::new();
     let mut synthetic_global_ids = HashMap::new();
     let mut weak_functions = Vec::new();
+    // Each unresolved function's first signature, and later references
+    // that disagree with it.
+    let mut unresolved_signatures = HashMap::<&str, (u32, (usize, usize))>::new();
+    let mut signature_conflicts = Vec::new();
+    let mut record_signature = |name, ty, r: (usize, usize)| {
+        let &mut (first, first_ref) = unresolved_signatures.entry(name).or_insert((ty, r));
+        if first != ty {
+            signature_conflicts.push((name, first_ref, r));
+        }
+    };
     let mut tag_imports = Vec::<(Import, u32)>::new();
     let mut tag_import_ids = HashMap::new();
     let mut tag_symbols = HashMap::<&str, u32>::new();
@@ -363,7 +373,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         && s.flags & 0x40 == 0) =>
             {
                 warn(s, o);
-                weak_functions.push((*r, type_maps[r.0][o.imports[s.index as usize].ty as usize]));
+                let ty = type_maps[r.0][o.imports[s.index as usize].ty as usize];
+                record_signature(s.name, ty, *r);
+                weak_functions.push((*r, ty));
             }
             (0, _)
                 if dynamic
@@ -392,6 +404,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
                 let import = &o.imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
+                record_signature(s.name, ty, *r);
                 let index = if let Some(&(index, old_ty)) = import_symbols.get(s.name) {
                     ensure!(old_ty == ty, "import signature mismatch for {}", s.name);
                     index
@@ -499,6 +512,16 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 unresolved_errors.insert(format!("undefined symbol: {} (in {})", s.name, o.name));
             }
         }
+    }
+    // As in current wasm-ld, nothing can stand in for a function that code
+    // calls with two signatures and nothing defines, weak or not.
+    for (name, first, other) in signature_conflicts {
+        ensure!(
+            !(called_directly().contains(&first) && called_directly().contains(&other)),
+            "function signature mismatch: {name} (called with different signatures in {} and {})",
+            objects[first.0].name,
+            objects[other.0].name
+        );
     }
     // Such a function has no index of its own; GOT relocations use its
     // GOT.func import.

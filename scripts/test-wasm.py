@@ -4528,6 +4528,31 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
         for flags in (['--export=ugly'], ['--export-if-defined=ugly'], ['--export-all']):
             self.compare([a], flags, '[Object.keys(e).includes("ugly"), e.pretty()]', [False, 7])
 
+    def test_undefined_calls_with_conflicting_signatures(self):
+        # As in current wasm-ld, a function that code calls with two
+        # signatures and nothing defines is an error, weak or not, stubbed or
+        # imported; references that only take its address are not checked,
+        # and a definition turns the mismatch into a trapping call.
+        weak_int = self.obj('conflict_weak_int', '__attribute__((weak)) extern int f(int); int a(void) { return f ? f(1) : 7; }')
+        weak_void = self.obj('conflict_weak_void', '__attribute__((weak)) extern void f(void); int b(void) { if (f) f(); return 8; }')
+        strong_void = self.obj('conflict_void', 'extern void f(void); int b(void) { f(); return 8; }')
+        strong_int = self.obj('conflict_int', 'extern int f(int); int a(void) { return f(1); }')
+        address_int = self.obj('conflict_address_int', '__attribute__((weak)) extern int f(int); void *a(void) { return (void *)f; }')
+        address_void = self.obj('conflict_address_void', '__attribute__((weak)) extern void f(void); void *b(void) { return (void *)f; }')
+        definition = self.obj('conflict_definition', 'int f(int x) { return x + 40; }')
+        for inputs, flags, linked in [
+                ([weak_int, weak_void], [], False),
+                ([weak_int, strong_void], ['--allow-undefined'], False),
+                ([strong_int, strong_void], ['--unresolved-symbols=ignore-all'], False),
+                ([address_int, address_void], [], True),
+                ([weak_int, weak_void, definition], [], True)]:
+            for linker in [BINARY, LLD]:
+                p = run(linker, '--no-entry', '--export=a', '--export=b', *flags, *inputs,
+                        '-o', self.dir/'conflict.wasm', ok=False)
+                self.assertEqual(p.returncode == 0, linked, ([i.name for i in inputs], flags, linker, p.stderr))
+                if not linked:
+                    self.assertIn('function signature mismatch: f', p.stderr, linker)
+
     def test_exports_name_the_stack_pointer_and_table(self):
         # An export can name the non-PIC __stack_pointer, used or not, and
         # __indirect_function_table when the module has a table, as in wasm-ld.
