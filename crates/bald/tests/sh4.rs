@@ -141,10 +141,14 @@ fn shared_libraries_copy_relocations_and_unwinding() {
         // Either linker's library under bald's executable.
         t.expect_in(exe, "gnu", want);
     }
-    // PLT entries are 20 bytes after a 16-byte PLT0, as mold and GNU ld lay
-    // them out.
-    let size = |section: &str| t.section_size("lazy", section);
-    assert_eq!(size(".plt"), 16 + size(".rela.plt") / 12 * 20);
+    // An executable's PLT entries are 20 bytes after a 16-byte PLT0, as mold
+    // lays them out (GNU ld's take 28 bytes each). A PIE's PLT0 takes 20
+    // bytes, to find `.got.plt` relative to itself rather than through r12;
+    // the executable's has no use for those 4 bytes.
+    for (exe, plt0) in [("lazy", 16), ("pie-lazy", 20)] {
+        let size = |section: &str| t.section_size(exe, section);
+        assert_eq!(size(".plt"), plt0 + size(".rela.plt") / 12 * 20, "{exe}");
+    }
     let dynamic = t.readelf(&["-d"], "pie");
     assert!(dynamic.contains("TEXTREL"), "Scrt1.o's pool: {dynamic}");
     let relocations = t.readelf(&["-r"], "pie");

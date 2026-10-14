@@ -17,8 +17,8 @@ pub struct PltLayout<'a> {
     pub dynamic_sec: OutputSectionId,
     pub symbols: &'a [GlobalId],
     pub dynsym_map: &'a DynsymMap,
-    /// `.got`'s address: what SH-4's PIC stubs are relative to, and what
-    /// ppc64's reach `.got.plt` from (the TOC pointer, `.got` + 0x8000).
+    /// `.got`'s address: what ppc64's stubs reach `.got.plt` from (the TOC
+    /// pointer, `.got` + 0x8000).
     pub got_addr: u64,
     /// `-z mark-plt`: each x86-64 JUMP_SLOT's addend names its PLT entry.
     pub mark_plt: bool,
@@ -105,9 +105,9 @@ pub fn write(
         Arch::Sparc64 => write_plt_sparc64(out, symbols, plt, rela_plt),
         Arch::Sh4 | Arch::Sh4Be => {
             write_word(out, arch, got_plt.offset as usize, dynamic_addr);
-            let sections = [plt, got_plt, rela_plt];
+            let tables = [plt, got_plt, rela_plt];
             let big = arch.big_endian();
-            write_plt_sh4(out, symbols, sections, layout.got_addr, pic, big)?;
+            write_plt_sh4(out, symbols, tables, sections.header_size, pic, big)?;
         }
         Arch::M68k => {
             // .got.plt[0] = &.dynamic, as mold and GNU ld write it.
