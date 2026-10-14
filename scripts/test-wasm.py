@@ -36,11 +36,18 @@ for tool in [BINARY, CLANG, LLD, AR, NODE, 'llvm-bcanalyzer', 'llvm-dis', 'llvm-
 LTO_HELPER = Path(os.environ.get('BALD_LTO_ADAPTER', str(Path(BINARY).with_name(
     'bald-lto.dll' if os.name == 'nt' else 'libbald-lto.dylib' if sys.platform == 'darwin' else 'libbald-lto.so'))))
 
-def run(*args, ok=True):
+def is_binary(path):
+    # Links of the binary under test, such as an isolated install, are the
+    # binary too and take BALD_WASM_ARGS.
+    return path == BINARY or (os.path.isabs(path) and os.path.isfile(path) and os.path.samefile(path, BINARY))
+
+
+def run(*args, ok=True, cwd=None, env=None):
     command = [str(a) for a in args]
-    if command[0] == BINARY:
+    if is_binary(command[0]):
         command[1:1] = shlex.split(os.environ.get('BALD_WASM_ARGS', ''))
-    p = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'LLVM_DISABLE_SYMBOLIZATION':'1'})
+    p = subprocess.run(command, capture_output=True, text=True, cwd=cwd,
+                       env={**(os.environ if env is None else env), 'LLVM_DISABLE_SYMBOLIZATION':'1'})
     if ok and p.returncode:
         raise AssertionError(f'{args}:\n{p.stdout}\n{p.stderr}')
     return p
@@ -1777,8 +1784,7 @@ helper:
             self.assertEqual([row[2] for row in rows[1:]],['middle','last'])
             self.assertEqual(self.execute(out,'e.result()'),42)
             # `-` names standard output, not a file.
-            result=subprocess.run([linker,'--no-entry','--export=result','--why-extract=-','--Map=-',entry,archive,'-o',out],
-                                  cwd=self.dir,capture_output=True,text=True,check=True)
+            result=run(linker,'--no-entry','--export=result','--why-extract=-','--Map=-',entry,archive,'-o',out,cwd=self.dir)
             self.assertIn('reference\textracted\tsymbol\n',result.stdout,linker)
             self.assertIn('Addr      Off     Size Out     In      Symbol',result.stdout,linker)
             self.assertFalse((self.dir/'-').exists(),linker)
@@ -3382,8 +3388,12 @@ counter:
         worker=LTO_HELPER
         if not worker.is_file():self.skipTest('requires LLVM resolution worker')
         isolated=self.dir/'isolated';isolated.mkdir()
-        executable=isolated/'bald-wasm'
+        executable=isolated/Path(BINARY).name
         os.link(BINARY,executable)
+        # bald loads LTO libraries through the bald-dynamic host installed
+        # beside it; bald-wasm loads them itself.
+        host=Path(BINARY).with_name('bald-dynamic')
+        if host.is_file():os.link(host,isolated/host.name)
         wrong=isolated/'libbald-lto.so'
         wrong.write_bytes(b'invalid shared library')
         matching=self.dir/'matching';matching.mkdir()
@@ -3393,12 +3403,12 @@ counter:
         out=self.dir/'discovery.wasm'
         env=dict(os.environ,PATH=str(matching)+os.pathsep+os.environ['PATH'])
         env.pop('BALD_LTO_ADAPTER',None)
-        command=[str(executable),'--no-entry','--export=result','--lto-CGO2',str(obj),'-o',str(out)]
-        result=subprocess.run(command,env=env,capture_output=True,text=True)
+        command=[executable,'--no-entry','--export=result','--lto-CGO2',obj,'-o',out]
+        result=run(*command,env=env,ok=False)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(self.execute(out,'e.result()'),42)
         previous=out.read_bytes()
-        result=subprocess.run([*command,'--lto-adapter='+str(wrong)],env=env,capture_output=True,text=True)
+        result=run(*command,'--lto-adapter='+str(wrong),env=env,ok=False)
         self.assertNotEqual(result.returncode,0)
         self.assertIn('cannot load',result.stderr)
         self.assertEqual(out.read_bytes(),previous)
@@ -3483,8 +3493,7 @@ counter:
             root=extracted/quoting
             obj.rename(obj.with_suffix('.saved'))
             try:
-                command=[BINARY,*shlex.split(os.environ.get('BALD_WASM_ARGS','')),'--rsp-quoting='+quoting,'@response.txt']
-                result=subprocess.run(command,cwd=root,capture_output=True,text=True)
+                result=run(BINARY,'--rsp-quoting='+quoting,'@response.txt',cwd=root,ok=False)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(self.execute(root/'reproduced.wasm','e.result()'),42)
             finally:obj.with_suffix('.saved').rename(obj)
