@@ -337,6 +337,7 @@ fn integrate_generated<'link>(
             objects.iter().map(parse_generated).collect::<Result<_>>()?
         };
     kept.splice(generated_at..generated_at, generated);
+    input_context.forget_dependencies(&objects);
     // A relocatable link produces an object, not a program; plugin
     // pass-through libraries have nothing valid to contribute under -r.
     if !libraries.is_empty() && !output_kind.is_relocatable() {

@@ -374,6 +374,17 @@ impl<'a> InputContext<'a> {
         }
     }
 
+    /// Drop `paths` from the dependencies: files a plugin generated during
+    /// the link (GCC's `ltrans` objects), which no build provides and which
+    /// are gone once it ends. GNU ld leaves them out too.
+    pub fn forget_dependencies(&self, paths: &[PathBuf]) {
+        if self.record_dependencies && !paths.is_empty() {
+            self.dependencies
+                .lock_ignoring_poison()
+                .retain(|path| !paths.contains(path));
+        }
+    }
+
     /// Every path opened by this invocation, first occurrence only.
     pub fn dependencies(&self) -> Vec<PathBuf> {
         let mut seen = FxHashSet::default();
