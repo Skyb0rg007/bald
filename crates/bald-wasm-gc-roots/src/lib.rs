@@ -85,6 +85,12 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             linker_names.remove(name);
         }
     }
+    // Current wasm-ld bounds the read-only data outside shared libraries.
+    if !opts.shared {
+        for name in ["__rodata_start", "__rodata_end"] {
+            linker_names.insert(name.to_owned());
+        }
+    }
     // wasm-ld defines a non-PIC __memory_base and __table_base, as data
     // symbols, only for --export-all or an export naming them; a reference
     // to them as globals is synthesized instead (see bald-wasm-imports).

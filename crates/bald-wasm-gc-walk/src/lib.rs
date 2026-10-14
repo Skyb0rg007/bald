@@ -108,11 +108,13 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             }
             let mut dynamic_definition = None;
             // PIC output defines only __dso_handle and __wasm_first_page_end
-            // of the linker's data symbols, and a PIE __data_end too.
+            // of the linker's data symbols, and a PIE __data_end and the
+            // __rodata_* bounds too.
             let export = !(opts.pic()
                 && i == synthetic_object
                 && !(matches!(s.name, "__dso_handle" | "__wasm_first_page_end")
-                    || (s.name == "__data_end" && !opts.shared)))
+                    || (matches!(s.name, "__data_end" | "__rodata_start" | "__rodata_end")
+                        && !opts.shared)))
                 && !s.undefined()
                 && !s.local()
                 && (s.flags & 0x20 != 0

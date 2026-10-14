@@ -69,10 +69,17 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
         let value = if r.0 == synthetic_object {
-            Some(if let Some(section) = section_bounds.get(s.name) {
+            // As in current wasm-ld, __rodata_start and __rodata_end bound
+            // the .rodata segments, or are 0 when there are none.
+            let rodata = matches!(s.name, "__rodata_start" | "__rodata_end");
+            let section = section_bounds.get(s.name).copied();
+            Some(if rodata || section.is_some() {
                 let bounds = data
                     .iter()
-                    .filter(|&&(oi, di)| objects[oi].data_names[di] == *section)
+                    .filter(|&&(oi, di)| match section {
+                        Some(section) => objects[oi].data_names[di] == section,
+                        None => objects[oi].data_names[di].starts_with(".rodata"),
+                    })
                     .map(|&(oi, di)| {
                         if let Some(pool) = strings.pool((oi, di)) {
                             let pool = &strings.pools[pool];
@@ -82,10 +89,11 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
                         let start = data_addrs[oi][di].expect("missing data address");
                         (start, start + objects[oi].data[di].bytes.len() as u64)
                     });
-                if s.name.starts_with("__start_") {
-                    bounds.map(|(start, _)| start).min().unwrap_or(data_start)
+                let empty = if rodata { 0 } else { data_start };
+                if matches!(s.name, "__rodata_start") || s.name.starts_with("__start_") {
+                    bounds.map(|(start, _)| start).min().unwrap_or(empty)
                 } else {
-                    bounds.map(|(_, end)| end).max().unwrap_or(data_start)
+                    bounds.map(|(_, end)| end).max().unwrap_or(empty)
                 }
             } else {
                 linker_value(s.name).expect("unknown linker-defined symbol")

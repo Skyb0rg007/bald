@@ -773,22 +773,50 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             self.assertEqual(table_alignment,0)
             self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[42,42])
 
+    def test_rodata_bounds_cover_read_only_data(self):
+        # As in current wasm-ld, __rodata_start and __rodata_end bound the
+        # .rodata segments, constants and strings but not writable data, and
+        # are both 0 without any; a shared library does not define them.
+        bounds = 'extern const char __rodata_start, __rodata_end; ' \
+                 'unsigned long start(void){return (unsigned long)&__rodata_start;} ' \
+                 'unsigned long end(void){return (unsigned long)&__rodata_end;} '
+        full = self.obj('rodata_full', bounds + 'const int table[5]={1,2,3,4,5}; int data=3; const char *s="hello";'
+                        'const int *t(void){return table;} int *d(void){return &data;} const char *str(void){return s;}')
+        other = self.obj('rodata_other', 'const short other[3]={7,8,9}; const short *o(void){return other;}')
+        empty = self.obj('rodata_empty', bounds + 'int data=3; int *d(void){return &data;}')
+        exports = ['--export=start', '--export=end', '--export=d']
+        for flags in [[], ['--no-merge-data-segments'], ['--no-stack-first']]:
+            for linker in [BINARY, LLD]:
+                out = self.link([full, other], *exports, '--export=t', '--export=str', '--export=o', *flags, linker=linker)
+                start, end, *inside, outside = self.execute(out, '[e.start(), e.end(), e.t(), e.str(), e.o(), e.d()]')
+                self.assertLess(start, end, (flags, linker))
+                for address in inside:
+                    self.assertTrue(start <= address < end, (flags, linker, address))
+                self.assertFalse(start <= outside < end, (flags, linker))
+                out = self.link([empty], *exports, *flags, linker=linker)
+                self.assertEqual(self.execute(out, '[e.start(), e.end()]'), [0, 0], (flags, linker))
+        shared = self.obj('rodata_shared', bounds, '-fPIC')
+        for linker in [BINARY, LLD]:
+            p = run(linker, '--no-entry', '--shared', '--export=start', '--export=end', shared, '-o', self.dir/'rodata.wasm', ok=False)
+            self.assertIn('undefined symbol: __rodata_start', p.stderr, linker)
+
     def test_export_all_exports_what_wasm_ld_defines(self):
         # --export-all exports what current wasm-ld defines: __wasm_call_ctors,
         # __dso_handle, __wasm_first_page_end and an immutable __tls_base
         # everywhere; for non-PIC output also the table it defines, the stack
-        # pointer and __memory_base and __table_base; a PIE exports __data_end
-        # and __wasm_apply_global_relocs too, a shared library neither.
+        # pointer and __memory_base and __table_base; a PIE exports __data_end,
+        # the __rodata_* bounds and __wasm_apply_global_relocs too, a shared
+        # library none of them.
         src='int counter=3; static int helper(int x){return x*2;} int (*fptr)(int)=helper; extern int ext_data; int ext_fn(int); int get(void){return counter+fptr(counter);} int call_ext(int x){return ext_fn(x)+ext_data;}'
         plain=self.obj('export_all_plain',src)
         pic=self.obj('export_all_pic',src,'-fPIC','-fvisibility=default')
         js='console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))).map(e=>e.name+":"+e.kind).sort()))'
         common=['__wasm_call_ctors:function','__dso_handle:global','__wasm_first_page_end:global','__tls_base:global']
         for obj,flags,present,absent in [
-            (plain,[],common+['__indirect_function_table:table','__memory_base:global','__table_base:global','__stack_pointer:global'],[]),
+            (plain,[],common+['__indirect_function_table:table','__memory_base:global','__table_base:global','__stack_pointer:global','__rodata_end:global'],[]),
             (plain,['--import-table'],common+['__memory_base:global','__table_base:global'],['__indirect_function_table:table']),
-            (pic,['--pie'],common+['__data_end:global','__wasm_apply_global_relocs:function'],['__memory_base:global','__stack_pointer:global']),
-            (pic,['--shared'],common,['__data_end:global','__memory_base:global']),
+            (pic,['--pie'],common+['__data_end:global','__rodata_start:global','__wasm_apply_global_relocs:function'],['__memory_base:global','__stack_pointer:global']),
+            (pic,['--shared'],common,['__data_end:global','__rodata_start:global','__memory_base:global']),
         ]:
             names={}
             for linker in [BINARY,LLD]:
@@ -796,7 +824,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                 names[linker]=json.loads(run(NODE,'-e',js,out).stdout)
             for name in present:self.assertIn(name,names[BINARY],flags)
             for name in absent:self.assertNotIn(name,names[BINARY],flags)
-            pending=lambda names:[n for n in names if not n.startswith(('__rodata_','__wasm_apply_data_relocs'))]
+            pending=lambda names:[n for n in names if not n.startswith('__wasm_apply_data_relocs')]
             self.assertEqual(pending(names[BINARY]),pending(names[LLD]),flags)
 
     def test_shared_table_leaves_out_functions_the_loader_serves(self):
