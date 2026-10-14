@@ -11,6 +11,7 @@ bald-error = { path = "../bald-error" }
 bald-output-io = { path = "../bald-output-io" }
 bald-reproduce = { path = "../bald-reproduce" }
 bald-timing = { path = "../bald-timing" }
+rustc-hash.workspace = true
 
 [lints]
 workspace = true

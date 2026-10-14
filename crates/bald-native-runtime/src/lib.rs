@@ -83,6 +83,9 @@ fn run(
         parsed.common.fork = false;
         parsed.common.quick_exit = false;
     }
+    // The output as the command line names it, which `redirect` may point
+    // elsewhere: what a build's rules, and so `--dependency-file`, call it.
+    let named_output = parsed.common.output.clone();
     let redirect = bald_special_output::redirect(&mut parsed.common.output);
     let worker_environment = bald_env::workers();
     if worker_environment.invalid() {
@@ -518,6 +521,7 @@ fn run(
                 &diagnostics,
                 &output_transaction,
                 &parsed,
+                &named_output,
                 argv,
                 &dependencies,
                 timer.samples(),
@@ -629,6 +633,7 @@ fn complete_link(
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
     args: &Args<'_>,
+    named_output: &std::path::Path,
     argv: &[&str],
     dependencies: &[std::path::PathBuf],
     phases: &[bald_timing::PhaseSample],
@@ -652,8 +657,9 @@ fn complete_link(
     if let Some(path) = &args.common.dependency_file {
         bald_driver_reports::write_dependency_file(
             path,
-            &args.common.output,
+            named_output,
             dependencies,
+            &args.common.aux_files,
             output_transaction,
         )
         .with_kind(ErrorKind::Environment)?;

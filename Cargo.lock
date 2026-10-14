@@ -683,6 +683,7 @@ dependencies = [
  "bald-output-io",
  "bald-reproduce",
  "bald-timing",
+ "rustc-hash",
 ]
 
 [[package]]

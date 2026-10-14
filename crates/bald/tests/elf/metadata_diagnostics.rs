@@ -623,6 +623,44 @@ fn dependency_file_lists_every_input_the_link_opened() {
     }
 }
 
+/// The `--dependency-file` rule lists the scripts the link read, and names
+/// the output as the command line does: through a symbolic link, or
+/// `/dev/null`, not the file or temporary the link wrote instead.
+#[test]
+fn dependency_file_lists_scripts_and_names_the_output_as_given() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("dmain.c", "int main(void){return 0;}\n", &[]);
+    let script = write_file(&t, "marker.ld", "marker = 1;\n");
+    std::fs::write(t.path("real"), b"").unwrap();
+    let link = t.path("link");
+    std::os::unix::fs::symlink(t.path("real"), &link).unwrap();
+    for output in [link.as_path(), Path::new("/dev/null")] {
+        let dep = t.path("out.d");
+        let out = Command::new(bald_test_support_base::bald_executable())
+            .arg("-o")
+            .arg(output)
+            .args(["-e", "main", "-T"])
+            .arg(&script)
+            .arg(format!("--dependency-file={}", dep.display()))
+            .args(&t.objects)
+            .output()
+            .unwrap();
+        assert_success(&out);
+        let text = std::fs::read_to_string(&dep).unwrap();
+        assert!(
+            text.starts_with(&format!("{}: \\\n", output.display())),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("\n{}:\n", script.display())),
+            "{text}"
+        );
+    }
+}
+
 /// `--why-live`: after garbage collection, the chain of references that kept
 /// a symbol. The inverse of `--print-gc-sections`, and the question a build
 /// trying to shrink an image actually asks.

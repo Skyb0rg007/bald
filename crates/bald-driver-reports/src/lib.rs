@@ -94,21 +94,30 @@ pub fn write_side_reports(
 /// Write the `--dependency-file` make rule: the output depends on every
 /// input, and every input depends on nothing — the empty rules are what
 /// keep `make` from failing when a header, object or library is deleted.
+/// `output` is the path the command line named, which the build's own rule
+/// names. The inputs include the files the argument parser read itself
+/// (`aux_files`: linker scripts, version scripts, symbol lists), as GNU ld
+/// and lld list them: an edit to one must relink too.
 pub fn write_dependency_file(
     path: &std::path::Path,
     output: &std::path::Path,
     dependencies: &[std::path::PathBuf],
+    aux_files: &[std::path::PathBuf],
     output_transaction: &bald_output_io::OutputTransaction,
 ) -> AnyResult<()> {
     use std::fmt::Write as _;
     let escape = |p: &std::path::Path| make_escape(&p.to_string_lossy());
-    let mut text = String::with_capacity(64 * (dependencies.len() + 1));
+    let mut seen = rustc_hash::FxHashSet::default();
+    let all: Vec<&std::path::PathBuf> = (dependencies.iter().chain(aux_files))
+        .filter(|dep| seen.insert(*dep))
+        .collect();
+    let mut text = String::with_capacity(64 * (all.len() + 1));
     let _ = write!(text, "{}:", escape(output));
-    for dep in dependencies {
+    for dep in &all {
         let _ = write!(text, " \\\n  {}", escape(dep));
     }
     text.push('\n');
-    for dep in dependencies {
+    for dep in &all {
         let _ = write!(text, "\n{}:\n", escape(dep));
     }
     bald_output_io::write_artifact(path, text.as_bytes(), output_transaction)
