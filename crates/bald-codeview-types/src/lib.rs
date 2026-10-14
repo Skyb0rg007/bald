@@ -513,6 +513,8 @@ pub struct Merged {
     pub maps: Vec<Map>,
     pub types: Records,
     pub ids: Records,
+    /// Modules whose compiler PDB cannot be used, and why: they have no debug information.
+    pub unusable: Vec<(usize, String)>,
 }
 
 pub fn merge_records(

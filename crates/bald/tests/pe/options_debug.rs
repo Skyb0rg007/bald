@@ -299,6 +299,98 @@ fn msvc_type_server_pdb_survives_archive_relocation() {
     assert!(!run_err(&mut linker).contains("null-link"));
 }
 
+/// An object naming a compiler PDB (LF_TYPESERVER2) takes its types from it.
+/// When that PDB is missing or of another build, the object links without
+/// its debug information and a warning, as lld-link and link.exe (LNK4099)
+/// link it: prebuilt libraries routinely come without their `vc140.pdb`.
+#[test]
+fn unusable_type_server_pdbs_drop_only_that_objects_debug_info() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    // A PDB to serve types: a struct `ServerValue`.
+    let server_object = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "server.c",
+        "struct ServerValue { int number; double weight; };\n\
+         struct ServerValue served;\nint server_entry(void) { return 0; }\n",
+        &["-g", "-gcodeview"],
+    );
+    let link_server = |pdb: &str| {
+        run(Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "/entry:server_entry", "/subsystem:console"])
+            .args(["/nodefaultlib", "/debug"])
+            .arg(format!("/out:{}", t.path(&format!("{pdb}.exe")).display()))
+            .arg(format!("/pdb:{}", t.path(&format!("{pdb}.pdb")).display()))
+            .arg(&server_object));
+    };
+    link_server("server");
+    let server = fs::read(t.path("server.pdb")).unwrap();
+    let guid = &pdb_stream(&server, 1)[12..28].to_vec();
+    let types = pdbutil(&["dump", "-types"], &t.path("server.pdb"));
+    let index = types
+        .lines()
+        .find(|line| line.contains("LF_STRUCTURE") && line.contains("`ServerValue`"))
+        .and_then(|line| line.trim().split(' ').next())
+        .unwrap();
+    // The full definition follows its forward reference.
+    let index = u32::from_str_radix(&index[2..], 16).unwrap() + 2;
+    let guid: Vec<String> = guid.iter().map(|b| format!("0x{b:02x}")).collect();
+    let user = t.cc(
+        "user.s",
+        &format!(
+            ".text\n.globl entry\nentry:\nmovl $42, %eax\nret\n\
+             .section .debug$T,\"dr\"\n.long 4\n.short ts_end-ts\nts:\n.short 0x1515\n\
+             .byte {}\n.long 1\n.asciz \"server.pdb\"\n.p2align 2, 0xf1\nts_end:\n\
+             .section .debug$S,\"dr\"\n.long 4, 0xf1, syms_end-syms\nsyms:\n\
+             .short udt_end-udt\nudt:\n.short 0x1108\n.long {index:#x}\n\
+             .asciz \"ServerAlias\"\n.p2align 2, 0\nudt_end:\nsyms_end:\n",
+            guid.join(",")
+        ),
+    );
+    let link = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        command
+            .args(["--no-fork", "/entry:entry", "/subsystem:console"])
+            .args(["/nodefaultlib", "/debug"])
+            .arg(format!("/out:{}", t.path("user.exe").display()))
+            .arg(format!("/pdb:{}", t.path("user.pdb").display()))
+            .arg(&user);
+        link_log(&mut command)
+    };
+    let symbols = || {
+        pdbutil(
+            &["dump", "-types", "-globals", "-publics"],
+            &t.path("user.pdb"),
+        )
+    };
+    assert!(!link().contains("LNK4099"));
+    let text = symbols();
+    assert!(
+        text.contains("`ServerAlias`") && text.contains("number"),
+        "{text}"
+    );
+    // Of another build: another GUID.
+    let guid = pdb_stream(&server, 1)[12..28].to_vec();
+    let at = server.windows(16).position(|w| w == guid).unwrap();
+    let mut other = server.clone();
+    other[at] ^= 1;
+    fs::write(t.path("server.pdb"), other).unwrap();
+    for missing in [false, true] {
+        if missing {
+            fs::remove_file(t.path("server.pdb")).unwrap();
+        }
+        let warnings = link();
+        assert!(warnings.contains("cannot use debug info for"), "{warnings}");
+        assert!(warnings.contains("LNK4099"), "{warnings}");
+        let text = symbols();
+        assert!(!text.contains("ServerAlias"), "{text}");
+        assert!(text.contains("`entry`"), "{text}");
+    }
+}
+
 /// PE links must populate the shared profiler, including when --stats is off.
 #[test]
 fn pe_time_trace_contains_link_phases() {

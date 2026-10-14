@@ -64,10 +64,13 @@ pub struct Written {
     pub reference_bytes: Vec<usize>,
     /// For an incremental link, its use-count tables (`bald_pdb_uses`).
     pub uses: Option<[Vec<u8>; 2]>,
+    /// lld-link's LNK4099 warnings: modules linked without their debug
+    /// information, whose compiler PDB could not be used.
+    pub warnings: Vec<String>,
 }
 
 /// Build a PDB in memory with default options.
-fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result<Vec<u8>> {
+fn build_pdb(guid: [u8; 16], machine: u16, modules: &mut [Module<'_>]) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     write_pdb_with_prepared_types_timed(
         guid,
@@ -91,7 +94,7 @@ fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result<Vec
 pub fn write_pdb_with_prepared_types_timed(
     guid: [u8; 16],
     machine: u16,
-    modules: &[Module<'_>],
+    modules: &mut [Module<'_>],
     image: &[u8],
     contributions: &[Contribution],
     options: BuildOptions<'_>,
@@ -111,7 +114,7 @@ pub fn write_pdb_with_prepared_types_timed(
                 && prepared
                     .sources
                     .iter()
-                    .zip(modules)
+                    .zip(modules.iter())
                     .all(|(source, module)| {
                         source.name == module.name
                             && source.types.len() == module.types.len()
@@ -123,6 +126,19 @@ pub fn write_pdb_with_prepared_types_timed(
     } else {
         types::merge_timed(modules, options.type_server_dir, phase)?
     };
+    // A module whose compiler PDB is missing, unreadable or of another
+    // build keeps its public symbols and contributions, as in lld-link,
+    // but none of its debug information, whose indices name that PDB.
+    let mut warnings = Vec::new();
+    for (index, why) in &merged.unusable {
+        let module = &mut modules[*index];
+        warnings.push(format!(
+            "cannot use debug info for `{}` [LNK4099]: {why}",
+            module.name
+        ));
+        module.drop_debug_info();
+    }
+    let modules = &*modules;
     let incremental = options.incremental_inputs.map_or_else(Vec::new, |inputs| {
         bald_pdb_incremental_state::state::record(modules, &merged, inputs)
     });
@@ -315,6 +331,7 @@ pub fn write_pdb_with_prepared_types_timed(
         incremental,
         reference_bytes,
         uses,
+        warnings,
     })
 }
 
@@ -628,7 +645,7 @@ pub fn fuzz_decoders(data: &[u8]) {
 
     static MINIMAL: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let mut mutated = MINIMAL
-        .get_or_init(|| build_pdb([0x5a; 16], 0x8664, &[]).expect("empty PDB"))
+        .get_or_init(|| build_pdb([0x5a; 16], 0x8664, &mut []).expect("empty PDB"))
         .clone();
     for mutation in data.as_chunks::<3>().0 {
         let offset = usize::from(u16::from_le_bytes([mutation[0], mutation[1]])) % mutated.len();
@@ -695,7 +712,7 @@ mod tests {
                 types: &types,
             },
         ];
-        let write = |modules: &[Module<'_>], options: BuildOptions<'_>| {
+        let write = |modules: &mut [Module<'_>], options: BuildOptions<'_>| {
             let mut bytes = Vec::new();
             write_pdb_with_prepared_types_timed(
                 [0x5a; 16],
@@ -714,20 +731,20 @@ mod tests {
             Ok::<_, anyhow::Error>(bytes)
         };
         assert_eq!(
-            write(&modules, BuildOptions::default()).unwrap(),
-            build_pdb([0x5a; 16], 0x8664, &modules).unwrap(),
+            write(&mut modules, BuildOptions::default()).unwrap(),
+            build_pdb([0x5a; 16], 0x8664, &mut modules).unwrap(),
         );
-        assert!(write(&modules[..1], BuildOptions::default()).is_err());
+        assert!(write(&mut modules[..1], BuildOptions::default()).is_err());
         modules.swap(0, 1);
-        assert!(write(&modules, BuildOptions::default()).is_err());
+        assert!(write(&mut modules, BuildOptions::default()).is_err());
         modules.swap(0, 1);
         let other_storage = types.to_vec();
         modules[0].types = &other_storage;
-        assert!(write(&modules, BuildOptions::default()).is_err());
+        assert!(write(&mut modules, BuildOptions::default()).is_err());
         modules[0].types = &types;
         assert!(
             write(
-                &modules,
+                &mut modules,
                 BuildOptions {
                     type_server_dir: Some(std::path::Path::new("different")),
                     ..BuildOptions::default()
@@ -812,7 +829,7 @@ mod tests {
 
     #[test]
     fn empty_pdb_is_a_block_aligned_msf_file() {
-        let pdb = build_pdb([0x5a; 16], 0x8664, &[]).expect("empty PDB");
+        let pdb = build_pdb([0x5a; 16], 0x8664, &mut []).expect("empty PDB");
         assert!(pdb.starts_with(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0"));
         assert!(pdb.len().is_multiple_of(BLOCK));
         assert_eq!(
@@ -846,7 +863,7 @@ mod tests {
         };
         // lld-link's S_PUB32 holds the name's first 65265 bytes: a record of
         // 0xFF00 bytes, its length field 0xFEFE.
-        let pdb = build_pdb([0; 16], 0x8664, &[module]).unwrap();
+        let pdb = build_pdb([0; 16], 0x8664, &mut [module]).unwrap();
         let record = [0xfe, 0xfe, 0x0e, 0x11, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0];
         let at = pdb.windows(14).position(|w| w == record).unwrap();
         assert!(pdb[at + 14..at + 14 + 65265].iter().all(|&b| b == b'x'));
@@ -870,7 +887,7 @@ mod tests {
             checksum_names: vec![(1, "source.c".to_string())],
             sources: vec!["source.c".to_string()],
         };
-        let error = build_pdb([0; 16], 0x8664, &[module]).unwrap_err();
+        let error = build_pdb([0; 16], 0x8664, &mut [module]).unwrap_err();
         assert!(
             format!("{error:#}").contains("bad checksum-name patch"),
             "{error}"
@@ -894,7 +911,7 @@ mod tests {
             checksum_names: vec![(usize::MAX, "source.c".to_string())],
             sources: vec!["source.c".to_string()],
         };
-        let error = build_pdb([0; 16], 0x8664, &[module]).unwrap_err();
+        let error = build_pdb([0; 16], 0x8664, &mut [module]).unwrap_err();
         assert!(
             format!("{error:#}").contains("bad checksum-name patch"),
             "{error}"

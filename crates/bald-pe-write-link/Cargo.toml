@@ -9,6 +9,7 @@ bald-pe-coff-symtab = { path = "../bald-pe-coff-symtab" }
 rustc-hash.workspace = true
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-incr-record = { path = "../bald-pe-incr-record" }
+bald-pe-section-discovery = { path = "../bald-pe-section-discovery" }
 bald-pe-section-plan = { path = "../bald-pe-section-plan" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-pdb-model = { path = "../bald-pdb-model" }

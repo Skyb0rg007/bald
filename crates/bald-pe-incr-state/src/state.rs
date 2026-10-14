@@ -194,6 +194,10 @@ pub struct State {
     pub vacated: Vec<(u64, u32, u64, u64)>,
     /// Where `tail` starts in the encoded state (set by `decode`).
     pub rest_at: usize,
+    /// Sorted: the COMDATs whose old copies in the image stand for another
+    /// object's since their objects stopped providing them, each with the
+    /// object found to provide it.
+    pub stand_ins: Vec<(u128, u32)>,
 }
 
 fn put_names(out: &mut Vec<u8>, names: &[(u128, Resolved)]) {
@@ -578,6 +582,11 @@ impl State {
         for group in &self.groups {
             blob(&mut out, group);
         }
+        put(&mut out, self.stand_ins.len());
+        for (key, object) in &self.stand_ins {
+            out.extend_from_slice(&key.to_le_bytes());
+            out.extend_from_slice(&object.to_le_bytes());
+        }
         out
     }
 
@@ -718,6 +727,13 @@ impl State {
         for _ in 0..c.count(8)? {
             groups.push(c.blob()?.to_vec());
         }
+        let mut stand_ins = Vec::new();
+        for _ in 0..c.count(20)? {
+            stand_ins.push((
+                u128::from_le_bytes(c.array::<16>()?),
+                u32::from_le_bytes(c.array::<4>()?),
+            ));
+        }
         c.is_done().then_some(State {
             machine,
             image_base,
@@ -743,6 +759,7 @@ impl State {
             moved: Default::default(),
             vacated: Vec::new(),
             rest_at,
+            stand_ins,
         })
     }
 }
@@ -832,6 +849,7 @@ mod tests {
             referencer_objects: vec![3],
             in_patch: Default::default(),
             rest_at: 0,
+            stand_ins: vec![(7, 1)],
         };
         let encoded = state.encode();
         let mut decoded = State::decode(&encoded).unwrap();

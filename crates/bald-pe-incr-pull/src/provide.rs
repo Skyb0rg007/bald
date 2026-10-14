@@ -1,24 +1,88 @@
-//! Whether another object still provides a COMDAT a changed object gave up.
-//! The patch keeps the old copy in place for it (`place`), which only
-//! stands for that other object's; with no other copy, a full link leaves
-//! the name undefined.
+//! The COMDAT copies a patch keeps in place for other objects' (`place`
+//! keeps the old copy of a shared COMDAT its object stopped providing): each
+//! stands for the copy of an object the patch leaves alone, which a full
+//! link would select. With no such object, a full link leaves the name
+//! undefined; when a changed object provides one, its copy may differ.
 use bald_coff::CoffObject;
-use bald_pe_incr_state::state::State;
+use bald_pe_incr_state::state::{Pinned, State};
 use rustc_hash::FxHashSet;
 
 use crate::defined_keys;
 
-/// Whether an object other than those giving `key` up defines it: one of
-/// the patch's own, or one the patch leaves alone, read from its input.
-pub fn provided(state: &State, objects: &[(usize, CoffObject<'_>)], key: u128) -> bool {
-    if objects.iter().any(|(_, o)| defined_keys(o).contains(&key)) {
-        return true;
+/// Check the image's stand-in copies (`State::stand_ins`) against the
+/// changed objects, and record the ones `given_up` (`crate::given_up`'s
+/// COMDATs) adds.
+pub fn stand_ins(
+    state: &mut State,
+    objects: &[(usize, CoffObject<'_>)],
+    given_up: &[Pinned],
+) -> Result<(), String> {
+    let defined: Vec<(usize, FxHashSet<u128>)> = objects
+        .iter()
+        .map(|(index, object)| (*index, defined_keys(object)))
+        .collect();
+    let owns = |index: usize, key: u128| {
+        state.objects[index]
+            .detail
+            .as_ref()
+            .is_some_and(|detail| detail.pinned.iter().any(|pin| pin.key == key))
+    };
+    let new_copy = |key: u128, owner: bool| {
+        defined
+            .iter()
+            .any(|(index, keys)| keys.contains(&key) && (owner || !owns(*index, key)))
+    };
+    let changed_copy =
+        "a changed object provides a COMDAT whose copy in the image stands for another object's";
+    let mut kept = Vec::new();
+    for &(key, provider) in &state.stand_ins {
+        // Its owner provides it again, and lays it out as its own.
+        if defined
+            .iter()
+            .any(|(index, keys)| keys.contains(&key) && owns(*index, key))
+        {
+            continue;
+        }
+        if new_copy(key, false) {
+            return Err(changed_copy.into());
+        }
+        let provider = if state.in_patch.contains(&(provider as usize)) {
+            provider_of(state, key).ok_or(
+                "no other object provides a COMDAT whose copy in the image stood for its own",
+            )?
+        } else {
+            provider as usize
+        };
+        kept.push((key, provider as u32));
     }
+    for pin in given_up {
+        if new_copy(pin.key, true) {
+            return Err(changed_copy.into());
+        }
+        let provider = provider_of(state, pin.key).ok_or_else(|| {
+            format!(
+                "a changed object gives up the COMDAT it had at {:#x}, which something else uses and no other object provides",
+                pin.rva
+            )
+        })?;
+        kept.push((pin.key, provider as u32));
+    }
+    kept.sort_unstable();
+    kept.dedup_by_key(|entry| entry.0);
+    state.stand_ins = kept;
+    Ok(())
+}
+
+/// An object the patch leaves alone that defines `key`, read from its
+/// input: the name's recorded referrers first, which usually hold a copy.
+fn provider_of(state: &State, key: u128) -> Option<usize> {
     let others = |index: &usize| !state.in_patch.contains(index);
-    // The objects that refer to the name usually hold a copy themselves.
     let referrers: Vec<usize> = referrers(state, key).into_iter().filter(others).collect();
-    if referrers.iter().any(|&index| defines(state, &[index], key)) {
-        return true;
+    if let Some(&index) = referrers
+        .iter()
+        .find(|&&index| defines(state, &[index], key).is_some())
+    {
+        return Some(index);
     }
     let rest: Vec<usize> = (0..state.objects.len())
         .filter(others)
@@ -60,13 +124,13 @@ fn referrers(state: &State, key: u128) -> Vec<usize> {
     out
 }
 
-/// Whether any of the objects defines `key`, each archive read once. An
+/// The first of the objects that defines `key`, each archive read once. An
 /// input that cannot be read counts as not defining it.
-fn defines(state: &State, indexes: &[usize], key: u128) -> bool {
+fn defines(state: &State, indexes: &[usize], key: u128) -> Option<usize> {
     let has = |name: &str, data: &[u8]| {
         CoffObject::parse(name.to_owned(), data).is_ok_and(|o| defined_keys(&o).contains(&key))
     };
-    let mut members: Vec<(&str, FxHashSet<&str>)> = Vec::new();
+    let mut members: Vec<(&str, Vec<(&str, usize)>)> = Vec::new();
     for &index in indexes {
         let name = state.objects[index].name.as_str();
         let archive = state.archives.iter().find_map(|(path, _)| {
@@ -77,35 +141,31 @@ fn defines(state: &State, indexes: &[usize], key: u128) -> bool {
         });
         match archive {
             Some((path, member)) => match members.iter_mut().find(|(p, _)| *p == path) {
-                Some((_, wanted)) => {
-                    wanted.insert(member);
-                }
-                None => members.push((path, FxHashSet::from_iter([member]))),
+                Some((_, wanted)) => wanted.push((member, index)),
+                None => members.push((path, vec![(member, index)])),
             },
             None if name.starts_with('<') => {}
             None => {
                 if map(name).is_some_and(|data| has(name, &data)) {
-                    return true;
+                    return Some(index);
                 }
             }
         }
     }
-    members.into_iter().any(|(path, wanted)| {
-        let Some(data) = map(path) else {
-            return false;
-        };
-        let Ok(archive) = bald_coff_archive::Archive::parse(&data) else {
-            return false;
-        };
+    members.into_iter().find_map(|(path, wanted)| {
+        let data = map(path)?;
+        let archive = bald_coff_archive::Archive::parse(&data).ok()?;
         archive
             .members
             .iter()
             .zip(&archive.names)
-            .any(|((_, member), name)| match member {
-                bald_coff_archive::Member::Coff(body) => {
-                    wanted.contains(name.as_ref()) && has(name, body)
-                }
-                _ => false,
+            .find_map(|((_, member), name)| match member {
+                bald_coff_archive::Member::Coff(body) => wanted
+                    .iter()
+                    .find(|(wanted, _)| *wanted == name.as_ref())
+                    .filter(|_| has(name, body))
+                    .map(|&(_, index)| index),
+                _ => None,
             })
     })
 }

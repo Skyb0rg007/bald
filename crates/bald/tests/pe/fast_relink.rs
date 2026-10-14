@@ -2677,6 +2677,35 @@ fn comdats_no_other_object_provides_link_in_full() {
     );
 }
 
+/// The old copy a patch keeps stands for the copy of the object that still
+/// provides the COMDAT. Once that object changes, its copy may differ (a
+/// header's inline variable changed, and only the objects defining it were
+/// rebuilt), so the next patch links in full.
+#[test]
+fn comdat_stand_ins_follow_their_providers() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let a = |body: &str| t.cc("a.c", body);
+    let b = |body: &str| t.cc("b.c", body);
+    let objects = [
+        t.cc(
+            "entry.c",
+            "extern int v;int fa(void);int fb(void);int entry(void){return v+fa()+fb();}",
+        ),
+        a("__declspec(selectany) int v=40;int fa(void){return 1;}"),
+        b("__declspec(selectany) int v=40;int fb(void){return 1;}"),
+    ];
+    let refs: Vec<&Path> = objects.iter().map(PathBuf::as_path).collect();
+    link_nopdb(&t, &refs);
+    a("int fa(void){return 1;}");
+    assert_patched(&link_nopdb(&t, &refs), "a's copy standing for b's");
+    b("__declspec(selectany) int v=41;int fb(void){return 1;}");
+    assert_full(&link_nopdb(&t, &refs), "b's copy changing");
+    assert_exit(&t, 43);
+}
+
 /// With function sections, an object's empty `.text` shares its address
 /// with the first function's COMDAT; one that never has duplicates moves
 /// like a plain definition when an archive member takes the name over.

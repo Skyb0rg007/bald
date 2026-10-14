@@ -91,7 +91,14 @@ mod tests {
             module(modules[0].name.clone(), &a),
             module(modules[0].name.clone(), &future),
         ];
-        assert!(format!("{:#}", types::merge(&bad, None).err().unwrap()).contains("age"));
+        // A PDB that does not match leaves its module without types (lld-link's
+        // LNK4099), and the reason.
+        let merged = types::merge(&bad, None).unwrap();
+        assert_eq!(merged.unusable.len(), 1);
+        assert_eq!(merged.unusable[0].0, 1);
+        assert!(merged.unusable[0].1.contains("age"));
+        assert!(merged.maps[1].remap(FIRST, Space::Type).is_err());
+        assert_eq!(merged.maps[0].remap(FIRST, Space::Type).unwrap(), FIRST);
         let wrong = Dependency {
             guid: [0xcd; 16],
             age: 1,

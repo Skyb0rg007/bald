@@ -21,7 +21,6 @@ use bald_pe_write_symbols::{imports, symbols};
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
 pub struct Prepared<'a> {
-    /// What preparing reports and continues past (`/FORCE:MULTIPLE`).
     pub warnings: Vec<String>,
     pub runtime_pseudo_reloc: Option<(OutputSectionId, u64, u64)>,
     pub comdats: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
@@ -71,10 +70,7 @@ pub struct PrepareOptions<'a> {
     pub gc_entry: Option<&'a str>,
     pub icf: bald_pe_write_plan::IcfMode,
     pub call_graph: bald_pe_section_plan::CallGraphOptions<'a>,
-    pub guard_cf: bool,
-    /// `/FORCE:MULTIPLE` or GNU `--allow-multiple-definition`: COMDAT
-    /// duplicates keep the first copy.
-    pub force_multiple: bool,
+    pub discovery: bald_pe_section_discovery::DiscoveryOptions,
     pub delay_load: &'a [String],
     pub validation: ValidationOptions,
     pub exports: bald_pe_write_exports::ExportOptions<'a>,
@@ -136,7 +132,7 @@ pub fn prepare_timed<'a>(
 ) -> Result<Prepared<'a>> {
     let (file_align, sect_align, arm64, mut thunk_size) =
         validate_options(objects, source_imports, opts.validation)?;
-    if opts.guard_cf {
+    if opts.discovery.guard_cf {
         thunk_size = 16;
     }
     let i386 = opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
@@ -158,11 +154,7 @@ pub fn prepare_timed<'a>(
             export_all: opts.exports.all_symbols,
             filter: opts.exports.filter,
         },
-        bald_pe_section_discovery::DiscoveryOptions {
-            guard_cf: opts.guard_cf,
-            lld_link: opts.exports.stdcall.msvc,
-            force_multiple: opts.force_multiple,
-        },
+        opts.discovery,
         opts.slotted,
         opts.call_graph,
         phase,

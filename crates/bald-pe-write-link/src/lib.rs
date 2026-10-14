@@ -110,8 +110,12 @@ fn link_output<'a>(
             named: &opts.call_graph_order,
             order: &opts.order,
         },
-        guard_cf: opts.guard_cf,
-        force_multiple: opts.force_multiple || opts.allow_multiple_definition,
+        discovery: bald_pe_section_discovery::DiscoveryOptions {
+            guard_cf: opts.guard_cf,
+            lld_link: opts.stdcall.msvc,
+            force_multiple: opts.force_multiple || opts.allow_multiple_definition,
+            warn_multiple: opts.force_multiple,
+        },
         delay_load: &opts.delay_load,
         validation: bald_pe_write_plan::ValidationOptions {
             machine: opts.machine,
@@ -202,11 +206,6 @@ fn link_output<'a>(
     let image_layout = layout::place_sections(&mut prepared)?;
     let mut symbols = symbols::resolve(objects, opts, &prepared)?;
     let mut warnings = std::mem::take(&mut prepared.warnings);
-    // GNU --allow-multiple-definition keeps first copies silently, as GNU
-    // ld does; only /FORCE:MULTIPLE reports them.
-    if !opts.force_multiple {
-        warnings.clear();
-    }
     warnings.append(&mut symbols.warnings);
     phase("pe-symbol-resolve");
     let import_addresses = symbols::import_addresses(&prepared);
@@ -534,7 +533,7 @@ fn link_output<'a>(
         exports,
         map,
         base_relocations: base_file,
-        warnings,
+        warnings: [warnings, pdb.warnings].concat(),
     })
 }
 

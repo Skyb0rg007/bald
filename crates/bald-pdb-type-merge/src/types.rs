@@ -79,6 +79,7 @@ fn merge_sequential(
     // Microsoft CRT PDBs use a sentinel GUID, so identity alone is not a cache
     // key. Retain the resolved path and validate every dependency's GUID/age.
     let mut servers: FxHashMap<PathBuf, ([u8; 16], u32, Map)> = FxHashMap::default();
+    let mut unusable = Vec::new();
     for index in plan.order(modules.len()) {
         let module = &modules[index];
         let result = (|| -> Result<Map> {
@@ -90,23 +91,31 @@ fn merge_sequential(
                 "unsupported CodeView type signature"
             );
             if let Some(dependency) = Dependency::parse(module.types)? {
-                let path = dependency.resolve(module.name, output_dir)?;
-                if let Some((guid, age, map)) = servers.get(&path) {
-                    dependency.validate(*guid, *age)?;
-                    return Ok(map.clone());
-                }
-                let server = Server::load(&path)?;
-                dependency.validate(server.guid, server.age)?;
-                let mut references = Vec::new();
-                let records = server.parse_records(&mut references)?;
-                let start = server.types.len();
-                let values = merge_records(&records, &references, Some(start), &mut tpi, &mut ipi)?;
-                let map = Map {
-                    records: values.into(),
-                    id_start: Some(start),
-                };
-                servers.insert(path, (server.guid, server.age, map.clone()));
-                return Ok(map);
+                let map = (|| -> Result<Map> {
+                    let path = dependency.resolve(module.name, output_dir)?;
+                    if let Some((guid, age, map)) = servers.get(&path) {
+                        dependency.validate(*guid, *age)?;
+                        return Ok(map.clone());
+                    }
+                    let server = Server::load(&path)?;
+                    dependency.validate(server.guid, server.age)?;
+                    let mut references = Vec::new();
+                    let records = server.parse_records(&mut references)?;
+                    let start = server.types.len();
+                    let values =
+                        merge_records(&records, &references, Some(start), &mut tpi, &mut ipi)?;
+                    let map = Map {
+                        records: values.into(),
+                        id_start: Some(start),
+                    };
+                    servers.insert(path, (server.guid, server.age, map.clone()));
+                    Ok(map)
+                })();
+                // As lld-link and link.exe (LNK4099), link it without.
+                return Ok(map.unwrap_or_else(|error| {
+                    unusable.push((index, format!("{}: {error:#}", dependency.name)));
+                    Map::default()
+                }));
             }
             let (raw, prefix) = plan.input(index, module.types, &maps)?;
             let mut references = Vec::new();
@@ -148,9 +157,11 @@ fn merge_sequential(
         .with_context(|| format!("{}: merging CodeView types", module.name))?;
         maps[index] = result;
     }
+    unusable.sort_unstable();
     Ok(Merged {
         maps,
         types: tpi.records,
         ids: ipi.records,
+        unusable,
     })
 }
