@@ -2,7 +2,8 @@
 //! real lld-link where it is installed.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_lld::{Flavor, reference_lld};
+use bald_test_support_base::fs::make_file_link;
+use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 use bald_test_support_pe::pe::{
     P, assert_ok, assert_runs_42, bald, bald_as_lld_link, contains_bytes, file_has_u64, has,
     header_field, hex, pe_has_section, pe_section_bytes, readobj, run, run_err, stderr, tools,
@@ -691,25 +692,12 @@ fn pdb_has_lld_links_linker_module() {
             .arg(t.path("m.pdb")))
         .contains("S_SECTION")
     );
-    // lld-link names itself by its argv[0], made absolute.
-    let lld = dump(reference_lld(Flavor::LldLink))
-        .into_iter()
-        .map(|line| {
-            line.replace(
-                &t.path("lld-link").display().to_string(),
-                &bald_executable().display().to_string(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let bald = bald
-        .into_iter()
-        .map(|line| {
-            line.replace(
-                &t.path("lld-link").display().to_string(),
-                &bald_executable().display().to_string(),
-            )
-        })
-        .collect::<Vec<_>>();
+    // lld-link names itself by its argv[0], made absolute: run the reference
+    // under the name Bald ran as, so both PDBs record the same path.
+    let name = t.path(&format!("lld-link{}", std::env::consts::EXE_SUFFIX));
+    fs::remove_file(&name).unwrap();
+    make_file_link(reference_lld_path(Flavor::LldLink), &name).unwrap();
+    let lld = dump(Command::new(&name));
     assert_eq!(bald, lld);
 }
 
