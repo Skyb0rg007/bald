@@ -80,12 +80,40 @@ release or loader works.
 - **Discarded-function debug relocations.** Retained relocations omit the
   tombstoned debug records of discarded functions.
 - **PIC TLS without shared memory.** wasm-ld 23 accepts thread-local data in
-  `--pie` and `--shared` output without `--shared-memory`, but its output
-  reads the wrong addresses: it combines the TLS segment into the single
-  active `.data` segment, still adds the TLS symbols' offsets within that
-  combined segment to `__tls_base`, and sets `__tls_base` to that segment
-  offset without `__memory_base`. Bald still requires `--shared-memory` for
-  dynamic TLS rather than produce that output.
+  `--pie` and `--shared` output without `--shared-memory` but computes wrong
+  addresses, so Bald accepts it and differs on purpose. wasm-ld 23 (LLD
+  23.1.1):
+  - merges the TLS data into the single active `.data` segment, then resolves
+    `R_WASM_MEMORY_ADDR_TLS_SLEB` to the symbol's offset within that merged
+    segment instead of within the TLS block, while `__tls_base` already holds
+    the block's offset, so code reads `__tls_base` plus both offsets;
+  - defines `__tls_base` as an immutable `i32.const` of the block's offset,
+    without `__memory_base`, so even correct offsets miss at a nonzero memory
+    base (with `-mextended-const` it keeps `.tdata` a separate segment and the
+    offsets are right, but `__tls_base` is still that constant);
+  - makes an internal TLS GOT entry (`sym@GOT@TLS`) an immutable constant
+    without `__memory_base` instead of the variable's address.
+
+  In a minimal repro (`static int counter = 1; _Thread_local int first = 1;
+  _Thread_local int value = 8; int get(void) { return value; }` plus a
+  function using `counter` and `first`, built with `-fPIC -matomics
+  -mbulk-memory`), `get()` returns 0, not 8, at any `__memory_base`.
+
+  Bald keeps wasm-ld's layout (TLS in the one PIC data segment) and its
+  `--shared-memory` ABI for the rest: TLS relocations are offsets within the
+  TLS block, `__tls_base` is a mutable global that
+  `__wasm_apply_global_relocs` (the start function) sets to `__memory_base`
+  plus the block's offset, and a TLS GOT entry is set there to the variable's
+  address, like any data GOT entry. A main module and side modules each find
+  their own TLS in their own data, with no thread-time initialization: there
+  is no `__wasm_init_tls`, `__tls_size` or `__tls_align`, as without shared
+  memory in wasm-ld. Like any live TLS in wasm-ld, it requires the `atomics`
+  and `bulk-memory` features, and nothing else: startup code sets `__tls_base`
+  (no `extended-const`), and PIC output always allows mutable globals. As with
+  shared memory, exported TLS symbols hold offsets from `__tls_base` and are
+  marked TLS in `dylink.0`. `test_pic_tls_without_shared_memory` loads a PIE
+  and a side module into one memory at several bases, in both widths;
+  `test_tls_features` covers the feature policy and a TLS GOT entry.
 - **Malformed input.** Some policies, such as rejecting overlapping
   relocations, are stricter than LLD; see [VALIDATION.md](VALIDATION.md).
 - **GC and typed-reference objects.** LLVM 22 rejects these objects before

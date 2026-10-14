@@ -262,6 +262,8 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             want_ctors = true;
             true
         } else if (opts.shared_memory && runtime_names.contains(&name))
+            // wasm-ld defines __tls_base without shared memory too.
+            || (name == "__tls_base" && !opts.relocatable)
             // wasm-ld always defines a non-PIC stack pointer, and the
             // indirect function table whenever the module has one.
             || (!opts.pic() && matches!(name, "__stack_pointer" | INDIRECT))

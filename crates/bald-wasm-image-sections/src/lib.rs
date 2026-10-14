@@ -98,13 +98,22 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     if let Some(table) = tables.indirect.filter(|_| export_table) {
         export_rows.push(("__indirect_function_table".into(), 1, table));
     }
+    let startup_tls_base = opts.startup_tls_base(&synthetic_globals);
     let mut globals = Vec::<(u32, Vec<u8>)>::new();
     for (name, mutable) in synthetic_globals {
         let (mutable, value) = match name.as_str() {
             "__stack_pointer" => (true, stack_top),
             "__memory_base" => (mutable, 0),
             "__table_base" => (mutable, opts.table_base),
-            "__tls_base" => (mutable, if opts.shared_memory { 0 } else { tls_base }),
+            // Set at startup with shared memory and for PIC TLS.
+            "__tls_base" => (
+                mutable,
+                if opts.shared_memory || startup_tls_base {
+                    0
+                } else {
+                    tls_base
+                },
+            ),
             "__tls_size" => (false, tls_size),
             "__tls_align" => (
                 false,

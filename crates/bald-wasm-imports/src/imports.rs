@@ -572,23 +572,12 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 "PIC output requires position-independent code; compile with -fPIC"
             );
         }
-        ensure!(
-            opts.shared_memory
-                || !symbols
-                    .iter()
-                    .any(|r| objects[r.0].symbols[r.1].flags & 0x100 != 0),
-            "PIC TLS requires --shared-memory"
-        );
         let mut imported_addresses = BTreeSet::new();
         for (oi, chunk) in live_code
             .iter()
             .map(|(oi, ci)| (oi, &objects[oi].code[ci]))
             .chain(live_data.iter().map(|(oi, di)| (oi, &objects[oi].data[di])))
         {
-            ensure!(
-                !chunk.tls || opts.shared_memory,
-                "PIC TLS requires --shared-memory"
-            );
             for rel in objects[oi].relocs(chunk) {
                 if !matches!(rel.kind, 2 | 5 | 7 | 13 | 16 | 19) {
                     continue;
@@ -648,7 +637,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         synthetic_global_ids.insert("__stack_pointer".into(), synthetic_globals.len() as u32);
         synthetic_globals.push(("__stack_pointer".into(), true));
     }
-    if opts.export_all
+    if (opts.export_all || named("__tls_base"))
         && !opts.relocatable
         && !opts.shared_memory
         && !defs.contains_key("__tls_base")
@@ -656,6 +645,35 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     {
         synthetic_global_ids.insert("__tls_base".into(), synthetic_globals.len() as u32);
         synthetic_globals.push(("__tls_base".into(), false));
+    }
+    // Without shared memory wasm-ld's __tls_base is an immutable constant.
+    // PIC TLS lives in the module's own data, though, so there it is
+    // __memory_base plus the TLS block's offset, set at startup in a
+    // mutable global (see Options::startup_tls_base). wasm-ld 23 leaves out
+    // __memory_base (PARITY.md); an --export-all __tls_base that nothing
+    // uses stays its constant.
+    if !opts.shared_memory && !opts.relocatable && !defs.contains_key("__tls_base") {
+        let startup = opts.pic()
+            && (synthetic_refs
+                .iter()
+                .any(|&(_, id)| synthetic_globals[id as usize].0 == "__tls_base")
+                || symbols
+                    .iter()
+                    .any(|r| objects[r.0].symbols[r.1].flags & 0x100 != 0)
+                || live_data.iter().any(|(oi, di)| objects[oi].data[di].tls));
+        let next = synthetic_globals.len() as u32;
+        let id = match synthetic_global_ids.get("__tls_base") {
+            Some(&id) => Some(id),
+            None if startup => {
+                synthetic_global_ids.insert("__tls_base".into(), next);
+                synthetic_globals.push(("__tls_base".into(), true));
+                Some(next)
+            }
+            None => None,
+        };
+        if let Some(id) = id {
+            synthetic_globals[id as usize].1 = startup;
+        }
     }
     if opts.shared_memory {
         for (name, mutable) in [

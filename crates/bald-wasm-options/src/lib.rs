@@ -106,6 +106,15 @@ impl Options {
     pub fn pic(&self) -> bool {
         self.shared || self.pie
     }
+    /// Whether `__wasm_apply_global_relocs` sets `__tls_base`. PIC TLS
+    /// without shared memory is in the module's own data, at
+    /// `__memory_base` plus the TLS block's offset, so bald-wasm-imports
+    /// makes that synthetic global mutable.
+    pub fn startup_tls_base(&self, synthetic_globals: &[(String, bool)]) -> bool {
+        self.pic()
+            && !self.shared_memory
+            && (synthetic_globals.iter()).any(|(name, mutable)| *mutable && name == "__tls_base")
+    }
     /// Whether the module can have `__wasm_apply_data_relocs`: PIC output and
     /// dynamic imports. As in current wasm-ld, image layout drops it when it
     /// would apply no relocation.

@@ -98,7 +98,20 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         weak_functions,
         weak_start,
     } = input;
+    // As in wasm-ld, live TLS needs atomics and bulk-memory, with or
+    // without shared memory.
+    if opts.check_features && data.iter().any(|&(oi, di)| objects[oi].data[di].tls) {
+        let missing: Vec<_> = ["bulk-memory", "atomics"]
+            .into_iter()
+            .filter(|feature| !features.contains_key(*feature))
+            .map(|feature| {
+                format!("'{feature}' feature must be used in order to use thread-local storage")
+            })
+            .collect();
+        ensure!(missing.is_empty(), "{}", missing.join("\n"));
+    }
     let resolution_cache = resolution_cache.freeze();
+    let startup_tls_base = opts.startup_tls_base(&synthetic_globals);
     // PIC imports __memory_base, __table_base and a used __stack_pointer
     // from env; other links define the linker's globals after the imports.
     let synthetic_global_indices: hashbrown::HashMap<String, u64> = (global_imports.iter())
@@ -424,12 +437,23 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             );
         }
         if opts.pic() {
-            let initializers: Vec<_> = got
-                .iter()
-                .filter(|(r, _)| {
-                    !dynamic_got.contains_key(r) && objects[r.0].symbols[r.1].flags & 0x100 == 0
-                })
-                .map(|(&r, &index)| (index, target_address(r, 0)))
+            // Without shared memory the TLS block is ordinary module data:
+            // __tls_base and TLS GOT entries are __memory_base-relative.
+            let tls_base = crate::shared::Address {
+                global: Some(0),
+                offset: tls_base,
+            };
+            let initializers: Vec<_> = (startup_tls_base.then_some((tls.global, tls_base)))
+                .into_iter()
+                .chain(
+                    got.iter()
+                        .filter(|(r, _)| {
+                            !dynamic_got.contains_key(r)
+                                && (!opts.shared_memory
+                                    || objects[r.0].symbols[r.1].flags & 0x100 == 0)
+                        })
+                        .map(|(&r, &index)| (index, target_address(r, 0))),
+                )
                 .collect();
             let mut stores = vec![];
             for &(oi, di) in &data {

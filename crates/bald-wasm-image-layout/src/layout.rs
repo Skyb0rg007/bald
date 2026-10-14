@@ -341,7 +341,8 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         values.insert(r, u64::from(index));
     }
     let table_ids = crate::values::TableIndices::new(&table_functions, opts.table_base);
-    let emit_global_relocs = opts.pic() && local_got_count != 0;
+    let emit_global_relocs =
+        opts.pic() && (local_got_count != 0 || opts.startup_tls_base(synthetic_globals));
     // __wasm_start, after __wasm_apply_global_relocs, calls it and
     // __wasm_init_memory when there are both.
     let function_count = u32::from(emit_global_relocs) * (1 + u32::from(emit_memory_init))

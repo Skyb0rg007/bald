@@ -4333,6 +4333,142 @@ x:
         a = self.obj('a', '_Thread_local int value=21; int result(void) { return value*2; }', '-matomics', '-mbulk-memory', '-ftls-model=local-exec')
         self.assertEqual(self.execute(self.link([a], '--export=result'), 'e.result()'), 42)
 
+    def test_pic_tls_without_shared_memory(self):
+        # wasm-ld 23 accepts PIC TLS without --shared-memory but reads the
+        # wrong addresses (PARITY.md), so Bald differs on purpose: the TLS
+        # block stays in the one PIC data segment, and
+        # __wasm_apply_global_relocs sets a mutable __tls_base to
+        # __memory_base plus the block's offset. A PIE and a side module in
+        # one memory each find their own TLS at any pair of bases.
+        source = '''
+            int normal = 7;
+            _Thread_local int first = 1;
+            _Thread_local int value = 8;
+            _Thread_local int counter;
+            _Thread_local int *pointer = &normal;
+            int get(void) { return value; }
+            int bump(void) { return ++counter + first; }
+            int through(void) { return *pointer; }
+            int *address(void) { return &value; }
+            void *base(void) { return __builtin_wasm_tls_base(); }'''
+        js = '''
+const fs = require('fs'), wide = WIDE, ptr = n => wide ? BigInt(n) : n, num = Number;
+const results = [];
+for (const [mainBase, sideBase] of [[0, 4096], [4096, 1024], [49152, 16384], [100008, 8]]) {
+  // Unshared memory of 4 to 8 pages, 64-bit when wide.
+  const memory = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([
+    0,97,115,109,1,0,0,0,5,4,1,wide?5:1,4,8,7,10,1,6,109,101,109,111,114,121,2,0]))).exports.memory;
+  const table = new WebAssembly.Table({initial: 4, element: 'anyfunc'});
+  const load = (path, base) => {
+    const module = new WebAssembly.Module(fs.readFileSync(path));
+    const got = {};
+    for (const i of WebAssembly.Module.imports(module))
+      if (i.module === 'GOT.mem') got[i.name] = new WebAssembly.Global({value: wide ? 'i64' : 'i32', mutable: true}, ptr(0));
+    const e = new WebAssembly.Instance(module, {'GOT.mem': got, env: {memory, __indirect_function_table: table,
+      __memory_base: ptr(base), __table_base: ptr(0), __table_base32: 0}}).exports;
+    // Like a dynamic loader: a GOT.mem address is the export plus the base.
+    for (const [name, g] of Object.entries(got)) g.value = ptr(base + num(e[name].value));
+    e.__wasm_apply_data_relocs?.();
+    return e;
+  };
+  const main = load(process.argv[1], mainBase), side = load(process.argv[2], sideBase);
+  const view = new DataView(memory.buffer);
+  results.push([main.get(), side.get(), main.bump(), main.bump(), side.bump(),
+    main.through(), side.through(), view.getInt32(num(main.address()), true),
+    num(main.base()) - mainBase, num(side.base()) - sideBase,
+    num(main.__tls_base.value) === num(main.base()), num(side.__tls_base.value) === num(side.base()),
+    num(main.address()) - num(main.base()) === num(main.value.value),
+    num(side.address()) - num(side.base()) === num(side.value.value)]);
+}
+console.log(JSON.stringify(results));'''
+        for wide in [False, True]:
+            obj = self.obj('pic_tls', source, '-fPIC', '-fvisibility=default', '-matomics', '-mbulk-memory',
+                           *(['--target=wasm64'] if wide else []))
+            width = ['-mwasm64'] if wide else []
+            for inputs in [[obj], [self.partial([obj], *width)]]:
+                main = self.dir/'pic-tls-main.wasm'
+                main.write_bytes(self.link(inputs, '--pie', '--import-memory', '--export-all', *width).read_bytes())
+                side = self.link(inputs, '--shared', '--export-all', *width)
+                # The TLS block follows `normal` (and its alignment) in each
+                # module's data.
+                offset = 8 if wide else 4
+                results = json.loads(run(NODE, *(MEMORY64_NODE_FLAGS if wide else []), '-e',
+                    js.replace('WIDE', str(wide).lower()), main, side).stdout)
+                self.assertEqual(results, [[8, 8, 2, 3, 2, 7, 7, 8, offset, offset, True, True, True, True]] * 4,
+                                 (wide, inputs))
+
+    def test_tls_features(self):
+        # As in wasm-ld, live TLS needs the atomics and bulk-memory features,
+        # in every output kind. Beyond them, PIC TLS without shared memory
+        # needs none: the TLS block is active data, startup code sets
+        # __tls_base (no extended-const), and PIC output always allows the
+        # mutable globals it defines and --export-all exports. A TLS GOT
+        # entry is the variable's address, like any data GOT entry.
+        source = '''
+.globaltype __tls_base, i32
+.functype get () -> (i32)
+.section .text.get,"",@
+.globl get
+.type get,@function
+get:
+.functype get () -> (i32)
+global.get __tls_base
+i32.const value@TLSREL
+i32.add
+i32.load 0
+end_function
+.functype through_got () -> (i32)
+.section .text.through_got,"",@
+.globl through_got
+.type through_got,@function
+through_got:
+.functype through_got () -> (i32)
+global.get value@GOT@TLS
+i32.load 0
+end_function
+.section .tdata.pad,"T",@
+.globl pad
+.p2align 2
+pad:
+.int32 1
+.size pad, 4
+.section .tdata.value,"T",@
+.globl value
+.hidden value
+.p2align 2
+value:
+.int32 42
+.size value, 4
+'''
+        featureless = self.assembled('tls_featureless', source)
+        for mode in [[], ['--pie'], ['--shared']]:
+            for linker in [BINARY, LLD]:
+                failed = run(linker, '--no-entry', *mode, '--export-all', featureless,
+                             '-o', self.dir/'tls-featureless.wasm', ok=False)
+                self.assertNotEqual(failed.returncode, 0, (mode, linker))
+                for feature in ['bulk-memory', 'atomics']:
+                    self.assertIn(f"'{feature}' feature must be used in order to use thread-local storage",
+                                  failed.stderr, (mode, linker))
+                for allow in [['--extra-features=atomics,bulk-memory'], ['--no-check-features']]:
+                    self.link([featureless], *mode, '--export-all', *allow, linker=linker)
+        obj = self.assembled('tls_minimal_features', source + '''
+.section .custom_section.target_features,"",@
+.int8 2
+.int8 43
+.int8 7
+.ascii "atomics"
+.int8 43
+.int8 11
+.ascii "bulk-memory"
+''')
+        imports = '{env:{memory:new WebAssembly.Memory({initial:1}),__memory_base:BASE,__table_base:0}}'
+        for mode in ['--pie', '--shared']:
+            out = self.link([obj], mode, '--export-all', '--import-memory')
+            self.assertNotIn(b'extended-const', self.custom_sections(out)['target_features'], mode)
+            for base in [0, 1000, 40000]:
+                self.assertEqual(self.execute(out, '[e.get(), e.through_got(), e.__tls_base.value]',
+                                              imports.replace('BASE', str(base))), [42, 42, base], (mode, base))
+
     def test_many_common_symbols_keep_maxima_and_allocation_order(self):
         # Independently varying size/alignment and reversed input order
         # exercise losing declarations as well as both allocation paths.
