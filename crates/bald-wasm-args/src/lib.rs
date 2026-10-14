@@ -363,7 +363,8 @@ pub fn parse(
             "--import-memory" => {
                 opts.import_memory = Some(("env".into(), "memory".into()));
                 if let Some(v) = inline {
-                    let (module, name) = v.split_once(',').unwrap_or((v, ""));
+                    // Like wasm-ld 22+, a bare name imports from `env`.
+                    let (module, name) = v.split_once(',').unwrap_or(("env", v));
                     named_memory_import = Some((module.into(), name.into()));
                 }
             }

@@ -4668,10 +4668,12 @@ end_function
             (['--import-memory=host,heap','--import-memory'],['host','heap'],None),
             (['--export-memory=heap','--export-memory'],None,'heap'),
             (['--export-memory=heap','--import-memory=host,heap'],['host','heap'],'heap'),
-            (['--shared','--import-memory=host,heap'],['host','heap'],None)]
+            (['--shared','--import-memory=host,heap'],['host','heap'],None),
+            # wasm-ld 22+ imports a bare name from env; older ones took it as the module.
+            (['--import-memory=heap'],['env','heap'],None)]
         for flags,expected_import,expected_export in cases:
             with self.subTest(flags=flags):
-                for linker in [BINARY,LLD]:
+                for linker in [BINARY,LLD] if LLD_MAJOR >= 22 or flags != ['--import-memory=heap'] else [BINARY]:
                     out=self.link([obj],*flags,linker=linker)
                     result=json.loads(run(NODE,'-e','''const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));
 const i=WebAssembly.Module.imports(m).find(x=>x.kind==='memory');
