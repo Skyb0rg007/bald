@@ -1568,7 +1568,12 @@ and an `S_SECTION` per image section, each followed by lld-link's
 for MinGW); its contributions are lld-link's of linker-made chunks: import
 thunks, the import, delay-import and export tables piece by piece,
 delay-load code and unwind data, base relocation blocks, the debug
-directory and its data, and guard tables. Before it, as in lld-link, each
+directory and its data, guard tables, each common symbol (whose span the
+`.bss` group takes in), and, as in lld's MinGW mode, the head and
+terminator of each of MinGW's constructor and destructor lists, in a
+GNU-style link too. (lld's MinGW mode also bounds the runtime
+pseudo-relocation list with two empty chunks; an empty list has no
+storage in Bald, nor do its bounds contributions.) Before it, as in lld-link, each
 DLL with import thunks has a `<dll>` module without a stream and an
 `Import:<dll>` module with an `S_THUNK32` per thunk, both naming the import
 library. Incremental patches keep these records as a fresh link writes

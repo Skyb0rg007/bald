@@ -42,6 +42,8 @@ pub struct Prepared<'a> {
     pub dtor_list_out: Option<OutputSectionId>,
     pub common_place: FxHashMap<&'a [u8], u64>,
     pub common_out: Option<OutputSectionId>,
+    /// Each common symbol's (offset, size) in `common_out`.
+    pub common_spans: Vec<(u64, u64)>,
     pub forced_symbols: Vec<&'a [u8]>,
     pub forced_imports: FxHashSet<&'a [u8]>,
     pub thunk_syms: Vec<String>,
@@ -223,6 +225,7 @@ pub fn prepare_timed<'a>(
         dtor_list_out,
         common_place,
         common_out,
+        common_spans,
         ..
     } = symbols;
     let imports::ImportPlan {
@@ -271,6 +274,7 @@ pub fn prepare_timed<'a>(
         dtor_list_out,
         common_place,
         common_out,
+        common_spans,
         forced_symbols,
         forced_imports,
         thunk_syms,

@@ -119,6 +119,29 @@ pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
     range_thunks.sort_unstable();
     range_thunks.dedup();
     chunks.extend(range_thunks.into_iter().map(|at| Chunk::new(at, 12)));
+    // MinGW's constructor and destructor lists' head and terminator, and
+    // the common symbols, are lld-link's own chunks (in lld-link's MinGW
+    // mode too); the commons join the `.bss` group.
+    let width = if prepared.i386 { 4 } else { 8 };
+    for out in [prepared.ctor_list_out, prepared.dtor_list_out]
+        .into_iter()
+        .flatten()
+    {
+        let section = &prepared.outsecs[out.index()];
+        let used = (prepared.reserves.get(out.index()))
+            .filter(|reserve| reserve.1 != 0)
+            .map_or(section.size, |reserve| reserve.0);
+        if used >= 2 * width {
+            chunks.push(Chunk::new(section.rva, width));
+            chunks.push(Chunk::new(section.rva + used - width, width));
+        }
+    }
+    if let Some(out) = prepared.common_out {
+        chunks.extend(prepared.common_spans.iter().map(|&(offset, size)| Chunk {
+            group: Some(b".bss"),
+            ..Chunk::new(rva(out) + offset, size)
+        }));
+    }
     if let Some((out, offset, len)) = prepared.runtime_pseudo_reloc
         && len != 0
     {

@@ -1112,6 +1112,121 @@ fn pdb_contributions_include_empty_sections_like_lld_link() {
     }
 }
 
+/// A MinGW program with a constructor, a destructor, both lists referenced
+/// and two common symbols, linked `--pdb` as GNU ld (`-m i386pep`) by Bald
+/// and, where installed, by ld.lld. Returns the PDBs.
+fn mingw_pdbs() -> Option<(P, std::path::PathBuf, Option<std::path::PathBuf>)> {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return None;
+    }
+    let t = P::new();
+    t.cc_flags(
+        "x86_64-w64-mingw32",
+        "m.c",
+        "int common_var; int common_big[64]; static int ran;\n\
+         __attribute__((constructor)) static void init(void) { ran = 1; }\n\
+         __attribute__((destructor)) static void fini(void) { ran = 2; }\n\
+         extern void (*__CTOR_LIST__[])(void); extern void (*__DTOR_LIST__[])(void);\n\
+         void entry(void) { common_var = ran + (__CTOR_LIST__[0] != 0)\n\
+             + (__DTOR_LIST__[0] != 0); common_big[3] = 1; }\n",
+        &["-fcommon", "-g", "-gcodeview"],
+    );
+    let link = |mut command: Command, dir: &str| {
+        fs::create_dir_all(t.path(dir)).unwrap();
+        run(command
+            .current_dir(t.dir.path())
+            .args(["-m", "i386pep", "-e", "entry", "--subsystem", "console"])
+            .arg(format!("-o{dir}/x.exe"))
+            .arg(format!("--pdb={dir}/x.pdb"))
+            .arg("m.obj"));
+        t.path(&format!("{dir}/x.pdb"))
+    };
+    let mut command = Command::new(bald_executable());
+    command.arg("--no-fork");
+    let bald = link(command, "bld");
+    let lld = has("ld.lld").then(|| link(Command::new("ld.lld"), "lld"));
+    Some((t, bald, lld))
+}
+
+/// lld's MinGW mode makes the constructor and destructor lists' heads and
+/// terminators and each common symbol chunks of its own, which the PDB
+/// gives `* Linker *` contributions, as a GNU-style Bald link does.
+#[test]
+fn mingw_pdb_contributions_cover_list_terminators_and_commons() {
+    let Some((_t, bald, lld)) = mingw_pdbs() else {
+        return;
+    };
+    // Each pointer of the lists' ends, and the commons.
+    let linker = |pdb: &Path| -> Vec<i64> {
+        let mut sizes: Vec<i64> = contributions(pdb)
+            .into_iter()
+            .filter(|c| c.module == "* Linker *" && matches!(c.size, 4 | 8 | 256))
+            .map(|c| c.size)
+            .collect();
+        sizes.sort_unstable();
+        sizes
+    };
+    assert_eq!(linker(&bald), [4, 8, 8, 8, 8, 256]);
+    if let Some(lld) = lld {
+        assert_eq!(linker(&bald), linker(&lld));
+    }
+}
+
+/// As lld-link does, a link of objects with common symbols makes each one
+/// a chunk of its own: a `* Linker *` contribution in `.bss`'s group.
+#[test]
+fn pdb_contributions_cover_common_symbols_like_lld_link() {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "c.c",
+        "int common_var; int common_big[64]; static int local_zero;\n\
+         int entry(void){ common_big[3] = 1; return common_var + local_zero++; }\n",
+        &["-fcommon"],
+    );
+    let link = |mut command: Command, dir: &str| {
+        fs::create_dir_all(t.path(dir)).unwrap();
+        run(command
+            .current_dir(t.dir.path())
+            .args([
+                "/nodefaultlib",
+                "/entry:entry",
+                "/subsystem:console",
+                "/debug",
+            ])
+            .arg(format!("/out:{dir}/x.exe"))
+            .arg("c.obj"));
+        t.path(&format!("{dir}/x.pdb"))
+    };
+    let bald = link(bald_as_lld_link(t.dir.path()), "bld");
+    // lld-link merges `.bss` into `.data`, so its contributions there have
+    // `.data`'s characteristics.
+    let commons = |pdb: &Path| -> Vec<i64> {
+        let mut sizes: Vec<i64> = contributions(pdb)
+            .into_iter()
+            .filter(|c| c.module == "* Linker *" && c.characteristics.contains("WRITE"))
+            .map(|c| c.size)
+            .collect();
+        sizes.sort_unstable();
+        sizes
+    };
+    assert_eq!(commons(&bald), [4, 256]);
+    // The group spans the object's `.bss` and the commons.
+    let (groups, _) = linker_records(&bald);
+    let bss = groups.iter().find(|g| g.starts_with(".bss ")).unwrap();
+    let length: u32 = bss.split(' ').nth(3).unwrap().parse().unwrap();
+    assert!(length >= 4 + 4 + 256, "{groups:?}");
+    if has("lld-link") {
+        let lld = link(Command::new("lld-link"), "lld");
+        assert_eq!(commons(&bald), commons(&lld));
+    }
+}
+
 /// After each `S_SECTION`, the linker module has an `S_COFFGROUP` per name
 /// and characteristics of the input sections in it, and the import table's
 /// `.idata$2` to `.idata$7`, spanning their pieces, as lld-link writes them.
