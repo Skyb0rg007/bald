@@ -1872,6 +1872,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-archive-extract",
+ "bald-archive-providers",
  "bald-args-diagnostics",
  "bald-env",
  "bald-input-archive",
@@ -1884,7 +1885,9 @@ dependencies = [
  "bald-wasm-archive-prefetch",
  "bald-wasm-definitions",
  "bald-wasm-inputs",
+ "bald-wasm-load-order",
  "bald-wasm-lto",
+ "bald-wasm-names",
  "bald-wasm-object",
  "bald-wasm-options",
  "bald-wasm-parse",
@@ -2353,6 +2356,13 @@ dependencies = [
  "bald-wasm-object",
  "bald-wasm-options",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-load-order"
+version = "0.1.0"
+dependencies = [
+ "twox-hash",
 ]
 
 [[package]]
