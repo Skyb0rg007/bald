@@ -2634,6 +2634,49 @@ fn definitions_becoming_comdats_patch() {
     assert_exit(&t, 43);
 }
 
+/// A shared COMDAT an object stops providing keeps its old copy in place
+/// only as a stand-in for another object's. With no other copy, the patch
+/// links in full, and the full link finds the name undefined.
+#[test]
+fn comdats_no_other_object_provides_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let unit = |body: &str| t.cc("unit.c", body);
+    let object =
+        unit("__declspec(selectany) int v=40;__declspec(selectany) int w=1;int f(void){return 2;}");
+    let member = t.cc(
+        "member.c",
+        "__declspec(selectany) int w=1;int p(void){return 0;}",
+    );
+    let archive = t.llvm_ar("lib.lib", &[&member]);
+    let entry = t.cc(
+        "entry.c",
+        "extern int v,w;int f(void);int p(void);int entry(void){return v+w+f()+p();}",
+    );
+    let inputs = [entry.as_path(), object.as_path(), archive.as_path()];
+    link_nopdb(&t, &inputs);
+    unit("__declspec(selectany) int v=40;int f(void){return 2;}");
+    // The member still provides `w`: the old copy stands for its own.
+    assert_patched(&link_nopdb(&t, &inputs), "a COMDAT a member provides");
+    unit("int f(void){return 2;}");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "--stats", "/incremental", "/entry:entry"])
+        .args(["/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", t.path("app.exe").display()))
+        .args(inputs)
+        .env_remove("BALD_CACHE")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("undefined symbol `v`"),
+        "{}",
+        stderr(&out)
+    );
+}
+
 /// With function sections, an object's empty `.text` shares its address
 /// with the first function's COMDAT; one that never has duplicates moves
 /// like a plain definition when an archive member takes the name over.

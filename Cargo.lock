@@ -6688,6 +6688,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-pe-incr-state",
+ "memmap2",
  "rustc-hash",
 ]
 

@@ -7,10 +7,18 @@ use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_incr_state::state::{Pinned, State, name_key};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+pub mod provide;
+
 /// Names changed objects gave up that something else still uses, outside
-/// COMDATs (which keep their old copy): another object must define them now.
-pub fn given_up(state: &State, objects: &[(usize, CoffObject<'_>)]) -> FxHashMap<u128, Pinned> {
+/// COMDATs (which keep their old copy): another object must define them
+/// now. Then the shared COMDATs they gave up that something else uses:
+/// each old copy stands for another object's (`provide`).
+pub fn given_up(
+    state: &State,
+    objects: &[(usize, CoffObject<'_>)],
+) -> (FxHashMap<u128, Pinned>, Vec<Pinned>) {
     let mut out = FxHashMap::default();
+    let mut comdats = Vec::new();
     for (index, object) in objects {
         let Some(detail) = &state.objects[*index].detail else {
             continue;
@@ -23,12 +31,14 @@ pub fn given_up(state: &State, objects: &[(usize, CoffObject<'_>)]) -> FxHashMap
             let comdat = state
                 .slot_of(detail, pin.rva)
                 .is_some_and(|s| s.key.windows(3).any(|w| w == b"\0c\0"));
-            if !comdat {
+            if comdat {
+                comdats.push(pin.clone());
+            } else {
                 out.insert(pin.key, pin.clone());
             }
         }
     }
-    out
+    (out, comdats)
 }
 
 /// The slot each given-up name had in the object that gave it up: (old
@@ -53,7 +63,7 @@ pub fn vacated(
     out
 }
 
-fn defined_keys(object: &CoffObject<'_>) -> FxHashSet<u128> {
+pub(crate) fn defined_keys(object: &CoffObject<'_>) -> FxHashSet<u128> {
     object
         .symbols
         .iter()

@@ -221,7 +221,19 @@ pub fn patch<D: AsRef<[u8]>>(
     }
     // Members a full link would add now: the changed objects' new needs, and
     // names they gave up that something else still uses.
-    let mut given_up = pull::given_up(&state, &objects);
+    let (mut given_up, comdats) = pull::given_up(&state, &objects);
+    if let Some(pin) = comdats
+        .into_iter()
+        .find(|pin| !pull::provide::provided(&state, &objects, pin.key))
+    {
+        return Err(Miss {
+            reason: format!(
+                "a changed object gives up the COMDAT it had at {:#x}, which something else uses and no other object provides",
+                pin.rva
+            ),
+            cold,
+        });
+    }
     given_up.extend(cold_given_up.into_iter().map(|pin| (pin.key, pin)));
     if pull::needed(&state, &objects, &given_up) {
         maps.extend(state.archives.iter().map(|(path, _)| {

@@ -39,7 +39,9 @@ reference keeps its address:
   COMDAT another object now provides is that object's, not placed again.
   A COMDAT that may have no duplicates (every function section is one)
   is a plain definition under another name: only one that may be shared
-  keeps its old copy when its object stops providing it, and a plain
+  keeps its old copy when its object stops providing it, standing for
+  the copy another object still provides (with none, a full link would
+  find the name undefined, so the patch links in full), and a plain
   definition that becomes a COMDAT stays its object's.
 * Sections whose place in their output section is their meaning
   (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`, and any data section
