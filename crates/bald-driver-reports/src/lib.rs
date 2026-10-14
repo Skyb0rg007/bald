@@ -101,16 +101,7 @@ pub fn write_dependency_file(
     output_transaction: &bald_output_io::OutputTransaction,
 ) -> AnyResult<()> {
     use std::fmt::Write as _;
-    use std::path::Path;
-    // Make's escaping: a space or a `#` in a path has to be escaped, and a
-    // `$` doubled, or the rule silently means something else.
-    let escape = |p: &Path| -> String {
-        p.to_string_lossy()
-            .replace('\\', "\\\\")
-            .replace('$', "$$")
-            .replace(' ', "\\ ")
-            .replace('#', "\\#")
-    };
+    let escape = |p: &std::path::Path| make_escape(&p.to_string_lossy());
     let mut text = String::with_capacity(64 * (dependencies.len() + 1));
     let _ = write!(text, "{}:", escape(output));
     for dep in dependencies {
@@ -122,4 +113,23 @@ pub fn write_dependency_file(
     }
     bald_output_io::write_artifact(path, text.as_bytes(), output_transaction)
         .with_context(|| format!("writing --dependency-file {}", path.display()))
+}
+
+/// Escape a path for a make rule the way GNU make reads one back (and lld
+/// writes one): a `$` doubled, and a space or `#` escaped with a backslash,
+/// doubling the backslashes right before it. Any other backslash is literal
+/// to make — doubling it would name a different file.
+pub fn make_escape(path: &str) -> String {
+    let mut out = String::with_capacity(path.len() + 8);
+    let mut backslashes = 0;
+    for c in path.chars() {
+        match c {
+            '$' => out.push('$'),
+            ' ' | '#' => out.extend(std::iter::repeat_n('\\', backslashes + 1)),
+            _ => {}
+        }
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+        out.push(c);
+    }
+    out
 }
