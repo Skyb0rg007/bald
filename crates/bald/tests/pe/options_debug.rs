@@ -1409,6 +1409,44 @@ fn insert_timestamp_follows_source_date_epoch_across_relinks() {
     }
 }
 
+/// An incremental relink whose edit defines the entry symbol the last link
+/// lacked starts at it, as a fresh link (and GNU ld) does, not at the
+/// `.text` fallback the last link chose.
+#[test]
+fn incremental_relink_defining_a_missing_entry_starts_there() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let image = t.path("i.exe");
+    let link = |src: &str, out: &Path, incremental: bool| {
+        let object = t.cc_flags("x86_64-w64-mingw32", "i.c", src, &["-O1"]);
+        let mut command = bald("mymain", out);
+        command.args(["-m", "i386pep"]).arg(&object);
+        if incremental {
+            command.arg("--incremental");
+        }
+        output_ok(&mut command, "bald")
+    };
+    let output = link("int other(void){ return 1; }\n", &image, true);
+    assert!(
+        stderr(&output).contains("cannot find entry symbol mymain"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(header_field(&image, "AddressOfEntryPoint"), "0x1000");
+    let edited = "int other(void){ return 1; }\nint mymain(void){ return 3; }\n";
+    link(edited, &image, true);
+    link(edited, &t.path("fresh.exe"), false);
+    let entry = header_field(&image, "AddressOfEntryPoint");
+    assert_ne!(entry, "0x1000");
+    assert_eq!(
+        entry,
+        header_field(&t.path("fresh.exe"), "AddressOfEntryPoint")
+    );
+}
+
 /// A module's S_OBJNAME is the object's own record, as lld-link and GNU
 /// ld copy it, not the path the link read it from.
 #[test]
