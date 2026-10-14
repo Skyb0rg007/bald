@@ -25,19 +25,28 @@ pub struct ModuleDefinition {
 }
 
 impl ModuleDefinition {
-    /// The DLL name `name` gives the import library: lld-link's import
-    /// name takes `.dll` (for a DLL) or `.exe` without an extension; GNU
-    /// ld's, which names the export directory too, loses any directory and
-    /// takes `.dll` for a `LIBRARY` or `.exe` for a `NAME` (def_image_name).
+    /// The DLL name `name` gives the import library, without its
+    /// directory. lld-link's takes `.dll` (for a DLL) or `.exe` without an
+    /// extension, and drops the directory as the host's paths do
+    /// (`sys::path::filename`, so `\\` only on Windows); GNU ld's, which
+    /// names the export directory too, drops a directory after either
+    /// separator and takes `.dll` for a `LIBRARY` or `.exe` for a `NAME`
+    /// (def_image_name).
     pub fn image_name(&self, gnu: bool, dll: bool) -> Option<String> {
         let name = self.name.as_deref()?;
-        let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-        let name = if gnu { base } else { name };
+        let separator = |c| {
+            if gnu {
+                matches!(c, '/' | '\\')
+            } else {
+                std::path::is_separator(c)
+            }
+        };
+        let base = name.rsplit(separator).next().unwrap_or(name);
         if base.contains('.') {
-            return Some(name.to_owned());
+            return Some(base.to_owned());
         }
         let dll = if gnu { self.library } else { dll };
-        Some(format!("{name}{}", if dll { ".dll" } else { ".exe" }))
+        Some(format!("{base}{}", if dll { ".dll" } else { ".exe" }))
     }
 }
 
@@ -444,7 +453,9 @@ mod tests {
         assert_eq!(name("LIBRARY mylib\n", false, true).unwrap(), "mylib.dll");
         assert_eq!(name("NAME prog\n", false, false).unwrap(), "prog.exe");
         assert_eq!(name("LIBRARY a.b\n", false, true).unwrap(), "a.b");
-        assert_eq!(name("LIBRARY d/x\n", false, true).unwrap(), "d/x.dll");
+        assert_eq!(name("LIBRARY \"d/x\"\n", false, true).unwrap(), "x.dll");
+        assert_eq!(name("LIBRARY d/x.y/z\n", false, true).unwrap(), "z.dll");
+        assert_eq!(name("NAME d/x.y/z\n", false, false).unwrap(), "z.exe");
         assert_eq!(name("LIBRARY d/x\n", true, false).unwrap(), "x.dll");
         assert_eq!(name("NAME d\\x\n", true, true).unwrap(), "x.exe");
         assert_eq!(name("EXPORTS f\n", true, true), None);

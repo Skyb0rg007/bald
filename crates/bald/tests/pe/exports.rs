@@ -590,6 +590,38 @@ fn extensionless_library_names_take_dll() {
     assert!(contains_bytes(&library, b"answer\0mylib.dll\0"));
 }
 
+/// lld-link's import library names a `LIBRARY`'s DLL without its directory
+/// (the host's: `/` everywhere), whatever dots the directory has.
+#[test]
+fn library_names_lose_their_directory_in_lld_link_import_libraries() {
+    if !tools() || !has("lld-link") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("library_dir.c", "int answer(void){ return 42; }\n");
+    let definition = t.path("library_dir.def");
+    for (library, expected) in [("\"d/x\"", "x.dll"), ("d/x.y/z", "z.dll")] {
+        std::fs::write(&definition, format!("LIBRARY {library}\nEXPORTS answer\n")).unwrap();
+        let mut linkers = [bald_as_lld_link(t.dir.path()), Command::new("lld-link")];
+        for linker in &mut linkers {
+            let implib = t.path("library_dir.lib");
+            run(linker
+                .args(["/dll", "/noentry", "/nodefaultlib"])
+                .arg(format!("/def:{}", definition.display()))
+                .arg(format!("/out:{}", t.path("library_dir.dll").display()))
+                .arg(format!("/implib:{}", implib.display()))
+                .arg(&object));
+            let bytes = std::fs::read(&implib).unwrap();
+            let named = format!("answer\0{expected}\0");
+            assert!(
+                contains_bytes(&bytes, named.as_bytes()),
+                "{linker:?} with LIBRARY {library}"
+            );
+        }
+    }
+}
+
 /// `/EXPORT` is a PE image feature, not a DLL-only feature. Executables may
 /// expose an export directory without acquiring IMAGE_FILE_DLL semantics.
 #[test]
