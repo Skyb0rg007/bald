@@ -1273,6 +1273,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pdb-dbi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-pdb-linker",
+ "bald-pdb-model",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pdb-incremental-state"
 version = "0.1.0"
 dependencies = [
@@ -1443,6 +1453,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
+ "bald-pdb-dbi",
  "bald-pdb-incremental-state",
  "bald-pdb-index",
  "bald-pdb-linker",
