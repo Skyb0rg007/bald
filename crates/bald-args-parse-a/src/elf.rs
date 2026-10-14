@@ -1,7 +1,7 @@
 use super::{
     Bsymbolic, BuildId, CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState,
     ElfLinkState, PathBuf, Result, UndefAction, load_dynamic_list, load_version_script,
-    parse_address, parse_orphan_handling, parse_section_start, parse_u64, parse_unresolved,
+    parse_orphan_handling, parse_section_address, parse_section_start, parse_u64, parse_unresolved,
 };
 
 pub(super) struct State<'state> {
@@ -136,7 +136,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state
                 .elf_layout
                 .section_start
-                .push((format!(".{}", &which[2..]), parse_address(addr)?));
+                .push((format!(".{}", &which[2..]), parse_section_address(addr)?));
         }
         s if s.starts_with("--spare-dynamic-tags=") => {
             let value = &s["--spare-dynamic-tags=".len()..];

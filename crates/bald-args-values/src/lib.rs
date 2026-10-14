@@ -639,7 +639,23 @@ pub fn parse_section_start(spec: &str) -> Result<(String, u64)> {
     let Some((name, addr)) = spec.split_once('=') else {
         bail!("--section-start expects NAME=ADDRESS, got `{spec}`");
     };
-    Ok((name.to_string(), parse_address(addr)?))
+    Ok((name.to_string(), parse_section_address(addr)?))
+}
+
+/// The address of `--section-start`, `-Ttext`/`-Tdata`/`-Tbss` and the
+/// `-T*-segment` options: hexadecimal whether or not it has a 0x prefix, as
+/// GNU ld (and lld and Mold, where they take these) read it.
+pub fn parse_section_address(text: &str) -> Result<u64> {
+    let trimmed = text.trim();
+    let hex = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    // `from_str_radix` would also take a sign.
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("cannot parse address `{text}`");
+    }
+    u64::from_str_radix(hex, 16).map_err(|_| anyhow::anyhow!("cannot parse address `{text}`"))
 }
 
 pub fn parse_memtag_mode(mode: &str) -> Result<MemtagMode> {

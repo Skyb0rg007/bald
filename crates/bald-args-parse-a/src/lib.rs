@@ -14,7 +14,7 @@ use bald_args_state::{
     ParseAction,
 };
 use bald_args_values::{
-    check_input_format, parse_address, parse_compress_rule, parse_orphan_handling,
+    check_input_format, parse_compress_rule, parse_orphan_handling, parse_section_address,
     parse_section_start, parse_u64, parse_unresolved,
 };
 
