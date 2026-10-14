@@ -2044,7 +2044,7 @@ helper:
                         p=run(BINARY,'--no-entry','--export=result',obj,*flags,
                             *(['--import-memory'] if imported else []),'-o',out,ok=False)
                         self.assertNotEqual(p.returncode,0,p.stderr)
-                        self.assertIn('memory',p.stderr)
+                        self.assertRegex(p.stderr,'memory|heap')
                         self.assertNotIn('panicked',p.stderr)
                         self.assertEqual(out.read_bytes(),b'preserved output')
 
@@ -2070,6 +2070,15 @@ helper:
                 p = run(linker, '--no-entry', '--export=result', *flags, obj, '-o', self.dir/'layout.wasm', ok=False)
                 self.assertNotEqual(p.returncode, 0, (linker, flags))
                 # The first diagnostic, without the tool and severity prefix.
+                first[linker] = re.sub(r'^\S+: (error[^:]*: )?', '', p.stderr.splitlines()[0])
+            self.assertEqual(first[BINARY], first[LLD], flags)
+        # wasm-ld limits memory64 options to 16 GiB.
+        wide = self.obj('memory_layout_64', 'int value = 5; int result(void) { return value; }', '--target=wasm64')
+        for flags in [['--initial-memory=17179934720'], ['--max-memory=17179934720'], ['--initial-heap=17179869184']]:
+            first = {}
+            for linker in (BINARY, LLD):
+                p = run(linker, '-mwasm64', '--no-entry', '--export=result', *flags, wide, '-o', self.dir/'layout.wasm', ok=False)
+                self.assertNotEqual(p.returncode, 0, (linker, flags))
                 first[linker] = re.sub(r'^\S+: (error[^:]*: )?', '', p.stderr.splitlines()[0])
             self.assertEqual(first[BINARY], first[LLD], flags)
         for mode, input_flags in [('--pie', ['-fPIC']), ('--shared', ['-fPIC'])]:

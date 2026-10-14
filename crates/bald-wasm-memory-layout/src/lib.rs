@@ -218,8 +218,9 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     let heap_base = align(stack_top.max(data_end), 4)?;
     ensure!(heap_base <= address_limit, "linear memory overflow");
     let page = opts.page_size;
+    // Like wasm-ld, memory64 is limited to 16 GiB.
     let max_pages = if memory64 {
-        if page == 1 { u64::MAX } else { 1u64 << 48 }
+        (1u64 << 34) / page
     } else {
         ((1u64 << 32) / page).min(u64::from(u32::MAX))
     };
@@ -246,13 +247,25 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
             bytes >= memory_bytes,
             "initial memory too small, {memory_bytes} bytes needed"
         );
+        ensure!(
+            bytes / page <= max_pages,
+            "initial memory too large, cannot be greater than {max_bytes}"
+        );
         bytes / page
     } else {
         memory_bytes.div_ceil(page)
     };
+    // wasm-ld does not hold memory that only its layout needs, such as a
+    // high --global-base, to its option limit; the format's limit remains.
+    let encodable = match (memory64, page) {
+        (true, 1) => u64::MAX,
+        (true, _) => 1u64 << 48,
+        (false, _) => max_pages,
+    };
     ensure!(
-        initial <= max_pages,
-        "initial memory too large, cannot be greater than {max_bytes}"
+        initial <= encodable,
+        "initial memory too large, cannot be greater than {}",
+        encodable.saturating_mul(page)
     );
     if let Some(bytes) = opts.max_memory {
         let needed = initial.saturating_mul(page);
@@ -277,19 +290,8 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
         Some(bytes / page)
     } else if opts.shared_memory {
         // Shared memory needs a maximum. wasm-ld lets PIC output grow to the
-        // limit (16 GiB for memory64), and fixes anything else at its
-        // initial size, which must fit that limit too.
-        let limit = if memory64 {
-            (1u64 << 34) / page
-        } else {
-            max_pages
-        };
-        ensure!(
-            initial <= limit,
-            "initial memory too large, cannot be greater than {}",
-            limit.saturating_mul(page)
-        );
-        Some(if opts.pic() { limit } else { initial })
+        // limit, and fixes anything else at its initial size.
+        Some(if opts.pic() { max_pages } else { initial })
     } else {
         None
     };
