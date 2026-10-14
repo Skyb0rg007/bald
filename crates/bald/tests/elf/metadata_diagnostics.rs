@@ -905,6 +905,9 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
         ("--lto-partitions=x", "number expected, but got 'x'"),
         ("--lto-partitions=0", "number of threads must be > 0"),
         ("--thinlto-jobs=x", "invalid job count: x"),
+        // lld 18 reads both counts in radix 10.
+        ("--thinlto-jobs=0x10", "invalid job count: 0x10"),
+        ("--lto-partitions=0x10", "number expected, but got '0x10'"),
         ("--thinlto-cache-policy=x", "Unknown key: 'x'"),
         ("--mllvm=x", "Unknown command line argument 'x'"),
     ] {
@@ -917,6 +920,15 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
         "--thinlto-cache-policy=cache_size=10%",
     ]);
     assert!(out.status.success());
+    // A leading zero is decimal, and an empty job count is lld's default.
+    for option in [
+        "--thinlto-jobs=08",
+        "--lto-partitions=08",
+        "--thinlto-jobs=",
+    ] {
+        let (_, out) = t.link(&[option]);
+        assert!(out.status.success(), "{option}");
+    }
 }
 
 /// `-l` finds a shared library before an archive, as `--help` says.
