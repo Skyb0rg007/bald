@@ -36,6 +36,9 @@ pub struct PeArgs {
     /// FULL, GHASH, NOGHASH, FASTLINK or DWARF. The image has a CodeView
     /// debug directory entry, all zeros without a PDB.
     pub debug_directory: bool,
+    /// Some /DEBUG value, even one a later NONE undid, is DWARF: lld-link
+    /// then does not warn of long section names.
+    pub debug_dwarf_given: bool,
     pub pdb_page_size: Option<u32>,
     pub pdb_alt_path: Option<String>,
     pub pdb_source_path: Option<PathBuf>,
@@ -228,6 +231,7 @@ impl Default for PeArgs {
             debug_symtab: false,
             debug_keep_sections: false,
             debug_directory: false,
+            debug_dwarf_given: false,
             pdb_page_size: None,
             pdb_alt_path: None,
             pdb_source_path: None,

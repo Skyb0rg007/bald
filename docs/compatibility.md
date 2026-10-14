@@ -1625,6 +1625,13 @@ entry, its record all zeros (no signature), as lld-link does. Its symbol
 table, like lld-link's, lists the linker's own symbols (`__guard_*`, the
 pseudo-relocation list bounds) only where an input refers to them. GNU ld's table also
 lists section and file symbols; bald's does not.
+A GNU-style link writes every long section name (`/N`) into the string
+table, as GNU ld does. An lld-link-style link, like lld-link, writes one
+only for a discardable section such as `.debug_info`; a section mapped at
+run time keeps the first 8 bytes of its name, as link.exe and lld-link
+write it, so a program that looks its sections up finds them. Each long
+name warns, as in lld-link, unless some `/DEBUG` value was `DWARF`. The
+string table is written only when there is a long name or a symbol table.
 
 GNU-style links define the symbols GNU ld's PE script and emulation do:
 `__data_start__`/`__data_end__`, `__bss_start__`/`__bss_end__`,

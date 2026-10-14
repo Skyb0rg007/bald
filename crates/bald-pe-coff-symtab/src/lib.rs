@@ -1,11 +1,14 @@
 //! The COFF symbol table a GNU ld PE image ends with: the inputs' named
 //! function and data symbols at their image addresses, which `nm` and
 //! gdb read, and the string table holding long symbol and section names
-//! (`/N` in a section header names offset N).
+//! (`/N` in a section header names offset N). lld-link writes long names
+//! only for discardable sections and cuts the rest, which are mapped at
+//! run time, to their first 8 bytes.
 
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL,
+    IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
+    IMAGE_SYM_CLASS_WEAK_EXTERNAL,
 };
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, OutSec, Placement};
@@ -35,6 +38,11 @@ pub struct Inputs<'a> {
     /// lld-link's table: the linker's own symbols only where an input
     /// refers to them (it lists the symbols of its input files).
     pub referenced_only: bool,
+    /// lld-link's: long names only for discardable sections (the headers
+    /// hold the others' first 8 bytes).
+    pub discardable_long_names: bool,
+    /// lld-link's warning for each long name written.
+    pub warn_long_names: bool,
     /// GNU `-x`: no local (static) symbols.
     pub discard_locals: bool,
     /// GNU `--retain-symbols-file`: only these names.
@@ -87,7 +95,7 @@ fn section_at(inputs: &Inputs<'_>, rva: u64) -> Option<(u64, i16)> {
 
 /// Append the symbol and string tables to `file` and point the COFF header
 /// and long section names at them. Nothing when there is neither.
-pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>) {
+pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String>) {
     let mut table = Table {
         records: Vec::new(),
         strings: vec![0u8; 4],
@@ -104,7 +112,11 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>) {
         ..
     } = table;
     let long_names: Vec<usize> = (0..inputs.order.len())
-        .filter(|&k| inputs.outsecs[inputs.order[k].index()].name.len() > 8)
+        .filter(|&k| {
+            let out = &inputs.outsecs[inputs.order[k].index()];
+            out.name.len() > 8
+                && (!inputs.discardable_long_names || out.chars & IMAGE_SCN_MEM_DISCARDABLE != 0)
+        })
         .collect();
     if count == 0 && long_names.is_empty() {
         return;
@@ -115,6 +127,12 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>) {
     let headers = coff + 20 + optional;
     for k in long_names {
         let name = &inputs.outsecs[inputs.order[k].index()].name;
+        if inputs.warn_long_names {
+            warnings.push(format!(
+                "section name {} is longer than 8 characters and will use a non-standard string table",
+                String::from_utf8_lossy(name)
+            ));
+        }
         let field = format!("/{}", strings.len());
         let at = headers + k * 40;
         file[at..at + 8].fill(0);

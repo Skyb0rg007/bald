@@ -101,6 +101,7 @@ pub fn debug(pe: &mut PeArgs, values: Option<&str>, mut warn: impl FnMut(&str)) 
                 pe.debug_keep_sections = true;
             }
             "dwarf" => {
+                pe.debug_dwarf_given = true;
                 pe.debug_directory = true;
                 pe.debug_dwarf = true;
                 pe.debug_symtab = true;

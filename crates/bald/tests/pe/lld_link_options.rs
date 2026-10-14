@@ -482,6 +482,84 @@ fn debug_symtab_lists_linker_symbols_inputs_use() {
     );
 }
 
+/// lld-link writes long section names (`/N`, into the string table) only
+/// for discardable sections; one mapped at run time keeps its first 8
+/// bytes, which a program finds by. Each long name warns unless some
+/// /DEBUG value, even an undone one, is DWARF.
+#[test]
+fn long_section_names_only_for_discardable_sections() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let source = t.path("long.s");
+    fs::write(
+        &source,
+        "  .text\n  .globl main\nmain:\n  movl $42, %eax\n  retq\n\
+         \x20 .section .mydata_long,\"dw\"\n  .long 1\n\
+         \x20 .section .discard_long,\"dD\"\n  .long 2\n",
+    )
+    .unwrap();
+    let object = t.path("long.obj");
+    run(Command::new("llvm-mc")
+        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
+        .arg(&object)
+        .arg(&source));
+    for (index, options) in [
+        &[][..],
+        &["/debug:dwarf"][..],
+        &["/debug:dwarf", "/debug:none"][..],
+        &["/debug:dwarf", "/debug:symtab"][..],
+        &["/debug:symtab"][..],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let link = |mut command: Command, name: &str| {
+            let out = t.path(&format!("{name}{index}.exe"));
+            let output = command
+                .args([
+                    "/nologo",
+                    "/nodefaultlib",
+                    "/entry:main",
+                    "/subsystem:console",
+                ])
+                .args(options)
+                .arg(format!("/out:{}", out.display()))
+                .arg(&object)
+                .output()
+                .unwrap();
+            assert_ok(&output);
+            let names: Vec<String> = readobj(&["--sections"], &out)
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("Name: "))
+                .filter(|name| name.starts_with(".mydata") || name.starts_with(".discard"))
+                .map(str::to_owned)
+                .collect();
+            let warned = stderr(&output)
+                .matches("is longer than 8 characters")
+                .count();
+            (names, warned)
+        };
+        let bald = link(bald_as_lld_link(t.dir.path()), "b");
+        assert_eq!(
+            bald.0,
+            [
+                ".mydata_ (2E 6D 79 64 61 74 61 5F)",
+                ".discard_long (2F 34 00 00 00 00 00 00)"
+            ],
+            "{options:?}"
+        );
+        assert_eq!(bald.1, usize::from(index == 0 || index == 4), "{options:?}");
+        assert_eq!(
+            bald,
+            link(reference_lld(Flavor::LldLink), "l"),
+            "{options:?}"
+        );
+    }
+}
+
 /// `#pragma comment(linker, ...)` /SUBSYSTEM, /STACK and /RELEASE replace
 /// the command line's (a subsystem version sets the OS version too), and
 /// /ENTRY applies unless the command line names one; empty /NODEFAULTLIB:
