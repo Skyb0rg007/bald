@@ -138,9 +138,17 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
         out_secs,
         addresses,
     } = request;
-    if linkedit_fileoff > (512u64 << 20) {
-        bail!("output image size {linkedit_fileoff} is implausibly large (malformed input?)");
+    // The sanity cap guards the bytes inputs supply. Alignment padding
+    // between them (`aligned(1 << 28)` spans 256 MiB of zeros) is real, as
+    // ld64.lld lays it out, and file offsets are 32-bit anyway.
+    let contents: u64 = (out_secs.iter())
+        .filter(|section| !section.zerofill)
+        .map(|section| section.size)
+        .sum();
+    if contents > (512u64 << 20) {
+        bail!("output image size {contents} is implausibly large (malformed input?)");
     }
+    u32::try_from(linkedit_fileoff).context("Mach-O __LINKEDIT offset exceeds u32")?;
     let mut output = vec![0u8; align_up(linkedit_fileoff, page) as usize];
     copy_sections(&mut output, objects, &out_secs);
     for (&section, (_, _, data)) in synthetic.sectcreate.iter().zip(sectcreate) {

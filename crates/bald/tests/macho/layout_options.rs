@@ -5,8 +5,8 @@ use bald_test_support_macho::image::{
     section_size, segments,
 };
 use bald_test_support_macho::macho::{
-    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, have_clangxx,
-    have_ld64, have_tools, ld64, native_sdk, nm, nm_has, objdump_d, sym_addr,
+    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, have_arm64_clang,
+    have_clangxx, have_ld64, have_tools, ld64, native_sdk, nm, nm_has, objdump_d, sym_addr,
 };
 use std::{
     path::{Path, PathBuf},
@@ -652,6 +652,46 @@ fn large_section_alignments_are_honoured() {
         "_page is not 1M-aligned"
     );
     check_exit(&exe, 1 + i32::from(b'a'));
+}
+
+/// Alignment padding is not malformed input: with `__const` and `__data`
+/// aligned to 2^28, the image passes 512 MiB though its contents are a few
+/// bytes, and ld64.lld links it with `_ro` at 0x110000000 and `_page` at
+/// 0x120000000. The alignments are patched into a small object, where
+/// clang's own would carry the padding in the file.
+#[test]
+fn alignment_padding_does_not_count_as_image_contents() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    let o = t.cc_for(
+        "arm64-apple-macos11",
+        "al28.c",
+        "const int ro[4] = {1, 2, 3, 4};\nint page[4] = {5};\n\
+         int main(void) { return ro[1] + page[0]; }\n",
+    );
+    let mut bytes = std::fs::read(&o).unwrap();
+    for name in [&b"__const\0"[..], b"__data\0"] {
+        // section_64: align follows the names, address, size and offset.
+        let header = (bytes.windows(name.len()))
+            .position(|n| n == name)
+            .expect("no section header");
+        bytes[header + 52..header + 56].copy_from_slice(&28u32.to_le_bytes());
+    }
+    let patched = t.path("al28.o");
+    std::fs::write(&patched, bytes).unwrap();
+    let exe = t.link_to_ok(
+        "al28.out",
+        &[&patched],
+        &["-arch", "arm64", "-static", "-e", "_main"],
+    );
+    assert_eq!(sym_addr(&exe, "_ro"), 0x1_1000_0000);
+    assert_eq!(sym_addr(&exe, "_page"), 0x1_2000_0000);
+    // Over 512 MiB of mostly zeros: free it rather than keep it until the
+    // test directory goes.
+    std::fs::remove_file(&exe).unwrap();
 }
 
 /// -dead_strip keeps a personality routine that only a CIE in `__eh_frame`
