@@ -4,8 +4,8 @@ use bald_input_types::{GlobalId, InputSectionId, SectionRelocationId};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, PlacementTarget};
 use bald_layout_types::{
-    GotEntry, GotTable, GotTarget, IPLT_ENTRY_SIZE, IpltSlotId, Layout, LinkWarning,
-    MetadataSection, PLT_ENTRY_SIZE, PltSlotId, X86JumpFlip,
+    DynamicPlt, GotEntry, GotTable, GotTarget, IPLT_ENTRY_SIZE, IpltSlotId, Layout, LinkWarning,
+    MetadataSection, PLT_ENTRY_SIZE, PltSections, PltSlotId, X86JumpFlip,
 };
 use rustc_hash::FxHashMap;
 
@@ -34,6 +34,14 @@ fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         + std::mem::size_of::<Option<Vec<u64>>>() // relr
         // linker_contents, eh.base, eh.unsorted
         + std::mem::size_of::<(Vec<(OutputSectionId, u64, u64)>, u64, Vec<InputSectionId>)>()
+        + 3 * std::mem::size_of::<bool>() // x86_relax, arm_m_profile, incremental
+        + std::mem::size_of::<Option<OutputSectionId>>() // common_sec
+        // debug_twins
+        + std::mem::size_of::<std::sync::OnceLock<FxHashMap<InputSectionId, InputSectionId>>>()
+        + 2 * std::mem::size_of::<bool>() // plt and iplt retpoline flags
+        // dynamic.plt gained a reserved-but-empty state
+        + std::mem::size_of::<DynamicPlt>()
+        - std::mem::size_of::<Option<PltSections>>()
         - std::mem::size_of::<rustc_hash::FxHashSet<InputSectionId>>(); // icf_folded
     assert!(
         std::mem::size_of::<Layout<'static>>()
