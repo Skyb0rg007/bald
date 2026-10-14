@@ -34,6 +34,9 @@ pub fn count_types(maps: &[Map], len: usize) -> Vec<u16> {
             if index.space == Space::Type
                 && index.value != u32::MAX
                 && let Some(count) = counts.get((index.value - FIRST) as usize)
+                // A saturated count, as a type every module uses soon is,
+                // is only read: no thread contends for it any more.
+                && count.load(Relaxed) < u32::from(SATURATED)
             {
                 count.fetch_add(1, Relaxed);
             }

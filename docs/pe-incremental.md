@@ -183,10 +183,13 @@ reference keeps its address:
    modules' graphs and lists, and the patch writes back only the counts
    it changed and those of records it appended. Counts that do not match
    the PDB (a link before them, or an in-place patch since) make the
-   re-placing patch link in full. Two kinds of count are conservative:
-   one of 65,535 or more stays, and a module the state records no type
-   map for (an object not recorded in detail, on its first edit) keeps
-   its old graph counted, so neither is retired until a full link. The
+   re-placing patch link in full. Every incremental link with a PDB keeps
+   counts, also one that records no module's type map (an object not
+   recorded in detail, or any link with precompiled types, LF_PRECOMP).
+   Two kinds of count are conservative: one of 65,535 or more stays, and
+   a module the state records no type map for keeps its old graph counted
+   on its first edit (the patch records its new map), so neither is
+   retired until a full link. The
    type streams' hash streams keep a block offset at every 8 KiB of records, which
    index the existing records in parallel. Streams that grow
    take new pages at the end of the MSF file, under a new directory,

@@ -283,8 +283,10 @@ pub fn write_pdb_with_prepared_types_timed(
             old_fpo: old_fpo_index,
         },
     )?;
-    // What re-placing patches retire by: use counts, for incremental links.
-    let uses = incremental.iter().any(|state| !state.is_empty()).then(|| {
+    // What re-placing patches retire by: use counts, for every incremental
+    // link, even one that records no module's type map (precompiled types,
+    // or no object recorded in detail): patches can still re-place them.
+    let uses = options.incremental_inputs.is_some().then(|| {
         let end = u32::from_le_bytes([
             streams[2][12],
             streams[2][13],

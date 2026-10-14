@@ -1564,6 +1564,74 @@ fn shape_layouts(t: &P, size: u32) -> (usize, usize) {
     (definitions.len(), udts.len())
 }
 
+/// A link with precompiled types (LF_PRECOMP and LF_ENDPRECOMP, as MSVC's
+/// /Yc and /Yu write them) records no module's type map, but keeps use
+/// counts, so it still takes re-placing patches. The first edit of an
+/// object keeps its old graph counted; from then on what it stops using
+/// retires, and its old S_UDTs always leave the globals.
+#[test]
+fn precompiled_type_links_take_re_placing_patches() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    let t = P::new();
+    let pch = t.cc(
+        "pch.s",
+        ".text\n.globl pch_anchor\npch_anchor:\nret\n.section .debug$P,\"dr\"\n.long 4\n\
+         .short 10, 0x1001\n.long 0x74\n.short 1\n.byte 0xf2, 0xf1\n.short 6, 0x0014\n\
+         .long 42\n.short 10, 0x1002\n.long 0x1000, 0x1000c\n",
+    );
+    let consumer = t.cc(
+        "consumer.s",
+        ".text\n.globl entry\nentry:\ncall helper\nret\n.section .debug$T,\"dr\"\n.long 4\n\
+         .short 2f-1f\n1:\n.short 0x1509\n.long 0x1000, 1, 42\n.asciz \"C:\\\\old\\\\pch.obj\"\n\
+         .p2align 2, 0xf1\n2:\n.short 10, 0x1002\n.long 0x1000, 0x1000c\n",
+    );
+    let helper = |fields: &str, value: u32| {
+        cv(
+            &t,
+            "helper.c",
+            &format!(
+                "typedef struct Shape {{ {fields} }} Shape;\nShape s;\n\
+                 int helper(void){{ return {value} + s.a; }}\n"
+            ),
+        )
+    };
+    let extra = [
+        consumer.to_str().unwrap(),
+        pch.to_str().unwrap(),
+        "/pdbaltpath:app.pdb",
+    ];
+    link_replacing(&t, &helper("int a;", 42), &extra);
+    // Each Shape definition's size, and the S_UDTs naming Shape.
+    let shapes = || {
+        let pdb = t.path("app.pdb");
+        let types = pdbutil(&["dump", "-types"], &pdb);
+        let lines: Vec<&str> = types.lines().collect();
+        let sizes: Vec<String> = (lines.iter().enumerate())
+            .filter(|(_, line)| line.contains("LF_STRUCTURE") && line.ends_with("`Shape`"))
+            .map(|(i, _)| lines[i..].iter().find(|l| l.contains("options:")).unwrap())
+            .filter(|options| !options.contains("forward ref"))
+            .map(|options| options.rsplit("sizeof ").next().unwrap().to_owned())
+            .collect();
+        let globals = pdbutil(&["dump", "-globals"], &pdb);
+        (sizes, globals.matches("S_UDT [size = 16] `Shape`").count())
+    };
+    for (fields, size, value) in [("int a; double b;", "16", 42), ("int a; char c;", "8", 43)] {
+        let out = link_replacing(&t, &helper(fields, value), &extra);
+        assert_patched(&out, "changed struct layout beside precompiled types");
+        assert_exit(&t, value as i32);
+        assert_pdb_matches(&t);
+        let extras = pdbutil(&["dump", "-types", "-type-extras"], &t.path("app.pdb"));
+        assert!(!extras.contains("our hash"), "{extras}");
+        let (sizes, udts) = shapes();
+        assert!(sizes.contains(&size.to_owned()), "{sizes:?}");
+        assert_eq!(udts, 1);
+    }
+    // The second edit retired the definition the first appended.
+    assert!(!shapes().0.contains(&"16".to_owned()));
+}
+
 /// A struct in a header several objects include changes layout and they
 /// all rebuild: the definition they shared retires when the last of them
 /// stops using it, and its S_UDT leaves the globals hash.
