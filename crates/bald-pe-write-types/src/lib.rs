@@ -166,6 +166,13 @@ where
         })
 }
 
+/// Whether lld-link (not MinGW) takes an i386 export's name as a symbol
+/// already, without the C name's leading `_` (its isDecorated()): a C++
+/// name, or one with an `@` (stdcall `mul@8`, fastcall, vectorcall).
+pub fn msvc_decorated(name: &[u8]) -> bool {
+    name.starts_with(b"?") || name.contains(&b'@')
+}
+
 /// MSVC's `_add` exports `add`; stdcall, fastcall and C++ retain decoration.
 pub fn undecorate_export(symbol: &str) -> &str {
     match symbol.strip_prefix('_') {

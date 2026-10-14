@@ -7,7 +7,9 @@ use bald_pe_export as export;
 use bald_pe_write_plan::{AssignedExport, ExportRequest, Placement, collect_exports};
 
 use crate::ExportOptions;
-use bald_pe_write_types::{StdcallExports, find_mangle, kill_at, undecorate_export};
+use bald_pe_write_types::{
+    StdcallExports, find_mangle, kill_at, msvc_decorated, undecorate_export,
+};
 
 pub(super) struct ExportPlan {
     pub requests: Vec<AssignedExport>,
@@ -275,6 +277,10 @@ fn decorate_targets(
     let exact: rustc_hash::FxHashSet<&[u8]> = defined.iter().copied().collect();
     for request in requests {
         if request.forwarder || exact.contains(request.target.as_bytes()) {
+            continue;
+        }
+        // lld-link looks a decorated name up as it is, and finds no other.
+        if i386 && stdcall.msvc && msvc_decorated(request.target.as_bytes()) {
             continue;
         }
         let symbol = if i386 {

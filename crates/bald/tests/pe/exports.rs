@@ -5,6 +5,7 @@ use bald_test_support_pe::pe::{
     P, assert_runs_42, bald_as_lld_link, contains_bytes, has, header_field, hex, readobj, run,
     run_err, tools,
 };
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -792,6 +793,50 @@ fn explicit_i386_exports_find_decorated_common_targets() {
     );
     let image = t.link_bald("client.exe", "_mainCRTStartup", &[&client, &library]);
     assert!(readobj(&["--coff-imports"], &image).contains("common"));
+}
+
+/// lld-link (not MinGW) takes an i386 export name with an `@` as a symbol
+/// spelled out: `mul@8` names `mul@8`, not the stdcall `_mul@8`, so it is
+/// undefined. Bald found `_mul@8` and exported `mul@8` from the DLL while
+/// its import library had importers load `mul`.
+#[test]
+fn i386_lld_link_exports_with_an_at_name_symbols_as_spelled() {
+    if !tools() || !has("lld-link") {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_target(
+        "i686-pc-windows-msvc",
+        "mul.c",
+        "int __stdcall mul(int a, int b) { return a * b; }",
+    );
+    fs::write(t.path("mul.def"), "LIBRARY mul\nEXPORTS\n  mul@8\n").unwrap();
+    let def = format!("/def:{}", t.path("mul.def").display());
+    for option in ["/export:mul@8", def.as_str()] {
+        let flags = ["/dll", "/noentry", "/nodefaultlib", "/machine:x86", option];
+        let theirs = run_err(
+            Command::new("lld-link")
+                .args(flags)
+                .arg(format!("/out:{}", t.path("theirs.dll").display()))
+                .arg(&object),
+        );
+        assert!(theirs.contains("undefined symbol: mul@8"), "{theirs}");
+        let ours = run_err(
+            bald_as_lld_link(t.dir.path())
+                .args(flags)
+                .arg(format!("/out:{}", t.path("ours.dll").display()))
+                .arg(&object),
+        );
+        assert!(ours.contains("`mul@8` is undefined"), "{ours}");
+    }
+    // Its decorated spelling exports it, by that name.
+    let dll = t.path("mul.dll");
+    run(bald_as_lld_link(t.dir.path())
+        .args(["/dll", "/noentry", "/nodefaultlib", "/export:_mul@8"])
+        .arg(format!("/out:{}", dll.display()))
+        .arg(&object));
+    assert!(readobj(&["--coff-exports"], &dll).contains("Name: _mul@8"));
 }
 
 #[test]
