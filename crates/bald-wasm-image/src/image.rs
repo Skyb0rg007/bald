@@ -388,7 +388,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 body.push(0x10);
                 uint(&mut body, values[&r].try_into()?);
                 // Like wasm-ld, drop whatever a constructor returns.
-                let ty = objects[r.0].type_info.function(function_type_index(objects, r)?)?;
+                let ty = objects[r.0]
+                    .type_info
+                    .function(function_type_index(objects, r)?)?;
                 body.extend(ty.results().iter().map(|_| 0x1a));
             }
             body.push(0x0b);
