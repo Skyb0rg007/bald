@@ -4627,6 +4627,24 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                            run('llvm-dwarfdump', '--debug-info', out).stdout)
         self.assertEqual([int(base, 16) for base in bases], [stack_pointer] * 2)
 
+    def test_debug_frame_base_of_an_absent_stack_pointer_is_a_tombstone(self):
+        # As in current wasm-ld, a frame base naming a __stack_pointer that
+        # the output does not have, because no code uses it, gets the -1
+        # tombstone; one that an export keeps names it.
+        leaf = self.obj('fb_unused', 'int g; int leaf(void) { return g + 1; }', '-g')
+        pic = self.obj('fb_unused_pic', 'int g; int leaf(void) { return g + 1; }', '-g', '-fPIC')
+        for obj, flags, base in [
+                (leaf, ['--export=leaf'], 0xffffffff),
+                (leaf, ['--export=leaf', '--export-dynamic'], 0),
+                (leaf, ['--export=leaf', '--export-if-defined=__stack_pointer'], 0),
+                (pic, ['--shared', '--export-all'], 0xffffffff),
+                (pic, ['--pie', '--import-memory', '--export=leaf'], 0xffffffff)]:
+            for linker in [BINARY, LLD]:
+                out = self.link([obj], *flags, linker=linker)
+                bases = re.findall(r'DW_AT_frame_base\s+\(DW_OP_WASM_location 0x3 (0x[0-9a-f]+)',
+                                   run('llvm-dwarfdump', '--debug-info', out).stdout)
+                self.assertEqual([int(b, 16) for b in bases], [base], (flags, linker))
+
     def test_memory64_data_function_pointers_and_stack(self):
         self.node_flags = MEMORY64_NODE_FLAGS
         a = self.obj('a', '''

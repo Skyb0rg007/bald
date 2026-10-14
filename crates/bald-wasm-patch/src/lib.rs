@@ -124,28 +124,27 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 // Like wasm-ld, custom-section relocations against dead
                 // symbols get the section's tombstone, or their addend when
                 // it has none. A debug-only reference to one of the linker's
-                // globals (a frame base) is not live, but still names the
-                // global that other inputs use. wasm-ld always defines its
-                // synthetic globals; bald creates them on first use, so a
-                // reference to an absent one keeps its addend, wasm-ld's
-                // index 0. Without shared memory neither linker defines
-                // __tls_base, so its references get the tombstone.
+                // globals (a frame base) is not live, but names the global
+                // when the output has it for other reasons; as in current
+                // wasm-ld, an absent one (an unused __stack_pointer, or
+                // __tls_base without shared memory) gets the tombstone.
                 (None, Some(tombstone)) => {
-                    let synthetic = target.map(|t| &objects[t.0].symbols[t.1]).filter(|symbol| {
-                        symbol.kind == 2
-                            && symbol.undefined()
-                            && match symbol.name {
-                                "__stack_pointer" | "__memory_base" | "__table_base" => true,
-                                "__tls_base" => opts.shared_memory,
-                                _ => false,
-                            }
-                    });
-                    let value = match synthetic {
-                        Some(symbol) => self
-                            .synthetic_global_indices
-                            .get(symbol.name)
-                            .copied()
-                            .unwrap_or(r.addend as u64),
+                    let index = target
+                        .map(|t| &objects[t.0].symbols[t.1])
+                        .filter(|symbol| {
+                            symbol.kind == 2
+                                && symbol.undefined()
+                                && matches!(
+                                    symbol.name,
+                                    "__stack_pointer"
+                                        | "__memory_base"
+                                        | "__table_base"
+                                        | "__tls_base"
+                                )
+                        })
+                        .and_then(|symbol| self.synthetic_global_indices.get(symbol.name));
+                    let value = match index {
+                        Some(&index) => index,
                         None if tombstone == 0 => r.addend as u64,
                         None => tombstone,
                     };
