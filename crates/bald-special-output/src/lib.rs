@@ -174,11 +174,29 @@ impl Redirect {
     /// nowhere. The caller then removes the temporary file with `discard`,
     /// once the link is reported done: freeing a large file's pages is not
     /// the build's to wait for.
-    pub fn finish(&self) -> Result<()> {
+    /// An `executable` image that reaches a regular file (`/dev/fd/3` of a
+    /// shell's `3>f`) makes it executable as GNU ld does: the execute bits
+    /// the umask allows are added to its mode.
+    pub fn finish(&self, executable: bool) -> Result<()> {
         if self.null {
             return Ok(());
         }
-        copy_into(&self.temporary, &self.target)
+        let sink = write_through(&self.temporary, &self.target)?;
+        #[cfg(unix)]
+        if executable {
+            use std::os::unix::fs::PermissionsExt as _;
+            // Best effort, as GNU ld's chmod is.
+            if let Ok(metadata) = sink.metadata()
+                && metadata.is_file()
+            {
+                let mode = metadata.permissions().mode();
+                let mode = (mode | (0o111 & !bald_output_stage::umask())) & 0o777;
+                let _ = sink.set_permissions(std::fs::Permissions::from_mode(mode));
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (sink, executable);
+        Ok(())
     }
 
     /// After a failed link, or once the bytes are delivered.
@@ -190,6 +208,10 @@ impl Redirect {
 /// Write the contents of `from` through the path `to`, truncating a regular
 /// file it reaches, as GNU ld's `fopen("w")` does.
 pub fn copy_into(from: &Path, to: &Path) -> Result<()> {
+    write_through(from, to).map(drop)
+}
+
+fn write_through(from: &Path, to: &Path) -> Result<std::fs::File> {
     let mut source = std::fs::File::open(from)
         .with_context(|| format!("cannot read linked output {}", from.display()))?;
     let mut sink = std::fs::OpenOptions::new()
@@ -199,5 +221,5 @@ pub fn copy_into(from: &Path, to: &Path) -> Result<()> {
         .with_context(|| format!("cannot open output {}", to.display()))?;
     std::io::copy(&mut source, &mut sink)
         .with_context(|| format!("cannot write output {}", to.display()))?;
-    Ok(())
+    Ok(sink)
 }

@@ -485,6 +485,27 @@ fn symbolic_link_loops_and_descriptor_outputs() {
         .unwrap();
     assert_success(&output);
     assert_eq!(std::fs::read(t.path("f2")).unwrap(), expected);
+
+    // The file reached is made executable as GNU ld makes it: its mode
+    // gains the execute bits the umask allows (0600 becomes 0711 under
+    // umask 022); a -r link's object keeps its mode.
+    use std::os::unix::fs::PermissionsExt;
+    for (args, mode) in [("", 0o711), ("-r", 0o600)] {
+        std::fs::write(t.path("g"), b"previous output").unwrap();
+        std::fs::set_permissions(t.path("g"), std::fs::Permissions::from_mode(0o600)).unwrap();
+        let script = format!(
+            "umask 022; exec \"$0\" {args} -o /dev/fd/3 {} 3>g",
+            t.objects[0].display()
+        );
+        let output = Command::new("sh")
+            .current_dir(t.path(""))
+            .args(["-c", &script, BALD])
+            .output()
+            .unwrap();
+        assert_success(&output);
+        let actual = std::fs::metadata(t.path("g")).unwrap().permissions().mode() & 0o777;
+        assert_eq!(actual, mode, "{args:?}: {actual:o}");
+    }
 }
 
 /// An output reached through a symbolic link is still called by the name

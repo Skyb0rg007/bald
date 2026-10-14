@@ -738,7 +738,9 @@ fn complete_link(
         .publish()
         .with_kind(ErrorKind::Environment)?;
     if let Some(redirect) = redirect {
-        redirect.finish().with_kind(ErrorKind::Environment)?;
+        redirect
+            .finish(!args.common.relocatable)
+            .with_kind(ErrorKind::Environment)?;
     }
     bald_input_cache_store::settle_output_before_release(cache_commit);
     if let Some(fd) = done_fd {
