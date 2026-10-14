@@ -3983,6 +3983,11 @@ x:
                          '{env:{__indirect_function_table:new WebAssembly.Table({element:"anyfunc",initial:32})}}')
             self.compare([a], ['--export=result','--export-table',f'--table-base={base}'],
                          '[e.result(),e.__indirect_function_table.length]', [42,max(1,base)+1])
+        # Nothing uses a table here, so --import-table asks the host for none.
+        b = self.obj('no_table', 'int plain(int n) { return n+1; }')
+        for linker in (BINARY, LLD):
+            out = self.link([b], '--export=plain', '--import-table', '--table-base=3', linker=linker)
+            self.assertEqual(self.execute(out, 'WebAssembly.Module.imports(m).length'), 0, linker)
 
     def test_unresolved_symbol_policies(self):
         a = self.obj('missing', 'extern int absent; extern int missing(void); int *pointer=&absent+3; int address(void) { return (unsigned long)pointer; } int call(void) { return missing(); }')

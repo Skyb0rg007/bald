@@ -272,12 +272,14 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                     .iter()
                     .any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
         });
-    let import_table = opts.import_table && (!opts.pic() || need_table);
+    // Like wasm-ld, --import-table imports the table only when something
+    // uses it.
+    let import_table = opts.import_table && need_table;
     let tables = crate::tables::Tables::layout(
         objects,
         symbols,
         type_maps,
-        (need_table || import_table).then_some((
+        need_table.then_some((
             import_table,
             bald_wasm_types::table_type::TableType {
                 element: 0x70,
