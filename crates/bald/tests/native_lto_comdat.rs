@@ -74,6 +74,9 @@ fn native_lto_comdat_rules_match_emitted_coff() {
     let session = Session::open(&lib).unwrap();
     let installed = root.path().join(bald.file_name().unwrap());
     std::fs::copy(bald, &installed).unwrap();
+    // A static-PIE bald runs LTO plugins in the dynamic host beside it.
+    let host = Path::new(env!("CARGO_BIN_EXE_bald-dynamic"));
+    std::fs::copy(host, root.path().join(host.file_name().unwrap())).unwrap();
     std::fs::copy(&helper, root.path().join(HELPER_FILE_NAME)).unwrap();
     // A bald link of `objects` with the libLTO and helper under test.
     let lto_link = |objects: &[PathBuf], output: &Path| {
