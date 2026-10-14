@@ -93,6 +93,10 @@ reference keeps its address:
     as runs no other object's contribution interrupts (runs of sections
     that never move are kept apart);
   * section names a merge sent elsewhere (`.CRT` into `.rdata`);
+  * each object's weak aliases of names an archive member still defines
+    (pulled in for another name). A changed object's other weak alias of
+    a member's name links in full, since a full link pulls no member for
+    an aliased name;
   * the `$` groups placed under two or more names (above);
   * per archive, its selection digest, its symbol index as (name, member)
     pairs and a digest of its import records and bitcode;

@@ -198,6 +198,13 @@ pub struct State {
     /// object's since their objects stopped providing them, each with the
     /// object found to provide it.
     pub stand_ins: Vec<(u128, u32)>,
+    /// Sorted: (object, name key) for each weak alias an object gave a
+    /// name the full link still resolved to another object, an archive
+    /// member. A patch may keep these as they are.
+    pub kept_aliases: Vec<(u32, u128)>,
+    /// The objects' contributions as sorted (start, end, object), built at
+    /// first use (`owner_of`; not recorded).
+    pub owners: std::sync::OnceLock<Vec<(u64, u64, u32)>>,
 }
 
 fn put_names(out: &mut Vec<u8>, names: &[(u128, Resolved)]) {
@@ -443,6 +450,33 @@ impl State {
                 })
     }
 
+    /// The object whose contribution holds `rva` (of several starting
+    /// there, the first).
+    pub fn owner_of(&self, rva: u64) -> Option<usize> {
+        let owners = self.owners.get_or_init(|| {
+            let mut owners = Vec::new();
+            for (i, o) in self.objects.iter().enumerate() {
+                let mut add = |out: u32, off: u64, len: u64| {
+                    let start = self.outputs[(out & !FIXED_RUN) as usize].rva + off;
+                    owners.push((start, start + len.max(1), i as u32));
+                };
+                match &o.detail {
+                    Some(d) => (d.sections.iter()).for_each(|s| add(s.out, s.off, s.capacity)),
+                    None => (o.ranges.iter()).for_each(|&(out, off, len)| add(out, off, len)),
+                }
+            }
+            owners.sort_unstable();
+            owners
+        });
+        let last = owners.partition_point(|o| o.0 <= rva).checked_sub(1)?;
+        let start = owners[last].0;
+        let first = owners[..last].partition_point(|o| o.0 < start);
+        (owners[first..=last].iter())
+            .filter(|o| rva < o.1)
+            .map(|o| o.2 as usize)
+            .min()
+    }
+
     /// Record an archive's new index.
     pub fn update_index(&mut self, at: usize, rest: [u8; 16], index: Vec<(u64, u64)>) {
         self.indexes[at].1 = rest;
@@ -483,6 +517,11 @@ impl State {
         }
         put_importable(&mut fixed, &self.importable);
         put_indexes(&mut fixed, self.indexes.iter());
+        put(&mut fixed, self.kept_aliases.len());
+        for (object, key) in &self.kept_aliases {
+            fixed.extend_from_slice(&object.to_le_bytes());
+            fixed.extend_from_slice(&key.to_le_bytes());
+        }
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&(fixed.len() as u64).to_le_bytes());
         out.extend_from_slice(&fixed);
@@ -611,6 +650,11 @@ impl State {
         }
         let importable = read_importable(&mut fixed)?;
         let mut indexes = read_indexes(&mut fixed)?;
+        let mut kept_aliases = Vec::new();
+        for _ in 0..fixed.count(20)? {
+            let object = u32::from_le_bytes(fixed.array::<4>()?);
+            kept_aliases.push((object, u128::from_le_bytes(fixed.array::<16>()?)));
+        }
         if !fixed.is_done() {
             return None;
         }
@@ -760,6 +804,8 @@ impl State {
             vacated: Vec::new(),
             rest_at,
             stand_ins,
+            kept_aliases,
+            owners: Default::default(),
         })
     }
 }
@@ -850,6 +896,8 @@ mod tests {
             in_patch: Default::default(),
             rest_at: 0,
             stand_ins: vec![(7, 1)],
+            kept_aliases: vec![(1, 9)],
+            owners: Default::default(),
         };
         let encoded = state.encode();
         let mut decoded = State::decode(&encoded).unwrap();

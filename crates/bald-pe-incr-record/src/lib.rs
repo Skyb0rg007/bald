@@ -275,6 +275,8 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         referencers,
         referencer_objects,
         in_patch: Default::default(),
+        kept_aliases: kept_aliases(inputs),
+        owners: Default::default(),
         referenced: Vec::new(),
         archives: inputs.archives.to_vec(),
         indexes: inputs.indexes.to_vec(),
@@ -356,6 +358,25 @@ fn referenced(inputs: &Inputs<'_, '_>) -> Vec<(u64, u32)> {
     keys.par_sort_unstable();
     keys.dedup();
     keys
+}
+
+/// (object, name key), sorted, for each weak alias an object gives a name
+/// the link resolved to another object, an archive member, all the same.
+fn kept_aliases(inputs: &Inputs<'_, '_>) -> Vec<(u32, u128)> {
+    let mut kept: Vec<(u32, u128)> = (inputs.objects.par_iter().enumerate())
+        .flat_map_iter(|(oi, object)| {
+            (0..object.symbols.len()).filter_map(move |index| {
+                object
+                    .weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))?;
+                let name = object.symbol_name(&object.symbols[index]);
+                let definer = inputs.definitions.get(name)?.source_object()?;
+                (definer != oi && inputs.objects.get(definer)?.name.ends_with(')'))
+                    .then(|| (oi as u32, bald_pe_incr_state::state::name_key(name)))
+            })
+        })
+        .collect();
+    kept.sort_unstable();
+    kept
 }
 
 /// Section names a merge sent to an output section of another name.
