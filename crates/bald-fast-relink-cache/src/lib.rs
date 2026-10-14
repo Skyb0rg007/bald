@@ -158,6 +158,11 @@ fn prove<'arg, P: Send>(
     if !output_restored && !output_is_current(loaded, output) {
         return Err(FastRelinkMiss::OutputChanged);
     }
+    // Coarse timestamps leave an in-place rewrite within their tick
+    // invisible to the identity: there the recorded digest decides.
+    if !bald_input_cache_io::output_digest::matches(loaded.output(), output) {
+        return Err(FastRelinkMiss::OutputChanged);
+    }
     let manifest = manifest::decode(
         loaded,
         args_hash,

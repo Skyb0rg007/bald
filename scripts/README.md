@@ -106,6 +106,14 @@ the failing step, rerun the seed with `BALD_RELINK_FUZZ_STEPS` one lower and
 `replace`, `full`, and `invalid` for generated edits both links refused,
 which are undone).
 
+`coarse-time-mount.py SOURCE MOUNTPOINT` mounts a directory through FUSE,
+without root, with every timestamp rounded down to a whole second (`--tick
+2` for FAT's even seconds), so the relink cache's handling of coarse
+filesystems can be exercised on any Linux host; it exits 77 where FUSE is
+unavailable. Point `TMPDIR` into the mount to run `fuzz-incremental.py` or
+`soak-incremental.py` there; `elf_fast_relink_safety` mounts one itself
+for its coarse-timestamp test and skips without FUSE.
+
 ## PGO profiles
 
 Profile storage, training and selection are described in

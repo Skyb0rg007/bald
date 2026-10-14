@@ -1750,8 +1750,11 @@ dependencies = [
 name = "bald-input-cache-io"
 version = "0.1.0"
 dependencies = [
+ "bald-input-cache-format",
  "bald-input-name",
+ "bald-output-digest",
  "libc",
+ "memmap2",
 ]
 
 [[package]]
@@ -6433,6 +6436,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-pe",
+ "bald-cache-metadata-types",
  "bald-env",
  "bald-error",
  "bald-fast-relink",

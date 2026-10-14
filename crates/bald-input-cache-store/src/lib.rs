@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use bald_cache_gc_codec::{GcPreEncodePlan, GcPreParts};
 use bald_input_cache_fingerprint::{PatchBlobInputs, PatchBlobPlan, decode_patch_blob};
 use bald_input_cache_format::{
-    CacheEntryRecord, CacheHeader, CacheOutputIdentity, Key, MergeScanSec,
+    CacheEntryRecord, CacheHeader, CacheOutputIdentity, Key, MergeScanSec, OUTPUT_DIGEST_LEN,
 };
+use bald_input_cache_io::output_digest::seal;
 use bald_input_cache_io::{
     mtime_moves_at_writeback, open_loaded_cache, stat_path, touch_modified, write_at,
 };
@@ -14,7 +15,7 @@ use bald_input_cache_state::{
     CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
     append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
     incremental_enabled, mark_cache_stale, null_allowed, push_record, record_settled_output,
-    set_recent_fast_relink_best_effort, set_record_gcpre, settled_output,
+    recorded_build_id, set_recent_fast_relink_best_effort, set_record_gcpre, settled_output,
 };
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_cache, probe_hash};
 use bald_input_name::{NoteTime, note_time};
@@ -81,8 +82,29 @@ pub fn settle_output_before_release(cache: CacheCommit<'_>) {
     if let Some((md, identity)) = stat_path(out)
         && md.is_file()
     {
-        record_settled_output(cache, CacheOutputIdentity::of(&md, identity));
+        record_settled_output(
+            cache,
+            sealed(cache, out, CacheOutputIdentity::of(&md, identity)),
+        );
     }
+}
+
+/// `identity` with the digest a coarse filesystem's times need (see
+/// `output_digest::seal`): this link's content-hash build ID, if it wrote
+/// one of the digest's length, or else a hash of the output. Taken where the
+/// identity is settled, before a build released by then could rewrite it.
+fn sealed(
+    cache: CacheCommit<'_>,
+    out: &Path,
+    identity: CacheOutputIdentity,
+) -> CacheOutputIdentity {
+    if !identity.coarse() {
+        return identity;
+    }
+    let build_id_at = recorded_build_id(cache.read())
+        .filter(|id| id.wire_kind() == 1 && id.descriptor_len() as usize == OUTPUT_DIGEST_LEN)
+        .map(|id| id.descriptor_offset());
+    seal(identity, out, build_id_at)
 }
 
 /// Make the output's mtime final BEFORE recording its stat. Where the
@@ -117,7 +139,7 @@ fn output_identity(cache: CacheCommit<'_>, out: &Path) -> Option<CacheOutputIden
         settle_output_best_effort(cache);
         let identity = stat_path(out)
             .filter(|(md, _)| md.is_file())
-            .map(|(md, identity)| CacheOutputIdentity::of(&md, identity))?;
+            .map(|(md, identity)| sealed(cache, out, CacheOutputIdentity::of(&md, identity)))?;
         record_settled_output(cache, identity);
         Some(identity)
     })

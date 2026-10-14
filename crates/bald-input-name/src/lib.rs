@@ -553,20 +553,24 @@ pub fn changed_recently(md: &std::fs::Metadata) -> bool {
 /// rewrite later in the same tick reads the same. Such a time shows its tick
 /// in its trailing zeros, which a nanosecond clock almost never writes.
 pub fn racy_at(changed: std::time::SystemTime, now: std::time::SystemTime) -> bool {
-    use std::time::Duration;
     /// Wider than a kernel timestamp tick (a jiffy, up to 10 ms).
-    const RACY: Duration = Duration::from_millis(25);
-    let since = changed
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let tick = match since.subsec_nanos() {
+    const RACY: std::time::Duration = std::time::Duration::from_millis(25);
+    let since = changed.duration_since(std::time::UNIX_EPOCH);
+    let tick = timestamp_tick(since.unwrap_or_default());
+    now.duration_since(changed)
+        .map_or(true, |age| age < tick + RACY)
+}
+
+/// The filesystem timestamp tick a time `since` the epoch shows in its
+/// trailing zeros (see `racy_at`): zero for a nanosecond time.
+pub fn timestamp_tick(since: std::time::Duration) -> std::time::Duration {
+    use std::time::Duration;
+    match since.subsec_nanos() {
         0 if since.as_secs().is_multiple_of(2) => Duration::from_secs(2),
         0 => Duration::from_secs(1),
         nanos if nanos.is_multiple_of(10_000_000) => Duration::from_millis(10),
         _ => Duration::ZERO,
-    };
-    now.duration_since(changed)
-        .map_or(true, |age| age < tick + RACY)
+    }
 }
 
 #[cfg(unix)]

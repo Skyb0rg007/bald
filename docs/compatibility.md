@@ -1031,7 +1031,16 @@ their own sections below.
   mtime within the same clock tick as the link's last write, usually a
   millisecond, still matches; bald does not wait the tick out on every
   link to close that window) and
-  stops. Repeated warm invocations reuse the retained worker pool. A null
+  stops. On a filesystem with coarse timestamps (FAT's two seconds, whole
+  seconds on HFS+, ext4 with 128-byte inodes and many FUSE mounts, told by
+  the trailing zeros of the output's times), a same-size edit later in the
+  second the output was recorded in moves none of them, so there the cache
+  also records a digest of the output: the content-hash build ID when the
+  link wrote a 20-byte one (`--build-id`, `sha1`), otherwise a parallel hash
+  of the output taken when its identity is recorded. A null link, patch or
+  rename proof against such a record first rehashes the output, and a
+  mismatch or a missing digest means a full link. Fine-grained filesystems
+  record and check no digest. Repeated warm invocations reuse the retained worker pool. A null
   link or patch writes `--dependency-file` from the inputs the cache
   recorded; options that report what reading the inputs finds
   (`--reproduce`, `--why-extract`, `--print-archive-stats`,

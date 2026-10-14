@@ -775,7 +775,7 @@ struct Commit<'r, 'c, 'k, 'v, 'a> {
     repairs: Vec<(usize, Vec<u8>)>,
     renamed: bool,
     old_args_hash: u64,
-    args: bald_input_cache_state::ArgumentIdentity,
+    args: bald_cache_metadata_types::ArgumentIdentity,
 }
 
 /// Write a prepared patch: the cache is invalidated first, so a crash
@@ -884,9 +884,12 @@ fn commit(
             .is_some_and(|(p, b)| save_bytes(&p, &b).is_some());
         timer.phase("pe-patch-proof");
         if valid && let Some((md, id)) = stat_path(request.output) {
-            let identity_patch = CacheHeader::output_identity_patch(
-                bald_input_cache_format::CacheOutputIdentity::of(&md, id),
-            );
+            let identity_patch =
+                CacheHeader::output_identity_patch(bald_input_cache_io::output_digest::seal(
+                    bald_input_cache_format::CacheOutputIdentity::of(&md, id),
+                    request.output,
+                    None,
+                ));
             write_all_at(
                 &cache_file,
                 identity_patch.bytes(),

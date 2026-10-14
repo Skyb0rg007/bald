@@ -1,4 +1,5 @@
-//! Bald's output digest: the content-hash build ID.
+//! Bald's output digest: the content-hash build ID, and what a relink
+//! cache records of an output whose timestamps cannot prove it unchanged.
 
 use rayon::prelude::*;
 
@@ -217,6 +218,24 @@ pub fn build_id_digest(data: &[u8]) -> [u8; DIGEST_LEN] {
     digest_finish(&partials, data.len())
 }
 
+/// [`build_id_digest`] of `data` with the bytes in `zeroed` read as zero:
+/// what a content-hash build ID stored there was computed as.
+pub fn digest_zeroing(data: &[u8], zeroed: std::ops::Range<usize>) -> [u8; DIGEST_LEN] {
+    let partials: Vec<DigestPartial> = (data.par_chunks(DIGEST_CHUNK).enumerate())
+        .map(|(k, chunk)| {
+            let start = k * DIGEST_CHUNK;
+            let end = start + chunk.len();
+            if zeroed.start >= end || start >= zeroed.end {
+                return digest_chunk_partial(k, chunk);
+            }
+            let mut owned = chunk.to_vec();
+            owned[zeroed.start.max(start) - start..zeroed.end.min(end) - start].fill(0);
+            digest_chunk_partial(k, &owned)
+        })
+        .collect();
+    digest_finish(&partials, data.len())
+}
+
 #[cfg(test)]
 mod digest_tests {
     use super::*;
@@ -271,5 +290,17 @@ mod digest_tests {
         let all = digest_partials(&data, 0, data.len().div_ceil(DIGEST_CHUNK));
         assert_eq!(spliced, all);
         assert_eq!(digest_finish(&spliced, data.len()), build_id_digest(&data));
+    }
+
+    #[test]
+    fn digest_zeroing_hashes_the_range_as_zeros() {
+        let len = DIGEST_CHUNK * 2 + 77;
+        let mut data: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(29)).collect();
+        assert_eq!(digest_zeroing(&data, 0..0), build_id_digest(&data));
+        // A range straddling a chunk boundary.
+        let at = DIGEST_CHUNK - 7..DIGEST_CHUNK + 13;
+        let seen = digest_zeroing(&data, at.clone());
+        data[at].fill(0);
+        assert_eq!(seen, build_id_digest(&data));
     }
 }
