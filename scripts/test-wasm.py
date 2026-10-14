@@ -4168,6 +4168,11 @@ delta:
         failed=run(BINARY,'--no-entry','--export=address','--unresolved-symbols=import-dynamic',c,'-o',self.dir/'bad.wasm',ok=False)
         self.assertNotEqual(failed.returncode,0)
         self.assertIn('compile input with -fPIC',failed.stderr)
+        # Weak undefined data is the loader's to supply too, in code and data.
+        weak = self.obj('weak_dynamic', '__attribute__((weak)) extern int value; int *ptr=&value; '
+                        'int result(void) { return (&value ? value : 0)+(ptr ? *ptr : 0); }', '-fPIC')
+        self.compare([weak], ['--export=result','--unresolved-symbols=import-dynamic','--import-memory'],
+                     '(e.__wasm_apply_data_relocs(), e.result())',42,imports)
 
     def test_explicit_export_resolves_first_function_alias(self):
         # Both aliases name function zero. The first is weak and resolves to a

@@ -323,8 +323,10 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
             }
             (1, name) if linker_names.contains(name) => {}
+            // Like wasm-ld, a dynamic link leaves weak undefined data for the
+            // loader to supply rather than fixing its address at zero.
             (1, _)
-                if (s.weak() && !opts.pic())
+                if (s.weak() && !dynamic)
                     || (!dynamic
                         && (opts.ignore_undefined
                             || warn_unresolved
