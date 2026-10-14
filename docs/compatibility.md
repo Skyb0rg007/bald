@@ -1508,7 +1508,13 @@ ones, from COFF objects, import libraries and static archives.
   short-import library. `/EXPORT:public=target,@ordinal` keeps sparse
   ordinals; `NONAME` exports bind by ordinal; `DATA`/`PRIVATE` carry into the
   side outputs. `/EXPORT:public=DLL.symbol` writes a forwarded export. Local
-  export targets pull lazy archive members. The import library is laid out
+  export targets pull lazy archive members. A target an import library
+  supplies exports its jump thunk (`/EXPORT:myexit=ExitProcess`) or, named
+  `__imp_X`, its address slot, and `__ImageBase` exports RVA 0, as lld-link
+  and GNU ld export them; an i386 C name finds its stdcall import
+  (`_ExitProcess@4`) as lld-link's does. An absolute target has no RVA and
+  is an error, where lld-link writes its value less the image base. The
+  import library is laid out
   like `llvm-lib`'s: both linker members, a `//` long-name table for DLL
   names past 15 bytes, and no bare-name index entry for `DATA` imports.
 - A name exported more than once resolves as in lld-link 23, in both

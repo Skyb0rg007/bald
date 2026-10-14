@@ -6651,6 +6651,7 @@ dependencies = [
  "bald-pe-write-debug",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
+ "bald-pe-write-reloc",
  "bald-pe-write-types",
  "rayon",
  "rustc-hash",
@@ -7144,6 +7145,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-coff",
+ "bald-coff-archive",
  "bald-coff-types",
  "bald-pe-export",
  "bald-pe-write-plan",

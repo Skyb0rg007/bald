@@ -3,8 +3,8 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, bald_as_lld_link, contains_bytes, has, header_field, hex, readobj, run,
-    run_err, tools,
+    P, assert_runs_42, bald_as_lld_link, contains_bytes, has, header_field, hex, read_at_rva,
+    readobj, run, run_err, tools,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -422,6 +422,164 @@ fn command_line_exports_match_lld_and_pull_archive_members() {
          }\n",
         &implib,
     );
+}
+
+/// What export `name` of `image` points at: its one import's jump thunk or
+/// address slot, or the image base.
+fn export_points_at(image: &Path, name: &str) -> String {
+    let exports = readobj(&["--coff-exports"], image);
+    let rva = exports
+        .split(&format!("Name: {name}\n"))
+        .nth(1)
+        .and_then(|rest| rest.split("RVA:").nth(1))
+        .map(|rva| hex(rva.lines().next().unwrap()))
+        .unwrap_or_else(|| panic!("no export {name}:\n{exports}"));
+    let imports = readobj(&["--coff-imports"], image);
+    let slot = imports
+        .split("ImportAddressTableRVA:")
+        .nth(1)
+        .map(|rva| hex(rva.lines().next().unwrap()));
+    if rva == 0 {
+        return "image base".into();
+    }
+    if Some(rva) == slot {
+        return "slot".into();
+    }
+    let code = read_at_rva(image, rva, 6);
+    let operand = u32::from_le_bytes(code[2..6].try_into().unwrap());
+    // x86-64's `jmp *rel32(%rip)`, i386's `jmp *abs32`.
+    let target = if header_field(image, "Magic").contains("0x20B") {
+        (rva + 6).wrapping_add_signed(i64::from(operand as i32))
+    } else {
+        u64::from(operand).wrapping_sub(hex(&header_field(image, "ImageBase")))
+    };
+    if code[..2] == [0xff, 0x25] && Some(target) == slot {
+        return "thunk".into();
+    }
+    format!("{rva:#x}")
+}
+
+/// An export may name an import, as lld-link exports it: the jump thunk
+/// for its bare name, the address slot for its `__imp_` name. One naming
+/// `__ImageBase` exports RVA 0. An absolute target has no RVA and is an
+/// error (lld-link writes its value less the image base). GNU-style links
+/// export a short import library's thunk too, as GNU ld does.
+#[test]
+fn exports_of_imports_and_the_image_base_match_lld() {
+    if !tools() || !has("llvm-dlltool") || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let kernel32 = t.import_lib("kernel32", &["ExitProcess"]).unwrap();
+    let object = t.cc("export_import.c", "int dummy(void){ return 0; }\n");
+    for (case, options, expected) in [
+        ("thunk", &["/export:myexit=ExitProcess"][..], "thunk"),
+        ("plain", &["/export:ExitProcess"][..], "thunk"),
+        (
+            "slot",
+            &["/export:myexit=__imp_ExitProcess,DATA"][..],
+            "slot",
+        ),
+        ("base", &["/export:myexit=__ImageBase"][..], "image base"),
+    ] {
+        let name = if case == "plain" {
+            "ExitProcess"
+        } else {
+            "myexit"
+        };
+        let dll = t.path(&format!("export_{case}.dll"));
+        run(bald_as_lld_link(t.dir.path())
+            .args(["/dll", "/noentry", "/nodefaultlib"])
+            .arg(format!("/out:{}", dll.display()))
+            .args(options)
+            .args([&object, &kernel32]));
+        assert_eq!(export_points_at(&dll, name), expected, "{case}");
+        let lld = t.path(&format!("export_{case}_lld.dll"));
+        run(lld_dll(&lld).args(options).args([&object, &kernel32]));
+        assert_eq!(export_points_at(&lld, name), expected, "lld-link {case}");
+    }
+
+    // A client calls ExitProcess through the DLL's thunk export, once the
+    // slot export reads as the IAT's resolved address.
+    let dll = t.path("export_runtime.dll");
+    let implib = t.path("export_runtime.lib");
+    run(bald_as_lld_link(t.dir.path())
+        .args(["/dll", "/noentry", "/nodefaultlib"])
+        .arg(format!("/out:{}", dll.display()))
+        .arg(format!("/implib:{}", implib.display()))
+        .args([
+            "/export:myexit=ExitProcess",
+            "/export:slot=__imp_ExitProcess,DATA",
+        ])
+        .args([&object, &kernel32]));
+    assert_client_exits_42(
+        &t,
+        "export_runtime_client",
+        "__declspec(dllimport) void myexit(unsigned);\n\
+         __declspec(dllimport) extern void (*slot)(unsigned);\n\
+         void mainCRTStartup(void){ myexit(slot == 0 ? 41 : 42); }\n",
+        &implib,
+    );
+
+    // i386: the C name `ExitProcess` finds the stdcall import `_ExitProcess@4`.
+    let definition = t.path("kernel32_i386.def");
+    fs::write(
+        &definition,
+        "LIBRARY kernel32.dll\nEXPORTS\nExitProcess@4\n",
+    )
+    .unwrap();
+    let kernel32_i386 = t.path("kernel32_i386.lib");
+    run(Command::new("llvm-dlltool")
+        .args(["-m", "i386", "-k", "-d"])
+        .arg(&definition)
+        .arg("-l")
+        .arg(&kernel32_i386));
+    let object_i386 = t.cc_target(
+        "i686-pc-windows-msvc",
+        "export_import_i386.c",
+        "int dummy(void){ return 0; }\n",
+    );
+    for (linker, dll) in [("bald", "export_i386.dll"), ("lld", "export_i386_lld.dll")] {
+        let dll = t.path(dll);
+        let mut command = if linker == "bald" {
+            bald_as_lld_link(t.dir.path())
+        } else {
+            reference_lld(Flavor::LldLink)
+        };
+        run(command
+            .args(["/dll", "/noentry", "/nodefaultlib", "/machine:x86"])
+            .arg(format!("/out:{}", dll.display()))
+            .args(["/export:myexit=ExitProcess", "/export:ExitProcess"])
+            .args([&object_i386, &kernel32_i386]));
+        assert_eq!(export_points_at(&dll, "myexit"), "thunk", "{linker}");
+        assert_eq!(export_points_at(&dll, "ExitProcess"), "thunk", "{linker}");
+    }
+
+    let absolute = t.path("absolute.s");
+    fs::write(&absolute, "  .globl absval\n  .set absval, 0x1234\n").unwrap();
+    let absolute_object = t.path("absolute.obj");
+    run(Command::new("llvm-mc")
+        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
+        .arg(&absolute_object)
+        .arg(&absolute));
+    let error = run_err(
+        bald_as_lld_link(t.dir.path())
+            .args(["/dll", "/noentry", "/nodefaultlib", "/export:absval"])
+            .arg(format!("/out:{}", t.path("absolute.dll").display()))
+            .args([&object, &absolute_object]),
+    );
+    assert!(
+        error.contains("exported symbol `absval` is absolute and has no RVA"),
+        "{error}"
+    );
+
+    // GNU style: a `.def` export of an import from a short import library.
+    let definition = t.path("export_import.def");
+    fs::write(&definition, "EXPORTS\n  myexit=ExitProcess\n").unwrap();
+    let dll = t.path("export_gnu.dll");
+    run(bald_dll(&dll).args([&object, &definition, &kernel32]));
+    assert_eq!(export_points_at(&dll, "myexit"), "thunk");
 }
 
 /// A module-definition file is a PE control input, not an object. It may

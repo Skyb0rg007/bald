@@ -147,7 +147,8 @@ pub fn prepare_timed<'a>(
     let i386 = opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     // GC and safe ICF must see the same COFF targets as the export table,
     // including decorated names that resolve through weak/alternate aliases.
-    let export_requests = bald_pe_write_exports::collect(objects, opts.exports, i386)?;
+    let export_requests =
+        bald_pe_write_exports::collect(objects, source_imports, opts.exports, i386)?;
     let mut sections = plan_sections(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
@@ -173,12 +174,12 @@ pub fn prepare_timed<'a>(
     phase("pe-symbol-plan");
     let imports = imports::plan(
         objects,
-        source_imports,
-        opts.delay_load,
+        (source_imports, opts.delay_load),
         &mut sections,
         &symbols.defined,
         &symbols.alternate_by_source,
         &symbols.coff_weak_by_source,
+        &export_requests,
     )?;
     phase("pe-import-plan");
     let exports = bald_pe_write_exports::plan(

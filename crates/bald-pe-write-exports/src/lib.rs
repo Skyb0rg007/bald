@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_coff::CoffObject;
+use bald_coff_archive::ShortImport;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_pe_export as export;
 use bald_pe_write_plan::{AssignedExport, ExportRequest, Placement, collect_exports};
@@ -30,8 +31,12 @@ pub struct ExportPlan {
     pub warnings: Vec<String>,
 }
 
+/// The export requests in order, directives first, each target decorated
+/// as it names a symbol of `objects` or of `imports` (an import's thunk or
+/// `__imp_` slot).
 pub fn collect(
     objects: &[CoffObject<'_>],
+    imports: &[ShortImport],
     opts: ExportOptions<'_>,
     i386: bool,
 ) -> Result<Vec<ExportRequest>> {
@@ -44,10 +49,16 @@ pub fn collect(
         for request in &mut requests[..msvc] {
             request.name = undecorate_export(&request.name).to_owned();
         }
-        decorate_targets(&mut requests[msvc..], objects, true, opts.stdcall)?;
+        decorate_targets(&mut requests[msvc..], objects, imports, true, opts.stdcall)?;
     } else if opts.stdcall.msvc {
         let directives = requests.len() - opts.requests.len();
-        decorate_targets(&mut requests[directives..], objects, false, opts.stdcall)?;
+        decorate_targets(
+            &mut requests[directives..],
+            objects,
+            imports,
+            false,
+            opts.stdcall,
+        )?;
     }
     Ok(requests)
 }
@@ -328,6 +339,7 @@ fn undecorated(name: &[u8]) -> &[u8] {
 fn decorate_targets(
     requests: &mut [ExportRequest],
     objects: &[CoffObject<'_>],
+    imports: &[ShortImport],
     i386: bool,
     stdcall: StdcallExports,
 ) -> Result<()> {
@@ -335,6 +347,9 @@ fn decorate_targets(
         return Ok(());
     }
     let aliases = bald_coff::alternate_names(objects)?;
+    let slots: Vec<String> = (imports.iter())
+        .map(|import| format!("__imp_{}", import.name))
+        .collect();
     let defined: Vec<&[u8]> = objects
         .iter()
         .flat_map(|object| {
@@ -349,6 +364,8 @@ fn decorate_targets(
                 .map(|s| object.symbol_name(s))
         })
         .chain(aliases.iter().map(|&(from, _)| from))
+        .chain(imports.iter().map(|import| import.name.as_bytes()))
+        .chain(slots.iter().map(String::as_bytes))
         .collect();
     let exact: rustc_hash::FxHashSet<&[u8]> = defined.iter().copied().collect();
     for request in requests {

@@ -6,37 +6,55 @@ use bald_pe_export as export;
 use bald_pe_pdb as pdb;
 use bald_pe_write_debug::{ModuleMetadata, collect_pdb_modules_with_metadata};
 use bald_pe_write_prepare::Prepared;
+use bald_pe_write_reloc::{RelocTargetContext, resolve_name};
 use bald_pe_write_types::ExportSymbol;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 
+/// Write the export table. A target resolves as an undefined reference to
+/// it would: to a definition, the image base (RVA 0), or an import's thunk
+/// or `__imp_` slot, as lld-link exports them. An absolute target has no
+/// RVA and is an error (lld-link writes its value less the image base).
 pub fn write_exports(
     file: &mut [u8],
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
+    imports: &ImportAddresses,
 ) -> Result<[u64; 2]> {
     let (Some(section_index), Some(plan)) = (prepared.edata_idx, &prepared.edata_plan) else {
         return Ok([0, 0]);
+    };
+    let context = RelocTargetContext {
+        absolutes: &symbols.absolutes,
+        definitions: &symbols.definitions,
+        alternate_names: &prepared.alternate_by_source,
+        coff_weak: &prepared.coff_weak_by_source,
+        local_rvas: &[],
+        placements: &[],
+        import_slot_rvas: &imports.slots,
+        thunk_rvas: &imports.thunks,
     };
     let mut rvas = FxHashMap::default();
     for request in &prepared.export_requests {
         if request.forwarder {
             continue;
         }
-        match symbols.definitions.get(request.target.as_bytes()) {
-            Some(definition) => {
-                rvas.insert(request.name.clone(), definition.rva);
+        let which = if request.target == request.name {
+            format!("exported symbol `{}`", request.name)
+        } else {
+            format!(
+                "exported symbol `{}` targets symbol `{}`, which",
+                request.name, request.target
+            )
+        };
+        match resolve_name(request.target.as_bytes(), &context, || None) {
+            Ok(target) if target.absolute => bail!("{which} is absolute and has no RVA"),
+            Ok(target) => {
+                rvas.insert(request.name.clone(), target.rva);
             }
-            None if request.target == request.name => {
-                bail!("exported symbol `{}` is undefined", request.name)
-            }
-            None => bail!(
-                "exported symbol `{}` targets undefined symbol `{}`",
-                request.name,
-                request.target
-            ),
+            Err(_) => bail!("{which} is undefined"),
         }
     }
     let section = &prepared.outsecs[section_index.index()];

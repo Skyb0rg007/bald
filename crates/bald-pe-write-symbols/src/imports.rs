@@ -8,7 +8,9 @@ use bald_coff_archive::ShortImport;
 use bald_coff_types::{IMAGE_FILE_MACHINE_ARM64, IMAGE_SYM_UNDEFINED};
 use bald_pe_import as import;
 use bald_pe_section_plan::SectionPlan;
-use bald_pe_write_plan::{ImportSelection, Placement, collect_forced_symbols, select_import};
+use bald_pe_write_plan::{
+    ExportRequest, ImportSelection, Placement, collect_forced_symbols, select_import,
+};
 use bald_pe_write_types::OutputSectionId;
 
 pub struct ImportPlan<'a> {
@@ -22,12 +24,13 @@ pub struct ImportPlan<'a> {
 
 pub fn plan<'a>(
     objects: &'a [CoffObject<'a>],
-    imports: &[ShortImport],
-    delay_load: &[String],
+    // The short imports available, and the DLLs `/DELAYLOAD` names.
+    (imports, delay_load): (&[ShortImport], &[String]),
     sections: &mut SectionPlan<'a>,
     defined: &bald_pe_names::names::NameMap<'a, ()>,
     alternate_by_source: &FxHashMap<&'a [u8], &'a [u8]>,
     coff_weak_by_source: &FxHashMap<&'a [u8], &'a [u8]>,
+    exports: &[ExportRequest],
 ) -> Result<ImportPlan<'a>> {
     let available = imports
         .iter()
@@ -54,6 +57,13 @@ pub fn plan<'a>(
     for &name in &forced_symbols {
         if !defined.contains_key(name) && select_import(name, &mut selection) {
             forced_imports.insert(name);
+        }
+    }
+    // An export may name an import: it exports the thunk, or the `__imp_`
+    // slot.
+    for request in exports.iter().filter(|request| !request.forwarder) {
+        if !defined.contains_key(request.target.as_bytes()) {
+            select_import(request.target.as_bytes(), &mut selection);
         }
     }
 

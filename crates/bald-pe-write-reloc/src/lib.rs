@@ -78,7 +78,27 @@ pub fn resolve_target(
             out: None,
         });
     }
-    let original = o.symbol_name(sym);
+    // GNU COFF uses IMAGE_WEAK_EXTERN_SEARCH_NOLIBRARY with an
+    // absolute-zero fallback for optional hooks such as
+    // `__cxa_pure_virtual`. Absolute symbols are intentionally absent
+    // from `defs` (they have no output section), so resolve that aux
+    // target directly instead of reporting the weak name undefined.
+    let absolute_fallback = || {
+        let fallback = o.symbols.get(o.weak_fallback_index(idx)?.index())?;
+        (fallback.section_number == IMAGE_SYM_ABSOLUTE).then_some(fallback.value as u64)
+    };
+    resolve_name(o.symbol_name(sym), context, absolute_fallback)
+}
+
+/// Resolve a symbol by name, as an undefined reference to it resolves:
+/// the image base, a definition, an absolute value, an import's slot or
+/// thunk, or what a weak or alternate name leads to. `absolute_fallback` is
+/// the absolute value a weak reference named `original` falls back to.
+pub fn resolve_name(
+    original: &[u8],
+    context: &RelocTargetContext<'_, '_>,
+    absolute_fallback: impl Fn() -> Option<u64>,
+) -> Result<RelocTarget> {
     // Both spellings are conventional linker-defined symbols for the PE
     // image base. Their RVA is zero; absolute relocations add ImageBase in
     // `apply_reloc`, which produces the loader-visible virtual address.
@@ -106,19 +126,12 @@ pub fn resolve_target(
             });
         }
         if let Some(&fallback_name) = context.coff_weak.get(name) {
-            // GNU COFF uses IMAGE_WEAK_EXTERN_SEARCH_NOLIBRARY with an
-            // absolute-zero fallback for optional hooks such as
-            // `__cxa_pure_virtual`. Absolute symbols are intentionally absent
-            // from `defs` (they have no output section), so resolve that aux
-            // target directly instead of reporting the weak name undefined.
             if name == original
-                && let Some(fallback_index) = o.weak_fallback_index(idx)
-                && let Some(fallback) = o.symbols.get(fallback_index.index())
-                && fallback.section_number == IMAGE_SYM_ABSOLUTE
+                && let Some(value) = absolute_fallback()
             {
                 return Ok(RelocTarget {
                     absolute: true,
-                    rva: fallback.value as u64,
+                    rva: value,
                     out: None,
                 });
             }
