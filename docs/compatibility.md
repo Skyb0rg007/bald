@@ -464,7 +464,11 @@ their own sections below.
   large C++ builds).
 - `--separate-debug-file[=FILE]` writes DWARF to its own file linked by
   `.gnu_debuglink`, equivalent to `objcopy --only-keep-debug`,
-  `--strip-debug` and `--add-gnu-debuglink` in one pass.
+  `--strip-debug` and `--add-gnu-debuglink` in one pass. As with
+  `strip --strip-debug`, the program file's `.symtab` loses the symbols of
+  the sections it drops (`--emit-relocs` and `-r` section symbols), and a
+  section group left with no members goes too; the other symbols, and the
+  relocations and groups that index them, follow to their new indices.
 - Big-endian targets refuse `--gdb-index` and `--separate-debug-file`
   (their readers are little-endian).
 
