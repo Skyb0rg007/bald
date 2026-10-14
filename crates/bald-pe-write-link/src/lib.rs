@@ -533,7 +533,7 @@ fn link_output<'a>(
         exports,
         map,
         base_relocations: base_file,
-        warnings,
+        warnings: [warnings, pdb.warnings].concat(),
     })
 }
 

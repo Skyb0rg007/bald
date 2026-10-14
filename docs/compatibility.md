@@ -1470,7 +1470,9 @@ S_OBJNAME by the object's own record where it has one, as lld-link and GNU
 ld copy it), merged CodeView types
 in TPI/IPI, remapped function/local/inline symbols, source checksums and
 relocated line tables. Type-server PDBs (`/Zi`) and precompiled types (`/Z7`
-with `/Yc`/`/Yu`) are supported; include the PCH provider object. PCH types
+with `/Yc`/`/Yu`) are supported; include the PCH provider object. An object
+whose type-server PDB is missing, unreadable or of another build links
+without its debug information, with lld-link's LNK4099 warning. PCH types
 use the scalar merger, and debug-type edits under PCH fall back to full links.
 As in lld-link's PDBs, publics include import slots (`__imp_x`) and thunks,
 an archive member's module is named for the member and its object for the

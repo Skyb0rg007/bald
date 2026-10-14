@@ -144,6 +144,8 @@ pub struct PdbOutput {
     pub states: Vec<Vec<u8>>,
     /// The use-count tables an incremental link keeps for re-placing patches.
     pub uses: Option<[Vec<u8>; 2]>,
+    /// lld-link's LNK4099 warnings of modules linked without debug info.
+    pub warnings: Vec<String>,
 }
 
 // Timing and mapped-output callbacks accompany the prepared image metadata.
@@ -166,6 +168,7 @@ pub fn pdb(
             patches: Vec::new(),
             states: Vec::new(),
             uses: None,
+            warnings: Vec::new(),
         });
     };
     let record_patches =
@@ -313,7 +316,7 @@ pub fn pdb(
     let written = pdb::write_pdb_with_prepared_types_timed(
         debug.guid,
         options.machine,
-        &modules,
+        &mut modules,
         image,
         &contributions,
         build_options,
@@ -344,6 +347,7 @@ pub fn pdb(
         patches,
         states,
         uses,
+        warnings: written.warnings,
     })
 }
 

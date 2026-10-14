@@ -49,6 +49,23 @@ pub struct Module<'a> {
     pub sources: Vec<String>,
 }
 
+impl Module<'_> {
+    /// Keep the module, its public symbols and contributions, but none of
+    /// its symbols, lines, frame data or source files. Its `types` stay, as
+    /// the type merge's input.
+    pub fn drop_debug_info(&mut self) {
+        self.codeview_symbols.clear();
+        self.symbol_names.clear();
+        self.inlinee_indices.clear();
+        self.frame_data.clear();
+        self.old_fpo.clear();
+        self.c13.clear();
+        self.c13_patches.clear();
+        self.checksum_names.clear();
+        self.sources.clear();
+    }
+}
+
 #[derive(Clone)]
 pub struct C13Patch {
     pub section: usize,

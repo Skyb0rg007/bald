@@ -490,7 +490,12 @@ fn grouped(
         }
     }
     phase("pe-pdb-types-check");
-    Ok(Some(Merged { maps, types, ids }))
+    Ok(Some(Merged {
+        maps,
+        types,
+        ids,
+        unusable: Vec::new(),
+    }))
 }
 
 pub fn merge(
@@ -501,33 +506,43 @@ pub fn merge(
     let mut sources = Vec::new();
     let mut module_sources = Vec::with_capacity(modules.len());
     let mut servers: FxHashMap<PathBuf, usize> = FxHashMap::default();
-    for module in modules {
+    let mut unusable = Vec::new();
+    for (module_index, module) in modules.iter().enumerate() {
         if module.types.is_empty() {
             module_sources.push(None);
             continue;
         }
         let source = if let Some(dependency) = Dependency::parse(module.types)? {
-            let path = dependency.resolve(module.name, output_dir)?;
-            if let Some(&index) = servers.get(&path) {
-                let Source {
-                    input: Input::Server(server),
-                    ..
-                } = &sources[index]
-                else {
-                    unreachable!()
-                };
-                dependency.validate(server.guid, server.age)?;
-                index
-            } else {
+            let source = (|| -> Result<usize> {
+                let path = dependency.resolve(module.name, output_dir)?;
+                if let Some(&index) = servers.get(&path) {
+                    let Source {
+                        input: Input::Server(server),
+                        ..
+                    } = &sources[index]
+                    else {
+                        unreachable!()
+                    };
+                    dependency.validate(server.guid, server.age)?;
+                    return Ok(index);
+                }
                 let server = Server::load(&path)?;
                 dependency.validate(server.guid, server.age)?;
-                let index = sources.len();
                 sources.push(Source {
                     name: module.name,
                     input: Input::Server(server),
                 });
-                servers.insert(path, index);
-                index
+                servers.insert(path, sources.len() - 1);
+                Ok(sources.len() - 1)
+            })();
+            // As lld-link and link.exe (LNK4099), link it without.
+            match source {
+                Ok(index) => index,
+                Err(error) => {
+                    unusable.push((module_index, format!("{}: {error:#}", dependency.name)));
+                    module_sources.push(None);
+                    continue;
+                }
             }
         } else {
             let index = sources.len();
@@ -557,6 +572,7 @@ pub fn merge(
         .into_iter()
         .map(|source| source.map_or_else(Map::default, |index| merged.maps[index].clone()))
         .collect();
+    merged.unusable = unusable;
     Ok(Some(merged))
 }
 
