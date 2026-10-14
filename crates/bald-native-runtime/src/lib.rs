@@ -605,7 +605,10 @@ fn run(
                 Ok(finalized) => {
                     bald_input_cache_store::persist_best_effort(finalized, done_fd.is_none());
                 }
-                Err(error) => report_boundary_error(color, ErrorKind::InternalInvariant, error),
+                Err(error) => {
+                    bald_input_cache_store::disown_output_best_effort(cache_commit);
+                    report_boundary_error(color, ErrorKind::InternalInvariant, error);
+                }
             }
             bald_input_cache_store::finalize_output_best_effort(cache_commit);
             input_context.run_deferred();

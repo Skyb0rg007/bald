@@ -8,7 +8,8 @@ use bald_input_cache_state::{
     CacheHandles, finish_recording, note_input, open_for_output, veto_null,
 };
 use bald_input_cache_store::{
-    ParsedFileRecord, finalize_output_best_effort, persist_best_effort, record,
+    ParsedFileRecord, disown_output_best_effort, finalize_output_best_effort, persist_best_effort,
+    record,
 };
 use bald_input_name::NoteTime;
 use bald_input_storage::LinkStorage;
@@ -114,4 +115,27 @@ fn a_cache_never_vouches_for_inputs_a_full_link_read_differently() {
         std::fs::set_permissions(&cache, mode(0o755)).unwrap();
         assert_ne!(links.stored(), (7, 20));
     }
+}
+
+/// A link whose recording cannot be finished stores no rewrite either: the
+/// old cache must not take its output, which the finalization after it
+/// would stamp in. The callers disown it, as a failed rewrite is disowned.
+#[test]
+fn a_cache_never_vouches_for_an_output_whose_recording_failed() {
+    let links = Links::new("cache-unfinished");
+    links.full(10, Some(parsed(3, false)), false);
+    assert_eq!(links.stored(), (7, 10));
+    links.link(|handles| {
+        let time = NoteTime {
+            mtime_ns: 20,
+            stamp: 1,
+        };
+        note_input(handles.recorder(), "lib.a", b"!<arch>\n", time, false, None);
+        // Finished once already: finishing again is the invariant failure.
+        drop(finish_recording(handles.commit(), Vec::new()).unwrap());
+        assert!(finish_recording(handles.commit(), Vec::new()).is_err());
+        disown_output_best_effort(handles.commit());
+        finalize_output_best_effort(handles.commit());
+    });
+    assert_eq!(links.stored().0, 0);
 }
