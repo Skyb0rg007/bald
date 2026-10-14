@@ -786,6 +786,10 @@ fn debug_rewriters_handle_extended_section_numbering() {
     let headers = count(&exe);
     assert!(headers.contains(" .gdb_index "), "no .gdb_index");
     assert_eq!(headers.matches(" .shstrtab ").count(), 1);
+    // The old name table's slot goes to .gdb_index: section 0's sh_link
+    // (the name table's index here) is no link to it, so no hole is left.
+    let holes = (headers.lines()).filter(|l| l.contains(" NULL ")).count();
+    assert_eq!(holes, 1, "{headers}");
     let exe = t.link_ok(&["--separate-debug-file"]);
     assert_eq!(run(&exe).status.code(), Some(0));
     assert!(count(&exe).contains(" .gnu_debuglink "));

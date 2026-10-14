@@ -443,10 +443,12 @@ pub fn add_section_tail(
     // The fresh name table replaces the image's own: last in the table, as
     // bald writes it, its header goes to the new section; elsewhere it
     // becomes a hole like the dropped sections.
+    // Section 0 is skipped: with extended numbering its sh_link is the
+    // name table's index, not a link to it.
     let names = image.shstrndx;
     let reused = names + 1 == image.shdrs.len()
         && names != 0
-        && !(image.shdrs.iter()).any(|section| section.sh_link as usize == names);
+        && !(image.shdrs.iter().skip(1)).any(|section| section.sh_link as usize == names);
     let old_count = image.shdrs.len() - usize::from(reused);
     let extra_index = old_count;
     let shstr_index = extra_index
