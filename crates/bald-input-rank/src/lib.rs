@@ -1,0 +1,113 @@
+//! Each input's place in GNU ld's archive scan (`Origin::rank`), which
+//! decides whether an archive is read again after an input.
+
+use bald_args_common::Input;
+use bald_input_storage::LinkStorage;
+use bald_input_types::{LtoUnit, MemberUnit, ObjectFile, RawInput};
+
+/// The ranks between two inputs outside a group, which an input script's
+/// entries take in turn. A script with more moves the inputs after it
+/// along (`Renumber`).
+const RANK_STEP: u32 = 1 << 10;
+
+/// Each input's rank: the next multiple of `RANK_STEP` after `base`, or its
+/// group's. Ranks stay even; odd ones are left for the inputs between two
+/// (a shared library), and zero means unknown.
+pub fn scan_ranks(inputs: &[Input<'_>], base: u32) -> Vec<u32> {
+    let mut rank = base;
+    let mut group = 0;
+    inputs
+        .iter()
+        .map(|input| {
+            if input.group == 0 || input.group != group {
+                rank += RANK_STEP;
+            }
+            group = input.group;
+            rank
+        })
+        .collect()
+}
+
+/// The base for inputs read after `preceding` (a plugin's or `.deplibs`
+/// libraries): past every command-line rank and every one of theirs.
+pub fn rank_after(preceding: &[RawInput<'_>]) -> u32 {
+    preceding.iter().map(unit_rank).fold(1 << 31, u32::max)
+}
+
+/// A unit's rank, as `Origin::rank`.
+pub fn unit_rank(unit: &RawInput<'_>) -> u32 {
+    match unit {
+        RawInput::Object(object) => object.origin.rank(),
+        RawInput::Lto(unit) => unit.rank,
+        RawInput::Member(unit) => unit.rank,
+        RawInput::Dso(_) => 0,
+    }
+}
+
+/// Moves inputs after a script whose entries took ranks past theirs.
+#[derive(Default)]
+pub struct Renumber {
+    shift: u32,
+    next: u32,
+    previous: Option<u32>,
+}
+
+impl Renumber {
+    /// How much later the next input, at `rank`, comes; `last` is the last
+    /// rank its script entries took (zero for any other input). `None` when
+    /// ranks run out.
+    pub fn place(&mut self, rank: u32, last: u32) -> Option<u32> {
+        if self.previous != Some(rank) {
+            self.previous = Some(rank);
+            self.shift = self.shift.max(self.next.saturating_sub(rank));
+        }
+        let last = rank.max(last).checked_add(self.shift)?;
+        self.next = last.checked_add(2)?;
+        Some(self.shift)
+    }
+}
+
+/// `unit` with its rank, if known, `shift` later: a copy, as units are
+/// shared. `None` when ranks run out.
+#[cold]
+pub fn shifted<'link>(
+    storage: &'link LinkStorage,
+    unit: RawInput<'link>,
+    shift: u32,
+) -> Option<RawInput<'link>> {
+    let rank = unit_rank(&unit);
+    if rank == 0 {
+        return Some(unit);
+    }
+    let rank = rank.checked_add(shift)?;
+    Some(storage.with_arena(|arena| match unit {
+        RawInput::Object(object) => RawInput::Object(arena.boxed(ObjectFile {
+            origin: object.origin.with_rank(rank),
+            ..*object
+        })),
+        RawInput::Lto(unit) => RawInput::Lto(arena.boxed(LtoUnit { rank, ..*unit })),
+        RawInput::Member(unit) => RawInput::Member(arena.boxed(MemberUnit {
+            rank,
+            read_until: rank.into(),
+            ..*unit
+        })),
+        unit => unit,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Renumber;
+
+    #[test]
+    fn inputs_after_a_long_script_move_past_its_entries() {
+        let mut renumber = Renumber::default();
+        // A short script, then a long one, a group of two, and an input.
+        let places = [(1024, 1030), (2048, 4000), (3072, 0), (3072, 0), (4096, 0)];
+        let shifts: Vec<_> = (places.iter())
+            .map(|&(rank, last)| renumber.place(rank, last))
+            .collect();
+        assert_eq!(shifts, [Some(0), Some(0), Some(930), Some(930), Some(930)]);
+        assert_eq!(Renumber::default().place(u32::MAX, 0), None);
+    }
+}

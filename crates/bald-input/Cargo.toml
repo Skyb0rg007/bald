@@ -21,6 +21,7 @@ bald-input-elf32 = { path = "../bald-input-elf32" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-dedup = { path = "../bald-input-dedup" }
+bald-input-rank = { path = "../bald-input-rank" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-parse = { path = "../bald-input-parse" }

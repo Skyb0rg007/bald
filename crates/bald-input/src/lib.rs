@@ -36,15 +36,27 @@ use bald_elf_types::{
 /// Expand `-l` names and archives into a flat list of raw input units,
 /// preserving command-line order. Splitting this from the parse lets the
 /// driver interpose an LTO claim pass between expansion and parsing.
+///
+/// The inputs rank after every one of `preceding`, the link's inputs read
+/// before them (a plugin's or `.deplibs` libraries).
 pub fn expand_inputs<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
+    preceding: &[RawInput<'link>],
 ) -> bald_error::Result<Vec<RawInput<'link>>> {
-    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, false)
-        .map(|expanded| expanded.units)
-        .with_kind(ErrorKind::MalformedInput)
+    let base = bald_input_rank::rank_after(preceding);
+    expand_inputs_mode(
+        input_context,
+        inputs,
+        lib_dirs,
+        static_mode,
+        false,
+        Some(base),
+    )
+    .map(|expanded| expanded.units)
+    .with_kind(ErrorKind::MalformedInput)
 }
 
 /// Expand inputs and retain their object-like byte volume for routing.
@@ -54,7 +66,7 @@ pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> bald_error::Result<ExpandedInputs<'link>> {
-    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, true)
+    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, None)
         .with_kind(ErrorKind::MalformedInput)
 }
 
@@ -65,7 +77,7 @@ pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> bald_error::Result<ExpandedInputs<'link>> {
-    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, true)
+    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, None)
         .with_kind(ErrorKind::MalformedInput)
 }
 
@@ -81,8 +93,8 @@ struct ExpansionPath<'link> {
     link_static: bool,
     /// The input's place in the archive scan (`Origin::rank`).
     rank: u32,
-    /// The ranks after `rank` free for a script's entries; zero in a group.
-    span: u32,
+    /// Read in a group: a script's entries share `rank`.
+    grouped: bool,
 }
 
 struct ExpansionContext<'work, 'link> {
@@ -98,10 +110,11 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     lib_dirs: &[PathBuf],
     static_mode: bool,
     prefer_known_len: bool,
-    collect_stats: bool,
+    after: Option<u32>,
 ) -> Result<ExpandedInputs<'link>> {
     // Only the command line's own expansion collects statistics.
-    let ranks = scan_ranks(inputs, collect_stats);
+    let collect_stats = after.is_none();
+    let ranks = bald_input_rank::scan_ranks(inputs, after.unwrap_or(0));
     // Library search probes the filesystem. Resolution and expansion share
     // one parallel pass, so opening files never waits on the slowest `-l`
     // lookup; failures surface in command-line order in the flatten below.
@@ -144,7 +157,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             lazy: input.lazy && !input.whole_archive,
             link_static: input.link_static,
             rank,
-            span: if input.group == 0 { RANK_STEP } else { 0 },
+            grouped: input.group != 0,
         })
     };
 
@@ -172,7 +185,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             if input.binary {
                 return binary_input(input_context, input.path, input.rank);
             }
-            expand_path(input, &context, 0)
+            expand_path(input, &context, 0, &mut { input.rank })
         })
         .collect();
     let cap = groups
@@ -188,8 +201,19 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     };
     let mut out = Vec::with_capacity(cap);
     let mut scripts = Vec::new();
-    for g in groups {
-        g?.push_into(&mut out, &mut scripts);
+    let storage = input_context.storage();
+    // A script's entries take a rank each after the script's own, which can
+    // run past the next input's: move that input and the rest after them.
+    let mut renumber = bald_input_rank::Renumber::default();
+    for (g, &rank) in groups.into_iter().zip(&ranks) {
+        let g = g?;
+        let g = match renumber.place(rank, g.last_rank()) {
+            Some(0) => Some(g),
+            Some(shift) => g.shifted(storage, shift),
+            None => None,
+        };
+        g.context("too many inputs to order")?
+            .push_into(&mut out, &mut scripts);
     }
     let removed = bald_input_dedup::repeated_members(&mut out, object_bytes);
     Ok(ExpandedInputs {
@@ -197,30 +221,6 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         object_bytes: object_bytes.saturating_sub(removed),
         scripts,
     })
-}
-
-/// The ranks between two inputs' outside a group, for an input script's
-/// entries to divide (`expand_input_script`).
-const RANK_STEP: u32 = 1 << 10;
-
-/// Each input's `Origin::rank`: the next multiple of `RANK_STEP`, or its
-/// group's. Inputs added after the command line's (a plugin's or a script's
-/// libraries) rank after every one of those. Ranks stay even; odd ones are
-/// left for the inputs between two (a shared library), and zero means
-/// unknown.
-fn scan_ranks(inputs: &[Input<'_>], command_line: bool) -> Vec<u32> {
-    let mut rank = if command_line { 0 } else { 1 << 31 };
-    let mut group = 0;
-    inputs
-        .iter()
-        .map(|input| {
-            if input.group == 0 || input.group != group {
-                rank += RANK_STEP;
-            }
-            group = input.group;
-            rank
-        })
-        .collect()
 }
 
 /// The target `-l` libraries must suit: the first directly named ELF
@@ -250,14 +250,16 @@ fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Opt
 enum RawGroup<'link> {
     One(RawInput<'link>, u64),
     Many(Vec<RawInput<'link>>, u64),
-    Script(Vec<RawInput<'link>>, u64, Vec<ImplicitScript>),
+    /// The units, object bytes and directives of a script, and the last
+    /// rank its entries took.
+    Script(Vec<RawInput<'link>>, u64, Vec<ImplicitScript>, u32),
 }
 
 impl<'link> RawGroup<'link> {
     fn len(&self) -> usize {
         match self {
             RawGroup::One(_, _) => 1,
-            RawGroup::Many(v, _) | RawGroup::Script(v, _, _) => v.len(),
+            RawGroup::Many(v, _) | RawGroup::Script(v, _, _, _) => v.len(),
         }
     }
 
@@ -265,7 +267,7 @@ impl<'link> RawGroup<'link> {
         match self {
             RawGroup::One(r, _) => out.push(r),
             RawGroup::Many(v, _) => out.extend(v),
-            RawGroup::Script(v, _, s) => {
+            RawGroup::Script(v, _, s, _) => {
                 out.extend(v);
                 scripts.extend(s);
             }
@@ -274,10 +276,37 @@ impl<'link> RawGroup<'link> {
 
     fn object_bytes(&self) -> u64 {
         match self {
-            RawGroup::One(_, bytes) | RawGroup::Many(_, bytes) | RawGroup::Script(_, bytes, _) => {
-                *bytes
-            }
+            RawGroup::One(_, bytes)
+            | RawGroup::Many(_, bytes)
+            | RawGroup::Script(_, bytes, _, _) => *bytes,
         }
+    }
+
+    /// The last rank a script's entries took; zero for any other input.
+    fn last_rank(&self) -> u32 {
+        match self {
+            RawGroup::Script(_, _, _, last) => *last,
+            _ => 0,
+        }
+    }
+
+    /// The group with every known rank `shift` later.
+    #[cold]
+    fn shifted(self, storage: &'link LinkStorage, shift: u32) -> Option<Self> {
+        let shift_all = |units: Vec<RawInput<'link>>| {
+            (units.into_iter())
+                .map(|unit| bald_input_rank::shifted(storage, unit, shift))
+                .collect::<Option<Vec<_>>>()
+        };
+        Some(match self {
+            RawGroup::One(unit, bytes) => {
+                RawGroup::One(bald_input_rank::shifted(storage, unit, shift)?, bytes)
+            }
+            RawGroup::Many(units, bytes) => RawGroup::Many(shift_all(units)?, bytes),
+            RawGroup::Script(units, bytes, scripts, last) => {
+                RawGroup::Script(shift_all(units)?, bytes, scripts, last)
+            }
+        })
     }
 }
 
@@ -714,11 +743,14 @@ fn expand_shared_object<'link>(
     ))
 }
 
+/// `cursor` is the last rank taken so far, which each entry outside a group
+/// moves on.
 fn expand_input_script<'link>(
     input: ExpansionPath<'link>,
     data: &'link [u8],
     context: &ExpansionContext<'_, 'link>,
     depth: u32,
+    cursor: &mut u32,
 ) -> Result<RawGroup<'link>> {
     let ExpansionPath {
         path,
@@ -726,7 +758,7 @@ fn expand_input_script<'link>(
         whole_archive,
         link_static,
         rank,
-        span,
+        grouped,
         lazy,
         ..
     } = input;
@@ -757,19 +789,16 @@ fn expand_input_script<'link>(
     };
     let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
     // GNU ld reads INPUT's entries in turn but rescans a GROUP whole: each
-    // INPUT entry and each GROUP takes the next rank in the script's span.
-    // A script read in a group (no span) leaves every entry in the group.
-    let slot = |last: &mut u32, group: u32| {
-        let previous = std::mem::replace(last, group);
-        u32::from(group == 0 || group != previous)
-    };
+    // INPUT entry and each GROUP takes the next rank, and the entries of a
+    // script it names take theirs before the next entry. A script read in a
+    // group leaves every entry in the group.
     let mut last = 0;
-    let slots: u32 = script.inputs.iter().map(|e| slot(&mut last, e.group)).sum();
-    let step = (span / slots.saturating_add(1)) & !1;
-    let (mut last, mut at) = (0, rank);
     for entry in script.inputs {
-        at += step * slot(&mut last, entry.group);
-        let span = if entry.group == 0 { step } else { 0 };
+        let previous = std::mem::replace(&mut last, entry.group);
+        if !grouped && (entry.group == 0 || entry.group != previous) {
+            *cursor = cursor.checked_add(2).context("too many inputs to order")?;
+        }
+        let at = if grouped { rank } else { *cursor };
         let storage = context.input.storage();
         // A script's -l is searched like the command line's, under the
         // -Bstatic in force where the script was read.
@@ -807,21 +836,23 @@ fn expand_input_script<'link>(
                 lazy,
                 link_static,
                 rank: at,
-                span,
+                grouped: grouped || entry.group != 0,
             },
             context,
             depth + 1,
+            cursor,
         )?;
         object_bytes = object_bytes.saturating_add(group.object_bytes());
         group.push_into(&mut units, &mut scripts);
     }
-    Ok(RawGroup::Script(units, object_bytes, scripts))
+    Ok(RawGroup::Script(units, object_bytes, scripts, *cursor))
 }
 
 fn expand_path<'link>(
     input: ExpansionPath<'link>,
     context: &ExpansionContext<'_, 'link>,
     depth: u32,
+    cursor: &mut u32,
 ) -> Result<RawGroup<'link>> {
     let ExpansionPath {
         path,
@@ -861,7 +892,7 @@ fn expand_path<'link>(
                 data.len() as u64,
             ))
         }
-        Kind::Unknown => expand_input_script(input, data, context, depth),
+        Kind::Unknown => expand_input_script(input, data, context, depth, cursor),
     }
 }
 

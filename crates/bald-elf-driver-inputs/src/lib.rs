@@ -491,8 +491,9 @@ pub fn append_dependent_libraries<'link>(
     }
     // A library an object asked for and nobody can find is the same failure
     // as a `-l` nobody can find, said with the reason it was looked for.
-    let expanded = input::expand_inputs(input_context, &extra, library_directories, link_static)
-        .context("resolving a library an object asked for through .deplibs")?;
+    let expanded =
+        input::expand_inputs(input_context, &extra, library_directories, link_static, raw)
+            .context("resolving a library an object asked for through .deplibs")?;
     raw.extend(expanded);
     Ok(())
 }

@@ -2752,3 +2752,82 @@ fn common_takes_the_definition_of_an_archive_read_again_after_it() {
     assert_eq!(link(&["lib.a", "late.o"]), Some(0));
     assert_eq!(link(&["lib.a", "other.a", "late.o"]), Some(0));
 }
+
+/// Each entry of an input script, however many it lists or however deeply
+/// its scripts nest, is read in turn, as in GNU ld: a common after an
+/// archive the script has passed keeps its own storage, one before it (or
+/// before the archive's repeat) takes the member's definition, and an input
+/// after the script comes after all of its entries.
+#[test]
+fn common_upgrade_follows_every_entry_of_a_long_or_nested_script() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj(
+        "m.s",
+        ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 9\n",
+        &[],
+    );
+    t.archive("lib.a", &[&member], "rcs");
+    t.obj(
+        "late.s",
+        ".text\n.globl _start\n_start:\n mov x(%rip), %edi\n mov $60, %eax\n syscall\n\
+         .comm x,4,4\n",
+        &[],
+    );
+    t.obj("f.s", ".data\n", &[]);
+    let script = |name: &str, entries: &[&str]| {
+        let body = format!("INPUT({})", entries.join(" "));
+        std::fs::write(t.path(name), body).unwrap();
+    };
+    let filler = |count: usize| vec!["f.o"; count];
+    script(
+        "long.ld",
+        &[&["lib.a"][..], &filler(600), &["late.o"]].concat(),
+    );
+    let again = [&["lib.a"][..], &filler(600), &["late.o", "lib.a"]].concat();
+    script("again.ld", &again);
+    script("lib.ld", &[&filler(600)[..], &["lib.a"]].concat());
+    script("inner.ld", &["lib.a", "late.o"]);
+    script(
+        "nested.ld",
+        &[&filler(300)[..], &["inner.ld"], &filler(300)].concat(),
+    );
+    // Small scripts nested eight deep.
+    script("deep0.ld", &["lib.a", "late.o"]);
+    for depth in 1..8 {
+        let inner = format!("deep{}.ld", depth - 1);
+        script(&format!("deep{depth}.ld"), &["f.o", &inner, "f.o"]);
+    }
+    let cases: [(&[&str], i32); 8] = [
+        (&["long.ld"], 0),
+        (&["again.ld"], 9),
+        (&["nested.ld"], 0),
+        (&["deep7.ld"], 0),
+        (&["deep7.ld", "lib.a"], 9),
+        (&["lib.ld", "late.o"], 0),
+        (&["late.o", "lib.ld"], 9),
+        (&["--start-group", "lib.ld", "late.o", "--end-group"], 9),
+    ];
+    let mut linkers = vec![bald_executable()];
+    if Command::new("ld.bfd").arg("--version").output().is_ok() {
+        linkers.push(PathBuf::from("ld.bfd"));
+    }
+    for linker in &linkers {
+        for (args, code) in cases {
+            let exe = t.path("out");
+            output_ok(
+                Command::new(linker)
+                    .current_dir(t.path(""))
+                    .args(["-static", "-o"])
+                    .arg(&exe)
+                    .args(args),
+                "link",
+            );
+            let status = run(&exe).status.code();
+            assert_eq!(status, Some(code), "{} {args:?}", linker.display());
+        }
+    }
+}

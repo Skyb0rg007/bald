@@ -1642,6 +1642,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-parse",
  "bald-input-prefetch",
+ "bald-input-rank",
  "bald-input-scan",
  "bald-input-script",
  "bald-input-storage",
@@ -1991,6 +1992,15 @@ name = "bald-input-probe"
 version = "0.1.0"
 dependencies = [
  "bald-input-cache-state",
+]
+
+[[package]]
+name = "bald-input-rank"
+version = "0.1.0"
+dependencies = [
+ "bald-args-common",
+ "bald-input-storage",
+ "bald-input-types",
 ]
 
 [[package]]

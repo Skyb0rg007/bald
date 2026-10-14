@@ -357,12 +357,14 @@ fn integrate_generated<'link>(
                 group: 0,
             })
             .collect::<Vec<_>>();
-        kept.extend(expand_inputs(
+        let added = expand_inputs(
             input_context,
             &inputs,
             &library_dirs,
             library_options.link_static,
-        )?);
+            &kept,
+        )?;
+        kept.extend(added);
     }
     Ok(kept)
 }
