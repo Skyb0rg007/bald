@@ -222,15 +222,14 @@ impl Chosen {
             .or_insert((member, Claim::Picked));
         match *chosen {
             (provider, _) if provider == member => true,
-            (_, Claim::Lld) if !Self::scan_pick(entry, member) => {
-                *chosen = (member, Claim::Picked);
-                true
-            }
-            (provider, _) => {
-                if !order.backward(provider, member) {
-                    *self.contested.get_mut() = true;
+            // lld extracts both; GNU ld's scan may find the name defined.
+            (provider, claim) => {
+                let both = claim == Claim::Lld && !Self::scan_pick(entry, member);
+                *self.contested.get_mut() |= !order.backward(provider, member);
+                if both {
+                    *chosen = (member, Claim::Picked);
                 }
-                false
+                both
             }
         }
     }
@@ -509,7 +508,12 @@ where
 /// reading or extracting the referrer, so the first reference to take a
 /// provider of a name more than one archive provides is the one GNU ld's
 /// scan meets first, and no member that only another provider pulls in is
-/// extracted. Serial, and `causes` name every reference's referrer.
+/// extracted. Within a visit GNU ld walks the archive's map in member
+/// order, again until a sweep extracts nothing, and extracts a member for
+/// a name still undefined then: a reference to a member before the one
+/// that made it waits for the next sweep, and one to a name a member
+/// extracted in the visit defines extracts nothing. Serial, and `causes`
+/// name every reference's referrer.
 #[expect(clippy::too_many_arguments)]
 #[cold]
 #[inline(never)]
@@ -538,18 +542,44 @@ where
             (Some(&(_, WhyReferrer::File(file))), Some(visits)) => visits[file.index()],
             _ => Visit::default(),
         };
-        pending.push(Reverse((order.next_visit(entry.target(), from), position)));
+        let target = entry.target();
+        pending.push(Reverse((
+            order.next_visit(target, from),
+            0u32,
+            target,
+            position,
+        )));
     }
     *head = queue.len();
-    while let Some(Reverse((visit, position))) = pending.pop() {
+    // The names the members extracted in the current visit define.
+    let mut defined: (Visit, FxHashSet<usize>) = Default::default();
+    while let Some(Reverse((visit, sweep, _, position))) = pending.pop() {
+        if defined.0 != visit {
+            defined = (visit, FxHashSet::default());
+        }
+        let entry = queue[position];
+        if !entry.upgrade_common && defined.1.contains(&entry.entry.key()) {
+            continue;
+        }
         let extracted = serial_step(
             lazy, chosen, members, rename, true, queue, causes, live, position, on_extract,
         )?;
-        if let (Some(member), Some(visits)) = (extracted, &mut chosen.visits) {
-            visits[member] = visit;
+        let Some(extracted) = extracted else {
+            continue;
+        };
+        if let Some(visits) = &mut chosen.visits {
+            visits[extracted] = visit;
+        }
+        if let Some((symbols, _, resolved)) = members(extracted) {
+            let definitions = symbols.iter().zip(resolved).filter_map(|(symbol, entry)| {
+                let definition = matches!(symbol, LazySym::Def(_) | LazySym::StrongDef(_));
+                entry.filter(|_| definition).map(|entry| entry.key())
+            });
+            defined.1.extend(definitions);
         }
         for (position, entry) in queue.iter().enumerate().skip(*head) {
-            pending.push(Reverse((order.next_visit(entry.target(), visit), position)));
+            let (next, sweep) = order.next_sweep(entry.target(), (visit, sweep), extracted);
+            pending.push(Reverse((next, sweep, entry.target(), position)));
         }
         *head = queue.len();
     }
@@ -773,15 +803,15 @@ where
             .map(|&(_, member)| members(member).map_or(Ok(()), raise_definitions))
             .collect();
         raised.into_iter().collect::<Result<()>>()?;
-        drop_defined_earlier(members, &claimed, &mut found, want_why);
+        drop_defined_earlier(members, (lazy, chosen), &claimed, &mut found, want_why);
         Ok(found)
     })?;
-    append_runs(
+    bald_parallel_write::append_runs(
         pool,
         queue,
         found.iter().map(|(entries, _)| entries.as_slice()),
     );
-    append_runs(
+    bald_parallel_write::append_runs(
         pool,
         causes,
         found
@@ -789,43 +819,6 @@ where
             .map(|(_, member_causes)| member_causes.as_slice()),
     );
     Ok(end)
-}
-
-/// Append runs in order, copying them into their reserved ranges in
-/// parallel. A segment can queue hundreds of thousands of references.
-fn append_runs<'r, T: Copy + Send + Sync + 'r>(
-    pool: Option<&rayon::ThreadPool>,
-    out: &mut Vec<T>,
-    runs: impl Iterator<Item = &'r [T]>,
-) {
-    let runs: Vec<&[T]> = runs.filter(|run| !run.is_empty()).collect();
-    let total: usize = runs.iter().map(|run| run.len()).sum();
-    if total < 1 << 14 {
-        for run in runs {
-            out.extend_from_slice(run);
-        }
-        return;
-    }
-    let start = out.len();
-    out.reserve(total);
-    let spare = &mut out.spare_capacity_mut()[..total];
-    let mut pieces = Vec::with_capacity(runs.len());
-    let mut rest = spare;
-    for run in &runs {
-        let (piece, tail) = rest.split_at_mut(run.len());
-        pieces.push((piece, *run));
-        rest = tail;
-    }
-    on_drain_pool(pool, || {
-        pieces.into_par_iter().for_each(|(piece, run)| {
-            for (slot, &value) in piece.iter_mut().zip(run) {
-                slot.write(value);
-            }
-        });
-    });
-    // SAFETY: the pieces partition the first `total` spare slots, and every
-    // slot of each piece was written from its equally long run.
-    unsafe { out.set_len(start + total) };
 }
 
 /// Claimed (offset, member) pairs of a segment: the first reference to
@@ -886,9 +879,12 @@ where
 /// Drop each claimed member's references to symbols that it, or a member
 /// claimed before it, defines: the serial drain raises those definitions
 /// before it scans the reference. `found` is in claim order, and only
-/// symbols whose state rose in this segment can be affected.
+/// symbols whose state rose in this segment can be affected. A dropped
+/// reference to a name more than one archive provides is noted, as the
+/// serial drain notes it once defined.
 fn drop_defined_earlier<'a, 'link, 'table, M>(
     members: &M,
+    (lazy, chosen): (&LazyTable, &Chosen),
     claimed: &[(usize, usize)],
     found: &mut [(Vec<QueueEntry<'table>>, Vec<Cause<'link>>)],
     want_why: bool,
@@ -947,9 +943,12 @@ fn drop_defined_earlier<'a, 'link, 'table, M>(
         .enumerate()
         .for_each(|(position, (entries, member_causes))| {
             let kept = |entry: &QueueEntry<'_>| {
-                first_definer
-                    .get(&entry.entry.key())
-                    .is_none_or(|&definer| definer > position)
+                let kept = (first_definer.get(&entry.entry.key()))
+                    .is_none_or(|&definer| definer > position);
+                if !kept && entry.entry.multi() {
+                    chosen.note_defined(lazy, entry.entry, claimed[position].1);
+                }
+                kept
             };
             if want_why {
                 let mut index = 0;

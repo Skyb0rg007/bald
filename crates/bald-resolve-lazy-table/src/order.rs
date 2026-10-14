@@ -107,6 +107,25 @@ impl ScanOrder {
             std::cmp::Ordering::Less => from,
         }
     }
+
+    /// When GNU ld's scan, having extracted `extracted` in sweep `sweep` of
+    /// the visit `from`, takes up a reference it made to `input`: a member
+    /// of the same archive before `extracted` waits for the next sweep of
+    /// the archive's map, as GNU ld walks it again until nothing changes.
+    pub fn next_sweep(
+        &self,
+        input: usize,
+        (from, sweep): (Visit, u32),
+        extracted: usize,
+    ) -> (Visit, u32) {
+        let next = self.next_visit(input, from);
+        let sweep = if next == from {
+            sweep + u32::from(input < extracted)
+        } else {
+            0
+        };
+        (next, sweep)
+    }
 }
 
 /// A point in GNU ld's scan: one archive's (or input's) visit, in a pass
@@ -162,6 +181,18 @@ mod tests {
         assert!(second < again && again.pass == 1);
         // Nothing GNU ld passed for good is visited again.
         assert_eq!(order.next_visit(0, again), again);
+    }
+
+    #[test]
+    fn a_reference_to_an_earlier_member_waits_for_the_next_sweep() {
+        // An object, then an archive of three members.
+        let order = ScanOrder {
+            rank: vec![2, 4, 4, 4],
+            start: vec![0, 1, 1, 1],
+        };
+        let visit = order.next_visit(2, order.read(0));
+        assert_eq!(order.next_sweep(3, (visit, 0), 2), (visit, 0));
+        assert_eq!(order.next_sweep(1, (visit, 0), 2), (visit, 1));
     }
 
     #[test]

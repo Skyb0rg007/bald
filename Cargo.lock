@@ -7714,6 +7714,7 @@ dependencies = [
  "bald-error",
  "bald-input-name",
  "bald-input-types",
+ "bald-parallel-write",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",

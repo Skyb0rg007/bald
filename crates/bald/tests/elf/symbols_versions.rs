@@ -2336,6 +2336,61 @@ fn glibc_shaped_group_takes_the_provider_of_gnu_ld_first_pass() {
     }
 }
 
+/// Within one visit of an archive GNU ld walks its map in member order,
+/// again until nothing changes, and extracts a member only for a name
+/// still undefined then. `main` needs `s4` and `r`; `r`, from a later
+/// archive than lib0's `s7`, needs `s7`. In lib1 the first member's `s7`
+/// comes before the member with `s4` and another `s7`, so GNU ld extracts
+/// it, whatever order the references came in: weak, the program sees its
+/// `s7`; strong, the two collide.
+#[test]
+fn an_archive_visit_extracts_in_member_order() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let main = " call s4\n call r\n";
+    let r = ".text\n.globl r\nr:\n jmp s7\n";
+    let s7 = |bind: &str, value: u8| format!(".text\n{bind} s7\ns7:\n mov ${value}, %eax\n ret\n");
+    let s4 = ".globl s4\ns4:\n mov $4, %eax\n ret\n";
+    for (bind, want) in [(".weak", Some(3)), (".globl", None)] {
+        let (early, first) = (s7(bind, 1), s7(bind, 3));
+        let last = format!("{}{s4}", s7(bind, 5));
+        let archives: [(&str, &[&str]); 3] = [
+            ("lib0.a", &[&early]),
+            ("libo.a", &[r]),
+            ("lib1.a", &[&first, &last]),
+        ];
+        for count in [0, 300] {
+            let codes = gnu_and_bald_exit_codes(main, &archives, false, count);
+            assert_eq!(codes, (want, want), "{bind} {count} references");
+        }
+    }
+}
+
+/// The walk's second sweep finds a name defined that the first sweep's
+/// later member defined: `s3`'s member needs `s2`, which the archive's
+/// first member defines, but the member after it, extracted for `s4` in
+/// the same sweep, defines `s2` too, so GNU ld never extracts the first
+/// member (nor lib1's `s2`), and nothing collides.
+#[test]
+fn an_archive_visit_skips_a_name_defined_earlier_in_the_visit() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let main = " call s3\n push %rax\n call s4\n pop %rax\n";
+    let first = ".text\n.globl s2\ns2:\n mov $1, %eax\n ret\n.globl s1\ns1:\n ret\n";
+    let s3 = ".text\n.globl s3\ns3:\n jmp s2\n";
+    let s4 = ".text\n.globl s4\ns4:\n ret\n.globl s2\ns2:\n mov $2, %eax\n ret\n";
+    let other = ".text\n.globl s2\ns2:\n mov $3, %eax\n ret\n";
+    let archives: [(&str, &[&str]); 2] = [("lib0.a", &[first, s3, s4]), ("lib1.a", &[other])];
+    for count in [0, 300] {
+        let codes = gnu_and_bald_exit_codes(main, &archives, false, count);
+        assert_eq!(codes, (Some(2), Some(2)), "{count} references");
+    }
+}
+
 /// Two archives with a member each defining both `x` and `y`, as Chrome's
 /// libicuuc.a and libicuuc_hidden_visibility.a do. main.o's `y` extracts
 /// the first archive's member, which defines `x` too, so GNU ld extracts

@@ -49,7 +49,11 @@ their own sections below.
   extraction order meets the references: where they disagree, bald drains
   again in GNU ld's scan order, each archive visit in its group pass (libc's
   `__clz_tab` there, as libgcc's caller comes only on the group's second
-  pass). A reference extracts its
+  pass), and within a visit in member order, sweeping the archive again
+  until nothing changes and extracting nothing for a name a member the
+  visit extracted defines, as GNU ld walks the archive map. Where both
+  references take lld's first provider but GNU ld's scan may meet the name
+  defined, bald drains in scan order too. A reference extracts its
   member even when a member another reference pulled in later defines the
   symbol too: a later weak definition loses to
   it, and a later strong one is a duplicate. An input read after the archive extracts
