@@ -32,6 +32,7 @@ pub fn is_codeview_type_section(name: &[u8]) -> bool {
 }
 
 // --- Section characteristics (flags) --------------------------------------
+pub const IMAGE_SCN_TYPE_NO_PAD: u32 = 0x0000_0008;
 pub const IMAGE_SCN_CNT_CODE: u32 = 0x0000_0020;
 pub const IMAGE_SCN_CNT_INITIALIZED_DATA: u32 = 0x0000_0040;
 pub const IMAGE_SCN_CNT_UNINITIALIZED_DATA: u32 = 0x0000_0080;
@@ -46,11 +47,19 @@ pub const IMAGE_SCN_MEM_READ: u32 = 0x4000_0000;
 pub const IMAGE_SCN_MEM_WRITE: u32 = 0x8000_0000;
 
 /// Decode the ALIGN_*BYTES nibble in the section characteristics to a byte
-/// alignment. 0 means "unspecified"; COFF's default is 16 for code, but we
-/// treat a missing value as 1 and let the writer raise per-section minimums.
+/// alignment, as LLVM's coff_section::getAlignment() does: the legacy
+/// TYPE_NO_PAD bit means 1, and no nibble means COFF's default of 16 (which
+/// keeps cvtres's 8-byte-aligned resource data aligned, as lld-link does).
 pub fn align_of_characteristics(ch: u32) -> u64 {
+    if ch & IMAGE_SCN_TYPE_NO_PAD != 0 {
+        return 1;
+    }
     let nibble = (ch & IMAGE_SCN_ALIGN_MASK) >> 20;
-    if nibble == 0 { 1 } else { 1u64 << (nibble - 1) }
+    if nibble == 0 {
+        16
+    } else {
+        1u64 << (nibble - 1)
+    }
 }
 
 /// Whether a symbol's type is a function's (base type NULL, complex type

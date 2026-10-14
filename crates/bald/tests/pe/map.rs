@@ -262,3 +262,48 @@ fn lldmap_demangles_msvc_names() {
         );
     }
 }
+
+/// A section whose characteristics give no alignment (cvtres's resource
+/// sections, say) takes COFF's default of 16, as lld-link and link.exe give
+/// it, not 1: its data keeps the alignment its producer assumed. The legacy
+/// TYPE_NO_PAD bit still means 1.
+#[test]
+fn sections_without_an_alignment_take_the_coff_default() {
+    if !tools() {
+        eprintln!("skipping: clang windows target or llvm-readobj unavailable");
+        return;
+    }
+    let t = P::new();
+    let first = t.cc(
+        "first.s",
+        ".text\n.globl main\nmain:\nleaq aligned(%rip), %rax\nleaq packed(%rip), %rax\nret\n\
+         .data\n.byte 1\n",
+    );
+    let second = t.cc(
+        "second.s",
+        ".section .data,\"dw\"\n.globl aligned\naligned:\n.quad 42\n\
+         .section .data$p,\"dw\"\n.globl packed\npacked:\n.byte 7\n",
+    );
+    // Clear each section's ALIGN nibble; set TYPE_NO_PAD on `.data$p`.
+    let mut object = fs::read(&second).unwrap();
+    for (index, (name, ..)) in coff_sections(&object).into_iter().enumerate() {
+        let at = 20 + 40 * index + 36;
+        let flags = read_u32(&object, at) & !0x00f0_0000 | if name == ".data$p" { 8 } else { 0 };
+        object[at..at + 4].copy_from_slice(&flags.to_le_bytes());
+    }
+    fs::write(&second, object).unwrap();
+    let map = t.path("align.map");
+    let mut link = bald("main", &t.path("align.exe"));
+    link.args([&first, &second])
+        .arg(format!("/lldmap:{}", map.display()));
+    assert_ok(&link.output().unwrap());
+    let text = fs::read_to_string(&map).unwrap();
+    let address = |name: &str| {
+        text.lines()
+            .find(|line| line.ends_with(&format!(" {name}")))
+            .map(|line| fields(line).0)
+            .unwrap_or_else(|| panic!("{name}: {text}"))
+    };
+    assert_eq!(address("aligned") % 16, 0, "{text}");
+    assert_eq!(address("packed"), address("aligned") + 8, "{text}");
+}
