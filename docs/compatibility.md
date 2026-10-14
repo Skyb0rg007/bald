@@ -59,7 +59,10 @@ their own sections below.
   repeated, or another) or inside the archive's `--start-group` or
   linker-script `GROUP(...)` (GNU ld rescans the group's archives after the
   group's later inputs; a script read inside `--start-group` belongs to
-  that group). Besides `-u`, the entry symbol (`-e`,
+  that group), or when the archive comes after the first file a linker
+  plugin claimed (or after the last object before it, if that is an
+  archive member: GNU ld scans those archives again once the plugin adds
+  its objects). Besides `-u`, the entry symbol (`-e`,
   `ENTRY`, or `_start` for an executable under the built-in layout) and every
   symbol a `--defsym` or script expression reads extract members, as in GNU
   ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`. As in GNU ld,

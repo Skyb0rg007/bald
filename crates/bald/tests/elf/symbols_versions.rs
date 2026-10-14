@@ -2831,3 +2831,99 @@ fn common_upgrade_follows_every_entry_of_a_long_or_nested_script() {
         }
     }
 }
+
+/// Once a linker plugin has added the objects it compiled, GNU ld scans
+/// again every archive after where they go: after the first file it claimed,
+/// or after the last object before it when that is an archive member. A
+/// common read after such an archive then takes the member's definition;
+/// one before the claimed file keeps its own storage. GCC's plugin and
+/// LLVMgold alike.
+#[test]
+fn archives_after_a_claimed_file_upgrade_a_later_common() {
+    if !elf_x86_64_host() || !glibc_static_available() {
+        eprintln!("skipping: host cannot build x86-64 LTO programs");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj(
+        "m.s",
+        ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 9\n",
+        &[],
+    );
+    t.archive("lib.a", &[&member], "rcs");
+    let ir = t.obj("ir.c", "int ir_fn(void) { return 0; }\n", &["-flto", "-O2"]);
+    t.archive("libir.a", &[&ir], "rcs");
+    t.obj(
+        "a.s",
+        ".text\n.globl a_start\na_start:\n call ir_fn\n ret\n",
+        &[],
+    );
+    t.obj(
+        "late.s",
+        ".text\n.globl _start\n_start:\n call a_start\n mov x(%rip), %edi\n mov $60, %eax\n \
+         syscall\n.comm x,4,4\n",
+        &[],
+    );
+    let bin = t.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(bald_executable(), bin.join("ld")).unwrap();
+    let cases: [(&[&str], i32); 5] = [
+        (&["ir.o", "a.o", "lib.a", "late.o"], 9),
+        (&["lib.a", "ir.o", "a.o", "late.o"], 0),
+        (&["lib.a", "late.o", "a.o", "ir.o"], 0),
+        (&["a.o", "lib.a", "libir.a", "late.o"], 9),
+        (&["lib.a", "a.o", "libir.a", "late.o"], 0),
+    ];
+    let linkers = [["-B", bin.to_str().unwrap()], ["-fuse-ld=bfd", "-flto"]];
+    for linker in linkers {
+        for (inputs, code) in cases {
+            let exe = t.path("out");
+            output_ok(
+                Command::new("gcc")
+                    .current_dir(t.path(""))
+                    .args(linker)
+                    .args(["-flto", "-nostdlib", "-static", "-o"])
+                    .arg(&exe)
+                    .args(inputs),
+                "gcc -flto",
+            );
+            let status = run(&exe).status.code();
+            assert_eq!(status, Some(code), "{linker:?} {inputs:?}");
+        }
+    }
+    let Some(gold) =
+        bald_test_support_dynamic::elf_dynamic::glob_first("/usr/lib/llvm-*/lib/LLVMgold.so")
+    else {
+        return;
+    };
+    if !bald_test_support_dynamic::elf_dynamic::clang_llvmgold_available() {
+        return;
+    }
+    output_ok(
+        Command::new("clang")
+            .current_dir(t.path(""))
+            .args(["-flto", "-O2", "-c", "-o", "ir.o", "ir.c"]),
+        "clang -flto",
+    );
+    let mut linkers = vec![bald_executable()];
+    if Command::new("ld.bfd").arg("--version").output().is_ok() {
+        linkers.push(PathBuf::from("ld.bfd"));
+    }
+    for linker in &linkers {
+        for (inputs, code) in &cases[..3] {
+            let exe = t.path("out");
+            output_ok(
+                Command::new(linker)
+                    .current_dir(t.path(""))
+                    .arg("-plugin")
+                    .arg(&gold)
+                    .args(["-static", "-o"])
+                    .arg(&exe)
+                    .args(*inputs),
+                "LLVMgold link",
+            );
+            let status = run(&exe).status.code();
+            assert_eq!(status, Some(*code), "{} {inputs:?}", linker.display());
+        }
+    }
+}

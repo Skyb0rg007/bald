@@ -3492,6 +3492,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-origin",
  "bald-input-parse",
+ "bald-input-rank",
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",

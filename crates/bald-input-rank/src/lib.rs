@@ -4,6 +4,7 @@
 use bald_args_common::Input;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LtoUnit, MemberUnit, ObjectFile, RawInput};
+use std::sync::atomic::Ordering;
 
 /// The ranks between two inputs outside a group, which an input script's
 /// entries take in turn. A script with more moves the inputs after it
@@ -93,6 +94,30 @@ pub fn shifted<'link>(
         })),
         unit => unit,
     }))
+}
+
+/// GNU ld scans again, once a linker plugin has added files, every archive
+/// after where they go (`kept[generated_at]`, or just after the last object
+/// before the first claimed file if that is an archive member), so a
+/// common read after such an archive still takes a member's definition.
+pub fn rescan_after_plugin(kept: &[RawInput<'_>], generated_at: usize, claimed_member: bool) {
+    let object = |unit: &RawInput<'_>| match unit {
+        RawInput::Object(object) => object.origin.archive_name_len() == 0,
+        RawInput::Lto(unit) => !unit.lazy && unit.archive_name_len == 0,
+        RawInput::Member(_) => false,
+        RawInput::Dso(_) => true,
+    };
+    let from = match claimed_member {
+        true => (kept[..generated_at].iter().rposition(object)).map_or(0, |index| index + 1),
+        false => generated_at,
+    };
+    for unit in &kept[from..] {
+        if let RawInput::Member(member) = unit
+            && member.archive_name_len != 0
+        {
+            member.read_until.store(u32::MAX, Ordering::Relaxed);
+        }
+    }
 }
 
 #[cfg(test)]

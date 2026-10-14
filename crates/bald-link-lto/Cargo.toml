@@ -12,6 +12,7 @@ bald-dynamic = { path = "../bald-dynamic" }
 anyhow.workspace = true
 bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
 bald-input = { path = "../bald-input" }
+bald-input-rank = { path = "../bald-input-rank" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-parse = { path = "../bald-input-parse" }
