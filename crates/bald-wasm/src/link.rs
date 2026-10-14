@@ -321,6 +321,16 @@ fn link_impl<'a>(
         stubs,
         linker_names,
     })?;
+    reports::synthetic_garbage_collection(
+        opts,
+        &objects,
+        &active,
+        want_ctors || !constructors.is_empty(),
+        &(weak_functions.iter())
+            .map(|&(r, _)| objects[r.0].symbols[r.1].name)
+            .collect(),
+        |name| synthetic_global_ids.contains_key(name) || defs.contains_key(name),
+    );
     let bald_wasm_memory_types::Memory {
         active,
         address_limit,

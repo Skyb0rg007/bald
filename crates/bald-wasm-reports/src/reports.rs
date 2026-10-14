@@ -103,6 +103,55 @@ pub fn garbage_collection(
     }
 }
 
+/// After the input sections, wasm-ld lists the functions and globals it
+/// synthesized for a final link and then collected, as `<internal>:(name)`:
+/// `__wasm_call_ctors`, the stub that stands in for each weak undefined
+/// function without PIC, then the non-PIC `__stack_pointer` and, without
+/// shared memory, the `__tls_base` an input refers to. The shared-memory TLS
+/// synthetics are not listed because Bald always provides them.
+pub fn synthetic_garbage_collection<'a>(
+    opts: &Options,
+    objects: &[Object<'a>],
+    active: &[bool],
+    call_ctors: bool,
+    stubbed: &std::collections::HashSet<&str>,
+    provided: impl Fn(&str) -> bool,
+) {
+    if !opts.print_gc || !opts.gc || opts.relocatable {
+        return;
+    }
+    let undefined = || {
+        (objects.iter().zip(active))
+            .filter(|(_, active)| **active)
+            .flat_map(|(o, _)| &o.symbols)
+            .filter(|s| s.undefined() && !s.local())
+    };
+    let mut collected = Vec::new();
+    if !call_ctors {
+        collected.push("__wasm_call_ctors");
+    }
+    if !opts.pic() {
+        let weak = undefined().filter(|s| s.kind == 0 && s.weak() && !stubbed.contains(s.name));
+        for s in weak {
+            if !provided(s.name) && !collected.contains(&s.name) {
+                collected.push(s.name);
+            }
+        }
+        if !provided("__stack_pointer") {
+            collected.push("__stack_pointer");
+        }
+    }
+    if !opts.shared_memory
+        && !provided("__tls_base")
+        && undefined().any(|s| s.kind == 2 && s.name == "__tls_base")
+    {
+        collected.push("__tls_base");
+    }
+    for name in collected {
+        println!("removing unused section <internal>:({name})");
+    }
+}
+
 pub enum Location {
     Function(u32),
     Data {

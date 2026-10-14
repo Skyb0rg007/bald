@@ -2039,6 +2039,27 @@ helper:
             self.assertIn('libbc.a(middle.o)',reports[LLD])
             self.assertIn('libbc.a(middle.o): definition of middle',reports[LLD])
 
+    def test_print_gc_sections_lists_collected_synthetics(self):
+        # As in wasm-ld, the collected linker-synthesized functions and
+        # globals follow the input sections as `<internal>:(name)`.
+        plain=self.obj('gc_plain','int f(void){return 1;}')
+        weak=self.obj('gc_weak','__attribute__((weak)) int wa(void); __attribute__((weak)) int wb(int);'
+                      'int dead(void){return wb(1)+wa();} int f(void){return wa();}')
+        stack=self.obj('gc_stack','int f(void){volatile int x[100]; x[1]=2; return x[1];}','-O0')
+        ctor=self.obj('gc_ctor','extern int x; __attribute__((constructor)) static void c(void){x=1;} int x; int f(void){return x;}')
+        tls=self.obj('gc_tls','_Thread_local int t=3; int g(void){return t;} int f(void){return 1;}','-matomics','-mbulk-memory')
+        pic=self.obj('gc_pic','int f(void){return 1;}','-fPIC')
+        cases=[[plain],[weak],[stack],[ctor],[tls],[plain,'--export-all'],[plain,'--export=__stack_pointer'],
+               [pic,'-pie','--experimental-pic']]
+        for case in cases:
+            reports=[run(linker,'--no-entry','--export=f','--print-gc-sections',*case,'-o',self.dir/'gc.wasm').stdout
+                     for linker in [BINARY,LLD]]
+            self.assertEqual(reports[0],reports[1],case)
+        report=run(BINARY,'--no-entry','--export=f','--print-gc-sections',weak,'-o',self.dir/'gc.wasm').stdout
+        self.assertIn('removing unused section <internal>:(__wasm_call_ctors)\n'
+                      'removing unused section <internal>:(wb)\n'
+                      'removing unused section <internal>:(__stack_pointer)\n',report)
+
     def test_start_lib_lazy_native_and_bitcode(self):
         for mode in [None,'full','thin']:
             flags=['-flto='+mode] if mode else []
