@@ -62,7 +62,10 @@ their own sections below.
   repeated, or another) or inside the archive's `--start-group` or
   linker-script `GROUP(...)` (GNU ld rescans the group's archives after the
   group's later inputs; a script read inside `--start-group` belongs to
-  that group). Besides `-u`, the entry symbol (`-e`,
+  that group), or when the archive comes after the first file a linker
+  plugin claimed (or after the last object before it, if that is an
+  archive member: GNU ld scans those archives again once the plugin adds
+  its objects). Besides `-u`, the entry symbol (`-e`,
   `ENTRY`, or `_start` for an executable under the built-in layout) and every
   symbol a `--defsym` or script expression reads extract members, as in GNU
   ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`. As in GNU ld,
@@ -315,7 +318,10 @@ their own sections below.
   `local:` one a library references). A library's reference to a
   definition `--exclude-libs` hides is an error unless
   `--allow-shlib-undefined` (as in lld; GNU ld refuses it either way); an
-  `--as-needed` library the link drops counts for neither.
+  `--as-needed` library the link drops counts for neither. Run as ld.lld,
+  bald exports what a dropped library defines or references too, as lld
+  does. For exports, a library on the line that a kept one names in
+  DT_NEEDED counts as kept, as in GNU ld.
 - Past 65,279 output sections, `-r` and final links alike use extended
   section numbering: a `.symtab` symbol in a higher section says
   SHN_XINDEX and `.symtab_shndx` holds its index; `.dynsym`, which has no
@@ -1286,7 +1292,18 @@ ones, from COFF objects, import libraries and static archives.
 - **Imports.** Import libraries (`.lib` or MinGW `.a`) in short-import and
   grouped `.idata$*` form build the import directory, ILT/IAT and hint/name
   data. `__imp_` references resolve to IAT slots and bare imports to jump
-  thunks. Ordinal-only imports use the ordinal flag. `dlltool -y`
+  thunks. A code import gets a thunk only when a section the image keeps
+  names it bare (calls it or takes its address): the thunks lld-link
+  makes under `/OPT:REF`. Without `/OPT:REF`, its default with `/DEBUG`,
+  lld-link makes one for every code import it loads, one reached only
+  through `__declspec(dllimport)`'s `__imp_` slot included, so its `.text`
+  holds 6-byte (ARM64: 12-byte) thunks nothing reaches, and its PDB their
+  publics and `S_THUNK32`s; later `.text` addresses differ accordingly.
+  Bald leaves them out on purpose: no code, debugger or profiler can reach
+  a thunk nothing names (the IAT slot it would jump through is there
+  either way), and they would grow `.text` and every incremental link's
+  layout by a thunk per `dllimport`-only import. Ordinal-only imports use
+  the ordinal flag. `dlltool -y`
   delay-import libraries keep each DLL's header, members and tail together
   in `.idata$4`/`.idata$5`, as GNU ld's member-name order does.
 - **MinGW (GNU-style) links** follow GNU ld, so MinGW gcc can drive bald as
@@ -1559,8 +1576,8 @@ each DLL's resolver `__tailMerge_<dll>` (lowercased) and each load thunk of
 an import by name `__imp___load_<name>`;
 an archive member's module is named for the member and its object for the
 absolute archive path, and relative object and source paths are made
-absolute (unlike lld-link, bald emits thunks only for imports called
-directly). A public is a function only when its COFF symbol has the
+absolute (the thunks are those of imports the image names bare; see
+**Imports** above). A public is a function only when its COFF symbol has the
 function type, as in lld (a MinGW import library's untyped thunks are
 not); a GNU-style link's `--pdb` follows GNU ld instead, flagging every
 public defined in code. The object Bald makes for the command line's
@@ -1572,7 +1589,16 @@ one case: lld-link merges `.bss` into `.data`, so when every `.bss` input
 is empty it still records them, and their `S_COFFGROUP`, with no length
 at the end of `.data`; Bald keeps `.bss` a section of its own and leaves
 an empty one out of the image, so those empty inputs have no section to
-be recorded in. The last module is lld-link's `* Linker *`: the PDB path in the DBI's
+be recorded in. An input section's contribution carries lld-link's
+`DataCrc`: LLVM's JamCRC from 0 (zlib's CRC-32 from 0, not inverted at the
+end) of the section's raw bytes in its object, before relocation, and
+0xFFFFFFFF for a section with no raw data (uninitialized data), which is
+what an LLVM built with zlib computes there (one without zlib writes 0);
+`RelocCrc` is 0, as lld-link leaves it, and the linker's own
+contributions have no CRCs. Nothing we know of reads them back (DIA
+exposes them as `IDiaSectionContrib::get_dataCrc`/`get_relocationsCrc`);
+the relocation pass takes each CRC as it copies the section, so a large
+link pays almost nothing for it. The last module is lld-link's `* Linker *`: the PDB path in the DBI's
 EC name table, the linker's `S_COMPILE3`, an `S_ENVBLOCK` (working
 directory or `/PDBSOURCEPATH`, program, PDB and the options after
 response-file expansion, inputs and bald's own process controls left out)

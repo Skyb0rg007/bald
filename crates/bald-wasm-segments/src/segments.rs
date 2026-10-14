@@ -1,6 +1,7 @@
 //! Output data grouping is independent of symbol addresses and input relocation
 //! coordinates. Omitted zero-fill ranges still participate in runtime startup.
 use anyhow::{Context, Result};
+use bald_input_archive::display_name as member;
 use bald_wasm_binary::binary::{Reader, pointer, uint};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -364,7 +365,7 @@ pub fn rewrite_code_keeping_dwarf<'b>(
     anyhow::ensure!(
         body.len() == original.len() || !retained_dwarf,
         "{}: function {}: segment index growth ({} -> {} bytes) with retained DWARF is unsupported; use --strip-debug",
-        object.name,
+        member(&object.name),
         object.imports.len() + ci,
         original.len(),
         body.len(),

@@ -16,6 +16,30 @@ pub struct Contribution {
     pub offset: u32,
     pub size: u32,
     pub characteristics: u32,
+    /// lld-link's CRC of an input section's bytes ([`data_crc`]); 0 for
+    /// the linker's own chunks.
+    pub data_crc: u32,
+}
+
+/// lld-link's `DataCrc` of an input section of the object `file` whose
+/// header gives `pointer_to_raw_data` and `size_of_raw_data`: LLVM's
+/// `JamCRC` from 0 (zlib's CRC-32, starting from 0 and with no final
+/// inversion) of the section's raw bytes, before relocation. An LLVM built
+/// with zlib, as release builds are, computes 0xFFFFFFFF for a section
+/// with no raw data pointer (uninitialized data): zlib's `crc32` answers 0
+/// for a null buffer.
+pub fn data_crc(file: &[u8], pointer_to_raw_data: u32, size_of_raw_data: u32) -> u32 {
+    if pointer_to_raw_data == 0 {
+        return u32::MAX;
+    }
+    let start = pointer_to_raw_data as usize;
+    let raw = start
+        .checked_add(size_of_raw_data as usize)
+        .and_then(|end| file.get(start..end))
+        .unwrap_or_default();
+    let mut hasher = crc32fast::Hasher::new_with_initial(u32::MAX);
+    hasher.update(raw);
+    !hasher.finalize()
 }
 
 /// lld-link's `S_COFFGROUP`: the span its input sections of one name and
@@ -193,4 +217,18 @@ pub fn put16(out: &mut [u8], at: usize, value: u16) {
 
 pub fn put32(out: &mut [u8], at: usize, value: u32) {
     out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::data_crc;
+
+    #[test]
+    fn data_crc_is_llvms_jamcrc_from_zero() {
+        let file = b"..123456789";
+        assert_eq!(data_crc(file, 2, 9), 0x2dfd_2d88);
+        // No bytes at a raw data pointer, and no pointer at all.
+        assert_eq!(data_crc(file, 2, 0), 0);
+        assert_eq!(data_crc(file, 0, 4), u32::MAX);
+    }
 }

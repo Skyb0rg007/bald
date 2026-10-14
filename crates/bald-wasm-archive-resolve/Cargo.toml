@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-archive = { path = "../bald-input-archive" }
 bald-archive-extract = { path = "../bald-archive-extract" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-env = { path = "../bald-env" }

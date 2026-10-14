@@ -357,12 +357,14 @@ fn integrate_generated<'link>(
                 group: 0,
             })
             .collect::<Vec<_>>();
-        kept.extend(expand_inputs(
+        let added = expand_inputs(
             input_context,
             &inputs,
             &library_dirs,
             library_options.link_static,
-        )?);
+            &kept,
+        )?;
+        kept.extend(added);
     }
     Ok(kept)
 }
@@ -372,6 +374,8 @@ struct ClaimedInputs<'link, 'names> {
     /// The link-order position of each `kept` input.
     kept_positions: Vec<usize>,
     claimed: Vec<ClaimedFile<'link>>,
+    /// The first claimed file is an archive member.
+    claimed_member: bool,
     excluded_symbols: ExcludedLtoSymbols,
     claimed_bytes: usize,
     native: NativeSymbols<'names>,
@@ -462,6 +466,7 @@ fn claim_inputs<'link: 'names, 'names>(
 
     let raw_count = raw.len();
     let mut claimed = Vec::with_capacity(lto_count);
+    let mut claimed_member = false;
     let mut excluded_symbols = ExcludedLtoSymbols::default();
     let mut claimed_bytes = 0usize;
     let mut kept = Vec::with_capacity(raw_count - lto_count);
@@ -522,6 +527,7 @@ fn claim_inputs<'link: 'names, 'names>(
                         }
                     }
                     claimed_bytes = claimed_bytes.saturating_add(unit.data.len());
+                    claimed_member |= claimed.is_empty() && unit.archive_name_len != 0;
                     claimed.push(ClaimedFile {
                         handle,
                         name: unit.name,
@@ -576,6 +582,7 @@ fn claim_inputs<'link: 'names, 'names>(
         kept,
         kept_positions,
         claimed,
+        claimed_member,
         excluded_symbols,
         claimed_bytes,
         native,
@@ -667,6 +674,7 @@ pub fn run<'link: 'options, 'options>(
         kept,
         kept_positions,
         claimed,
+        claimed_member,
         excluded_symbols,
         claimed_bytes,
         native,
@@ -717,6 +725,9 @@ pub fn run<'link: 'options, 'options>(
         gcc_wrapper.as_mut(),
     )?;
     let generated_count = generated.objects.len();
+    if generated_count != 0 || !generated.libraries.is_empty() {
+        bald_input_rank::rescan_after_plugin(&kept, generated_at, claimed_member);
+    }
     drop(gcc_wrapper);
     drop(resolution_file);
     let out = integrate_generated(

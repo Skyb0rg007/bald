@@ -296,3 +296,127 @@ fn a_dropped_as_needed_librarys_reference_to_an_excluded_definition_links() {
     assert!(!readelf_stdout(&["-d", "-W"], &exe).contains("NEEDED"));
     assert_eq!(run(&exe).status.code(), Some(1));
 }
+
+/// GNU ld exports from an executable what the libraries it keeps define or
+/// reference, so an --as-needed library the link drops asks for nothing,
+/// while one a kept library names in DT_NEEDED counts; ld.lld exports what
+/// any library on the line asks for. bald matches each by the name it runs
+/// under, and either reference linker that is installed.
+#[test]
+fn a_dropped_as_needed_library_exports_nothing_under_gnu_ld() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let mut library = |name: &str, source: &str, extra: &[&str]| {
+        let object = t.obj(&format!("{name}.s"), source, &[]);
+        let path = t.path(&format!("lib{name}.so"));
+        let soname = format!("-soname=lib{name}.so");
+        output_ok(
+            Command::new(bald_executable())
+                .args(["-shared", &soname, "-o"])
+                .arg(&path)
+                .arg(object)
+                .args(extra),
+            "bald -shared",
+        );
+        path.display().to_string()
+    };
+    // libl references cb; liba defines af and needs libl; libd defines
+    // helper, which the executable defines too.
+    let libl = library(
+        "l",
+        ".text\n.globl lf\n.type lf,@function\nlf:\n jmp cb@PLT\n",
+        &[],
+    );
+    let liba = library(
+        "a",
+        ".text\n.globl af\n.type af,@function\naf:\n ret\n",
+        &[&libl],
+    );
+    let libd = library(
+        "d",
+        ".text\n.globl helper\n.type helper,@function\nhelper:\n ret\n",
+        &[],
+    );
+    let start = ".text\n.globl _start\n_start:\n call helper\n mov $60, %eax\n syscall\n";
+    let main = t.obj("main.s", start, &[]).display().to_string();
+    let main_af = t.obj("main_af.s", &format!("{start} call af@PLT\n"), &[]);
+    let main_af = main_af.display().to_string();
+    let member = t.obj(
+        "cb.s",
+        ".text\n.globl cb\n.type cb,@function\ncb:\n ret\n\
+         .globl helper\n.type helper,@function\nhelper:\n ret\n",
+        &[],
+    );
+    let archive = t.path("libcb.a");
+    output_ok(
+        Command::new("ar").arg("rcs").arg(&archive).arg(&member),
+        "ar",
+    );
+    let archive = archive.display().to_string();
+    let lld_driver = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &lld_driver).unwrap();
+    let as_needed = |main: &str, libraries: &[&str]| {
+        let mut args = vec![main.to_string(), archive.clone(), "--as-needed".into()];
+        args.extend(libraries.iter().map(|library| library.to_string()));
+        args.push("--no-as-needed".into());
+        args
+    };
+    // (inputs, GNU ld's exports, ld.lld's exports)
+    let cases: [(Vec<String>, &str, &str); 4] = [
+        (as_needed(&main, &[&libl]), "", "cb"),
+        (
+            vec![main.clone(), archive.clone(), libl.clone()],
+            "cb",
+            "cb",
+        ),
+        (as_needed(&main_af, &[&liba, &libl]), "cb", "cb"),
+        (as_needed(&main, &[&libd]), "", "helper"),
+    ];
+    let exported = |linker: &Path, inputs: &[String]| {
+        let exe = t.path("out");
+        output_ok(
+            Command::new(linker)
+                .args([
+                    "-pie",
+                    "-dynamic-linker",
+                    "/lib64/ld-linux-x86-64.so.2",
+                    "-o",
+                ])
+                .arg(&exe)
+                .args(inputs),
+            &linker.display().to_string(),
+        );
+        let mut names: Vec<String> = readelf_stdout(&["--dyn-syms", "-W"], &exe)
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                (fields.len() >= 8 && fields[6] != "UND" && fields[6] != "Ndx")
+                    .then(|| fields[7].to_string())
+            })
+            .collect();
+        names.sort();
+        names.join(" ")
+    };
+    let installed = |name: &str| Command::new(name).arg("--version").output().is_ok();
+    for (inputs, gnu, lld) in &cases {
+        assert_eq!(exported(&bald_executable(), inputs), *gnu, "{inputs:?}");
+        assert_eq!(exported(&lld_driver, inputs), *lld, "ld.lld {inputs:?}");
+        if installed("ld.bfd") {
+            assert_eq!(
+                exported(Path::new("ld.bfd"), inputs),
+                *gnu,
+                "ld.bfd {inputs:?}"
+            );
+        }
+        if installed("ld.lld") {
+            assert_eq!(
+                exported(Path::new("ld.lld"), inputs),
+                *lld,
+                "real {inputs:?}"
+            );
+        }
+    }
+}

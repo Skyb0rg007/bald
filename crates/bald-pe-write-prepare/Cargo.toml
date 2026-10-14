@@ -14,6 +14,7 @@ bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-coff = { path = "../bald-coff" }
+bald-pdb-model = { path = "../bald-pdb-model" }
 bald-coff-archive = { path = "../bald-coff-archive" }
 bald-pe-export = { path = "../bald-pe-export" }
 bald-pe-write-exports = { path = "../bald-pe-write-exports" }

@@ -56,6 +56,11 @@ pub fn contributions(
             offset: (at * record) as u32,
             size: header.size_of_raw_data,
             characteristics: header.characteristics,
+            data_crc: bald_pdb_model::data_crc(
+                object.data,
+                header.pointer_to_raw_data,
+                header.size_of_raw_data,
+            ),
         });
     }
     out

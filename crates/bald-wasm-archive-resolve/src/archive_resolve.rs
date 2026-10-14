@@ -320,7 +320,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         .unwrap_or_else(|| {
                             parse::parse_for_link(opts, member.name.to_owned(), member.bytes)
                         })
-                        .with_context(|| member.name.to_owned())?;
+                        .with_context(|| {
+                            bald_input_archive::display_name(member.name).into_owned()
+                        })?;
                     object.lazy = true;
                     reports::parsed(opts, &object);
                     if object.comdats.is_empty() && opts.wrap.is_empty() {

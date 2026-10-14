@@ -78,6 +78,7 @@ fn set_first(
             offset: thunk.offset,
             size: u32::from(thunk.size),
             characteristics,
+            data_crc: 0,
         });
         dbi[at + 4..at + 32].copy_from_slice(&first);
     }
@@ -169,6 +170,7 @@ pub fn contributions(
                 offset,
                 size,
                 characteristics: u32_at(entry, 12)?,
+                data_crc: u32_at(entry, 20)?,
             });
         }
     }

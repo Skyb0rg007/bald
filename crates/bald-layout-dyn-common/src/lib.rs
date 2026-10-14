@@ -110,6 +110,37 @@ pub fn mark_available_dsos(
     added
 }
 
+/// The sonames of the libraries an output keeps, which GNU ld loads the
+/// symbols of: those linked unconditionally, the --as-needed ones selection
+/// kept (`used_dsos`), and, transitively, what a kept one names in
+/// DT_NEEDED. None when it keeps every library on the line.
+pub fn kept_sonames<'a>(
+    dsos: &'a [bald_dynamic::SharedObject<'_>],
+    used_dsos: &FxHashSet<DsoId>,
+) -> Option<FxHashSet<&'a [u8]>> {
+    let kept_at = |index: usize| {
+        !dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index))
+    };
+    if (0..dsos.len()).all(kept_at) {
+        return None;
+    }
+    let mut kept = FxHashSet::default();
+    let mut pending: Vec<&[u8]> = (0..dsos.len())
+        .filter(|&index| kept_at(index))
+        .map(|index| dsos[index].soname.as_bytes())
+        .collect();
+    while let Some(soname) = pending.pop() {
+        if !kept.insert(soname) {
+            continue;
+        }
+        let needed = dsos.iter().filter(|dso| dso.soname.as_bytes() == soname);
+        pending.extend(needed.flat_map(|dso| &dso.refs).filter_map(|reference| {
+            (reference.kind == bald_dynamic::DsoRefKind::Needed).then_some(reference.name)
+        }));
+    }
+    Some(kept)
+}
+
 /// A negative-only screen for costly full-name lookups. A hit must always be
 /// followed by the caller's exact lookup; boundary-tag collisions are harmless.
 pub struct NameFilter {

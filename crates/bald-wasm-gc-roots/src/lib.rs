@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 use anyhow::{Result, bail, ensure};
+use bald_input_archive::display_name as member;
 use bald_wasm_binary::binary::{blob, name, section, uint};
 use bald_wasm_object::object::Object;
 use hashbrown::HashMap;
@@ -37,7 +38,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         ensure!(
             object.memory64 == memory64,
             "memory width mismatch in {}",
-            object.name
+            member(&object.name)
         );
     }
     // Data-only and hand-written LLVM objects may retain a table32

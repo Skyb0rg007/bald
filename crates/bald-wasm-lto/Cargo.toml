@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-archive = { path = "../bald-input-archive" }
 bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 bald-llvm-lto-adapter = { path = "../bald-llvm-lto-adapter" }

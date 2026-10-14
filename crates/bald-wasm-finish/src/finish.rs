@@ -173,6 +173,9 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             }
             if emit_global_relocs {
                 names[global_relocs_id as usize] = Some("__wasm_apply_global_relocs".into());
+                if emit_memory_init {
+                    names[global_relocs_id as usize + 1] = Some("__wasm_start".into());
+                }
             }
             if emit_ctors {
                 names[ctors_id as usize] = Some("__wasm_call_ctors".into());

@@ -1,5 +1,6 @@
 use crate::{Options, object::Object};
 use anyhow::{Context, Result};
+use bald_input_archive::display_name as member;
 
 pub enum ArchivePool {
     Scoped(rayon::ThreadPool),
@@ -234,7 +235,7 @@ impl<'a> EagerInputs<'a> {
                         .for_each(|((name, bytes), slot)| {
                             *slot = Some(
                                 crate::parse::parse_for_link(opts, name.clone(), bytes)
-                                    .with_context(|| name),
+                                    .with_context(|| member(&name).into_owned()),
                             );
                         });
                 });
@@ -248,7 +249,7 @@ impl<'a> EagerInputs<'a> {
                         .into_par_iter()
                         .map(|(name, bytes)| {
                             crate::parse::parse_for_link(opts, name.clone(), bytes)
-                                .with_context(|| name)
+                                .with_context(|| member(&name).into_owned())
                         })
                         .collect()
                 })
@@ -265,7 +266,8 @@ impl<'a> EagerInputs<'a> {
             self.0
                 .drain(..)
                 .map(|(name, bytes)| {
-                    crate::reports::parse(opts, name.clone(), bytes).with_context(|| name)
+                    crate::reports::parse(opts, name.clone(), bytes)
+                        .with_context(|| member(&name).into_owned())
                 })
                 .collect()
         }
@@ -284,8 +286,9 @@ impl<'a> LazyInputs<'a> {
         if self.0.is_empty() {
             return Ok(());
         }
-        let parse =
-            |(name, bytes)| crate::archive::Lazy::new(name, bytes).with_context(|| name.to_owned());
+        let parse = |(name, bytes)| {
+            crate::archive::Lazy::new(name, bytes).with_context(|| member(name).into_owned())
+        };
         let parsed = if let Some(pool) = pool.filter(|pool| {
             pool.current_num_threads() > 1
                 && self.0.len() > 1

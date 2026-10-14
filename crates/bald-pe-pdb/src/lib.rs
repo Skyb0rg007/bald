@@ -73,6 +73,9 @@ pub struct Written {
     /// lld-link's LNK4099 warnings: modules linked without their debug
     /// information, whose compiler PDB could not be used.
     pub warnings: Vec<String>,
+    /// For an incremental link, where each input contribution's data CRC
+    /// lies in the DBI stream (`bald_pdb_dbi::crc_positions`).
+    pub crc_positions: Vec<[usize; 2]>,
 }
 
 /// Build a PDB in memory with default options.
@@ -287,7 +290,7 @@ pub fn write_pdb_with_prepared_types_timed(
                 }),
         )
         .collect();
-    let section_contributions =
+    let (section_contributions, order) =
         sections::contributions(&all_contributions, &section_headers, module_count)?;
     drop(all_contributions);
     let section_map = sections::map(&section_headers)?;
@@ -373,6 +376,7 @@ pub fn write_pdb_with_prepared_types_timed(
                 offset: thunk.offset,
                 size: u32::from(thunk.size),
                 characteristics: import.characteristics,
+                data_crc: 0,
             })
         });
     }
@@ -419,6 +423,12 @@ pub fn write_pdb_with_prepared_types_timed(
         },
     )?;
     drop(dbi_modules);
+    let crc_positions = if options.incremental_inputs.is_some() {
+        bald_pdb_dbi::crc_positions(&streams[3], &order, contributions)?
+    } else {
+        Vec::new()
+    };
+    drop(order);
     // What re-placing patches retire by: use counts, for every incremental
     // link, even one that records no module's type map (precompiled types,
     // or no object recorded in detail): patches can still re-place them.
@@ -452,6 +462,7 @@ pub fn write_pdb_with_prepared_types_timed(
         reference_bytes,
         uses,
         warnings,
+        crc_positions,
     })
 }
 

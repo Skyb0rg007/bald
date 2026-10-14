@@ -79,14 +79,20 @@ release or loader works.
   reader and runtime results.
 - **Discarded-function debug relocations.** Retained relocations omit the
   tombstoned debug records of discarded functions.
-- **Data layout.** Bald orders data by storage class and section name, with
-  TLS first and common symbols after the data; current wasm-ld places
-  read-only data, then data, TLS and BSS, each in input order. Addresses
-  differ; contents and symbol values do not.
-- **Shared-memory synthetics under `--export-all`.** wasm-ld 23 also exports
-  `__wasm_init_memory` and `__wasm_init_memory_flag`, and allocates the flag
-  and that function only when some segment needs passive initialization;
-  Bald always provides them with shared memory and does not export them.
+- **Archive member order.** Data and functions follow Bald's object order:
+  the command-line objects, then archive members in the order they are
+  extracted. wasm-ld instead places a member where it is extracted, after the
+  objects before it and before the member that needed it, so a member
+  extracted ahead of later objects gets different addresses and function
+  indices. Within that order, data layout matches wasm-ld 23
+  (`test_data_layout_matches_wasm_ld`).
+- **Omitted zero data.** Where memory starts zeroed or startup clears it,
+  Bald leaves zero-filled BSS and TLS chunks out of the data section, so a
+  TLS block can span several segments; wasm-ld writes one `.tdata` segment.
+- **Unused shared-memory TLS synthetics.** wasm-ld 23 collects an unused
+  `__wasm_init_tls`, `__tls_size` and `__tls_align` (and `__tls_base`), and
+  `--print-gc-sections` lists them as `<internal>:(name)`; Bald always
+  provides them with shared memory, so it neither drops nor lists them.
 - **Malformed input.** Some policies, such as rejecting overlapping
   relocations, are stricter than LLD; see [VALIDATION.md](VALIDATION.md).
 - **GC and typed-reference objects.** LLVM 22 rejects these objects before

@@ -3,6 +3,7 @@ use crate::{
     object::{Chunk, Object, Symbol, TRAP_BODY},
 };
 use anyhow::{Context, Result, ensure};
+use bald_input_archive::display_name as member;
 use bald_wasm_binary::Ref;
 use bald_wasm_definitions::definitions::Definitions;
 use bald_wasm_resolution::link::{function_type_index, resolve, same_function_type};
@@ -331,7 +332,9 @@ fn select_definitions<'a>(
             if duplicate && !opts.allow_multiple_definition {
                 let message = format!(
                     "duplicate symbol {} in {} and {}",
-                    s.name, objects[pi].name, o.name
+                    s.name,
+                    member(&objects[pi].name),
+                    member(&o.name)
                 );
                 ensure!(opts.no_inhibit_exec, "{message}");
                 warnings.push(message);
@@ -451,7 +454,7 @@ pub fn recover_signature_mismatches<'a>(
                 return Ok(());
             }
             diagnostics.warn(format_args!("function signature mismatch for {} (declared in {}, defined in {}); calls through this declaration will trap",
-                    s.name, o.name, objects[target.0].name));
+                    s.name, member(&o.name), member(&objects[target.0].name)));
             mismatched_declarations.push((i, si));
         }
         Ok(())

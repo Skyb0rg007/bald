@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-data-order = { path = "../bald-wasm-data-order" }
 bald-wasm-definitions = { path = "../bald-wasm-definitions" }
 bald-wasm-dwarf = { path = "../bald-wasm-dwarf" }
 bald-wasm-features = { path = "../bald-wasm-features" }

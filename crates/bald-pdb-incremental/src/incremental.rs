@@ -21,6 +21,9 @@ pub struct Change<'a> {
     pub state: &'a [u8],
     /// (section, offset, old size, new size), for retained image contributions.
     pub sizes: Vec<(u16, u32, u32, u32)>,
+    /// (section, offset, size, data CRC), for retained image contributions
+    /// whose bytes may have changed.
+    pub data_crcs: Vec<(u16, u32, u32, u32)>,
     /// For a module laid out again: all its contributions, which replace its
     /// old ones, and its procedure references may change.
     pub contributions: Option<Vec<bald_pdb_model::Contribution>>,
@@ -483,6 +486,24 @@ fn prepare_checked(
                 && u32_at(&dbi, at + 12)? == old
             {
                 crate::put32(&mut dbi, at + 12, new);
+            }
+        }
+        for &(section, offset, size, crc) in &change.data_crcs {
+            let same = |dbi: &[u8], p: usize| -> Result<bool> {
+                Ok(u16_at(dbi, p)? == section
+                    && u32_at(dbi, p + 4)? == offset
+                    && u32_at(dbi, p + 8)? == size)
+            };
+            let mut found = 0;
+            for p in (module_end + 4..contribution_end).step_by(28) {
+                if same(&dbi, p)? && u16_at(&dbi, p + 16)? as usize == module {
+                    crate::put32(&mut dbi, p + 20, crc);
+                    found += 1;
+                }
+            }
+            ensure!(found == 1, "ambiguous or changed contribution");
+            if same(&dbi, at + 4)? {
+                crate::put32(&mut dbi, at + 24, crc);
             }
         }
     }

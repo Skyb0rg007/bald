@@ -407,6 +407,8 @@ pub struct LinkingArgs {
     /// the line can bind their own references. ld's default is to check for
     /// an executable and to skip it for a shared library, and so is this.
     pub allow_shlib_undefined: bool,
+    /// Run as ld.lld: where GNU ld and lld differ, follow lld.
+    pub ld_lld: bool,
     /// `--retain-symbols-file=FILE`: the only names `.symtab` keeps. The
     /// file is read at parse time so a missing one fails the command line,
     /// not the link.

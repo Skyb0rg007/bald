@@ -120,6 +120,9 @@ pub struct DynamicOptions<'a> {
     pub unresolved: bald_args_elf::Unresolved,
     pub no_undefined: bool,
     pub allow_shlib_undefined: bool,
+    /// ld.lld's exports: an executable exports what any shared library on
+    /// the line references, kept or dropped (GNU ld only kept ones').
+    pub lld_exports: bool,
     pub soname: Option<&'a str>,
     pub export_dynamic: bool,
     pub rpath: Option<&'a str>,

@@ -297,6 +297,15 @@ pub fn plan<'view, 'a>(
     let retained_dwarf =
         dwarf::protected_objects(opts, objects, live.iter().map(|&(oi, _)| oi), resolve);
     let segment_limits = dwarf::SegmentLimits::new(objects, &functions, &retained_dwarf)?;
+    // Output segments take wasm-ld's order in partial output too.
+    bald_wasm_data_order::data_order::by_output_segment(&mut data, |(oi, di)| {
+        let tls = objects[oi].data[di].tls;
+        let name = objects[oi].data_names[di];
+        (
+            bald_wasm_segments::segments::name(name, tls, opts.merge_data_segments),
+            tls,
+        )
+    });
     let mut data_layout = bald_wasm_segments::segments::Partial::layout(opts, objects, &data)?;
     dwarf::order_segments(&mut data_layout.groups, |group| {
         group

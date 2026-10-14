@@ -224,13 +224,33 @@ reference keeps its address:
    module or a new pair of modules after the others; the groups grow to
    the placed sections and new tables, and a name and characteristics no
    group has get one. A group no section uses any more stays until a full
-   link, as a thunk no code calls and its DLL's modules do. Its re-placed
+   link, as a thunk no code calls and its DLL's modules do. That is
+   deliberate: a re-placing patch frees neither a thunk nor its import
+   entries nor an old placement's bytes, so the records still describe
+   what the patched image holds, and a fresh link, which has none of
+   them, drops them. Removing a module would also renumber every module
+   after it (the other import modules, modules a patch added, `* Linker *`)
+   in the section contributions and the global records' `S_PROCREF`s, a
+   rewrite of the whole global record stream where the patch otherwise
+   edits by bucket and appends; the use-count machinery counts and
+   retires type and global records, not modules. Its re-placed
    modules' `.pdata` contributions start at their first record's place in
    the sorted table. An in-place patch that resizes a contribution resizes
    the group the contribution ends, as a scratch link computes it, and
    finds the contribution by its offset and old size, since an empty
    section of the module (which has a contribution too) may share the
-   offset. The
+   offset.
+
+   Each input contribution's data CRC (lld-link's JamCRC of the section's
+   raw bytes) follows its bytes. A full incremental link records, per
+   patchable section, its CRC and where the DBI stream keeps it (in the
+   contribution substream and, for a module's first contribution, in the
+   module's record), as bytes from the stream's end, which in-place
+   patches never move; the in-place patch that writes a section's bytes
+   directly rewrites those four bytes when the CRC changes, checking the
+   old value first, and the in-place patch that rebuilds modules sets the
+   CRC of each section it rewrote. A re-placing patch's contributions of
+   its changed modules carry theirs. The
    delay-load code's publics (`__tailMerge_<dll>`, `__imp___load_<name>`)
    stay as they are: no patch moves that code, and an import a patch would
    newly delay-load links in full.

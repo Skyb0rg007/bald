@@ -1,6 +1,7 @@
 //! Link reports use the same selected inputs and live chunks as code generation.
 use crate::{Options, object::Object};
 use anyhow::Result;
+use bald_input_archive::display_name as member;
 
 pub fn parse<'a>(opts: &Options, name: String, bytes: &'a [u8]) -> Result<Object<'a>> {
     let object = crate::parse::parse_for_link(opts, name, bytes)?;
@@ -12,14 +13,16 @@ pub fn parsed(opts: &Options, object: &Object<'_>) {
     if object.name.starts_with("<linker-") {
         return;
     }
-    if opts.trace {
-        println!("{}", object.name);
+    // wasm-ld traces the bitcode that went into an LTO object, not the
+    // object itself.
+    if opts.trace && !object.name.starts_with("<LTO object ") {
+        println!("{}", member(&object.name));
     }
     for symbol in &object.symbols {
         if !symbol.local() && opts.trace_symbols.contains(symbol.name) {
             println!(
                 "{}: {} {}",
-                object.name,
+                member(&object.name),
                 if symbol.undefined() {
                     "reference to"
                 } else {
@@ -35,6 +38,7 @@ pub fn extracted(opts: &Options, rows: &[(String, String, String)]) -> Result<()
     if let Some(path) = &opts.why_extract {
         let mut text = String::from("reference\textracted\tsymbol\n");
         for (reference, extracted, symbol) in rows {
+            let (reference, extracted) = (member(reference), member(extracted));
             text.push_str(&format!("{reference}\t{extracted}\t{symbol}\n"));
         }
         write_report(path, &text)?;
@@ -80,22 +84,71 @@ pub fn garbage_collection(
                     .iter()
                     .find(|s| s.kind == 0 && s.index as usize == o.imports.len() + ci)
                     .map_or("<anonymous>", |s| s.name);
-                println!("removing unused section {}:({name})", o.name);
+                println!("removing unused section {}:({name})", member(&o.name));
             }
         }
         for (di, name) in o.data_names.iter().enumerate() {
             if !data.contains(&(oi, di)) {
-                println!("removing unused section {}:({name})", o.name);
+                println!("removing unused section {}:({name})", member(&o.name));
             }
         }
         for gi in (0..o.defined_globals.len()).filter(|gi| !globals.contains(&(oi, *gi))) {
             let name = defined(o, 2, o.globals.len() + gi);
-            println!("removing unused section {}:({name})", o.name);
+            println!("removing unused section {}:({name})", member(&o.name));
         }
         for ti in (0..o.tags.len()).filter(|ti| !tags.contains(&(oi, *ti))) {
             let name = defined(o, 4, o.tag_imports.len() + ti);
-            println!("removing unused section {}:({name})", o.name);
+            println!("removing unused section {}:({name})", member(&o.name));
         }
+    }
+}
+
+/// After the input sections, wasm-ld lists the functions and globals it
+/// synthesized for a final link and then collected, as `<internal>:(name)`:
+/// `__wasm_call_ctors`, the stub that stands in for each weak undefined
+/// function without PIC, then the non-PIC `__stack_pointer` and, without
+/// shared memory, the `__tls_base` an input refers to. The shared-memory TLS
+/// synthetics are not listed because Bald always provides them.
+pub fn synthetic_garbage_collection<'a>(
+    opts: &Options,
+    objects: &[Object<'a>],
+    active: &[bool],
+    call_ctors: bool,
+    stubbed: &std::collections::HashSet<&str>,
+    provided: impl Fn(&str) -> bool,
+) {
+    if !opts.print_gc || !opts.gc || opts.relocatable {
+        return;
+    }
+    let undefined = || {
+        (objects.iter().zip(active))
+            .filter(|(_, active)| **active)
+            .flat_map(|(o, _)| &o.symbols)
+            .filter(|s| s.undefined() && !s.local())
+    };
+    let mut collected = Vec::new();
+    if !call_ctors {
+        collected.push("__wasm_call_ctors");
+    }
+    if !opts.pic() {
+        let weak = undefined().filter(|s| s.kind == 0 && s.weak() && !stubbed.contains(s.name));
+        for s in weak {
+            if !provided(s.name) && !collected.contains(&s.name) {
+                collected.push(s.name);
+            }
+        }
+        if !provided("__stack_pointer") {
+            collected.push("__stack_pointer");
+        }
+    }
+    if !opts.shared_memory
+        && !provided("__tls_base")
+        && undefined().any(|s| s.kind == 2 && s.name == "__tls_base")
+    {
+        collected.push("__tls_base");
+    }
+    for name in collected {
+        println!("removing unused section <internal>:({name})");
     }
 }
 
@@ -194,7 +247,7 @@ pub fn map(
         writeln!(
             text,
             "{address:8x} {offset:8x} {size:8x}         {}:({})",
-            symbol.source,
+            member(&symbol.source),
             crate::metadata::display_name(&symbol.name, opts.demangle)
         )?;
     }

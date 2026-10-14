@@ -302,6 +302,26 @@ fn join_member_name<'link>(
     unsafe { std::str::from_utf8_unchecked(out) }
 }
 
+/// The name wasm-ld gives a member in diagnostics, `archive(member)`.
+/// [`parse_archive_with_unique_names`] keeps the member-header offset in the
+/// name (`archive(at OFFSET:member)`) so that members with the same name stay
+/// distinct inside the link, but wasm-ld names such members alike in its
+/// messages and reports; it disambiguates only LTO module identifiers. Any
+/// other name is returned as is.
+pub fn display_name(name: &str) -> Cow<'_, str> {
+    let mut from = 0;
+    while let Some(found) = name[from..].find("(at ") {
+        let open = from + found + 1;
+        let rest = &name[open + 3..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && rest.as_bytes().get(digits) == Some(&b':') && name.ends_with(')') {
+            return Cow::Owned([&name[..open], &rest[digits + 1..]].concat());
+        }
+        from = open;
+    }
+    Cow::Borrowed(name)
+}
+
 /// Bytes-to-str for member names: the overwhelmingly common ASCII case
 /// borrows without the `from_utf8_lossy` chunk machinery.
 fn field_str(bytes: &[u8]) -> Cow<'_, str> {
@@ -335,6 +355,11 @@ mod tests {
                 join_member_name(&storage, "lib.a", "日本.rmeta", Some(offset)),
                 format!("lib.a(at {offset}:日本.rmeta)")
             );
+            let unique = join_member_name(&storage, "lib.a", "日本.rmeta", Some(offset));
+            assert_eq!(display_name(unique), "lib.a(日本.rmeta)");
+        }
+        for name in ["main.o", "lib.a(md.o)", "(at x:y)", "a(at 1:b", "(at :b)"] {
+            assert!(matches!(display_name(name), Cow::Borrowed(same) if same == name));
         }
     }
 

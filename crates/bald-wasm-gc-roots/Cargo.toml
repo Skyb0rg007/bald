@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-archive = { path = "../bald-input-archive" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-gc-types = { path = "../bald-wasm-gc-types" }
 bald-wasm-object = { path = "../bald-wasm-object" }

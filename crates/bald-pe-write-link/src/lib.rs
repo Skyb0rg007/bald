@@ -231,12 +231,18 @@ fn link_output<'a>(
     let mut section_numbers = layout::section_numbers(&prepared)?;
     phase("pe-image-copy");
 
+    // A PDB's contributions carry each input section's CRC, which the
+    // relocation pass takes as it copies the section.
+    let data_crcs = (prepared.debug_plan.as_ref())
+        .is_some_and(|debug| debug.has_pdb())
+        .then(|| bald_pe_write_prepare::data_crcs::DataCrcs::new(objects));
     let mut base_relocations = relocations::apply(
         &mut file,
         objects,
         relocations::RelocationOptions {
             machine: opts.machine,
             image_base: opts.image_base,
+            data_crcs: data_crcs.as_ref(),
         },
         &prepared,
         &symbols,
@@ -480,6 +486,7 @@ fn link_output<'a>(
                 &mut phase,
                 pdb_writer,
                 prepared_types,
+                data_crcs.as_ref(),
             );
             phase("pe-pdb");
             pdb
@@ -526,6 +533,7 @@ fn link_output<'a>(
                     &section_numbers,
                     opts,
                     &pdb.states,
+                    &pdb.crcs,
                 )
             },
             || {

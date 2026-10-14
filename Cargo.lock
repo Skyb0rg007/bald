@@ -1642,6 +1642,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-parse",
  "bald-input-prefetch",
+ "bald-input-rank",
  "bald-input-scan",
  "bald-input-script",
  "bald-input-storage",
@@ -1991,6 +1992,15 @@ name = "bald-input-probe"
 version = "0.1.0"
 dependencies = [
  "bald-input-cache-state",
+]
+
+[[package]]
+name = "bald-input-rank"
+version = "0.1.0"
+dependencies = [
+ "bald-args-common",
+ "bald-input-storage",
+ "bald-input-types",
 ]
 
 [[package]]
@@ -3482,6 +3492,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-origin",
  "bald-input-parse",
+ "bald-input-rank",
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",
@@ -6052,6 +6063,7 @@ name = "bald-pdb-model"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "crc32fast",
  "rustc-hash",
 ]
 
@@ -6847,6 +6859,7 @@ dependencies = [
  "bald-coff-types",
  "bald-pdb-incremental",
  "bald-pdb-incremental-state",
+ "bald-pdb-model",
  "bald-pe-comdat",
  "bald-pe-image-layout",
  "bald-pe-image-metadata",
@@ -7161,6 +7174,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-pdb-model",
  "bald-pe-comdat",
  "bald-pe-export",
  "bald-pe-import",
@@ -8231,6 +8245,7 @@ name = "bald-wasm-archive"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-llvm-wasm-metadata",
  "bald-wasm-binary",
  "bald-wasm-sections",
@@ -8296,6 +8311,7 @@ dependencies = [
  "bald-archive-extract",
  "bald-args-diagnostics",
  "bald-env",
+ "bald-input-archive",
  "bald-input-storage",
  "bald-llvm-lto",
  "bald-timing",
@@ -8380,7 +8396,7 @@ name = "bald-wasm-data-order"
 version = "0.1.0"
 dependencies = [
  "bald-wasm-binary",
- "rayon",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]
@@ -8495,6 +8511,7 @@ name = "bald-wasm-gc-roots"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-wasm-binary",
  "bald-wasm-gc-types",
  "bald-wasm-object",
@@ -8585,6 +8602,7 @@ name = "bald-wasm-image-layout"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-ragged-table",
  "bald-timing",
  "bald-wasm-binary",
@@ -8659,6 +8677,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-input-archive",
  "bald-timing",
  "bald-wasm-definitions",
  "bald-wasm-dso",
@@ -8787,6 +8806,7 @@ dependencies = [
  "anyhow",
  "bald-archive-extract",
  "bald-args-diagnostics",
+ "bald-input-archive",
  "bald-llvm-lto",
  "bald-llvm-lto-adapter",
  "bald-llvm-lto-bridge",
@@ -8817,6 +8837,7 @@ dependencies = [
  "bald-wasm-dwarf",
  "bald-wasm-memory-types",
  "bald-wasm-resolution",
+ "bald-wasm-segments",
  "bald-wasm-select",
  "bald-wasm-strings",
  "hashbrown 0.15.5",
@@ -8905,6 +8926,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-write",
+ "bald-input-archive",
  "bald-input-storage",
  "bald-wasm-binary",
  "bald-wasm-code-relocs",
@@ -8969,6 +8991,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
+ "bald-wasm-data-order",
  "bald-wasm-definitions",
  "bald-wasm-dwarf",
  "bald-wasm-features",
@@ -9005,6 +9028,7 @@ name = "bald-wasm-patch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-ragged-table",
  "bald-wasm-compress",
  "bald-wasm-object",
@@ -9044,6 +9068,7 @@ name = "bald-wasm-reports"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-wasm-binary",
  "bald-wasm-metadata",
  "bald-wasm-object",
@@ -9086,6 +9111,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-input-archive",
  "bald-ragged-table",
  "bald-wasm-binary",
  "bald-wasm-compress",
@@ -9104,6 +9130,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-arithmetic",
  "bald-env",
+ "bald-input-archive",
  "bald-input-storage",
  "bald-pool",
  "bald-wasm-binary",
@@ -9134,6 +9161,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-input-archive",
  "bald-input-name",
  "bald-name-table",
  "bald-wasm-object",
@@ -9205,6 +9233,7 @@ name = "bald-wasm-variants"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-options",
@@ -9328,6 +9357,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "crc32fast"
+version = "1.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01a7799fd6b852db0e61728dde9a204c423b44d689dbd432522543614b490e78"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]

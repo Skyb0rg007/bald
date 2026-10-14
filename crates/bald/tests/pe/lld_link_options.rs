@@ -1112,6 +1112,38 @@ fn pdb_contributions_include_empty_sections_like_lld_link() {
     }
 }
 
+/// Each input section's contribution carries lld-link's CRC of its bytes
+/// in its object (LLVM's JamCRC from 0), 0xFFFFFFFF for uninitialized data
+/// and 0 for an empty section; the linker's own have none.
+#[test]
+fn pdb_contributions_carry_lld_links_data_crcs() {
+    let Some((_t, bald, lld)) = data_pdbs() else {
+        return;
+    };
+    let crcs = object_contributions(&bald);
+    let code = crcs
+        .iter()
+        .find(|c| c.module == "a.obj" && c.characteristics.contains("CODE"))
+        .unwrap();
+    assert!(code.data_crc != 0 && code.data_crc != u32::MAX, "{crcs:?}");
+    for c in &crcs {
+        if c.characteristics.contains("UNINITIALIZED") {
+            assert_eq!(c.data_crc, u32::MAX, "{c:?}");
+        } else if c.size == 0 {
+            assert_eq!(c.data_crc, 0, "{c:?}");
+        }
+    }
+    assert!(
+        contributions(&bald)
+            .iter()
+            .filter(|c| c.module == "* Linker *")
+            .all(|c| c.data_crc == 0)
+    );
+    if let Some(lld) = lld {
+        assert_eq!(crcs, object_contributions(&lld));
+    }
+}
+
 /// A MinGW program with a constructor, a destructor, both lists referenced
 /// and two common symbols, linked `--pdb` as GNU ld (`-m i386pep`) by Bald
 /// and, where installed, by ld.lld. Returns the PDBs.

@@ -5,6 +5,7 @@
 use crate::link::same_function_type;
 use crate::object::Object;
 use anyhow::{Result, ensure};
+use bald_input_archive::display_name as member;
 use bald_wasm_binary::Ref;
 use hashbrown::HashMap;
 use std::collections::BTreeMap;
@@ -41,7 +42,9 @@ fn replace(
     }
     let message = format!(
         "duplicate symbol {} in {} and {}",
-        new_symbol.name, objects[old.0].name, objects[new.0].name
+        new_symbol.name,
+        member(&objects[old.0].name),
+        member(&objects[new.0].name)
     );
     ensure!(opts.no_inhibit_exec, "{message}");
     warnings.push(message);

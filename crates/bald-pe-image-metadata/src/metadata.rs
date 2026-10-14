@@ -147,6 +147,10 @@ pub struct PdbOutput {
     pub uses: Option<[Vec<u8>; 2]>,
     /// lld-link's LNK4099 warnings of modules linked without debug info.
     pub warnings: Vec<String>,
+    /// For an incremental link, per object, each input contribution's
+    /// section, data CRC and where the PDB's DBI stream keeps that CRC
+    /// (`bald_pdb_dbi::crc_positions`).
+    pub crcs: Vec<Vec<(usize, u32, [usize; 2])>>,
 }
 
 // Timing and mapped-output callbacks accompany the prepared image metadata.
@@ -162,6 +166,7 @@ pub fn pdb(
     phase: &mut dyn FnMut(&str),
     writer: Option<&mut bald_pdb_model::OutputWriter<'_>>,
     prepared_types: Option<pdb::PreparedTypes<'_>>,
+    data_crcs: Option<&bald_pe_write_prepare::data_crcs::DataCrcs>,
 ) -> Result<PdbOutput> {
     let Some(debug) = prepared.debug_plan.as_ref().filter(|debug| debug.has_pdb()) else {
         return Ok(PdbOutput {
@@ -170,6 +175,7 @@ pub fn pdb(
             states: Vec::new(),
             uses: None,
             warnings: Vec::new(),
+            crcs: Vec::new(),
         });
     };
     let record_patches =
@@ -253,25 +259,41 @@ pub fn pdb(
     phase("pe-pdb-collect-modules");
     // Keep module/input-section order while each object's contribution scan
     // runs independently. The first contribution still identifies its module.
+    // Whether object `object`'s section `index` has a contribution: it is
+    // in the image.
+    let contributes = |object: usize, index: usize| {
+        let placement = &prepared.placements[object][index];
+        !placement.dropped && !placement.folded && section_numbers[placement.out.index()] != 0
+    };
     let grouped: Vec<Result<Vec<bald_pdb_model::Contribution>>> = objects[hidden..]
         .par_iter()
         .enumerate()
         .map(|(module, object)| {
             let mut contributions = Vec::new();
             for (index, section) in object.sections.iter().enumerate() {
+                if !contributes(hidden + module, index) {
+                    continue;
+                }
                 let placement = &prepared.placements[hidden + module][index];
                 let size = if section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
                     section.size_of_raw_data.max(section.virtual_size)
                 } else {
                     section.size_of_raw_data
                 };
-                if placement.dropped || placement.folded {
-                    continue;
-                }
                 let number = section_numbers[placement.out.index()];
-                if number == 0 {
-                    continue;
-                }
+                // The relocation pass took the CRC of each section it
+                // copied: all but those of sections with no bytes in the
+                // file.
+                let data_crc = match data_crcs {
+                    Some(crcs) if prepared.outsecs[placement.out.index()].has_raw => {
+                        crcs.get(hidden + module, index)
+                    }
+                    _ => bald_pdb_model::data_crc(
+                        object.data,
+                        section.pointer_to_raw_data,
+                        section.size_of_raw_data,
+                    ),
+                };
                 contributions.push(bald_pdb_model::Contribution {
                     module: u16::try_from(module).context("PDB module index exceeds u16")?,
                     section: number,
@@ -279,6 +301,7 @@ pub fn pdb(
                         .context("PDB contribution offset exceeds u32")?,
                     size,
                     characteristics: section.characteristics,
+                    data_crc,
                 });
             }
             Ok(contributions)
@@ -372,10 +395,24 @@ pub fn pdb(
         states.splice(..0, std::iter::repeat_with(Vec::new).take(hidden));
     }
     let uses = written.uses;
+    // The contributions are by object and section, in order.
+    let mut crcs = vec![Vec::new(); objects.len()];
+    if !written.crc_positions.is_empty() {
+        let mut next = contributions.iter().zip(&written.crc_positions);
+        for (object, crcs) in crcs.iter_mut().enumerate().skip(hidden) {
+            for index in 0..objects[object].sections.len() {
+                if contributes(object, index) {
+                    let (c, &at) = next.next().context("PDB contributions out of step")?;
+                    crcs.push((index, c.data_crc, at));
+                }
+            }
+        }
+    }
     drop(modules);
     drop(contributions);
     phase("pe-pdb-free-inputs");
     Ok(PdbOutput {
+        crcs,
         bytes: output,
         patches,
         states,

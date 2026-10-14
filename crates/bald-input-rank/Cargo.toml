@@ -1,0 +1,12 @@
+[package]
+name = "bald-input-rank"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args-common = { path = "../bald-args-common" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+
+[lints]
+workspace = true

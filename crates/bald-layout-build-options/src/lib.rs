@@ -256,6 +256,7 @@ where
             script: opts.script.sections,
             gc_sections: opts.sections.gc_sections,
             allow_shlib_undefined: opts.dynamic.allow_shlib_undefined,
+            lld_exports: opts.dynamic.lld_exports,
         },
     };
     BuildOptions {

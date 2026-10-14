@@ -1,5 +1,6 @@
 //! Keep bitcode selection lazy and reuse bald's LLVM full/ThinLTO code generator.
 use anyhow::{Context, Result, ensure};
+use bald_input_archive::display_name as member;
 use bald_llvm_lto::Session;
 use bald_llvm_wasm_metadata::wasm_metadata::Metadata;
 use hashbrown::HashSet;
@@ -11,6 +12,28 @@ use std::borrow::Cow;
 // retains the ordinary post-codegen extraction/recompilation path.
 pub fn preselect_runtime(input_bytes: usize, runtime_bytes: usize) -> bool {
     runtime_bytes <= 64 * 1024 || runtime_bytes <= input_bytes / 2
+}
+
+/// Like wasm-ld, `--trace` and `--trace-symbol` report a bitcode file when
+/// it joins the link, eagerly or extracted from an archive.
+fn trace(name: &str, metadata: &Metadata<'_>, opts: &crate::Options) {
+    if opts.trace {
+        println!("{}", member(name));
+    }
+    if opts.trace_symbols.is_empty() {
+        return;
+    }
+    for (symbol, flags) in &metadata.symbols {
+        let symbol = String::from_utf8_lossy(symbol);
+        if opts.trace_symbols.contains(symbol.as_ref()) {
+            let kind = if matches!(flags & 0x700, 0x400 | 0x500) {
+                "reference to"
+            } else {
+                "definition of"
+            };
+            println!("{}: {kind} {symbol}", member(name));
+        }
+    }
 }
 
 fn worker_threads(opts: &crate::Options, pool_width: usize) -> usize {
@@ -154,6 +177,7 @@ impl<'a> Lto<'a> {
             "memory width mismatch in LTO input"
         );
         self.memory64 = Some(memory64);
+        trace(name, &metadata, opts);
         self.inputs.push((bytes, metadata));
         self.names.push(name.into());
         self.dirty = true;
@@ -268,8 +292,8 @@ impl<'a> Lto<'a> {
                                 || opts.no_inhibit_exec,
                             "duplicate LTO symbol {} in {} and {}",
                             String::from_utf8_lossy(name),
-                            self.names[previous],
-                            self.names[i]
+                            member(&self.names[previous]),
+                            member(&self.names[i])
                         );
                         if !weak
                             && !was_weak
@@ -279,8 +303,8 @@ impl<'a> Lto<'a> {
                             diagnostics.warn(format_args!(
                                 "duplicate LTO symbol {} in {} and {}",
                                 String::from_utf8_lossy(name),
-                                self.names[previous],
-                                self.names[i]
+                                member(&self.names[previous]),
+                                member(&self.names[i])
                             ));
                         }
                         if (!weak && was_weak)

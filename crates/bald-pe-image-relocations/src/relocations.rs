@@ -12,9 +12,11 @@ use rayon::prelude::*;
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 
 #[derive(Clone, Copy)]
-pub struct RelocationOptions {
+pub struct RelocationOptions<'a> {
     pub machine: u16,
     pub image_base: u64,
+    /// Where to keep each copied section's data CRC, for a PDB.
+    pub data_crcs: Option<&'a bald_pe_write_prepare::data_crcs::DataCrcs>,
 }
 
 struct SectionJob {
@@ -28,7 +30,7 @@ struct SectionJob {
 pub fn apply(
     file: &mut [u8],
     objects: &[CoffObject<'_>],
-    opts: RelocationOptions,
+    opts: RelocationOptions<'_>,
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
@@ -123,7 +125,7 @@ fn object_jobs(
 fn apply_section(
     output: SharedMut<'_, u8>,
     objects: &[CoffObject<'_>],
-    opts: RelocationOptions,
+    opts: RelocationOptions<'_>,
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
@@ -139,6 +141,9 @@ fn apply_section(
     let file = unsafe { output.range(job.file_start..job.file_end) };
     // SAFETY: section_job used the same object's section_data length.
     unsafe { bald_output_bytes::copy_bytes_unchecked(file, source) };
+    if let Some(crcs) = opts.data_crcs {
+        crcs.record(objects, job.object, job.section);
+    }
     let relocs = object.relocs(job.section);
     if relocs.len() == 0 {
         return Ok(());
@@ -281,7 +286,7 @@ fn maybe_write_range_thunk(
 fn apply_by_section(
     file: &mut [u8],
     objects: &[CoffObject<'_>],
-    opts: RelocationOptions,
+    opts: RelocationOptions<'_>,
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,

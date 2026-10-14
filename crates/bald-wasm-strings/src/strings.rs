@@ -3,6 +3,7 @@
 use crate::{Options, object::Object};
 use anyhow::{Context, Result, ensure};
 use bald_binary_read::nul_strings::NulStrings;
+use bald_input_archive::display_name as member;
 use bald_name_table::NameEntry;
 use hashbrown::HashMap;
 use hashbrown::HashTable;
@@ -113,7 +114,7 @@ impl Strings {
                 ensure!(
                     d.bytes.last() == Some(&0),
                     "unterminated mergeable string in {}",
-                    objects[oi].name
+                    member(&objects[oi].name)
                 );
                 let name = crate::segments::name(
                     objects[oi].data_names[di],
@@ -141,12 +142,12 @@ impl Strings {
                         ensure!(
                             custom.chunk.relocs.is_empty(),
                             "relocation in mergeable debug strings in {}",
-                            object.name
+                            member(&object.name)
                         );
                         ensure!(
                             custom.chunk.bytes.last() == Some(&0),
                             "unterminated debug string in {}",
-                            object.name
+                            member(&object.name)
                         );
                         groups
                             .entry(custom.name.as_str())

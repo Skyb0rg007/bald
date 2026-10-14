@@ -245,7 +245,11 @@ are rejected. Dynamic TLS requires `--shared-memory`.
 - Shared memory (`--shared-memory`, compiled with atomics and bulk memory):
   passive data segments, once-only startup, retained TLS templates,
   `__wasm_init_tls` and TLS size/alignment/base globals. The runtime allocates
-  aligned TLS per worker and calls `__wasm_init_tls` for each instance.
+  aligned TLS per worker and calls `__wasm_init_tls` for each instance. As in
+  wasm-ld, `__wasm_init_memory` and `__wasm_init_memory_flag` exist only when
+  there is data, BSS or TLS to initialize. When `__wasm_apply_global_relocs`
+  exists too, the start function is `__wasm_start`, which calls it and then
+  `__wasm_init_memory`. `--export-all` exports these functions and the flag.
 - Imported or exported memory; imported, exported or growable table32/table64
   function tables; table base; stack-first layout; explicit stack, data and heap
   bounds; linker-defined layout and section boundary symbols.
@@ -273,12 +277,17 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   a final link imports or exports a mutable global only with the
   `mutable-globals` feature.
 - **Data.** Compatible data segments merge; `--no-merge-data-segments` keeps
-  section names. `-O1` (default) shares identical strings and suffixes in
+  section names. As in current wasm-ld, memory holds read-only data, then
+  data, other section names, TLS and BSS; each output segment starts where its
+  first chunk appears in input order, at its largest alignment, and keeps its
+  chunks in input order. Partial output orders its segments the same way.
+  Common symbols follow the BSS. `-O1` (default) shares identical strings and suffixes in
   mergeable data and DWARF string sections; `-O0` disables it. Defined static
   memory omits BSS; shared-memory startup clears it once with `memory.fill`, and
   each TLS block is cleared before its template is copied. Imported memory
   clears BSS with `memory.fill` when bulk memory is available, including PIC
-  output; otherwise imported nonshared memory carries the zero bytes.
+  output; otherwise imported nonshared memory carries the zero bytes, as it
+  always does for TLS.
   `--page-size=1` emits one-byte custom pages and byte-granular bounds; the
   engine must support custom page sizes.
 - **Tables.** Imported and defined funcref/externref tables take part in final
