@@ -79,9 +79,9 @@ their own sections below.
   library when such a member binds to it).
 - `--start-lib`/`--end-lib` treat objects like archive members (rustc's rlib
   convention), each at its own position in the scan above; `--whole-archive`
-  overrides them. An archive or shared
-  library between them (named or by `-l`) links as it would outside, as in
-  lld.
+  overrides them. An archive or shared library between them (named or by
+  `-l`) links as it would outside, and the objects a linker script there
+  names stay lazy, as in lld.
 - `-b binary` embeds a data file with `_binary_<name>_start`/`_end`/`_size`
   at GNU ld's addresses, in final and `-r` links. The wrapper object has no
   machine, so it is not an architecture mismatch in a cross link.

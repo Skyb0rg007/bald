@@ -945,6 +945,19 @@ fn start_lib_objects_are_taken_only_when_needed() {
     let names = static_symbol_names(&exe);
     assert!(names.iter().any(|n| n == "never_called"), "{names:?}");
 
+    // A linker script's objects there stay lazy too, as in lld: bald
+    // linked them all.
+    let script = t.path("lazy.ld");
+    std::fs::write(
+        &script,
+        format!("INPUT({} {})\n", used.display(), unused.display()),
+    )
+    .unwrap();
+    let exe = t.link_ok(&["--start-lib", script.to_str().unwrap(), "--end-lib"]);
+    assert_eq!(run(&exe).status.code(), Some(5));
+    let names = static_symbol_names(&exe);
+    assert!(!names.iter().any(|n| n == "never_called"), "{names:?}");
+
     // An archive or shared library between them links as it would outside,
     // as in lld: named, or found by `-l`.
     let archive = t.archive("libhelper.a", &[&used, &unused], "rcs");

@@ -715,14 +715,21 @@ fn expand_shared_object<'link>(
 }
 
 fn expand_input_script<'link>(
-    path: &'link str,
+    input: ExpansionPath<'link>,
     data: &'link [u8],
-    as_needed: bool,
-    whole_archive: bool,
-    (link_static, rank, span): (bool, u32, u32),
     context: &ExpansionContext<'_, 'link>,
     depth: u32,
 ) -> Result<RawGroup<'link>> {
+    let ExpansionPath {
+        path,
+        as_needed,
+        whole_archive,
+        link_static,
+        rank,
+        span,
+        lazy,
+        ..
+    } = input;
     let Some(mut script) =
         bald_input_script::parse(data).with_context(|| format!("{path}: invalid linker script"))?
     else {
@@ -797,7 +804,7 @@ fn expand_input_script<'link>(
                 as_needed: as_needed || entry.as_needed,
                 whole_archive,
                 binary: false,
-                lazy: false,
+                lazy,
                 link_static,
                 rank: at,
                 span,
@@ -824,7 +831,6 @@ fn expand_path<'link>(
         link_static,
         lazy,
         rank,
-        span,
         ..
     } = input;
     if depth > 8 {
@@ -855,15 +861,7 @@ fn expand_path<'link>(
                 data.len() as u64,
             ))
         }
-        Kind::Unknown => expand_input_script(
-            path,
-            data,
-            as_needed,
-            whole_archive,
-            (link_static, rank, span),
-            context,
-            depth,
-        ),
+        Kind::Unknown => expand_input_script(input, data, context, depth),
     }
 }
 
