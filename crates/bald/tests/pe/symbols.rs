@@ -209,6 +209,8 @@ fn include_accepts_fallback_aliases_to_absolute_symbols() {
 
 /// Aliases to the linker-defined header address remain image addresses,
 /// including loader base relocations, rather than becoming absolute constants.
+/// lld-link 23 follows one `/alternatename` hop, so it checks the direct
+/// alias; Bald's two-hop chain (see the next test) must agree with it.
 #[test]
 fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
     if !tools() {
@@ -236,52 +238,59 @@ fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
             &format!(".weak optional\n.set optional, {base_symbol}\n"),
             &[],
         );
-        for coff_weak in [false, true] {
-            for reverse in [false, true] {
-                for (tag, mut linker) in [
-                    (
-                        "bald",
-                        bald(
-                            if width == 4 { "_entry" } else { "entry" },
-                            &t.path("base.exe"),
-                        ),
+        for (coff_weak, reverse, chain) in (0..8).map(|i| (i & 1 != 0, i & 2 != 0, i & 4 != 0)) {
+            for (tag, mut linker) in [
+                (
+                    "bald",
+                    bald(
+                        if width == 4 { "_entry" } else { "entry" },
+                        &t.path("base.exe"),
                     ),
-                    ("lld", lld_link("entry", &t.path("base_lld.exe"))),
-                ] {
-                    let last = if coff_weak { "optional" } else { base_symbol };
-                    linker.args([
-                        "/include:chosen",
-                        &format!("/include:{base_symbol}"),
-                        "/alternatename:chosen=middle",
-                        &format!("/alternatename:middle={last}"),
-                        &format!("/base:0x{base:x}"),
-                    ]);
-                    if width == 4 {
-                        linker.arg("/safeseh:no");
-                    }
-                    let inputs = if reverse {
-                        [&weak, &probe, &entry]
-                    } else {
-                        [&entry, &probe, &weak]
-                    };
-                    run(linker.args(inputs));
-                    let image = t.path(if tag == "bald" {
-                        "base.exe"
-                    } else {
-                        "base_lld.exe"
-                    });
-                    assert_eq!(header_field(&image, "ImageBase"), format!("0x{base:X}"));
-                    assert_eq!(
-                        &pe_section_bytes(&image, b".data")[..width],
-                        &(base + 7).to_le_bytes()[..width],
-                        "{target}/{coff_weak}/{reverse}/{tag}"
-                    );
-                    let relocations = readobj(&["--coff-basereloc"], &image);
-                    assert!(
-                        relocations.contains(if width == 8 { "DIR64" } else { "HIGHLOW" }),
-                        "{relocations}"
-                    );
+                ),
+                ("lld", lld_link("entry", &t.path("base_lld.exe"))),
+            ] {
+                if chain && tag == "lld" {
+                    continue;
                 }
+                let last = if coff_weak { "optional" } else { base_symbol };
+                linker.args([
+                    "/include:chosen".to_string(),
+                    format!("/include:{base_symbol}"),
+                    format!("/base:0x{base:x}"),
+                ]);
+                if chain {
+                    linker.args([
+                        "/alternatename:chosen=middle".to_string(),
+                        format!("/alternatename:middle={last}"),
+                    ]);
+                } else {
+                    linker.arg(format!("/alternatename:chosen={last}"));
+                }
+                if width == 4 {
+                    linker.arg("/safeseh:no");
+                }
+                let inputs = if reverse {
+                    [&weak, &probe, &entry]
+                } else {
+                    [&entry, &probe, &weak]
+                };
+                run(linker.args(inputs));
+                let image = t.path(if tag == "bald" {
+                    "base.exe"
+                } else {
+                    "base_lld.exe"
+                });
+                assert_eq!(header_field(&image, "ImageBase"), format!("0x{base:X}"));
+                assert_eq!(
+                    &pe_section_bytes(&image, b".data")[..width],
+                    &(base + 7).to_le_bytes()[..width],
+                    "{target}/{coff_weak}/{reverse}/{chain}/{tag}"
+                );
+                let relocations = readobj(&["--coff-basereloc"], &image);
+                assert!(
+                    relocations.contains(if width == 8 { "DIR64" } else { "HIGHLOW" }),
+                    "{relocations}"
+                );
             }
         }
     }
@@ -362,22 +371,17 @@ int mainCRTStartup(void){ return chosen(); }
         let ran = command.output().unwrap();
         assert_eq!(ran.status.code(), Some(42), "{}", chain_bald.display());
     }
-    // Some lld-link releases resolve only one /alternatename hop; compare only
-    // against releases that chain.
-    let chain_lld = t.path("alternate_chain_lld.exe");
-    let linked = lld_link("mainCRTStartup", &chain_lld)
+    // lld-link 23 follows one /alternatename hop and leaves `chosen`
+    // undefined; Bald follows the chain (a known difference).
+    let linked = lld_link("mainCRTStartup", &t.path("alternate_chain_lld.exe"))
         .args([&chain, &library])
         .output()
         .unwrap();
-    if linked.status.success() {
-        run_pair(&[chain_bald, chain_lld], 42);
-    } else {
-        let error = stderr(&linked);
-        assert!(
-            error.contains("undefined symbol: chosen"),
-            "lld-link alternate_chain: {error}"
-        );
-    }
+    let error = stderr(&linked);
+    assert!(
+        !linked.status.success() && error.contains("undefined symbol: chosen"),
+        "lld-link alternate_chain: {error}"
+    );
 
     let strong = t.cc("alternate_strong.c", "int chosen(void){ return 19; }\n");
     let strong_pair = link_pair("alternate_strong", &[&direct, &strong, &library]);
