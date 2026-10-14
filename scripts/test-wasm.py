@@ -5173,6 +5173,13 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                 if linked:
                     self.assertEqual(self.execute(out, '["f" in e, "absent" in e]'), [True, False], flags)
                     self.assertEqual('--warn-unresolved-symbols' in flags, 'absent' in p.stderr, (flags, linker))
+                else:
+                    self.assertIn('symbol exported via --export not found: absent', p.stderr, linker)
+                # A missing entry is an error under every policy, worded as
+                # wasm-ld words it.
+                p = run(linker, '--entry=absent', *flags, a, '-o', out, ok=False)
+                self.assertNotEqual(p.returncode, 0, (flags, linker))
+                self.assertIn('entry symbol not defined (pass --no-entry to suppress): absent', p.stderr, linker)
 
     def test_debug_frame_base_names_the_stack_pointer(self):
         # Every function's frame base names __stack_pointer, including one

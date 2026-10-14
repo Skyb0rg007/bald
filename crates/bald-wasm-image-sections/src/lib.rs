@@ -254,7 +254,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             let Some(table) = tables.indirect else {
                 ensure!(
                     !opts.exports.contains(&name),
-                    "exported symbol not defined: {name}"
+                    "symbol exported via --export not found: {name}"
                 );
                 continue;
             };
