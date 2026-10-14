@@ -250,9 +250,44 @@ pub fn read_stable_patch_candidate(
     Some((data, time))
 }
 
+/// Open a patch candidate too large to read (the caller maps it), proving
+/// it is the file `before` describes, with the times to record for it:
+/// as `read_stable_patch_candidate`'s, a racy stat's carry no stamp.
+pub fn open_stable_patch_candidate(
+    path: &str,
+    before: MetadataIdentity,
+) -> Option<(std::fs::File, NoteTime)> {
+    let file = std::fs::File::open(path).ok()?;
+    let (after, time) = stat_file_timed(&file)?;
+    (before == after).then_some((file, time))
+}
+
 #[cfg(test)]
 mod stable_read_tests {
-    use super::{open_loaded_cache, read_stable_patch_candidate, stat_file, touch_modified};
+    use super::{
+        open_loaded_cache, open_stable_patch_candidate, read_stable_patch_candidate, stat_file,
+        touch_modified,
+    };
+
+    /// The mapped route for large candidates records the same times as the
+    /// read route: none that a same-size rewrite in the tick could match.
+    #[test]
+    fn a_racy_mapped_patch_candidate_records_no_stamp() {
+        let path = std::env::temp_dir().join(format!(
+            "bald-racy-mapped-candidate-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, b"new").unwrap();
+        let name = path.to_str().unwrap();
+        let before = stat_file(&std::fs::File::open(&path).unwrap()).unwrap();
+        let (_, racy) = open_stable_patch_candidate(name, before).unwrap();
+        assert_eq!(racy.stamp, 0, "a just-written file is racy");
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let (file, settled) = open_stable_patch_candidate(name, before).unwrap();
+        assert_eq!(settled, super::note_time(&file.metadata().unwrap()));
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn loaded_cache_opens_only_while_its_path_names_it() {

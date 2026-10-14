@@ -479,16 +479,14 @@ fn patch(
         // Map large inputs (rebuilt Debug libraries): the patches compare
         // their objects' digests, so their whole-file hash is not needed.
         let (data, time, digest) = if id.size >= 4 << 20 {
-            let map = std::fs::File::open(path)
-                .ok()
-                .filter(|file| bald_input_cache_io::stat_file(file) == Some(id))
+            let (map, time) = bald_input_cache_io::open_stable_patch_candidate(path, id)
                 // SAFETY: a read-only map of an input whose identity was just
                 // checked; the patch only reads it.
-                .and_then(|file| unsafe { memmap2::Mmap::map(&file) }.ok())
+                .and_then(|(file, time)| Some((unsafe { memmap2::Mmap::map(&file) }.ok()?, time)))
                 .ok_or_else(|| format!("{path} changed while it was read"))?;
             (
                 InputBytes::Mapped(map),
-                stat_time,
+                time,
                 bald_input_fingerprint::UNKNOWN_CONTENT_HASH,
             )
         } else {
