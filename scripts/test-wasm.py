@@ -4809,6 +4809,27 @@ delta:
         self.assertEqual(len(dylink[BINARY]), 1)
         self.assertEqual(dylink[BINARY], dylink[LLD])
 
+    def test_dynamic_function_address_in_static_module(self):
+        # As in wasm-ld, non-PIC data holds the loader's table index for an
+        # imported function, from its GOT.func import, stored by
+        # __wasm_apply_data_relocs; the module's own table has no slot for it,
+        # so defined functions keep wasm-ld's slots. Explicitly named imports
+        # count too.
+        a = self.obj('dynamic_function', 'int x(void); __attribute__((import_name("imp"))) int named(void); '
+                     'int defined(void) { return 4; } __attribute__((visibility("hidden"))) int hidden(void) { return 5; } '
+                     'int (*fx)(void) = &x; int (*fd)(void) = &defined; int (*fh)(void) = &hidden; int (*fn)(void) = &named; '
+                     'long px(void) { return (long)fx; } long pd(void) { return (long)fd; } long ph(void) { return (long)fh; } '
+                     'long pn(void) { return (long)fn; } long pcode(void) { return (long)&defined; } int cx(void) { return x(); }')
+        imports = '{env:{x:()=>6,imp:()=>7},"GOT.func":{x:new WebAssembly.Global({value:"i32",mutable:true},40),named:new WebAssembly.Global({value:"i32",mutable:true},41)}}'
+        self.compare([a], ['--export=px','--export=pd','--export=ph','--export=pn','--export=pcode','--export=cx',IMPORT_DYNAMIC],
+                     '(e.__wasm_apply_data_relocs(), [e.px(),e.pd(),e.ph(),e.pn(),e.pcode(),e.cx()])', [40,1,2,41,1,6], imports)
+        # Code cannot take the address without -fPIC.
+        b = self.obj('dynamic_function_code', 'int x(void); long px(void) { return (long)&x; }')
+        for linker in (BINARY, LLD):
+            failed = run(linker, '--no-entry', '--export=px', IMPORT_DYNAMIC, b, '-o', self.dir/'bad.wasm', ok=False)
+            self.assertNotEqual(failed.returncode, 0, linker)
+            self.assertIn('relocation R_WASM_TABLE_INDEX_SLEB cannot be used against symbol `x`; recompile with -fPIC', failed.stderr)
+
     def test_explicit_export_resolves_first_function_alias(self):
         # Both aliases name function zero. The first is weak and resolves to a
         # strong definition elsewhere; the second keeps this object's body.

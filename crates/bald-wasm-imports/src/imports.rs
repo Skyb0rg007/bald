@@ -646,6 +646,58 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             dynamic_got.insert(r, index);
         }
     }
+    // As in wasm-ld, non-PIC output takes a dynamically imported function's
+    // address from a GOT.func import, which __wasm_apply_data_relocs stores
+    // in data; code cannot take it without -fPIC.
+    if opts.import_dynamic && !opts.pic() {
+        let imported = |r: (usize, usize)| {
+            let s = &objects[r.0].symbols[r.1];
+            s.kind == 0 && s.undefined() && values.get(&r).is_some()
+        };
+        let mut code_errors = BTreeSet::new();
+        for (oi, ci) in live_code.iter() {
+            for rel in objects[oi].relocs(&objects[oi].code[ci]) {
+                if matches!(rel.kind, 1 | 18) && imported(resolve((oi, rel.index()))) {
+                    code_errors.insert(format!(
+                        "{}: relocation R_WASM_TABLE_INDEX_SLEB{} cannot be used against \
+                         symbol `{}`; recompile with -fPIC",
+                        member(&objects[oi].name),
+                        if rel.kind == 18 { "64" } else { "" },
+                        objects[oi].symbols[rel.index()].name
+                    ));
+                }
+            }
+        }
+        ensure!(
+            code_errors.is_empty(),
+            "{}",
+            diagnostics
+                .apply_error_limit(code_errors.into_iter().collect())
+                .join("\n")
+        );
+        let mut imported_addresses = BTreeSet::new();
+        for (oi, di) in live_data.iter() {
+            let d = &objects[oi].data[di];
+            for rel in objects[oi].relocs(d) {
+                let r = resolve((oi, rel.index()));
+                if !d.tls
+                    && matches!(rel.kind, 2 | 19)
+                    && imported(r)
+                    && !dynamic_got.contains_key(&r)
+                {
+                    imported_addresses.insert(r);
+                }
+            }
+        }
+        for r in imported_addresses {
+            dynamic_got.insert(r, global_imports.len() as u32);
+            global_imports.push(Import {
+                module: "GOT.func",
+                name: objects[r.0].symbols[r.1].name,
+                ty: 0x100 | u32::from(pointer_type),
+            });
+        }
+    }
     // An export can name the non-PIC stack pointer even when no code uses
     // it, and --export-all and --export-dynamic export it, as in wasm-ld
     // (see bald-wasm-gc-roots).

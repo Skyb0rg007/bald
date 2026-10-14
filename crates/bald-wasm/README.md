@@ -79,7 +79,7 @@ Undefined globals, tables and tags are imported under `--allow-undefined`,
 | `--allow-undefined` | Imported | Address 0 |
 | `--allow-undefined-file=FILE` | Like `--allow-undefined`, for listed names only | |
 | `--unresolved-symbols=ignore-all` | Trapping stub, with a table slot as its address (imported in `--shared`/`--pie` links) | Address 0 |
-| `--unresolved-symbols=import-dynamic` | Imported | Mutable `GOT.mem` imports: PIC code reads them, and `__wasm_apply_data_relocs` stores them in data; absolute code relocations are rejected |
+| `--unresolved-symbols=import-dynamic` | Imported; in non-PIC output, an address stored in data comes from a `GOT.func` import that `__wasm_apply_data_relocs` stores, and an address taken in code is rejected | Mutable `GOT.mem` imports: PIC code reads them, and `__wasm_apply_data_relocs` stores them in data; absolute code relocations are rejected |
 
 ### Diagnostics and signature mismatches
 

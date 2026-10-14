@@ -188,7 +188,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                     !(opts.shared_memory && d.tls) && matches!(rel.kind, 2 | 5 | 16 | 19)
                 } else {
                     !d.tls
-                        && matches!(rel.kind, 5 | 16)
+                        && matches!(rel.kind, 2 | 5 | 16 | 19)
                         && dynamic_got.contains_key(&resolve((oi, rel.index())))
                 }
             })
@@ -256,7 +256,8 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 // leaves it out of the table and of dylink.0's table size.
                 // PIC data takes such a function's address from that import
                 // too, in __wasm_apply_data_relocs.
-                let served = got_function || (opts.pic() && matches!(r.kind, 2 | 19));
+                let served = got_function
+                    || ((opts.pic() || opts.import_dynamic) && matches!(r.kind, 2 | 19));
                 let target = resolve((i, r.index()));
                 if let Some(&value) = values.get(&target)
                     && !is_stub(value)
