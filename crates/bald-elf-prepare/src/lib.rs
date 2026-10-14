@@ -1,10 +1,11 @@
 //! Link preparation after input expansion: the LTO plugin run and archive
 //! extraction.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use bald_args_elf::{LinkArgs, OutputKind as ElfOutputKind};
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_reports::ExtractionReports;
+use bald_elf_types::Arch;
 use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
 use bald_input_materialize as input_materialize;
@@ -51,6 +52,7 @@ pub fn prepare_link_expanded<'link>(
             }),
         );
         lto_roots.extend(extract_only.iter().cloned());
+        check_bitcode_targets(&raw)?;
         let has_dsos = raw
             .iter()
             .any(|unit| matches!(unit, input_types::RawInput::Dso(_)));
@@ -173,6 +175,50 @@ pub fn prepare_link_expanded<'link>(
         excluded_lto_symbols,
         layout_prepopulate,
     )
+}
+
+/// Refuse LLVM bitcode compiled for another target before the plugin
+/// compiles it, as ld.lld does: LLVM aborts the link on some foreign
+/// targets, and code generated for another one only fails once parsed. The
+/// link's target is its first object's, else its first shared library's,
+/// else the first bitcode's.
+fn check_bitcode_targets(raw: &[input_types::RawInput<'_>]) -> Result<()> {
+    use input_types::RawInput;
+    let mut target = raw.iter().find_map(|unit| match unit {
+        RawInput::Object(object) => Some((
+            object.name,
+            Arch::from_ident(object.e_machine, object.elf32, object.big_endian)?,
+        )),
+        RawInput::Dso(dso) => Some((
+            dso.name.as_str(),
+            Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian)?,
+        )),
+        _ => None,
+    });
+    for unit in raw {
+        let RawInput::Lto(unit) = unit else {
+            continue;
+        };
+        let Some(triple) = (!unit.lazy)
+            .then(|| bald_llvm_irsymtab::target_triple(unit.data))
+            .flatten()
+        else {
+            continue;
+        };
+        let triple = String::from_utf8_lossy(triple);
+        let Some(arch) = Arch::from_triple(&triple) else {
+            continue;
+        };
+        match target {
+            None => target = Some((unit.name, arch)),
+            Some((name, expected)) if expected != arch => bail!(
+                "{}: LLVM bitcode for {triple} is incompatible with {name} ({expected:?})",
+                unit.name
+            ),
+            Some(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// The names besides `-u` that extract archive members before any input

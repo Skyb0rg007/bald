@@ -70,7 +70,23 @@ pub fn classify(
         .map(|&global_index| {
             let flags = import_flags[&global_index];
             let global = &resolution.globals[global_index.index()];
-            if matches!(global.def, Definition::WeakUndef) {
+            // A weak reference that no retained library answers (the
+            // --as-needed one defining it was left out) is unbound. A
+            // version requirement needs a library to record it against, so
+            // an unbound `name@VER` is an error even when weak, as in lld
+            // and GNU ld; otherwise an executable treats it as if nothing
+            // defined it.
+            let unbound_weak = matches!(global.def, Definition::Dynamic { weak: true, .. })
+                && effective
+                    .get(&global_index)
+                    .is_some_and(|metadata| metadata.source.dso().is_none());
+            if unbound_weak && global.name.contains(&b'@') {
+                bail!(
+                    "undefined symbol: {} (no needed library provides it)",
+                    String::from_utf8_lossy(global.name)
+                );
+            }
+            if matches!(global.def, Definition::WeakUndef) || (unbound_weak && !policy.shared) {
                 // An executable calling a weak name the loader may still
                 // bind gets a PLT entry for the call, as with ld and lld. It
                 // is not canonical: the symbol's link-time value stays 0, so

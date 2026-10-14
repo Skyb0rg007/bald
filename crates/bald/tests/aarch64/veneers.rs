@@ -436,3 +436,50 @@ fn dense_branch_batches_split_before_exhausting_thunk_space() {
         );
     }
 }
+
+/// Firmware scripts end the text with `. = ALIGN(8); _etext = .;` and copy
+/// what follows from `_etext`: a veneer after the last input section goes
+/// before those trailing assignments, as GNU ld places its stubs, where it
+/// sat past `_etext`, outside what startup code and memory-region reports
+/// count as text.
+#[test]
+fn veneer_after_the_last_input_ends_before_etext() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let o = clang_object(
+        &t.path("far.c"),
+        "__attribute__((section(\".ramfunc\"),noinline)) int fast(int x){ return x*3; }\n\
+         int _start(void){ return fast(2); }\n",
+        &[
+            "--target=aarch64-none-elf",
+            "-O2",
+            "-ffreestanding",
+            "-mgeneral-regs-only",
+        ],
+    );
+    let script = t.path("far.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text 0x10000 : { *(.text*) . = ALIGN(8); _etext = .; }\n\
+         .ramfunc 0x40000000 : { *(.ramfunc) } }\n",
+    )
+    .unwrap();
+    let exe = t.path("far.elf");
+    bald_ok(
+        &exe,
+        &["-e", "_start", "-T", script.to_str().unwrap()],
+        &[&o],
+    );
+    let fast = sym_addr(&exe, "fast");
+    let veneer = (veneers(&exe).into_iter())
+        .find_map(|(at, target)| (target == fast).then_some(at))
+        .unwrap_or_else(|| panic!("no veneer to fast:\n{}", objdump(&exe, "_start")));
+    let etext = sym_addr(&exe, "_etext");
+    assert!(
+        veneer + 12 <= etext,
+        "veneer {veneer:#x} past _etext {etext:#x}"
+    );
+}

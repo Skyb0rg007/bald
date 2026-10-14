@@ -45,8 +45,8 @@ pub struct VeneerLayout<'a> {
     /// Cortex-A53 erratum stubs, written once the moved instructions are
     /// relocated in place.
     pub patches: &'a [bald_aarch64_errata_types::Patch],
-    /// 32-bit ARM thunks for a core before ARMv7 (see `BranchContext`).
-    pub arm_pre_v7: bool,
+    /// 32-bit ARM's thunk code (see `BranchContext`).
+    pub arm_thunks: bald_elf_arm::branch::ThunkStyle,
 }
 
 impl VeneerLayout<'_> {
@@ -55,7 +55,7 @@ impl VeneerLayout<'_> {
     pub fn veneer_len(&self, veneer: &Veneer) -> u64 {
         let (addr, target) = (veneer.address, veneer.target);
         match self.arch {
-            arch if arch.is_arm() => bald_elf_arm::branch::thunk_len(target, self.arm_pre_v7),
+            arch if arch.is_arm() => bald_elf_arm::branch::thunk_len(target, self.arm_thunks),
             Arch::Ppc32 => bald_elf_ppc32::THUNK_SIZE,
             Arch::Ppc64 => {
                 let (to, kind) = (target & !(1 << 63 | 3), target & 3);
@@ -362,7 +362,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
         };
         if layout.arch.is_arm() {
             let big = layout.arch.big_endian();
-            let code = bald_elf_arm::branch::thunk_code(addr, target, big, layout.arm_pre_v7);
+            let code = bald_elf_arm::branch::thunk_code(addr, target, big, layout.arm_thunks);
             out[o..o + code.len()].copy_from_slice(&code);
             continue;
         }
@@ -632,6 +632,7 @@ pub fn write_auxiliary(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_elf_arm::branch::ThunkStyle;
 
     #[test]
     fn veneers_ignore_debug_ranges_and_write_the_entire_stub() {
@@ -666,7 +667,7 @@ mod tests {
                 veneers: &[Veneer::new(128, 4096)],
                 arch: Arch::Aarch64,
                 patches: &[],
-                arm_pre_v7: false,
+                arm_thunks: ThunkStyle::Interworking,
             },
         )
         .unwrap();
@@ -706,13 +707,13 @@ mod tests {
         }];
         // The highest byte at or after the stub (offset 64) that `write`
         // touches, whatever was there before.
-        let written = |arch, pre_v7, veneers: &[Veneer], patches: &[Patch], site: &[u8]| {
+        let written = |arch, style, veneers: &[Veneer], patches: &[Patch], site: &[u8]| {
             let layout = VeneerLayout {
                 outsecs: &sections,
                 veneers,
                 arch,
                 patches,
-                arm_pre_v7: pre_v7,
+                arm_thunks: style,
             };
             let extent = [0xa5, 0x5a].map(|fill| {
                 let mut bytes = vec![fill; 256];
@@ -731,19 +732,27 @@ mod tests {
             (extent[0].max(extent[1]) as u64, len)
         };
         let tlsdesc = bald_elf_arm::branch::TLSDESC_TRAMPOLINE;
-        for (arch, pre_v7, target) in [
-            (Arch::Arm, true, 0x1001),
-            (Arch::Arm, false, 0x1001),
-            (Arch::Arm, true, tlsdesc),
-            (Arch::ArmBe, true, 0x1000),
-            (Arch::Ppc32, false, 0x1000),
-            (Arch::Ppc64, false, 0x1000),
-            (Arch::Ppc64, false, 0x1001),
-            (Arch::Ppc64V1, false, 0x1000),
-            (Arch::Aarch64, false, 0x1000),
+        let (interworking, pre_v7) = (ThunkStyle::Interworking, ThunkStyle::PreV7);
+        for (arch, style, target) in [
+            (Arch::Arm, pre_v7, 0x1001),
+            (Arch::Arm, interworking, 0x1001),
+            (Arch::Arm, pre_v7, tlsdesc),
+            (Arch::ArmBe, pre_v7, 0x1000),
+            (Arch::Arm, ThunkStyle::ThumbMovw { pic: false }, 0x1001),
+            (Arch::Arm, ThunkStyle::ThumbMovw { pic: true }, 0x1001),
+            (Arch::Arm, ThunkStyle::ThumbV6m { pic: false }, 0x1001),
+            (Arch::Arm, ThunkStyle::ThumbV6m { pic: true }, 0x1001),
+            (Arch::Ppc32, interworking, 0x1000),
+            (Arch::Ppc64, interworking, 0x1000),
+            (Arch::Ppc64, interworking, 0x1001),
+            (Arch::Ppc64V1, interworking, 0x1000),
+            (Arch::Aarch64, interworking, 0x1000),
         ] {
-            let (extent, len) = written(arch, pre_v7, &[Veneer::new(0x1040, target)], &[], &[]);
-            assert_eq!(extent, len, "{arch:?} {pre_v7} {target:#x}");
+            let (extent, len) = written(arch, style, &[Veneer::new(0x1040, target)], &[], &[]);
+            assert_eq!(extent, len, "{arch:?} {style:?} {target:#x}");
+            if arch.is_arm() {
+                assert!(len <= style.slot(), "{style:?}");
+            }
         }
         let thumb = |insn: u32| {
             [(insn >> 16) as u16, insn as u16]
@@ -763,7 +772,7 @@ mod tests {
                 adr: false,
                 kind,
             };
-            let (extent, len) = written(Arch::Arm, false, &[], &[patch], &site);
+            let (extent, len) = written(Arch::Arm, interworking, &[], &[patch], &site);
             assert_eq!(extent, len, "{kind:?}");
         }
     }

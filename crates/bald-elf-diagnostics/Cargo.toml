@@ -9,6 +9,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-dynamic = { path = "../bald-dynamic" }
+bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-reports = { path = "../bald-elf-reports" }

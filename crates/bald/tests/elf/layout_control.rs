@@ -676,8 +676,9 @@ fn an_orphan_placed_below_the_image_loads_first() {
 
 /// A named section placed below the image base (`-Ttext`, `-Tdata`, `-Tbss`
 /// under 0x400000) restarts the layout there, and its LOAD, the lowest,
-/// carries the ELF and program headers on the page below it, first in the
-/// file, as GNU ld lays it out. Loaders that find the program headers from
+/// carries the ELF and program headers on the page below it (the text, a
+/// read-only LOAD of their own there), first in the file, as GNU ld lays it
+/// out. Loaders that find the program headers from
 /// the first LOAD (qemu-user, kernels before 5.18) crashed when they stayed
 /// at the base.
 #[test]
@@ -698,10 +699,20 @@ fn a_named_section_below_the_image_carries_the_headers() {
             let l = assert_loads_apart(&exe);
             assert_eq!(section(&exe, name).addr, addr);
             assert_eq!(l[0].offset, 0, "{option}: {l:#x?}");
-            assert!(
-                l[0].vaddr < addr && addr < l[0].vaddr + l[0].memsz,
-                "{option}: {l:#x?}"
-            );
+            if name == ".text" {
+                // Kept off the code under `-z separate-code`, as GNU ld
+                // maps them: a read-only LOAD of their own below it.
+                assert_eq!(
+                    (l[0].flags.as_str(), l[0].vaddr + PAGE),
+                    ("R", addr),
+                    "{option}: {l:#x?}"
+                );
+            } else {
+                assert!(
+                    l[0].vaddr < addr && addr < l[0].vaddr + l[0].memsz,
+                    "{option}: {l:#x?}"
+                );
+            }
             if qemu.exists() {
                 let out = std::process::Command::new(qemu).arg(&exe).output().unwrap();
                 assert_eq!(
@@ -793,6 +804,27 @@ fn headers_below_a_placed_text_follow_the_separation_mode() {
         ("RE", 0x4f_f000, 0)
     );
 
+    // So below the image after a build-id note, which stays at the base,
+    // and below data placed lower than the base too: they rode in the code's
+    // LOAD, and in the data's on the page below it.
+    for extra in ["--build-id", "-Tdata=0x30000"] {
+        let exe = t.link_ok(&["-static", "-Ttext=0x10000", extra]);
+        let l = assert_loads_apart(&exe);
+        assert_eq!(
+            (l[0].flags.as_str(), l[0].vaddr, l[0].offset),
+            ("R", 0xf000, 0),
+            "{extra}: {l:#x?}"
+        );
+        assert!(l[0].filesz < PAGE, "{extra}: {l:#x?}");
+        assert_eq!(
+            (l[1].flags.as_str(), l[1].vaddr),
+            ("RE", 0x1_0000),
+            "{extra}: {l:#x?}"
+        );
+    }
+    let exe = t.link_ok(&["-static", "-Ttext=0x10000", "-Tdata=0x30000"]);
+    assert_eq!(section(&exe, ".data").addr, 0x3_0000);
+
     for magic in ["-N", "-n"] {
         let exe = t.link_ok(&["-static", magic, "-Ttext=0x100000"]);
         let l = loads(&exe);
@@ -828,4 +860,39 @@ fn pie_text_one_page_up_carries_the_headers() {
         "{}",
         stderr(&out)
     );
+}
+
+/// A LOAD holding NOBITS sections alone has nothing in the file, but its
+/// offset must still be in it: GNU ld gives the lowest congruent to its
+/// address, where one past the end made `llvm-objcopy -O binary` refuse the
+/// image.
+#[test]
+fn a_nobits_only_load_names_an_offset_inside_the_file() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".text\n.globl _start\n_start: ret\n.bss\n.space 16\n",
+        &[],
+    );
+    for (bss, offset) in [(0xa_0000, 0), (0xa_0010, 0x10)] {
+        let script = write_file(
+            &t,
+            "l.ld",
+            format!(
+                "SECTIONS {{ .text 0x10000 : {{ *(.text) }} \
+                 .bss {bss:#x} (NOLOAD) : {{ *(.bss) }} }}\n"
+            ),
+        );
+        let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+        let l = loads(&exe);
+        let load = l.iter().find(|load| load.vaddr == bss).unwrap();
+        assert_eq!(
+            (load.offset, load.filesz, load.memsz),
+            (offset, 0, 16),
+            "{l:#x?}"
+        );
+    }
 }

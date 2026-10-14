@@ -1,5 +1,6 @@
 //! PE/COFF format frontend and standalone linker.
 
+use bald_args_elf::BuildId;
 use bald_error::ErrorKind;
 use bald_input_format::InputFormat;
 use bald_native_types::{CliFailure, Completion, Invocation, LinkRequest, NativeBackend};
@@ -55,6 +56,10 @@ impl NativeBackend for Backend {
             wrap: &args.elf.dynamic.wrap,
             defsyms: &args.elf.dynamic.defsyms,
             defsym_aliases: &args.elf.dynamic.defsym_aliases,
+            gnu_build_id: args.elf.layout.build_id.as_ref().map(gnu_build_id_guid),
+            discard_locals: args.common.discard_locals,
+            retain_symbols: args.elf.linking.retain_symbols.as_deref(),
+            omagic: args.elf.layout.magic == bald_args_elf::Magic::OMagic,
         };
         // `--defsym name=expr` (or a name defined twice) is a script
         // assignment, which a PE link cannot evaluate.
@@ -99,5 +104,43 @@ impl NativeBackend for Backend {
         } else {
             run()
         }
+    }
+}
+
+/// The CodeView GUID GNU ld writes for a `--build-id` style that fixes it:
+/// `0x<hex>` zero-padded or cut to 16 bytes, read as a big-endian GUID and
+/// stored little-endian; `uuid`'s random bytes as they are.
+fn gnu_build_id_guid(style: &BuildId) -> Option<[u8; 16]> {
+    match style {
+        BuildId::Hash(_) => None,
+        BuildId::Uuid(bytes) => Some(**bytes),
+        BuildId::Hex(bytes) => {
+            let mut guid = [0u8; 16];
+            let len = bytes.len().min(16);
+            guid[..len].copy_from_slice(&bytes[..len]);
+            guid[..4].reverse();
+            guid[4..6].reverse();
+            guid[6..8].reverse();
+            Some(guid)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BuildId, gnu_build_id_guid};
+
+    #[test]
+    fn hex_build_ids_become_guids_as_gnu_ld_writes_them() {
+        let hex = BuildId::Hex((1..=18).collect());
+        assert_eq!(
+            gnu_build_id_guid(&hex),
+            Some([4, 3, 2, 1, 6, 5, 8, 7, 9, 10, 11, 12, 13, 14, 15, 16])
+        );
+        let short = BuildId::Hex(vec![0x12, 0x34]);
+        let mut guid = [0u8; 16];
+        guid[2..4].copy_from_slice(&[0x34, 0x12]);
+        assert_eq!(gnu_build_id_guid(&short), Some(guid));
+        assert_eq!(gnu_build_id_guid(&BuildId::Hash(20)), None);
     }
 }

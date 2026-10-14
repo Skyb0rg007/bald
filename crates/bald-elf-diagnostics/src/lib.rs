@@ -82,6 +82,8 @@ pub struct PostLayoutView<'a, 'link> {
     pub script_regions: &'a [MemoryRegionUsage],
     pub stack_exec: bool,
     pub segments: &'a [Segment],
+    /// A script's PHDRS table, written in place of `segments`.
+    pub script_phdrs: Option<&'a [bald_elf_abi::Phdr]>,
     pub dynamic: Option<&'a DynInfo>,
     pub link_warnings: &'a [LinkWarning<'link>],
     pub map: MapLayout<'a, 'link>,
@@ -108,7 +110,17 @@ pub fn check<'link>(
         post_layout.exec_stack,
         diagnostics,
     )?;
-    check_rwx_segments(layout.segments, post_layout.rwx_segments, diagnostics)?;
+    // The LOADs the image declares: a script's PHDRS replaces the table.
+    let loads: Vec<(u32, u64)> = match layout.script_phdrs {
+        Some(phdrs) => (phdrs.iter())
+            .filter(|phdr| phdr.p_type == bald_elf_types::PT_LOAD)
+            .map(|phdr| (phdr.p_flags, phdr.p_vaddr))
+            .collect(),
+        None => (layout.segments.iter())
+            .map(|segment| (segment.flags, segment.vaddr))
+            .collect(),
+    };
+    check_rwx_segments(&loads, post_layout.rwx_segments, diagnostics)?;
     if post_layout.warn_textrel
         && layout
             .dynamic
@@ -215,15 +227,15 @@ fn check_exec_stack(
 }
 
 fn check_rwx_segments(
-    segments: &[Segment],
+    loads: &[(u32, u64)],
     options: RwxSegmentOptions<'_>,
     diagnostics: &Diagnostics,
 ) -> Result<()> {
     if !options.warn {
         return Ok(());
     }
-    for segment in segments {
-        if segment.flags & (bald_elf_types::PF_W | bald_elf_types::PF_X)
+    for &(flags, vaddr) in loads {
+        if flags & (bald_elf_types::PF_W | bald_elf_types::PF_X)
             != bald_elf_types::PF_W | bald_elf_types::PF_X
         {
             continue;
@@ -231,7 +243,7 @@ fn check_rwx_segments(
         let what = format!(
             "{}: LOAD segment at {:#x} has RWX permissions",
             options.output.display(),
-            segment.vaddr
+            vaddr
         );
         if options.error {
             anyhow::bail!("{what}");

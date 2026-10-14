@@ -98,6 +98,8 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub inputs: &'a mut Vec<Input<'arg>>,
     /// The link's `--chroot`, under which absolute names are read.
     pub root: Option<&'a Path>,
+    /// Warnings the scripts raised, reported once the command line is read.
+    pub warnings: &'a mut Vec<String>,
 }
 
 /// Positional input flags in effect where the script appeared.
@@ -200,6 +202,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let mut script = bald_script::parse_linking(&text, Some(&load), state.linker_version)
         .with_context(|| format!("failed to parse linker script {path}"))?;
     let mut includes = texts.take();
+    (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
     state.aux_files.extend(included_files.take());
     for text in &includes {
         *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
@@ -860,6 +863,26 @@ fn retarget_named_file(sections: &mut Sections, name: &str, path: &str) {
             _ => {}
         }
     }
+}
+
+/// An INSERT script with no full script after it to declare its segments:
+/// a `:name` there has no PHDRS command to name (the parser left this
+/// check to the end of the command line).
+pub fn check_insert_phdrs(sections: Option<&Sections>) -> Result<()> {
+    let Some(sections) = sections.filter(|sections| sections.phdrs().is_empty()) else {
+        return Ok(());
+    };
+    for command in &sections.commands {
+        if let Command::Output(os) = command
+            && let Some(name) = os.phdrs.iter().find(|name| *name != "NONE")
+        {
+            bail!(
+                "{}: `:{name}` needs a PHDRS command declaring the segments",
+                os.name
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The whole command line's addresses, for the script it ended with.

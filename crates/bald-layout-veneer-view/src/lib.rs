@@ -22,8 +22,11 @@ pub fn of<'view, 'link>(
                 .map(|plt| &layout.sections.outsecs[plt.code.index()])
                 .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
             shared: layout.dynamic.shared,
-            no_blx: arm_branch(layout).0,
-            pre_v7: arm_branch(layout).1,
+            no_blx: bald_elf_arm::branch::BranchContext::no_blx(
+                layout.target.arm_cpu_arch,
+                layout.target.arm.fix_arm1176,
+            ),
+            style: arm_thunk_style(layout),
         }),
         ppc32: (arch == Arch::Ppc32).then(|| Calls::of(resolution, layout)),
         shared_plt: bald_veneer_calls::SharedPlt::of(&resolution.file_globals, layout),
@@ -46,8 +49,8 @@ pub fn of<'view, 'link>(
     }
 }
 
-/// 32-bit ARM's (no BLX, pre-ARMv7) for the merged Tag_CPU_arch.
-fn arm_branch(layout: &Layout<'_>) -> (bool, bool) {
-    let target = &layout.target;
-    bald_elf_arm::branch::BranchContext::for_arch(target.arm_cpu_arch, target.arm.fix_arm1176)
+/// 32-bit ARM's thunk code for the merged attributes and the image.
+pub fn arm_thunk_style(layout: &Layout<'_>) -> bald_elf_arm::branch::ThunkStyle {
+    let (target, pic) = (&layout.target, layout.image.pie || layout.dynamic.shared);
+    bald_elf_arm::branch::ThunkStyle::new(target.arm_cpu_arch, target.arm_m_profile, pic)
 }

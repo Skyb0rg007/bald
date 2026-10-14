@@ -419,6 +419,52 @@ fn reference_to_a_symbol_only_in_a_discarded_comdat_copy_is_an_error() {
     assert!(error.contains("bar"), "{error}");
 }
 
+/// The same for a weak copy, as C++ inline functions and their static
+/// locals are: when the winning group holds the name only as a local (an
+/// LTO object that internalized it), a reference from the losing copy's
+/// file is an error, as in GNU ld, not a silent zero. An unreferenced lost
+/// copy is no error.
+#[test]
+fn reference_to_a_weak_symbol_only_in_a_discarded_comdat_copy_is_an_error() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let link = |user: &str| {
+        let mut t = TestDir::new();
+        t.compile(
+            "winner.s",
+            ".section .bss.cnt,\"awG\",@nobits,cnt,comdat\ncnt:\n .zero 4\n\
+             .text\n.globl _start\n_start:\n call g\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+            &[],
+        );
+        t.compile(
+            "loser.s",
+            &format!(
+                ".section .bss.cnt,\"awG\",@nobits,cnt,comdat\n.weak cnt\ncnt:\n .zero 4\n\
+                 .text\n.globl g\ng:\n{user} ret\n"
+            ),
+            &[],
+        );
+        let (exe, output) = t.link(&["-static"]);
+        (t, exe, output)
+    };
+    let (_t, _, output) = link(" mov cnt(%rip), %eax\n");
+    assert!(
+        !output.status.success(),
+        "linked a reference to a lost copy"
+    );
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("undefined symbol: cnt"), "{error}");
+    let (_t, exe, output) = link(" mov $3, %eax\n");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(run(&exe).status.code(), Some(3));
+}
+
 /// A TLS reference bound to a non-TLS definition, or the reverse, makes
 /// code address the variable the wrong way; GNU ld refuses it, from
 /// objects and shared libraries alike.

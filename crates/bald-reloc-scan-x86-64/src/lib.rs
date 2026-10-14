@@ -502,9 +502,14 @@ impl X86<'_> {
         }
         let obj = s.cx.obj;
         // A shared library's symbol moves too: a copy or canonical PLT entry
-        // lands at a base-relative address (GNU ld refuses it as well).
+        // lands at a base-relative address (GNU ld refuses it as well). So
+        // may a library's preemptible export, absolute or not: the loader
+        // can bind it elsewhere, and no dynamic record fills the field.
         let base_relative = match s.gidx {
-            Some(_) => s.flags & (GF_BASE_REL | GF_DYNAMIC) != 0,
+            Some(_) => {
+                s.flags & (GF_BASE_REL | GF_DYNAMIC) != 0
+                    || s.shared() && s.flags & GF_INTERPOSABLE != 0
+            }
             None => {
                 s.si < obj.first_global && s.si < obj.symbols.len() && {
                     let symbol = &obj.symbols[s.si];

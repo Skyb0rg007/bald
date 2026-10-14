@@ -400,7 +400,6 @@ fn split_tar_name(name: &str) -> Option<(&str, &str)> {
     best
 }
 
-
 /// `/reproduce:file` or `/linkrepro:dir`, with `/` or `-`, in any case.
 fn lld_link_reproduce(arg: &str) -> bool {
     let Some(option) = arg.strip_prefix(['/', '-']) else {

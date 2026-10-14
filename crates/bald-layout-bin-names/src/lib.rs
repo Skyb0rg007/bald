@@ -239,7 +239,9 @@ impl OrphanNaming {
 
 /// The output section of an input section no script description claims:
 /// under a replacing script the input's own name, except that allocated
-/// relocations join `.rel(a).dyn`; otherwise `orphan_output_name`'s.
+/// relocations join `.rel(a).dyn` and ARM's unwind tables `.ARM.exidx`, the
+/// one table the unwinder searches, as in lld; otherwise
+/// `orphan_output_name`'s.
 pub fn scripted_orphan_name<'link>(
     obj_name: &str,
     name: &'link [u8],
@@ -252,6 +254,7 @@ pub fn scripted_orphan_name<'link>(
     match shdr.sh_type {
         bald_elf_types::SHT_RELA if shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0 => b".rela.dyn",
         bald_elf_types::SHT_REL if shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0 => b".rel.dyn",
+        _ if section_prefix(name, b".ARM.exidx") => b".ARM.exidx",
         _ => name,
     }
 }

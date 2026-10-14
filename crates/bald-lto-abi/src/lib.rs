@@ -93,6 +93,22 @@ pub unsafe fn format_message(format: *const c_char, words: MessageWords) -> Stri
     }
 }
 
+/// The plugin's `onload` declined the link: GCC's does when the driver
+/// passed `-fno-use-linker-plugin`.
+#[derive(Debug)]
+pub struct OnloadFailed {
+    pub path: String,
+    pub status: c_int,
+}
+
+impl std::fmt::Display for OnloadFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: onload failed ({})", self.path, self.status)
+    }
+}
+
+impl std::error::Error for OnloadFailed {}
+
 #[cfg(test)]
 mod tests {
     use super::{LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF};

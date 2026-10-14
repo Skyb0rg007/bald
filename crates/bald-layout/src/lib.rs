@@ -970,6 +970,8 @@ fn finish<'link>(
     if let Some(stubs) = stubs {
         stubs.patches.apply(inputs.files, &mut bin);
         stubs.islands.apply(&mut bin);
+        let groups = stubs.islands.groups();
+        bald_arm_exidx::reserve_thunks(inputs.files, &mut bin.outsecs.secs, groups);
     }
     // --icf: every phase so far treated folded sections as discarded (no
     // copy jobs, no GOT/PLT demands, duplicate FDEs dropped). From here on

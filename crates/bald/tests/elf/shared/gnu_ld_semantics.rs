@@ -84,6 +84,70 @@ fn a_shared_librarys_undefined_reference_extracts_archive_members() {
 }
 
 #[test]
+fn an_unneeded_as_needed_librarys_references_extract_nothing() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // GNU ld drops an --as-needed library nothing before it needs, and its
+    // undefined references with it: they pull in no archive member, which
+    // could then need the dropped library (q0 calls the library's q2). A
+    // library something needs, directly or through a member extracted
+    // before it, keeps extracting what it references.
+    let t = TestDir::new();
+    write(
+        &t,
+        "l.c",
+        "int q0(void);\nint q2(void) { return 2; }\nint l(void) { return q0(); }\n",
+    );
+    write(&t, "a.c", "int q2(void);\nint q0(void) { return q2(); }\n");
+    write(&t, "f.c", "int l(void);\nint foo(void) { return l(); }\n");
+    write(&t, "m.c", "int main(void) { return 0; }\n");
+    write(&t, "ml.c", "int l(void);\nint main(void) { return l(); }\n");
+    write(
+        &t,
+        "mf.c",
+        "int foo(void);\nint main(void) { return foo(); }\n",
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-fPIC", "-c", "l.c", "a.c", "f.c", "m.c", "ml.c", "mf.c"],
+    );
+    with_bald_in_dir(&t, "gcc", &["-shared", "l.o", "-o", "libl.so"]);
+    for (archive, member) in [("liba.a", "a.o"), ("libf.a", "f.o")] {
+        output_ok(
+            Command::new("ar")
+                .current_dir(t.dir.path())
+                .args(["rcs", archive, member]),
+            "ar",
+        );
+    }
+    for (main, expected) in [("m.o", 0), ("ml.o", 2), ("mf.o", 2)] {
+        let mut args = vec![main];
+        if main == "mf.o" {
+            args.push("libf.a");
+        }
+        args.extend([
+            "-Wl,--as-needed",
+            "-L.",
+            "-ll",
+            "-Wl,--no-as-needed",
+            "liba.a",
+            "-o",
+            "prog",
+        ]);
+        with_bald_in_dir(&t, "gcc", &args);
+        let output = Command::new(t.path("prog"))
+            .env("LD_LIBRARY_PATH", t.dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(expected), "{main}");
+        let needed = readelf_stdout(&["-d", "-W"], &t.path("prog")).contains("[libl.so]");
+        assert_eq!(needed, expected != 0, "{main}");
+    }
+}
+
+#[test]
 fn a_shared_definition_read_before_a_reference_keeps_an_earlier_archive_out() {
     if !elf_x86_64_host() {
         return;
@@ -211,6 +275,46 @@ fn a_shared_definition_read_before_a_reference_keeps_an_earlier_archive_out() {
             .any(|line| line.ends_with(" helper") && !line.contains(" UND ")),
         "{symbols}"
     );
+}
+
+#[test]
+fn a_hidden_reference_extracts_a_member_despite_an_earlier_shared_definition() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // A hidden reference needs a definition in the output itself, so a
+    // shared library read before the archive does not satisfy it: GNU ld
+    // and lld extract the member, which the reference then binds to.
+    let t = TestDir::new();
+    write(&t, "dso.c", "int helper(void) { return 1; }\n");
+    write(&t, "hp.c", "int helper(void) { return 2; }\n");
+    write(
+        &t,
+        "mn.c",
+        "#include <stdio.h>\n__attribute__((visibility(\"hidden\"))) int helper(void);\n\
+         int main(void) { printf(\"%d\\n\", helper()); return 0; }\n",
+    );
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-c", "dso.c", "hp.c", "mn.c"]);
+    with_bald_in_dir(&t, "gcc", &["-shared", "dso.o", "-o", "libplain.so"]);
+    output_ok(
+        Command::new("ar")
+            .current_dir(t.dir.path())
+            .args(["rcs", "libhp.a", "hp.o"]),
+        "ar",
+    );
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &[
+            "-Wl,--no-as-needed",
+            "mn.o",
+            "./libplain.so",
+            "libhp.a",
+            "-o",
+            "hidden",
+        ],
+    );
+    assert_eq!(run_here(&t, "hidden"), "2\n");
 }
 
 #[test]
@@ -862,6 +966,47 @@ fn pie_refuses_32_bit_absolute_reference_to_dso_data() {
         .status()
         .unwrap();
     assert_eq!(status.code(), Some(5));
+}
+
+/// A library's default-visibility absolute symbol is preemptible: the
+/// loader may bind it elsewhere, and no dynamic record fills an 8-, 16- or
+/// 32-bit field, so GNU ld and lld refuse those references (bald wrote the
+/// link-time value and a meaningless PLT entry). A hidden one stays put.
+#[test]
+fn shared_refuses_narrow_absolute_references_to_preemptible_absolute_symbols() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    for (name, rtype, use_) in [
+        ("b", "R_X86_64_8", ".byte A"),
+        ("w", "R_X86_64_16", ".word A"),
+        ("l", "R_X86_64_32", ".long A"),
+        ("s", "R_X86_64_32S", "movq $A, %rax"),
+    ] {
+        // Defined in another object: the assembler folds a value it knows.
+        let source = format!("{name}.s");
+        write(&t, &source, &format!(".data\n{use_}\n"));
+        for hidden in [false, true] {
+            let visibility = if hidden { ".hidden A\n" } else { "" };
+            write(&t, "a.s", &format!(".globl A\n{visibility}.set A, 0x12\n"));
+            let out = with_bald("gcc", &t)
+                .current_dir(t.dir.path())
+                .args(["-nostdlib", "-shared", &source, "a.s", "-o", "lib.so"])
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if hidden {
+                assert!(out.status.success(), "{rtype}: {stderr}");
+            } else {
+                assert!(
+                    !out.status.success()
+                        && stderr.contains(&format!("{rtype} against `A` cannot be used")),
+                    "{rtype}: {stderr}"
+                );
+            }
+        }
+    }
 }
 
 /// A relocation against a section symbol names the section in diagnostics,

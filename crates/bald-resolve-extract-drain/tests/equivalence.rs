@@ -26,7 +26,8 @@ impl Rng {
 /// A member's symbol kinds by symbol number.
 type Member = Vec<(u8, usize)>;
 
-fn scenario(seed: u64, members: usize, symbols: usize) -> (Vec<Member>, Vec<usize>) {
+/// Seeds name a symbol and whether an input after its provider read it.
+fn scenario(seed: u64, members: usize, symbols: usize) -> (Vec<Member>, Vec<(usize, bool)>) {
     let mut rng = Rng(seed);
     let mut out = Vec::new();
     for _ in 0..members {
@@ -44,13 +45,13 @@ fn scenario(seed: u64, members: usize, symbols: usize) -> (Vec<Member>, Vec<usiz
         out.push(member);
     }
     let seeds = (0..6000)
-        .map(|_| rng.below(symbols as u64) as usize)
+        .map(|_| (rng.below(symbols as u64) as usize, rng.below(3) == 0))
         .collect();
     (out, seeds)
 }
 
 fn run(
-    scenario: &(Vec<Member>, Vec<usize>),
+    scenario: &(Vec<Member>, Vec<(usize, bool)>),
     names: &[Vec<u8>],
     threshold: usize,
 ) -> (Vec<bool>, Vec<(usize, Option<usize>)>) {
@@ -110,7 +111,12 @@ fn run(
         .collect();
     let mut queue: Vec<QueueEntry> = seeds
         .iter()
-        .filter_map(|&symbol| entry(symbol).map(|e| QueueEntry::new(e, false)))
+        .filter_map(|&(symbol, after_provider)| {
+            entry(symbol).map(|entry| QueueEntry {
+                after_provider,
+                ..QueueEntry::new(entry, false)
+            })
+        })
         .collect();
     let mut causes: Vec<(&[u8], WhyReferrer)> = (0..queue.len())
         .map(|index| {

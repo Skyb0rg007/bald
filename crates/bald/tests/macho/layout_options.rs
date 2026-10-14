@@ -629,6 +629,31 @@ fn sectalign_raises_a_sections_alignment() {
     assert!(!out.status.success(), "-sectalign 3 was accepted");
 }
 
+/// Sections aligned past 2^15 (`aligned(65536)`, `aligned(1 << 20)`) are
+/// placed at their alignment, as ld64.lld places them, not capped.
+#[test]
+fn large_section_alignments_are_honoured() {
+    let Some(sdk) = link_sdk() else {
+        return;
+    };
+    let t = Md::new();
+    let o = t.cc(
+        "big.c",
+        "int pre = 1;\n\
+         __attribute__((aligned(65536))) int x[4] = {1, 2, 3, 4};\n\
+         __attribute__((aligned(1 << 20))) char page[16] = \"abc\";\n\
+         int main(void) { return x[0] + page[0]; }\n",
+    );
+    let exe = t.link_to_ok("big.out", &[&o], &sdk.libs());
+    assert_eq!(sym_addr(&exe, "_x") % 0x1_0000, 0, "_x is not 64K-aligned");
+    assert_eq!(
+        sym_addr(&exe, "_page") % 0x10_0000,
+        0,
+        "_page is not 1M-aligned"
+    );
+    check_exit(&exe, 1 + i32::from(b'a'));
+}
+
 /// -dead_strip keeps a personality routine that only a CIE in `__eh_frame`
 /// names. Written in assembly so the personality is defined in the link.
 #[test]

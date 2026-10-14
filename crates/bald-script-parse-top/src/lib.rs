@@ -704,8 +704,22 @@ fn parse_memory(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
             None
         };
         parser.expect(":")?;
-        acc.regions
-            .push(parse_memory_region(parser, name, attributes)?);
+        let region = parse_memory_region(parser, name, attributes)?;
+        // GNU ld warns and takes the new ORIGIN and LENGTH, with the
+        // attributes of both, for the region where it was first declared.
+        match acc.regions.iter_mut().find(|r| r.name == region.name) {
+            Some(earlier) => {
+                (acc.script.warnings)
+                    .push(format!("redeclaration of memory region `{}`", region.name));
+                earlier.attributes = match (earlier.attributes, region.attributes) {
+                    (Some(old), Some(new)) => Some(old.union(new)),
+                    (old, new) => old.or(new),
+                };
+                earlier.origin = region.origin;
+                earlier.length = region.length;
+            }
+            None => acc.regions.push(region),
+        }
     }
 }
 

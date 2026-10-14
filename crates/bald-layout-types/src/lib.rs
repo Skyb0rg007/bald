@@ -735,6 +735,8 @@ pub struct TargetLayout {
     pub arm_cpu_arch: u64,
     /// The merged attributes describe ARMv7-A (see `bald_arm_attributes`).
     pub arm_v7a: bool,
+    /// They describe an M-profile core, which has no ARM state.
+    pub arm_m_profile: bool,
 }
 
 pub struct ScriptLayout {

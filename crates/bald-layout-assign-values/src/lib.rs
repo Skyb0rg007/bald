@@ -1,10 +1,10 @@
 use anyhow::{Context, Result};
 use bald_script_expr::eval::SymbolSection;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf_abi::Sym;
 use bald_elf_types::{
-    SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK,
+    Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK,
     STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
 use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolValue};
@@ -84,6 +84,9 @@ pub struct GlobalResolveContext<'a, 'link> {
     shared: bool,
     relocation_needed: &'a [bool],
     linker_aliases: &'a [(&'a [u8], &'a [u8])],
+    /// Each linker alias's ordinary target (a COMMON's) with its value and
+    /// type; see [`Self::settle_alias_targets`].
+    alias_targets: FxHashMap<&'a [u8], (u64, u8)>,
 }
 
 #[derive(Clone, Copy)]
@@ -144,6 +147,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             shared: policy.shared,
             relocation_needed: policy.relocation_needed,
             linker_aliases: policy.linker_aliases,
+            alias_targets: FxHashMap::default(),
             files,
             layout,
             symbols,
@@ -154,6 +158,55 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             by_addr,
             absolute_syms,
         }
+    }
+
+    /// Value the ordinary symbols `--defsym` aliases name (a COMMON's, which
+    /// has its slot only now), before the aliases themselves are valued.
+    pub fn settle_alias_targets(&mut self, resolution: &Resolution<'link>) -> Result<()> {
+        for &(_, target) in self.linker_aliases {
+            let Some(index) = resolution.lookup_idx(target) else {
+                continue;
+            };
+            let global = &resolution.globals[index.index()];
+            let sym_type = match global.def {
+                Definition::LinkerDefined => continue,
+                Definition::Common { .. } | Definition::DiscardedCommon { .. } => STT_OBJECT,
+                Definition::Section(r) => {
+                    self.files[r.file.index()].symbols[r.sym.index()].sym_type()
+                }
+                _ => STT_NOTYPE,
+            };
+            let mut copy = Global {
+                name: global.name,
+                def: global.def,
+                value: global.value,
+                rank: global.rank,
+                strong_ref: global.strong_ref,
+                undef_type: global.undef_type,
+                visibility: global.visibility,
+                tls: global.tls,
+            };
+            self.resolve_general(index.index(), &mut copy)?;
+            (self.alias_targets).insert(target, (copy.value.resolved_value(), sym_type));
+        }
+        Ok(())
+    }
+
+    /// The type of the ordinary symbol a chain of aliases ends at.
+    fn alias_type<'n>(&self, mut name: &'n [u8]) -> u8
+    where
+        'a: 'n,
+    {
+        for _ in 0..=self.linker_aliases.len() {
+            if let Some(&(_, sym_type)) = self.alias_targets.get(name) {
+                return sym_type;
+            }
+            match self.linker_aliases.iter().find(|(alias, _)| *alias == name) {
+                Some(&(_, target)) => name = target,
+                None => break,
+            }
+        }
+        STT_NOTYPE
     }
 
     /// What a name the linker makes is worth. A script assignment outranks
@@ -168,6 +221,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 Some(&(_, target)) => name = target,
                 None => break,
             }
+        }
+        if let Some(&(value, _)) = self.alias_targets.get(name) {
+            return value;
         }
         match name {
             b"__ehdr_start" | b"__executable_start" | b"__dso_handle" => self.layout.image.base,
@@ -423,7 +479,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     Some(GlobalOut {
                         symbol: Sym {
                             st_name: index,
-                            st_info: plain_binding(symbol.st_info, self.gnu_unique),
+                            st_info: global
+                                .defined_info(plain_binding(symbol.st_info, self.gnu_unique)),
                             st_other: global.visibility()
                                 | (symbol.st_other & self.prep.other_mask),
                             st_shndx: shndx,
@@ -506,7 +563,18 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 global.value = SymbolValue::ZERO;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
                     let global_id = GlobalId::from_usize_unchecked(global_index);
-                    if let Some(address) = dynamic.plt_addr(outsecs, global_id) {
+                    // A weak import's plain x86 PLT entry in an executable
+                    // is only for its calls (which route there as an undefined weak one's
+                    // do); its address is the loader's answer, so 0 here,
+                    // as when the --as-needed library defining it is left
+                    // out.
+                    let calls_only = weak
+                        && !dynamic.metadata.shared
+                        && matches!(dynamic.metadata.arch, Arch::X86_64 | Arch::X86)
+                        && !dynamic.metadata.canonical_plts.contains(&global_id);
+                    if let Some(address) =
+                        (dynamic.plt_addr(outsecs, global_id)).filter(|_| !calls_only)
+                    {
                         global.value = SymbolValue::resolved(address);
                     } else if let Some(copy) = dynamic
                         .metadata
@@ -561,7 +629,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 global.strong_reference().is_some() || shndx != SHN_UNDEF,
                             )
                         }) << 4)
-                            | STT_NOTYPE,
+                            | if self.alias_targets.is_empty() {
+                                STT_NOTYPE
+                            } else {
+                                self.alias_type(global.name)
+                            },
                         st_other: if original.is_some_and(|o| o.hidden) {
                             0
                         } else {
@@ -618,7 +690,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 return Ok(Some(FastGlobalOut {
                     symbol: Sym {
                         st_name: index,
-                        st_info: plain_binding(symbol.st_info, self.gnu_unique),
+                        st_info: global
+                            .defined_info(plain_binding(symbol.st_info, self.gnu_unique)),
                         st_other: global.visibility() | (symbol.st_other & self.prep.other_mask),
                         st_shndx: shndx,
                         st_value: if symbol.sym_type() == STT_TLS {

@@ -1,8 +1,8 @@
 use super::{
     CommonState, DebugCompress, ElfDynamicState, ElfLayoutState, ElfLinkState, InputKind,
-    InputState, LinkerScriptState, MachoArgs, PathBuf, PeArgs, Result, ScriptInputMode,
-    ScriptState, apply_linker_script, bail, load_dynamic_list, load_version_script, parse_build_id,
-    parse_hash_style, parse_pe_subsystem, parse_u64, push_defsym,
+    InputState, LinkerScriptState, MachoArgs, PathBuf, Result, ScriptInputMode, ScriptState,
+    apply_linker_script, bail, load_dynamic_list, load_version_script, parse_build_id,
+    parse_hash_style, parse_u64, push_defsym,
 };
 
 pub(super) struct State<'state, 'arg> {
@@ -12,7 +12,6 @@ pub(super) struct State<'state, 'arg> {
     pub elf_layout: &'state mut ElfLayoutState,
     pub elf_link: &'state mut ElfLinkState,
     pub macho: &'state mut MachoArgs,
-    pub pe: &'state mut PeArgs,
     pub script: &'state mut ScriptState,
 }
 
@@ -195,8 +194,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             };
             apply_script(&mut state, path, s.starts_with("--default-script="))?;
         }
-        "--subsystem" => set_subsystem(state.pe, next("--subsystem")?)?,
-        s if s.starts_with("--subsystem=") => set_subsystem(state.pe, &s["--subsystem=".len()..])?,
         s if s.starts_with("--soname=") => {
             state.common.soname = Some(s["--soname=".len()..].to_string())
         }
@@ -243,21 +240,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 
 /// --subsystem <name>[:major[.minor]] selects the Windows PE subsystem and
 /// can set its optional-header version in one form.
-fn set_subsystem(pe: &mut PeArgs, value: &str) -> Result<()> {
-    let (name, major, minor) = parse_pe_subsystem(value)?;
-    pe.subsystem = Some(name);
-    // ld sets only the parts given: `windows:6` keeps the default minor.
-    if let Some(major) = major {
-        pe.subsystem_version.0 = major;
-        pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MAJOR;
-    }
-    if let Some(minor) = minor {
-        pe.subsystem_version.1 = minor;
-        pe.gnu_explicit |= bald_args_pe::explicit::SUBSYSTEM_MINOR;
-    }
-    Ok(())
-}
-
 /// `default`: `-dT`, which ld reads only after the whole command line.
 fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()> {
     apply_linker_script(
@@ -281,6 +263,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             no_cross_refs: &mut state.elf_link.no_cross_refs,
             inputs: &mut state.input.inputs,
             root: state.common.chroot.as_deref(),
+            warnings: &mut state.script.warnings,
         },
         ScriptInputMode {
             as_needed: state.input.as_needed,

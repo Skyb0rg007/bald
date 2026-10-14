@@ -351,6 +351,55 @@ fn outputs_that_are_not_regular_files_are_written_through() {
     assert_eq!(received, expected);
 }
 
+/// An output that is a symbolic link is written through, as GNU ld does: to
+/// `/proc/self/fd/1` (what `/dev/stdout` names) the bytes reach the
+/// linker's standard output, even when that is a regular file; to a regular
+/// file, the file is replaced and the link kept. bald replaced the link with
+/// a regular file, which done to `/dev/stdout` clobbered the system's.
+#[test]
+fn symbolic_link_outputs_are_written_through() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        "void _start(void) { __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }",
+        &["-ffreestanding", "-fno-pic"],
+    );
+    let expected = std::fs::read(t.link_ok(&[])).unwrap();
+    let is_link = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    };
+
+    let stdout = t.path("stdout");
+    std::os::unix::fs::symlink("/proc/self/fd/1", &stdout).unwrap();
+    let captured = t.path("captured.bin");
+    let output = Command::new(BALD)
+        .arg("-o")
+        .arg(&stdout)
+        .args(&t.objects)
+        .stdout(std::fs::File::create(&captured).unwrap())
+        .output()
+        .unwrap();
+    assert_success(&output);
+    assert!(is_link(&stdout));
+    assert_eq!(std::fs::read(&captured).unwrap(), expected);
+
+    let target = t.path("target.bin");
+    std::fs::write(&target, b"previous output").unwrap();
+    let link = t.path("link");
+    std::os::unix::fs::symlink("target.bin", &link).unwrap();
+    let (_, output) = t.link(&["-o", link.to_str().unwrap()]);
+    assert_success(&output);
+    assert!(is_link(&link));
+    assert_eq!(std::fs::read(&target).unwrap(), expected);
+}
+
 #[test]
 fn fork_reports_a_link_process_killed_by_a_signal() {
     // A 4 MiB output under a 100 KiB file-size limit: the forked link process

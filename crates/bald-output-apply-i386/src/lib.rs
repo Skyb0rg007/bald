@@ -20,9 +20,10 @@ use bald_output_apply_util::write32;
 
 use bald_elf_types::{
     R_386_8, R_386_16, R_386_32, R_386_GOT32, R_386_GOT32X, R_386_GOTOFF, R_386_GOTPC, R_386_NONE,
-    R_386_PC8, R_386_PC16, R_386_PC32, R_386_PLT32, R_386_SIZE32, R_386_TLS_GD, R_386_TLS_GD_32,
-    R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32,
-    R_386_TLS_LDO_32, R_386_TLS_LE, R_386_TLS_LE_32,
+    R_386_PC8, R_386_PC16, R_386_PC32, R_386_PLT32, R_386_SIZE32, R_386_TLS_DESC_CALL,
+    R_386_TLS_GD, R_386_TLS_GD_32, R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE,
+    R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, R_386_TLS_LDO_32, R_386_TLS_LE,
+    R_386_TLS_LE_32,
 };
 
 fn check_range(v: i64, bits: u32, signed: bool) -> bool {
@@ -61,6 +62,8 @@ pub struct ApplyInput {
     pub tls_base: i64,
     pub got: i64,
     pub got_slot: Option<u64>,
+    /// An executable: a TLS descriptor sequence is relaxed.
+    pub relax_desc: bool,
 }
 
 /// Apply one i386 relocation.
@@ -75,6 +78,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         tls_base,
         got,
         got_slot,
+        relax_desc,
     } = input;
     // Every arm writes at most four bytes; the narrow ones check their own
     // width below.
@@ -174,6 +178,35 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
             let v = slot("a TLS index")? - got + a;
             write32(dst, off, v as u32);
         }
+        // TLS descriptors: `leal x@tlsdesc(%reg), %eax` names the
+        // descriptor's slot, and `call *x@tlscall(%eax)` calls its entry.
+        R_386_TLS_GOTDESC if !relax_desc => {
+            let v = slot("R_386_TLS_GOTDESC")? - got + a;
+            write32(dst, off, v as u32);
+        }
+        // An executable's import: the `leal` loads the TP offset from its
+        // slot instead (`movl x@gotntpoff(%reg), %eax`), as in GNU ld.
+        R_386_TLS_GOTDESC if got_slot.is_some() => {
+            desc_lea(dst, off).ok_or_else(|| err("is not in a leal GNU ld relaxes"))?;
+            dst[off - 2] = 0x8b;
+            let v = slot("R_386_TLS_GOTDESC")? - got + a;
+            write32(dst, off, v as u32);
+        }
+        // An executable's own thread-local: the `leal` takes the offset
+        // itself (`leal x@ntpoff, %eax`).
+        R_386_TLS_GOTDESC => {
+            let modrm = desc_lea(dst, off).ok_or_else(|| err("is not in a leal GNU ld relaxes"))?;
+            dst[off - 1] = 0x05 | (modrm & 0x38);
+            write32(dst, off, (s + a - tp) as u32);
+        }
+        // The call has nothing left to do: `xchg %ax, %ax`.
+        R_386_TLS_DESC_CALL if relax_desc => {
+            if dst.get(off..off + 2) != Some(&[0xff, 0x10]) {
+                return Err(err("is not a call *(%eax) GNU ld relaxes"));
+            }
+            dst[off..off + 2].copy_from_slice(&[0x66, 0x90]);
+        }
+        R_386_TLS_DESC_CALL => {}
         // The caller passes the symbol's size as S (0 under a dynamic
         // record, which leaves the addend in place for the loader).
         R_386_SIZE32 => write32(dst, off, (s + a) as u32),
@@ -209,12 +242,19 @@ fn ie_to_le(dst: &mut [u8], off: usize) -> Option<()> {
     Some(())
 }
 
+/// The ModRM byte of the `leal disp32(%reg), %reg` whose displacement is
+/// at `off`, the only form of a TLS descriptor's `leal` that relaxes.
+fn desc_lea(dst: &[u8], off: usize) -> Option<u8> {
+    let (opcode, modrm) = (*dst.get(off.checked_sub(2)?)?, dst[off - 1]);
+    (opcode == 0x8d && modrm & 0xc0 == 0x80 && modrm & 7 != 4).then_some(modrm)
+}
+
 /// How many bytes a type writes, for the bounds check on a relocation near
 /// the end of a section.
 fn width(rtype: u32) -> usize {
     match rtype {
         R_386_8 | R_386_PC8 => 1,
-        R_386_16 | R_386_PC16 => 2,
+        R_386_16 | R_386_PC16 | R_386_TLS_DESC_CALL => 2,
         R_386_NONE => 0,
         _ => 4,
     }
@@ -235,6 +275,7 @@ mod tests {
             tls_base: 0,
             got: 0,
             got_slot: None,
+            relax_desc: false,
         }
     }
 

@@ -247,6 +247,10 @@ pub struct PeOptions {
     pub separate_debug_directory: bool,
     /// `/BUILD-ID`: a CodeView record even without a PDB.
     pub build_id: bool,
+    /// The record's GUID, when GNU `--build-id=0x<hex>` or `uuid` fixes it.
+    pub build_id_guid: Option<[u8; 16]>,
+    /// GNU ld's: the debug directory in its own `.buildid` section.
+    pub gnu_debug_directory: bool,
     /// lld-link's `/DEBUG:DWARF`: a CodeView record of zeros, without a PDB.
     pub debug_record: bool,
     /// lld-link: a DLL's entry point (`_DllMainCRTStartup` by default) must
@@ -260,6 +264,12 @@ pub struct PeOptions {
     pub safe_seh: bool,
     /// A COFF symbol table at the end of the image, as GNU ld writes one.
     pub coff_symbols: bool,
+    /// GNU `-x`: that table without the inputs' local symbols.
+    pub discard_local_symbols: bool,
+    /// GNU `--retain-symbols-file`: the only names that table lists.
+    pub retain_symbols: Option<Vec<Vec<u8>>>,
+    /// GNU `-N`: `.text` writable.
+    pub writable_text: bool,
     /// Define GNU ld's PE script and emulation symbols (see
     /// `bald_pe_gnu_symbols`).
     pub gnu_symbols: bool,
@@ -281,6 +291,9 @@ pub struct PeOptions {
     pub image_base: u64,
     pub subsystem: u16,
     pub entry: String,
+    /// GNU ld's: an executable without its entry symbol starts at `.text`,
+    /// with a warning (`true`) when `-e` named the symbol.
+    pub entry_fallback: Option<bool>,
     pub machine: u16,
     pub file_alignment: u32,
     pub section_alignment: u32,
@@ -353,12 +366,17 @@ impl Default for PeOptions {
             order: Vec::new(),
             separate_debug_directory: false,
             build_id: false,
+            build_id_guid: None,
+            gnu_debug_directory: false,
             debug_record: false,
             require_entry: false,
             call_graph_profile_sort: true,
             call_graph_order: Vec::new(),
             safe_seh: false,
             coff_symbols: false,
+            discard_local_symbols: false,
+            retain_symbols: None,
+            writable_text: false,
             gnu_symbols: false,
             no_seh: false,
             guard_cf: false,
@@ -375,6 +393,7 @@ impl Default for PeOptions {
             image_base: 0x1_4000_0000,
             subsystem: SUBSYSTEM_CONSOLE,
             entry: "mainCRTStartup".into(),
+            entry_fallback: None,
             machine: IMAGE_FILE_MACHINE_AMD64,
             file_alignment: DEFAULT_FILE_ALIGN,
             section_alignment: DEFAULT_SECT_ALIGN,

@@ -451,7 +451,7 @@ pub fn prepare<'link>(
     bin: Bin<'link>,
     shape: DynShape,
     opts: SectionOptions<'_>,
-    deletions: &Deletions,
+    (deletions, folded): (&Deletions, &bald_folded_sections::FoldedSections),
 ) -> Result<Prepared<'link>> {
     let SectionOptions {
         arch,
@@ -547,7 +547,7 @@ pub fn prepare<'link>(
         files,
         &placements,
         &mut outsecs,
-        deletions,
+        (deletions, folded),
         &script_plans,
     )?;
 

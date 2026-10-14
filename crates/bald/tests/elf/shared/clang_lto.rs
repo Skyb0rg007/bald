@@ -366,6 +366,66 @@ fn library_calls_lto_adds_bind_to_shared_libraries_like_ir_references_do_not() {
 }
 
 #[test]
+fn library_calls_lto_adds_bind_to_as_needed_shared_libraries() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+    // Codegen lowers the 128-bit division to a __divti3 call. As in lld,
+    // that reference binds to libgcc_s.so, linked --as-needed, rather than
+    // extracting an earlier archive's __divti3, whose COMDAT copy of
+    // bump()::cnt loses to the LTO object's internalized one.
+    let t = TestDir::new();
+    let bdir = bald_as_ld(&t);
+    std::fs::write(
+        t.path("uniq.h"),
+        "inline int bump() { static int cnt; return ++cnt; }\n",
+    )
+    .unwrap();
+    let include = format!("-I{}", t.dir.path().display());
+    let main = compile_with(
+        &t,
+        "clang",
+        &["-O2", "-flto", "-xc++", &include],
+        "main.cc",
+        "#include \"uniq.h\"\nvolatile long long lo = 21, d = 7;\n\
+         int main() { bump(); __int128 a = lo, b = d; return a / b == 3 ? 0 : 1; }\n",
+    );
+    let util = compile_with(
+        &t,
+        "clang",
+        &["-O2", "-xc++", &include],
+        "util.cc",
+        "#include \"uniq.h\"\nextern \"C\" __int128 __divti3(__int128 a, __int128 b) \
+         { return (long long)a / (long long)b + bump(); }\n",
+    );
+    output_ok(
+        Command::new("ar")
+            .arg("crs")
+            .arg(t.path("libutil.a"))
+            .arg(&util),
+        "ar",
+    );
+    let exe = t.path("divti3.out");
+    output_ok(
+        with_bald("clang", &t)
+            .arg(format!("-fuse-ld={}", bdir.join("ld").display()))
+            .args(["-O2", "-flto", "-o"])
+            .arg(&exe)
+            .arg(&main)
+            .arg(t.path("libutil.a"))
+            .args(["-Wl,--as-needed", "-lgcc_s", "-Wl,--no-as-needed"]),
+        "clang LTO link",
+    );
+    assert_eq!(Command::new(&exe).status().unwrap().code(), Some(0));
+    assert!(readelf_stdout(&["-d", "-W"], &exe).contains("[libgcc_s.so.1]"));
+}
+
+#[test]
 fn lto_objects_take_the_first_ir_files_place_in_constructor_order() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
@@ -430,4 +490,152 @@ fn lto_objects_take_the_first_ir_files_place_in_constructor_order() {
             "{name}"
         );
     }
+}
+
+/// Compile `source` with clang `flags` to an object named after `name`.
+fn clang_object(t: &TestDir, name: &str, source: &str, flags: &[&str]) -> PathBuf {
+    let src = t.path(&format!("{name}.c"));
+    let obj = t.path(&format!("{name}.o"));
+    std::fs::write(&src, source).unwrap();
+    output_ok(
+        Command::new("clang")
+            .args(flags)
+            .arg("-c")
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj),
+        &format!("clang {name}"),
+    );
+    obj
+}
+
+#[test]
+fn bitcode_only_links_take_elf_from_the_emulation_or_ld_lld() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+    // Nothing but bitcode names a format, yet `-m elf_x86_64` (what clang
+    // passes) and the name ld.lld both say ELF, as they do to ld.lld.
+    let t = TestDir::new();
+    let one = clang_object(
+        &t,
+        "one",
+        "int two(void); int one(void){return two();}",
+        &["-flto"],
+    );
+    let two = clang_object(&t, "two", "int two(void){return 2;}", &["-flto"]);
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    for (name, program, extra) in [
+        ("emulation", bald_executable(), &["-m", "elf_x86_64"][..]),
+        ("ld-lld", lld.clone(), &[][..]),
+    ] {
+        let out = t.path(&format!("{name}.o"));
+        output_ok(
+            Command::new(&program)
+                .args(extra)
+                .arg("-r")
+                .arg(&one)
+                .arg(&two)
+                .arg("-o")
+                .arg(&out),
+            name,
+        );
+        let symbols = readelf_stdout(&["-sW"], &out);
+        assert!(
+            symbols
+                .lines()
+                .any(|line| line.contains("FUNC") && line.ends_with(" one")),
+            "{name}: {symbols}"
+        );
+    }
+}
+
+#[test]
+fn foreign_target_bitcode_is_refused_before_codegen() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+    // ld.lld refuses bitcode for another target up front. Compiled first,
+    // riscv64 ends LLVM in a fatal error, and both leave LLVM's temporary
+    // object behind.
+    let t = TestDir::new();
+    let main = clang_object(&t, "main", "int f(void); int main(void){return f();}", &[]);
+    let temporaries = t.path("tmp");
+    std::fs::create_dir(&temporaries).unwrap();
+    for target in ["aarch64-linux-gnu", "riscv64-linux-gnu"] {
+        let foreign = clang_object(
+            &t,
+            target,
+            "int f(void){return 1;}",
+            &["-flto", &format!("--target={target}")],
+        );
+        let output = Command::new(bald_executable())
+            .env("TMPDIR", &temporaries)
+            .arg(&main)
+            .arg(&foreign)
+            .arg("-o")
+            .arg(t.path("foreign.out"))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{target}: linked");
+        assert!(
+            stderr.contains(&format!("{target}.o: LLVM bitcode for "))
+                && stderr.contains("is incompatible with"),
+            "{target}: {stderr}"
+        );
+        let left: Vec<_> = std::fs::read_dir(&temporaries)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert!(left.is_empty(), "{target}: left {left:?}");
+    }
+}
+
+#[test]
+fn gcc_ir_offered_to_llvmgold_names_the_plugin_it_needs() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+    // clang hands bald LLVMgold, which declines GCC's IR: the error names
+    // what would compile it, not a missing LTO capability.
+    let t = TestDir::new();
+    let gcc_ir = compile_with(
+        &t,
+        "gcc",
+        &["-flto"],
+        "gcc-ir.c",
+        "int main(void){return 0;}\n",
+    );
+    let output = Command::new("clang")
+        .arg(format!("--ld-path={}", bald_executable().display()))
+        .arg("-flto")
+        .arg(&gcc_ir)
+        .arg("-o")
+        .arg(t.path("gcc-ir.out"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("liblto_plugin") && !stderr.contains("does not run LTO"),
+        "{stderr}"
+    );
 }

@@ -194,7 +194,8 @@ pub fn record(
     let guid_offset = prepared
         .debug_plan
         .as_ref()
-        .filter(|d| d.record_size != 0)
+        // A GUID `--build-id` fixed stays as it is across relinks.
+        .filter(|d| d.record_size != 0 && options.build_id_guid.is_none())
         .map(|d| prepared.outsecs[d.out.index()].file_off + d.record_off + 4);
     put(&mut out, guid_offset.map_or(usize::MAX, |n| n as usize));
     if let Some(at) = guid_offset {

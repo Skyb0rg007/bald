@@ -983,6 +983,142 @@ int main(void) {
     assert_eq!(run(&exe).status.code(), Some(0));
 }
 
+/// TLS descriptors (`-mtls-dialect=gnu2`), as GNU ld and lld link them: an
+/// executable relaxes its own thread-local's sequence to local-exec, which
+/// must reach the variable local-exec code does, and an import's to
+/// initial-exec, through a slot the loader fills with R_386_TLS_TPOFF; a
+/// library keeps an R_386_TLS_DESC whose argument, the offset of a
+/// thread-local of its own, is the descriptor's second word.
+#[test]
+fn i386_tls_descriptors_relax_in_executables_and_stay_in_libraries() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let mut t = T::new();
+    let desc = t.path("desc.c");
+    std::fs::write(
+        &desc,
+        "extern __thread int x;\nint *desc_addr(void) { return &x; }\n",
+    )
+    .unwrap();
+    let flags = [
+        "-O1",
+        "-fPIC",
+        "-mtls-dialect=gnu2",
+        "-ffreestanding",
+        "-fno-asynchronous-unwind-tables",
+        "-fno-stack-protector",
+    ];
+    let desc_obj = t.path("desc.o");
+    object32(&desc, &desc_obj, &flags);
+    t.objects.push(desc_obj.clone());
+    // The thread pointer at the end of a block of `area`, with the
+    // self-pointer `%gs:0` reads, in the GDT entry %gs selects.
+    t.cc(
+        "main.c",
+        "struct user_desc { unsigned entry, base, limit, flags; };\n\
+         __thread int pad[3], x;\n\
+         int *desc_addr(void);\n\
+         static char area[256] __attribute__((aligned(64)));\n\
+         void _start(void) {\n\
+           void *tp = area + 192;\n\
+           *(void **)tp = tp;\n\
+           struct user_desc d = { -1u, (unsigned)tp, 0xfffff, 0x51 };\n\
+           int r;\n\
+           __asm__ volatile(\"int $0x80\" : \"=a\"(r) : \"a\"(243), \"b\"(&d) : \"memory\");\n\
+           int ok = r == 0;\n\
+           if (ok) {\n\
+             unsigned short sel = d.entry * 8 + 3;\n\
+             __asm__ volatile(\"movw %0, %%gs\" :: \"r\"(sel));\n\
+             x = 7;\n\
+             int *p = desc_addr();\n\
+             ok = p == &x && *p == 7 && (char *)p < (char *)tp;\n\
+           }\n\
+           __asm__ volatile(\"int $0x80\" :: \"a\"(1), \"b\"(ok ? 0 : 1));\n\
+           for (;;);\n\
+         }\n",
+        false,
+    );
+    let exe = t.link_ok("le", &["-static"]);
+    assert_eq!(run(&exe).status.code(), Some(0));
+
+    // A library defining `x` (in `.tbss`, after 12 bytes of `.tdata`, so
+    // its offset is not 0) keeps its descriptor, the argument in the second
+    // word.
+    let def = t.path("def.c");
+    std::fs::write(
+        &def,
+        "__attribute__((visibility(\"hidden\"))) __thread int pad[3] = {1, 2, 3};\n\
+         __attribute__((visibility(\"hidden\"))) __thread int x;\n\
+         int *desc_addr(void) { return &x; }\n",
+    )
+    .unwrap();
+    let def_obj = t.path("def.o");
+    object32(
+        &def,
+        &def_obj,
+        &[&flags[..], &["-ftls-model=global-dynamic"]].concat(),
+    );
+    let library = t.path("libdesc.so");
+    let bald = |args: &[&str], out: &Path, inputs: &[&Path]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "elf_i386"])
+            .args(args)
+            .arg("-o")
+            .arg(out)
+            .args(inputs)
+            .output()
+            .expect("run bald");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    bald(&["-shared"], &library, &[&def_obj]);
+    let records = readelf_clean(&["-rW"], &library);
+    let descriptor = records
+        .lines()
+        .find(|line| line.contains("R_386_TLS_DESC"))
+        .unwrap_or_else(|| panic!("no R_386_TLS_DESC:\n{records}"));
+    let slot = u64::from_str_radix(descriptor.split_whitespace().next().unwrap(), 16).unwrap();
+    assert_eq!(
+        read_at_va(&library, slot + 4, 4),
+        12u32.to_le_bytes(),
+        "{records}"
+    );
+
+    // An executable importing `x` from a library loads its TP offset.
+    let import = t.path("import.c");
+    std::fs::write(&import, "__thread int x;\n").unwrap();
+    let import_obj = t.path("import.o");
+    object32(&import, &import_obj, &["-fPIC"]);
+    let provider = t.path("libx.so");
+    bald(
+        &["-shared", "-soname", "libx.so"],
+        &provider,
+        &[&import_obj],
+    );
+    let exe = t.path("ie");
+    bald(&["-e", "desc_addr"], &exe, &[&desc_obj, &provider]);
+    let records = readelf_clean(&["-rW"], &exe);
+    assert!(
+        records.contains("R_386_TLS_TPOFF") && !records.contains("R_386_TLS_DESC"),
+        "{records}"
+    );
+    let code = Command::new("objdump")
+        .arg("-d")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    let code = String::from_utf8_lossy(&code.stdout);
+    assert!(
+        code.contains("xchg   %ax,%ax") && !code.contains("call   *(%eax)"),
+        "{code}"
+    );
+}
+
 /// With enough merged strings the applier takes its merge-first loop; its
 /// shortcuts are x86-64 type numbers, and R_386_32 must not be applied as an
 /// eight-byte R_X86_64_64 over the word after it.
@@ -2033,6 +2169,46 @@ fn i386_gotoff_references_to_ifuncs_agree_with_data_or_are_refused() {
                 && stderr.contains("R_386_GOTOFF against STT_GNU_IFUNC symbol `ifn`"),
             "{kind}: {stderr}"
         );
+    }
+}
+
+/// A PC-relative reference to the image's own IFUNC can likewise only be
+/// its `.iplt` stub, while a PIC image's data words take the resolver's
+/// answer: refused there, as by GNU ld, for every width.
+#[test]
+fn i386_pc_relative_references_to_ifuncs_are_refused_in_pic() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    for (rtype, word) in [
+        ("R_386_PC32", ".long"),
+        ("R_386_PC16", ".word"),
+        ("R_386_PC8", ".byte"),
+    ] {
+        let mut t = T::new();
+        t.cc(
+            "ifunc.s",
+            &format!(
+                ".text\n.globl _start\n_start: ret\n\
+                 .globl ifn\n.hidden ifn\n.type ifn, @gnu_indirect_function\nifn: ret\n\
+                 .data\n.long ifn\n{word} ifn - .\n"
+            ),
+            true,
+        );
+        // A narrower field cannot reach `.iplt` from `.data` at all.
+        if word == ".long" {
+            t.link_ok("fixed", &["-static"]);
+        }
+        for kind in ["-pie", "-shared"] {
+            let (_, out) = t.link("pic", &[kind]);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success()
+                    && stderr.contains(&format!("{rtype} against STT_GNU_IFUNC symbol `ifn`")),
+                "{kind}: {stderr}"
+            );
+        }
     }
 }
 

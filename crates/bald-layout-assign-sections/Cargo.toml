@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-folded-sections = { path = "../bald-folded-sections" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-layout-script-input-order = { path = "../bald-layout-script-input-order" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }

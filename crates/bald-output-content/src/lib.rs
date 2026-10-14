@@ -73,7 +73,11 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 veneers: &layout.relocations.veneers,
                 patches: &layout.relocations.erratum_patches,
                 arch: layout.target.arch,
-                arm_pre_v7: layout.target.arm_cpu_arch < 10,
+                arm_thunks: bald_elf_arm::branch::ThunkStyle::new(
+                    layout.target.arm_cpu_arch,
+                    layout.target.arm_m_profile,
+                    layout.image.pie || layout.dynamic.shared,
+                ),
             },
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {

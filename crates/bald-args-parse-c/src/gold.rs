@@ -75,11 +75,15 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--warn-drop-version"
         | "--no-enum-size-warning"
         | "--no-wchar-size-warning"
-        | "--debug"
         | "-p"
         | "-no-pipeline-knowledge"
         | "--ctors-in-init-array" => {}
-        s if s.starts_with("--debug=") || s.starts_with("-fuse-ld") => {}
+        // gold's debug-output selection, and the compiler driver's linker
+        // choice: each takes a value, which is not an input file.
+        "--debug" | "-fuse-ld" => {
+            next(arg)?;
+        }
+        s if s.starts_with("--debug=") || s.starts_with("-fuse-ld=") => {}
         // gold's incremental linking is a different design from bald's
         // (which relinks and patches in place), and its options name
         // states bald has no way to honour.

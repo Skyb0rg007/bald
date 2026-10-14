@@ -52,7 +52,7 @@ pub fn anchor_atoms(
             }) else {
                 continue;
             };
-            let align = 1u64 << atom.align_pow2.min(16);
+            let align = 1u64 << atom.align_pow2;
             let found = (symbols_by_atom[object_index][atom_index].iter()).find_map(|&index| {
                 let symbol = &object.symbols[index];
                 if !symbol.is_ext() {
@@ -203,7 +203,7 @@ pub fn claim_old_selves(
         let (Some(out), true) = (out, live[atom_index] && !skipped(atom)) else {
             continue;
         };
-        let (size, align) = (atom.size, 1u64 << atom.align_pow2.min(16));
+        let (size, align) = (atom.size, 1u64 << atom.align_pow2);
         let claim = anchors
             .get(&(object_index, atom_index))
             .copied()

@@ -200,6 +200,8 @@ fn add_debug_section(
     }
     let name: &'static [u8] = if opts.separate_debug_directory {
         b".cvinfo"
+    } else if opts.gnu_debug_directory {
+        b".buildid"
     } else {
         b".rdata"
     };
@@ -233,7 +235,8 @@ fn add_debug_section(
     output.align = output.align.max(4);
     output.size = cet_off.map_or(record_off + u64::from(record_size), |off| off + 4);
     output.has_raw = true;
-    let (guid, object_digests) = codeview_guid_and_digests(objects, imports);
+    let (hashed, object_digests) = codeview_guid_and_digests(objects, imports);
+    let guid = opts.build_id_guid.unwrap_or(hashed);
     Ok(Some(DebugPlan {
         directory_size,
         cet_off,
@@ -308,7 +311,7 @@ fn add_output_section(
 fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
     let order_key = |name: &[u8]| match name {
         b".text" => 0,
-        b".rdata" | b".edata" | b".cvinfo" => 1,
+        b".rdata" | b".edata" | b".cvinfo" | b".buildid" => 1,
         b".pdata" | b".xdata" => 2,
         b".bss" => 4,
         name if name.starts_with(b".debug_") => 5,

@@ -42,6 +42,7 @@ pub fn finish<'link>(
     let LinkRequest {
         output,
         output_transaction,
+        entry: requested_entry,
         shared: dll,
         mut image_base,
         allow_multiple_definition,
@@ -53,6 +54,10 @@ pub fn finish<'link>(
         strip_debug,
         strip_all,
         inputs,
+        gnu_build_id,
+        discard_locals,
+        retain_symbols,
+        omagic,
         ..
     } = request;
     let LoadedInputs {
@@ -231,6 +236,7 @@ pub fn finish<'link>(
             Vec::new()
         },
         entry,
+        entry_fallback: (!pe_args.lld_link).then_some(requested_entry != "_start"),
         dll,
         dll_name,
         subsystem,
@@ -291,7 +297,10 @@ pub fn finish<'link>(
         force_multiple: pe_args.force_multiple,
         order: pe_args.order.clone(),
         separate_debug_directory: pe_args.no_dbg_dir_merge,
-        build_id: pe_args.build_id,
+        // GNU ld's `--build-id` writes the record lld-link's /BUILD-ID does.
+        build_id: pe_args.build_id || (!pe_args.lld_link && gnu_build_id.is_some()),
+        build_id_guid: gnu_build_id.flatten().filter(|_| !pe_args.lld_link),
+        gnu_debug_directory: !pe_args.lld_link,
         debug_record: pe_args.lld_link && pe_args.debug_directory,
         require_entry: pe_args.lld_link && !pe_args.no_entry,
         call_graph_profile_sort: pe_args.call_graph_profile_sort,
@@ -306,6 +315,11 @@ pub fn finish<'link>(
         } else {
             !strip_all
         },
+        discard_local_symbols: !pe_args.lld_link && discard_locals,
+        retain_symbols: retain_symbols
+            .filter(|_| !pe_args.lld_link)
+            .map(<[_]>::to_vec),
+        writable_text: !pe_args.lld_link && omagic,
         no_seh: i386 && pe_args.no_seh,
         guard_longjmp: pe_args.guard_longjmp,
         guard_ehcont: pe_args.guard_ehcont,

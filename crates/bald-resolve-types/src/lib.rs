@@ -15,7 +15,7 @@
 
 use rustc_hash::FxHashMap;
 
-use bald_elf_types::STT_NOTYPE;
+use bald_elf_types::{STB_GLOBAL, STB_WEAK, STT_NOTYPE};
 use bald_input_name::NameHashKeys;
 use bald_input_types::{DsoId, FileId, GlobalId, InputSymbolId, SymbolValue};
 
@@ -270,6 +270,17 @@ impl<'link> Global<'link> {
     /// ELF visibility after merging every declaration and definition.
     pub fn visibility(&self) -> u8 {
         self.visibility
+    }
+
+    /// The `st_info` this global writes for its defining symbol's: a
+    /// `--defsym` alias of a weak definition, the one strong global a weak
+    /// symbol defines, is GLOBAL, as in GNU ld and lld.
+    pub fn defined_info(&self, st_info: u8) -> u8 {
+        if self.rank == RANK_STRONG && st_info >> 4 == STB_WEAK {
+            (STB_GLOBAL << 4) | (st_info & 0xf)
+        } else {
+            st_info
+        }
     }
 }
 

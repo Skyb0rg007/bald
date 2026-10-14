@@ -226,6 +226,23 @@ pub fn scan_elf_member<'link>(
     scan_member_impl(storage, name, data, false)
 }
 
+/// Whether an LTO input has no machine code to link without a plugin: LLVM
+/// bitcode, or a GCC object carrying the `__gnu_lto_slim` marker. A fat GCC
+/// object has both its IR and ordinary sections.
+pub fn is_slim_lto<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u8]) -> bool {
+    is_bitcode(data)
+        || scan_elf_member(storage, name, data).is_ok_and(|scan| {
+            scan.symbols.iter().any(|symbol| {
+                let (LazySym::StrongUndef(name)
+                | LazySym::WeakUndef(name)
+                | LazySym::Def(name)
+                | LazySym::StrongDef(name)
+                | LazySym::Common(name)) = *symbol;
+                name == b"__gnu_lto_slim"
+            })
+        })
+}
+
 #[inline(always)]
 fn checked_elf64_view<'a>(name: &str, data: &'a [u8]) -> Result<Elf64View<'a>> {
     // Every typed parser ID is backed by u32. Once the whole object fits

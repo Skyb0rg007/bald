@@ -20,6 +20,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
+bald-resolve-defsym = { path = "../bald-resolve-defsym" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-resolve-symver = { path = "../bald-resolve-symver" }
 bald-resolve-tls = { path = "../bald-resolve-tls" }

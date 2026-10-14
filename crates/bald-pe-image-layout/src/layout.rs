@@ -187,6 +187,31 @@ pub fn append_base_relocations(
     })
 }
 
+/// GNU ld's entry for an executable whose entry symbol is undefined: the
+/// start of `.text`, with a warning when `-e` named the symbol. Otherwise
+/// (`entry_fallback` unset, lld-link) it is an error.
+pub fn fallback_entry(
+    prepared: &Prepared<'_>,
+    opts: &bald_pe_write_plan::PeOptions,
+    warnings: &mut Vec<String>,
+) -> Result<u64> {
+    let Some(warn) = opts.entry_fallback else {
+        bail!("undefined entry symbol `{}`", opts.entry);
+    };
+    let text = (prepared.outsecs.iter()).find(|section| section.name == b".text");
+    let rva = text.map_or(0, |section| section.rva);
+    if warn {
+        let i386 = opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+        warnings.push(format!(
+            "cannot find entry symbol {}; defaulting to {:0width$x}",
+            opts.entry,
+            opts.image_base + rva,
+            width = if i386 { 8 } else { 16 }
+        ));
+    }
+    Ok(rva)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

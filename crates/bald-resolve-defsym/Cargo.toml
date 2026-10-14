@@ -1,0 +1,13 @@
+[package]
+name = "bald-resolve-defsym"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-name = { path = "../bald-input-name" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

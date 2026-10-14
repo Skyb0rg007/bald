@@ -718,6 +718,33 @@ void _start(void) {{ exit(twin_a(5) + twin_b(6)); }}"
     assert_eq!(a[0], a[1], "--emit-relocs: twins not folded to one address");
 }
 
+/// --emit-relocs describes each byte of the output once: a folded copy's
+/// relocations would repeat the representative's at its offsets, so they
+/// are dropped, as lld drops them.
+#[test]
+fn icf_emits_relocations_of_the_kept_copy_only() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "twins.s",
+        ".section .text.f1,\"ax\",@progbits\n.globl f1\nf1: movabs $x, %rax\nret\n\
+         .section .text.f2,\"ax\",@progbits\n.globl f2\nf2: movabs $x, %rax\nret\n\
+         .text\n.globl _start\n_start: call f1\ncall f2\n\
+         mov $60, %eax\nxor %edi, %edi\nsyscall\n\
+         .data\n.globl x\nx: .quad 0\n",
+        &[],
+    );
+    let exe = t.link_ok(&["--icf=all", "--emit-relocs"]);
+    assert_eq!(run(&exe).status.code(), Some(0));
+    let a = sym_addrs(&exe, &["f1", "f2"]);
+    assert_eq!(a[0], a[1], "twins not folded");
+    let relocs = readelf_stdout(&["-r", "-W"], &exe);
+    assert_eq!(relocs.matches("R_X86_64_64").count(), 1, "{relocs}");
+    assert!(relocs.contains("contains 3 entries"), "{relocs}");
+}
+
 #[test]
 fn icf_refinement_keeps_structural_seeds_in_recursive_classes() {
     if !x86_64_host() {

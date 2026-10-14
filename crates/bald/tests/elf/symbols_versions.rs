@@ -1825,3 +1825,232 @@ fn default_version_satisfies_a_shared_library_reference() {
     );
     assert_eq!(run(&exe).status.code(), Some(2));
 }
+
+/// An object read after an archive extracts nothing for a name a member
+/// extracted earlier already defines: GNU ld has passed the archive, and in
+/// lld the definition is there before the object. Its reference does not
+/// pull the name's first provider in beside it, and its common symbol does
+/// not pull in a member defining the name.
+#[test]
+fn object_after_an_archive_extracts_nothing_for_names_already_defined() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    const EXIT: &str = " mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    let link = |main: &str, members: &[&str], late: &str, late_first: bool| {
+        let mut t = TestDir::new();
+        t.compile(
+            "main.s",
+            &format!(".text\n.globl _start\n_start:\n{main}{EXIT}"),
+            &[],
+        );
+        let members: Vec<PathBuf> = members
+            .iter()
+            .enumerate()
+            .map(|(index, source)| t.obj(&format!("m{index}.s"), source, &[]))
+            .collect();
+        let members: Vec<&Path> = members.iter().map(PathBuf::as_path).collect();
+        if late_first {
+            t.compile("late.s", late, &[]);
+            t.archive("lib.a", &members, "rcs");
+        } else {
+            t.archive("lib.a", &members, "rcs");
+            t.compile("late.s", late, &[]);
+        }
+        let (exe, out) = t.link(&["-static"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        run(&exe).status.code()
+    };
+    // main pulls in the second member for `a`, which defines q too; late's
+    // q binds to it rather than also extracting the first member.
+    let q = |value: u8| format!(".text\n.globl q\nq:\n mov ${value}, %eax\n ret\n");
+    let second = format!("{}.globl a\na:\n xor %eax, %eax\n ret\n", q(2));
+    let late_q = ".text\n.globl g\ng:\n jmp q\n";
+    assert_eq!(
+        link(" call a\n call g\n", &[&q(1), &second], late_q, false),
+        Some(2)
+    );
+    // late's common c follows the archive: the member defining c stays out.
+    let data_c = ".data\n.globl c\nc:\n .long 5\n";
+    let late_c = ".text\n.comm c,4,4\n.globl get\nget:\n mov c(%rip), %eax\n ret\n";
+    assert_eq!(link(" call get\n", &[data_c], late_c, false), Some(0));
+    // Before the archive, GNU ld still takes the member's real definition.
+    assert_eq!(link(" call get\n", &[data_c], late_c, true), Some(5));
+}
+
+/// An object's own default version `foo@@V2` defines plain `foo` before an
+/// archive is read, as in GNU ld and lld: the object's reference to `foo`
+/// binds to it and does not pull in an archive member defining `foo`, which
+/// would collide with it.
+#[test]
+fn own_default_version_keeps_an_archive_definition_out() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".text\n.globl foo_v2\nfoo_v2:\n mov $2, %eax\n ret\n.symver foo_v2, foo@@V2\n\
+         .globl call\ncall:\n jmp foo@PLT\n",
+        &[],
+    );
+    let member = t.obj(
+        "m.s",
+        ".text\n.globl foo\nfoo:\n mov $9, %eax\n ret\n.data\n.globl marker\nmarker:\n .long 1\n",
+        &[],
+    );
+    t.archive("lib.a", &[&member], "rcs");
+    let script = t.path("v.vs");
+    std::fs::write(&script, "V2 { global: *; };\n").unwrap();
+    let script = format!("--version-script={}", script.display());
+    let (library, out) = t.link(&["-shared", &script]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
+    assert!(dynsyms.contains("foo@@V2"), "{dynsyms}");
+    assert!(!dynsyms.contains("marker"), "{dynsyms}");
+}
+
+/// `foo@@V` is plain `foo` wherever an object names it: it beats a COMMON
+/// `foo` as a strong definition does, a hidden reference to `foo` hides
+/// it, and only a `--defsym foo=...` takes plain `foo` from it, as in GNU
+/// ld and lld.
+#[test]
+fn default_version_unifies_with_common_hidden_and_defsym_names() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    const EXIT: &str = " mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    let mut t = TestDir::new();
+    let script = t.path("v.map");
+    std::fs::write(&script, "V2 { global: foo; g; };\n").unwrap();
+    let script = format!("--version-script={}", script.display());
+    t.compile(
+        "main.s",
+        &format!(".text\n.globl _start\n_start:\n mov foo(%rip), %eax\n{EXIT}.comm foo,4,4\n"),
+        &[],
+    );
+    t.compile(
+        "v.s",
+        ".data\n.globl foo_v2\nfoo_v2:\n .long 5\n.symver foo_v2,foo@@V2\n",
+        &[],
+    );
+    let exe = t.link_ok(&[&script, "-static"]);
+    assert_eq!(run(&exe).status.code(), Some(5));
+
+    let mut t = TestDir::new();
+    t.compile(
+        "g.s",
+        ".text\n.hidden foo\n.globl g\ng:\n lea foo(%rip), %rax\n ret\n",
+        &[],
+    );
+    t.compile(
+        "v.s",
+        ".text\n.globl foo_v2\nfoo_v2:\n ret\n.symver foo_v2,foo@@V2\n",
+        &[],
+    );
+    let library = t.link_ok(&[&script, "-shared"]);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
+    assert!(!dynsyms.contains(" foo@"), "{dynsyms}");
+
+    let mut t = TestDir::new();
+    t.compile(
+        "main.s",
+        &format!(
+            ".text\n.globl _start\n_start:\n call foo\n{EXIT}\
+             .globl foo_v2\nfoo_v2:\n mov $2, %eax\n ret\n.symver foo_v2,foo@@V2\n\
+             .globl bar\nbar:\n mov $3, %eax\n ret\n"
+        ),
+        &[],
+    );
+    let exe = t.link_ok(&[&script, "-static", "--defsym=foo=bar"]);
+    assert_eq!(run(&exe).status.code(), Some(3));
+    let library = t.link_ok(&[&script, "-shared", "--defsym=foo=bar"]);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
+    assert_eq!(dynsyms.matches(" foo@@V2").count(), 1, "{dynsyms}");
+}
+
+/// A `--defsym` alias of a COMMON is the COMMON's one slot, not a second
+/// one, and an alias of a weak definition is GLOBAL, as in GNU ld and lld.
+#[test]
+fn defsym_alias_shares_a_common_and_is_global() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n lea q0(%rip), %rax\n lea q2(%rip), %rcx\n \
+         xor %edi, %edi\n cmp %rax, %rcx\n sete %dil\n mov $60, %eax\n syscall\n\
+         .comm q0,4,4\n.weak f0\n.type f0,@function\nf0:\n ret\n",
+        &[],
+    );
+    let exe = t.link_ok(&["-static", "--defsym=q2=q0", "--defsym=f2=f0"]);
+    assert_eq!(run(&exe).status.code(), Some(1));
+    let symbols = readelf_stdout(&["-sW"], &exe);
+    let f2 = symbols
+        .lines()
+        .find(|line| line.ends_with(" f2"))
+        .unwrap_or_else(|| panic!("{symbols}"));
+    assert!(f2.contains(" FUNC    GLOBAL "), "{symbols}");
+}
+
+/// A shared library exports a `--defsym` alias of a symbol the linker
+/// makes, as GNU ld and lld do, so a program can use it; `-r` makes no such
+/// symbols, so there an alias of one is refused rather than left undefined.
+#[test]
+fn defsym_alias_of_a_linker_made_symbol_is_exported() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let interpreter = "/lib64/ld-linux-x86-64.so.2";
+    if !Path::new(interpreter).exists() {
+        eprintln!("skipping: x86-64 ELF interpreter not available");
+        return;
+    }
+    let mut lib = TestDir::new();
+    lib.compile(
+        "l.s",
+        ".text\n.globl g\ng:\n ret\n.section foo,\"aw\"\n.quad 1, 2\n",
+        &[],
+    );
+    for target in ["__start_foo", "_end"] {
+        let library = lib.link_ok(&["-shared", &format!("--defsym=a={target}")]);
+        let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
+        assert!(
+            dynsyms.lines().any(|line| line.ends_with(" a")),
+            "{target}: {dynsyms}"
+        );
+    }
+    let library = lib.link_ok(&["-shared", "--defsym=a=__start_foo"]);
+    let library = library.display().to_string();
+    let mut t = TestDir::new();
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n mov a@GOTPCREL(%rip), %rax\n xor %edi, %edi\n \
+         test %rax, %rax\n setne %dil\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let exe = t.link_ok(&["-dynamic-linker", interpreter, &library]);
+    assert_eq!(run(&exe).status.code(), Some(1));
+
+    let (_, out) = t.link(&["-r", "--defsym=a=_end"]);
+    assert!(!out.status.success(), "-r left an alias of _end undefined");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("_end"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

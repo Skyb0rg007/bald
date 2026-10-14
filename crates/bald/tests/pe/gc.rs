@@ -1,6 +1,7 @@
 //! PE COMDAT reachability and its interaction with debug/import metadata.
 use bald_test_support_pe::pe::{
-    P, assert_windows_exit, bald, has, lld_link, readobj, run, run_err, tools,
+    P, assert_windows_exit, bald, bald_as_lld_link, has, lld_link, readobj, run, run_err, stderr,
+    tools,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -255,4 +256,45 @@ fn collected_comdat_still_duplicates_a_regular_definition() {
             );
         }
     }
+}
+
+/// lld-link resolves symbols before /OPT:REF collects anything, so a
+/// symbol only a collected COMDAT refers to must still be defined (here, or
+/// by another collected COMDAT); `/FORCE:UNRESOLVED` makes it a warning.
+#[test]
+fn collected_comdat_references_must_resolve() {
+    if !tools() {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let missing = t.cc(
+        "missing.c",
+        "extern int missing(void);\n\
+         __declspec(selectany) int (*ptr)(void) = missing;\n\
+         int mainCRTStartup(void) { return 0; }\n",
+    );
+    let between = t.cc(
+        "between.c",
+        "__declspec(selectany) int value = 1;\n\
+         __declspec(selectany) int *ref = &value;\n\
+         int mainCRTStartup(void) { return 0; }\n",
+    );
+    let link = |object: &Path, flags: &[&str]| {
+        bald_as_lld_link(t.dir.path())
+            .args(["/entry:mainCRTStartup", "/subsystem:console"])
+            .arg(format!("/out:{}", t.path("c.exe").display()))
+            .args(flags)
+            .arg(object)
+            .output()
+            .unwrap()
+    };
+    let output = link(&missing, &[]);
+    assert!(!output.status.success(), "an undefined reference linked");
+    assert!(stderr(&output).contains("undefined symbol `missing`"));
+    let output = link(&missing, &["/force:unresolved"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stderr(&output).contains("warning: undefined symbol `missing`"));
+    let output = link(&between, &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
 }

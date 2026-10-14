@@ -4,11 +4,16 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
-use bald_test_support_base::elf_libc::{build_id_of, glibc_static_available, link_via_gcc};
+use bald_test_support_base::elf_libc::{
+    bald_as_ld, build_id_of, glibc_static_available, link_via_gcc,
+};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_fixtures::{PLAIN, START_EXIT_STATIC_VALUE, TLS_SETUP};
 use bald_test_support_elf::elf_harness::{driver, plain_with, readelf_ok, write_file, x86_64_host};
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// Where addr2line places the `T` symbol `name`.
 fn addr2line(exe: &Path, name: &str) -> String {
@@ -839,6 +844,99 @@ void _start(void) { exit(f()); }
     assert_eq!(run(&exe).status.code(), Some(42));
 }
 
+/// Compile `source` with `cc -flto -ffat-lto-objects` plus `flags`, or
+/// `None` when the compiler cannot write fat LTO objects.
+fn fat_lto_object(t: &mut TestDir, name: &str, source: &str, flags: &[&str]) -> Option<PathBuf> {
+    let probe = write_file(t, "fat-probe.c", "int x;");
+    let fat = ["-flto", "-ffat-lto-objects"];
+    let supported = Command::new("cc")
+        .args(["-c", "-o", t.path("fat-probe.o").to_str().unwrap()])
+        .args(fat)
+        .arg(&probe)
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !supported {
+        eprintln!("skipping: cc does not support -ffat-lto-objects");
+        return None;
+    }
+    Some(t.obj(name, source, &[&fat[..], flags].concat()))
+}
+
+#[test]
+fn fat_lto_objects_stay_native_without_a_plugin() {
+    if !x86_64_host() {
+        return;
+    }
+    // With no -plugin (`gcc -fno-lto`, or `-r` without -flto) GNU ld links
+    // a fat object's machine code and never compiles its IR: a relocatable
+    // link keeps both instead of turning the object slim.
+    let mut t = TestDir::new();
+    let Some(fat) = fat_lto_object(&mut t, "fat.c", "int fat(void) { return 42; }\n", &["-O2"])
+    else {
+        return;
+    };
+    let out = t.path("fat-r.o");
+    output_ok(
+        Command::new(bald_executable())
+            .arg("-r")
+            .arg(&fat)
+            .arg("-o")
+            .arg(&out),
+        "bald -r",
+    );
+    let symbols = readelf_stdout(&["-sW"], &out);
+    assert!(
+        symbols
+            .lines()
+            .any(|line| line.contains("FUNC") && line.ends_with(" fat"))
+            && !symbols.contains("__gnu_lto_slim"),
+        "{symbols}"
+    );
+    assert!(readelf_stdout(&["-SW"], &out).contains(".gnu.lto_"));
+}
+
+#[test]
+fn declining_auto_loaded_lto_plugin_leaves_the_machine_code() {
+    if !x86_64_host() {
+        return;
+    }
+    // GCC's plugin refuses to load under -fno-use-linker-plugin. Like GNU
+    // ld, bald then links what machine code there is (mold's lto-gcc.sh),
+    // and slim IR gets its own diagnostic rather than the plugin's refusal.
+    let mut t = TestDir::new();
+    let Some(fat) = fat_lto_object(&mut t, "fat.c", "int fat(void) { return 42; }\n", &[]) else {
+        return;
+    };
+    let slim = t.obj("slim.c", "int slim(void) { return 1; }\n", &["-flto"]);
+    let output = Command::new(bald_executable())
+        .env("COLLECT_GCC_OPTIONS", "'-fno-use-linker-plugin'")
+        .args(["-shared", "-o"])
+        .arg(t.path("declined.so"))
+        .arg(&fat)
+        .arg(&slim)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("slim.o") && !stderr.contains("onload failed"),
+        "{stderr}"
+    );
+
+    let main = t.path("main.c");
+    std::fs::write(&main, "int main(void) { return 42; }\n").unwrap();
+    let exe = t.path("no-linker-plugin.out");
+    output_ok(
+        Command::new("cc")
+            .arg(format!("-B{}", bald_as_ld(&t).display()))
+            .args(["-flto", "-ffat-lto-objects", "-fno-use-linker-plugin", "-o"])
+            .arg(&exe)
+            .arg(&main),
+        "cc -fno-use-linker-plugin",
+    );
+    assert_eq!(run(&exe).status.code(), Some(42));
+}
+
 #[test]
 fn gnu_property_notes_merge_with_and_semantics() {
     if !x86_64_host() {
@@ -913,7 +1011,7 @@ void _start(void) { exit(7); }
 
 /// x86 "used" properties (GNU_PROPERTY_X86_ISA_1_USED here) are OR_AND:
 /// the values accumulate, but as in GNU ld the property survives only when
-/// every input has it.
+/// every input has it, even at zero.
 #[test]
 fn x86_used_properties_merge_with_or_and_semantics() {
     if !x86_64_host() {
@@ -926,23 +1024,29 @@ fn x86_used_properties_merge_with_or_and_semantics() {
         )
     };
     let start = ".text\n.globl _start\n_start: mov $60, %eax\nxor %edi, %edi\nsyscall\n";
-    let notes = |others: &[(&str, String)]| {
+    let notes = |first: u32, others: &[(&str, String)]| {
         let mut t = TestDir::new();
-        t.compile("a.s", &format!("{start}{}", used(1)), &[]);
+        t.compile("a.s", &format!("{start}{}", used(first)), &[]);
         for (name, source) in others {
             t.compile(name, source, &[]);
         }
         readelf_stdout(&["-n"], &t.link_ok(&[]))
     };
-    let both = notes(&[("b.s", format!(".text\nb: ret\n{}", used(2)))]);
+    let both = notes(1, &[("b.s", format!(".text\nb: ret\n{}", used(2)))]);
     assert!(
         both.contains("x86 ISA used: x86-64-baseline, x86-64-v2"),
         "the values of inputs that all have the property accumulate:\n{both}"
     );
-    let one = notes(&[("c.s", ".text\nc: ret\n".to_string())]);
+    let one = notes(1, &[("c.s", ".text\nc: ret\n".to_string())]);
     assert!(
         !one.contains("ISA used"),
         "an input without the property drops it:\n{one}"
+    );
+    // Every input saying it uses nothing is still said, as GNU ld keeps it.
+    let none = notes(0, &[("b.s", format!(".text\nb: ret\n{}", used(0)))]);
+    assert!(
+        none.contains("x86 ISA used"),
+        "a property every input has survives at zero:\n{none}"
     );
 }
 

@@ -43,6 +43,17 @@ pub struct FileSeed<'link, 'table> {
     /// Entries this input defines after their first archive provider: a
     /// reference read after the input binds to it rather than extracting.
     pub shadows: Vec<EntryRef<'table>>,
+    /// The same from an --as-needed shared library: only a reference that
+    /// LTO code generation added binds to it.
+    pub codegen_shadows: Vec<EntryRef<'table>>,
+    /// The input is a shared library.
+    pub dso: bool,
+    /// The input is a shared library linked --as-needed: its references
+    /// extract members only once something before it needs the library.
+    pub as_needed: bool,
+    /// Ascending `queue` positions of references with a non-default
+    /// visibility, which only a definition in the output satisfies.
+    pub local: Vec<u32>,
 }
 
 pub fn collect_eager_seeds<'link, 'table, T, R>(
@@ -94,6 +105,8 @@ where
                     );
                 }
                 ExtractionView::Dso(dso) => {
+                    seed.dso = true;
+                    seed.as_needed = dso.as_needed;
                     collect_dso_definitions(name_hash_keys, dso, file_index, lazy, &mut seed);
                     // GNU ld extracts archive members for what a shared
                     // library needs defined, as for an object's references.
@@ -105,7 +118,8 @@ where
                     });
                     for &DsoRef { name, .. } in strong {
                         if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
-                            seed.queue.push(QueueEntry::new(target, false));
+                            seed.queue
+                                .push(QueueEntry::reference_from(target, file_index));
                             if want_why {
                                 seed.names.push(name);
                             }
@@ -137,6 +151,9 @@ fn collect_object_seed<'link, 'table, R>(
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
     let first_global = object.first_global.min(object.symbols.len());
+    if object.versioned_globals {
+        define_default_versions(name_hash_keys, file_index, object, first_global, lazy, seed);
+    }
     let metadata = object.gsym_meta_all();
     if !has_wrap {
         // Drive the ordinary path from compact metadata. Most symbols die at
@@ -184,6 +201,38 @@ fn collect_object_seed<'link, 'table, R>(
     }
 }
 
+/// A default-version definition (`foo@@V`, as `.symver` leaves it) also
+/// defines plain `foo`, as in GNU ld and lld: an object defining it does not
+/// extract an archive's `foo` for its own or another input's reference.
+#[cold]
+fn define_default_versions<'table>(
+    name_hash_keys: &NameHashKeys,
+    file_index: usize,
+    object: &ObjectFile<'_>,
+    first_global: usize,
+    lazy: &'table LazyTable,
+    seed: &mut FileSeed<'_, 'table>,
+) {
+    for symbol in &object.symbols[first_global..] {
+        if symbol.is_undef() || symbol.is_common() {
+            continue;
+        }
+        let name = object.sym_name(symbol);
+        let Some(at) = name.windows(2).position(|pair| pair == b"@@") else {
+            continue;
+        };
+        let Some(target) = lazy.entry_by_name(name_hash_keys, &name[..at]) else {
+            continue;
+        };
+        let state = if symbol.binding() == STB_WEAK {
+            WEAK_DEF
+        } else {
+            REAL_DEF
+        };
+        define(file_index, target, state, seed);
+    }
+}
+
 #[inline(always)]
 fn record_object_hit<'link, 'table>(
     file_index: usize,
@@ -195,18 +244,17 @@ fn record_object_hit<'link, 'table>(
 ) {
     if symbol.is_undef() {
         if symbol.binding() != STB_WEAK {
-            seed.queue.push(QueueEntry::new(target, false));
+            if symbol.st_other & 3 != 0 {
+                seed.local.push(seed.queue.len() as u32);
+            }
+            seed.queue
+                .push(QueueEntry::reference_from(target, file_index));
             if want_why {
                 seed.names.push(name);
             }
         }
     } else if symbol.is_common() {
-        seed.definitions
-            .push(DefinitionSeed::new(target.as_match(), COMMON_DEF));
-        seed.queue.push(QueueEntry::new(target, true));
-        if want_why {
-            seed.names.push(name);
-        }
+        common(file_index, target, name, want_why, seed);
     } else {
         let state = if symbol.binding() == STB_WEAK {
             WEAK_DEF
@@ -238,6 +286,30 @@ fn define<'table>(
     }
 }
 
+/// A common symbol. One before the name's first archive provider may be
+/// upgraded to the member's real definition (GNU ld); one after it is read
+/// after the archive and, as in GNU ld and lld, extracts nothing: it shadows
+/// the provider like any later definition.
+#[inline(always)]
+fn common<'link, 'table>(
+    file_index: usize,
+    target: EntryRef<'table>,
+    name: &'link [u8],
+    want_why: bool,
+    seed: &mut FileSeed<'link, 'table>,
+) {
+    if file_index > target.as_match().member.index() {
+        seed.shadows.push(target);
+        return;
+    }
+    seed.definitions
+        .push(DefinitionSeed::new(target.as_match(), COMMON_DEF));
+    seed.queue.push(QueueEntry::new(target, true));
+    if want_why {
+        seed.names.push(name);
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "summary scanning keeps independent hash, rename, and reporting inputs explicit"
@@ -263,7 +335,8 @@ fn collect_summary_seed<'link, 'table, R>(
         {
             let (hash, confirm) = (name_hash(renamed), name_confirm(name_hash_keys, renamed));
             if let Some(entry) = lazy.entry(hash, confirm, renamed.len()) {
-                seed.queue.push(QueueEntry::new(entry, false));
+                seed.queue
+                    .push(QueueEntry::reference_from(entry, file_index));
                 if want_why {
                     seed.names.push(renamed);
                 }
@@ -283,13 +356,12 @@ fn collect_summary_seed<'link, 'table, R>(
         // A definition raises its state; a strong reference, and a common
         // that a real definition may still upgrade, queues a lookup.
         if upgrade {
-            seed.definitions
-                .push(DefinitionSeed::new(target.as_match(), state));
+            common(file_index, target, name, want_why, seed);
         } else if state != NO_DEF {
             define(file_index, target, state, seed);
-        }
-        if state == NO_DEF || upgrade {
-            seed.queue.push(QueueEntry::new(target, upgrade));
+        } else {
+            seed.queue
+                .push(QueueEntry::reference_from(target, file_index));
             if want_why {
                 seed.names.push(name);
             }
@@ -311,12 +383,77 @@ fn collect_dso_definitions<'link, 'table>(
         // A later DSO does not suppress an earlier archive's provider, only
         // the references that follow it. GNU ld drops an --as-needed
         // library's definitions until something before it needs one, so
-        // only a library linked unconditionally does that.
+        // only a library linked unconditionally does that for ordinary
+        // references. A library call LTO code generation adds is read after
+        // every input and binds to either, as in lld.
         if file_index < target.as_match().member.index() {
             seed.definitions
                 .push(DefinitionSeed::new(target.as_match(), REAL_DEF));
         } else if !dso.as_needed {
             seed.shadows.push(target);
+        } else {
+            seed.codegen_shadows.push(target);
         }
     }
+}
+
+/// Whether a live input before the --as-needed shared library at `library`
+/// has a strong reference to a name the library defines that no live input
+/// or unconditional library before it defines: GNU ld keeps the library
+/// then, and otherwise drops it with its own references. Only libraries
+/// whose references would extract a member are asked, so this scan of the
+/// earlier inputs is rare.
+#[cold]
+pub fn as_needed_library_demanded<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    library: usize,
+    live: &[bool],
+) -> bool {
+    let ExtractionView::Dso(dso) = files[library].extraction_view() else {
+        return true;
+    };
+    let mut defined = std::collections::HashSet::new();
+    let mut wanted = Vec::new();
+    let mut libraries = Vec::new();
+    let mut note = |name: &'link [u8], reference: bool| {
+        if dso.defs.contains_key(name) {
+            if reference {
+                wanted.push(name);
+            } else {
+                defined.insert(name);
+            }
+        }
+    };
+    for (file, &is_live) in files[..library].iter().zip(live) {
+        if !is_live {
+            continue;
+        }
+        match file.extraction_view() {
+            ExtractionView::Object(object) => {
+                let first_global = object.first_global.min(object.symbols.len());
+                for symbol in &object.symbols[first_global..] {
+                    if symbol.is_undef() && symbol.binding() == STB_WEAK {
+                        continue;
+                    }
+                    note(object.sym_name(symbol), symbol.is_undef());
+                }
+            }
+            ExtractionView::Summary { syms, .. } => {
+                for symbol in syms {
+                    match *symbol {
+                        LazySym::StrongUndef(name) => note(name, true),
+                        LazySym::WeakUndef(_) => {}
+                        LazySym::Common(name) | LazySym::Def(name) | LazySym::StrongDef(name) => {
+                            note(name, false)
+                        }
+                    }
+                }
+            }
+            ExtractionView::Dso(other) if !other.as_needed => libraries.push(other),
+            ExtractionView::Dso(_) => {}
+        }
+    }
+    wanted.into_iter().any(|name| {
+        !defined.contains(name) && !libraries.iter().any(|other| other.defs.contains_key(name))
+    })
 }

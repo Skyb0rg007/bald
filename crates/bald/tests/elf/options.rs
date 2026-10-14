@@ -244,6 +244,30 @@ fn executable_stack_and_rwx_segments_are_reported() {
         !out.status.success(),
         "--error-rwx-segments must fail the link"
     );
+    // A PHDRS command decides the LOADs written, and so what is checked:
+    // code and data on one page in two LOADs are no RWX segment, and one
+    // LOAD declared RWX is, whatever the sections in it.
+    for (flags, rwx) in [
+        ("FLAGS(5); data PT_LOAD FLAGS(6)", false),
+        ("FLAGS(7)", true),
+    ] {
+        let data = if rwx { ":text" } else { ":data" };
+        std::fs::write(
+            &script,
+            format!(
+                "PHDRS {{ text PT_LOAD {flags}; }}\nSECTIONS {{ . = 0x400000;\n\
+                 .text : {{ *(.text*) }} :text\n.data : {{ *(.data*) }} {data} }}\n"
+            ),
+        )
+        .unwrap();
+        let (_, out) = t2.link(&["-T", &sc, "--error-rwx-segments"]);
+        assert_eq!(
+            !out.status.success(),
+            rwx,
+            "{flags}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
 
 /// `--ignore-unresolved-symbol` excuses one name, and `--verbose` reports
@@ -920,6 +944,39 @@ fn start_lib_objects_are_taken_only_when_needed() {
     ]);
     let names = static_symbol_names(&exe);
     assert!(names.iter().any(|n| n == "never_called"), "{names:?}");
+
+    // An archive or shared library between them links as it would outside,
+    // as in lld: named, or found by `-l`.
+    let archive = t.archive("libhelper.a", &[&used, &unused], "rcs");
+    t.objects.pop();
+    let dir = t.path("");
+    for args in [
+        vec!["--start-lib", archive.to_str().unwrap(), "--end-lib"],
+        vec![
+            "-L",
+            dir.to_str().unwrap(),
+            "--start-lib",
+            "-lhelper",
+            "--end-lib",
+        ],
+    ] {
+        let exe = t.link_ok(&args);
+        assert_eq!(run(&exe).status.code(), Some(5), "{args:?}");
+        let names = static_symbol_names(&exe);
+        assert!(!names.iter().any(|n| n == "never_called"), "{names:?}");
+    }
+    let pic = t.obj("pic.c", "int helper(void){ return 5; }\n", &["-fPIC"]);
+    let library = t.path("libhelper.so");
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["-shared", "-soname", "libhelper.so", "-o"])
+            .arg(&library)
+            .arg(&pic),
+        "bald -shared",
+    );
+    let exe = t.link_ok(&["--start-lib", library.to_str().unwrap(), "--end-lib"]);
+    let dynamic = readelf_stdout(&["-dW"], &exe);
+    assert!(dynamic.contains("[libhelper.so]"), "{dynamic}");
 }
 
 /// `--unique=PATTERN`: every input section matching the pattern gets an

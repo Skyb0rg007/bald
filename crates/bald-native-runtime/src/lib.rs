@@ -37,6 +37,14 @@ pub fn link(
     run(argv, invocation, color, target, backend).map_err(|failure| failure.with_color(color))
 }
 
+/// Whether `program` was run as ld.lld (or a versioned `ld.lld-18`).
+fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
+    std::path::Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name == "ld.lld" || name.starts_with("ld.lld-"))
+}
+
 fn run(
     argv: &[&str],
     invocation: Invocation,
@@ -178,7 +186,12 @@ fn run(
                 InputFormat::Macho
             } else if !parsed.pe.definitions.is_empty() {
                 InputFormat::Coff
-            } else if parsed.elf.linking.plugin.is_some() {
+            } else if parsed.elf.linking.plugin.is_some()
+                // An ELF emulation, or ld.lld's name: ld.lld takes bitcode's
+                // target from the bitcode itself.
+                || parsed.elf.optimization.emulation_big_endian.is_some()
+                || invocation.program().is_some_and(names_ld_lld)
+            {
                 InputFormat::Elf
             } else {
                 return Err(CliFailure::categorized(

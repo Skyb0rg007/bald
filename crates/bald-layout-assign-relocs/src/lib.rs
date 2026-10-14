@@ -32,6 +32,8 @@ pub struct EmitRelocInputs<'a, 'link> {
     /// (written first among the global records).
     pub global_present: &'a [u8],
     pub placements: &'a [&'link mut [Placement]],
+    /// --icf: folded copies, whose records `plan_sections` left out.
+    pub icf_folded: &'a bald_folded_sections::FoldedSections,
     pub merge: &'a [FragMap<'link>],
 }
 
@@ -56,6 +58,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         local_idxs,
         global_present,
         placements,
+        icf_folded,
         merge,
     } = inputs;
     if emit_reloc_secs.is_empty() || !emit_symtab {
@@ -147,6 +150,9 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                 let Some(&slot) = slot_of.get(&output_section) else {
                     continue;
                 };
+                if icf_folded.contains(&InputSectionId::from_usize_unchecked(fi, shndx)) {
+                    continue;
+                }
                 let sec_addr = outsecs[output_section.index()].addr;
                 let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
                 // Relaxation moved this section's bytes about: a surviving

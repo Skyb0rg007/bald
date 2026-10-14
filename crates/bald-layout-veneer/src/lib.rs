@@ -91,6 +91,12 @@ pub struct Islands {
 }
 
 impl Islands {
+    /// How many groups hold thunks.
+    pub fn groups(&self) -> usize {
+        let counts = self.sections.iter().flat_map(|section| &section.counts);
+        counts.filter(|&&count| count > 0).count()
+    }
+
     /// Each of a group's thunks' offsets from the group at `base`, in slot
     /// order, and the slots they take.
     fn slot_offsets(&self, base: u64, targets: &[u64]) -> (Vec<u64>, usize) {
@@ -136,6 +142,12 @@ impl Islands {
             let total = prefix.last().copied().unwrap() + pads.map_or(0, |pads| pads.total());
             if total == 0 {
                 continue;
+            }
+            for (&position, &count) in thunks
+                .iter()
+                .flat_map(|s| s.positions.iter().zip(&s.counts))
+            {
+                bin.insert_in_script(output, position, count as u64 * self.stride);
             }
             bin.placements.par_iter_mut().for_each(|placements| {
                 for placement in placements.iter_mut() {
@@ -281,15 +293,31 @@ impl Plan {
     }
 }
 
-/// The last input-section boundary of `output` (or its end) strictly below
-/// `limit`. Planning asks this a few times per group, so a parallel scan
-/// beats collecting and sorting every boundary of a large section.
+/// Where the last input section of `output` ends (or the section, with
+/// none): a group after it goes there, ahead of what a script's trailing
+/// commands add (`. = ALIGN(8); _etext = .`), as GNU ld places its stubs.
+fn inputs_end(files: &[FileRef], layout: VeneerLayout<'_, '_>, output: OutputSectionId) -> u64 {
+    (layout.placements.par_iter().zip(files))
+        .filter_map(|(placements, file)| {
+            (placements.iter().enumerate())
+                .filter(|(_, placement)| placement.out_sec.output_section() == Some(output))
+                .map(|(index, placement)| placement.offset + file.section_geometry(index).0)
+                .max()
+        })
+        .max()
+        .unwrap_or(layout.outsecs[output.index()].size)
+}
+
+/// The last input-section boundary of `output` (or the end of its inputs,
+/// `end`) strictly below `limit`. Planning asks this a few times per group,
+/// so a parallel scan beats collecting and sorting every boundary of a
+/// large section.
 fn boundary_below(
     layout: VeneerLayout<'_, '_>,
     output: OutputSectionId,
     limit: u64,
+    end: u64,
 ) -> Option<u64> {
-    let end = layout.outsecs[output.index()].size;
     layout
         .placements
         .par_iter()
@@ -422,7 +450,7 @@ pub fn plan(
         .collect();
     let stride = match (layout.ppc32.as_ref(), layout.arm) {
         (Some(_), _) => bald_elf_ppc32::THUNK_SIZE,
-        (None, Some(arm)) => arm.thunk_size(),
+        (None, Some(arm)) => arm.style.slot(),
         (None, None) => VENEER_SIZE,
     };
     // Every far branch's target may be reached by a veneer, so each one
@@ -454,6 +482,7 @@ pub fn plan(
             counts: Vec::new(),
         };
         let section_index = sections.len();
+        let end = inputs_end(files, layout, output);
         // Calls below this offset belong to groups already placed.
         let mut lower = 0u64;
 
@@ -473,7 +502,7 @@ pub fn plan(
             // The farthest boundary strictly after the first site and within
             // the leading reach.
             let reach = first_offset.saturating_add(leading_reach);
-            let mut group_position = boundary_below(layout, output, reach)
+            let mut group_position = boundary_below(layout, output, reach, end)
                 .filter(|&position| position > first_offset)
                 .ok_or_else(|| {
                     anyhow::anyhow!(
@@ -558,7 +587,7 @@ pub fn plan(
                 // a valid image. Each retry strictly shortens the batch.
                 let midpoint = first_offset + (group_position - first_offset) / 2;
                 let Some(position) =
-                    boundary_below(layout, output, midpoint + 1).filter(|&p| p > first_offset)
+                    boundary_below(layout, output, midpoint + 1, end).filter(|&p| p > first_offset)
                 else {
                     return Err(anyhow::anyhow!(
                         "aarch64 thunk group at {:#x} needs {bytes} bytes, exceeding its \

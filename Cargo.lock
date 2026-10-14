@@ -870,6 +870,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-dynamic",
+ "bald-elf-abi",
  "bald-elf-driver-inputs",
  "bald-elf-reports",
  "bald-elf-types",
@@ -1194,11 +1195,13 @@ dependencies = [
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
  "bald-elf-reports",
+ "bald-elf-types",
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-materialize",
  "bald-input-types",
  "bald-link-lto",
+ "bald-llvm-irsymtab",
  "bald-output-io",
  "bald-output-prepopulate",
  "bald-performance-policy",
@@ -1269,6 +1272,15 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-sections",
  "rayon",
+]
+
+[[package]]
+name = "bald-elf-section-table"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-elf-types",
 ]
 
 [[package]]
@@ -2111,6 +2123,7 @@ dependencies = [
  "bald-aarch64-errata-types",
  "bald-args-diagnostics",
  "bald-arm-a8",
+ "bald-arm-exidx",
  "bald-bb-jumps",
  "bald-branch-chain",
  "bald-dynamic",
@@ -2231,6 +2244,7 @@ dependencies = [
  "anyhow",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-folded-sections",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -2253,6 +2267,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
+ "bald-folded-sections",
  "bald-input-types",
  "bald-layout-assign-state",
  "bald-layout-bin-names",
@@ -2977,6 +2992,7 @@ dependencies = [
  "anyhow",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-folded-sections",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -5344,6 +5360,7 @@ name = "bald-output-content"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf-arm",
  "bald-elf-code-fill",
  "bald-elf-types",
  "bald-error",
@@ -5404,6 +5421,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-elf-section-table",
  "bald-elf-types",
 ]
 
@@ -6080,6 +6098,7 @@ name = "bald-pe"
 version = "0.1.0"
 dependencies = [
  "bald-args-common",
+ "bald-args-elf",
  "bald-bumpalloc",
  "bald-elf-estimate",
  "bald-error",
@@ -7446,6 +7465,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-resolve-defsym"
+version = "0.1.0"
+dependencies = [
+ "bald-input-name",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-resolve-types",
+]
+
+[[package]]
 name = "bald-resolve-extract"
 version = "0.1.0"
 dependencies = [
@@ -7536,6 +7565,7 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-layout-script-flags",
  "bald-parallel-write",
+ "bald-resolve-defsym",
  "bald-resolve-shards",
  "bald-resolve-symver",
  "bald-resolve-tls",

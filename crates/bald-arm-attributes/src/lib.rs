@@ -160,6 +160,17 @@ pub fn is_v7a(merged: &[u8], big: bool) -> bool {
     })
 }
 
+/// Whether the merged attributes describe a microcontroller (M) profile
+/// core, which has no ARM state: Tag_CPU_arch_profile 'M', or an
+/// architecture that exists only in that profile.
+pub fn is_m_profile(merged: &[u8], big: bool) -> bool {
+    parse(merged, big, &mut BTreeMap::new()).is_ok_and(|parsed| {
+        // v6-M, v6S-M, v7E-M, v8-M baseline and mainline, v8.1-M mainline.
+        int(&parsed, TAG_CPU_ARCH_PROFILE) == 0x4d
+            || matches!(int(&parsed, TAG_CPU_ARCH), 11 | 12 | 13 | 16 | 17 | 21)
+    })
+}
+
 /// The output's header flags: the inputs' merged `e_flags` with the float
 /// ABI GNU ld derives from the merged attributes — hard when arguments
 /// travel in VFP registers, soft otherwise. A shared library whose header

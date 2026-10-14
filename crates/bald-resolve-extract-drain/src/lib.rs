@@ -6,9 +6,13 @@
 //! a member extracted after the reference was queued defines the symbol
 //! since. GNU ld and lld behave this way: an earlier archive's strong
 //! definition beats a weak one, or collides with a strong one, that another
-//! reference pulled in from a later archive. Its result is defined by that
-//! serial order. Large queues are drained speculatively instead: whether a
-//! reference extracts depends only on which members are live, so a segment's
+//! reference pulled in from a later archive. An input read after the
+//! provider's archive is the exception: GNU ld has passed the archive, and
+//! in lld the definition is already there, so its reference extracts nothing
+//! once the symbol is defined. Its result is defined by that serial order.
+//! Large queues are drained speculatively instead: whether a reference
+//! extracts depends only on which members are live (and, for one read after
+//! the provider, which earlier claims define its symbol), so a segment's
 //! first reference to each member that is not live claims it, exactly as
 //! serially. The claimed members' references are found against the state
 //! at the segment start, and those that a member claimed no later in the
@@ -43,6 +47,9 @@ pub type Cause<'link> = (&'link [u8], WhyReferrer);
 pub struct QueueEntry<'table> {
     pub entry: EntryRef<'table>,
     pub upgrade_common: bool,
+    /// An input read after the symbol's first archive provider made this
+    /// plain reference: a definition raised since it was queued settles it.
+    pub after_provider: bool,
 }
 
 impl<'table> QueueEntry<'table> {
@@ -50,6 +57,17 @@ impl<'table> QueueEntry<'table> {
         Self {
             entry,
             upgrade_common,
+            after_provider: false,
+        }
+    }
+
+    /// A plain reference from the eager input at position `file`.
+    #[inline]
+    pub fn reference_from(entry: EntryRef<'table>, file: usize) -> Self {
+        Self {
+            entry,
+            upgrade_common: false,
+            after_provider: file > entry.as_match().member.index(),
         }
     }
 }
@@ -187,12 +205,15 @@ where
     let entry = queue[position];
     let (state, any_member, real_member) = entry.entry.state_and_members();
     // A plain reference was queued while its symbol had no definition; one
-    // raised since does not stop it from extracting the first provider.
+    // raised since does not stop it from extracting the first provider,
+    // unless the reference was read after that provider's archive.
     let member = if entry.upgrade_common {
         if state != COMMON_DEF {
             return Ok(());
         }
         real_member
+    } else if entry.after_provider && state != NO_DEF {
+        return Ok(());
     } else {
         Some(any_member)
     };
@@ -325,7 +346,7 @@ where
     let segment = &queue[range];
     let claimed = {
         let live: &[bool] = live;
-        on_drain_pool(pool, || claim_segment(segment, live))
+        on_drain_pool(pool, || claim_segment(members, segment, live))
     };
     for &(offset, member) in &claimed {
         live[member] = true;
@@ -404,22 +425,82 @@ fn append_runs<'r, T: Copy + Send + Sync + 'r>(
 }
 
 /// Claimed (offset, member) pairs of a segment: the first reference to
-/// each member that is not live extracts it, as in the serial drain.
-fn claim_segment(segment: &[QueueEntry<'_>], live: &[bool]) -> Vec<(usize, usize)> {
+/// each member that is not live extracts it, as in the serial drain. One
+/// read after the provider's archive claims nothing once its symbol is
+/// defined, including by a member claimed earlier in the segment.
+fn claim_segment<'a, 'link, 'table, M>(
+    members: &M,
+    segment: &[QueueEntry<'table>],
+    live: &[bool],
+) -> Vec<(usize, usize)>
+where
+    'link: 'a,
+    'table: 'a,
+    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>> + Sync,
+{
     let tentative: Vec<(usize, usize)> = segment
         .par_iter()
         .enumerate()
         .with_min_len(1024)
         .filter_map(|(offset, entry)| {
-            let (_, any_member, _) = entry.entry.state_and_members();
-            (!live[any_member.index()]).then_some((offset, any_member.index()))
+            let (state, any_member, _) = entry.entry.state_and_members();
+            let settled = entry.after_provider && state != NO_DEF;
+            (!settled && !live[any_member.index()]).then_some((offset, any_member.index()))
         })
         .collect();
     let mut seen = FxHashSet::default();
-    tentative
-        .into_iter()
-        .filter(|&(_, member)| seen.insert(member))
-        .collect()
+    let late: FxHashSet<usize> = tentative
+        .iter()
+        .map(|&(offset, _)| &segment[offset])
+        .filter(|entry| entry.after_provider)
+        .map(|entry| entry.entry.key())
+        .collect();
+    if late.is_empty() {
+        return tentative
+            .into_iter()
+            .filter(|&(_, member)| seen.insert(member))
+            .collect();
+    }
+    // Which of those symbols each candidate defines, for the serial walk.
+    let candidates: Vec<usize> = tentative
+        .iter()
+        .map(|&(_, member)| member)
+        .filter(|&member| seen.insert(member))
+        .collect();
+    let defines: FxHashMap<usize, Vec<usize>> = candidates
+        .par_iter()
+        .filter_map(|&member| {
+            let (symbols, resolved) = members(member)?;
+            let keys: Vec<usize> = symbols
+                .iter()
+                .zip(resolved)
+                .filter(|(symbol, _)| {
+                    matches!(
+                        symbol,
+                        LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_)
+                    )
+                })
+                .filter_map(|(_, entry)| entry.map(EntryRef::key))
+                .filter(|key| late.contains(key))
+                .collect();
+            (!keys.is_empty()).then_some((member, keys))
+        })
+        .collect();
+    seen.clear();
+    let mut raised = FxHashSet::default();
+    let mut claimed = Vec::new();
+    for (offset, member) in tentative {
+        let entry = &segment[offset];
+        if seen.contains(&member) || (entry.after_provider && raised.contains(&entry.entry.key())) {
+            continue;
+        }
+        seen.insert(member);
+        claimed.push((offset, member));
+        if let Some(keys) = defines.get(&member) {
+            raised.extend(keys.iter().copied());
+        }
+    }
+    claimed
 }
 
 /// Drop each claimed member's references to symbols that it, or a member

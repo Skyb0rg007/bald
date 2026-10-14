@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
+bald-elf-section-table = { path = "../bald-elf-section-table" }
 bald-elf-types = { path = "../bald-elf-types" }
 
 [lints]

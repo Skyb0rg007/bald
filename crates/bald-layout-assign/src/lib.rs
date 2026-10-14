@@ -65,6 +65,10 @@ pub fn assign_addresses<'link>(
         incremental_recording,
     } = inputs;
     let script_merge = std::mem::take(&mut bin.script_merge);
+    let icf_folded = bald_folded_sections::FoldedSections::new(
+        folds,
+        files.iter().map(|file| file.sections.len()),
+    );
     let Prepared {
         mut layout,
         symbols,
@@ -76,7 +80,7 @@ pub fn assign_addresses<'link>(
         bin,
         shape,
         options.sections,
-        &deletions,
+        (&deletions, &icf_folded),
     )?;
     // A script's merged blocks move where the final replay put them.
     let sections = &mut layout.sections;
@@ -146,7 +150,7 @@ pub fn assign_addresses<'link>(
     } else {
         Vec::new()
     };
-    let resolve_context = GlobalResolveContext::new(
+    let mut resolve_context = GlobalResolveContext::new(
         files,
         &layout,
         &symbols,
@@ -162,6 +166,9 @@ pub fn assign_addresses<'link>(
         },
         &deletions,
     );
+    if !resolution.linker_aliases.is_empty() {
+        resolve_context.settle_alias_targets(resolution)?;
+    }
     // Reuse the compact record path during repeated RISC-V and LoongArch
     // assignment too. Its ordinary-section fast path applies the shared
     // relaxation remapper; special definitions retain the general resolver.
@@ -185,14 +192,6 @@ pub fn assign_addresses<'link>(
         };
     // ICF-folded sections' symbols stay out of `.symtab` unless
     // --emit-relocs needs every record a relocation might name.
-    let icf_folded = bald_folded_sections::FoldedSections::new(
-        folds,
-        layout
-            .sections
-            .placements
-            .iter()
-            .map(|placements| placements.len()),
-    );
     let folded =
         (prep.emit_symtab && !options.emit_relocs && !icf_folded.is_empty()).then_some(&icf_folded);
     // Records are dropped as each global resolves (see `defined_in_folded`).
@@ -407,6 +406,7 @@ pub fn assign_addresses<'link>(
         local_idxs: &local_idxs,
         global_present: &global_present,
         placements: &layout.sections.placements,
+        icf_folded: &icf_folded,
         merge: &layout.sections.merge,
     })?;
     if let Some(section_syms) = section_syms {

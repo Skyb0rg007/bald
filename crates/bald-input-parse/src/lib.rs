@@ -476,8 +476,8 @@ fn reject_slim_lto(
             .any(|s| c_str(symbols.strtab, s.st_name) == b"__gnu_lto_slim")
     {
         bail!(
-            "{name}: GCC LTO object with no machine code (slim LTO). \
-                 bald does not run LTO; recompile with -ffat-lto-objects, or without -flto"
+            "{name}: GCC LTO object with no machine code (slim LTO), which only GCC's \
+             liblto_plugin.so can compile; link with gcc, or recompile with -ffat-lto-objects"
         );
     }
     Ok(())

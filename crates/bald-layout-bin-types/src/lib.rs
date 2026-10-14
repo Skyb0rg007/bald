@@ -6,7 +6,7 @@ use bald_layout_bin_merge_dedup::{PreDedup, Prescanned};
 use bald_layout_merge_types::{FragMap, LinkOrderTarget, MergeWritePlan, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_types::{
-    OutSecs, ScriptDataSite, ScriptDot, ScriptMergeBlock, ScriptSecPlan, ScriptWrite,
+    OutSecs, ScriptDataSite, ScriptDot, ScriptItem, ScriptMergeBlock, ScriptSecPlan, ScriptWrite,
 };
 use bald_layout_types::{LinkWarning, MetadataLayout};
 
@@ -185,6 +185,35 @@ impl<'link> Bin<'link> {
                         true
                     })
             })
+    }
+
+    /// Make room for `bytes` the linker inserts at `position` of `output`,
+    /// in island-free placement offsets, in the script body that lays the
+    /// section out: replayed at its final address, the body places its
+    /// inputs afresh. The input section before `position` advances to past
+    /// the insertion, so what follows it, a script's trailing `_etext = .`
+    /// included, lands after it.
+    pub fn insert_in_script(&mut self, output: OutputSectionId, position: u64, bytes: u64) {
+        let plan = (self.script_plans.iter_mut()).find(|plan| plan.out_sec == output);
+        let Some(plan) = plan.filter(|_| bytes > 0) else {
+            return;
+        };
+        let placements = &self.placements;
+        let preceding = (plan.items.iter_mut())
+            .filter_map(|item| match item {
+                ScriptItem::Input {
+                    section, advance, ..
+                } => {
+                    let offset =
+                        placements[section.file().index()][section.section().index()].offset;
+                    (offset < position).then_some((offset, advance))
+                }
+                _ => None,
+            })
+            .last();
+        if let Some((offset, advance)) = preceding {
+            *advance = (position - offset).max(*advance) + bytes;
+        }
     }
 }
 

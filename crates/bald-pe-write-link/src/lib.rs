@@ -138,6 +138,8 @@ fn link_output<'a>(
         synthetics: SyntheticOptions {
             ex_dll_characteristics: opts.ex_dll_characteristics | u32::from(opts.cet_compat),
             build_id: opts.build_id,
+            build_id_guid: opts.build_id_guid,
+            gnu_debug_directory: opts.gnu_debug_directory,
             debug_record: opts.debug_record,
             separate_debug_directory: opts.separate_debug_directory,
             guard_cf: opts.guard_cf,
@@ -173,6 +175,14 @@ fn link_output<'a>(
         )
     };
     phase("pe-sections");
+    // GNU ld's `-N`: a `.text` the program may write.
+    if opts.writable_text {
+        for section in &mut prepared.outsecs {
+            if section.name == b".text" {
+                section.chars |= bald_coff_types::IMAGE_SCN_MEM_WRITE;
+            }
+        }
+    }
     let mut security = security::reserve(objects, &mut prepared, opts)?;
     let pseudo_relocs = pseudo_reloc::reserve(objects, &mut prepared, opts)?;
     if opts.incremental
@@ -194,18 +204,15 @@ fn link_output<'a>(
     if opts.gnu_symbols {
         bald_pe_gnu_symbols::define(&mut symbols, objects, &prepared, &import_addresses, opts);
     }
-    if opts.force_unresolved {
-        for (name, object) in
-            relocations::unresolved(objects, &prepared, &symbols, &import_addresses)
-        {
-            warnings.push(format!(
-                "undefined symbol `{}` referenced by {}",
-                String::from_utf8_lossy(name),
-                objects[object].name
-            ));
-            symbols.absolutes.insert(name, 0);
-        }
-    }
+    bald_pe_image_layout::unresolved::report(
+        objects,
+        &prepared,
+        &mut symbols,
+        &import_addresses,
+        // `gnu_symbols`: a GNU-style link, which checks only what it keeps.
+        (opts.force_unresolved, !opts.gnu_symbols),
+        &mut warnings,
+    )?;
     security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
     phase("pe-symbols");
     let mut file = image::build(&prepared, &image_layout)?;
@@ -275,7 +282,7 @@ fn link_output<'a>(
         Some(definition) => definition.rva,
         None if opts.dll && !opts.require_entry => 0,
         None if opts.dll => bail!("undefined symbol: {}", opts.entry),
-        None => bail!("undefined entry symbol `{}`", opts.entry),
+        None => layout::fallback_entry(&prepared, opts, &mut warnings)?,
     };
     let exports = if opts.collect_export_metadata {
         metadata::exported_symbols(&prepared, &symbols)
@@ -367,6 +374,8 @@ fn link_output<'a>(
             import_thunks: &import_addresses.thunks,
             symbols: opts.coff_symbols,
             referenced_only: !opts.gnu_symbols,
+            discard_locals: opts.discard_local_symbols,
+            retain: opts.retain_symbols.as_deref(),
         },
     );
     image::finish(&mut file, opts, &prepared, &symbols, &mut warnings);

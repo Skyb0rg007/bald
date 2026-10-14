@@ -498,6 +498,42 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     assert_stderr_has(&out, "-z bogus-keyword ignored");
     let (_, out) = t2.link(&["-z", "bogus-keyword", "--fatal-warnings"]);
     assert!(!out.status.success());
+    // lld's keywords that change the output are refused, not ignored.
+    for keyword in [
+        "retpolineplt",
+        "rel",
+        "nognustack",
+        "dead-reloc-in-nonalloc=.debug_*=0",
+    ] {
+        let (_, out) = t2.link(&["-z", keyword]);
+        assert!(!out.status.success(), "-z {keyword}");
+        assert_stderr_has(&out, "is not implemented");
+    }
+    // An executable, a PIE included, takes none of the flags that describe
+    // a library being loaded, as GNU ld drops them.
+    let flags = [
+        "-z",
+        "initfirst",
+        "-z",
+        "nodelete",
+        "-z",
+        "nodlopen",
+        "-z",
+        "now",
+    ];
+    let (pie, out) = t2.link(&[&["-pie"], &flags[..]].concat());
+    assert!(out.status.success());
+    let dynamic = readelf_stdout(&["-dW"], &pie);
+    let flags_1 = (dynamic.lines())
+        .find(|l| l.contains("(FLAGS_1)"))
+        .unwrap_or_default();
+    assert!(
+        flags_1.contains("NOW") && flags_1.contains("PIE"),
+        "{dynamic}"
+    );
+    for absent in ["INITFIRST", "NODELETE", "NOOPEN"] {
+        assert!(!flags_1.contains(absent), "{dynamic}");
+    }
 }
 
 /// `--orphan-handling` reports a section the script never named — the check
@@ -763,6 +799,66 @@ fn no_documented_option_of_another_linker_is_an_unknown_flag() {
         }
     }
     assert!(checked > 100, "only {checked} options checked");
+}
+
+/// gold's `--debug` and the driver's `-fuse-ld` take a separate value,
+/// which is not an input file.
+#[test]
+fn compatibility_options_consume_their_separate_values() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("cv.s", ".globl _start\n_start:\n ret\n", &[]);
+    for args in [["--debug", "files"], ["-fuse-ld", "gold"]] {
+        let (_, out) = t.link(&args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+/// lld checks its LTO options' values as it reads them, IR inputs or not,
+/// and so does bald.
+#[test]
+fn lld_lto_option_values_are_checked_without_ir_inputs() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("lv.s", ".globl _start\n_start:\n ret\n", &[]);
+    for (option, message) in [
+        ("--lto-partitions=x", "number expected, but got 'x'"),
+        ("--lto-partitions=0", "number of threads must be > 0"),
+        ("--thinlto-jobs=x", "invalid job count: x"),
+        ("--thinlto-cache-policy=x", "Unknown key: 'x'"),
+        ("--mllvm=x", "Unknown command line argument 'x'"),
+    ] {
+        let (_, out) = t.link(&[option]);
+        assert!(!out.status.success(), "{option}");
+        assert_stderr_has(&out, message);
+    }
+    let (_, out) = t.link(&[
+        "--thinlto-jobs=all",
+        "--thinlto-cache-policy=cache_size=10%",
+    ]);
+    assert!(out.status.success());
+}
+
+/// `-l` finds a shared library before an archive, as `--help` says.
+#[test]
+fn help_describes_the_library_search() {
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .arg("--help")
+        .output()
+        .expect("run bald");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = (text.lines())
+        .find(|l| l.trim_start().starts_with("-l <name>"))
+        .unwrap_or_default();
+    assert!(line.contains("lib<name>.so, else lib<name>.a"), "{text}");
 }
 
 /// GNU ld's ELF emulations know none of its PE emulation's options: an

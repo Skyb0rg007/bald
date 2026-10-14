@@ -537,6 +537,8 @@ void _start(void) {
     let sections = readelf_stdout(&["-S", "-W"], &exe);
     assert!(sections.contains(" .gdb_index "), "{sections}");
     assert!(!sections.contains(".debug_gnu_pubnames"), "{sections}");
+    // The rewritten tail's name table replaces the image's own.
+    assert_eq!(sections.matches(" .shstrtab ").count(), 1, "{sections}");
 
     // The same layout without the index, for gdb-add-index to index.
     let plain = t.path("plain");
@@ -752,6 +754,42 @@ fn separate_debug_file_is_a_debuglink_gdb_can_follow() {
         }
         _ => eprintln!("note: gdb not available, debuglink followed only structurally"),
     }
+}
+
+/// An output of more than 0xff00 sections keeps its count in section 0
+/// (`e_shnum` is 0) and its name table's index there too (`e_shstrndx` is
+/// SHN_XINDEX); `--gdb-index` and `--separate-debug-file` read and write
+/// that numbering.
+#[test]
+fn debug_rewriters_handle_extended_section_numbering() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("xn.c", HELPER_START, DEBUG_FLAGS);
+    let sections: String = (0..0xff10)
+        .map(|i| format!(".section sec{i},\"a\",@progbits\n.byte 1\n"))
+        .collect();
+    t.compile("xn_sections.s", &sections, &[]);
+    let count = |file: &Path| {
+        let header = readelf_stdout(&["-h", "-W"], file);
+        let count = (header.lines())
+            .find_map(|l| l.split_once("Number of section headers:"))
+            .map(|(_, count)| count.trim().to_string());
+        let extended = count.is_some_and(|count| count.starts_with("0 ("));
+        assert!(extended, "{}: {header}", file.display());
+        readelf_stdout(&["-S", "-W"], file)
+    };
+    let exe = t.link_ok(&["--gdb-index"]);
+    assert_eq!(run(&exe).status.code(), Some(0));
+    let headers = count(&exe);
+    assert!(headers.contains(" .gdb_index "), "no .gdb_index");
+    assert_eq!(headers.matches(" .shstrtab ").count(), 1);
+    let exe = t.link_ok(&["--separate-debug-file"]);
+    assert_eq!(run(&exe).status.code(), Some(0));
+    assert!(count(&exe).contains(" .gnu_debuglink "));
+    assert!(count(&exe.with_file_name("out.dbg")).contains(" .debug_info "));
 }
 
 /// gcc -g3 puts each header's macros in a COMDAT group (`wm4.*`) that a

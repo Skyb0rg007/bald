@@ -439,6 +439,12 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         "execute-only" | "norelro-nonalloc" => {
             bail!("-z {kw} is not implemented")
         }
+        // lld's: a Spectre mitigation (retpoline PLT entries), REL rather
+        // than RELA dynamic relocations, no PT_GNU_STACK, and a chosen
+        // tombstone for dead debug references. Each changes the image, and
+        // the first must not be dropped with only a warning.
+        "retpolineplt" | "rel" | "nognustack" => bail!("-z {kw} is not implemented"),
+        s if s.starts_with("dead-reloc-in-nonalloc=") => bail!("-z {s} is not implemented"),
         s if s.starts_with("common-page-size=") => {
             let v = parse_u64(&s["common-page-size=".len()..])
                 .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?;
@@ -676,64 +682,75 @@ pub fn parse_pe_alignment(text: &str, option: &str) -> Result<u32> {
 }
 
 /// GNU ld's `--subsystem <name|number>[:major[.minor]]`: the subsystem as a
-/// name `subsystem_id` knows (a number in decimal), and the version parts
-/// given. Names are ld's (`native`, `windows`, `console`, `posix`, `wince`,
-/// `xbox`) and lld-link's; a number below 65536 (C syntax: `0x10`, `010`)
-/// selects that subsystem; anything else is ld's "invalid subsystem type".
-pub fn parse_pe_subsystem(text: &str) -> Result<(String, Option<u16>, Option<u16>)> {
+/// name `subsystem_id` knows (a number in decimal), the version parts given,
+/// and whether ld would warn "bad version number". Names are ld's
+/// (`native`, `windows`, `console`, `posix`, `wince`, `xbox`); a number
+/// below 65536 selects that subsystem; anything else is ld's "invalid
+/// subsystem type". Numbers are read as ld reads them, with C's `strtoul`
+/// (base 0): `windows:` is major version 0, a minor follows only a `.`, and
+/// whatever is left over is the warning.
+pub fn parse_pe_subsystem(text: &str) -> Result<(String, Option<u16>, Option<u16>, bool)> {
     let (name, version) = match text.split_once(':') {
         Some((name, version)) => (name, Some(version)),
         None => (text, None),
     };
-    let numeric = if let Some(hex) = name.strip_prefix("0x").or_else(|| name.strip_prefix("0X")) {
-        u16::from_str_radix(hex, 16).ok()
-    } else if name.len() > 1
-        && let Some(octal) = name.strip_prefix('0')
-    {
-        u16::from_str_radix(octal, 8).ok()
-    } else {
-        name.parse::<u16>().ok()
-    };
-    let lower = name.to_ascii_lowercase();
-    let canonical = match (numeric, lower.as_str()) {
-        (Some(number), _) => number.to_string(),
-        (None, "wince") => "windowsce".to_string(),
-        (
-            None,
-            "native"
-            | "windows"
-            | "console"
-            | "posix"
-            | "windowsce"
-            | "xbox"
-            | "efi_application"
-            | "efi_boot_service_driver"
-            | "efi_runtime_driver"
-            | "efi_rom"
-            | "boot_application",
-        ) => lower,
-        _ => bail!("invalid subsystem type {text}"),
+    let canonical = match name {
+        "wince" => "windowsce".to_string(),
+        "native" | "windows" | "console" | "posix" | "xbox" => name.to_string(),
+        _ => match strtoul(name) {
+            (Some(number), "") if number < 0x1_0000 => number.to_string(),
+            _ => bail!("invalid subsystem type {text}"),
+        },
     };
     let Some(version) = version else {
-        return Ok((canonical, None, None));
+        return Ok((canonical, None, None, false));
     };
-    if version.is_empty() {
-        bail!("--subsystem: expected name[:major[.minor]]");
-    }
-    let (major, minor) = match version.split_once('.') {
-        Some((major, minor)) => (major, Some(minor)),
-        None => (version, None),
+    // ld stores each part in a 16-bit field.
+    let part = |text| {
+        let (value, rest) = strtoul(text);
+        (value.unwrap_or(0) as u16, rest)
     };
-    if minor.is_some_and(|minor| minor.contains('.')) {
-        bail!("--subsystem: expected name[:major[.minor]]");
+    let (major, rest) = part(version);
+    let (minor, rest) = match rest.strip_prefix('.') {
+        Some(after) => {
+            let (minor, rest) = part(after);
+            (Some(minor), rest)
+        }
+        None => (None, rest),
+    };
+    Ok((canonical, Some(major), minor, !rest.is_empty()))
+}
+
+/// C's `strtoul(text, &end, 0)`: leading space, a sign, then `0x` hex, `0`
+/// octal or decimal digits, saturating; a negative value wraps. `None` and
+/// all of `text` back when there are no digits, else the value and the rest.
+fn strtoul(text: &str) -> (Option<u64>, &str) {
+    let body = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let (negative, body) = match body.as_bytes().first() {
+        Some(b'-') => (true, &body[1..]),
+        Some(b'+') => (false, &body[1..]),
+        _ => (false, body),
+    };
+    let hex = (body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")))
+        .filter(|digits| digits.starts_with(|c: char| c.is_ascii_hexdigit()));
+    let (radix, digits) = match hex {
+        Some(digits) => (16, digits),
+        None if body.starts_with('0') => (8, body),
+        None => (10, body),
+    };
+    let len = digits
+        .find(|c: char| !c.is_digit(radix))
+        .unwrap_or(digits.len());
+    if len == 0 {
+        return (None, text);
     }
-    Ok((
-        canonical,
-        Some(parse_pe_u16(major, "--subsystem")?),
-        minor
-            .map(|minor| parse_pe_u16(minor, "--subsystem"))
-            .transpose()?,
-    ))
+    let value = u64::from_str_radix(&digits[..len], radix).unwrap_or(u64::MAX);
+    let value = if negative {
+        value.wrapping_neg()
+    } else {
+        value
+    };
+    (Some(value), &digits[len..])
 }
 
 /// The right-hand side of a `--defsym name=<rhs>`: an absolute integer, the
@@ -859,7 +876,8 @@ OPTIONS:
     -o <file>       Output path (default: a.out)
     -e <symbol>     Entry point symbol (default: _start)
     -L <dir>        Add a library search directory
-    -l <name>       Link lib<name>.a from the search path (-l:file for exact)
+    -l <name>       Link lib<name>.so, else lib<name>.a, from the search path
+                    (only .a under -Bstatic; -l:file for exact)
     -s              Omit the symbol table and debug info
     -S              Omit debug info, keep the symbol table
     -E, --export-dynamic  Export defined globals from the executable's dynsym
