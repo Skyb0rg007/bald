@@ -806,8 +806,14 @@ fn headers_below_a_placed_text_follow_the_separation_mode() {
 
     // So below the image after a build-id note, which stays at the base,
     // and below data placed lower than the base too: they rode in the code's
-    // LOAD, and in the data's on the page below it.
-    for extra in ["--build-id", "-Tdata=0x30000"] {
+    // LOAD, and in the data's on the page below it. A --section-start
+    // naming no section of the image, lower still, places nothing and
+    // changes nothing, as in GNU ld: it put the headers in the code's LOAD.
+    for extra in [
+        "--build-id",
+        "-Tdata=0x30000",
+        "--section-start=.nonexistent=0x8000",
+    ] {
         let exe = t.link_ok(&["-static", "-Ttext=0x10000", extra]);
         let l = assert_loads_apart(&exe);
         assert_eq!(
