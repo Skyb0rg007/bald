@@ -41,6 +41,7 @@ dependencies = [
  "bald-native-process",
  "bald-native-runtime",
  "bald-native-types",
+ "bald-output-digest",
  "bald-output-patch",
  "bald-pe",
  "bald-pe-driver-lto",
@@ -4997,6 +4998,7 @@ dependencies = [
  "bald-output-binary",
  "bald-output-build",
  "bald-output-content",
+ "bald-output-digest",
  "bald-output-dyn",
  "bald-output-image-edits",
  "bald-output-io",
@@ -5424,6 +5426,7 @@ dependencies = [
  "bald-output-bytes",
  "bald-output-code-fill",
  "bald-output-content-tables",
+ "bald-output-digest",
  "bald-output-io",
  "bald-output-patch",
  "bald-output-policy",
@@ -5451,8 +5454,8 @@ dependencies = [
  "bald-layout-types",
  "bald-output-apply-types",
  "bald-output-bytes",
+ "bald-output-digest",
  "bald-output-io",
- "bald-output-patch",
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-reloc-scan",
@@ -5469,6 +5472,14 @@ dependencies = [
  "bald-binary-read",
  "bald-elf-section-table",
  "bald-elf-types",
+]
+
+[[package]]
+name = "bald-output-digest"
+version = "0.1.0"
+dependencies = [
+ "bald-x86-features",
+ "rayon",
 ]
 
 [[package]]
@@ -5672,6 +5683,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-records",
  "bald-layout-types",
+ "bald-output-digest",
  "bald-output-io",
  "bald-output-patch-validate",
  "bald-sha256",
@@ -5948,7 +5960,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
- "bald-output-patch",
+ "bald-output-digest",
  "bald-parallel-write",
  "bytemuck",
  "libc",

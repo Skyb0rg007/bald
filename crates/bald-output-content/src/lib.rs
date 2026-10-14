@@ -7,7 +7,7 @@ use bald_layout_merge_types::{MergeWritePlan, OutputSectionId};
 use bald_layout_types::{Layout, MetadataSection};
 use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout, UnappliedPlaces};
 use bald_output_build::DebugBlob;
-use bald_output_patch::DigestPartial;
+use bald_output_digest::DigestPartial;
 use bald_output_synthetic::{
     IpltLayout, NoteLayout, SectionValue, VeneerLayout, write as write_synthetic,
 };

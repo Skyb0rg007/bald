@@ -1,6 +1,6 @@
 #![cfg(all(target_arch = "aarch64", target_endian = "little"))]
 
-use bald_output_patch::{digest_chunk_partial, digest_chunk_scalar};
+use bald_output_digest::{digest_chunk_partial, digest_chunk_scalar};
 
 #[test]
 fn hardware_digest_matches_scalar_at_unaligned_block_and_chunk_edges() {

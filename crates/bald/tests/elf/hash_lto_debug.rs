@@ -1425,7 +1425,7 @@ fn large_streamed_build_id_hashes_every_output_byte() {
         zeroed[descriptor..descriptor + len].fill(0);
         assert_eq!(
             fresh[descriptor..descriptor + len],
-            bald_output_patch::build_id_digest(&zeroed)[..len],
+            bald_output_digest::build_id_digest(&zeroed)[..len],
             "{style}: streamed build id differs from a whole-file digest"
         );
         // Relinking over the output reuses it, which never streams.
@@ -1442,7 +1442,7 @@ fn assert_build_id_covers(out: &Path, what: &str) {
     zeroed[descriptor..descriptor + len].fill(0);
     assert_eq!(
         image[descriptor..descriptor + len],
-        bald_output_patch::build_id_digest(&zeroed)[..len],
+        bald_output_digest::build_id_digest(&zeroed)[..len],
         "{what}: build id is not the digest of the output"
     );
 }

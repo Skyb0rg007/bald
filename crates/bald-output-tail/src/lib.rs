@@ -12,7 +12,7 @@ use bald_layout_merge_types::{LinkOrderTarget, OutputSection, OutputSectionId};
 use bald_layout_placement::sym_size;
 use bald_layout_types::OutputRelocationSection;
 use bald_layout_types::SymChunk;
-use bald_output_patch::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
+use bald_output_digest::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 
 #[derive(Clone, Copy)]
 pub struct TailLayout<'a> {

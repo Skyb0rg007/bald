@@ -13,13 +13,13 @@ use bald_layout_types::{Layout, SymtabPlan};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_build::DebugBlob;
+use bald_output_digest::{
+    DIGEST_CHUNK, DigestPartial, digest_chunk_partial, digest_finish, digest_partials,
+};
 use bald_output_dyn::{DynamicLayout, write_dynamic};
 use bald_output_image_edits::ImageEdits;
 use bald_output_io::OutputTransaction;
-use bald_output_patch::{
-    DIGEST_CHUNK, DigestPartial, DynamicHeaderSections, ElfHeaderLayout, RelroSegment,
-    digest_chunk_partial, digest_finish, digest_partials, write_elf_headers,
-};
+use bald_output_patch::{DynamicHeaderSections, ElfHeaderLayout, RelroSegment, write_elf_headers};
 use bald_output_policy::output::{PRODUCTION as OUTPUT_POLICY, StreamingWriteRoute};
 use bald_output_prepare::{
     MapRequest, MappedOutput, OpenPlan, OpenPlanRequest, Population, map_output, open_and_plan,

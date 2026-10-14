@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use bald_output_patch::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
+use bald_output_digest::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 
 /// Which build-ID chunks a writer may digest as soon as its own bytes land.
 /// A chunk qualifies only when one writer owns all of it: a byte some other
