@@ -1229,6 +1229,7 @@ dependencies = [
  "bald-input-name",
  "bald-output-populate",
  "bald-output-stage",
+ "bald-special-output",
  "libc",
  "memmap2",
  "rayon",
@@ -1391,6 +1392,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pdb-uses"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-codeview-types",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-auto-export"
 version = "0.1.0"
 
@@ -1439,6 +1450,7 @@ dependencies = [
  "bald-pdb-symbols",
  "bald-pdb-type-merge",
  "bald-pdb-type-server",
+ "bald-pdb-uses",
  "rayon",
  "rustc-hash",
 ]
@@ -1468,6 +1480,7 @@ name = "bald-pe-write-types"
 version = "0.1.0"
 dependencies = [
  "bald-id",
+ "bald-pdb-model",
 ]
 
 [[package]]
