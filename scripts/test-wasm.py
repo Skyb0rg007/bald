@@ -2087,7 +2087,9 @@ helper:
         obj = self.obj('memory_layout', 'int value = 5; int result(void) { return value; }')
         for flags in [['--initial-heap=1000'], ['--initial-heap=4294967296'],
                       ['--initial-heap=65536', '--max-memory=131072'],
+                      ['--initial-heap=4294967296', '--export=__heap_base'],
                       ['--initial-memory=1000'], ['--initial-memory=65536'],
+                      ['--initial-memory=65536', '--export=__heap_base'],
                       ['--initial-memory=8589934592'], ['--max-memory=1000'],
                       ['--max-memory=65536'], ['--max-memory=8589934592'],
                       ['--initial-memory=196608', '--max-memory=131072'],
