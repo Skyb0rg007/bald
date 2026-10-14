@@ -224,22 +224,25 @@ pub fn retire_definitions(
     for &index in superseded {
         let ordinal = (index - types::FIRST) as usize;
         let record = records.get(ordinal).context("superseded type is missing")?;
-        let options = types::u16_at(record, 6)?;
-        // Each kind's field list, derivation list and vtable shape fields.
-        let fields: &[usize] = match types::u16_at(record, 2)? {
-            0x1504 | 0x1505 | 0x1519 => &[8, 12, 16],
-            0x1506 => &[8],
-            0x1507 => &[12],
+        // Each kind's member count and properties, and its field list,
+        // derivation list and vtable shape fields. MSVC's LF_CLASS2 family
+        // has 32-bit properties ahead of the fields and the count after.
+        let (count, property, fields): (usize, usize, &[usize]) = match types::u16_at(record, 2)? {
+            0x1504 | 0x1505 | 0x1519 => (4, 6, &[8, 12, 16]),
+            0x1608 | 0x1609 | 0x160b => (20, 4, &[8, 12, 16]),
+            0x1506 => (4, 6, &[8]),
+            0x1507 => (4, 6, &[12]),
             _ => continue,
         };
+        let options = types::u16_at(record, property)?;
         if options & 0x80 != 0 {
             continue;
         }
         let start = records.offsets[ordinal] as usize;
         let end = start + record.len();
         let bytes = &mut records.bytes[start..end];
-        bytes[4..6].fill(0);
-        bytes[6..8].copy_from_slice(&(options | 0x80).to_le_bytes());
+        bytes[count..count + 2].fill(0);
+        bytes[property..property + 2].copy_from_slice(&(options | 0x80).to_le_bytes());
         for &at in fields {
             bytes[at..at + 4].fill(0);
         }

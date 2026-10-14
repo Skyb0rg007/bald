@@ -16,6 +16,7 @@ mod tests {
     use bald_codeview_types::record_iter;
     use bald_codeview_types::records;
 
+    use bald_codeview_types::hash_value;
     use bald_codeview_types::stream;
 
     use bald_codeview_types::u16_at;
@@ -23,6 +24,7 @@ mod tests {
 
     use bald_pdb_model::Module;
 
+    use bald_pdb_model::hash_string_v1;
     use bald_pdb_model::push32;
     use bald_pdb_model::put16;
     use bald_pdb_model::put32;
@@ -376,6 +378,46 @@ mod tests {
         let merged = merge(&[module(&input)], None).unwrap();
         assert_eq!(u32_at(&merged.types[2], 8).unwrap(), FIRST);
         assert_eq!(u32_at(&merged.types[2], 20).unwrap(), FIRST + 1);
+    }
+    /// MSVC 2019 and later describe classes and structures with
+    /// LF_CLASS2/LF_STRUCTURE2 (32-bit properties, then the field list,
+    /// derivation list and vtable shape, then the member count): their
+    /// references remap, and the hash stream files them by name, as it
+    /// does LF_STRUCTURE.
+    #[test]
+    fn msvc_structure2_records_remap_and_hash_by_name() {
+        let mut fields = Vec::new();
+        fields.extend_from_slice(&0x150du16.to_le_bytes());
+        fields.extend_from_slice(&3u16.to_le_bytes());
+        push32(&mut fields, 0x74);
+        fields.extend_from_slice(&0u16.to_le_bytes());
+        fields.extend_from_slice(b"x\0");
+        let structure = |field_list: u32| {
+            let mut udt = 0x200u32.to_le_bytes().to_vec();
+            push32(&mut udt, field_list);
+            push32(&mut udt, 0);
+            push32(&mut udt, 0);
+            udt.extend_from_slice(&1u16.to_le_bytes());
+            udt.extend_from_slice(&4u16.to_le_bytes());
+            udt.extend_from_slice(b"S\0.?AUS@@\0");
+            record(0x1609, &udt)
+        };
+        let a = section(&[record(0x1203, &fields), structure(FIRST)]);
+        let b = section(&[pointer(0x74), record(0x1203, &fields), structure(FIRST + 1)]);
+        let merged = merge(&[module(&a), module(&b)], None).unwrap();
+        assert_eq!(merged.types.len(), 3);
+        assert_eq!(
+            merged.maps[0].records[1].value,
+            merged.maps[1].records[2].value
+        );
+        assert_eq!(
+            u32_at(&merged.types[1], 8).unwrap(),
+            merged.maps[1].records[1].value
+        );
+        assert_eq!(
+            hash_value(&merged.types[1]).unwrap(),
+            hash_string_v1(b"S") % 0x3ffff
+        );
     }
     #[test]
     fn crc_matches_pdb_jamcrc_zero_seed() {
