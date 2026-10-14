@@ -391,12 +391,39 @@ impl<'a> TopParser for Parser<'a> {
         // the rest follow it.
         members[0].addr = addr;
         members[0].at = at;
-        // A trailing `>region` applies to every member, as it does in ld.
+        // The trailer, `>region AT>region :phdr... =fill`, applies to every
+        // member, as ld's lang_leave_overlay does: the regions to all, the
+        // segments and fill to those that name none of their own.
+        let (mut region, mut lma_region, mut phdrs, mut fill) = (None, None, Vec::new(), None);
+        loop {
+            self.skip_ws();
+            if self.eat(">") {
+                region = Some(self.word()?);
+            } else if self.eat("=") {
+                fill = Some(self.fill_value()?);
+            } else if self.eat(":") {
+                phdrs.push(self.word()?);
+            } else {
+                let save = self.pos;
+                match self.optional_ident()? {
+                    Some(w) if w == "AT" && self.eat(">") => lma_region = Some(self.word()?),
+                    _ => {
+                        self.pos = save;
+                        break;
+                    }
+                }
+            }
+        }
         self.skip_ws();
-        if self.eat(">") {
-            let region = self.word()?;
-            for m in members.iter_mut() {
-                m.region = Some(region.clone());
+        self.eat(",");
+        for m in members.iter_mut() {
+            m.region.clone_from(&region);
+            m.lma_region.clone_from(&lma_region);
+            if m.phdrs.is_empty() {
+                m.phdrs.clone_from(&phdrs);
+            }
+            if m.fill.is_none() {
+                m.fill.clone_from(&fill);
             }
         }
         let names: Vec<String> = members.iter().map(|m| m.name.clone()).collect();

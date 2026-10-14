@@ -994,6 +994,42 @@ fn linker_script_overlays_share_an_address() {
     }
 }
 
+/// The segments, fill and regions after an OVERLAY's closing brace apply
+/// to its members, the segments to those that name none of their own, as
+/// GNU ld's grammar has them.
+#[test]
+fn an_overlays_trailing_phdrs_apply_to_its_members() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.section .foo,\"a\"\n.byte 1\n\
+         .section .bar,\"a\"\n.byte 2\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "o.ld",
+        "PHDRS { text PT_LOAD; foo PT_LOAD; bar PT_LOAD; }\n\
+         SECTIONS { .text 0x10000 : { *(.text) } :text\n\
+         OVERLAY 0x20000 : { .foo { *(.foo) } .bar { *(.bar) } :bar } :foo =0x90,\n}\n",
+    );
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let theirs = t.path("gnu.out");
+    gnu_ld(ld, &[], &theirs, &script, &obj);
+    let headers = |exe: &Path| -> String {
+        let text = readelf_stdout(&["-lW"], exe);
+        text[text.find("Program Headers").unwrap_or(0)..].to_string()
+    };
+    assert_eq!(headers(&ours), headers(&theirs));
+}
+
 #[test]
 fn linker_script_top_level_commands_are_applied() {
     if !x86_64_host() {
