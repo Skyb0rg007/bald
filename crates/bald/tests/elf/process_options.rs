@@ -275,6 +275,11 @@ fn no_quick_exit_runs_exit_handlers() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
+    if cfg!(bald_static_pie) {
+        // A static PIE loads no preloaded libraries.
+        eprintln!("skipping: bald is a static PIE, so LD_PRELOAD cannot reach it");
+        return;
+    }
     let mut t = TestDir::new();
     t.compile("start.s", START, &[]);
     t.compile("bar.s", BAR, &[]);
