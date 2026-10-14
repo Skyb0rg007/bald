@@ -25,6 +25,22 @@ pub struct ModuleDefinition {
 }
 
 impl ModuleDefinition {
+    /// The output lld-link names after `name` when the command line has no
+    /// `/OUT`: `name` itself, directory included, with `.dll` for a
+    /// `LIBRARY` or `.exe` for a `NAME` unless its file name has an
+    /// extension.
+    pub fn output_name(&self) -> Option<String> {
+        let name = self.name.as_deref()?;
+        let base = name.rsplit(std::path::is_separator).next().unwrap_or(name);
+        if base.contains('.') {
+            return Some(name.to_owned());
+        }
+        Some(format!(
+            "{name}{}",
+            if self.library { ".dll" } else { ".exe" }
+        ))
+    }
+
     /// The DLL name `name` gives the import library, without its
     /// directory. lld-link's takes `.dll` (for a DLL) or `.exe` without an
     /// extension, and drops the directory as the host's paths do
@@ -459,6 +475,16 @@ mod tests {
         assert_eq!(name("LIBRARY d/x\n", true, false).unwrap(), "x.dll");
         assert_eq!(name("NAME d\\x\n", true, true).unwrap(), "x.exe");
         assert_eq!(name("EXPORTS f\n", true, true), None);
+        let output = |text: &str| {
+            parse_module_definition("api.def", text.as_bytes())
+                .unwrap()
+                .output_name()
+        };
+        assert_eq!(output("LIBRARY mylib\n").unwrap(), "mylib.dll");
+        assert_eq!(output("NAME prog\n").unwrap(), "prog.exe");
+        assert_eq!(output("LIBRARY \"d/x\"\n").unwrap(), "d/x.dll");
+        assert_eq!(output("LIBRARY my.lib2\n").unwrap(), "my.lib2");
+        assert_eq!(output("EXPORTS f\n"), None);
     }
 
     #[test]

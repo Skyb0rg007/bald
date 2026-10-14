@@ -622,6 +622,56 @@ fn library_names_lose_their_directory_in_lld_link_import_libraries() {
     }
 }
 
+/// Without `/OUT`, lld-link names the output after the `/DEF` file's
+/// `LIBRARY` or `NAME` (directory and all, `.exe` for a `NAME`), and
+/// otherwise after the first input that is not the `/DEF` file.
+#[test]
+fn definition_names_the_output_without_out() {
+    if !tools() || !has("lld-link") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("g.c", "int answer(void){ return 42; }\n");
+    for (definition, outputs) in [
+        ("EXPORTS answer\n", &["g.dll", "g.lib"][..]),
+        (
+            "LIBRARY mylib\nEXPORTS answer\n",
+            &["mylib.dll", "mylib.lib"],
+        ),
+        ("LIBRARY \"d/x\"\nEXPORTS answer\n", &["d/x.dll", "d/x.lib"]),
+        ("NAME prog\nEXPORTS answer\n", &["prog.exe", "prog.lib"]),
+        ("LIBRARY my.lib2\nEXPORTS answer\n", &["my.lib2", "my.lib"]),
+    ] {
+        for linker in ["bald", "lld"] {
+            let dir = t.path(&format!("{linker}-{}", definition.len()));
+            fs::create_dir_all(dir.join("sub")).unwrap();
+            fs::create_dir_all(dir.join("d")).unwrap();
+            fs::copy(&object, dir.join("sub/g.obj")).unwrap();
+            fs::write(dir.join("n.def"), definition).unwrap();
+            let mut command = if linker == "bald" {
+                bald_as_lld_link(t.dir.path())
+            } else {
+                Command::new("lld-link")
+            };
+            run(command.current_dir(&dir).args([
+                "/dll",
+                "/noentry",
+                "/nodefaultlib",
+                "/def:n.def",
+                "sub/g.obj",
+            ]));
+            for output in outputs {
+                assert!(
+                    dir.join(output).exists(),
+                    "{linker}: {definition} gave no {output}"
+                );
+            }
+            assert!(!dir.join("n.dll").exists(), "{linker}: {definition}");
+        }
+    }
+}
+
 /// `/EXPORT` is a PE image feature, not a DLL-only feature. Executables may
 /// expose an export directory without acquiring IMAGE_FILE_DLL semantics.
 #[test]

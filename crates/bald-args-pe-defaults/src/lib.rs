@@ -5,11 +5,17 @@ use bald_args_state::ParseState;
 use std::path::{Path, PathBuf};
 
 /// For an lld-link-style link, before side-output paths are derived from the
-/// output's: without `/OUT`, the output is named after the first input, in
-/// the working directory (`dir/main.obj` links `main.exe`, or `main.sys`
-/// with `/DRIVER`), and a DLL gets an import library beside it unless
-/// `/NOIMPLIB` is given.
+/// output's: without `/OUT`, the output is named after a `/DEF` file's
+/// `LIBRARY` or `NAME`, or else after the first input that is not a `/DEF`
+/// file, in the working directory (`dir/main.obj` links `main.exe`, or
+/// `main.sys` with `/DRIVER`), and a DLL gets an import library beside it
+/// unless `/NOIMPLIB` is given.
 pub fn apply(state: &mut ParseState<'_>) {
+    if state.common.output == Path::new("a.out")
+        && let Some(name) = definition_output(state)
+    {
+        state.common.output = name.into();
+    }
     let extension = if state.common.shared {
         "dll"
     } else if state.pe.driver {
@@ -18,14 +24,13 @@ pub fn apply(state: &mut ParseState<'_>) {
         "exe"
     };
     if state.common.output == Path::new("a.out")
-        && let Some(first) = state
-            .input
-            .inputs
-            .iter()
-            .find_map(|input| match &input.kind {
+        && let Some(first) = state.input.inputs.iter().find_map(|input| {
+            match &input.kind {
                 InputKind::File(path) => Some(PathBuf::from(path.as_ref())),
                 _ => None,
-            })
+            }
+            .filter(|path| !state.pe.definitions.contains(path))
+        })
     {
         let mut name = first.file_stem().unwrap_or_default().to_owned();
         name.push(".");
@@ -35,6 +40,16 @@ pub fn apply(state: &mut ParseState<'_>) {
     if state.common.shared && !state.pe.no_implib && state.pe.out_implib.is_none() {
         state.pe.out_implib = Some(state.common.output.with_extension("lib"));
     }
+}
+
+/// The output name a `/DEF` file's `LIBRARY` or `NAME` gives. A file that
+/// cannot be read or parsed gives none here; loading it reports why.
+fn definition_output(state: &ParseState<'_>) -> Option<String> {
+    let path = state.pe.definitions.first()?;
+    let data = std::fs::read(bald_chroot::resolve(state.common.chroot.as_deref(), path)).ok()?;
+    let source = path.display().to_string();
+    let definition = bald_pe_definition::parse_module_definition(&source, &data).ok()?;
+    definition.output_name()
 }
 
 /// `/OPT` choices the command line left open. `/PROFILE` turns REF on and
@@ -76,6 +91,15 @@ mod tests {
             state.pe.out_implib.as_deref(),
             Some(Path::new("first.o.lib"))
         );
+
+        // A `/DEF` file is no first input, even one with no name to give.
+        let mut state = ParseState::default();
+        state.input.push_file("missing-definition.def");
+        state.pe.definitions.push("missing-definition.def".into());
+        state.input.push_file("sub/g.obj");
+        state.common.shared = true;
+        apply(&mut state);
+        assert_eq!(state.common.output, Path::new("g.dll"));
 
         let mut state = ParseState::default();
         state.input.push_file("dir/kernel.obj");

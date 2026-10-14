@@ -215,6 +215,8 @@ version = "0.1.0"
 dependencies = [
  "bald-args-common",
  "bald-args-state",
+ "bald-chroot",
+ "bald-pe-definition",
 ]
 
 [[package]]
