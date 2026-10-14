@@ -593,7 +593,9 @@ mod tests {
     /// exactly the pages in use.
     #[test]
     fn repeated_growth_reuses_the_pages_it_leaves() {
-        let streams: Vec<Vec<u8>> = (0..40u8).map(|i| vec![i; 900]).collect();
+        // Stream 0 spans more pages than one free-page-map page covers.
+        let mut streams: Vec<Vec<u8>> = (0..40u8).map(|i| vec![i; 900]).collect();
+        streams[0] = vec![5; 512 * 4200];
         let mut file = build_msf_with_block_size(&streams, 512).unwrap();
         let mut lens = Vec::new();
         for round in 0..30usize {
