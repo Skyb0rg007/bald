@@ -864,16 +864,7 @@ _load_config_used:
                 let config = read_at_rva(&image, u64::from(rva), 296);
                 let u64_at = |at| read_u64(&config, at);
                 let actual_flags = read_u32(&config, 144);
-                if is_lld(&linker) && mode == "/GUARD:CF,EHCONT,NO" {
-                    // Older LLD releases omit CF_INSTRUMENTED when guard tables
-                    // are disabled. Current LLD and MSVC retain it, as Bald does.
-                    assert!(
-                        [0, flags].contains(&actual_flags),
-                        "{linker:?} {target} {mode}: {actual_flags:#x}"
-                    );
-                } else {
-                    assert_eq!(actual_flags, flags, "{linker:?} {target} {mode}");
-                }
+                assert_eq!(actual_flags, flags, "{linker:?} {target} {mode}");
                 assert_eq!(u64_at(272), count);
                 if count == 0 {
                     assert_eq!(u64_at(264), 0);
