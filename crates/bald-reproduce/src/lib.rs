@@ -229,6 +229,21 @@ pub fn write(
             && let Some(replacement) = rewritten.get(value)
         {
             format!("{flag}={replacement}")
+        } else if let Some(script) = arg.strip_prefix("-T")
+            && let Some(replacement) = rewritten.get(script)
+        {
+            format!("-T{replacement}")
+        } else if windows && let Some((flag, value)) = arg.split_once(':') {
+            // lld-link joins every value with a colon: `/def:x.def`.
+            if flag.eq_ignore_ascii_case("/libpath") || flag.eq_ignore_ascii_case("-libpath") {
+                format!("{flag}:{}", stored_dir(Path::new(value), &base))
+            } else if flag.starts_with(['/', '-'])
+                && let Some(replacement) = rewritten.get(value)
+            {
+                format!("{flag}:{replacement}")
+            } else {
+                (*arg).to_string()
+            }
         } else {
             (*arg).to_string()
         };

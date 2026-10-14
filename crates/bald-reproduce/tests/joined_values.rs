@@ -1,0 +1,72 @@
+use std::path::{Path, PathBuf};
+
+/// The response file of a reproduction tar written for `argv`, whose reads
+/// were `read` (paths relative to `dir`, the working directory).
+fn response(dir: &Path, read: &[&str], argv: &[&str]) -> Vec<String> {
+    let tar = dir.join("r.tar");
+    let transaction = bald_output_io::OutputTransaction::default();
+    let reads: Vec<PathBuf> = read.iter().map(PathBuf::from).collect();
+    let previous = std::env::current_dir().unwrap();
+    std::env::set_current_dir(dir).unwrap();
+    let written = bald_reproduce::write(
+        &tar,
+        Path::new("out"),
+        &reads,
+        std::iter::empty(),
+        argv,
+        "test",
+        &transaction,
+        None,
+        |file, error| panic!("{}: {error}", file.display()),
+    );
+    std::env::set_current_dir(previous).unwrap();
+    written.unwrap();
+    transaction.commit().unwrap();
+    let bytes = std::fs::read(&tar).unwrap();
+    // The first member is r/response.txt.
+    assert!(bytes.starts_with(b"r/response.txt\0"));
+    let size = usize::from_str_radix(std::str::from_utf8(&bytes[124..135]).unwrap(), 8).unwrap();
+    let text = std::str::from_utf8(&bytes[512..512 + size]).unwrap();
+    text.lines()
+        .map(|line| line.trim_matches('"').to_owned())
+        .collect()
+}
+
+/// A file named in an option's joined value, `-Tlink.ld` or lld-link's
+/// `/def:x.def`, points at its copy in the tar as a separate value does, and
+/// lld-link's `/libpath:` directory is rewritten as `-L` is.
+#[test]
+fn joined_values_name_the_copies_in_the_tar() {
+    let dir = std::env::temp_dir().join(format!("bald-repro-joined-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    for file in ["link.ld", "x.def"] {
+        std::fs::write(dir.join(file), b"").unwrap();
+    }
+    let root = std::fs::canonicalize(&dir).unwrap();
+    let stored = |name: &str| {
+        format!(
+            "{}/{name}",
+            root.display().to_string().trim_start_matches('/')
+        )
+    };
+
+    let gnu = response(&dir, &["link.ld"], &["-o", "out", "-Tlink.ld"]);
+    assert_eq!(gnu, ["-o", "out", &format!("-T{}", stored("link.ld"))]);
+
+    let link = response(
+        &dir,
+        &["x.def"],
+        &["/out:out", "/def:x.def", "/LIBPATH:lib", "/entry:main"],
+    );
+    assert_eq!(
+        link,
+        [
+            "/out:out",
+            &format!("/def:{}", stored("x.def")),
+            &format!("/LIBPATH:{}", stored("lib")),
+            "/entry:main",
+        ]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
