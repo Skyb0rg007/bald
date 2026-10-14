@@ -86,9 +86,11 @@ their own sections below.
   appended before extraction, and are skipped when already on the command
   line. `--no-dependent-libraries` disables this.
 - COMDAT group deduplication; `.gnu.linkonce.*` deduplicates by name. A
-  name defined only in a discarded copy, weak or strong (an LTO object's
-  winning group may hold it as an internalized local), is undefined: a
-  relocation against it is an error, as in GNU ld, never a silent zero.
+  name defined only in a discarded copy (an LTO object's winning group may
+  hold it as an internalized local) is undefined: a relocation against a
+  strong one, or one from the file holding a weak one, is an error, as in
+  GNU ld, never a silent zero. Another file's weak reference to a name
+  only a weak discarded copy defined binds to zero, as in GNU ld and lld.
 - Weak, common, duplicate and undefined symbol semantics with batched
   diagnostics.
 - SHF_MERGE deduplication, `--gc-sections` (a COMDAT group is kept or

@@ -185,6 +185,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 undef_type: global.undef_type,
                 visibility: global.visibility,
                 tls: global.tls,
+                lost_weak_copy: global.lost_weak_copy,
             };
             self.resolve_general(index.index(), &mut copy)?;
             (self.alias_targets).insert(target, (copy.value.resolved_value(), sym_type));

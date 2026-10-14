@@ -465,6 +465,37 @@ fn reference_to_a_weak_symbol_only_in_a_discarded_comdat_copy_is_an_error() {
     assert_eq!(run(&exe).status.code(), Some(3));
 }
 
+/// A weak definition lost with a discarded COMDAT copy is no strong
+/// reference: when only another file references the name, weakly, the
+/// reference binds to zero, as in GNU ld and lld.
+#[test]
+fn weak_reference_to_a_name_only_in_a_discarded_weak_comdat_copy_is_zero() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "o2.s",
+        ".section .text.G,\"axG\",@progbits,G,comdat\n.weak b\nb: ret\n",
+        &[],
+    );
+    t.compile(
+        "o1.s",
+        ".section .text.G,\"axG\",@progbits,G,comdat\n.weak a\na: ret\n\
+         .text\n.globl _start\n_start:\n mov ptr(%rip), %rdi\n add $7, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    t.compile("o3.s", ".data\n.globl ptr\nptr:\n.weak a\n.quad a\n", &[]);
+    let (exe, output) = t.link(&["-static"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(run(&exe).status.code(), Some(7));
+}
+
 /// A TLS reference bound to a non-TLS definition, or the reverse, makes
 /// code address the variable the wrong way; GNU ld refuses it, from
 /// objects and shared libraries alike.

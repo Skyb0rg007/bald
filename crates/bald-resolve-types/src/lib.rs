@@ -194,6 +194,11 @@ pub struct Global<'link> {
     /// a TLS reference to a non-TLS definition, or the reverse, can be
     /// refused after resolution without revisiting any symbol table.
     pub tls: u8,
+    /// A weak definition of this name was lost with a discarded COMDAT
+    /// copy and no strong reference was seen. Only the losing file's own
+    /// live references are then refused (see `diagnose_live_undefined`);
+    /// other weak references bind to zero as in GNU ld and lld.
+    pub lost_weak_copy: bool,
 }
 
 /// An STT_TLS reference or definition was seen.
@@ -252,6 +257,7 @@ impl<'link> Global<'link> {
             undef_type: STT_NOTYPE,
             visibility: 0,
             tls: 0,
+            lost_weak_copy: false,
         }
     }
 
