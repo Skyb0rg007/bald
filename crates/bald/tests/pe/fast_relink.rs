@@ -1297,7 +1297,13 @@ fn rustc_temporary_symbols_object_keeps_relinks_incremental() {
 
 /// An incremental link without a PDB, so the re-placing patch may apply.
 fn link_nopdb(t: &P, objects: &[&Path]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = link_nopdb_output(t, objects);
+    assert_ok(&out);
+    out
+}
+
+fn link_nopdb_output(t: &P, objects: &[&Path]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_bald"))
         .args([
             "--no-fork",
             "--stats",
@@ -1310,9 +1316,7 @@ fn link_nopdb(t: &P, objects: &[&Path]) -> Output {
         .args(objects)
         .env_remove("BALD_CACHE")
         .output()
-        .unwrap();
-    assert_ok(&out);
-    out
+        .unwrap()
 }
 
 /// A function that outgrows its slot moves to the reserve, and its old
@@ -3282,7 +3286,8 @@ fn image_base_aliases_survive_replacing_patches() {
         return;
     }
     let t = P::new();
-    let aliases = t.cc("aliases.s", ".weak optional\n.set optional, __ImageBase\n.section .drectve,\"yn\"\n.ascii \" /alternatename:chosen=middle /alternatename:middle=optional\"\n");
+    // A chain lld-link 23 applies: `base_alias` is referenced and sorts first.
+    let aliases = t.cc("aliases.s", ".weak optional\n.set optional, __ImageBase\n.section .drectve,\"yn\"\n.ascii \" /alternatename:chosen=base_alias /alternatename:base_alias=optional /include:base_alias\"\n");
     let source = |offset: u32| {
         t.cc_flags(X64, "entry.c", &format!(
         "extern unsigned char chosen, __ImageBase; unsigned char *probe = &chosen + {offset};\nint entry(void){{return probe == &__ImageBase + {offset} ? 42 : 1;}}\n"
@@ -3307,6 +3312,42 @@ fn image_base_aliases_survive_replacing_patches() {
     assert_full(&link_nopdb(&t, &[&entry, &aliases]), "scratch link");
     assert!(file_has_u64(&t.path("app.exe"), base + 7));
     assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix-base"), 42);
+}
+
+/// lld-link applies `/alternatename:chosen=base_alias` only while
+/// `base_alias` is referenced (its own alias, sorting first, then applies
+/// first), so an edit dropping the reference leaves `chosen` undefined in a
+/// relink as in a scratch link, and restoring it links again.
+#[test]
+fn an_alternatename_chain_follows_its_reference_across_relinks() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let aliases = t.cc("aliases.s", ".section .drectve,\"yn\"\n.ascii \" /alternatename:chosen=base_alias /alternatename:base_alias=target\"\n");
+    let target = t.cc_flags(X64, "target.c", "int target(void){return 42;}", &["-O0"]);
+    let source = |extra: &str| {
+        t.cc_flags(
+            X64,
+            "entry.c",
+            &format!("int chosen(void);{extra}int entry(void){{return chosen();}}"),
+            &["-O0"],
+        )
+    };
+    let reference = "int base_alias(void);int (*keep)(void)=base_alias;";
+    let entry = source(reference);
+    assert_full(
+        &link_nopdb(&t, &[&entry, &aliases, &target]),
+        "initial link",
+    );
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix-chain"), 42);
+    source("");
+    let dropped = link_nopdb_output(&t, &[&entry, &aliases, &target]);
+    assert!(!dropped.status.success(), "{}", stderr(&dropped));
+    assert!(stderr(&dropped).contains("chosen"), "{}", stderr(&dropped));
+    source(reference);
+    link_nopdb(&t, &[&entry, &aliases, &target]);
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix-chain"), 42);
 }
 
 /// A full link pulls no archive member for a name a loose object gives a

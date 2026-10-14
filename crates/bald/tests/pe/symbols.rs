@@ -4,12 +4,12 @@ mod map;
 
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_ok, bald, file_has_u64, has, header_field, lld_link,
-    output_with_timeout, pe_command, pe_section_bytes, readobj, run, run_err, stderr, tools,
+    P, assert_exit_in_prefix, assert_ok, bald, bald_as_lld_link, file_has_u64, has, header_field,
+    lld_link, output_with_timeout, pe_section_bytes, readobj, run, run_err, stderr, tools,
 };
 use std::{
     path::{Path, PathBuf},
-    process::Output,
+    process::{Command, Output},
     time::Duration,
 };
 
@@ -209,8 +209,10 @@ fn include_accepts_fallback_aliases_to_absolute_symbols() {
 
 /// Aliases to the linker-defined header address remain image addresses,
 /// including loader base relocations, rather than becoming absolute constants.
-/// lld-link 23 follows one `/alternatename` hop, so it checks the direct
-/// alias; Bald's two-hop chain (see the next test) must agree with it.
+/// A two-hop chain resolves only as lld-link 23 applies one: `chosen=middle`
+/// is refused while `middle` is still a bare undefined name, but
+/// `chosen=base_alias` takes the `/include`d `base_alias`, whose own
+/// alternate name sorts, and so applies, first.
 #[test]
 fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
     if !tools() {
@@ -238,30 +240,32 @@ fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
             &format!(".weak optional\n.set optional, {base_symbol}\n"),
             &[],
         );
-        for (coff_weak, reverse, chain) in (0..8).map(|i| (i & 1 != 0, i & 2 != 0, i & 4 != 0)) {
+        for (coff_weak, reverse, chain) in
+            (0..12).map(|i| (i & 1 != 0, i & 2 != 0, ["", "middle", "base_alias"][i / 4]))
+        {
             for (tag, mut linker) in [
+                // A GNU-style command line keeps following the chain.
                 (
-                    "bald",
+                    "gnu",
                     bald(
                         if width == 4 { "_entry" } else { "entry" },
                         &t.path("base.exe"),
                     ),
                 ),
+                ("bald", bald_lld_link(&t, "entry", &t.path("base.exe"))),
                 ("lld", lld_link("entry", &t.path("base_lld.exe"))),
             ] {
-                if chain && tag == "lld" {
-                    continue;
-                }
                 let last = if coff_weak { "optional" } else { base_symbol };
                 linker.args([
                     "/include:chosen".to_string(),
                     format!("/include:{base_symbol}"),
                     format!("/base:0x{base:x}"),
                 ]);
-                if chain {
+                if !chain.is_empty() {
                     linker.args([
-                        "/alternatename:chosen=middle".to_string(),
-                        format!("/alternatename:middle={last}"),
+                        format!("/alternatename:chosen={chain}"),
+                        format!("/alternatename:{chain}={last}"),
+                        format!("/include:{chain}"),
                     ]);
                 } else {
                     linker.arg(format!("/alternatename:chosen={last}"));
@@ -274,11 +278,20 @@ fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
                 } else {
                     [&entry, &probe, &weak]
                 };
+                if chain == "middle" && tag != "gnu" {
+                    let output = linker.args(inputs).output().unwrap();
+                    let error = stderr(&output);
+                    assert!(
+                        !output.status.success() && error.contains("chosen"),
+                        "{target}/{coff_weak}/{reverse}/{tag}: {error}"
+                    );
+                    continue;
+                }
                 run(linker.args(inputs));
-                let image = t.path(if tag == "bald" {
-                    "base.exe"
-                } else {
+                let image = t.path(if tag == "lld" {
                     "base_lld.exe"
+                } else {
+                    "base.exe"
                 });
                 assert_eq!(header_field(&image, "ImageBase"), format!("0x{base:X}"));
                 assert_eq!(
@@ -294,6 +307,16 @@ fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
             }
         }
     }
+}
+
+/// Bald run as lld-link with [`lld_link`]'s console options.
+fn bald_lld_link(t: &P, entry: &str, out: &Path) -> Command {
+    let mut command = bald_as_lld_link(t.dir.path());
+    command
+        .arg(format!("/entry:{entry}"))
+        .args(["/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", out.display()));
+    command
 }
 
 /// `/ALTERNATENAME:from=to` activates only when `from` stays unresolved, may
@@ -366,22 +389,25 @@ int chosen(void);
 int mainCRTStartup(void){ return chosen(); }
 "#,
     );
-    let chain_bald = t.link_bald("alternate_chain.exe", "mainCRTStartup", &[&chain, &library]);
-    if let Some(mut command) = pe_command(&chain_bald) {
-        let ran = command.output().unwrap();
-        assert_eq!(ran.status.code(), Some(42), "{}", chain_bald.display());
+    // lld-link 23 applies one /alternatename hop here: `middle` is still a
+    // bare undefined name when `chosen=middle` is considered.
+    for (tag, mut linker) in [
+        (
+            "bald",
+            bald_lld_link(&t, "mainCRTStartup", &t.path("alternate_chain.exe")),
+        ),
+        (
+            "lld",
+            lld_link("mainCRTStartup", &t.path("alternate_chain_lld.exe")),
+        ),
+    ] {
+        let linked = linker.args([&chain, &library]).output().unwrap();
+        let error = stderr(&linked);
+        assert!(
+            !linked.status.success() && error.contains("chosen"),
+            "{tag} alternate_chain: {error}"
+        );
     }
-    // lld-link 23 follows one /alternatename hop and leaves `chosen`
-    // undefined; Bald follows the chain (a known difference).
-    let linked = lld_link("mainCRTStartup", &t.path("alternate_chain_lld.exe"))
-        .args([&chain, &library])
-        .output()
-        .unwrap();
-    let error = stderr(&linked);
-    assert!(
-        !linked.status.success() && error.contains("undefined symbol: chosen"),
-        "lld-link alternate_chain: {error}"
-    );
 
     let strong = t.cc("alternate_strong.c", "int chosen(void){ return 19; }\n");
     let strong_pair = link_pair("alternate_strong", &[&direct, &strong, &library]);

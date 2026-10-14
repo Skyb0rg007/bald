@@ -99,6 +99,7 @@ fn link_output<'a>(
         "/FIXED and /DYNAMICBASE:NO are not compatible with ARM64"
     );
     let prepare_options = PrepareOptions {
+        one_hop_alternates: opts.stdcall.msvc,
         slotted: opts
             .incremental
             .then_some(opts.incremental_inputs.as_ref())

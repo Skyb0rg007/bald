@@ -278,6 +278,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         referencer_objects,
         in_patch: Default::default(),
         kept_aliases: kept_aliases(inputs),
+        chain_names: chain_names(inputs),
         exporters: exporters(inputs, &refs),
         // As `codeview_guid_and_digests` mixes them.
         guid_imports: inputs.guid_imports.map(|imports| {
@@ -396,6 +397,46 @@ fn kept_aliases(inputs: &Inputs<'_, '_>) -> Vec<(u32, u128)> {
         .collect();
     kept.sort_unstable();
     kept
+}
+
+/// `State::chain_names`: under lld-link, the alias sources another
+/// `/ALTERNATENAME` names as its target, and the objects mentioning them.
+fn chain_names(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32, u8)> {
+    let key = bald_pe_incr_state::state::name_key;
+    if !inputs.prepared.one_hop_alternates {
+        return Vec::new();
+    }
+    let Ok(aliases) = bald_coff::alternate_names(inputs.objects) else {
+        return Vec::new();
+    };
+    let sources: FxHashSet<&[u8]> = aliases.iter().map(|&(from, _)| from).collect();
+    let names: FxHashSet<&[u8]> = (aliases.iter())
+        .map(|&(_, to)| to)
+        .filter(|to| sources.contains(to))
+        .collect();
+    let mut chain: Vec<(u128, u32, u8)> = names.iter().map(|n| (key(n), u32::MAX, 0)).collect();
+    for (oi, object) in inputs.objects.iter().enumerate() {
+        chain.extend(chain_bits(object, &names).map(|(n, bits)| (key(n), oi as u32, bits)));
+    }
+    chain.sort_unstable();
+    chain
+}
+
+/// The external symbols of `object` among `names`, with bit 1 for a
+/// reference and bit 2 for a definition.
+fn chain_bits<'o>(
+    object: &'o CoffObject<'_>,
+    names: &FxHashSet<&[u8]>,
+) -> impl Iterator<Item = (&'o [u8], u8)> {
+    let mut bits: FxHashMap<&'o [u8], u8> = FxHashMap::default();
+    for symbol in &object.symbols {
+        let name = object.symbol_name(symbol);
+        if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && names.contains(name)
+        {
+            *bits.entry(name).or_default() |= if symbol.section_number > 0 { 2 } else { 1 };
+        }
+    }
+    bits.into_iter()
 }
 
 /// Each archive member with export directives, the names it defines, and

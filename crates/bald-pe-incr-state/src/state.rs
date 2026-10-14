@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCRD";
+const MAGIC: &[u8; 8] = b"BPEINCRE";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -205,6 +205,12 @@ pub struct State {
     /// name the full link still resolved to another object, an archive
     /// member. A patch may keep these as they are.
     pub kept_aliases: Vec<(u32, u128)>,
+    /// Sorted: (name key, object, bits) for the names whose own
+    /// `/ALTERNATENAME` decides, as lld-link applies them, whether another
+    /// alias to them applies: each object that refers to (bit 1) or defines
+    /// (bit 2) one, and a `u32::MAX` entry for each name. A patch that
+    /// changes these links in full.
+    pub chain_names: Vec<(u128, u32, u8)>,
     /// For each archive member with export directives: (object, the names
     /// it defines, the other objects that refer to any of them, or None for
     /// more than a few). A patch after which none refers to them links in
@@ -538,6 +544,12 @@ impl State {
             fixed.extend_from_slice(&object.to_le_bytes());
             fixed.extend_from_slice(&key.to_le_bytes());
         }
+        put(&mut fixed, self.chain_names.len());
+        for (key, object, bits) in &self.chain_names {
+            fixed.extend_from_slice(&key.to_le_bytes());
+            fixed.extend_from_slice(&object.to_le_bytes());
+            fixed.push(*bits);
+        }
         put(
             &mut fixed,
             self.guid_imports.as_ref().map_or(0, |i| i.len() + 1),
@@ -689,6 +701,12 @@ impl State {
         for _ in 0..fixed.count(20)? {
             let object = u32::from_le_bytes(fixed.array::<4>()?);
             kept_aliases.push((object, u128::from_le_bytes(fixed.array::<16>()?)));
+        }
+        let mut chain_names = Vec::new();
+        for _ in 0..fixed.count(21)? {
+            let key = u128::from_le_bytes(fixed.array::<16>()?);
+            let object = u32::from_le_bytes(fixed.array::<4>()?);
+            chain_names.push((key, object, fixed.array::<1>()?[0]));
         }
         let guid_imports = match fixed.num()? {
             0 => None,
@@ -864,6 +882,7 @@ impl State {
             rest_at,
             stand_ins,
             kept_aliases,
+            chain_names,
             exporters,
             guid_imports,
             owners: Default::default(),

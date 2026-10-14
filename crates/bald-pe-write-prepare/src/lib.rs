@@ -39,6 +39,8 @@ pub struct Prepared<'a> {
     pub alternate_by_source: FxHashMap<&'a [u8], &'a [u8]>,
     pub weak_aliases: Vec<(&'a [u8], &'a [u8])>,
     pub coff_weak_by_source: FxHashMap<&'a [u8], &'a [u8]>,
+    /// lld-link's one-pass `/ALTERNATENAME` (`PrepareOptions`).
+    pub one_hop_alternates: bool,
     pub ctor_list_out: Option<OutputSectionId>,
     pub dtor_list_out: Option<OutputSectionId>,
     pub common_place: FxHashMap<&'a [u8], u64>,
@@ -78,6 +80,8 @@ pub struct PrepareOptions<'a> {
     pub validation: ValidationOptions,
     pub exports: bald_pe_write_exports::ExportOptions<'a>,
     pub synthetics: SyntheticOptions<'a>,
+    /// lld-link's `/ALTERNATENAME`, which follows no chain of directives.
+    pub one_hop_alternates: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -165,7 +169,7 @@ pub fn prepare_timed<'a>(
         phase,
     )?;
     phase("pe-section-layout");
-    let symbols = symbols::plan(objects, &mut sections)?;
+    let symbols = symbols::plan(objects, &mut sections, opts.one_hop_alternates)?;
     phase("pe-symbol-plan");
     let imports = imports::plan(
         objects,
@@ -271,6 +275,7 @@ pub fn prepare_timed<'a>(
         alternate_by_source,
         weak_aliases,
         coff_weak_by_source,
+        one_hop_alternates: opts.one_hop_alternates,
         ctor_list_out,
         dtor_list_out,
         common_place,

@@ -1429,7 +1429,13 @@ ones, from COFF objects, import libraries and static archives.
   fixpoint, including roots from `.drectve` `/INCLUDE:` and transitive
   `/DEFAULTLIB:` (with ordered `/NODEFAULTLIB:` suppression).
   `/ALTERNATENAME:from=to` fallbacks resolve lazily without overriding real
-  or COFF weak definitions. `/FAILIFMISMATCH:key=value` rejects
+  or COFF weak definitions. As in lld-link 23, the lld-link driver applies
+  them in one pass in byte order of `from` (repeated only when a pass pulls
+  an archive member), and only to a `to` that is by then defined, lazy, a
+  COFF weak alias or an already applied alternate name: a chain `a=b`,
+  `b=c` leaves `a` undefined unless `b` is referenced and sorts first.
+  GNU-style links, whose `--defsym` and stdcall fixups become such
+  directives, follow chains (GNU ld itself ignores `-alternatename`). `/FAILIFMISMATCH:key=value` rejects
   ABI-incompatible live objects.
 - `.drectve` (`#pragma comment(linker, ...)`) takes lld-link's image
   settings, the last of each winning: `/SUBSYSTEM` and `/STACK` replace the
