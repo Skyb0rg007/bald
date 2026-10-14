@@ -578,8 +578,30 @@ fn emulation_and_unknown_flags() {
         ok(&["--sort-common", "o.o"]).elf.linking.sort_common,
         SortCommon::Descending
     );
+    // So are lld's backward-reference warnings, the last switch winning.
+    let backrefs = |args: &[&str]| {
+        let diagnostics = bald_args_diagnostics::Diagnostics::default();
+        let parsed = bald_args::parse_with_diagnostics(&diagnostics, args.iter().copied());
+        assert!(parsed.is_ok());
+        diagnostics.backrefs_exclude()
+    };
+    assert_eq!(
+        backrefs(&[
+            "--warn-backrefs-exclude=*libx.a(*)",
+            "--warn-backrefs",
+            "--warn-backrefs-exclude",
+            "y.o",
+            "o.o",
+        ]),
+        Some(vec!["*libx.a(*)".to_string(), "y.o".to_string()])
+    );
+    assert_eq!(backrefs(&["--warn-backrefs-exclude=x", "o.o"]), None);
+    assert_eq!(
+        backrefs(&["--warn-backrefs", "--no-warn-backrefs", "o.o"]),
+        None
+    );
     // Output- and diagnostic-changing requests bald lacks are explicit errors.
-    assert!(p(&["--warn-backrefs", "o.o"]).is_err());
+    assert!(p(&["--warn-alternate-em", "o.o"]).is_err());
     assert!(p(&["-X", "-x", "--discard-locals", "--discard-all", "o.o"]).is_ok());
 }
 

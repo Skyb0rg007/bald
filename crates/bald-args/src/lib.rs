@@ -230,6 +230,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
                 link_static: false,
                 binary: false,
                 lazy: false,
+                group: 0,
             },
         );
     }
@@ -840,6 +841,7 @@ fn finish_parse<'arg>(
         binary_format: _,
         lazy_objects: _,
         in_group: _,
+        groups: _,
     } = input;
 
     let no_section_headers = elf_link.z.no_section_headers;

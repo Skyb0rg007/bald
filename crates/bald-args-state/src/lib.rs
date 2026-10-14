@@ -92,6 +92,9 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
 
     /// Enter (`true`) or leave a group; the previous state.
     pub fn set_in_group(&mut self, inside: bool) -> bool {
+        if inside && !self.input.in_group {
+            self.input.groups += 1;
+        }
         std::mem::replace(&mut self.input.in_group, inside)
     }
 }
@@ -107,6 +110,8 @@ pub struct InputState<'arg> {
     pub lazy_objects: bool,
     /// Inside `--start-group` ... `--end-group`.
     pub in_group: bool,
+    /// How many groups have started.
+    pub groups: u32,
 }
 
 impl InputState<'_> {
@@ -135,6 +140,7 @@ impl<'arg> InputState<'arg> {
             link_static: self.link_static,
             binary: self.binary_format,
             lazy: self.lazy_objects,
+            group: if self.in_group { self.groups } else { 0 },
         }
     }
 

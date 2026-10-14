@@ -350,6 +350,7 @@ fn integrate_generated<'link>(
                 link_static: false,
                 binary: false,
                 lazy: false,
+                group: 0,
             })
             .collect::<Vec<_>>();
         kept.extend(expand_inputs(

@@ -22,16 +22,35 @@ their own sections below.
 - Zero-copy mmap parsing; parallel phases; fused parallel copy and relocate
   into the output mmap.
 - Archives (GNU and thin) are extracted lazily by a reachability fixpoint, so
-  circular archive dependencies link without `--start-group`. As in GNU ld
-  and lld, a reference extracts the first archive member (command-line, then
-  member order) that defines its symbol, even when a member another reference
-  pulled in later defines it too: a later weak definition loses to it, and a
-  later strong one is a duplicate. An input read after the archive extracts
+  circular archive dependencies link without `--start-group`. When several
+  archives provide a symbol, a reference extracts the member GNU ld would:
+  the first provider its scan reaches from the referencing input (an archive
+  member's position is its archive's) — the input's own archive, then the
+  rest of its `--start-group` up to the group's end and back round from its
+  start, then the inputs after it — weak and strong definitions alike, the
+  first defining member within an archive. Only where none of those provides
+  it, and GNU ld would report the symbol undefined, does bald take lld's
+  choice instead, the first provider on the command line (`--warn-backrefs`
+  reports these); a later object's or unconditionally linked shared
+  library's definition is what GNU ld binds such a reference to, and so does
+  bald. Once one reference to the symbol has extracted its provider, others
+  that would take another archive's provider extract nothing, as GNU ld
+  extracts one such provider and the symbol is defined from then on: a
+  static glibc link's `--start-group -lgcc -lgcc_eh -lc` gets one
+  `__clz_tab` where libgcc's and libc's references would each take their
+  own archive's. bald's first reference to extract, in extraction order,
+  need not be the one GNU ld's scan meets first, so the provider can differ
+  (libgcc's there, where GNU ld takes libc's). A reference extracts its
+  member even when a member another reference pulled in later defines the
+  symbol too: a later weak definition loses to
+  it, and a later strong one is a duplicate. An input read after the archive extracts
   nothing for a name that what the inputs before it pull in defines, at the
   end of a member chain too (GNU ld scans an archive to completion before
   reading on; lld extracts depth-first), and each such reference settles
   before the next is looked at. Its common symbol does not pull in a member
-  defining the name, while one read before the archive does, as in GNU ld. Besides `-u`, the entry symbol (`-e`,
+  defining the name, while one read before the archive does, as in GNU ld
+  (a later archive's member does not upgrade a common read between two
+  providers, where GNU ld's would). Besides `-u`, the entry symbol (`-e`,
   `ENTRY`, or `_start` for an executable under the built-in layout) and every
   symbol a `--defsym` or script expression reads extract members, as in GNU
   ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`. As in GNU ld,
@@ -43,9 +62,9 @@ their own sections below.
   the member out for references read after it, which bind to it: GNU ld
   scans the archive only at its position, and lld lets the later definition
   replace the lazy one. A reference read before it still extracts the
-  member, whose definition then beats a later object's weak one (the first
-  of two weak definitions or COMDAT copies wins) or collides with a strong
-  one, as in GNU ld and lld. An object's or archive member's hidden,
+  member if GNU ld's scan reaches that first, and the member's definition
+  then beats a later object's weak one (the first of two weak definitions or
+  COMDAT copies wins) or collides with a strong one, as in GNU ld and lld. An object's or archive member's hidden,
   internal or protected reference binds to no shared library's definition,
   so a shared definition anywhere on the line does not stop it from
   extracting the member (GNU ld, lld). A shared library's versioned
@@ -56,7 +75,8 @@ their own sections below.
   at its position together with its references (lld instead keeps the
   library when such a member binds to it).
 - `--start-lib`/`--end-lib` treat objects like archive members (rustc's rlib
-  convention); `--whole-archive` overrides them. An archive or shared
+  convention), each at its own position in the scan above; `--whole-archive`
+  overrides them. An archive or shared
   library between them (named or by `-l`) links as it would outside, as in
   lld.
 - `-b binary` embeds a data file with `_binary_<name>_start`/`_end`/`_size`
@@ -771,6 +791,7 @@ their own sections below.
 | `--verbose` | Every path tried and file opened |
 | `-t`/`--trace` | Each input as GNU ld 2.42 names it (an archive once); `-t -t` adds each extracted member as `(archive)member`. Linker scripts given as inputs are not named, only the files they add |
 | `--warn-common` | Common symbols merged or overridden |
+| `--warn-backrefs`, `--warn-backrefs-exclude=<glob>` | lld's "backward reference detected" for each member extracted for a reference no archive GNU ld's scan reaches provides (not for a weak definition); the glob skips members by name, `archive(member)` |
 
 - Executable stacks and RWX LOAD segments warn by default, as in GNU ld
   (`--no-warn-*` and `--error-*` forms). On sparc64, whose PLT is RWX, only

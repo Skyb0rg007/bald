@@ -449,6 +449,7 @@ fn dependent_library_inputs<'link>(
             link_static,
             binary: false,
             lazy: false,
+            group: 0,
         })
         .collect())
 }

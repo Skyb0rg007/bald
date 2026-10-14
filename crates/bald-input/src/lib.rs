@@ -79,6 +79,8 @@ struct ExpansionPath<'link> {
     lazy: bool,
     /// Under a positional `-Bstatic`.
     link_static: bool,
+    /// The input's place in the archive scan (`Origin::rank`).
+    rank: u32,
 }
 
 struct ExpansionContext<'work, 'link> {
@@ -96,6 +98,8 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     prefer_known_len: bool,
     collect_stats: bool,
 ) -> Result<ExpandedInputs<'link>> {
+    // Only the command line's own expansion collects statistics.
+    let ranks = scan_ranks(inputs, collect_stats);
     // Library search probes the filesystem. Resolution and expansion share
     // one parallel pass, so opening files never waits on the slowest `-l`
     // lookup; failures surface in command-line order in the flatten below.
@@ -106,7 +110,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         static_mode,
         prefer_known_len,
     };
-    let resolve = |input: &Input<'arg>| -> Result<ExpansionPath<'link>> {
+    let resolve = |(input, &rank): (&Input<'arg>, &u32)| -> Result<ExpansionPath<'link>> {
         // A -l resolves static-only under the global -static or a positional
         // -Bstatic region; a directly-named file is taken as given
         // (borrowed — no clone, no revalidation). Resolved library paths
@@ -137,6 +141,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             // says to take unconditionally is not a candidate.
             lazy: input.lazy && !input.whole_archive,
             link_static: input.link_static,
+            rank,
         })
     };
 
@@ -158,10 +163,11 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     // each slot once; errors surface in the serial flatten below.
     let groups: Vec<Result<RawGroup<'link>>> = inputs
         .par_iter()
+        .zip(&ranks)
         .map(|input| {
             let input = resolve(input)?;
             if input.binary {
-                return binary_input(input_context, input.path);
+                return binary_input(input_context, input.path, input.rank);
             }
             expand_path(input, &context, 0)
         })
@@ -188,6 +194,25 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         object_bytes: object_bytes.saturating_sub(removed),
         scripts,
     })
+}
+
+/// Each input's `Origin::rank`: the next even number, or its group's. The
+/// command line's start at two; inputs added after it (a plugin's or a
+/// script's libraries) rank after every one of those. Odd ranks are left
+/// for the inputs between two (a shared library), and zero means unknown.
+fn scan_ranks(inputs: &[Input<'_>], command_line: bool) -> Vec<u32> {
+    let mut rank = if command_line { 0 } else { 1 << 31 };
+    let mut group = 0;
+    inputs
+        .iter()
+        .map(|input| {
+            if input.group == 0 || input.group != group {
+                rank += 2;
+            }
+            group = input.group;
+            rank
+        })
+        .collect()
 }
 
 /// The target `-l` libraries must suit: the first directly named ELF
@@ -292,12 +317,13 @@ fn lto_unit<'link>(
     data: &'link [u8],
     scan: MemberScan<'link>,
     lazy: bool,
-    archive_name_len: u32,
+    (archive_name_len, rank): (u32, u32),
 ) -> RawInput<'link> {
     RawInput::Lto(storage.with_arena(|arena| {
         arena.boxed(LtoUnit {
             name,
             archive_name_len,
+            rank,
             data,
             syms: scan.summary_known.then_some(scan.symbols),
             meta: scan.metadata,
@@ -311,16 +337,18 @@ fn lazy_unit<'link>(
     storage: &'link LinkStorage,
     name: &'link str,
     data: &'link [u8],
-    archive_name_len: u32,
+    (archive_name_len, rank): (u32, u32),
 ) -> Result<RawInput<'link>> {
     let scan = scan_member_retained(storage, name, data)?;
     if scan.is_lto {
-        return Ok(lto_unit(storage, name, data, scan, true, archive_name_len));
+        let origin = (archive_name_len, rank);
+        return Ok(lto_unit(storage, name, data, scan, true, origin));
     }
     Ok(RawInput::Member(storage.with_arena(|arena| {
         arena.boxed(MemberUnit {
             name,
             archive_name_len,
+            rank,
             data,
             syms: scan.symbols,
             meta: scan.metadata,
@@ -336,19 +364,19 @@ fn eager_unit<'link>(
     name: &'link str,
     data: &'link [u8],
     cache_key: Option<Key<'link>>,
-    archive_name_len: u32,
+    (archive_name_len, rank): (u32, u32),
 ) -> Result<RawInput<'link>> {
     Ok(
         match parse_object_or_lto(storage, recorder, name, data, cache_key)? {
             Some(object) => {
-                if archive_name_len != 0 {
-                    object.origin = object.origin.with_archive_name_len(archive_name_len);
-                }
+                object.origin = (object.origin)
+                    .with_archive_name_len(archive_name_len)
+                    .with_rank(rank);
                 RawInput::Object(object)
             }
             None => {
                 let scan = scan_member_retained(storage, name, data)?;
-                lto_unit(storage, name, data, scan, false, archive_name_len)
+                lto_unit(storage, name, data, scan, false, (archive_name_len, rank))
             }
         },
     )
@@ -367,9 +395,10 @@ fn lazy_object<'link>(
     storage: &'link LinkStorage,
     path: &'link str,
     data: &'link [u8],
+    rank: u32,
 ) -> Result<RawGroup<'link>> {
     Ok(RawGroup::One(
-        lazy_unit(storage, path, data, 0)?,
+        lazy_unit(storage, path, data, (0, rank))?,
         data.len() as u64,
     ))
 }
@@ -378,14 +407,14 @@ fn lazy_object<'link>(
 fn binary_input<'link>(
     input_context: &InputContext<'link>,
     path: &'link str,
+    rank: u32,
 ) -> Result<RawGroup<'link>> {
     let data = mmap_input(input_context, Path::new(path))?;
     let storage = input_context.storage();
     let obj = binary_object(storage, path, data);
-    Ok(RawGroup::One(
-        RawInput::Object(parse_object(storage, path, obj)?),
-        obj.len() as u64,
-    ))
+    let object = parse_object(storage, path, obj)?;
+    object.origin = object.origin.with_rank(rank);
+    Ok(RawGroup::One(RawInput::Object(object), obj.len() as u64))
 }
 
 /// The object `-b binary` makes of a data file.
@@ -570,6 +599,7 @@ fn expand_object<'link>(
     path: &'link str,
     data: &'link [u8],
     time: NoteTime,
+    rank: u32,
 ) -> Result<RawGroup<'link>> {
     let recorder = input_context.cache_recorder();
     let key = recorder.is_enabled().then_some(Key {
@@ -577,7 +607,14 @@ fn expand_object<'link>(
         mtime_ns: time.mtime_ns,
         stamp: time.stamp,
     });
-    let unit = eager_unit(input_context.storage(), recorder, path, data, key, 0)?;
+    let unit = eager_unit(
+        input_context.storage(),
+        recorder,
+        path,
+        data,
+        key,
+        (0, rank),
+    )?;
     Ok(RawGroup::One(unit, data.len() as u64))
 }
 
@@ -587,6 +624,7 @@ fn expand_archive<'link>(
     data: &'link [u8],
     thin: bool,
     whole_archive: bool,
+    rank: u32,
 ) -> Result<RawGroup<'link>> {
     let storage = input_context.storage();
     let archive::ExpandedArchive {
@@ -613,7 +651,7 @@ fn expand_archive<'link>(
                     member.name,
                     member.data,
                     None,
-                    archive_name_len,
+                    (archive_name_len, rank),
                 );
             }
             // Neither ELF nor bitcode: a README, an empty file, a BSD
@@ -625,13 +663,14 @@ fn expand_archive<'link>(
                     arena.boxed(MemberUnit {
                         name: member.name,
                         archive_name_len,
+                        rank,
                         data: member.data,
                         syms: &[],
                         meta: &[],
                     })
                 })));
             }
-            lazy_unit(storage, member.name, member.data, archive_name_len)
+            lazy_unit(storage, member.name, member.data, (archive_name_len, rank))
         })
         .collect::<Result<_>>()
         .map(|units| RawGroup::Many(units, member_bytes))
@@ -670,7 +709,7 @@ fn expand_input_script<'link>(
     data: &'link [u8],
     as_needed: bool,
     whole_archive: bool,
-    link_static: bool,
+    (link_static, rank): (bool, u32),
     context: &ExpansionContext<'_, 'link>,
     depth: u32,
 ) -> Result<RawGroup<'link>> {
@@ -736,6 +775,7 @@ fn expand_input_script<'link>(
                 binary: false,
                 lazy: false,
                 link_static,
+                rank,
             },
             context,
             depth + 1,
@@ -758,6 +798,7 @@ fn expand_path<'link>(
         whole_archive,
         link_static,
         lazy,
+        rank,
         ..
     } = input;
     if depth > 8 {
@@ -766,10 +807,12 @@ fn expand_path<'link>(
     let (data, time) =
         mmap_input_meta_mode(context.input, Path::new(path), context.prefer_known_len)?;
     match detect_kind(data) {
-        Kind::Object | Kind::Bitcode if lazy => lazy_object(context.input.storage(), path, data),
-        Kind::Object => expand_object(context.input, path, data, time),
-        Kind::Archive => expand_archive(context.input, path, data, false, whole_archive),
-        Kind::ThinArchive => expand_archive(context.input, path, data, true, whole_archive),
+        Kind::Object | Kind::Bitcode if lazy => {
+            lazy_object(context.input.storage(), path, data, rank)
+        }
+        Kind::Object => expand_object(context.input, path, data, time, rank),
+        Kind::Archive => expand_archive(context.input, path, data, false, whole_archive, rank),
+        Kind::ThinArchive => expand_archive(context.input, path, data, true, whole_archive, rank),
         Kind::SharedObject => expand_shared_object(
             context.input.storage(),
             path,
@@ -782,7 +825,7 @@ fn expand_path<'link>(
             let storage = context.input.storage();
             let scan = scan_member_retained(storage, path, data)?;
             Ok(RawGroup::One(
-                lto_unit(storage, path, data, scan, false, 0),
+                lto_unit(storage, path, data, scan, false, (0, rank)),
                 data.len() as u64,
             ))
         }
@@ -791,7 +834,7 @@ fn expand_path<'link>(
             data,
             as_needed,
             whole_archive,
-            link_static,
+            (link_static, rank),
             context,
             depth,
         ),

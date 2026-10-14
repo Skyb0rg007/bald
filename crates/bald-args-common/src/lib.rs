@@ -24,6 +24,9 @@ pub struct Input<'arg> {
     pub lazy: bool,
     pub binary: bool,
     pub link_static: bool,
+    /// The `--start-group` this input sits in, numbered from one; zero
+    /// outside any group.
+    pub group: u32,
 }
 
 /// Script position and final mode for files implicitly loaded by SECTIONS.

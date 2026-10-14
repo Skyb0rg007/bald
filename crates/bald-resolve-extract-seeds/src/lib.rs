@@ -125,7 +125,7 @@ where
                     for &DsoRef { name, .. } in strong {
                         if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
                             seed.queue
-                                .push(QueueEntry::reference_from(target, file_index));
+                                .push(QueueEntry::reference_from(lazy, target, file_index));
                             if want_why {
                                 seed.names.push(name);
                             }
@@ -182,7 +182,7 @@ fn collect_object_seed<'link, 'table, R>(
             let Some(target) = lazy.entry(hash, confirm, name.len()) else {
                 continue;
             };
-            record_object_hit(file_index, symbol, name, target, want_why, seed);
+            record_object_hit(lazy, file_index, symbol, name, target, want_why, seed);
         }
         return;
     }
@@ -203,7 +203,7 @@ fn collect_object_seed<'link, 'table, R>(
         let Some(target) = lazy.entry(hash, confirm, name.len()) else {
             continue;
         };
-        record_object_hit(file_index, symbol, name, target, want_why, seed);
+        record_object_hit(lazy, file_index, symbol, name, target, want_why, seed);
     }
 }
 
@@ -241,6 +241,7 @@ fn define_default_versions<'table>(
 
 #[inline(always)]
 fn record_object_hit<'link, 'table>(
+    lazy: &LazyTable,
     file_index: usize,
     symbol: &Sym,
     name: &'link [u8],
@@ -254,7 +255,7 @@ fn record_object_hit<'link, 'table>(
             // non-default visibility.
             seed.queue.push(QueueEntry {
                 local: symbol.st_other & 3 != 0,
-                ..QueueEntry::reference_from(target, file_index)
+                ..QueueEntry::reference_from(lazy, target, file_index)
             });
             if want_why {
                 seed.names.push(name);
@@ -343,7 +344,7 @@ fn collect_summary_seed<'link, 'table, R>(
             let (hash, confirm) = (name_hash(renamed), name_confirm(name_hash_keys, renamed));
             if let Some(entry) = lazy.entry(hash, confirm, renamed.len()) {
                 seed.queue
-                    .push(QueueEntry::reference_from(entry, file_index));
+                    .push(QueueEntry::reference_from(lazy, entry, file_index));
                 if want_why {
                     seed.names.push(renamed);
                 }
@@ -368,7 +369,7 @@ fn collect_summary_seed<'link, 'table, R>(
             define(file_index, target, state, seed);
         } else {
             seed.queue
-                .push(QueueEntry::reference_from(target, file_index));
+                .push(QueueEntry::reference_from(lazy, target, file_index));
             if want_why {
                 seed.names.push(name);
             }

@@ -1956,6 +1956,338 @@ fn late_reference_waits_for_earlier_member_chains() {
     );
 }
 
+/// Link `main` (which calls `bar` and exits with its value) and `items` in
+/// order, statically: `(name, source)` is an archive of one member when the
+/// name ends in `.a`, an object when it ends in `.o`, and `(`/`)` open and
+/// close a group. Returns the exit code and bald's stderr.
+fn link_backref_case(items: &[(&str, &str)], extra: &[&str]) -> (Option<i32>, String) {
+    const MAIN: &str =
+        ".text\n.globl _start\n_start:\n call bar\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    let mut t = TestDir::new();
+    t.compile("main.s", MAIN, &[]);
+    for (index, &(name, source)) in items.iter().enumerate() {
+        match name {
+            "(" => t.objects.push(PathBuf::from("--start-group")),
+            ")" => t.objects.push(PathBuf::from("--end-group")),
+            _ if name.ends_with(".o") => {
+                t.compile(&name.replace(".o", ".s"), source, &[]);
+            }
+            _ => {
+                let member = t.obj(&format!("m{index}.s"), source, &[]);
+                t.archive(name, &[&member], "rcs");
+            }
+        }
+    }
+    let mut args = vec!["-static"];
+    args.extend_from_slice(extra);
+    let (exe, out) = t.link(&args);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{stderr}");
+    (run(&exe).status.code(), stderr)
+}
+
+fn define_foo(binding: &str, value: u8) -> String {
+    format!(".text\n{binding} foo\nfoo:\n mov ${value}, %eax\n ret\n")
+}
+
+const BAR_CALLS_FOO: &str = ".text\n.globl bar\nbar:\n jmp foo\n";
+
+/// A reference to a name several archives provide extracts the provider
+/// GNU ld would: the first its scan reaches from the reference, so a later
+/// archive's rather than an earlier one's GNU ld has passed for good, where
+/// lld takes the first on the command line. Inside a group the scan goes
+/// on to the group's end and back round to its start before anything
+/// after it. Weak or strong makes no difference to which member that is.
+#[test]
+fn archive_reference_extracts_the_provider_gnu_ld_reaches_first() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let (one, three, five) = (
+        define_foo(".globl", 1),
+        define_foo(".globl", 3),
+        define_foo(".globl", 5),
+    );
+    let weak = define_foo(".weak", 4);
+    let exit_code = |items: &[(&str, &str)]| link_backref_case(items, &[]).0;
+    let bar = ("lib2.a", BAR_CALLS_FOO);
+    assert_eq!(
+        exit_code(&[("lib1.a", &one), bar, ("lib3.a", &three)]),
+        Some(3)
+    );
+    // An earlier and two later providers: the nearest later one.
+    assert_eq!(
+        exit_code(&[("lib1.a", &one), bar, ("lib3.a", &three), ("lib5.a", &five)]),
+        Some(3)
+    );
+    assert_eq!(
+        exit_code(&[("lib1.a", &one), ("lib0.a", &five), bar, ("lib3.a", &three)]),
+        Some(3)
+    );
+    // A later weak provider over an earlier strong one, and the reverse.
+    assert_eq!(
+        exit_code(&[("lib1.a", &one), bar, ("libw.a", &weak)]),
+        Some(4)
+    );
+    assert_eq!(
+        exit_code(&[("libw.a", &weak), bar, ("lib1.a", &one)]),
+        Some(1)
+    );
+    // An object read after the earlier archive.
+    assert_eq!(
+        exit_code(&[("lib1.a", &one), ("b.o", BAR_CALLS_FOO), ("lib3.a", &three)]),
+        Some(3)
+    );
+    // Groups.
+    let (open, close) = (("(", ""), (")", ""));
+    assert_eq!(
+        exit_code(&[open, ("lib1.a", &one), bar, ("lib3.a", &three), close]),
+        Some(3)
+    );
+    assert_eq!(
+        exit_code(&[("lib1.a", &one), open, bar, ("lib3.a", &three), close]),
+        Some(3)
+    );
+    assert_eq!(
+        exit_code(&[open, ("lib1.a", &one), bar, close, ("lib3.a", &three)]),
+        Some(1)
+    );
+    assert_eq!(
+        exit_code(&[
+            open,
+            ("lib1.a", &one),
+            bar,
+            ("lib5.a", &five),
+            close,
+            ("lib3.a", &three)
+        ]),
+        Some(5)
+    );
+    assert_eq!(
+        exit_code(&[
+            open,
+            ("lib1.a", &one),
+            ("lib5.a", &five),
+            bar,
+            close,
+            ("lib3.a", &three)
+        ]),
+        Some(1)
+    );
+    assert_eq!(
+        exit_code(&[
+            open,
+            ("lib1.a", &one),
+            ("b.o", BAR_CALLS_FOO),
+            close,
+            ("lib3.a", &three)
+        ]),
+        Some(1)
+    );
+}
+
+/// With no provider GNU ld's scan reaches, a reference still extracts the
+/// first one, as lld does, where GNU ld fails. A later object's definition,
+/// strong or weak, is what GNU ld binds such a reference to, and so does
+/// bald, extracting nothing (lld reports a duplicate or takes the member).
+#[test]
+fn reference_no_later_archive_provides_falls_back_to_the_first() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let one = define_foo(".globl", 1);
+    let bar = ("lib2.a", BAR_CALLS_FOO);
+    assert_eq!(link_backref_case(&[("lib1.a", &one), bar], &[]).0, Some(1));
+    let weak = define_foo(".weak", 4);
+    assert_eq!(link_backref_case(&[("libw.a", &weak), bar], &[]).0, Some(4));
+    for binding in [".globl", ".weak"] {
+        let later = define_foo(binding, 5);
+        let items = [("lib1.a", one.as_str()), bar, ("f.o", &later)];
+        assert_eq!(link_backref_case(&items, &[]).0, Some(5));
+    }
+}
+
+/// Two archives in a group each have a member defining `foo` and a member
+/// calling it, and both callers are extracted, as with libgcc.a's and
+/// libc.a's `__clz_tab` in a static glibc link. Each caller's own archive
+/// provides `foo`, but once one provider is extracted the name is defined:
+/// GNU ld extracts no other, and neither does bald, serially or with the
+/// references drained speculatively.
+#[test]
+fn references_in_a_group_extract_one_provider_of_a_name() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    // Exit with bar() + 10 * baz().
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call bar\n mov %eax, %ebx\n call baz\n \
+         imul $10, %eax\n add %ebx, %eax\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    // Each caller also calls `count` functions of another archive's
+    // member: enough references in one wave for the speculative drain.
+    let callers = |name: &str, count: usize| {
+        let mut source = format!(".text\n.globl {name}\n{name}:\n jmp foo\n");
+        for index in 0..count {
+            source.push_str(&format!(" call {name}_{index}\n"));
+        }
+        source
+    };
+    let objects = t.objects.clone();
+    for count in [0, 300] {
+        t.objects.clone_from(&objects);
+        t.objects.push(PathBuf::from("--start-group"));
+        for (archive, caller, value) in [("liba.a", "bar", 1), ("libb.a", "baz", 2)] {
+            let calls = t.obj(&format!("{caller}.s"), &callers(caller, count), &[]);
+            let defines = t.obj(
+                &format!("{caller}-foo.s"),
+                &define_foo(".globl", value),
+                &[],
+            );
+            t.archive(archive, &[&calls, &defines], "rcs");
+        }
+        t.objects.push(PathBuf::from("--end-group"));
+        let mut callees = String::from(".text\n");
+        for index in 0..count {
+            for caller in ["bar", "baz"] {
+                callees.push_str(&format!(".globl {caller}_{index}\n{caller}_{index}:\n"));
+            }
+        }
+        callees.push_str(" ret\n");
+        let callees = t.obj("callees.s", &callees, &[]);
+        t.archive("libg.a", &[&callees], "rcs");
+        let gnu = t.path("gnu.out");
+        output_ok(
+            Command::new("ld")
+                .args(["-static", "-o"])
+                .arg(&gnu)
+                .args(&t.objects),
+            "ld",
+        );
+        let (exe, out) = t.link(&["-static"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // liba.a's member, extracted first, defines foo for both.
+        assert_eq!(run(&gnu).status.code(), Some(11));
+        assert_eq!(run(&exe).status.code(), Some(11), "{count} references");
+    }
+}
+
+/// --warn-backrefs reports, in lld's words, a member extracted for a
+/// reference no archive GNU ld's scan reaches provides, unless the member's
+/// definition is weak or --warn-backrefs-exclude names the member; a later
+/// archive's provider, extracted instead, is nothing to report.
+#[test]
+fn warn_backrefs_reports_members_gnu_ld_would_not_extract() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let one = define_foo(".globl", 1);
+    let bar = ("lib2.a", BAR_CALLS_FOO);
+    let backward = [("lib1.a", one.as_str()), bar];
+    let (code, stderr) = link_backref_case(&backward, &["--warn-backrefs"]);
+    assert_eq!(code, Some(1));
+    let warning = stderr
+        .lines()
+        .find(|line| line.contains("backward reference"))
+        .unwrap_or_else(|| panic!("no warning: {stderr}"));
+    assert!(
+        warning.starts_with("bald: warning: backward reference detected: foo in ")
+            && warning.contains("lib2.a(m1.o) refers to ")
+            && warning.ends_with("lib1.a(m0.o)"),
+        "{warning}"
+    );
+    let quiet = |items: &[(&str, &str)], extra: &[&str]| {
+        let (_, stderr) = link_backref_case(items, extra);
+        assert!(!stderr.contains("backward reference"), "{stderr}");
+    };
+    quiet(&backward, &[]);
+    quiet(&backward, &["--warn-backrefs", "--no-warn-backrefs"]);
+    quiet(
+        &backward,
+        &["--warn-backrefs", "--warn-backrefs-exclude=*lib1.a(*)"],
+    );
+    let weak = define_foo(".weak", 4);
+    quiet(&[("libw.a", &weak), bar], &["--warn-backrefs"]);
+    let three = define_foo(".globl", 3);
+    quiet(
+        &[("lib1.a", &one), bar, ("lib3.a", &three)],
+        &["--warn-backrefs"],
+    );
+    // Inside a group, GNU ld rescans the earlier archive.
+    quiet(
+        &[("(", ""), ("lib1.a", &one), bar, (")", "")],
+        &["--warn-backrefs"],
+    );
+}
+
+/// The provider choice holds for LTO archive members too.
+#[test]
+fn lto_archive_reference_extracts_the_provider_gnu_ld_reaches_first() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let t = TestDir::new();
+    let ir = ["-O2", "-flto", "-fno-fat-lto-objects"];
+    let compile = |name: &str, source: &str| {
+        let src = t.path(name);
+        std::fs::write(&src, source).unwrap();
+        let object = src.with_extension("o");
+        output_ok(
+            Command::new("gcc")
+                .args(ir)
+                .arg("-c")
+                .arg("-o")
+                .arg(&object)
+                .arg(&src),
+            "gcc",
+        );
+        object
+    };
+    let main = compile(
+        "main.c",
+        "int bar(void);\nint main(void) { return bar(); }\n",
+    );
+    for (archive, source) in [
+        ("lib1.a", "int foo(void) { return 1; }\n"),
+        (
+            "lib2.a",
+            "int foo(void);\nint bar(void) { return foo(); }\n",
+        ),
+        ("lib3.a", "int foo(void) { return 3; }\n"),
+    ] {
+        let member = compile(&archive.replace(".a", ".c"), source);
+        output_ok(
+            Command::new("gcc-ar")
+                .arg("rcs")
+                .arg(t.path(archive))
+                .arg(&member),
+            "gcc-ar",
+        );
+    }
+    let exe = t.path("lto.out");
+    output_ok(
+        with_bald("gcc", &t)
+            .args(ir)
+            .arg("-o")
+            .arg(&exe)
+            .arg(&main)
+            .args(["lib1.a", "lib2.a", "lib3.a"].map(|archive| t.path(archive))),
+        "LTO link over three archives",
+    );
+    assert_eq!(run(&exe).status.code(), Some(3));
+}
+
 /// An object's own default version `foo@@V2` defines plain `foo` before an
 /// archive is read, as in GNU ld and lld: the object's reference to `foo`
 /// binds to it and does not pull in an archive member defining `foo`, which

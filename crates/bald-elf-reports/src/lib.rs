@@ -99,6 +99,42 @@ pub struct ExtractionReports<'a> {
     pub map: bool,
     /// How many times `-t` was given.
     pub trace: u8,
+    /// `--warn-backrefs` is in force.
+    pub backrefs: Option<&'a bald_args_diagnostics::Diagnostics>,
+}
+
+/// `--warn-backrefs`, worded and filtered as lld does: the
+/// `--warn-backrefs-exclude` globs match the extracted member's name.
+/// Warn for each member an input's reference extracted from an archive GNU
+/// ld would have passed for good (`backward`), unless the member's
+/// definition is weak (`weak`): a traditional linker would leave the
+/// reference undefined.
+pub fn warn_backward_references<'a>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    why: &[WhyExtract],
+    backward: &dyn Fn(input::FileId, input::FileId) -> bool,
+    weak: &dyn Fn(input::FileId, &[u8]) -> bool,
+    name_of: &dyn Fn(input::FileId) -> &'a str,
+) {
+    let exclude = diagnostics.backrefs_exclude().unwrap_or_default();
+    for record in why {
+        let WhyReferrer::File(referrer) = record.referrer else {
+            continue;
+        };
+        if !backward(record.member, referrer) || weak(record.member, record.symbol) {
+            continue;
+        }
+        let to = name_of(record.member);
+        let excluded = (exclude.iter())
+            .any(|pattern| bald_symbol_pattern::matches_glob(pattern, to.as_bytes()));
+        if !excluded {
+            diagnostics.warn(format_args!(
+                "backward reference detected: {} in {} refers to {to}",
+                String::from_utf8_lossy(record.symbol),
+                name_of(referrer),
+            ));
+        }
+    }
 }
 
 /// GNU ld's opening map section: each extracted archive member, then the

@@ -35,6 +35,7 @@ fn on_demand_member_resolution_matches_eager() {
         MemberUnit {
             name: "a.a(first.o)",
             archive_name_len: 0,
+            rank: 0,
             data: &[],
             syms: &first_syms,
             meta: &first_meta,
@@ -42,6 +43,7 @@ fn on_demand_member_resolution_matches_eager() {
         MemberUnit {
             name: "a.a(second.o)",
             archive_name_len: 0,
+            rank: 0,
             data: &[],
             syms: &second_syms,
             meta: &second_meta,
@@ -107,6 +109,7 @@ fn route_filter_collisions_still_require_keyed_name_identity() {
     let members = [MemberUnit {
         name: "archive(member)",
         archive_name_len: 0,
+        rank: 0,
         data: &[],
         syms: &symbols,
         meta: &metadata,
@@ -157,6 +160,7 @@ fn shared_shadows_filter_member_references_in_both_resolution_routes() {
         MemberUnit {
             name: "a.a",
             archive_name_len: 0,
+            rank: 0,
             data: &[],
             syms: &providers,
             meta: &definitions,
@@ -164,6 +168,7 @@ fn shared_shadows_filter_member_references_in_both_resolution_routes() {
         MemberUnit {
             name: "b.a",
             archive_name_len: 0,
+            rank: 0,
             data: &[],
             syms: &users,
             meta: &references,

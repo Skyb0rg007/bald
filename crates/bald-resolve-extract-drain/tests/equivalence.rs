@@ -90,6 +90,7 @@ fn run(
         .map(|(syms, meta)| MemberUnit {
             name: "member",
             archive_name_len: 0,
+            rank: 0,
             data: &[],
             syms,
             meta,
@@ -140,6 +141,7 @@ fn run(
         &|_: &[u8]| None,
         true,
         DrainState {
+            lazy: &table,
             queue: &mut queue,
             causes: &mut causes,
             live: &mut live,

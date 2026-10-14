@@ -132,6 +132,7 @@ pub fn apply_linker_script(
             link_static: mode.link_static,
             binary: false,
             lazy: false,
+            group: 0,
         }),
         ScriptInputs::Entries(entries) => push_script_inputs(
             entries,
@@ -366,6 +367,7 @@ fn push_script_inputs<'arg>(
             link_static,
             binary: false,
             lazy: false,
+            group: 0,
         });
     }
 }
@@ -826,6 +828,7 @@ fn load_named_files_first(
                     binary: position.binary,
                     link_static: position.link_static,
                     weak: false,
+                    group: 0,
                 },
             );
         }
