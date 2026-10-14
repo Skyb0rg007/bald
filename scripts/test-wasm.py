@@ -2781,6 +2781,23 @@ helper:
             out=self.link([original],'--wrap=absent','--export=value',linker=linker)
             self.assertEqual(self.execute(out,'e.value(41)'),42)
 
+    def test_wrap_extracts_wrappers_in_command_line_order(self):
+        # wasm-ld adds each --wrap's symbols in command-line order, so the
+        # archive members defining the wrappers, and their data, follow it.
+        main = self.obj('wrap_order_main', 'long a(void), b(void), c(void); long run(int k) { return k == 0 ? a() : k == 1 ? b() : c(); }')
+        defs = self.obj('wrap_order_defs', 'long a(void) { return 1; } long b(void) { return 2; } long c(void) { return 3; }')
+        members = [self.obj(f'wrap_order_{n}', f'long __real_{n}(void); int {n}data[4] = {{{i}}}; '
+                            f'long __wrap_{n}(void) {{ return (long){n}data * 8 + __real_{n}(); }}')
+                   for i, n in enumerate('abc', 1)]
+        archive = self.dir/'wrap_order.a'
+        run(AR, 'rcs', archive, members[2], members[0], members[1])
+        expression = '[0,1,2].map(k=>e.run(k))'
+        for order in (['b','a','c'], ['c','b','a']):
+            for inputs in ([main, defs, archive], [archive, main, defs]):
+                flags = ['--export=run', *(f'--wrap={n}' for n in order)]
+                expected = self.execute(self.link(inputs, *flags, linker=LLD), expression)
+                self.assertEqual(self.execute(self.link(inputs, *flags), expression), expected, (order, inputs))
+
     def test_variant_diagnostics_precede_ordinary_duplicates(self):
         # A later signature-variant group has a duplicate of its own. Variant
         # analysis must still run before reporting the earlier ordinary pair.

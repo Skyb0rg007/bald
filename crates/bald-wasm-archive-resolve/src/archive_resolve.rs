@@ -508,7 +508,8 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
     } = input;
     // wasm-ld's references after the inputs: -u, --export-if-defined and
     // --export through a string set, the entry, the destructor dispatcher
-    // when nothing uses the constructors, then wrapping.
+    // when nothing uses the constructors, then wrapping, in command-line
+    // order.
     let ctors = "__wasm_call_ctors";
     let exports = load_order::string_set_order(
         opts.export_if_defined
@@ -532,7 +533,7 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         }
     }
     let wrapped: Vec<_> = opts
-        .wrap
+        .wrap_order
         .iter()
         .filter(|name| names.find(name).is_some())
         .flat_map(|name| [format!("__real_{name}"), format!("__wrap_{name}")])
