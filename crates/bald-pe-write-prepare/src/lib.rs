@@ -22,6 +22,8 @@ use bald_pe_write_symbols::{imports, symbols};
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
 pub struct Prepared<'a> {
+    /// What preparing reports and continues past (`/FORCE:MULTIPLE`).
+    pub warnings: Vec<String>,
     pub runtime_pseudo_reloc: Option<(OutputSectionId, u64, u64)>,
     pub comdats: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
     pub file_align: u64,
@@ -71,6 +73,9 @@ pub struct PrepareOptions<'a> {
     pub icf: bald_pe_write_plan::IcfMode,
     pub call_graph: bald_pe_section_plan::CallGraphOptions<'a>,
     pub guard_cf: bool,
+    /// `/FORCE:MULTIPLE` or GNU `--allow-multiple-definition`: COMDAT
+    /// duplicates keep the first copy.
+    pub force_multiple: bool,
     pub delay_load: &'a [String],
     pub validation: ValidationOptions,
     pub exports: ExportOptions<'a>,
@@ -165,6 +170,7 @@ pub fn prepare_timed<'a>(
         bald_pe_section_discovery::DiscoveryOptions {
             guard_cf: opts.guard_cf,
             lld_link: opts.exports.stdcall.msvc,
+            force_multiple: opts.force_multiple,
         },
         opts.slotted,
         opts.call_graph,
@@ -206,6 +212,7 @@ pub fn prepare_timed<'a>(
         out_index,
         placements,
         traditional_import,
+        warnings,
     } = sections;
     let symbols::SymbolPlan {
         directive_aliases,
@@ -242,6 +249,7 @@ pub fn prepare_timed<'a>(
     } = synthetics;
 
     Ok(Prepared {
+        warnings,
         runtime_pseudo_reloc: None,
         comdats,
         file_align,

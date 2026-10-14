@@ -27,7 +27,13 @@ pub fn plan_with_security_timed<'a>(
             objects.iter().map(comdat_info).collect::<Result<_>>()?
         };
     phase("pe-comdat-info");
-    let mut comdat_kept = select_comdats(objects, &comdat_info, !discovery.lld_link)?;
+    let mut warnings = Vec::new();
+    let mut comdat_kept = select_comdats(
+        objects,
+        &comdat_info,
+        !discovery.lld_link,
+        discovery.force_multiple.then_some(&mut warnings),
+    )?;
     phase("pe-comdat-select");
     // What selection kept, to tell collected COMDATs from rejected ones.
     let selected = gc.is_some().then(|| comdat_kept.clone());
@@ -70,12 +76,14 @@ pub fn plan_with_security_timed<'a>(
         call_graph,
         phase,
     )?;
-    bald_pe_section_placement::place(
+    let mut plan = bald_pe_section_placement::place(
         objects,
         discovered,
         comdat_info,
         folds,
         discovery.guard_cf,
         slotted,
-    )
+    )?;
+    plan.warnings = warnings;
+    Ok(plan)
 }

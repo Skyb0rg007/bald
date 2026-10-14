@@ -9,6 +9,8 @@ pub struct SectionPlan<'a> {
     pub out_index: FxHashMap<&'a [u8], OutputSectionId>,
     pub placements: Vec<Vec<Placement>>,
     pub traditional_import: Option<TraditionalImportPlan>,
+    /// What planning reports and continues past (`/FORCE:MULTIPLE`).
+    pub warnings: Vec<String>,
 }
 
 #[derive(Clone, Copy, Default)]

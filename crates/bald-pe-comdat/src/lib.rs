@@ -374,11 +374,14 @@ fn merge_comdat(
 /// separate pass: IMAGE_COMDAT_SELECT_LARGEST may replace an earlier input,
 /// and all associative sections must follow the final winner rather than the
 /// first candidate encountered. `mingw` (a GNU-style link) merges ANY with
-/// SAME_SIZE as lld's MinGW mode does; lld-link refuses the mix.
+/// SAME_SIZE as lld's MinGW mode does; lld-link refuses the mix. Given
+/// `force_multiple` (`/FORCE:MULTIPLE`), a duplicate that selection rejects
+/// leaves the first copy in place and is reported there, as lld-link does.
 pub fn select_comdats(
     objects: &[CoffObject],
     info: &[Vec<Option<Comdat>>],
     mingw: bool,
+    force_multiple: Option<&mut Vec<String>>,
 ) -> Result<Vec<Vec<bool>>> {
     let mut kept: Vec<Vec<bool>> = info
         .par_iter()
@@ -414,12 +417,18 @@ pub fn select_comdats(
     // Each name's candidates retain input order even when independent names
     // are merged concurrently. Preserve the earliest input-order diagnostic.
     let error = std::sync::Mutex::new(None::<((usize, usize), anyhow::Error)>);
+    let forced = std::sync::Mutex::new(Vec::new());
+    let force = force_multiple.is_some();
     let winners = names::NameMap::from_groups(&groups, |previous, candidate| {
         if let Err(failure) = merge_comdat(previous, candidate, objects, info, mingw) {
             let position = (
                 candidate.input.object().index(),
                 candidate.input.section().index(),
             );
+            if force {
+                forced.lock().unwrap().push((position, failure.to_string()));
+                return;
+            }
             let mut error = error.lock().unwrap();
             if error.as_ref().is_none_or(|(old, _)| position < *old) {
                 *error = Some((position, failure));
@@ -428,6 +437,11 @@ pub fn select_comdats(
     });
     if let Some((_, error)) = error.into_inner().unwrap() {
         return Err(error);
+    }
+    if let Some(warnings) = force_multiple {
+        let mut forced = forced.into_inner().unwrap();
+        forced.sort_unstable();
+        warnings.extend(forced.into_iter().map(|(_, warning)| warning));
     }
 
     if winners.len() >= 16384 && rayon::current_num_threads() > 1 {
@@ -610,7 +624,7 @@ mod comdat_key_tests {
             assert_eq!(key, b".pdata$x");
         }
         assert_eq!(
-            select_comdats(&objects, &roles, false).unwrap(),
+            select_comdats(&objects, &roles, false, None).unwrap(),
             [vec![true, true], vec![true, false], vec![false, false]]
         );
     }
@@ -635,7 +649,7 @@ mod comdat_key_tests {
                 .map(|(i, bytes)| CoffObject::parse(format!("mixed-{i}"), bytes).unwrap())
                 .collect();
             let roles: Vec<_> = objects.iter().map(|o| comdat_info(o).unwrap()).collect();
-            let kept = select_comdats(&objects, &roles, false).unwrap();
+            let kept = select_comdats(&objects, &roles, false, None).unwrap();
             assert_eq!(kept.iter().position(|sections| sections[0]), Some(winner));
             assert_eq!(kept.iter().filter(|sections| sections[0]).count(), 1);
         }
@@ -656,9 +670,9 @@ mod comdat_key_tests {
                 .map(|(i, bytes)| CoffObject::parse(format!("ti-{i}"), bytes).unwrap())
                 .collect();
             let roles: Vec<_> = objects.iter().map(|o| comdat_info(o).unwrap()).collect();
-            let kept = select_comdats(&objects, &roles, true).unwrap();
+            let kept = select_comdats(&objects, &roles, true, None).unwrap();
             assert_eq!(kept.iter().position(|sections| sections[0]), Some(0));
-            let error = select_comdats(&objects, &roles, false).unwrap_err();
+            let error = select_comdats(&objects, &roles, false, None).unwrap_err();
             assert!(error.to_string().contains("conflicting COMDAT selection"));
         }
     }

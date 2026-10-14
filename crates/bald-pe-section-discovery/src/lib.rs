@@ -30,6 +30,9 @@ pub struct DiscoveryOptions {
     /// getOutputSectionName() takes them; GNU ld's script also moves
     /// `.gcc_except_table` into `.text` and `.data2` into `.data`.
     pub lld_link: bool,
+    /// `/FORCE:MULTIPLE`: COMDAT duplicates selection rejects warn; the
+    /// first copy wins.
+    pub force_multiple: bool,
 }
 
 pub fn discover<'a>(
@@ -37,7 +40,9 @@ pub fn discover<'a>(
     comdat_kept: &[Vec<bool>],
     selected: Option<&[Vec<bool>]>,
     folds: &FxHashMap<InputSectionRef, InputSectionRef>,
-    DiscoveryOptions { guard_cf, lld_link }: DiscoveryOptions,
+    DiscoveryOptions {
+        guard_cf, lld_link, ..
+    }: DiscoveryOptions,
 ) -> Discovered<'a> {
     // Classify contributions per object in parallel, then merge the handful of
     // output-section names per object in object order.

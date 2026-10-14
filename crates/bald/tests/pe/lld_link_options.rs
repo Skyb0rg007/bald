@@ -851,6 +851,42 @@ fn force_turns_unresolved_and_duplicate_symbols_into_warnings() {
     let call = text.iter().position(|&byte| byte == 0xe8).unwrap();
     let displacement = i32::from_le_bytes(text[call + 1..call + 5].try_into().unwrap());
     assert_eq!(call as i64 + 5 + i64::from(displacement), 0, "{text:02x?}");
+
+    // Function sections make each definition a COMDAT that may have no
+    // duplicates, as MSVC's /Gy does: selection keeps the first copy too.
+    let sections = ["-O0", "-ffunction-sections"];
+    let target = "x86_64-pc-windows-msvc";
+    let first = t.cc_flags(target, "first.c", "int dup(void){ return 1; }\n", &sections);
+    let second = t.cc_flags(
+        target,
+        "second.c",
+        "int dup(void){ return 2; }\nint main(void){ return dup() + 1; }\n",
+        &sections,
+    );
+    let (_, output) = link("comdat-duplicate.exe", &[], &[&first, &second]);
+    assert!(!output.status.success());
+    let (image, output) = link("comdats.exe", &["/force:multiple"], &[&first, &second]);
+    assert_ok(&output);
+    assert!(stderr(&output).contains("duplicate COMDAT `dup` in"));
+    let text = pe_section_bytes(&image, b".text");
+    let call = text.iter().position(|&byte| byte == 0xe8).unwrap();
+    let displacement = i32::from_le_bytes(text[call + 1..call + 5].try_into().unwrap());
+    let callee = (call as i64 + 5 + i64::from(displacement)) as usize;
+    // `mov eax, 1`: the first object's body.
+    assert_eq!(text[callee..callee + 5], [0xb8, 1, 0, 0, 0], "{text:02x?}");
+    // GNU --allow-multiple-definition keeps the first copy, silently.
+    let gnu = t.path("gnu.exe");
+    let output = bald("main", &gnu)
+        .arg("--allow-multiple-definition")
+        .args([&first, &second])
+        .output()
+        .unwrap();
+    assert_ok(&output);
+    assert!(
+        !stderr(&output).contains("duplicate"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 /// /WHOLEARCHIVE links every member of a library, whether named alone or

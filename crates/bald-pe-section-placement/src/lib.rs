@@ -76,6 +76,7 @@ pub fn place<'a>(
         out_index,
         placements,
         traditional_import,
+        warnings: Vec::new(),
     };
     merge::apply(objects, &mut plan)?;
     Ok(plan)

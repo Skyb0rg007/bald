@@ -34,7 +34,7 @@ impl Selection {
             .iter()
             .map(comdat_info)
             .collect::<Result<Vec<_>>>()?;
-        let kept = select_comdats(&objects, &roles, self.mingw)?;
+        let kept = select_comdats(&objects, &roles, self.mingw, None)?;
         self.native.clear();
         for (i, object) in native.iter().enumerate() {
             self.native
