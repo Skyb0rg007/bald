@@ -346,6 +346,16 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     if opts.shared_memory && opts.export_all {
         runtime_exports.extend(runtime_names.map(str::to_owned));
     }
+    // Current wasm-ld's non-PIC __stack_pointer has default visibility, so
+    // --export-dynamic exports it as --export-all does (when the inputs allow
+    // mutable globals; see bald-wasm-image-sections).
+    if !opts.pic()
+        && !opts.relocatable
+        && (opts.export_all || opts.export_dynamic)
+        && !defs.contains_key("__stack_pointer")
+    {
+        runtime_exports.insert("__stack_pointer".to_owned());
+    }
     // As in wasm-ld, -u only extracts archive members: it does not keep the
     // symbol alive for garbage collection.
     let mut queue: Vec<Ref> = exports.values().copied().collect();

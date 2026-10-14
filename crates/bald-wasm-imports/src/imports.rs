@@ -605,11 +605,13 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             dynamic_got.insert(r, index);
         }
     }
-    // wasm-ld always defines a non-PIC stack pointer, so an export can name
-    // it even when no code uses it (see bald-wasm-gc-roots).
+    // An export can name the non-PIC stack pointer even when no code uses
+    // it, and --export-all and --export-dynamic export it, as in wasm-ld
+    // (see bald-wasm-gc-roots).
     let named = |name| (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == name);
     if !opts.pic()
-        && named("__stack_pointer")
+        && !opts.relocatable
+        && (named("__stack_pointer") || opts.export_all || opts.export_dynamic)
         && !defs.contains_key("__stack_pointer")
         && !synthetic_global_ids.contains_key("__stack_pointer")
     {

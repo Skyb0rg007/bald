@@ -4495,6 +4495,24 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                 if seen[0] is not None:
                     self.assertIn('__stack_pointer:global', seen[0])
 
+    def test_export_dynamic_and_export_all_export_the_stack_pointer(self):
+        # Current wasm-ld's non-PIC __stack_pointer has default visibility:
+        # --export-dynamic exports it as --export-all does, used or not, but
+        # only when the inputs allow mutable globals; it is defined either way.
+        js = ('console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module('
+              'require("fs").readFileSync(process.argv[1]))).map(e => e.name + ":" + e.kind).sort()))')
+        for cflags in [[], ['-mno-mutable-globals']]:
+            leaf = self.obj('sp_export_leaf', 'int f(int x) { return x + 1; }', *cflags)
+            for flags in [['--export-dynamic'], ['--export-all'], ['--export-dynamic', '--export=__stack_pointer']]:
+                if cflags and '--export=__stack_pointer' in flags:
+                    continue
+                seen = [json.loads(run(NODE, '-e', js, self.link([leaf], '--export=f', *flags, linker=linker)).stdout)
+                        for linker in [BINARY, LLD]]
+                for names in seen:
+                    self.assertEqual('__stack_pointer:global' in names, not cflags, (cflags, flags))
+                if '--export-all' not in flags:
+                    self.assertEqual(seen[0], seen[1], (cflags, flags))
+
     def test_reactor_initialize_keeps_constructors_hidden(self):
         # wasm-ld exports __wasm_call_ctors only when asked, even when code
         # (a reactor's _initialize) calls it.
