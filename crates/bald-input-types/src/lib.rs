@@ -980,6 +980,9 @@ pub struct MemberUnit<'link> {
     pub archive_name_len: u32,
     /// The archive's place in the archive scan, as `Origin::rank`.
     pub rank: u32,
+    /// The last rank at which the archive is read: a repeat of it on the
+    /// command line, which input dedup may drop, raises it.
+    pub read_until: std::sync::atomic::AtomicU32,
     pub data: &'link [u8],
     pub syms: &'link [LazySym<'link>],
     pub meta: &'link [GsymMeta],

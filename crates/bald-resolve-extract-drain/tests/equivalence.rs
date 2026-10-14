@@ -91,6 +91,7 @@ fn run(
             name: "member",
             archive_name_len: 0,
             rank: 0,
+            read_until: Default::default(),
             data: &[],
             syms,
             meta,

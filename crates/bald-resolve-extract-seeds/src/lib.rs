@@ -3,6 +3,7 @@
 //! lookups, and the definitions that follow an archive's provider.
 
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 use bald_dynamic::{DsoRef, DsoRefKind};
 use bald_elf_abi::Sym;
@@ -60,8 +61,8 @@ pub struct FileSeed<'link, 'table> {
     /// The input is a shared library linked --as-needed: its references
     /// extract members only once something before it needs the library.
     pub as_needed: bool,
-    /// Commons read after their first provider, settled once the
-    /// provider's place in the archive scan is known.
+    /// Commons read after their first provider, settled once every
+    /// input's are known (`settle_late_commons`).
     pub late_commons: Vec<(EntryRef<'table>, &'link [u8])>,
 }
 
@@ -77,7 +78,7 @@ where
     T: ExtractionInput<'link>,
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
-    files
+    let mut seeds: Vec<_> = files
         .par_iter()
         .enumerate()
         .map(|(file_index, file)| {
@@ -137,24 +138,74 @@ where
                 }
                 ExtractionView::Summary { lazy: true, .. } => {}
             }
-            for (target, name) in std::mem::take(&mut seed.late_commons) {
-                // GNU ld rescans a group's archives after the group's later
-                // inputs, so their commons still upgrade to the member's
-                // definition; a provider outside the group was passed. A
-                // group's inputs share one rank, and every other input
-                // that is not the provider's own archive has its own.
-                let rank = file.rank();
-                let member = target.as_match().member.index();
-                if rank != 0 && files[member].rank() == rank {
-                    upgrade_common(target, name, want_why, &mut seed);
-                } else {
-                    seed.shadows.push(target);
-                }
-            }
             debug_assert!(!want_why || seed.names.len() == seed.queue.len());
             seed
         })
-        .collect()
+        .collect();
+    if seeds.iter().any(|seed| !seed.late_commons.is_empty()) {
+        settle_late_commons(name_hash_keys, files, &mut seeds, want_why);
+    }
+    seeds
+}
+
+/// Commons read after their name's first archive provider. GNU ld still
+/// upgrades one to a member's definition when it scans an archive defining
+/// the name again after the common: the same archive repeated, a later
+/// one, or its group's rescan (a group's inputs share one rank). Otherwise
+/// it shadows the provider. Rare, so one pass over the members decides
+/// them all.
+#[cold]
+fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
+    name_hash_keys: &NameHashKeys,
+    files: &[T],
+    seeds: &mut [FileSeed<'link, 'table>],
+    want_why: bool,
+) {
+    let mut late = Vec::new();
+    for (file, seed) in seeds.iter_mut().enumerate() {
+        let rank = files[file].rank();
+        for (target, name) in std::mem::take(&mut seed.late_commons) {
+            late.push((file, rank, target, name, false));
+        }
+    }
+    let mut wanted: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
+    for (index, &(_, _, _, name, _)) in late.iter().enumerate() {
+        let confirm = name_confirm(name_hash_keys, name);
+        wanted.entry(confirm).or_default().push(index);
+    }
+    let earliest = late.iter().map(|late| late.1).min().unwrap_or(0);
+    for file in files {
+        let ExtractionView::Summary {
+            syms,
+            meta,
+            lazy: true,
+            ..
+        } = file.extraction_view()
+        else {
+            continue;
+        };
+        let (rank, until) = (file.rank(), file.read_until());
+        if until < earliest {
+            continue;
+        }
+        for (symbol, meta) in syms.iter().zip(meta) {
+            let (LazySym::Def(name) | LazySym::StrongDef(name)) = *symbol else {
+                continue;
+            };
+            for &index in wanted.get(&meta.c).into_iter().flatten() {
+                let (_, common, _, common_name, upgrade) = &mut late[index];
+                let rescanned = *common != 0 && (until > *common || rank == *common);
+                *upgrade |= *common_name == name && rescanned;
+            }
+        }
+    }
+    for (file, _, target, name, upgrade) in late {
+        if upgrade {
+            upgrade_common(target, name, want_why, &mut seeds[file]);
+        } else {
+            seeds[file].shadows.push(target);
+        }
+    }
 }
 
 #[expect(
@@ -314,8 +365,8 @@ fn define<'table>(
 /// A common symbol. One before the name's first archive provider may be
 /// upgraded to the member's real definition (GNU ld); one after it is read
 /// after the archive and, as in GNU ld and lld, extracts nothing: it shadows
-/// the provider like any later definition, unless a group holding both
-/// rescans the archive (settled in `collect_eager_seeds`).
+/// the provider like any later definition, unless an archive defining the
+/// name is scanned again after it (see `settle_late_commons`).
 #[inline(always)]
 fn common<'link, 'table>(
     file_index: usize,

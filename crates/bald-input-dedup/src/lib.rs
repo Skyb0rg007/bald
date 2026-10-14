@@ -3,6 +3,7 @@
 use bald_input_types::RawInput;
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
+use std::sync::atomic::Ordering;
 
 /// Return the removed object-byte volume for the expansion's routing census.
 /// Small links avoid building a table; zero denotes an unavailable census.
@@ -33,13 +34,20 @@ fn dedup_members(units: &mut Vec<RawInput<'_>>) -> u64 {
         // rounds. Retain that first occurrence at its original position.
         // Different display names can carry different archive provenance, so
         // retain aliases conservatively even when their byte ranges match.
+        // The kept copy is read again where the repeat was (GNU ld scans
+        // the archive again there), which can still upgrade a common.
         let key = (member.data.as_ptr() as usize, member.data.len());
         match seen.entry(key) {
             Entry::Vacant(entry) => {
-                entry.insert(member.name);
+                entry.insert(*member);
                 true
             }
-            Entry::Occupied(entry) if *entry.get() == member.name => {
+            Entry::Occupied(entry) if entry.get().name == member.name => {
+                let read_until = member.read_until.load(Ordering::Relaxed);
+                entry
+                    .get()
+                    .read_until
+                    .fetch_max(read_until, Ordering::Relaxed);
                 removed = removed.saturating_add(member.data.len() as u64);
                 false
             }
@@ -62,6 +70,7 @@ mod tests {
             name: "a(member)",
             archive_name_len: 0,
             rank: 0,
+            read_until: Default::default(),
             data: first_bytes.as_slice(),
             syms: &[],
             meta: &[],
@@ -71,6 +80,7 @@ mod tests {
             name: &repeated_name,
             archive_name_len: 0,
             rank: 0,
+            read_until: 7.into(),
             data: first_bytes.as_slice(),
             syms: &[],
             meta: &[],
@@ -79,6 +89,7 @@ mod tests {
             name: "alias(member)",
             archive_name_len: 0,
             rank: 0,
+            read_until: Default::default(),
             data: first_bytes.as_slice(),
             syms: &[],
             meta: &[],
@@ -87,6 +98,7 @@ mod tests {
             name: "a(member)",
             archive_name_len: 0,
             rank: 0,
+            read_until: Default::default(),
             data: other_bytes.as_slice(),
             syms: &[],
             meta: &[],
@@ -112,6 +124,8 @@ mod tests {
         assert_eq!(repeated_members(&mut units, 256 << 20), 6);
         assert_eq!(units.len(), 5);
         assert!(matches!(&units[0], RawInput::Member(m) if std::ptr::eq(*m, &first)));
+        // The kept copy is read again where its repeat was.
+        assert_eq!(first.read_until.load(Ordering::Relaxed), 7);
         assert!(matches!(&units[1], RawInput::Member(m) if std::ptr::eq(*m, &alias)));
         assert!(matches!(&units[2], RawInput::Member(m) if std::ptr::eq(*m, &different)));
         assert!(matches!(&units[3], RawInput::Lto(m) if std::ptr::eq(*m, &lto)));
@@ -125,6 +139,7 @@ mod tests {
             name: "a(member)",
             archive_name_len: 0,
             rank: 0,
+            read_until: Default::default(),
             data: &data,
             syms: &[],
             meta: &[],

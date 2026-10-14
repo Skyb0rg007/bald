@@ -1,4 +1,5 @@
 use bald_input_types::{FileId, GsymMeta, LazySym, LoadedFile, ObjectFile, RawInput};
+use std::sync::atomic::Ordering;
 
 /// A symbol-level view shared by materialized inputs and pre-plugin raw input.
 pub enum ExtractionView<'a, 'link> {
@@ -22,6 +23,11 @@ pub trait ExtractionInput<'link>: Sync {
     fn rank(&self) -> u32 {
         0
     }
+    /// The last rank at which the input is read: an archive member's is
+    /// where its archive last appears, as GNU ld scans it again there.
+    fn read_until(&self) -> u32 {
+        self.rank()
+    }
 }
 
 impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
@@ -38,6 +44,13 @@ impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
             LoadedFile::Eager(object) => object.origin.rank(),
             LoadedFile::Lazy(member) => member.rank,
             LoadedFile::Dso(_) => 0,
+        }
+    }
+
+    fn read_until(&self) -> u32 {
+        match self {
+            LoadedFile::Lazy(member) => member.read_until.load(Ordering::Relaxed),
+            _ => self.rank(),
         }
     }
 
@@ -72,6 +85,13 @@ impl<'link> ExtractionInput<'link> for RawInput<'link> {
             RawInput::Lto(unit) => unit.rank,
             RawInput::Member(unit) => unit.rank,
             RawInput::Dso(_) => 0,
+        }
+    }
+
+    fn read_until(&self) -> u32 {
+        match self {
+            RawInput::Member(unit) => unit.read_until.load(Ordering::Relaxed),
+            _ => self.rank(),
         }
     }
 

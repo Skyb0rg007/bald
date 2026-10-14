@@ -409,6 +409,7 @@ mod tests {
             name: "libsample.a(member.o)",
             archive_name_len: 11,
             rank: 0,
+            read_until: Default::default(),
             data: b"object bytes",
             syms: &symbols,
             meta: &metadata,

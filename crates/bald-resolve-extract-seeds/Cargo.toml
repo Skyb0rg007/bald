@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
 rayon.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-abi = { path = "../bald-elf-abi" }

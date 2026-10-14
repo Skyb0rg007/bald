@@ -346,6 +346,7 @@ pub fn append_member<'link>(
             name: MEMBER_NAME,
             archive_name_len: 0,
             rank: u32::MAX - 1,
+            read_until: 0.into(),
             data,
             syms: scan.symbols,
             meta: scan.metadata,

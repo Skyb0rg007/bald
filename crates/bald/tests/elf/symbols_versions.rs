@@ -2605,3 +2605,46 @@ fn script_group_upgrades_a_common_like_start_group() {
     assert_eq!(link(&grouped, "INPUT(late.o)"), Some(9));
     assert_eq!(link(&grouped[1..3], "INPUT(late.o)"), Some(0));
 }
+
+/// GNU ld scans an archive again where the command line repeats it, and
+/// reads any later archive, so a common read after a name's first archive
+/// provider still takes a definition such an archive offers.
+#[test]
+fn common_takes_the_definition_of_an_archive_read_again_after_it() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj(
+        "m.s",
+        ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 9\n",
+        &[],
+    );
+    t.archive("lib.a", &[&member], "rcs");
+    t.archive("other.a", &[&member], "rcs");
+    t.obj(
+        "late.s",
+        ".text\n.globl _start\n_start:\n mov x(%rip), %edi\n mov $60, %eax\n syscall\n\
+         .comm x,4,4\n",
+        &[],
+    );
+    std::fs::write(t.path("s.ld"), "INPUT(lib.a late.o lib.a)").unwrap();
+    let link = |args: &[&str]| {
+        let exe = t.path("out");
+        output_ok(
+            Command::new(bald_executable())
+                .current_dir(t.path(""))
+                .args(["-static", "-o"])
+                .arg(&exe)
+                .args(args),
+            "bald",
+        );
+        run(&exe).status.code()
+    };
+    assert_eq!(link(&["lib.a", "late.o", "lib.a"]), Some(9));
+    assert_eq!(link(&["lib.a", "late.o", "other.a"]), Some(9));
+    assert_eq!(link(&["s.ld"]), Some(9));
+    assert_eq!(link(&["lib.a", "late.o"]), Some(0));
+    assert_eq!(link(&["lib.a", "other.a", "late.o"]), Some(0));
+}

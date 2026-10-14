@@ -7573,6 +7573,7 @@ dependencies = [
  "bald-resolve-lazy-table",
  "bald-resolve-types",
  "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
