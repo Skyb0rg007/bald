@@ -278,6 +278,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         referencer_objects,
         in_patch: Default::default(),
         kept_aliases: kept_aliases(inputs),
+        exporters: exporters(inputs, &refs),
         // As `codeview_guid_and_digests` mixes them.
         guid_imports: inputs.guid_imports.map(|imports| {
             (imports.iter())
@@ -395,6 +396,42 @@ fn kept_aliases(inputs: &Inputs<'_, '_>) -> Vec<(u32, u128)> {
         .collect();
     kept.sort_unstable();
     kept
+}
+
+/// Each archive member with export directives, the names it defines, and
+/// the other objects that refer to them (`State::exporters`).
+fn exporters(
+    inputs: &Inputs<'_, '_>,
+    refs: &[(u64, u32)],
+) -> Vec<bald_pe_incr_state::state::Exporter> {
+    (inputs.objects.iter().enumerate())
+        .filter(|(_, object)| {
+            object.name.ends_with(')') && object.directive_values(b"export").next().is_some()
+        })
+        .map(|(oi, object)| {
+            let names: Vec<&[u8]> = (object.symbols.iter())
+                .filter(|s| s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0)
+                .map(|s| object.symbol_name(s))
+                .collect();
+            let mut users: Vec<u32> = (names.iter())
+                .flat_map(|name| {
+                    let hash = fx(name);
+                    let start = refs.partition_point(|r| r.0 < hash);
+                    refs[start..].iter().take_while(move |r| r.0 == hash)
+                })
+                .map(|r| r.1)
+                .filter(|&user| user != u32::MAX && user as usize != oi)
+                .collect();
+            users.sort_unstable();
+            users.dedup();
+            let keys = names.into_iter().map(name_key).collect();
+            (
+                oi as u32,
+                keys,
+                (users.len() <= usize::from(FEW)).then_some(users),
+            )
+        })
+        .collect()
 }
 
 /// Section names a merge sent to an output section of another name.

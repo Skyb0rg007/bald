@@ -43,6 +43,14 @@ reference keeps its address:
   the copy another object still provides (with none, a full link would
   find the name undefined, so the patch links in full), and a plain
   definition that becomes a COMDAT stays its object's.
+* An archive member stays in the image after an edit leaves it
+  unreferenced, which is harmless for code and data nothing reaches. But
+  a full link would no longer pull it in, nor follow its directives
+  (exports) or run its initializers and TLS callbacks: a patch after
+  which a name only the patch's objects referred to is a member's links
+  in full when any member has such contents, and so does one after which
+  nothing refers to a member that exports what it defines (the full link
+  records such members' other users, since exports make names roots).
 * Sections whose place in their output section is their meaning
   (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`, and any data section
   of a `$` group the full link placed under two or more names, such as a

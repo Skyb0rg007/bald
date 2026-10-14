@@ -67,6 +67,9 @@ pub fn name_key(name: &[u8]) -> u128 {
     twox_hash::XxHash3_128::oneshot_with_seed(0x5045_494e, name)
 }
 
+/// An archive member with export directives (`State::exporters`).
+pub type Exporter = (u32, Vec<u128>, Option<Vec<u32>>);
+
 /// How a name resolves, as the full link resolved it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resolved {
@@ -202,6 +205,13 @@ pub struct State {
     /// name the full link still resolved to another object, an archive
     /// member. A patch may keep these as they are.
     pub kept_aliases: Vec<(u32, u128)>,
+    /// For each archive member with export directives: (object, the names
+    /// it defines, the other objects that refer to any of them, or None for
+    /// more than a few). A patch after which none refers to them links in
+    /// full, as a full link would no longer pull the member in, nor export
+    /// what it exports. Exports make names roots, so `referencers` lacks
+    /// these.
+    pub exporters: Vec<Exporter>,
     /// When the image's CodeView GUID is a hash of its inputs (no fixed
     /// `--build-id`): what the hash mixes after the objects' digests.
     pub guid_imports: Option<Vec<Vec<u8>>>,
@@ -535,6 +545,18 @@ impl State {
         for piece in self.guid_imports.iter().flatten() {
             blob(&mut fixed, piece);
         }
+        put(&mut fixed, self.exporters.len());
+        for (object, keys, users) in &self.exporters {
+            fixed.extend_from_slice(&object.to_le_bytes());
+            put(&mut fixed, keys.len());
+            for key in keys {
+                fixed.extend_from_slice(&key.to_le_bytes());
+            }
+            put(&mut fixed, users.as_ref().map_or(0, |u| u.len() + 1));
+            for user in users.iter().flatten() {
+                fixed.extend_from_slice(&user.to_le_bytes());
+            }
+        }
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&(fixed.len() as u64).to_le_bytes());
         out.extend_from_slice(&fixed);
@@ -676,6 +698,22 @@ impl State {
                     .collect::<Option<_>>()?,
             ),
         };
+        let mut exporters = Vec::new();
+        for _ in 0..fixed.count(6)? {
+            let object = u32::from_le_bytes(fixed.array::<4>()?);
+            let keys = (0..fixed.count(16)?)
+                .map(|_| Some(u128::from_le_bytes(fixed.array::<16>()?)))
+                .collect::<Option<_>>()?;
+            let users = match fixed.num()? {
+                0 => None,
+                n => Some(
+                    (1..n)
+                        .map(|_| Some(u32::from_le_bytes(fixed.array::<4>()?)))
+                        .collect::<Option<_>>()?,
+                ),
+            };
+            exporters.push((object, keys, users));
+        }
         if !fixed.is_done() {
             return None;
         }
@@ -826,6 +864,7 @@ impl State {
             rest_at,
             stand_ins,
             kept_aliases,
+            exporters,
             guid_imports,
             owners: Default::default(),
         })
