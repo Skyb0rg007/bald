@@ -661,6 +661,32 @@ fn dependency_file_lists_scripts_and_names_the_output_as_given() {
     }
 }
 
+/// A report named `-` goes to standard output, as lld reads the name, not to
+/// a file called `-`.
+#[test]
+fn reports_named_dash_go_to_standard_output() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("dmain.c", "int main(void){return 0;}\n", &[]);
+    let dir = t.path("x").parent().unwrap().to_owned();
+    let out = Command::new(bald_test_support_base::bald_executable())
+        .current_dir(&dir)
+        .args(["-o", "out", "-e", "main", "--why-extract=-", "-Map=-"])
+        .args(&t.objects)
+        .output()
+        .unwrap();
+    assert_success(&out);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.starts_with("reference\textracted\tsymbol\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("SECTION"), "{stdout}");
+    assert!(!dir.join("-").exists());
+}
+
 /// `--why-live`: after garbage collection, the chain of references that kept
 /// a symbol. The inverse of `--print-gc-sections`, and the question a build
 /// trying to shrink an image actually asks.

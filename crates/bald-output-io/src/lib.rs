@@ -414,11 +414,31 @@ fn write_file_mode(
 /// Side outputs are not on the ordinary link's hot path, so preserving their
 /// predecessor on failure is more valuable than reusing its page cache.
 pub fn create_artifact(path: &Path, transaction: &OutputTransaction) -> Result<std::fs::File> {
+    // `-Map=-`, `--why-extract=-` and the like: standard output, as lld
+    // (and GNU ld's -Map) read the name.
+    if path.as_os_str() == "-" {
+        return standard_output();
+    }
     if let Some(file) = open_special(path)? {
         return Ok(file);
     }
     let (file, _) = open_output_mode(path, transaction, OutputMode::Regular, false)?;
     Ok(file)
+}
+
+/// This process's standard output as a file of its own. Whatever the
+/// process printed before is flushed first, so the two stay in order.
+fn standard_output() -> Result<std::fs::File> {
+    std::io::stdout()
+        .flush()
+        .context("cannot write standard output")?;
+    #[cfg(unix)]
+    let handle = std::os::fd::AsFd::as_fd(&std::io::stdout()).try_clone_to_owned();
+    #[cfg(windows)]
+    let handle = std::os::windows::io::AsHandle::as_handle(&std::io::stdout()).try_clone_to_owned();
+    Ok(std::fs::File::from(
+        handle.context("cannot write standard output")?,
+    ))
 }
 
 /// A path naming a device, FIFO or `/dev/stdout` (see
