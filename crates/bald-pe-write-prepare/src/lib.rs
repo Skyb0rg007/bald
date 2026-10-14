@@ -219,7 +219,9 @@ pub fn prepare_timed<'a>(
     let bald_pe_write_exports::ExportPlan {
         requests: export_requests,
         edata: edata_plan,
+        warnings: export_warnings,
     } = exports;
+    let warnings = [warnings, export_warnings].concat();
     let synthetics::SyntheticPlan {
         thunk_base,
         text_idx,

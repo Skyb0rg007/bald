@@ -1280,3 +1280,129 @@ fn a_weak_export_does_not_pull_an_unreferenced_strong_archive_definition() {
         assert_runs_42(&exe);
     }
 }
+
+/// A name exported more than once keeps its first specification whole, as
+/// lld-link does and link.exe documents (LNK4197): a later conflicting
+/// ordinal, target or flag set only warns. A command-line or `.def` export of
+/// the same target instead replaces a `.drectve` one, without a warning.
+#[test]
+fn conflicting_duplicate_exports_keep_the_first_specification_like_lld() {
+    if !tools() || !has("lld-link") || !has("llvm-nm") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let first = t.cc(
+        "duplicate_first.c",
+        r#"
+#pragma comment(linker, "/export:one")
+#pragma comment(linker, "/export:two")
+#pragma comment(linker, "/export:foo=one,@5")
+#pragma comment(linker, "/export:bar=one,DATA")
+int one(void){ return 1; }
+int two(void){ return 2; }
+"#,
+    );
+    let second = t.cc(
+        "duplicate_second.c",
+        r#"
+#pragma comment(linker, "/export:foo=two,@6")
+#pragma comment(linker, "/export:bar=one,PRIVATE")
+int three(void){ return 3; }
+"#,
+    );
+    let definition = t.path("duplicate.def");
+    fs::write(&definition, "EXPORTS\n  q=one @3 DATA\n").unwrap();
+    let definition = format!("/def:{}", definition.display());
+    let second = second.display().to_string();
+    // (case, extra inputs and options, whether Bald warns)
+    let cases: [(&str, Vec<&str>, bool); 5] = [
+        ("objects", vec![&second], true),
+        (
+            "replace",
+            vec!["/export:foo=one,@7", "/export:bar=one,PRIVATE"],
+            false,
+        ),
+        ("target", vec!["/export:foo=two,@7"], true),
+        ("definition", vec!["/export:q=one,@4", &definition], true),
+        (
+            "flags",
+            vec!["/export:baz=two,DATA", "/export:baz=two,PRIVATE"],
+            true,
+        ),
+    ];
+    for (case, extra, warns) in cases {
+        let dll = t.path(&format!("duplicate_{case}.dll"));
+        let implib = t.path(&format!("duplicate_{case}.lib"));
+        let output = bald_dll(&dll)
+            .arg("--out-implib")
+            .arg(&implib)
+            .arg(&first)
+            .args(&extra)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{case}: {stderr}");
+        assert_eq!(
+            stderr.contains("specified multiple times"),
+            warns,
+            "{case}: {stderr}"
+        );
+        let lld = t.path(&format!("duplicate_{case}_lld.dll"));
+        let lld_implib = t.path(&format!("duplicate_{case}_lld.lib"));
+        run(lld_dll(&lld)
+            .arg(format!("/implib:{}", lld_implib.display()))
+            .arg(&first)
+            .args(&extra));
+        assert_eq!(
+            export_identity(&dll, &implib),
+            export_identity(&lld, &lld_implib),
+            "{case}"
+        );
+    }
+}
+
+/// Each export's ordinal and name with its target spelled as the plain export
+/// `one` or `two` sharing its RVA, and the import library's defined symbols
+/// (whose `D`/`T` types and presence carry `DATA` and `PRIVATE`).
+fn export_identity(image: &Path, implib: &Path) -> (Vec<String>, Vec<String>) {
+    let exports = readobj(&["--coff-exports"], image);
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    for line in exports.lines().map(str::trim) {
+        if line.starts_with("Ordinal:") || line.starts_with("Name:") {
+            row.push_str(line);
+            row.push(' ');
+        } else if let Some(rva) = line.strip_prefix("RVA:") {
+            rows.push((std::mem::take(&mut row), rva.trim().to_string()));
+        }
+    }
+    let rva_of = |name: &str| {
+        let suffix = format!("Name: {name} ");
+        rows.iter()
+            .find(|(row, _)| row.ends_with(&suffix))
+            .map(|(_, rva)| rva.clone())
+            .unwrap()
+    };
+    let (one, two) = (rva_of("one"), rva_of("two"));
+    let targets = rows
+        .iter()
+        .map(|(row, rva)| {
+            let target = if *rva == one {
+                "one"
+            } else if *rva == two {
+                "two"
+            } else {
+                rva
+            };
+            format!("{row}-> {target}")
+        })
+        .collect();
+    let mut symbols: Vec<String> = run(Command::new("llvm-nm").arg(implib))
+        .lines()
+        .filter(|line| line.contains(" T ") || line.contains(" D "))
+        .map(|line| line[9..].to_string())
+        .collect();
+    symbols.sort();
+    (targets, symbols)
+}

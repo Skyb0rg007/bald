@@ -26,6 +26,8 @@ pub struct ExportOptions<'a> {
 pub struct ExportPlan {
     pub requests: Vec<AssignedExport>,
     pub edata: Option<export::Edata>,
+    /// Conflicting duplicate export specifications that were ignored.
+    pub warnings: Vec<String>,
 }
 
 pub fn collect(
@@ -58,7 +60,9 @@ pub fn plan(
     i386: bool,
     requests: Vec<ExportRequest>,
 ) -> Result<ExportPlan> {
-    let mut requests = merge_requests(requests)?;
+    let mut warnings = Vec::new();
+    let directives = requests.len().saturating_sub(opts.requests.len());
+    let mut requests = merge_requests(requests, directives, &mut warnings);
     if opts.all_symbols {
         add_all_symbols(
             &mut requests,
@@ -85,38 +89,83 @@ pub fn plan(
     let edata = (!entries.is_empty())
         .then(|| export::plan(&entries, opts.dll_name))
         .transpose()?;
-    Ok(ExportPlan { requests, edata })
+    Ok(ExportPlan {
+        requests,
+        edata,
+        warnings,
+    })
 }
 
-fn merge_requests(requests: Vec<ExportRequest>) -> Result<FxHashMap<String, ExportRequest>> {
-    let mut merged: FxHashMap<String, ExportRequest> = FxHashMap::default();
-    for request in requests {
-        if let Some(previous) = merged.get_mut(&request.name) {
-            if previous.target != request.target {
-                bail!(
-                    "conflicting targets for exported name `{}`: `{}` and `{}`",
-                    request.name,
-                    previous.target,
-                    request.target
-                );
-            }
-            if let (Some(old), Some(new)) = (previous.ordinal, request.ordinal)
-                && old != new
-            {
-                bail!(
-                    "conflicting ordinals for exported name `{}`: {old} and {new}",
-                    request.name
-                );
-            }
-            previous.ordinal = previous.ordinal.or(request.ordinal);
-            previous.noname |= request.noname;
-            previous.data |= request.data;
-            previous.private |= request.private;
-        } else {
-            merged.insert(request.name.clone(), request);
+/// Merge the requests that name one export as lld-link does (and as link.exe
+/// documents for LNK4197): the first specification wins and a different
+/// later one only warns, except that a command-line or `.def` export of the
+/// same target silently replaces a `.drectve` one. A specification is kept
+/// or replaced whole; its ordinal and flags never merge with another's.
+/// `directives` counts the leading requests that came from `.drectve`.
+fn merge_requests(
+    requests: Vec<ExportRequest>,
+    directives: usize,
+    warnings: &mut Vec<String>,
+) -> FxHashMap<String, ExportRequest> {
+    let mut merged: FxHashMap<String, (ExportRequest, bool)> = FxHashMap::default();
+    for (index, request) in requests.into_iter().enumerate() {
+        let directive = index < directives;
+        let Some((previous, previous_directive)) = merged.get_mut(&request.name) else {
+            merged.insert(request.name.clone(), (request, directive));
+            continue;
+        };
+        if *previous == request {
+            continue;
+        }
+        if previous.target == request.target && *previous_directive && !directive {
+            *previous = request;
+            *previous_directive = false;
+            continue;
+        }
+        warnings.push(format!(
+            "export `{}` specified multiple times; using the first specification \
+             (`{}` from {}) and ignoring `{}` from {}",
+            request.name,
+            spec(previous),
+            source(*previous_directive),
+            spec(&request),
+            source(directive),
+        ));
+    }
+    merged
+        .into_iter()
+        .map(|(name, (request, _))| (name, request))
+        .collect()
+}
+
+fn source(directive: bool) -> &'static str {
+    if directive {
+        "a .drectve directive"
+    } else {
+        "the command line or .def file"
+    }
+}
+
+/// A request in `/EXPORT:` syntax, for diagnostics.
+fn spec(request: &ExportRequest) -> String {
+    let mut spec = if request.name == request.target {
+        request.name.clone()
+    } else {
+        format!("{}={}", request.name, request.target)
+    };
+    if let Some(ordinal) = request.ordinal {
+        spec.push_str(&format!(",@{ordinal}"));
+    }
+    for (set, flag) in [
+        (request.noname, ",NONAME"),
+        (request.data, ",DATA"),
+        (request.private, ",PRIVATE"),
+    ] {
+        if set {
+            spec.push_str(flag);
         }
     }
-    Ok(merged)
+    spec
 }
 
 fn add_all_symbols(

@@ -602,7 +602,7 @@ mod guid_hash_tests {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ExportRequest {
     /// Name visible to consumers in the DLL export table.
     pub name: String,
