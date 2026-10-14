@@ -1447,9 +1447,12 @@ ones, from COFF objects, import libraries and static archives.
   directive wins and the command line or a `.def` file beats directives; a
   conflicting one after a command-line or `.def` request is ignored with a
   warning. Flags and ordinals never merge, and an ordinal requested twice is
-  an error even for one name. lld-link reads the directives of an archive
-  member that only an export target pulls in after the command line's
-  exports; bald reads every directive first.
+  an error even for one name. bald reads every directive first, so a
+  member's directive keeps its target against a command-line export of the
+  same name, as lld-link does for a member loaded by an object's reference,
+  `/INCLUDE` or as a plain object. lld-link alone takes the command line's
+  target when that export is the only thing pulling the member in, as it
+  reads such a member's directives after the command line's exports.
 - Module-definition `SECTIONS`/`SEGMENTS` apply `READ`, `WRITE`, `EXECUTE`
   and `SHARED` like `/SECTION`.
 
