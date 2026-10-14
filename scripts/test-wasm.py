@@ -1655,7 +1655,7 @@ helper:
         output += section(0, bytes([7])+b'linking'+bytes([2, 8, 1, 0, 5, 5, 1, 1])+b'x'+bytes([2, 4]))
         obj.write_bytes(output)
         for inputs in [[obj], [self.partial([obj])]]:
-            out = self.link(inputs, '--gc-sections', '--global-base=1024')
+            out = self.link(inputs, '--gc-sections', '--no-stack-first', '--global-base=1024')
             self.assertEqual(self.execute(out, 'new DataView(e.memory.buffer).getUint32(1024,true)'), 0x12345678)
 
     def test_imported_memory_bss_fill(self):
@@ -2091,7 +2091,8 @@ helper:
                       ['--initial-memory=8589934592'], ['--max-memory=1000'],
                       ['--max-memory=65536'], ['--max-memory=8589934592'],
                       ['--initial-memory=196608', '--max-memory=131072'],
-                      ['--global-base=2000', '--stack-first'], ['-z', 'stack-size=100']]:
+                      ['--global-base=2000', '--stack-first'], ['--global-base=2000'],
+                      ['-z', 'stack-size=100']]:
             first = {}
             for linker in (BINARY, LLD):
                 p = run(linker, '--no-entry', '--export=result', *flags, obj, '-o', self.dir/'layout.wasm', ok=False)
@@ -2115,10 +2116,11 @@ helper:
                 self.assertIn('initial heap must be 65536-byte aligned', p.stderr, (mode, linker))
 
     def test_zero_global_base_is_the_default(self):
-        # wasm-ld treats --global-base=0 as unset: data starts at 1024, or
-        # after the stack with --stack-first.
+        # wasm-ld treats --global-base=0 as unset: data starts after the
+        # stack, which comes first by default, or at 1024 with --no-stack-first.
         obj = self.obj('zero_global_base', 'int x = 5; int *address(void) { return &x; }')
-        for flags, expected in [(['--global-base=0'], 1024),
+        for flags, expected in [([], 65536), (['--global-base=0'], 65536),
+                                (['--global-base=0', '--no-stack-first'], 1024),
                                 (['--global-base=0', '--stack-first'], 65536)]:
             self.compare([obj], ['--export=address', *flags], 'e.address()', expected)
 
@@ -3937,7 +3939,7 @@ x:
             for first in [0,1]:
                 inputs = [objects[first],objects[1-first]]
                 expected = {}
-                end = 1024
+                end = 65536 # after the stack, which comes first
                 for name in orders[first]:
                     size = max(specs[0][name][0],specs[1][name][0])
                     alignment = 1 << max(specs[0][name][1],specs[1][name][1])
@@ -3948,7 +3950,7 @@ x:
                 for stage in [inputs,[self.partial(inputs)]]:
                     out = self.link(stage,'--export-all')
                     self.assertEqual(self.execute(out,expression),[expected[name] for name in names]+[end])
-                    self.assertTrue(self.execute(out,'new Uint8Array(e.memory.buffer,1024,e.__data_end.value-1024).every(x=>x===0)'))
+                    self.assertTrue(self.execute(out,'new Uint8Array(e.memory.buffer,65536,e.__data_end.value-65536).every(x=>x===0)'))
 
     def test_common_and_absolute_symbols(self):
         def symbol_object(filename, flags, payload):
@@ -4414,23 +4416,24 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
         flags = ['--export=data_address', '--export=stack_low', '--export=stack_high',
                  '-z', 'stack-size=32768']
         expression = '[e.data_address(), e.stack_low(), e.stack_high()]'
-        # The negative spelling is newer than the minimum supported LLVM.
-        # Compare Bald's layouts and bytes to the two existing positive/default
-        # modes without requiring that spelling from the reference linker.
+        # As in current wasm-ld, the stack comes first unless --no-stack-first
+        # says otherwise, and the last of the two spellings wins.
         for stack_first, variants in [
+            (True, [[], ['--stack-first'], ['--no-stack-first', '--stack-first']]),
             (False, [['--no-stack-first'], ['--stack-first', '--no-stack-first']]),
-            (True, [['--no-stack-first', '--stack-first']]),
         ]:
-            baseline = self.link([a], *flags, *(['--stack-first'] if stack_first else []))
-            expected_bytes = baseline.read_bytes()
-            expected = self.execute(baseline, expression)
+            reference = self.link([a], *flags, *variants[0], linker=LLD)
+            expected = self.execute(reference, expression)
             self.assertEqual(expected[2] - expected[1], 32768)
             self.assertEqual(expected[0] >= expected[2], stack_first)
+            expected_bytes = None
             for variant in variants:
                 with self.subTest(flags=variant):
                     out = self.link([a], *flags, *variant)
-                    self.assertEqual(out.read_bytes(), expected_bytes)
                     self.assertEqual(self.execute(out, expression), expected)
+                    if expected_bytes is None:
+                        expected_bytes = out.read_bytes()
+                    self.assertEqual(out.read_bytes(), expected_bytes)
 
     def test_command_destructor_wrapper(self):
         a = self.obj('a', 'volatile int x; void __wasm_call_dtors(void) { x+=21; } int result(int n) { return x+n; }')
@@ -4800,8 +4803,9 @@ console.log(JSON.stringify([i?[i.module,i.name]:null,e?e.name:null]));''',out).s
 
     def test_invalid_options_and_memory(self):
         a = self.obj('a', 'int result(void) { return 42; }')
-        for flag in ('--as-needed', '--initial-memory=1', '--initial-memory=65536', '--global-base=4294967296', '--max-memory=4295032832'):
-            p = run(BINARY, '--no-entry', '--export=result', flag, a, '-o', self.dir/'bad.wasm', ok=False)
+        for flags in (['--as-needed'], ['--initial-memory=1'], ['--no-stack-first', '--initial-memory=65536'],
+                      ['--global-base=4294967296'], ['--max-memory=4295032832']):
+            p = run(BINARY, '--no-entry', '--export=result', *flags, a, '-o', self.dir/'bad.wasm', ok=False)
             self.assertNotEqual(p.returncode, 0)
             self.assertNotIn('panicked', p.stderr)
 
