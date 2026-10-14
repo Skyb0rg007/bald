@@ -83,6 +83,16 @@ def reference_lld(flavor):
     return str(reference_lld_dir() / (flavor + EXE))
 
 
+def linker_version(path):
+    """The first line `path --version` prints, to record beside results."""
+    # Popen, not run: benchmark tests stand in for subprocess.run.
+    with subprocess.Popen([str(path), '--version'], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as process:
+        stdout, stderr = process.communicate()
+    lines = (stdout or stderr).splitlines()
+    return lines[0].strip() if process.returncode == 0 and lines else None
+
+
 if __name__ == '__main__':
     import sys
     print(reference_lld(sys.argv[1]) if len(sys.argv) > 1 else reference_lld_dir())

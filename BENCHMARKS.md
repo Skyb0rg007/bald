@@ -618,13 +618,15 @@ The runner:
 - with `--resume`, keeps completed cells only after checking the input
   inventory, resolved inputs, binaries, host and measurement settings.
 
-The export reference defaults to `ld.lld`, which can cross-link ARM64;
-`--reference PATH` selects another. It must support LLVM's CREL section type
-(`0x40000014`): LLD 22 does, while LLD 18 silently ignores these
-relocations. A relocation probe checks every candidate, rival and reference
-before any corpus link, so a zero exit status cannot qualify an unsupported
-linker. When using Rust's bundled LLD, keep an `ld.lld` wrapper path, since
-the invocation name selects the ELF flavor. Article mode uses GNU ld. Missing
+The export reference defaults to the pinned Rust toolchain's `ld.lld`
+(`scripts/reference_lld.py`, LLD 23.1.1 today), which can cross-link ARM64;
+the report records its version. `--reference PATH` selects another. It must
+support LLVM's CREL section type (`0x40000014`): LLD 22 does, while LLD 18
+silently ignores these relocations. A relocation probe checks every
+candidate, rival and reference before any corpus link, so a zero exit status
+cannot qualify an unsupported linker. When passing Rust's bundled LLD
+yourself, keep an `ld.lld` wrapper path, since the invocation name selects
+the ELF flavor. Article mode uses GNU ld. Missing
 exports cannot qualify as wins. Reports list explicit export exceptions:
 `_end`, `_edata`, `__bss_start`, and, for the two TensorFlow inputs,
 `__start_linkarr_upb_AllExts` and `__stop_linkarr_upb_AllExts`, which their

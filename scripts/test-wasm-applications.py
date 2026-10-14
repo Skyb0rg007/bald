@@ -13,6 +13,7 @@ import shutil
 import tarfile
 import urllib.request
 
+from reference_lld import linker_version, reference_lld
 from script_support import sha256_file as digest
 
 SOURCES = {
@@ -52,6 +53,9 @@ def main():
     p.add_argument('--lua-tests', action='store_true', help='run the upstream portable Lua suite (requires --wasi-only --wasi-sdk --case lua)')
     p.add_argument('--wasi-only', action='store_true', help='run only the WASI application configurations')
     p.add_argument('--wasmtime', type=Path)
+    p.add_argument('--reference-wasm-ld', type=Path,
+                   help='wasm-ld for the reference WASI links without --wasi-sdk '
+                   '(default: the pinned toolchain\'s, scripts/reference_lld.py)')
     a = p.parse_args()
     if a.lua_tests and (not a.wasi_only or not a.wasi_sdk or a.case != ['lua']):
         p.error('--lua-tests requires --wasi-only --wasi-sdk --case lua')
@@ -91,6 +95,9 @@ def main():
         identity = json.loads(manifest.read_text())
         report['wasi_lto_backend'] = {'manifest': identity, 'path': str(manifest),
             'sha256': {key: digest(manifest.parent/identity[key]) for key in ('library', 'helper')}}
+    reference_wasm_ld = str(a.reference_wasm_ld or reference_lld('wasm-ld'))
+    if a.wasi_sysroot and not a.wasi_sdk:
+        report['reference_wasm_ld'] = {'path': reference_wasm_ld, 'version': linker_version(reference_wasm_ld)}
     report['node'] = run([node, '--version'], env, d/'node-version.log')
     (d/'acceptance.json').write_text(json.dumps(report, indent=2)+'\n')
     wasi_js = d/'wasi.js'
@@ -184,7 +191,7 @@ def main():
                                 link_env['EM_LLVM_ROOT'] = str(tools)
                         else:
                             selected = partial_driver if partial else linker
-                            reference = a.wasi_sdk/'bin/wasm-ld' if a.wasi_sdk else '/usr/bin/wasm-ld-18'
+                            reference = a.wasi_sdk/'bin/wasm-ld' if a.wasi_sdk else reference_wasm_ld
                             link_flags += ['-fuse-ld='+str(selected or reference), '-Wl,-z,stack-size=1048576']
                             if linker and not a.wasi_sdk: link_flags += ['-Wl,--lto-library=/usr/lib/llvm-18/lib/libLTO.so']
                             if app == 'lua':

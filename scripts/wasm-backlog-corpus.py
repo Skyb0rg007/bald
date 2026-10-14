@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from reference_lld import linker_version, reference_lld
 from wasm_measure import measure
 
 p = argparse.ArgumentParser(description=__doc__)
@@ -23,6 +24,8 @@ p.add_argument('--case', action='append')
 p.add_argument('--samples', type=int, default=7)
 p.add_argument('--rss-samples', type=int, default=7)
 p.add_argument('--threads', type=int, default=2)
+p.add_argument('--wasm-ld', type=Path, help='wasm-ld capturing the Rust case during --prepare '
+               '(default: the pinned toolchain\'s, scripts/reference_lld.py)')
 a = p.parse_args()
 if a.scale < 1:
     p.error('--scale must be positive')
@@ -92,6 +95,7 @@ if a.prepare:
     values.sort_unstable(); values.iter().sum::<i32>()
 }
 ''')
+    wasm_ld = str(a.wasm_ld or reference_lld('wasm-ld'))
     wrapper = folder/'capture.py'
     wrapper.write_text('''#!/usr/bin/env python3
 import json, pathlib, shutil, sys, os
@@ -103,14 +107,15 @@ for i,arg in enumerate(args):
         dest=folder/(str(i)+'-'+path.name)
         shutil.copy2(path,dest);args[i]=str(dest)
 (folder/'arguments.json').write_text(json.dumps(args))
-os.execv('/usr/bin/wasm-ld-18',['wasm-ld-18',*args])
-''')
+os.execv(WASM_LD,[WASM_LD,*args])
+'''.replace('WASM_LD', repr(wasm_ld)))
     wrapper.chmod(0o755)
     run(['rustc', '--target=wasm32-unknown-unknown', '--crate-type=cdylib', '-Copt-level=2',
          '-Cdebuginfo=1', '-Clinker='+str(wrapper), source, '-o', folder/'original.wasm'])
     args = json.loads((folder/'arguments.json').read_text())
     i = args.index('-o'); del args[i:i+2]
-    cases.append({'case': 'rust', 'arguments': args, 'expected': 8128})
+    cases.append({'case': 'rust', 'arguments': args, 'expected': 8128,
+                  'capture_wasm_ld': {'path': wasm_ld, 'version': linker_version(wasm_ld)}})
     save_cases(cases)
     sys.exit(0)
 if not all((a.before, a.after, a.report)):

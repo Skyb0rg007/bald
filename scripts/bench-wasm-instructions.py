@@ -17,6 +17,8 @@ import statistics
 import subprocess
 import tempfile
 
+from reference_lld import reference_lld
+
 
 def run(args):
     return subprocess.run(list(map(str, args)), check=True, capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
@@ -25,7 +27,8 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bald', default='target/release/bald-wasm')
-    parser.add_argument('--lld', default='wasm-ld')
+    parser.add_argument('--lld', default=None,
+                        help='reference wasm-ld (default: the pinned toolchain\'s, scripts/reference_lld.py)')
     parser.add_argument('--lto', choices=['full','thin'], help='compile bitcode and measure LTO, including worker descendants')
     parser.add_argument('--lto-adapter', type=Path, help='force the bald LLVM resolution worker for LTO')
     parser.add_argument('--objects', type=int, nargs='+', default=[16, 128, 512])
@@ -42,6 +45,7 @@ def main():
     parser.add_argument('--samples', type=int, default=5)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    args.lld = args.lld or reference_lld('wasm-ld')
     if args.lto_adapter and not args.lto:
         parser.error('--lto-adapter requires --lto')
     if args.samples < 1 or any(n < 1 for n in args.objects):

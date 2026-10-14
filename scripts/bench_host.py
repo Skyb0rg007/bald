@@ -21,7 +21,11 @@ def assert_no_compilers():
                 "cc1",
                 "cc1plus",
                 "lto1",
+                # The reference LLD runs as rust-lld under its flavor names.
                 "ld.lld",
+                "lld-link",
+                "wasm-ld",
+                "ld64.lld",
                 "rust-lld",
                 "lld",
             }:

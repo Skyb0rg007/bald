@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 import bench_env
+from reference_lld import reference_lld
 from script_support import sha256_file as digest
 
 ROOT = Path(__file__).resolve().parent
@@ -32,7 +33,8 @@ def main():
     p.add_argument('--clang', default='clang-18')
     p.add_argument('--cxx', default='clang++-18')
     p.add_argument('--ar', default='llvm-ar-18')
-    p.add_argument('--lld', default='wasm-ld-18')
+    p.add_argument('--lld', default=None,
+                   help='reference wasm-ld (default: the pinned toolchain\'s, scripts/reference_lld.py)')
     p.add_argument('--node', default='node')
     p.add_argument('--rustc', help='include captured Rust std/collections; requires the installed Wasm target')
     p.add_argument('--bald', type=Path)
@@ -42,6 +44,7 @@ def main():
     p.add_argument('--scale', type=int, default=1, help='scale generated code and object counts; default is a bounded core corpus')
     p.add_argument('--lto', action='store_true', help='add full/ThinLTO inputs compiled by --clang')
     a = p.parse_args()
+    a.lld = a.lld or reference_lld('wasm-ld')
     if a.scale < 1:
         p.error('--scale must be positive')
     if a.arms and any((a.bald, a.wild, a.bald_backend)):

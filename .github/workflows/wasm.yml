@@ -40,6 +40,7 @@ jobs:
       - name: Benchmark corpus and runtime contracts (no performance gate)
         run: |
           sudo apt-get install --no-install-recommends -y strace
+          # The lld arm is the pinned toolchain's wasm-ld (scripts/reference_lld.py).
           python3 scripts/prepare-wasm-benchmarks.py --directory "$RUNNER_TEMP/wasm-bench-core" \
             --bald "$PWD/target/ci-test/bald-wasm"
           python3 scripts/bench-wasm-scorecard.py \
