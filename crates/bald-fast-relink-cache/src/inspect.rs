@@ -420,6 +420,8 @@ mod tests {
             std::thread::current().id()
         ));
         std::fs::write(&path, b"AAAA").unwrap();
+        // Past the racy window, whose reads record no stamp.
+        std::thread::sleep(std::time::Duration::from_millis(60));
         let read_time = note_time(&std::fs::metadata(&path).unwrap());
         let name = path.to_str().unwrap();
         let check = FileCheck {

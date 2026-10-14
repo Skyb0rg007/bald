@@ -1,6 +1,6 @@
 #[cfg(windows)]
 use bald_input_name::file_identity;
-use bald_input_name::{MetadataIdentity, NoteTime, metadata_identity, note_time};
+use bald_input_name::{MetadataIdentity, NoteTime, changed_recently, metadata_identity, note_time};
 
 /// Whether the file's mtime can still move when its dirty pages are written
 /// back. Local Linux filesystems stamp mtime at the write fault, so a
@@ -85,13 +85,22 @@ pub fn open_loaded_cache(
 }
 
 /// `stat_file`, with the timestamps a relink cache records from the same stat.
+/// A racy stat (see `changed_recently`) records a zero stamp, as a full
+/// link's notes do: a same-size rewrite in the same timestamp tick would
+/// leave the times as read, and the next link must prove the content.
 pub fn stat_file_timed(file: &std::fs::File) -> Option<(MetadataIdentity, NoteTime)> {
     let metadata = file.metadata().ok()?;
     #[cfg(unix)]
     let identity = stat_id(&metadata);
     #[cfg(windows)]
     let identity = file_identity(file, &metadata)?;
-    Some((identity, note_time(&metadata)))
+    let time = note_time(&metadata);
+    let stamp = if changed_recently(&metadata) {
+        0
+    } else {
+        time.stamp
+    };
+    Some((identity, NoteTime { stamp, ..time }))
 }
 
 pub fn stat_path(path: &std::path::Path) -> Option<(std::fs::Metadata, MetadataIdentity)> {
@@ -321,6 +330,29 @@ mod stable_read_tests {
         std::fs::write(&replacement, b"new").unwrap();
         std::fs::rename(&replacement, &path).unwrap();
         assert!(read_stable_patch_candidate(path.to_str().unwrap(), before, 3).is_none());
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A patch link records the times its candidate was read under. Read
+    /// within a timestamp tick of a write, they would also describe a
+    /// same-size rewrite later in that tick, which a later link would then
+    /// take for unchanged: such a read must record a stamp that never
+    /// matches.
+    #[test]
+    fn a_racy_patch_candidate_read_records_no_stamp() {
+        let path = std::env::temp_dir().join(format!(
+            "bald-racy-patch-read-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, b"new").unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let (_, racy) = super::stat_file_timed(&file).unwrap();
+        assert_eq!(racy.stamp, 0, "a just-written file is racy");
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let (_, settled) = super::stat_file_timed(&file).unwrap();
+        assert_eq!(settled, super::note_time(&file.metadata().unwrap()));
+        assert_eq!(settled.mtime_ns, racy.mtime_ns);
         let _ = std::fs::remove_file(path);
     }
 }
