@@ -1825,3 +1825,73 @@ fn an_unwind_table_of_another_name_is_completed() {
     assert!(!stderr.contains("several output sections"), "{stderr}");
     assert_searchable(&image, ".ARM", &["_start", "f1", "f2", "g", "r1", "r2"]);
 }
+
+/// ARM code with unwind tables, `_start` calling `far`, which calls `far2`,
+/// each in its own section, for a script to place.
+const UNWOUND_CALLS: &str = ".syntax unified\n.arm\n\
+    .section .text.start,\"ax\"\n.globl _start\n.type _start,%function\n_start:\n\
+    .fnstart\npush {r4, lr}\n.save {r4, lr}\nbl far\npop {r4, pc}\n.fnend\n\
+    .section .text.c,\"ax\"\n.globl far\n.type far,%function\nfar:\n\
+    .fnstart\npush {r4, r5, lr}\n.save {r4, r5, lr}\nbl far2\npop {r4, r5, pc}\n.fnend\n\
+    .section .text.d,\"ax\"\n.globl far2\n.type far2,%function\nfar2:\n\
+    .fnstart\npush {r4, r5, r6, r7, lr}\n.save {r4, r5, r6, r7, lr}\n\
+    pop {r4, r5, r6, r7, pc}\n.fnend\n\
+    .section .text.p,\"ax\"\n.globl __aeabi_unwind_cpp_pr0\n\
+    .type __aeabi_unwind_cpp_pr0,%function\n__aeabi_unwind_cpp_pr0:\n\
+    .fnstart\npush {r4, r5, r6, r7, r8, lr}\n.save {r4, r5, r6, r7, r8, lr}\n\
+    pop {r4, r5, r6, r7, r8, pc}\n.fnend\n";
+
+/// Link [`UNWOUND_CALLS`] with each of `scripts`, which name the unwind
+/// table `name` and bracket it with `__exidx_start` and `__exidx_end`, and
+/// check the table as libgcc's bare-metal `__gnu_Unwind_Find_exidx` reads
+/// it: every entry, the added CANTUNWIND after `far2` included, lies
+/// between the two symbols.
+fn assert_bracketed_tables(test: &str, scripts: &[(&str, &str)]) {
+    if !elf_tools::available("clang") {
+        eprintln!("skipping: no clang");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let object = elf_tools::clang_object(
+        &dir.path().join(format!("{test}.s")),
+        UNWOUND_CALLS,
+        &["--target=armv7a-none-eabi"],
+    );
+    for (i, (name, script)) in scripts.iter().enumerate() {
+        let path = dir.path().join(format!("{test}{i}.ld"));
+        std::fs::write(&path, script).unwrap();
+        let image = dir.path().join(format!("{test}{i}.elf"));
+        elf_tools::bald_ok(&image, &["-T", path.to_str().unwrap()], &[&object]);
+        assert_searchable(&image, name, &["_start", "far", "far2"]);
+        let entries = exidx_entries(&image, name);
+        let terminator = sym_addr(&image, "far2") + 8;
+        assert!(
+            entries.contains(&(terminator, true)),
+            "{script}: no CANTUNWIND at {terminator:#x}: {entries:#x?}"
+        );
+        let (start, end) = (
+            sym_addr(&image, "__exidx_start"),
+            sym_addr(&image, "__exidx_end"),
+        );
+        assert_eq!(end - start, entries.len() as u64 * 8, "{script}");
+    }
+}
+
+/// A script placing the unwind table, `.ARM.exidx : { *(.ARM.exidx*) }` or
+/// STM32's `.ARM`, gets the entries the link adds, as from GNU ld and
+/// ld.lld: replaying the script body shrank the table back to its inputs'
+/// entries, and the link failed with "internal error: .ARM.exidx outgrew
+/// its reservation".
+#[test]
+fn a_scripted_unwind_table_keeps_room_for_added_entries() {
+    let text =
+        "SECTIONS { .text 0x08000000 : { *(.text.start) *(.text.p) *(.text.c) *(.text.d) }\n";
+    let bracket = "{ __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; }";
+    assert_bracketed_tables(
+        "added",
+        &[
+            (".ARM.exidx", &format!("{text}.ARM.exidx : {bracket} }}\n")),
+            (".ARM", &format!("{text}.ARM : {bracket} }}\n")),
+        ],
+    );
+}

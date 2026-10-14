@@ -230,8 +230,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         incremental,
     );
     if !relocatable {
-        let merge = opts.arm_merge_exidx;
-        bald_arm_exidx::reserve(files, &placements, &mut outsecs.secs, merge);
+        let (merge, plans) = (opts.arm_merge_exidx, &mut script_plans);
+        bald_arm_exidx::reserve(files, &placements, &mut outsecs.secs, plans, merge);
     }
     // --- SHF_MERGE dedup: split each mergeable section into fragments
     // (NUL-terminated strings or fixed-size records), keep one copy of each
