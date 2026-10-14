@@ -17,7 +17,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // build for nothing.
         | "--no-keep-memory" | "--keep-memory" | "--reduce-memory-overheads"
         | "--strip-discarded" | "--no-strip-discarded"
-        | "--no-warn-backrefs"
         | "--no-warn-search-mismatch"
         // Compatibility spellings from other linkers' command lines that
         // describe what bald does anyway, or ask for nothing it can act
@@ -38,7 +37,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             || s.starts_with("-flto")
             || s.starts_with("-fuse-ld=")
             => {}
-        "--warn-backrefs" | "--warn-alternate-em"
+        "--warn-alternate-em"
         | "--warn-section-align" | "--warn-multiple-gp"
         | "--ctf-share-types" | "--ctf-variables"
         | "--print-map-locals" | "--print-map-discarded"

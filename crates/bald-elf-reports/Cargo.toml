@@ -16,6 +16,7 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-output-io = { path = "../bald-output-io" }
 rustc-hash.workspace = true
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 [lints]
 workspace = true

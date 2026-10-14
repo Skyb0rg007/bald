@@ -30,9 +30,10 @@ their own sections below.
   start, then the inputs after it — weak and strong definitions alike, the
   first defining member within an archive. Only where none of those provides
   it, and GNU ld would report the symbol undefined, does bald take lld's
-  choice instead, the first provider on the command line; a later object's
-  or unconditionally linked shared library's definition is what GNU ld binds
-  such a reference to, and so does bald. A reference extracts its member even when a member another reference
+  choice instead, the first provider on the command line (`--warn-backrefs`
+  reports these); a later object's or unconditionally linked shared
+  library's definition is what GNU ld binds such a reference to, and so does
+  bald. A reference extracts its member even when a member another reference
   pulled in later defines the symbol too: a later weak definition loses to
   it, and a later strong one is a duplicate. An input read after the archive extracts
   nothing for a name that what the inputs before it pull in defines, at the
@@ -782,6 +783,7 @@ their own sections below.
 | `--verbose` | Every path tried and file opened |
 | `-t`/`--trace` | Each input as GNU ld 2.42 names it (an archive once); `-t -t` adds each extracted member as `(archive)member`. Linker scripts given as inputs are not named, only the files they add |
 | `--warn-common` | Common symbols merged or overridden |
+| `--warn-backrefs`, `--warn-backrefs-exclude=<glob>` | lld's "backward reference detected" for each member extracted for a reference no archive GNU ld's scan reaches provides (not for a weak definition); the glob skips members by name, `archive(member)` |
 
 - Executable stacks and RWX LOAD segments warn by default, as in GNU ld
   (`--no-warn-*` and `--error-*` forms). On sparc64, whose PLT is RWX, only

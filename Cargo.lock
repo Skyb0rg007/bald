@@ -806,6 +806,7 @@ dependencies = [
  "bald-output-prepopulate",
  "bald-resolve-extract",
  "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
  "bald-timing",
  "rayon",
 ]
@@ -1244,6 +1245,7 @@ dependencies = [
  "bald-output-io",
  "bald-resolve-extract-types",
  "bald-resolve-types",
+ "bald-symbol-pattern",
  "rayon",
  "rustc-hash",
 ]

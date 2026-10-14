@@ -2109,6 +2109,55 @@ fn reference_no_later_archive_provides_falls_back_to_the_first() {
     }
 }
 
+/// --warn-backrefs reports, in lld's words, a member extracted for a
+/// reference no archive GNU ld's scan reaches provides, unless the member's
+/// definition is weak or --warn-backrefs-exclude names the member; a later
+/// archive's provider, extracted instead, is nothing to report.
+#[test]
+fn warn_backrefs_reports_members_gnu_ld_would_not_extract() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let one = define_foo(".globl", 1);
+    let bar = ("lib2.a", BAR_CALLS_FOO);
+    let backward = [("lib1.a", one.as_str()), bar];
+    let (code, stderr) = link_backref_case(&backward, &["--warn-backrefs"]);
+    assert_eq!(code, Some(1));
+    let warning = stderr
+        .lines()
+        .find(|line| line.contains("backward reference"))
+        .unwrap_or_else(|| panic!("no warning: {stderr}"));
+    assert!(
+        warning.starts_with("bald: warning: backward reference detected: foo in ")
+            && warning.contains("lib2.a(m1.o) refers to ")
+            && warning.ends_with("lib1.a(m0.o)"),
+        "{warning}"
+    );
+    let quiet = |items: &[(&str, &str)], extra: &[&str]| {
+        let (_, stderr) = link_backref_case(items, extra);
+        assert!(!stderr.contains("backward reference"), "{stderr}");
+    };
+    quiet(&backward, &[]);
+    quiet(&backward, &["--warn-backrefs", "--no-warn-backrefs"]);
+    quiet(
+        &backward,
+        &["--warn-backrefs", "--warn-backrefs-exclude=*lib1.a(*)"],
+    );
+    let weak = define_foo(".weak", 4);
+    quiet(&[("libw.a", &weak), bar], &["--warn-backrefs"]);
+    let three = define_foo(".globl", 3);
+    quiet(
+        &[("lib1.a", &one), bar, ("lib3.a", &three)],
+        &["--warn-backrefs"],
+    );
+    // Inside a group, GNU ld rescans the earlier archive.
+    quiet(
+        &[("(", ""), ("lib1.a", &one), bar, (")", "")],
+        &["--warn-backrefs"],
+    );
+}
+
 /// The provider choice holds for LTO archive members too.
 #[test]
 fn lto_archive_reference_extracts_the_provider_gnu_ld_reaches_first() {

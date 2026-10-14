@@ -141,8 +141,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--warn-ifunc-textrel" => {
             bail!("--warn-ifunc-textrel is not implemented: Bald does not perform that diagnostic")
         }
-        s if s.starts_with("--warn-backrefs-exclude") => {
-            bail!("{s} is not implemented: Bald does not perform --warn-backrefs diagnostics")
+        "--warn-backrefs" | "--no-warn-backrefs" => {
+            diagnostics.set_warn_backrefs(arg == "--warn-backrefs");
+        }
+        "--warn-backrefs-exclude" => diagnostics.exclude_backrefs(next(arg)?),
+        s if s.starts_with("--warn-backrefs-exclude=") => {
+            diagnostics.exclude_backrefs(&s["--warn-backrefs-exclude=".len()..]);
         }
         "--rsp-quoting=posix" => {}
         // ---- refused by name, with the reason

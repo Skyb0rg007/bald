@@ -4,7 +4,8 @@ use anyhow::Result;
 use bald_elf_driver_inputs::expand_undefined_globs;
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_reports::{
-    ExtractionReports, loaded_unit_name, raw_unit_name, write_extraction_reports,
+    ExtractionReports, loaded_unit_name, raw_unit_name, warn_backward_references,
+    write_extraction_reports,
 };
 use bald_input_cache_state::CacheRecorder;
 use bald_input_materialize::{self as materialize, MaterializedInputs, PreParsed};
@@ -15,7 +16,7 @@ use bald_lto::LtoPlugin;
 use bald_output_io::OutputTransaction;
 use bald_output_prepopulate::LayoutPrepopulate;
 use bald_resolve_extract as resolve;
-use bald_resolve_extract_types::WhyExtract;
+use bald_resolve_extract_types::{ExtractionInput, WhyExtract};
 use bald_timing::Timer;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
@@ -45,7 +46,7 @@ pub struct PreparationOptions<'a> {
 }
 
 trait ArchivePopulation<'link>: Sized + Sync {
-    type Unit: Sync;
+    type Unit: Sync + ExtractionInput<'link>;
 
     fn units(&self) -> &[Self::Unit];
     fn lazy_bytes(unit: &Self::Unit) -> usize;
@@ -233,8 +234,10 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         }
     };
     let mut why_records = Vec::new();
-    let mut why =
-        (options.reports.why_extract.is_some() || options.reports.map).then_some(&mut why_records);
+    let mut why = (options.reports.why_extract.is_some()
+        || options.reports.map
+        || options.reports.backrefs.is_some())
+    .then_some(&mut why_records);
     let undefined = expand_undefined_globs(
         options.roots.undefined,
         options.roots.undefined_glob,
@@ -281,6 +284,23 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     };
     let name_of =
         |index: bald_input_types::FileId| P::unit_name(&population.units()[index.index()]);
+    if let Some(diagnostics) = options.reports.backrefs {
+        let order = bald_resolve_lazy_table::order::ScanOrder::new(population.units());
+        let weak = |member: bald_input_types::FileId, symbol: &[u8]| {
+            P::lazy_symbols(&population.units()[member.index()]).is_some_and(|symbols| {
+                symbols
+                    .iter()
+                    .any(|defined| matches!(defined, LazySym::Def(name) if *name == symbol))
+            })
+        };
+        warn_backward_references(
+            diagnostics,
+            &why_records,
+            &|member, referrer| order.backward(member.index(), referrer.index()),
+            &weak,
+            &name_of,
+        );
+    }
     let archive_members = options
         .reports
         .map

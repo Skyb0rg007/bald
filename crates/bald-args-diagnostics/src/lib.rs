@@ -1,3 +1,4 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 /// Per-link warning and diagnostic policy.
@@ -7,6 +8,9 @@ pub struct Diagnostics {
     quiet: AtomicBool,
     demangle: AtomicBool,
     error_limit: AtomicUsize,
+    /// `--warn-backrefs`, and the `--warn-backrefs-exclude` globs.
+    backrefs: AtomicBool,
+    backrefs_exclude: Mutex<Vec<String>>,
 }
 
 impl Default for Diagnostics {
@@ -18,6 +22,8 @@ impl Default for Diagnostics {
             // ld and mold demangle symbol names in diagnostics by default.
             demangle: AtomicBool::new(true),
             error_limit: AtomicUsize::new(20),
+            backrefs: AtomicBool::new(false),
+            backrefs_exclude: Mutex::new(Vec::new()),
         }
     }
 }
@@ -62,6 +68,24 @@ impl Diagnostics {
 
     pub fn warnings(&self) -> u64 {
         self.warnings.load(Ordering::Relaxed)
+    }
+
+    /// `--warn-backrefs` / `--no-warn-backrefs`.
+    pub fn set_warn_backrefs(&self, enabled: bool) {
+        self.backrefs.store(enabled, Ordering::Relaxed);
+    }
+
+    /// `--warn-backrefs-exclude=<glob>`.
+    pub fn exclude_backrefs(&self, glob: &str) {
+        if let Ok(mut globs) = self.backrefs_exclude.lock() {
+            globs.push(glob.to_string());
+        }
+    }
+
+    /// The globs naming members not to report, under `--warn-backrefs`.
+    pub fn backrefs_exclude(&self) -> Option<Vec<String>> {
+        let globs = self.backrefs_exclude.lock().ok()?;
+        self.backrefs.load(Ordering::Relaxed).then(|| globs.clone())
     }
 
     /// Zero means all messages, as it does in lld.

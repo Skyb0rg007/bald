@@ -133,6 +133,7 @@ pub fn prepare_link_expanded<'link>(
             count_symbols: args.elf.diagnostics.print_symbol_counts.is_some(),
             map: args.common.map_file.is_some() || args.elf.diagnostics.print_map,
             trace: args.common.trace,
+            backrefs: diagnostics.backrefs_exclude().map(|_| diagnostics),
         },
     };
     // A huge sparse archive otherwise pays a serial wide-enum repack for
