@@ -161,8 +161,11 @@ reference keeps its address:
 6. `.reloc`: rebuild from the image's own blocks less the changed
    objects' old ranges, plus their new sites; the section and
    `SizeOfImage` grow as needed.
-7. PDB: an added object gets a DBI module record after the others and a
-   new module stream, its source files in the DBI file information and
+7. PDB: objects keep their modules in object order, less the leading
+   objects of the command line's directives and `--defsym`, which a full
+   link gives none (see [Compatibility](compatibility.md#pdb)); a patch
+   that would change one links in full. An added object gets a DBI module
+   record after the others and a new module stream, its source files in the DBI file information and
    any new strings in `/names`. Names the patch defines anew get public
    symbols, replacing any of the same name; names the changed objects
    stopped defining lose theirs. Then, as for every module:
@@ -224,7 +227,13 @@ reference keeps its address:
    link, as a thunk no code calls and its DLL's modules do. Its re-placed
    modules' `.pdata` contributions start at their first record's place in
    the sorted table. An in-place patch that resizes a contribution resizes
-   the group the contribution ends, as a scratch link computes it.
+   the group the contribution ends, as a scratch link computes it, and
+   finds the contribution by its offset and old size, since an empty
+   section of the module (which has a contribution too) may share the
+   offset. The
+   delay-load code's publics (`__tailMerge_<dll>`, `__imp___load_<name>`)
+   stay as they are: no patch moves that code, and an import a patch would
+   newly delay-load links in full.
 
    The relink fuzzer (`crates/bald/tests/pe/relink_fuzz.rs`) checks this:
    without Wine its programs also call imports, through thunks and
@@ -235,7 +244,8 @@ reference keeps its address:
    object module's symbols and contributions, the globals, and every
    public. What a patch may leave behind may stay (publics of definitions
    nothing uses, thunks no code calls and their DLLs' modules, the modules
-   of objects that are gone, groups and sections no longer needed), and
+   of objects that are gone, groups and sections no longer needed, and
+   an empty input section's contribution in such a section), and
    the linker module's contributions, which describe each image's own
    layout, must name the output sections the fresh link's do.
 

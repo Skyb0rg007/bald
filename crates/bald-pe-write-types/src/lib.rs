@@ -209,6 +209,19 @@ pub struct ExportSymbol {
     pub forwarder: Option<String>,
 }
 
+/// How many of the objects `names` lists, from the first, are the ones Bald
+/// makes for the command line's directives (`/include`, `/alternatename`,
+/// the `/delayload` helper ...) and for `--defsym`. They lead the object
+/// list; lld-link and GNU ld have no such objects, so a PDB has no module
+/// for them, and object `i`'s module is the PDB's object module
+/// `i - pdb_hidden_objects(..)`.
+pub fn pdb_hidden_objects<'a>(names: impl IntoIterator<Item = &'a str>) -> usize {
+    names
+        .into_iter()
+        .take_while(|name| matches!(*name, "<command line>" | "<defsym>"))
+        .count()
+}
+
 /// Whether lld-link's pdbMakeAbsolute() leaves `name` as it is: absolute in
 /// POSIX or Windows style, or empty.
 pub fn is_absolute_pdb_path(name: &str) -> bool {

@@ -229,6 +229,10 @@ pub fn pdb(
             module.dbi_name = Some(names.clone());
         }
     }
+    // The command line's and `--defsym`'s objects get no module, as in
+    // lld-link: module `m` is object `hidden + m`.
+    let hidden = bald_pe_write_types::pdb_hidden_objects(objects.iter().map(|o| o.name.as_str()));
+    modules.drain(..hidden);
     // lld-link's publics include each import's `__imp_` slot and its
     // thunk, as linker-defined symbols.
     let import_publics = import_publics(prepared, symbols, imports, section_numbers);
@@ -249,19 +253,19 @@ pub fn pdb(
     phase("pe-pdb-collect-modules");
     // Keep module/input-section order while each object's contribution scan
     // runs independently. The first contribution still identifies its module.
-    let grouped: Vec<Result<Vec<bald_pdb_model::Contribution>>> = objects
+    let grouped: Vec<Result<Vec<bald_pdb_model::Contribution>>> = objects[hidden..]
         .par_iter()
         .enumerate()
         .map(|(module, object)| {
             let mut contributions = Vec::new();
             for (index, section) in object.sections.iter().enumerate() {
-                let placement = &prepared.placements[module][index];
+                let placement = &prepared.placements[hidden + module][index];
                 let size = if section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
                     section.size_of_raw_data.max(section.virtual_size)
                 } else {
                     section.size_of_raw_data
                 };
-                if placement.dropped || placement.folded || size == 0 {
+                if placement.dropped || placement.folded {
                     continue;
                 }
                 let number = section_numbers[placement.out.index()];
@@ -346,19 +350,27 @@ pub fn pdb(
         writer,
     )?;
     let output = buffered.then_some(bytes);
-    let patches = modules
-        .iter_mut()
-        .zip(&written.reference_bytes)
-        .map(|(module, &references)| {
-            let mut patches = std::mem::take(&mut module.c13_patches);
-            for patch in &mut patches {
-                // Module streams end with C13 followed by the global-reference list.
-                patch.c13 = module.c13.len() + references - patch.c13;
-            }
-            patches
-        })
+    // Patches and states are by object: the hidden objects have none.
+    let patches = std::iter::repeat_with(Vec::new)
+        .take(hidden)
+        .chain(
+            modules
+                .iter_mut()
+                .zip(&written.reference_bytes)
+                .map(|(module, &references)| {
+                    let mut patches = std::mem::take(&mut module.c13_patches);
+                    for patch in &mut patches {
+                        // Module streams end with C13 followed by the global-reference list.
+                        patch.c13 = module.c13.len() + references - patch.c13;
+                    }
+                    patches
+                }),
+        )
         .collect();
-    let states = written.incremental;
+    let mut states = written.incremental;
+    if !states.is_empty() {
+        states.splice(..0, std::iter::repeat_with(Vec::new).take(hidden));
+    }
     let uses = written.uses;
     drop(modules);
     drop(contributions);
@@ -427,8 +439,16 @@ fn import_publics(
         .thunks
         .iter()
         .map(|(name, &rva)| (name.clone(), rva, true));
+    // lld-link's synthetic symbols of the delay-load code, which its PDB
+    // lists as publics that are no functions.
+    let delay = prepared.delay_layout.map(|layout| {
+        let text = prepared.outsecs[layout.text.index()].rva + layout.text_off;
+        (prepared.delay_plan.code_symbols().into_iter())
+            .map(move |(name, offset)| (name, text + offset, false))
+    });
     let mut publics: Vec<_> = slots
         .chain(thunks)
+        .chain(delay.into_iter().flatten())
         .filter(|(name, _, _)| symbols.definitions.get(name.as_bytes()).is_none())
         .filter_map(|(name, rva, function)| {
             let (section, offset) = place(rva)?;

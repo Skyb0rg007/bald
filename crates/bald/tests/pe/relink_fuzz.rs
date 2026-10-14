@@ -386,7 +386,7 @@ fn pdb_equal(live: &Path, scratch: &Path) -> Result<(), String> {
 
 /// One PDB module's records, normalised: its object, its symbol records
 /// and its section contributions, each a sorted list of text.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Clone)]
 struct ModuleRecords {
     object: String,
     symbols: Vec<String>,
@@ -627,6 +627,10 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
                 .is_some()
         })
     };
+    let scratch_sections: BTreeSet<&str> = (scratch.modules.values())
+        .flat_map(|m| &m.contributions)
+        .filter_map(|c| c.split_once("] ").map(|(section, _)| section))
+        .collect();
     for (name, want) in &scratch.modules {
         let Some(have) = live.modules.get(name) else {
             return Err(format!("module {name} missing"));
@@ -680,7 +684,23 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
         } else if name.starts_with("Import:") {
             contains(&have.symbols, &want.symbols)
         } else {
-            have == want
+            // An empty input section keeps a contribution in a section the
+            // patched image keeps but a fresh link no longer has.
+            let kept = |c: &String| {
+                c.split_once("] ").is_none_or(|(section, rest)| {
+                    rest.split(" |").next() != Some("0") || scratch_sections.contains(section)
+                })
+            };
+            let have = ModuleRecords {
+                contributions: have
+                    .contributions
+                    .iter()
+                    .filter(|c| kept(c))
+                    .cloned()
+                    .collect(),
+                ..have.clone()
+            };
+            have == *want
         };
         if !ok {
             return Err(format!(

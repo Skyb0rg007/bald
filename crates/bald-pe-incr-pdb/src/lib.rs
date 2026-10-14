@@ -112,7 +112,7 @@ pub fn update(
                 header.size_of_raw_data
             };
             let number = numbers[p.out as usize];
-            if size == 0 || number == 0 {
+            if number == 0 {
                 continue;
             }
             contributions.push(bald_pdb_model::Contribution {
@@ -223,11 +223,17 @@ pub fn update(
     // Names the changed objects stopped defining lose their public symbols.
     let retire = |name: &[u8]| retired.contains(&bald_pe_incr_state::state::name_key(name));
     let retire = (!retired.is_empty()).then_some(&retire as bald_pdb_globals::globals::Retired<'_>);
+    // Object `index`'s PDB module is the object module `index - hidden`.
+    let hidden =
+        bald_pe_write_types::pdb_hidden_objects(state.objects.iter().map(|o| o.name.as_str()));
+    if objects.iter().any(|(index, _)| *index < hidden) {
+        return Err("a patch changed one of the linker's own objects".into());
+    }
     let changes: Vec<_> = modules
         .into_iter()
         .map(
             |(index, input, contributions, publics)| bald_pdb_incremental::incremental::Change {
-                module: index,
+                module: index - hidden,
                 input,
                 state: detail_state(index),
                 sizes: Vec::new(),
@@ -276,7 +282,7 @@ pub fn update(
             let types = (0..object.sections.len())
                 .find(|&i| bald_coff_types::is_codeview_type_section(object.section_name_at(i)))
                 .map_or(&[][..], |i| object.section_data(&object.sections[i]));
-            let next = match new_states.remove(index) {
+            let next = match new_states.remove(&(index - hidden)) {
                 Some(next) => next,
                 None if detail_state(*index).is_empty() => Vec::new(),
                 None => bald_pdb_incremental_state::state::advance_state(

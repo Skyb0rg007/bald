@@ -1551,13 +1551,25 @@ whose type-server PDB is missing, unreadable or of another build links
 without its debug information, with lld-link's LNK4099 warning. PCH types
 use the scalar merger, and debug-type edits under PCH fall back to full links.
 As in lld-link's PDBs, publics include import slots (`__imp_x`) and thunks,
+and, as no functions, the delay-load code's symbols lld-link defines:
+each DLL's resolver `__tailMerge_<dll>` (lowercased) and each load thunk of
+an import by name `__imp___load_<name>`;
 an archive member's module is named for the member and its object for the
 absolute archive path, and relative object and source paths are made
 absolute (unlike lld-link, bald emits thunks only for imports called
 directly). A public is a function only when its COFF symbol has the
 function type, as in lld (a MinGW import library's untyped thunks are
 not); a GNU-style link's `--pdb` follows GNU ld instead, flagging every
-public defined in code. The last module is lld-link's `* Linker *`: the PDB path in the DBI's
+public defined in code. The object Bald makes for the command line's
+directives (`/include`, `/alternatename`, `/defaultlib`, and `/delayload`'s
+`/include:__delayLoadHelper2`) and the one for `--defsym` get no module, as
+lld-link and GNU ld have no such objects. Each input section in the image
+has a section contribution, empty ones included, as in lld-link, but for
+one case: lld-link merges `.bss` into `.data`, so when every `.bss` input
+is empty it still records them, and their `S_COFFGROUP`, with no length
+at the end of `.data`; Bald keeps `.bss` a section of its own and leaves
+an empty one out of the image, so those empty inputs have no section to
+be recorded in. The last module is lld-link's `* Linker *`: the PDB path in the DBI's
 EC name table, the linker's `S_COMPILE3`, an `S_ENVBLOCK` (working
 directory or `/PDBSOURCEPATH`, program, PDB and the options after
 response-file expansion, inputs and bald's own process controls left out)
@@ -1566,7 +1578,12 @@ and an `S_SECTION` per image section, each followed by lld-link's
 for MinGW); its contributions are lld-link's of linker-made chunks: import
 thunks, the import, delay-import and export tables piece by piece,
 delay-load code and unwind data, base relocation blocks, the debug
-directory and its data, and guard tables. Before it, as in lld-link, each
+directory and its data, guard tables, each common symbol (whose span the
+`.bss` group takes in), and, as in lld's MinGW mode, the head and
+terminator of each of MinGW's constructor and destructor lists, in a
+GNU-style link too. (lld's MinGW mode also bounds the runtime
+pseudo-relocation list with two empty chunks; an empty list has no
+storage in Bald, nor do its bounds contributions.) Before it, as in lld-link, each
 DLL with import thunks has a `<dll>` module without a stream and an
 `Import:<dll>` module with an `S_THUNK32` per thunk, both naming the import
 library. Incremental patches keep these records as a fresh link writes
@@ -2539,21 +2556,26 @@ backend documentation. See
 [the WebAssembly backend documentation](../crates/bald-wasm/README.md) for
 commands, tests and parity gaps.
 
-As wasm-ld 18 does, PIC output imports `env.__stack_pointer` only when code
-uses it; a shared library's default entry is `__wasm_call_ctors`, so it is
-exported unless `--no-entry`/`--entry` say otherwise, and other output
+Bald follows the current wasm-ld release (wasm-ld 23); older releases are not
+a target. As wasm-ld does, PIC output imports `env.__stack_pointer` only when
+code uses it; a shared library's default entry is `__wasm_call_ctors`, so it
+is exported unless `--no-entry`/`--entry` say otherwise, and other output
 exports it only when asked, even when code (a reactor's `_initialize`)
-calls it; `--unresolved-symbols=import-dynamic` gives non-PIC output
-an exported (empty) `__wasm_apply_data_relocs`. `--export` and
-`--export-if-defined` can name the non-PIC `__stack_pointer`, which
-wasm-ld 18 always defines, and `__indirect_function_table` when the module
-has a table. As in wasm-ld 18, an `--export` naming no definition is left
-out under `--allow-undefined`, `--unresolved-symbols=ignore-all` or
-`import-dynamic`, a warning under `--warn-unresolved-symbols`, and an
-error otherwise; a weak undefined function, which wasm-ld 18 defines as a
-hidden stub in non-PIC output, is silently left out.
-`--export-all` exports what wasm-ld 18 defines: always `__wasm_call_ctors`
-(empty if nothing needs it, and then exports are not wrapped to call it);
-for non-PIC output also the table it defines, `__memory_base` (0) and
-`__table_base`, but not `__wasm_first_page_end`, which wasm-ld 18 lacks; for
-a PIE also `__data_end` and `__wasm_apply_global_relocs`.
+calls it. `__wasm_apply_data_relocs` exists, and is exported, only when it
+applies a relocation (PIC data addresses, or dynamic data imports stored in
+non-PIC data), and a reference to it from an input stays undefined, as in
+wasm-ld 23. The stack comes first in memory unless `--no-stack-first` is
+given. `--export` and `--export-if-defined` can name the non-PIC
+`__stack_pointer`, used or not, and `__indirect_function_table` when the
+module has a table; `--export-dynamic` and `--export-all` export the stack
+pointer when the inputs allow mutable globals. As in wasm-ld, an `--export`
+naming no definition is left out under `--allow-undefined`,
+`--unresolved-symbols=ignore-all` or `import-dynamic`, a warning under
+`--warn-unresolved-symbols`, and an error otherwise; a weak undefined
+function is silently left out. `--export-all` exports what wasm-ld defines:
+always `__wasm_call_ctors` (empty if nothing needs it, and then exports are
+not wrapped to call it), `__dso_handle`, `__wasm_first_page_end` and, without
+shared memory, an immutable `__tls_base`; for non-PIC output also the table it
+defines, the stack pointer, `__memory_base` (0), `__table_base` and the
+`__rodata_start`/`__rodata_end` bounds of read-only data; for a PIE also
+`__data_end`, the `__rodata_*` bounds and `__wasm_apply_global_relocs`.

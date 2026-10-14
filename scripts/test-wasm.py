@@ -36,11 +36,18 @@ for tool in [BINARY, CLANG, LLD, AR, NODE, 'llvm-bcanalyzer', 'llvm-dis', 'llvm-
 LTO_HELPER = Path(os.environ.get('BALD_LTO_ADAPTER', str(Path(BINARY).with_name(
     'bald-lto.dll' if os.name == 'nt' else 'libbald-lto.dylib' if sys.platform == 'darwin' else 'libbald-lto.so'))))
 
-def run(*args, ok=True):
+def is_binary(path):
+    # Links of the binary under test, such as an isolated install, are the
+    # binary too and take BALD_WASM_ARGS.
+    return path == BINARY or (os.path.isabs(path) and os.path.isfile(path) and os.path.samefile(path, BINARY))
+
+
+def run(*args, ok=True, cwd=None, env=None):
     command = [str(a) for a in args]
-    if command[0] == BINARY:
+    if is_binary(command[0]):
         command[1:1] = shlex.split(os.environ.get('BALD_WASM_ARGS', ''))
-    p = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'LLVM_DISABLE_SYMBOLIZATION':'1'})
+    p = subprocess.run(command, capture_output=True, text=True, cwd=cwd,
+                       env={**(os.environ if env is None else env), 'LLVM_DISABLE_SYMBOLIZATION':'1'})
     if ok and p.returncode:
         raise AssertionError(f'{args}:\n{p.stdout}\n{p.stderr}')
     return p
@@ -1777,8 +1784,7 @@ helper:
             self.assertEqual([row[2] for row in rows[1:]],['middle','last'])
             self.assertEqual(self.execute(out,'e.result()'),42)
             # `-` names standard output, not a file.
-            result=subprocess.run([linker,'--no-entry','--export=result','--why-extract=-','--Map=-',entry,archive,'-o',out],
-                                  cwd=self.dir,capture_output=True,text=True,check=True)
+            result=run(linker,'--no-entry','--export=result','--why-extract=-','--Map=-',entry,archive,'-o',out,cwd=self.dir)
             self.assertIn('reference\textracted\tsymbol\n',result.stdout,linker)
             self.assertIn('Addr      Off     Size Out     In      Symbol',result.stdout,linker)
             self.assertFalse((self.dir/'-').exists(),linker)
@@ -2253,23 +2259,23 @@ helper:
             return obj
         used=object_with_features('used',[('+','simd128')])
         banned=object_with_features('banned',[('-','simd128')])
-        required=object_with_features('required',[('=','simd128')])
-        empty=object_with_features('empty',[])
         for linker in [BINARY,LLD]:
             for inputs,flags,success in [
                 ([used,banned],[],False),([used,banned],['--no-check-features'],True),
                 ([used],['--features='],False),([used],['--features=simd128'],True),
                 ([used],['--features=','--extra-features=simd128'],True),
                 ([used],['--features=','--no-check-features'],True),
-                ([required,empty],[],False),([required,used],[],True),
-                ([required,empty],['--no-check-features'],True),
             ]:
                 out=self.dir/'features.wasm'
                 result=run(linker,'--no-entry',*flags,*inputs,'-o',out,ok=False)
-                # LLVM 22 removed the legacy required-feature prefix accepted by LLVM 18.
-                if linker == LLD and 'unknown feature policy prefix' in result.stderr:
-                    continue
                 self.assertEqual(result.returncode==0,success,(linker,inputs,flags,result.stderr))
+            # As in current wasm-ld, LLVM 18's required-feature prefix (=) is
+            # not a policy, in final and partial links alike.
+            required=object_with_features('required',[('=','simd128')])
+            for flags in [[],['--no-check-features'],['-r']]:
+                result=run(linker,'--no-entry',*flags,required,used,'-o',self.dir/'features.wasm',ok=False)
+                self.assertNotEqual(result.returncode,0,(linker,flags))
+                self.assertIn('unknown feature policy prefix',result.stderr,(linker,flags))
 
     def test_keep_synthesized_metadata_when_stripping(self):
         obj=self.obj('metadata', 'int result(void){return 42;}')
@@ -3382,8 +3388,12 @@ counter:
         worker=LTO_HELPER
         if not worker.is_file():self.skipTest('requires LLVM resolution worker')
         isolated=self.dir/'isolated';isolated.mkdir()
-        executable=isolated/'bald-wasm'
+        executable=isolated/Path(BINARY).name
         os.link(BINARY,executable)
+        # bald loads LTO libraries through the bald-dynamic host installed
+        # beside it; bald-wasm loads them itself.
+        host=Path(BINARY).with_name('bald-dynamic')
+        if host.is_file():os.link(host,isolated/host.name)
         wrong=isolated/'libbald-lto.so'
         wrong.write_bytes(b'invalid shared library')
         matching=self.dir/'matching';matching.mkdir()
@@ -3393,12 +3403,12 @@ counter:
         out=self.dir/'discovery.wasm'
         env=dict(os.environ,PATH=str(matching)+os.pathsep+os.environ['PATH'])
         env.pop('BALD_LTO_ADAPTER',None)
-        command=[str(executable),'--no-entry','--export=result','--lto-CGO2',str(obj),'-o',str(out)]
-        result=subprocess.run(command,env=env,capture_output=True,text=True)
+        command=[executable,'--no-entry','--export=result','--lto-CGO2',obj,'-o',out]
+        result=run(*command,env=env,ok=False)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(self.execute(out,'e.result()'),42)
         previous=out.read_bytes()
-        result=subprocess.run([*command,'--lto-adapter='+str(wrong)],env=env,capture_output=True,text=True)
+        result=run(*command,'--lto-adapter='+str(wrong),env=env,ok=False)
         self.assertNotEqual(result.returncode,0)
         self.assertIn('cannot load',result.stderr)
         self.assertEqual(out.read_bytes(),previous)
@@ -3483,8 +3493,7 @@ counter:
             root=extracted/quoting
             obj.rename(obj.with_suffix('.saved'))
             try:
-                command=[BINARY,*shlex.split(os.environ.get('BALD_WASM_ARGS','')),'--rsp-quoting='+quoting,'@response.txt']
-                result=subprocess.run(command,cwd=root,capture_output=True,text=True)
+                result=run(BINARY,'--rsp-quoting='+quoting,'@response.txt',cwd=root,ok=False)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(self.execute(root/'reproduced.wasm','e.result()'),42)
             finally:obj.with_suffix('.saved').rename(obj)
@@ -4527,6 +4536,31 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                      'int other(void) { return 2; }')
         for flags in (['--export=ugly'], ['--export-if-defined=ugly'], ['--export-all']):
             self.compare([a], flags, '[Object.keys(e).includes("ugly"), e.pretty()]', [False, 7])
+
+    def test_undefined_calls_with_conflicting_signatures(self):
+        # As in current wasm-ld, a function that code calls with two
+        # signatures and nothing defines is an error, weak or not, stubbed or
+        # imported; references that only take its address are not checked,
+        # and a definition turns the mismatch into a trapping call.
+        weak_int = self.obj('conflict_weak_int', '__attribute__((weak)) extern int f(int); int a(void) { return f ? f(1) : 7; }')
+        weak_void = self.obj('conflict_weak_void', '__attribute__((weak)) extern void f(void); int b(void) { if (f) f(); return 8; }')
+        strong_void = self.obj('conflict_void', 'extern void f(void); int b(void) { f(); return 8; }')
+        strong_int = self.obj('conflict_int', 'extern int f(int); int a(void) { return f(1); }')
+        address_int = self.obj('conflict_address_int', '__attribute__((weak)) extern int f(int); void *a(void) { return (void *)f; }')
+        address_void = self.obj('conflict_address_void', '__attribute__((weak)) extern void f(void); void *b(void) { return (void *)f; }')
+        definition = self.obj('conflict_definition', 'int f(int x) { return x + 40; }')
+        for inputs, flags, linked in [
+                ([weak_int, weak_void], [], False),
+                ([weak_int, strong_void], ['--allow-undefined'], False),
+                ([strong_int, strong_void], ['--unresolved-symbols=ignore-all'], False),
+                ([address_int, address_void], [], True),
+                ([weak_int, weak_void, definition], [], True)]:
+            for linker in [BINARY, LLD]:
+                p = run(linker, '--no-entry', '--export=a', '--export=b', *flags, *inputs,
+                        '-o', self.dir/'conflict.wasm', ok=False)
+                self.assertEqual(p.returncode == 0, linked, ([i.name for i in inputs], flags, linker, p.stderr))
+                if not linked:
+                    self.assertIn('function signature mismatch: f', p.stderr, linker)
 
     def test_exports_name_the_stack_pointer_and_table(self):
         # An export can name the non-PIC __stack_pointer, used or not, and

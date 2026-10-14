@@ -37,7 +37,9 @@ runtime behavior against LLD and covers a WASI program, malformed inputs and
 preservation of existing output. LTO tests need the helper beside the binary
 (the build command above writes `target/ci-test/libbald-lto.so`) or
 `BALD_LTO_ADAPTER`; they skip otherwise. `BALD_WASM_ARGS` exercises the
-`bald --wasm` dispatch path.
+`bald --wasm` dispatch path: every invocation of the binary, including links
+of it, takes those arguments, and `bald` loads LTO libraries through the
+`bald-dynamic` host that the same build puts beside it.
 
 `scripts/test-wasm-relink.py target/ci-test/bald` edits generated objects
 and relinks them with a relink cache: every null, patch or `--incremental`
@@ -269,7 +271,7 @@ Dispatch **WebAssembly acceptance** from GitHub Actions or with
 `gh workflow run deep-validation.yml --ref BRANCH -f wasm_only=true`. It has
 no push, pull-request or schedule trigger. Jobs:
 
-- `wasm`: crate tests, harness self-tests, LLVM 18 differential tests through
+- `wasm`: crate tests, harness self-tests, wasm-ld 23 differential tests through
   both entry points, toolchains (including Rust 1.96.0), Emscripten, dynamic
   linking and TLS, GC in both widths, and packaging with Linux isolation.
 - `sdk-lto`: builds (and caches by recipe hash) the LLVM 22 SDK matching

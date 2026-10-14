@@ -226,6 +226,11 @@ def main():
                         metavar="DIR",
                         help="extra library directory for executing outputs (repeatable); "
                         "for a host without a system library the corpus does not bundle")
+    parser.add_argument("--arm64-runtime", type=Path, metavar="DIR",
+                        default=os.environ.get("BALD_ARM64_RUNTIME") or None,
+                        help="ARM64 library root for smoke-running ARM64 outputs under "
+                        "qemu-aarch64-static (scripts/fetch-arm64-runtime.sh builds one; "
+                        "default $BALD_ARM64_RUNTIME); without it they are not run")
     parser.add_argument("--reference", type=Path,
                         help="export reference linker (default: ld.lld for full suite, GNU ld for article)")
     args = parser.parse_args()
@@ -575,7 +580,8 @@ def main():
                                                 exports - dynamic_exports(output)
                                             ),
                                             "runtime": smoke(
-                                                workload, output, runtime_env, root
+                                                workload, output, runtime_env, root,
+                                                args.arm64_runtime,
                                             ),
                                         }
                                         validated[arm] = (hashes[arm], cell["validation"][arm], key)

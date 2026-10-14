@@ -151,6 +151,23 @@ impl Plan {
         chunks
     }
 
+    /// lld-link's symbols of the delay code, as (name, offset in it): each
+    /// DLL's resolver `__tailMerge_<dll>`, the DLL's name lowercased, and
+    /// each import by name's load thunk `__imp___load_<name>`.
+    pub fn code_symbols(&self) -> Vec<(String, u64)> {
+        let mut out = Vec::new();
+        for dll in &self.dlls {
+            out.push((
+                format!("__tailMerge_{}", dll.name.to_ascii_lowercase()),
+                dll.resolver,
+            ));
+            for import in dll.imports.iter().filter(|i| !i.needed.by_ordinal) {
+                out.push((format!("__imp___load_{}", import.needed.name), import.thunk));
+            }
+        }
+        out
+    }
+
     pub fn unwind_size(&self) -> u64 {
         if self.i386 {
             0

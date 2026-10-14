@@ -4,6 +4,7 @@ import hashlib
 import os
 import platform
 import re
+import shutil
 import struct
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -86,18 +87,35 @@ def runtime_environment(workload, cwd, root, library_dirs=()):
     return env
 
 
-def smoke(workload, output, env, root):
+# Executables whose `--version` runs on the captured inputs. Firefox,
+# LibreOffice, PyTorch and TensorFlow outputs are shared libraries whose
+# sibling libraries the corpus does not carry; never execute a DSO.
+SMOKE_PROGRAMS = ("blender-", "chrome-", "clang-", "clickhouse-", "godot-")
+ARM64_QEMU = "qemu-aarch64-static"
+
+
+def smoke(workload, output, env, root, arm64_runtime=None):
+    """Run an output's `--version`, natively or for ARM64 under user-mode QEMU.
+
+    `arm64_runtime` is a root holding the ARM64 libraries the outputs need
+    (scripts/fetch-arm64-runtime.sh builds one); QEMU loads them from it.
+    """
     identity = elf_identity(output)
     host_machine = {"x86_64": 62, "aarch64": 183}.get(platform.machine())
+    runner = []
     if identity["machine"] != host_machine:
-        return {"status": "not-run", "reason": "cross-target output", "elf_identity": identity}
-    # Firefox/LibreOffice/PyTorch/TensorFlow bundles link libraries, and Chromium
-    # requires its application runtime. Never execute a DSO as an executable.
-    if not workload.startswith(("clang-", "blender-", "godot-")):
+        if identity["machine"] != 183 or arm64_runtime is None:
+            return {"status": "not-run", "reason": "cross-target output", "elf_identity": identity}
+        if shutil.which(ARM64_QEMU) is None:
+            return {"status": "not-run", "reason": f"{ARM64_QEMU} unavailable",
+                    "elf_identity": identity}
+        runner = [ARM64_QEMU, "-L", str(arm64_runtime)]
+    if not workload.startswith(SMOKE_PROGRAMS):
         return {"status": "not-run", "reason": "requires application runtime",
                 "elf_identity": identity}
     result = subprocess.run(
-        [str(output), "--version"], env=env, capture_output=True, text=True, timeout=30
+        [*runner, str(output), "--version"], env=env, capture_output=True, text=True,
+        timeout=300 if runner else 30,
     )
     record = {
         "status": "passed" if result.returncode == 0 else "failed",
@@ -107,7 +125,9 @@ def smoke(workload, output, env, root):
     }
     if result.returncode:
         raise RuntimeError(f"{workload} runtime smoke failed: {record}")
-    if workload.startswith("clang-"):
+    if runner:
+        record["emulator"] = runner[0]
+    elif workload.startswith("clang-"):
         source = root / "smoke.c"
         executable = root / "smoke"
         source.write_text("int main(void) { volatile int x=6; return x*7 != 42; }\n")

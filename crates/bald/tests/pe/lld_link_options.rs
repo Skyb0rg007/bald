@@ -774,6 +774,7 @@ fn import_pdbs() -> Option<(P, std::path::PathBuf, Option<std::path::PathBuf>)> 
                 "/debug",
                 "/opt:ref",
                 "/delayload:foo.dll",
+                "/include:helper",
             ])
             .arg(format!("/out:{dir}/x.exe"))
             .arg("a.o")
@@ -925,6 +926,304 @@ fn pdb_contributions_cover_linker_made_chunks_like_lld_link() {
     }
     if let Some(lld) = lld {
         assert_eq!(sizes, linker_records(&lld).1);
+    }
+}
+
+/// Each module's name, without its directory.
+fn module_names(pdb: &Path) -> Vec<String> {
+    run(Command::new("llvm-pdbutil")
+        .args(["dump", "--modules"])
+        .arg(pdb))
+    .lines()
+    .filter_map(|line| line.trim().strip_prefix("Mod "))
+    .filter_map(|line| line.split('`').nth(1))
+    .map(|name| name.rsplit(['/', '\\']).next().unwrap().to_owned())
+    .collect()
+}
+
+/// The object Bald makes for the command line's directives (here
+/// `/delayload`'s `/include:__delayLoadHelper2` and an `/include`) gets no
+/// PDB module: lld-link's PDB has only the inputs', the import thunks' and
+/// its own.
+#[test]
+fn pdb_has_no_module_for_the_command_lines_directives() {
+    let Some((_t, bald, lld)) = import_pdbs() else {
+        return;
+    };
+    let names = module_names(&bald);
+    assert_eq!(names.first().map(String::as_str), Some("a.o"), "{names:?}");
+    assert!(
+        !names.iter().any(|n| n.contains("<command line>")),
+        "{names:?}"
+    );
+    if let Some(lld) = lld {
+        assert_eq!(names, module_names(&lld));
+    }
+}
+
+/// Each public's name and flags, as `name flags`.
+fn publics(pdb: &Path) -> Vec<String> {
+    let text = run(Command::new("llvm-pdbutil")
+        .args(["dump", "--publics"])
+        .arg(pdb));
+    let mut out = Vec::new();
+    let mut lines = text.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        if let Some(name) = line.split('`').nth(1).filter(|_| line.contains("S_PUB32")) {
+            let flags = lines.next().unwrap_or("").split(',').next().unwrap_or("");
+            out.push(format!("{name} {flags}"));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// lld-link names the delay-load code: each DLL's resolver
+/// `__tailMerge_<dll>` and each load thunk `__imp___load_<name>`, publics
+/// that are no functions, at the code's contributions.
+#[test]
+fn pdb_publics_name_lld_links_delay_load_code() {
+    let Some((_t, bald, lld)) = import_pdbs() else {
+        return;
+    };
+    let delay = |pdb: &Path| -> Vec<String> {
+        publics(pdb)
+            .into_iter()
+            .filter(|p| p.starts_with("__tailMerge_") || p.starts_with("__imp___load_"))
+            .collect()
+    };
+    assert_eq!(
+        delay(&bald),
+        [
+            "__imp___load_Foo flags = none",
+            "__tailMerge_foo.dll flags = none"
+        ]
+    );
+    if let Some(lld) = lld {
+        assert_eq!(delay(&bald), delay(&lld));
+    }
+}
+
+/// One section contribution, as llvm-pdbutil prints it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Contribution {
+    /// The module's name, without its directory.
+    module: String,
+    size: i64,
+    characteristics: String,
+    data_crc: u32,
+}
+
+/// The PDB's section contributions, in its order.
+fn contributions(pdb: &Path) -> Vec<Contribution> {
+    let names = module_names(pdb);
+    let text = run(Command::new("llvm-pdbutil")
+        .args(["dump", "--section-contribs"])
+        .arg(pdb));
+    let mut out = Vec::new();
+    let mut lines = text.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        let Some(rest) = line.split("| mod = ").nth(1) else {
+            continue;
+        };
+        let field = |key: &str| rest.split(key).nth(1)?.split(',').next();
+        let module = rest.split(',').next().unwrap().parse::<usize>().unwrap();
+        let mut characteristics = String::new();
+        while let Some(next) = lines.next_if(|l| l.starts_with("IMAGE_SCN")) {
+            characteristics.push_str(next);
+        }
+        out.push(Contribution {
+            module: names.get(module).cloned().unwrap_or_default(),
+            size: field("size = ").unwrap().parse().unwrap(),
+            characteristics,
+            data_crc: field("data crc = ").unwrap().parse().unwrap(),
+        });
+    }
+    out
+}
+
+/// Two objects, one with uninitialized data and one with neither data nor
+/// uninitialized data, linked `/debug` by Bald and, where installed,
+/// lld-link. Returns the PDBs.
+fn data_pdbs() -> Option<(P, std::path::PathBuf, Option<std::path::PathBuf>)> {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return None;
+    }
+    let t = P::new();
+    t.cc(
+        "a.c",
+        "int g = 3; int z; int other(void);\n\
+         int entry(void){ return g + z + other(); }\n",
+    );
+    t.cc("b.c", "int other(void){ return 1; }\n");
+    let link = |mut command: Command, dir: &str| {
+        fs::create_dir_all(t.path(dir)).unwrap();
+        run(command
+            .current_dir(t.dir.path())
+            .args([
+                "/nodefaultlib",
+                "/entry:entry",
+                "/subsystem:console",
+                "/debug",
+            ])
+            .args(["a.obj", "b.obj"])
+            .arg(format!("/out:{dir}/x.exe")));
+        t.path(&format!("{dir}/x.pdb"))
+    };
+    let bald = link(bald_as_lld_link(t.dir.path()), "bld");
+    let lld = has("lld-link").then(|| link(Command::new("lld-link"), "lld"));
+    Some((t, bald, lld))
+}
+
+/// The objects' contributions, by module, size and characteristics.
+fn object_contributions(pdb: &Path) -> Vec<Contribution> {
+    let mut out: Vec<Contribution> = contributions(pdb)
+        .into_iter()
+        .filter(|c| c.module.ends_with(".obj"))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Like lld-link, a PDB has a contribution for every section in the image,
+/// empty ones included: `b.obj`'s `.data` and `.bss`.
+#[test]
+fn pdb_contributions_include_empty_sections_like_lld_link() {
+    let Some((_t, bald, lld)) = data_pdbs() else {
+        return;
+    };
+    let empty: Vec<String> = object_contributions(&bald)
+        .into_iter()
+        .filter(|c| c.size == 0)
+        .map(|c| format!("{} {}", c.module, c.characteristics))
+        .collect();
+    assert_eq!(empty.len(), 2, "{empty:?}");
+    assert!(empty[0].starts_with("b.obj IMAGE_SCN_CNT_INITIALIZED_DATA"));
+    assert!(empty[1].starts_with("b.obj IMAGE_SCN_CNT_UNINITIALIZED_DATA"));
+    if let Some(lld) = lld {
+        let without_crc = |pdb: &Path| {
+            object_contributions(pdb)
+                .into_iter()
+                .map(|c| Contribution { data_crc: 0, ..c })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(without_crc(&bald), without_crc(&lld));
+    }
+}
+
+/// A MinGW program with a constructor, a destructor, both lists referenced
+/// and two common symbols, linked `--pdb` as GNU ld (`-m i386pep`) by Bald
+/// and, where installed, by ld.lld. Returns the PDBs.
+fn mingw_pdbs() -> Option<(P, std::path::PathBuf, Option<std::path::PathBuf>)> {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return None;
+    }
+    let t = P::new();
+    t.cc_flags(
+        "x86_64-w64-mingw32",
+        "m.c",
+        "int common_var; int common_big[64]; static int ran;\n\
+         __attribute__((constructor)) static void init(void) { ran = 1; }\n\
+         __attribute__((destructor)) static void fini(void) { ran = 2; }\n\
+         extern void (*__CTOR_LIST__[])(void); extern void (*__DTOR_LIST__[])(void);\n\
+         void entry(void) { common_var = ran + (__CTOR_LIST__[0] != 0)\n\
+             + (__DTOR_LIST__[0] != 0); common_big[3] = 1; }\n",
+        &["-fcommon", "-g", "-gcodeview"],
+    );
+    let link = |mut command: Command, dir: &str| {
+        fs::create_dir_all(t.path(dir)).unwrap();
+        run(command
+            .current_dir(t.dir.path())
+            .args(["-m", "i386pep", "-e", "entry", "--subsystem", "console"])
+            .arg(format!("-o{dir}/x.exe"))
+            .arg(format!("--pdb={dir}/x.pdb"))
+            .arg("m.obj"));
+        t.path(&format!("{dir}/x.pdb"))
+    };
+    let mut command = Command::new(bald_executable());
+    command.arg("--no-fork");
+    let bald = link(command, "bld");
+    let lld = has("ld.lld").then(|| link(Command::new("ld.lld"), "lld"));
+    Some((t, bald, lld))
+}
+
+/// lld's MinGW mode makes the constructor and destructor lists' heads and
+/// terminators and each common symbol chunks of its own, which the PDB
+/// gives `* Linker *` contributions, as a GNU-style Bald link does.
+#[test]
+fn mingw_pdb_contributions_cover_list_terminators_and_commons() {
+    let Some((_t, bald, lld)) = mingw_pdbs() else {
+        return;
+    };
+    // Each pointer of the lists' ends, and the commons.
+    let linker = |pdb: &Path| -> Vec<i64> {
+        let mut sizes: Vec<i64> = contributions(pdb)
+            .into_iter()
+            .filter(|c| c.module == "* Linker *" && matches!(c.size, 4 | 8 | 256))
+            .map(|c| c.size)
+            .collect();
+        sizes.sort_unstable();
+        sizes
+    };
+    assert_eq!(linker(&bald), [4, 8, 8, 8, 8, 256]);
+    if let Some(lld) = lld {
+        assert_eq!(linker(&bald), linker(&lld));
+    }
+}
+
+/// As lld-link does, a link of objects with common symbols makes each one
+/// a chunk of its own: a `* Linker *` contribution in `.bss`'s group.
+#[test]
+fn pdb_contributions_cover_common_symbols_like_lld_link() {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "c.c",
+        "int common_var; int common_big[64]; static int local_zero;\n\
+         int entry(void){ common_big[3] = 1; return common_var + local_zero++; }\n",
+        &["-fcommon"],
+    );
+    let link = |mut command: Command, dir: &str| {
+        fs::create_dir_all(t.path(dir)).unwrap();
+        run(command
+            .current_dir(t.dir.path())
+            .args([
+                "/nodefaultlib",
+                "/entry:entry",
+                "/subsystem:console",
+                "/debug",
+            ])
+            .arg(format!("/out:{dir}/x.exe"))
+            .arg("c.obj"));
+        t.path(&format!("{dir}/x.pdb"))
+    };
+    let bald = link(bald_as_lld_link(t.dir.path()), "bld");
+    // lld-link merges `.bss` into `.data`, so its contributions there have
+    // `.data`'s characteristics.
+    let commons = |pdb: &Path| -> Vec<i64> {
+        let mut sizes: Vec<i64> = contributions(pdb)
+            .into_iter()
+            .filter(|c| c.module == "* Linker *" && c.characteristics.contains("WRITE"))
+            .map(|c| c.size)
+            .collect();
+        sizes.sort_unstable();
+        sizes
+    };
+    assert_eq!(commons(&bald), [4, 256]);
+    // The group spans the object's `.bss` and the commons.
+    let (groups, _) = linker_records(&bald);
+    let bss = groups.iter().find(|g| g.starts_with(".bss ")).unwrap();
+    let length: u32 = bss.split(' ').nth(3).unwrap().parse().unwrap();
+    assert!(length >= 4 + 4 + 256, "{groups:?}");
+    if has("lld-link") {
+        let lld = link(Command::new("lld-link"), "lld");
+        assert_eq!(commons(&bald), commons(&lld));
     }
 }
 

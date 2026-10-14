@@ -526,12 +526,19 @@ fn prepare_recorded<D: AsRef<[u8]>>(
     let mut seen = rustc_hash::FxHashSet::default();
     // A changed object the last link did not record in detail.
     let mut cold = None;
+    // The leading objects of the command line's directives have no PDB
+    // module: object `oi`'s is the PDB's object module `oi - hidden`.
+    let mut hidden = 0;
     for oi in 0..count {
         let name = cur
             .blob()
             .and_then(|b| std::str::from_utf8(b).ok())
             .ok_or(CORRUPT)?;
         seen.insert(name);
+        if hidden == oi && bald_pe_write_types::pdb_hidden_objects([name]) == 1 {
+            hidden += 1;
+        }
+        let module = oi.checked_sub(hidden).unwrap_or(usize::MAX);
         let mut digest = cur.array::<16>().ok_or(CORRUPT)?;
         let mut fingerprint = cur.array::<16>().ok_or(CORRUPT)?;
         let n = cur.count(48).ok_or(CORRUPT)?;
@@ -601,6 +608,9 @@ fn prepare_recorded<D: AsRef<[u8]>>(
             .transpose()?
             .filter(|object| coff_content_digest(object) != digest);
         if let Some(object) = object {
+            if module == usize::MAX {
+                return Err(format!("{name} is one of the linker's own objects"));
+            }
             digest = coff_content_digest(&object);
             touched.push(name.to_owned());
             if fingerprint == [0; 16] && broad.is_empty() {
@@ -615,7 +625,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
                             .is_none_or(|h| h.size_of_raw_data as usize != s.len)
                     }))
             {
-                let patch = advanced::prepare(oi, &object, &broad, image)
+                let patch = advanced::prepare(module, &object, &broad, image)
                     .map_err(|why| format!("{name}: {why}"))?;
                 writes.extend(patch.writes);
                 broad = patch.encoded;
@@ -636,7 +646,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
                     let next = hash(bytes).to_le_bytes();
                     if next != slot.digest {
                         pdb_patches.push(PdbPatch {
-                            stream: 7 + oi,
+                            stream: 7 + module,
                             from_end: range.c13,
                             bytes: bytes.to_vec(),
                             before: slot.digest,
@@ -678,7 +688,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
         }
         write_debug(&mut snapshot, &debug);
         if !broad.is_empty() {
-            state_ranges.push((oi, snapshot.len(), broad.len() + 8));
+            state_ranges.push((module, snapshot.len(), broad.len() + 8));
         }
         blob(&mut snapshot, &broad);
     }

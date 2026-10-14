@@ -23,6 +23,8 @@ pub struct SymbolPlan<'a> {
     pub dtor_list_out: Option<OutputSectionId>,
     pub common_place: FxHashMap<&'a [u8], u64>,
     pub common_out: Option<OutputSectionId>,
+    /// Each common symbol's (offset, size) in `common_out`.
+    pub common_spans: Vec<(u64, u64)>,
 }
 
 pub fn plan<'a>(
@@ -57,7 +59,8 @@ pub fn plan<'a>(
     let dtor_list_out = references_dtor_list
         .then(|| synthesize_runtime_list(sections, &mut defined, b".dtors", dtor, width))
         .flatten();
-    let (common_place, common_out) = allocate_commons(objects, sections, &mut defined)?;
+    let (common_place, common_out, common_spans) =
+        allocate_commons(objects, sections, &mut defined)?;
 
     Ok(SymbolPlan {
         defined,
@@ -69,6 +72,7 @@ pub fn plan<'a>(
         dtor_list_out,
         common_place,
         common_out,
+        common_spans,
     })
 }
 
@@ -169,8 +173,13 @@ fn synthesize_runtime_list<'a>(
     Some(index)
 }
 
-/// Each common symbol's `.bss` offset, and that section when any exist.
-type CommonLayout<'a> = (FxHashMap<&'a [u8], u64>, Option<OutputSectionId>);
+/// Each common symbol's `.bss` offset, that section when any exist, and
+/// each one's (offset, size) there.
+type CommonLayout<'a> = (
+    FxHashMap<&'a [u8], u64>,
+    Option<OutputSectionId>,
+    Vec<(u64, u64)>,
+);
 
 fn allocate_commons<'a>(
     objects: &'a [CoffObject<'a>],
@@ -179,7 +188,7 @@ fn allocate_commons<'a>(
 ) -> Result<CommonLayout<'a>> {
     let mut commons = collect_commons(objects, defined);
     if commons.is_empty() {
-        return Ok((FxHashMap::default(), None));
+        return Ok((FxHashMap::default(), None, Vec::new()));
     }
     let alignments = common_alignments(objects)?;
     for (name, _, align) in &mut commons {
@@ -198,14 +207,16 @@ fn allocate_commons<'a>(
     let output = &mut sections.outsecs[index.index()];
     output.chars |= IMAGE_SCN_CNT_UNINITIALIZED_DATA;
     let mut placements = FxHashMap::default();
+    let mut spans = Vec::with_capacity(commons.len());
     for &(name, size, align) in &commons {
         let offset = align_up(output.size, align);
         placements.insert(name, offset);
+        spans.push((offset, size));
         output.size = offset + size;
         output.align = output.align.max(align);
         defined.insert(name, ());
     }
-    Ok((placements, Some(index)))
+    Ok((placements, Some(index), spans))
 }
 
 /// GNU tools record a common symbol's alignment as `-aligncomm:"name",log2`.

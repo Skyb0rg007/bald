@@ -3,8 +3,15 @@
 The goal is feature parity with `wasm-ld`; accepting a flag without its
 behavior does not count. The [README](README.md) documents each feature. This
 file records how parity is validated and where bald deliberately or
-necessarily differs from the reference linkers: system LLD 18 and the LLVM 22
-`wasm-ld` pinned by Emscripten 4.0.14 (revision `1cc84bcc`).
+necessarily differs from the reference linkers: the current `wasm-ld` release,
+wasm-ld 23 (checked against LLD 23.1.1, the pinned Rust toolchain's
+`rust-lld`), and for the SDK acceptance suites the LLVM 22 `wasm-ld` pinned by
+Emscripten 4.0.14 (revision `1cc84bcc`).
+
+Bald follows the current wasm-ld release. When a new release changes
+behavior, Bald and its tests move to it; older releases, such as the LLD 18
+that earlier tests compared against, are not a target, and Bald does not keep
+their behavior where it differs.
 
 | Area | Implemented behavior | Validation |
 | --- | --- | --- |
@@ -21,11 +28,14 @@ necessarily differs from the reference linkers: system LLD 18 and the LLVM 22
 
 ## Validation
 
-`scripts/test-wasm.py` compares applicable cases with system LLD and uses the
-pinned LLVM 22 SDK for flags LLD 18 lacks. Where a reference linker is known to
-be wrong, the test checks expected behavior directly: common-symbol metadata,
-single-thread TLS, named-section retention, and custom function-offset metadata
-after compression (also checked against uncompressed LLD output).
+`scripts/test-wasm.py` compares applicable cases with wasm-ld 23 and refuses
+older reference linkers. Where wasm-ld 23 is known to be wrong, the test checks
+expected behavior directly: common-symbol metadata, named-section retention,
+`export_name` aliases and a second stage in partial output (wasm-ld 23 corrupts
+the name section partially linking its own `-r` output, then crashes reading
+it), the `--emit-relocs` symbol table of a GOT.func reference, and custom
+function-offset metadata after compression (also checked against uncompressed
+wasm-ld output).
 `scripts/test-wasm-gc.py` covers the GC extension. Commands for these and the
 suites below are in [TESTING.md](TESTING.md).
 
@@ -58,18 +68,25 @@ release or loader works.
 
 - **Local `NO_STRIP`.** Bald retains local functions marked `NO_STRIP` under
   garbage collection, including stripped output and partial-to-final links.
-  LLD 18 and LLVM 22 drop them. `test_local_no_strip_retention_policy` locks
+  wasm-ld drops them. `test_local_no_strip_retention_policy` locks
   this in; this is why demangler dump methods survive in the exception
   workload.
 - **Shared memory64 maximum.** Defaults to 16 GiB in PIC modules, matching
-  LLD 18, rather than a specification maximum that engines reject. As in
+  wasm-ld, rather than a specification maximum that engines reject. As in
   LLD, static shared memory without `--max-memory` keeps its initial size.
 - **Compressed memory64 with retained relocations.** Both reference linkers
   emit unreadable relocations here, so the case is checked against bald's
-  reader and runtime results. LLD 18 also crashes when compressing the shared
-  memory64 TLS fixture; that case is checked against uncompressed LLD output.
-- **Discarded-function debug relocations.** LLD 18 can retain invalid debug
-  relocations to discarded functions; bald omits those tombstoned records.
+  reader and runtime results.
+- **Discarded-function debug relocations.** Retained relocations omit the
+  tombstoned debug records of discarded functions.
+- **Data layout.** Bald orders data by storage class and section name, with
+  TLS first and common symbols after the data; current wasm-ld places
+  read-only data, then data, TLS and BSS, each in input order. Addresses
+  differ; contents and symbol values do not.
+- **Shared-memory synthetics under `--export-all`.** wasm-ld 23 also exports
+  `__wasm_init_memory` and `__wasm_init_memory_flag`, and allocates the flag
+  and that function only when some segment needs passive initialization;
+  Bald always provides them with shared memory and does not export them.
 - **Malformed input.** Some policies, such as rejecting overlapping
   relocations, are stricter than LLD; see [VALIDATION.md](VALIDATION.md).
 - **GC and typed-reference objects.** LLVM 22 rejects these objects before

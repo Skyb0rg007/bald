@@ -601,10 +601,18 @@ The runner:
   validation;
 - audits ELF class, endianness, machine, output type and numeric dynamic
   export names against a reference linker;
-- smoke-runs native Clang, Blender and Godot outputs (Clang also compiles and
-  runs a C program). Shared-library bundles, Chromium and cross-target outputs
-  record `runtime.status = "not-run"` with a reason; their qualification
-  covers link, ELF and export checks only;
+- smoke-runs `--version` of the Blender, Chromium, Clang, ClickHouse and Godot
+  outputs (Clang also compiles and runs a C program). Chromium ARM64 outputs
+  run under `qemu-aarch64-static` when `--arm64-runtime DIR` (or
+  `BALD_ARM64_RUNTIME`) names an ARM64 library root, which
+  `scripts/fetch-arm64-runtime.sh DIR` builds from Ubuntu's ports archive;
+  the corpus sysroots hold link-time files only. Shared-library bundles
+  (Firefox, LibreOffice, PyTorch, TensorFlow) and ARM64 outputs without a
+  runtime record `runtime.status = "not-run"` with a reason; their
+  qualification covers link, ELF and export checks only. A `--version` run
+  catches loader, relocation and startup failures, not wrong code on paths it
+  does not reach: Chromium ARM64 built with the misplaced 16-byte constants
+  fixed in d5d223bd7 still printed its version;
 - records unsupported inputs and reference failures per workload and keeps
   going; any failure leaves the report incomplete and exits nonzero;
 - with `--resume`, keeps completed cells only after checking the input

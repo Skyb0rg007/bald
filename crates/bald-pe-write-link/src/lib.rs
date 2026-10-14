@@ -161,7 +161,10 @@ fn link_output<'a>(
     // GC and layout planning for substantial PDB links, joining before either
     // result is consumed. Error selection still prefers section planning.
     let type_sources = if opts.pdb_path.is_some() && rayon::current_num_threads() > 1 {
-        metadata::type_sources(objects)?
+        // Of the objects the PDB has modules for (`pdb_hidden_objects`).
+        let hidden =
+            bald_pe_write_types::pdb_hidden_objects(objects.iter().map(|o| o.name.as_str()));
+        metadata::type_sources(&objects[hidden..])?
     } else {
         Vec::new()
     };

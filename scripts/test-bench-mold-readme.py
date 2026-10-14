@@ -147,10 +147,36 @@ class MoldReadmeTests(unittest.TestCase):
                 self.assertEqual(elf_identity(output)["machine"], 183)
                 result = smoke("chrome-release-arm64", output, {}, root)
                 self.assertEqual(result["reason"], "cross-target output")
+                result = smoke("firefox-debug-arm64", output, {}, root, root / "arm64")
+                self.assertEqual(result["reason"], "requires application runtime")
                 execute.assert_not_called()
                 output.write_bytes(b"not ELF")
                 with self.assertRaisesRegex(ValueError, "ELF"):
                     smoke("firefox-debug", output, {}, root)
+
+    def test_chromium_and_arm64_outputs_run_their_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / "chrome"
+            done = subprocess.CompletedProcess([], 0, "Chromium 1\n", "")
+            with patch("large_cpp_validate.platform.machine", return_value="x86_64"), \
+                 patch("large_cpp_validate.shutil.which", return_value="/usr/bin/qemu"), \
+                 patch("large_cpp_validate.subprocess.run", return_value=done) as execute:
+                output.write_bytes(elf())
+                self.assertEqual(smoke("chrome-release-x86_64", output, {}, root)["status"],
+                                 "passed")
+                self.assertEqual(execute.call_args.args[0], [str(output), "--version"])
+                output.write_bytes(elf(183))
+                result = smoke("chrome-release-arm64", output, {}, root, root / "arm64")
+                self.assertEqual((result["status"], result["emulator"]),
+                                 ("passed", "qemu-aarch64-static"))
+                self.assertEqual(execute.call_args.args[0], [
+                    "qemu-aarch64-static", "-L", str(root / "arm64"), str(output), "--version",
+                ])
+            with patch("large_cpp_validate.platform.machine", return_value="x86_64"), \
+                 patch("large_cpp_validate.shutil.which", return_value=None):
+                result = smoke("chrome-release-arm64", output, {}, root, root / "arm64")
+                self.assertEqual(result["reason"], "qemu-aarch64-static unavailable")
 
     def test_crel_probe_checks_relocated_bytes_not_just_exit_status(self):
         from elf_crel_probe import validate_crel_support

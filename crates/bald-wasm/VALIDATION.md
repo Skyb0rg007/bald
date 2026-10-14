@@ -24,7 +24,7 @@ input.
 | Object/linking metadata and supported format | `bald-wasm-parse`: module header, linking version, symbols, section/body framing, function/code counts, data metadata, constructors and COMDATs. Semantics bald cannot implement are rejected. |
 | Relocation target, symbol kind, index, width, padding and chunk bounds | `bald-wasm-input-relocs`; `bald-wasm-patch` checks computed values and overflow. A type-correct module does not prove its linking metadata correct. |
 | Symbol resolution and cross-object compatibility | `bald-wasm-select`, `bald-wasm-imports`, `bald-wasm-gc`, `bald-wasm-tables`: function signatures, globals, tags, tables, weak/strong selection, duplicates, imports/exports and typed trap recovery. |
-| ABI and feature compatibility | `bald-wasm-features` and memory/table layout: memory32/64, table widths, shared memory/TLS, allowed/required/disallowed features and layout limits. |
+| ABI and feature compatibility | `bald-wasm-features` and memory/table layout: memory32/64, table widths, shared memory/TLS, allowed/used/disallowed features (no `=` required prefix, as in current wasm-ld) and layout limits. |
 | Type identity and remapping | `bald-wasm-types`, `bald-wasm-rec-types`, `bald-wasm-type-check`: recursive groups, type kinds, references, canonical identity and the subtype relationships linking depends on. |
 | Expressions and operands bald transforms | Initializers, GC/typed-reference type relocations, passive data/element indices, relocation compression. Bald decodes what each transform needs and copies other instruction bytes unchanged. |
 | Generated output | Layout, index maps, imports/exports, synthetic functions and relocation application, checked during construction and verified independently in tests. |

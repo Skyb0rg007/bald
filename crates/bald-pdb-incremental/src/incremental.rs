@@ -465,23 +465,23 @@ fn prepare_checked(
             if old == new {
                 continue;
             }
+            // An empty section of the module may share the offset.
             let mut found = 0;
             for p in (module_end + 4..contribution_end).step_by(28) {
                 if u16_at(&dbi, p)? == section
                     && u32_at(&dbi, p + 4)? == offset
                     && u16_at(&dbi, p + 16)? as usize == module
+                    && u32_at(&dbi, p + 8)? == old
                 {
-                    ensure!(
-                        u32_at(&dbi, p + 8)? == old,
-                        "contribution predecessor changed"
-                    );
                     crate::put32(&mut dbi, p + 8, new);
                     found += 1;
                 }
             }
-            ensure!(found == 1, "ambiguous contribution");
-            if u16_at(&dbi, at + 4)? == section && u32_at(&dbi, at + 8)? == offset {
-                ensure!(u32_at(&dbi, at + 12)? == old, "first contribution changed");
+            ensure!(found == 1, "ambiguous or changed contribution");
+            if u16_at(&dbi, at + 4)? == section
+                && u32_at(&dbi, at + 8)? == offset
+                && u32_at(&dbi, at + 12)? == old
+            {
                 crate::put32(&mut dbi, at + 12, new);
             }
         }
