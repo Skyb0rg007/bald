@@ -170,14 +170,48 @@ pub fn check_shlib_undefined<'link>(
                     && matches!(g.strong_reference(), Some(resolve::StrongReference::Forced)))
         }) || providers.iter().any(|d| d.defs.contains_key(name))
     };
-    let mut open: Vec<(&'link [u8], &str)> = Vec::new();
+    // A reference that asks for a version wants a definition of that
+    // version: a library's, or an object's `.symver` one. Run as GNU ld
+    // nothing else answers it, not even the object's plain definition
+    // (`undefined reference to `lfun@V2'`); ld.lld takes any of the link's
+    // own definitions, as for a plain reference.
+    let regular = |def: &resolve::Definition| {
+        matches!(
+            def,
+            resolve::Definition::Section(_)
+                | resolve::Definition::Common { .. }
+                | resolve::Definition::LinkerDefined
+                | resolve::Definition::Absolute(_)
+        )
+    };
+    let defined = |name: &[u8]| resolution.lookup(name).is_some_and(|g| regular(&g.def));
+    let versioned = |name: &[u8], version: &[u8]| -> Option<Vec<u8>> {
+        let default = |dso: &&&bald_dynamic::SharedObject| {
+            (dso.defs.get(name)).is_some_and(|symbol| symbol.version == Some(version))
+        };
+        if providers.iter().any(|dso| default(&dso)) || (lld && defined(name)) {
+            return None;
+        }
+        let key = [name, b"@", version].concat();
+        let found = providers.iter().any(|dso| dso.defs.contains_key(&key[..]))
+            || defined(&key)
+            || defined(&[name, b"@@", version].concat());
+        (!found).then_some(key)
+    };
+    let mut open: Vec<(std::borrow::Cow<'link, [u8]>, &str)> = Vec::new();
     for dso in kept {
-        for &name in &dso.strong_undefs {
+        for &(name, version) in &dso.strong_undefs {
             if naked_undefs.contains(name) {
                 continue;
             }
-            if !is_satisfied(name) {
-                open.push((name, &dso.name));
+            match version {
+                Some(version) => {
+                    if let Some(key) = versioned(name, version) {
+                        open.push((key.into(), &dso.name));
+                    }
+                }
+                None if !is_satisfied(name) => open.push((name.into(), &dso.name)),
+                None => {}
             }
         }
     }
@@ -309,7 +343,7 @@ pub fn check_shlib_undefined<'link>(
         ) else {
             continue;
         };
-        open.retain(|(sym, _)| !dep.defs.contains_key(sym));
+        open.retain(|(sym, _)| !dep.defs.contains_key(&sym[..]));
         enqueue(&mut queue, &dep, &name);
     }
     report_shlib_undefined(diagnostics, open, warn)
@@ -317,7 +351,7 @@ pub fn check_shlib_undefined<'link>(
 
 fn report_shlib_undefined(
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    open: Vec<(&[u8], &str)>,
+    open: Vec<(std::borrow::Cow<'_, [u8]>, &str)>,
     warn: bool,
 ) -> Result<()> {
     if open.is_empty() {

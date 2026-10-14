@@ -719,3 +719,77 @@ fn a_dropped_librarys_entries_do_not_decide_a_kept_ones() {
         }
     }
 }
+
+/// A library's reference asks for the version it was linked against:
+/// `--no-allow-shlib-undefined` wants a definition of that version, from a
+/// library on the line or loaded for DT_NEEDED, or an object's `.symver`
+/// one. An unversioned libl.so, one that defines only another version, or
+/// the program's own plain definition does not answer it.
+#[test]
+fn a_versioned_reference_needs_a_definition_of_its_version() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    let lfun = "int lfun(void) { return 7; }\n";
+    for (version, dir) in [("V2", "v2"), ("V1", "v1")] {
+        let map = t.path(&format!("{dir}.map"));
+        std::fs::write(&map, format!("{version} {{ global: lfun; local: *; }};\n")).unwrap();
+        let script = format!("-Wl,--version-script,{}", map.display());
+        library(
+            &t,
+            dir,
+            "l",
+            lfun,
+            &[script.as_str(), "-Wl,-soname,libl.so"],
+        );
+    }
+    library(&t, "plain", "l", lfun, &["-Wl,-soname,libl.so"]);
+    library(&t, "dep", "a", LIBA, &["-Lv2", "-ll"]);
+    std::fs::write(
+        t.path("main.c"),
+        "extern int afun(void);\nint main(void) { return afun(); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("own.c"),
+        "extern int afun(void);\nint lfun(void) { return 9; }\nint main(void) { return afun(); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("symver.c"),
+        "extern int afun(void);\nint lfun_v2(void) { return 9; }\n\
+         __asm__(\".symver lfun_v2,lfun@V2\");\nint main(void) { return afun(); }\n",
+    )
+    .unwrap();
+    // (source, where libl.so comes from, whether the link succeeds)
+    let cases: [(&str, &[&str], bool); 7] = [
+        ("main.c", &["-Wl,-rpath-link,v2"], true),
+        ("main.c", &["-Wl,-rpath-link,v1"], false),
+        ("main.c", &["-Wl,-rpath-link,plain"], false),
+        ("main.c", &["-Lv2", "-ll"], true),
+        ("main.c", &["-Lv1", "-ll"], false),
+        ("own.c", &["-Wl,-rpath-link,v1"], false),
+        ("symver.c", &["-Wl,-rpath-link,v1"], true),
+    ];
+    for linker in gnu_linkers() {
+        for (source, flags, links) in cases {
+            let mut args = vec![source, "-o", "out", "-Ldep", "-la"];
+            args.extend(flags);
+            let out = link(&t, linker, &args, &[]);
+            assert_eq!(
+                out.status.success(),
+                links,
+                "{linker:?} {source} {flags:?}: {}",
+                stderr(&out)
+            );
+            if !links {
+                assert_eq!(
+                    diagnostic_lines(&out, "dep/liba.so: undefined reference"),
+                    ["dep/liba.so: undefined reference to `lfun@V2'"],
+                    "{linker:?} {source} {flags:?}"
+                );
+            }
+        }
+    }
+}

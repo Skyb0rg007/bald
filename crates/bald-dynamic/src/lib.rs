@@ -8,11 +8,13 @@ use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_AND;
-use bald_elf_abi::{Dyn, Ehdr, Shdr, Sym, Verdaux, Verdef, valid_section_header_entsize};
+use bald_elf_abi::{
+    Dyn, Ehdr, Shdr, Sym, Verdaux, Verdef, Vernaux, Verneed, valid_section_header_entsize,
+};
 use bald_elf_types::{
     Arch, DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_SONAME, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB,
-    EM_AARCH64, ET_DYN, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERSYM, SHT_NOTE,
-    SHT_STRTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, VER_NDX_GLOBAL,
+    EM_AARCH64, ET_DYN, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
+    SHT_NOTE, SHT_STRTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, VER_NDX_GLOBAL,
     VERSYM_HIDDEN, parse_gnu_properties,
 };
 use bald_input_storage::LinkStorage;
@@ -86,8 +88,9 @@ pub struct SharedObject<'link> {
     pub defs: FxHashMap<&'link [u8], &'link DsoSym<'link>>,
     /// The undefined dynsym names this library needs someone to define: a
     /// weak reference is allowed to stay unbound, a strong one is what
-    /// `--no-allow-shlib-undefined` reports.
-    pub strong_undefs: Vec<&'link [u8]>,
+    /// `--no-allow-shlib-undefined` reports. Each with the version it asks
+    /// for (`.gnu.version_r`), if any.
+    pub strong_undefs: Vec<(&'link [u8], Option<&'link [u8]>)>,
     /// This library's own DT_NEEDED entries and DT_RUNPATH (else DT_RPATH)
     /// directories, used to follow its dependency chain.
     pub needed: Vec<&'link [u8]>,
@@ -222,7 +225,9 @@ impl<'link> SharedObject<'link> {
             .with_context(|| format!("{name}: bad section headers"))?;
 
         let mut defs: FxHashMap<&'link [u8], &'link DsoSym<'link>> = FxHashMap::default();
-        let mut strong_undefs: Vec<&'link [u8]> = Vec::new();
+        let mut strong_undefs: Vec<(&'link [u8], Option<&'link [u8]>)> = Vec::new();
+        // The versions references ask for, read once one does.
+        let mut verneed_names: Option<FxHashMap<u16, &'link [u8]>> = None;
         let mut needed: Vec<&'link [u8]> = Vec::new();
         let (mut runpath, mut rpath): (Vec<&'link [u8]>, Vec<&'link [u8]>) = Default::default();
         let mut refs: Vec<DsoRef<'link>> = Vec::new();
@@ -303,7 +308,18 @@ impl<'link> SharedObject<'link> {
                         }
                         if sym.is_undef() {
                             if sym.binding() != STB_WEAK {
-                                strong_undefs.push(nm);
+                                let index = versym
+                                    .and_then(|versions| versions.get(i).copied())
+                                    .map_or(0, |raw| raw & !VERSYM_HIDDEN);
+                                let version = (index > VER_NDX_GLOBAL)
+                                    .then(|| {
+                                        verneed_names
+                                            .get_or_insert_with(|| parse_verneed(data, sections))
+                                            .get(&index)
+                                            .copied()
+                                    })
+                                    .flatten();
+                                strong_undefs.push((nm, version));
                             }
                             refs.push(DsoRef {
                                 name: nm,
@@ -629,6 +645,51 @@ fn parse_verdef<'link>(
         pos = next;
     }
     Ok(names)
+}
+
+/// A DSO's .gnu.version_r as a map from version index (`vna_other`) to the
+/// version name a reference asks for. A malformed table yields what was
+/// read before the damage: the versions only sharpen a diagnostic.
+fn parse_verneed<'link>(data: &'link [u8], sections: &'link [Shdr]) -> FxHashMap<u16, &'link [u8]> {
+    let mut names = FxHashMap::default();
+    let Some(header) = sections.iter().find(|s| s.sh_type == SHT_GNU_VERNEED) else {
+        return names;
+    };
+    let strtab = (sections.get(header.sh_link as usize))
+        .and_then(|strtab| {
+            let start = usize::try_from(strtab.sh_offset).ok()?;
+            data.get(start..start.checked_add(usize::try_from(strtab.sh_size).ok()?)?)
+        })
+        .unwrap_or_default();
+    let base = header.sh_offset;
+    let end = base.saturating_add(header.sh_size);
+    let mut need = base;
+    for _ in 0..header.sh_info {
+        let Ok(&[verneed]) = cast_slice::<Verneed>(data, need, 1, "verneed") else {
+            break;
+        };
+        let mut aux = need.saturating_add(u64::from(verneed.vn_aux));
+        for _ in 0..verneed.vn_cnt {
+            let Ok(&[vernaux]) = cast_slice::<Vernaux>(data, aux, 1, "vernaux") else {
+                break;
+            };
+            if let Some(version) = c_str(strtab, u64::from(vernaux.vna_name)) {
+                names.insert(vernaux.vna_other & !VERSYM_HIDDEN, version);
+            }
+            if vernaux.vna_next == 0 {
+                break;
+            }
+            aux = aux.saturating_add(u64::from(vernaux.vna_next));
+        }
+        if verneed.vn_next == 0 {
+            break;
+        }
+        need = need.saturating_add(u64::from(verneed.vn_next));
+        if need >= end {
+            break;
+        }
+    }
+    names
 }
 
 fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {

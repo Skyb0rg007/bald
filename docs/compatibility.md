@@ -463,7 +463,12 @@ their own sections below.
   an `--unresolved-symbols` mode that reports shared libraries'
   references), it checks a `-shared` output's libraries too, as in GNU ld,
   whose own undefined references stay allowed. It checks the
-  libraries loaded for DT_NEEDED too (see above). Run as ld.lld, the check
+  libraries loaded for DT_NEEDED too (see above). A reference that asks
+  for a version (`lfun@V2`) wants a definition of that version, a
+  library's or an object's `.symver` one: as in GNU ld, an unversioned or
+  other-version definition is reported (`undefined reference to
+  `lfun@V2'`), and so is the program's plain definition, which ld.lld
+  takes. Run as ld.lld, the check
   follows DT_NEEDED chains including `$ORIGIN` itself and, as lld does,
   reports nothing for a library whose dependencies are not all found. A name `-u` leaves undefined is not
   reported against a library that needs it (except under `--gc-sections`),
