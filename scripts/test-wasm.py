@@ -4619,6 +4619,16 @@ value:
         self.assertIn('undefined_weak:wk', names)
         self.assertFalse(any(name.endswith(':x') for name in names))
 
+    def test_weak_reference_to_imported_function(self):
+        # One strong reference makes a missing function strong, so a weak
+        # reference elsewhere shares its import and its address, as in wasm-ld.
+        a = self.obj('weak_import_a', '__attribute__((weak)) int x(void); long pa(void) { return (long)&x; } int ca(void) { return &x ? x() : 0; }')
+        b = self.obj('weak_import_b', 'int x(void); int (*tablep)(void) = &x; long pb(void) { return (long)&x; } long pd(void) { return (long)tablep; }')
+        for policy in (['--allow-undefined'], ['--import-undefined'], ['--unresolved-symbols=ignore-all', '--allow-undefined']):
+            for inputs in ([a,b], [b,a]):
+                self.compare(inputs, ['--export=pa','--export=pb','--export=pd','--export=ca', *policy],
+                             '[e.pa(),e.pb(),e.pd(),e.ca()]', [1,1,1,42], '{env:{x:()=>42}}')
+
     def test_import_undefined_covers_only_functions(self):
         # Like wasm-ld, --import-undefined turns only undefined functions into
         # imports; globals, tables and tags still follow the unresolved policy.
