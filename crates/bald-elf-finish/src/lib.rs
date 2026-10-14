@@ -661,7 +661,7 @@ pub fn finish_link_expanded<'link>(
                         && (arch != bald_elf_types::Arch::Sparc64
                             || args.elf.diagnostics.error_rwx_segments),
                     error: args.elf.diagnostics.error_rwx_segments,
-                    output: &args.common.output,
+                    output: &args.common.output_name,
                 },
                 shared_objects: bald_elf_diagnostics::SharedObjectOptions {
                     check_undefined: !args.elf.linking.allow_shlib_undefined
@@ -737,7 +737,7 @@ pub fn finish_link_expanded<'link>(
     };
     timer.phase("compress-debug");
     if args.elf.linking.z_flags.report_relative {
-        let output = args.common.output.display().to_string();
+        let output = args.common.output_name.display().to_string();
         for line in bald_relative_report::report(&output, &files, &resolution, &layout)? {
             eprintln!("{line}");
         }

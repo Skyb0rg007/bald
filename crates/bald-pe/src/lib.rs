@@ -34,6 +34,7 @@ impl NativeBackend for Backend {
             inputs: &args.common.inputs,
             lib_dirs: &args.common.lib_dirs,
             output: &args.common.output,
+            output_name: &args.common.output_name,
             output_transaction,
             entry: &args.common.entry,
             shared: args.common.shared,

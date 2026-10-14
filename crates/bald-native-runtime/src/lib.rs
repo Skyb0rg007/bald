@@ -37,12 +37,45 @@ pub fn link(
     run(argv, invocation, color, target, backend).map_err(|failure| failure.with_color(color))
 }
 
-/// Whether `program` was run as ld.lld (or a versioned `ld.lld-18`).
+/// Whether `program` was run as ld.lld (or a versioned `ld.lld-18`), with
+/// or without Windows' `.exe`, which lld drops in any case before reading
+/// its name. (`file_stem` would leave `ld` of `ld.lld`.)
 fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
-    std::path::Path::new(program)
+    let Some(name) = std::path::Path::new(program)
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name == "ld.lld" || name.starts_with("ld.lld-"))
+    else {
+        return false;
+    };
+    let name = match name.len().checked_sub(4) {
+        Some(stem) if name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".exe") => {
+            &name[..stem]
+        }
+        _ => name,
+    };
+    name == "ld.lld" || name.starts_with("ld.lld-")
+}
+
+/// An input named on the command line by path (not a `-l` search, which
+/// GNU ld exempts) that is the existing output file, which the link would
+/// overwrite.
+fn input_named_as_output(
+    parsed: &Args<'_>,
+    output: &bald_special_output::OutputFile,
+) -> Option<String> {
+    let root = parsed.common.chroot.as_deref();
+    let files = parsed
+        .common
+        .inputs
+        .iter()
+        .filter_map(|input| match &input.kind {
+            bald_args_common::InputKind::File(path) => Some(path.as_ref()),
+            _ => None,
+        });
+    let mut files = files.chain(parsed.elf.linking.just_symbols.iter().map(String::as_str));
+    files
+        .find(|name| output.is(&bald_chroot::resolve(root, std::path::Path::new(name))))
+        .map(str::to_owned)
 }
 
 fn run(
@@ -86,7 +119,22 @@ fn run(
     // The output as the command line names it, which `redirect` may point
     // elsewhere: what a build's rules, and so `--dependency-file`, call it.
     let named_output = parsed.common.output.clone();
-    let redirect = bald_special_output::redirect(&mut parsed.common.output);
+    let existing_output = bald_special_output::OutputFile::existing(&parsed.common.output);
+    if let Some(input) = existing_output
+        .as_ref()
+        .and_then(|output| input_named_as_output(&parsed, output))
+    {
+        return Err(CliFailure::categorized(
+            ErrorKind::InvalidInvocation,
+            bald_special_output::OutputFile::error(&input),
+            1,
+        ));
+    }
+    // GNU ld writes through an output's symbolic link; ld.lld and lld-link
+    // replace the link.
+    let follow = !parsed.pe.lld_link && !invocation.program().is_some_and(names_ld_lld);
+    let redirect = bald_special_output::redirect(&mut parsed.common.output, follow)
+        .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
     let worker_environment = bald_env::workers();
     if worker_environment.invalid() {
         return Err(invalid_worker_count());
@@ -106,7 +154,16 @@ fn run(
     // The argument hashes key only the relink cache, and hashing a large
     // command line costs milliseconds (Chrome: 1.9 MB), so skip it when the
     // cache is off.
-    let cache_mode = bald_env::cache(parsed.common.chroot.is_some() || redirect.is_some());
+    let mut cache_mode = bald_env::cache(parsed.common.chroot.is_some() || redirect.is_some());
+    // An output reached through a symbolic link keeps its cache beside the
+    // name the build uses, not beside wherever the link points today.
+    if matches!(cache_mode, bald_env::CacheMode::Default)
+        && parsed.common.output != parsed.common.output_name
+    {
+        let mut path = parsed.common.output_name.clone().into_os_string();
+        path.push(".bald-cache");
+        cache_mode = bald_env::CacheMode::Path(path.into());
+    }
     let hash_arguments = !matches!(cache_mode, bald_env::CacheMode::Disabled);
     let exe_arg_identity = hash_arguments
         .then(bald_relink_args::exe_identity)
@@ -457,6 +514,7 @@ fn run(
     )
     .with_sysroot(parsed.elf.linking.sysroot.as_deref())
     .with_chroot(parsed.common.chroot.as_deref())
+    .with_output(existing_output)
     .with_read_cutoff(
         full_input_bytes,
         initial_pool
@@ -561,7 +619,10 @@ fn run(
                 Ok(finalized) => {
                     bald_input_cache_store::persist_best_effort(finalized, done_fd.is_none());
                 }
-                Err(error) => report_boundary_error(color, ErrorKind::InternalInvariant, error),
+                Err(error) => {
+                    bald_input_cache_store::disown_output_best_effort(cache_commit);
+                    report_boundary_error(color, ErrorKind::InternalInvariant, error);
+                }
             }
             bald_input_cache_store::finalize_output_best_effort(cache_commit);
             input_context.run_deferred();
@@ -677,7 +738,9 @@ fn complete_link(
         .publish()
         .with_kind(ErrorKind::Environment)?;
     if let Some(redirect) = redirect {
-        redirect.finish().with_kind(ErrorKind::Environment)?;
+        redirect
+            .finish(!args.common.relocatable)
+            .with_kind(ErrorKind::Environment)?;
     }
     bald_input_cache_store::settle_output_before_release(cache_commit);
     if let Some(fd) = done_fd {

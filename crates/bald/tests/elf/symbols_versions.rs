@@ -12,6 +12,7 @@ use bald_test_support_dynamic::driver::{
 use bald_test_support_elf::elf_debug::readelf_dynamic;
 use bald_test_support_elf::elf_fixtures::START_EXIT_STATIC_VALUE;
 use std::{
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -2215,6 +2216,76 @@ fn references_in_a_group_extract_one_provider_of_a_name() {
     }
 }
 
+/// Two archives with a member each defining both `x` and `y`, as Chrome's
+/// libicuuc.a and libicuuc_hidden_visibility.a do. main.o's `y` extracts
+/// the first archive's member, which defines `x` too, so GNU ld extracts
+/// nothing for the later reference to `x` from liba.a, even though the
+/// scan from there reaches the second archive's member first. bald took
+/// both and reported every name they share as a duplicate.
+#[test]
+fn a_provider_extracted_for_one_name_settles_its_other_names() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    // Exit with geta() + 10 * y().
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call geta\n mov %eax, %ebx\n call y\n \
+         imul $10, %eax\n add %ebx, %eax\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let twin = |value: u8| {
+        format!(
+            ".text\n.globl x\nx:\n mov ${value}, %eax\n ret\n\
+             .globl y\ny:\n mov ${}, %eax\n ret\n",
+            value + 1
+        )
+    };
+    let objects = t.objects.clone();
+    for count in [0, 300] {
+        t.objects.clone_from(&objects);
+        let first = t.obj("x1.s", &twin(1), &[]);
+        t.archive("libx1.a", &[&first], "rcs");
+        // geta also calls `count` functions of a later archive: enough
+        // references in one wave for the speculative drain.
+        let mut geta = String::from(".text\n.globl geta\ngeta:\n");
+        for index in 0..count {
+            geta.push_str(&format!(" call geta_{index}\n"));
+        }
+        geta.push_str(" jmp x\n");
+        let geta = t.obj("a.s", &geta, &[]);
+        t.archive("liba.a", &[&geta], "rcs");
+        let second = t.obj("x2.s", &twin(3), &[]);
+        t.archive("libx2.a", &[&second], "rcs");
+        let mut callees = String::from(".text\n");
+        for index in 0..count {
+            callees.push_str(&format!(".globl geta_{index}\ngeta_{index}:\n"));
+        }
+        callees.push_str(" ret\n");
+        let callees = t.obj("callees.s", &callees, &[]);
+        t.archive("libg.a", &[&callees], "rcs");
+        let gnu = t.path("gnu.out");
+        output_ok(
+            Command::new("ld")
+                .args(["-static", "-o"])
+                .arg(&gnu)
+                .args(&t.objects),
+            "ld",
+        );
+        let (exe, out) = t.link(&["-static"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // libx1.a's member defines both: 1 + 10 * 2.
+        assert_eq!(run(&gnu).status.code(), Some(21));
+        assert_eq!(run(&exe).status.code(), Some(21), "{count} references");
+    }
+}
+
 /// --warn-backrefs reports, in lld's words, a member extracted for a
 /// reference no archive GNU ld's scan reaches provides, unless the member's
 /// definition is weak or --warn-backrefs-exclude names the member; a later
@@ -2492,4 +2563,192 @@ fn defsym_alias_of_a_linker_made_symbol_is_exported() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// Inside `--start-group`, GNU ld rescans the group's archives after its
+/// later inputs, so a common read after an archive in the same group still
+/// pulls in the member defining the name and takes its data; an archive
+/// outside the group has been passed for good.
+#[test]
+fn common_after_an_archive_in_the_same_group_takes_the_member_definition() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj(
+        "m.s",
+        ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 9\n",
+        &[],
+    );
+    let archive = t.archive("lib.a", &[&member], "rcs");
+    let late = t.obj(
+        "late.s",
+        ".text\n.globl _start\n_start:\n mov x(%rip), %edi\n mov $60, %eax\n syscall\n\
+         .comm x,4,4\n",
+        &[],
+    );
+    let link = |args: &[&OsStr]| {
+        let exe = t.path("out");
+        output_ok(
+            Command::new(bald_executable())
+                .arg("-static")
+                .arg("-o")
+                .arg(&exe)
+                .args(args),
+            "bald",
+        );
+        run(&exe).status.code()
+    };
+    let (archive, late) = (archive.as_os_str(), late.as_os_str());
+    let (start, end) = (OsStr::new("--start-group"), OsStr::new("--end-group"));
+    assert_eq!(link(&[start, archive, late, end]), Some(9));
+    assert_eq!(link(&[archive, late]), Some(0));
+    assert_eq!(link(&[start, archive, end, late]), Some(0));
+}
+
+/// The same in a shared library's .dynsym (an alias of a COMMON, and an
+/// alias of that alias, are OBJECTs) and under `-r`: with `-d` the alias
+/// shares the slot `-d` gives the COMMON, and an alias of a weak definition
+/// is GLOBAL, as in GNU ld and lld.
+#[test]
+fn defsym_alias_of_a_common_is_an_object_in_dynsym_and_shares_its_slot_under_r() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "lib.s",
+        ".data\n.quad q2\n.comm q0,4,4\n.weak f0\n.type f0,@function\n.text\nf0:\n ret\n",
+        &[],
+    );
+    let symbol = |listing: &str, name: &str| -> String {
+        let suffix = format!(" {name}");
+        let line = listing.lines().find(|line| line.ends_with(&suffix));
+        let line = line.unwrap_or_else(|| panic!("{name}: {listing}"));
+        line.split_whitespace()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let library = t.link_ok(&["-shared", "--defsym=q2=q0", "--defsym=q3=q2"]);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
+    for alias in ["q2", "q3"] {
+        assert!(
+            symbol(&dynsyms, alias).contains(" OBJECT GLOBAL "),
+            "{dynsyms}"
+        );
+    }
+    let object = t.link_ok(&["-r", "-d", "--defsym=q2=q0", "--defsym=f2=f0"]);
+    let symbols = readelf_stdout(&["-sW"], &object);
+    let (q0, q2) = (symbol(&symbols, "q0"), symbol(&symbols, "q2"));
+    // Same value and section, OBJECT, size 0 for the alias.
+    let fields = |s: &str| {
+        let f: Vec<String> = s.split_whitespace().map(str::to_owned).collect();
+        (f[0].clone(), f[2].clone(), f[5].clone())
+    };
+    assert_eq!(fields(&q0), fields(&q2), "{symbols}");
+    assert!(q2.contains(" 0 OBJECT GLOBAL "), "{symbols}");
+    assert!(
+        symbol(&symbols, "f2").contains(" FUNC GLOBAL "),
+        "{symbols}"
+    );
+    assert!(symbol(&symbols, "f0").contains(" FUNC WEAK "), "{symbols}");
+}
+
+/// A linker script's `GROUP(...)` is a group of its own, as GNU ld reads
+/// it: a common in it after an archive it lists still takes the member's
+/// definition, while `INPUT(...)` or a separate `GROUP` has passed the
+/// archive. A script read inside `--start-group` belongs to that group.
+#[test]
+fn script_group_upgrades_a_common_like_start_group() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj(
+        "m.s",
+        ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 9\n",
+        &[],
+    );
+    t.archive("lib.a", &[&member], "rcs");
+    t.obj(
+        "late.s",
+        ".text\n.globl _start\n_start:\n mov x(%rip), %edi\n mov $60, %eax\n syscall\n\
+         .comm x,4,4\n",
+        &[],
+    );
+    let link = |args: &[&str], script: &str| {
+        std::fs::write(t.path("s.ld"), script).unwrap();
+        let exe = t.path("out");
+        output_ok(
+            Command::new(bald_executable())
+                .current_dir(t.path(""))
+                .args(["-static", "-o"])
+                .arg(&exe)
+                .args(args),
+            "bald",
+        );
+        run(&exe).status.code()
+    };
+    for spelling in [&["s.ld"][..], &["-T", "s.ld"]] {
+        assert_eq!(link(spelling, "GROUP(lib.a late.o)"), Some(9));
+        assert_eq!(link(spelling, "INPUT(lib.a late.o)"), Some(0));
+        assert_eq!(link(spelling, "GROUP(lib.a) GROUP(late.o)"), Some(0));
+    }
+    // A -T script with SECTIONS lists its files on the command line.
+    let sections = "SECTIONS { .text : { *(.text) } .data : { *(.data) } \
+                    .bss : { *(.bss) *(COMMON) } }";
+    for (files, code) in [("GROUP(lib.a late.o)", 9), ("INPUT(lib.a late.o)", 0)] {
+        let script = format!("{files} {sections}");
+        assert_eq!(link(&["-T", "s.ld"], &script), Some(code));
+    }
+    let grouped = ["--start-group", "lib.a", "s.ld", "--end-group"];
+    assert_eq!(link(&grouped, "INPUT(late.o)"), Some(9));
+    assert_eq!(link(&grouped[1..3], "INPUT(late.o)"), Some(0));
+}
+
+/// GNU ld scans an archive again where the command line repeats it, and
+/// reads any later archive, so a common read after a name's first archive
+/// provider still takes a definition such an archive offers.
+#[test]
+fn common_takes_the_definition_of_an_archive_read_again_after_it() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj(
+        "m.s",
+        ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 9\n",
+        &[],
+    );
+    t.archive("lib.a", &[&member], "rcs");
+    t.archive("other.a", &[&member], "rcs");
+    t.obj(
+        "late.s",
+        ".text\n.globl _start\n_start:\n mov x(%rip), %edi\n mov $60, %eax\n syscall\n\
+         .comm x,4,4\n",
+        &[],
+    );
+    std::fs::write(t.path("s.ld"), "INPUT(lib.a late.o lib.a)").unwrap();
+    let link = |args: &[&str]| {
+        let exe = t.path("out");
+        output_ok(
+            Command::new(bald_executable())
+                .current_dir(t.path(""))
+                .args(["-static", "-o"])
+                .arg(&exe)
+                .args(args),
+            "bald",
+        );
+        run(&exe).status.code()
+    };
+    assert_eq!(link(&["lib.a", "late.o", "lib.a"]), Some(9));
+    assert_eq!(link(&["lib.a", "late.o", "other.a"]), Some(9));
+    assert_eq!(link(&["s.ld"]), Some(9));
+    assert_eq!(link(&["lib.a", "late.o"]), Some(0));
+    assert_eq!(link(&["lib.a", "other.a", "late.o"]), Some(0));
 }

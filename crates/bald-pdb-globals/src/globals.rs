@@ -3,7 +3,8 @@
 use anyhow::{Context, Result, ensure};
 use bald_codeview_types::{numeric_end, u16_at, u32_at};
 use bald_pdb_index::index::{
-    GlobalRecord, compare, global_records, name, named_record_size, record_name, scope_free_records,
+    GlobalRecord, MAX_RECORD_NAME, compare, global_records, name, named_record_size, record_name,
+    scope_free_records,
 };
 use bald_pdb_model::{hash_string_v1, push32, put32};
 use rayon::prelude::*;
@@ -68,9 +69,9 @@ impl GlobalsHash {
         Ok(GlobalsHash { buckets })
     }
 
-    /// Drop the entries of `names` whose records `drop` selects.
     /// Drop the entries of `names` whose records `drop` picks; return their
-    /// record offsets.
+    /// record offsets. A name is hashed whole but matched as its record
+    /// holds it (`record_name`).
     fn remove_all(
         &mut self,
         names: &[&[u8]],
@@ -80,7 +81,7 @@ impl GlobalsHash {
         let mut by_bucket: rustc_hash::FxHashMap<usize, rustc_hash::FxHashSet<&[u8]>> =
             rustc_hash::FxHashMap::default();
         for &name in names {
-            by_bucket.entry(bucket_of(name)).or_default().insert(name);
+            (by_bucket.entry(bucket_of(name)).or_default()).insert(record_name(name));
         }
         let mut touched: Vec<(usize, &mut Vec<u32>)> = self
             .buckets
@@ -364,6 +365,12 @@ pub fn replace_publics(
     if let Some(retired) = retired {
         for &offset in &map {
             let name = name(record_at(global, offset)?, 14)?;
+            // A cut name (`record_name`) is not the name a link retires,
+            // nor the one its hash bucket was picked by.
+            ensure!(
+                name.len() < MAX_RECORD_NAME,
+                "a public's name is cut short in its record"
+            );
             if retired(name) {
                 names.push(name);
             }

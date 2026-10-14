@@ -307,6 +307,46 @@ fn section_align_sets_output_section_alignment() {
     }
 }
 
+/// GNU ld (and lld and Mold, where they take these options) read a section
+/// or segment address as hexadecimal with or without its 0x prefix, so the
+/// `ld -Ttext 7c00` of a boot sector places .text at 0x7c00, not 7c00 decimal.
+/// lld's and Mold's --image-base stays decimal unless prefixed.
+#[test]
+fn section_and_segment_addresses_are_hexadecimal() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    bare(&mut t);
+    for (args, name, addr) in [
+        // Above mmap_min_addr, so the program still runs.
+        (&["-Ttext", "7c0000"][..], ".text", 0x7c_0000),
+        (&["-Ttext=1000000"], ".text", 0x100_0000),
+        (&["-Tdata=0x20000000", "-Ttext=100000"], ".text", 0x10_0000),
+        (&["-Tdata", "20000000"], ".data", 0x2000_0000),
+        (&["-Tbss=30000000"], ".bss", 0x3000_0000),
+        (&["--section-start=.data=200000"], ".data", 0x20_0000),
+        (&["--section-start", ".data=0X300000"], ".data", 0x30_0000),
+    ] {
+        let exe = t.link_ok(args);
+        assert_eq!(run(&exe).status.code(), Some(34), "{args:?}");
+        assert_eq!(section(&exe, name).addr, addr, "{args:?}");
+    }
+    for args in [
+        &["-Ttext-segment=10000000"][..],
+        &["-Ttext-segment", "10000000"],
+    ] {
+        let exe = t.link_ok(args);
+        assert_eq!(run(&exe).status.code(), Some(34), "{args:?}");
+        assert_eq!(loads(&exe)[0].vaddr, 0x1000_0000, "{args:?}");
+    }
+    let exe = t.link_ok(&["--image-base=16777216"]);
+    assert_eq!(loads(&exe)[0].vaddr, 0x100_0000);
+    for bad in ["-Ttext=+1000", "-Ttext=0x", "-Ttext=1g", "-Ttext=-1"] {
+        assert!(!t.link(&[bad]).1.status.success(), "{bad}");
+    }
+}
+
 #[test]
 fn physical_image_base_numbers_the_load_image() {
     if !x86_64_host() {
@@ -488,6 +528,8 @@ fn rodata_and_ldata_segments_go_where_asked() {
     for spelling in [
         "-Wl,-Trodata-segment=0x800000",
         "-Wl,-Trodata-segment,0x800000",
+        // GNU ld reads the address as hexadecimal, 0x or not.
+        "-Wl,-Trodata-segment=800000",
     ] {
         let exe = link_via_gcc(&t, "ro.c", HELLO, &["-no-pie", spelling]);
         runs_hello(&exe);
@@ -515,11 +557,7 @@ fn rodata_and_ldata_segments_go_where_asked() {
         &t,
         "large.c",
         large,
-        &[
-            "-no-pie",
-            "-mcmodel=medium",
-            "-Wl,-Tldata-segment=0x10000000",
-        ],
+        &["-no-pie", "-mcmodel=medium", "-Wl,-Tldata-segment=10000000"],
     );
     assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "9 5\n");
     let lrodata = section(&exe, ".lrodata");
@@ -806,8 +844,14 @@ fn headers_below_a_placed_text_follow_the_separation_mode() {
 
     // So below the image after a build-id note, which stays at the base,
     // and below data placed lower than the base too: they rode in the code's
-    // LOAD, and in the data's on the page below it.
-    for extra in ["--build-id", "-Tdata=0x30000"] {
+    // LOAD, and in the data's on the page below it. A --section-start
+    // naming no section of the image, lower still, places nothing and
+    // changes nothing, as in GNU ld: it put the headers in the code's LOAD.
+    for extra in [
+        "--build-id",
+        "-Tdata=0x30000",
+        "--section-start=.nonexistent=0x8000",
+    ] {
         let exe = t.link_ok(&["-static", "-Ttext=0x10000", extra]);
         let l = assert_loads_apart(&exe);
         assert_eq!(

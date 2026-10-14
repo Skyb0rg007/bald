@@ -1,6 +1,7 @@
 //! Shared representations and hot loops for SHF_MERGE processing.
 
 pub mod long_table;
+pub mod merge_index;
 pub mod sketch;
 
 use core::mem::size_of;

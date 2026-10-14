@@ -701,6 +701,7 @@ fn replace(
             .as_deref()
             .and_then(|uses| Some([&uses.first()?[..], &uses.get(1)?[..]])),
         source_path: source_path.as_deref(),
+        fixed_guid: !c.request.options.lld_link && c.request.gnu_build_id.flatten().is_some(),
     });
     let patched = bald_pe_incr::patch(&state, changed, removed, &output, input, &mut |name| {
         timer.phase(name)

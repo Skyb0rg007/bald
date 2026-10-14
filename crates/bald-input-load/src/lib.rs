@@ -53,6 +53,8 @@ pub struct InputContext<'a> {
     sysroot: Option<PathBuf>,
     /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
     chroot: Option<PathBuf>,
+    /// The existing output file, which no script may name as an input.
+    output: Option<bald_special_output::OutputFile>,
     cleanup_pool: Mutex<Option<&'a rayon::ThreadPool>>,
     // Both tables are touched once per mapped input by every loading worker;
     // shard them so a debug link's thousands of large inputs do not queue on
@@ -91,6 +93,7 @@ impl<'a> InputContext<'a> {
             remap,
             sysroot: None,
             chroot: None,
+            output: None,
             cleanup_pool: Mutex::new(None),
             #[cfg(target_os = "linux")]
             mapped_inputs: std::array::from_fn(|_| Mutex::new(Vec::new())),
@@ -174,6 +177,22 @@ impl<'a> InputContext<'a> {
     pub fn with_chroot(mut self, root: Option<&Path>) -> Self {
         self.chroot = root.map(Path::to_path_buf);
         self
+    }
+
+    /// Refuse a script's input that is `output`, the existing output file.
+    pub fn with_output(mut self, output: Option<bald_special_output::OutputFile>) -> Self {
+        self.output = output;
+        self
+    }
+
+    /// Fail if the script input `name`, found at `path`, is the output file.
+    pub fn check_not_output(&self, name: &str, path: &Path) -> Result<()> {
+        match &self.output {
+            Some(output) if output.is(&self.resolve(path)) => {
+                Err(bald_special_output::OutputFile::error(name))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub fn chroot(&self) -> Option<&Path> {
@@ -352,6 +371,17 @@ impl<'a> InputContext<'a> {
                     self.record_cached_dependency(Path::new(note.path));
                 }
             }
+        }
+    }
+
+    /// Drop `paths` from the dependencies: files a plugin generated during
+    /// the link (GCC's `ltrans` objects), which no build provides and which
+    /// are gone once it ends. GNU ld leaves them out too.
+    pub fn forget_dependencies(&self, paths: &[PathBuf]) {
+        if self.record_dependencies && !paths.is_empty() {
+            self.dependencies
+                .lock_ignoring_poison()
+                .retain(|path| !paths.contains(path));
         }
     }
 

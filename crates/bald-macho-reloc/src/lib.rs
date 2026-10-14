@@ -119,6 +119,25 @@ fn subtractor_span(
     Ok(difference(to_addr, from_addr) - to_in + from_in)
 }
 
+/// A section-based `to` end of a SUBTRACTOR pair into a literal section
+/// must point inside it, as for a lone relocation (`check_literal_target`):
+/// the field, plus the `from` end's in-object address, is where it points.
+#[inline]
+fn check_subtractor_literal(
+    objects: &[MachoObject],
+    oi: ObjectId,
+    from: RelocationInfo,
+    to: RelocationInfo,
+    field: i128,
+) -> Result<()> {
+    check_literal_target(
+        objects,
+        oi,
+        to,
+        field + i128::from(section_in_addr(objects, oi, from)),
+    )
+}
+
 /// A GOT reference must name a symbol: the slot is the symbol's. One named
 /// by section has no symbol to hold a slot for, and its field does not say
 /// where in the section it points (LLVM writes only the pc-relative bias,
@@ -188,6 +207,13 @@ pub fn apply_relocs_arm64(
             }
             let mut output = relocation_field(out, field, width, &obj.name)?;
             let addend = output.read_signed();
+            check_subtractor_literal(
+                objects,
+                oi,
+                r,
+                r2,
+                i128::from(addend) + i128::from(pending_addend),
+            )?;
             let value = subtractor_value(
                 span,
                 i128::from(addend) + i128::from(pending_addend),
@@ -473,6 +499,7 @@ pub fn apply_relocs_x86_64(
             let w = r.field_width();
             let mut output = relocation_field(out, field, w, &obj.name)?;
             let addend = output.read_signed();
+            check_subtractor_literal(objects, oi, r, r2, i128::from(addend))?;
             let value = subtractor_value(span, i128::from(addend), w, &obj.name)?;
             output.write_signed(value);
             idx += 2;

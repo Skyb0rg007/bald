@@ -310,15 +310,16 @@ pub fn write_plt_riscv64(
 /// (the link map) from it; an entry loads its slot and jumps, with `r1`
 /// holding its `.rela.plt` byte offset for the resolver. A PIC image names
 /// `.got.plt` and each slot relative to its own literal pool, so a canonical
-/// entry works with another module's `r12`; an executable names them absolutely. A lazy slot
-/// points at PLT0, and `.got.plt[0]` is `&_DYNAMIC`. The code and its
-/// literals are in the target's order (`big`: sh4eb); the slots and records
-/// are the table writers'.
+/// entry works with another module's `r12`, and its PLT0 takes 20 bytes
+/// (`header_size`) to an executable's 16; an executable names them
+/// absolutely. A lazy slot points at PLT0, and `.got.plt[0]` is `&_DYNAMIC`.
+/// The code and its literals are in the target's order (`big`: sh4eb); the
+/// slots and records are the table writers'.
 pub fn write_plt_sh4(
     out: &mut [u8],
     symbols: PltSymbols<'_>,
     sections: [&OutputSection; 3],
-    _got_addr: u64,
+    header_size: u64,
     pic: bool,
     big: bool,
 ) -> Result<(), Elf32RangeError> {
@@ -353,12 +354,12 @@ pub fn write_plt_sh4(
     let mut at = rp.offset as usize;
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let slot_off = (3 + i as u64) * 4;
-        let e = (plt.offset + plt0_size(Arch::Sh4) + i as u64 * entry) as usize;
+        let e = (plt.offset + header_size + i as u64 * entry) as usize;
         let base = if pic {
             // mova 1f,r0; mov.l 1f,r1; mov.l @(r0,r1),r0;
             // jmp @r0; mov.l 2f,r1 (delay slot); nop
             insns(out, e, &[0xc702, 0xd102, 0x001e, 0x402b, 0xd101, 0x0009]);
-            plt.addr + plt0_size(Arch::Sh4) + i as u64 * entry + 12
+            plt.addr + header_size + i as u64 * entry + 12
         } else {
             insns(out, e, &[0xd002, 0x6002, 0xd102, 0x402b, 0x0009, 0x0009]);
             0

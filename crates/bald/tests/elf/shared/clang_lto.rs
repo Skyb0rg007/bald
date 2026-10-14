@@ -531,9 +531,13 @@ fn bitcode_only_links_take_elf_from_the_emulation_or_ld_lld() {
     let two = clang_object(&t, "two", "int two(void){return 2;}", &["-flto"]);
     let lld = t.path("ld.lld");
     std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    // Windows' name, which lld reads without its `.exe`, in any case.
+    let lld_exe = t.path("ld.lld.EXE");
+    std::os::unix::fs::symlink(bald_executable(), &lld_exe).unwrap();
     for (name, program, extra) in [
         ("emulation", bald_executable(), &["-m", "elf_x86_64"][..]),
         ("ld-lld", lld.clone(), &[][..]),
+        ("ld-lld-exe", lld_exe.clone(), &[][..]),
     ] {
         let out = t.path(&format!("{name}.o"));
         output_ok(
@@ -637,5 +641,70 @@ fn gcc_ir_offered_to_llvmgold_names_the_plugin_it_needs() {
     assert!(
         stderr.contains("liblto_plugin") && !stderr.contains("does not run LTO"),
         "{stderr}"
+    );
+}
+
+/// Foreign-target bitcode from an archive member or `--start-lib` is
+/// refused once it is extracted, as ld.lld refuses it ("libga.a(ga.bc) is
+/// incompatible with c.o"); it was compiled for its own target, and the
+/// error named LLVM's temporary object. A member nothing extracts is never
+/// compiled, and the link succeeds, as with ld.bfd.
+#[test]
+fn foreign_target_bitcode_is_refused_once_extracted() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+    let t = TestDir::new();
+    let main = clang_object(&t, "c", "int f(void); int main(void){return f();}", &[]);
+    let foreign = &["-flto", "--target=aarch64-linux-gnu"];
+    let ga = clang_object(&t, "ga", "int f(void){return 1;}", foreign);
+    let gb = clang_object(&t, "gb", "int g(void){return 2;}", foreign);
+    let native = clang_object(&t, "f", "int f(void){return 0;}", &[]);
+    for (archive, member) in [("libga.a", &ga), ("libgb.a", &gb)] {
+        output_ok(
+            Command::new("ar")
+                .arg("crs")
+                .arg(t.path(archive))
+                .arg(member),
+            "ar",
+        );
+    }
+    let link = |args: &[&std::ffi::OsStr]| {
+        Command::new(bald_executable())
+            .arg(&main)
+            .args(args)
+            .arg("-o")
+            .arg(t.path("foreign.out"))
+            .output()
+            .unwrap()
+    };
+    let archive = t.path("libga.a");
+    for (args, name) in [
+        (vec![archive.as_os_str()], "libga.a(ga.o)"),
+        (
+            vec!["--start-lib".as_ref(), ga.as_os_str(), "--end-lib".as_ref()],
+            "ga.o",
+        ),
+    ] {
+        let output = link(&args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name}: linked");
+        assert!(
+            stderr.contains(&format!("{name}: LLVM bitcode for "))
+                && stderr.contains("is incompatible with"),
+            "{name}: {stderr}"
+        );
+    }
+    let unused = t.path("libgb.a");
+    let output = link(&[native.as_os_str(), unused.as_os_str()]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }

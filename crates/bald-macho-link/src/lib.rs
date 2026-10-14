@@ -33,6 +33,8 @@ pub struct LinkedImage<'link> {
     /// Complete except for the UUID and code signature: see `signature`.
     /// The file up to its link-edit data, then the rest.
     pub image: Vec<u8>,
+    /// See `EmitOutput::holes`.
+    pub holes: Vec<std::ops::Range<u64>>,
     pub linkedit: Vec<u8>,
     /// Where `linkedit` starts in the file; see `EmitOutput::linkedit`.
     pub linkedit_start: usize,
@@ -455,6 +457,7 @@ pub fn link<'link>(
     }
     Ok(LinkedImage {
         image: emitted.image,
+        holes: emitted.holes,
         linkedit: emitted.linkedit,
         linkedit_start: emitted.linkedit_start,
         early: emitted.early,

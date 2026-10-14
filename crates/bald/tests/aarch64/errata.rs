@@ -445,3 +445,70 @@ fn unused_843419_stubs_read_the_same_over_a_reused_output() {
         "relinking over an existing file changed the output"
     );
 }
+
+/// Under a linker script a stub group between two input sections keeps its
+/// room: replaying the script body put `.text.b` back on the stubs, so the
+/// stub overwrote `far`'s first instruction and the program looped.
+#[test]
+fn erratum_843419_stubs_between_scripted_inputs_keep_their_room() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let src = r#"
+    .section .text.a, "ax", %progbits
+    .balign 4096
+    .globl _start
+    .type _start, %function
+_start:
+    mov x0, #0
+    b 1f
+    .org 0xff8
+1:  adrp x1, value
+    ldr x2, [sp]
+    .globl site
+site:
+    ldr x3, [x1, :lo12:value]
+    add x0, x0, x3
+    b far
+
+    .section .text.b, "ax", %progbits
+    .balign 4
+    .globl far
+far:
+    b 1f
+    .org 0x6000
+1:  add x0, x0, #2
+    mov x8, #93
+    svc #0
+
+    .data
+    .balign 8
+    .globl value
+value: .quad 40
+"#;
+    let t = A::new();
+    let o = assemble(&t, "reach.s", src);
+    let script = t.path("reach.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { . = 0x400000; .text : { *(.text.a) *(.text.b) _etext = .; }\n\
+         . = ALIGN(0x10000); .data : { *(.data) } }\n",
+    )
+    .unwrap();
+    let args = [
+        "--fix-cortex-a53-843419=adrp",
+        "-T",
+        script.to_str().unwrap(),
+    ];
+    let fixed = link(&t, "fixed", &[&o], &args, Some(8192));
+    let (site, far) = (sym_addr(&fixed, "site"), sym_addr(&fixed, "far"));
+    let stub = branch_target(&fixed, site);
+    assert!(stub > site && stub < far, "stub at {stub:#x}");
+    assert_patched(&fixed, site, ldr64(3, 1, sym_addr(&fixed, "value")));
+    // `far` still opens with its own branch over the padding.
+    assert_eq!(branch_target(&fixed, far), far + 0x6000);
+    if let Some(status) = run(&fixed) {
+        assert_eq!(status, 42);
+    }
+}

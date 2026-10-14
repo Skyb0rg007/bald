@@ -469,6 +469,18 @@ pub fn write_arm64_range_thunk(
     Ok(())
 }
 
+/// Write a 12-byte thunk to the absolute address `value`, which must fit 32
+/// bits: `movz x16, #lo; movk x16, #hi, lsl #16; br x16`.
+pub fn write_arm64_absolute_thunk(output: &mut [u8], value: u64) -> Result<()> {
+    let value = u32::try_from(value).context("ARM64 absolute thunk target exceeds 32 bits")?;
+    let movz = 0xd280_0010 | ((value & 0xffff) << 5);
+    let movk = 0xf2a0_0010 | ((value >> 16) << 5);
+    output[..4].copy_from_slice(&movz.to_le_bytes());
+    output[4..8].copy_from_slice(&movk.to_le_bytes());
+    output[8..12].copy_from_slice(&0xd61f_0200u32.to_le_bytes()); // br x16
+    Ok(())
+}
+
 /// The i386 relocations: DIR32 (a virtual address, which the loader moves
 /// with a HIGHLOW base relocation), DIR32NB (an RVA), REL32 (from the end of
 /// the field), and the debug forms SECTION and SECREL.
@@ -572,11 +584,64 @@ fn apply_absolute(file: &mut [u8], input: RelocInput) -> Result<()> {
         let site = input.image_base.wrapping_add(input.site_rva + 4 + extra);
         let value = (field.read_le() as u64).wrapping_add(input.target_rva.wrapping_sub(site));
         field.write_le(value as u32);
+    } else if arm64 {
+        return apply_absolute_arm64(file, input);
     } else if input.rtype != 0 {
         bail!(
             "unsupported relocation {:#x} against an absolute PE symbol",
             input.rtype
         );
+    }
+    Ok(())
+}
+
+/// ARM64 instruction fields against an absolute symbol, such as one
+/// /FORCE:UNRESOLVED leaves at zero. ADRP and ADR take its address when in
+/// reach and otherwise become a MOVZ of it into the same register, so a
+/// reference to a missing symbol reads null where lld-link truncates the
+/// page delta and reads elsewhere. A branch goes there directly only when
+/// in reach; others were routed to a thunk before this.
+fn apply_absolute_arm64(file: &mut [u8], input: RelocInput) -> Result<()> {
+    let value = input.target_rva;
+    let site = input.image_base.wrapping_add(input.site_rva);
+    let field = input.field;
+    match input.rtype {
+        IMAGE_REL_ARM64_ABSOLUTE => {}
+        IMAGE_REL_ARM64_PAGEBASE_REL21 | IMAGE_REL_ARM64_REL21 => {
+            let shift = if input.rtype == IMAGE_REL_ARM64_REL21 {
+                0
+            } else {
+                12
+            };
+            let mut output = output_field::<4>(file, field)?;
+            let orig = output.read_le();
+            let target = i128::from(value) + i128::from(bald_aarch64_encoding::adr_immediate(orig));
+            let imm = (target >> shift) - (i128::from(site) >> shift);
+            if (-(1i128 << 20)..1i128 << 20).contains(&imm) {
+                output.write_le(bald_aarch64_encoding::patch_adr(orig, imm as i64));
+            } else {
+                let address = target >> shift << shift;
+                if !(0..=0xffff).contains(&address) {
+                    bail!("ARM64 address of absolute symbol {value:#x} is out of range");
+                }
+                // movz xd, #address
+                output.write_le(0xd280_0000 | ((address as u32) << 5) | (orig & 0x1f));
+            }
+        }
+        IMAGE_REL_ARM64_PAGEOFFSET_12A => {
+            apply_arm64_imm12(output_field::<4>(file, field)?, value & 0xfff, 0);
+        }
+        IMAGE_REL_ARM64_PAGEOFFSET_12L => apply_arm64_ldr_offset(file, field, value & 0xfff)?,
+        IMAGE_REL_ARM64_BRANCH26 => {
+            apply_arm64_branch(file, field, value, site, 28, 0, "BRANCH26")?
+        }
+        IMAGE_REL_ARM64_BRANCH19 => {
+            apply_arm64_branch(file, field, value, site, 21, 5, "BRANCH19")?
+        }
+        IMAGE_REL_ARM64_BRANCH14 => {
+            apply_arm64_branch(file, field, value, site, 16, 5, "BRANCH14")?
+        }
+        other => bail!("unsupported relocation {other:#x} against an absolute PE symbol"),
     }
     Ok(())
 }

@@ -31,8 +31,10 @@ pub fn name(record: &[u8], at: usize) -> Result<&[u8]> {
 /// does, a longer name is cut so the record stays within CodeView's
 /// 0xFF00-byte limit. Hashes and lookups still take the whole name.
 pub fn record_name(name: &[u8]) -> &[u8] {
-    &name[..name.len().min(0xff00 - 14 - 1)]
+    &name[..name.len().min(MAX_RECORD_NAME)]
 }
+/// The longest name an S_PUB32 or S_PROCREF record holds whole.
+pub const MAX_RECORD_NAME: usize = 0xff00 - 14 - 1;
 /// An S_PUB32 or S_PROCREF record: 14 fixed bytes, the name (`record_name`),
 /// and a NUL, padded to 4.
 pub fn named_record_size(name: &[u8]) -> Result<usize> {

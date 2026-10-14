@@ -38,6 +38,9 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         for directory in [&bare_bin, &modern_bin] {
             std::fs::create_dir(directory).unwrap();
             std::fs::copy(env!("CARGO_BIN_EXE_bald"), directory.join(executable_name)).unwrap();
+            // A static-PIE bald runs LTO plugins in the dynamic host beside it.
+            let host = Path::new(env!("CARGO_BIN_EXE_bald-dynamic"));
+            std::fs::copy(host, directory.join(host.file_name().unwrap())).unwrap();
         }
         let installed_worker = modern_bin.join(worker_name);
         std::fs::copy(&worker, &installed_worker).unwrap();

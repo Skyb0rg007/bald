@@ -270,6 +270,8 @@ version = "0.1.0"
 dependencies = [
  "bald-args-common",
  "bald-args-state",
+ "bald-chroot",
+ "bald-pe-definition",
 ]
 
 [[package]]
@@ -427,8 +429,10 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
+ "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-types",
  "rayon",
 ]
 
@@ -1895,6 +1899,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-performance-policy",
+ "bald-special-output",
  "libc",
  "memmap2",
  "rayon",
@@ -3300,6 +3305,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-output",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -3802,6 +3808,7 @@ dependencies = [
  "bald-macho-incr-place",
  "bald-macho-input",
  "bald-macho-link",
+ "bald-macho-linkedit",
  "bald-macho-load-types",
  "bald-macho-patch",
  "bald-macho-rel",
@@ -4880,9 +4887,11 @@ dependencies = [
  "anyhow",
  "bald-arena-counter",
  "bald-args",
+ "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-types",
  "bald-bumpalloc",
+ "bald-chroot",
  "bald-driver-reports",
  "bald-elf-estimate",
  "bald-elf-types",
@@ -6510,6 +6519,7 @@ dependencies = [
  "anyhow",
  "bald-arithmetic",
  "bald-coff",
+ "bald-coff-archive",
  "bald-coff-types",
  "bald-pe-names",
  "bald-pe-write-headers",
@@ -6701,6 +6711,7 @@ version = "0.1.0"
 dependencies = [
  "bald-cache-codec",
  "bald-coff",
+ "bald-coff-archive",
  "bald-coff-types",
  "bald-pdb-incremental",
  "bald-pdb-incremental-edits",
@@ -7527,8 +7538,24 @@ dependencies = [
  "bald-input-types",
  "bald-parallel-write",
  "bald-performance-policy",
+ "bald-resolve-extract-demand",
  "bald-resolve-extract-drain",
  "bald-resolve-extract-seeds",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
+ "bald-resolve-types",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-extract-demand"
+version = "0.1.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-input-name",
+ "bald-input-types",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",
@@ -7560,11 +7587,13 @@ dependencies = [
  "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
+ "bald-resolve-extract-demand",
  "bald-resolve-extract-drain",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",
  "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -7895,6 +7924,7 @@ name = "bald-special-output"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-output-stage",
 ]
 
 [[package]]
@@ -8011,6 +8041,7 @@ dependencies = [
  "bald-ppc64-calls",
  "bald-reloc-scan-ppc32",
  "bald-veneer-bins",
+ "rayon",
 ]
 
 [[package]]

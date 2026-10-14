@@ -258,6 +258,13 @@ pub fn build_dynamic_shape(
             &import_order,
             &naked_dynamic_imports,
         )?;
+        bald_layout_dyn_scan::check_excluded_references(
+            files,
+            dsos,
+            resolution,
+            &opts.scan.prepare,
+            &selection.used_dsos,
+        )?;
         let mut metadata =
             bald_layout_dyn_info::build_dyn_info(bald_layout_dyn_info::DynInfoRequest {
                 files,

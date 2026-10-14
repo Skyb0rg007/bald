@@ -28,21 +28,14 @@ pub struct DeclaredPhdrInputs<'a> {
     pub arch: bald_elf_types::Arch,
 }
 
-/// Build the program header table a `PHDRS` command declared: each segment
-/// spans the sections assigned to it (`:name`, or the previous section's
-/// assignment), and `FILEHDR`/`PHDRS` pull it down over the ELF header and
-/// the table itself, which is how a PT_LOAD comes to start at file offset 0.
-pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
-    let &DeclaredPhdrInputs {
-        sections: sc,
-        output_sections: outsecs,
-        order,
-        symbols: syms,
-        object_symbols: objsyms,
-        headers_size,
-        page_size: page,
-        arch,
-    } = inputs;
+/// The output sections each `PHDRS` declaration holds, by index, in
+/// section order: those assigned to it (`:name`, or the previous section's
+/// assignment), less the empty ones, which ld strips.
+pub fn phdr_members(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+) -> Result<Vec<Vec<usize>>> {
     let decls = sc.phdrs();
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); decls.len()];
     let assigned = |os: &bald_script_sections::OutputSection| -> Result<Option<Vec<usize>>> {
@@ -101,6 +94,26 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             members[d].push(si);
         }
     }
+    Ok(members)
+}
+
+/// Build the program header table a `PHDRS` command declared: each segment
+/// spans the sections assigned to it (`:name`, or the previous section's
+/// assignment), and `FILEHDR`/`PHDRS` pull it down over the ELF header and
+/// the table itself, which is how a PT_LOAD comes to start at file offset 0.
+pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
+    let &DeclaredPhdrInputs {
+        sections: sc,
+        output_sections: outsecs,
+        order,
+        symbols: syms,
+        object_symbols: objsyms,
+        headers_size,
+        page_size: page,
+        arch,
+    } = inputs;
+    let decls = sc.phdrs();
+    let members = phdr_members(sc, outsecs, order)?;
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
     let regions: Vec<Region> = Vec::new();
@@ -113,6 +126,10 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         let mut offset: Option<u64> = None;
         let mut file_end = 0u64;
         let mut mem_end = 0u64;
+        // A LOAD's memory size runs by load address, as its file layout
+        // does (ld's p_memsz): OVERLAY members at one address take a share
+        // each.
+        let mut lma_end = 0u64;
         // Flags and alignment come from the sections that land in the
         // segment; an empty one carries neither, as ld's does.
         let mut flags = 0u32;
@@ -122,6 +139,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             vaddr = Some(vaddr.map_or(o.addr, |current| current.min(o.addr)));
             paddr = Some(paddr.map_or(o.lma, |current| current.min(o.lma)));
             mem_end = mem_end.max(o.addr + o.size);
+            lma_end = lma_end.max(o.lma + o.size);
             if !o.is_nobits() {
                 offset = Some(offset.map_or(o.offset, |current| current.min(o.offset)));
                 file_end = file_end.max(o.offset + o.size);
@@ -131,7 +149,14 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         }
         let mut vaddr = vaddr.unwrap_or(0);
         let mut paddr = paddr.unwrap_or(0);
-        let mut offset = offset.unwrap_or(0);
+        // A LOAD with nothing in the file (NOBITS alone) still names an
+        // offset congruent to its address, the lowest, as GNU ld does: 0
+        // breaks p_offset = p_vaddr (mod p_align) and the loader refuses it.
+        let mut offset = match offset {
+            Some(offset) => offset,
+            None if d.p_type == PT_LOAD && !secs.is_empty() => vaddr % page.max(1),
+            None => 0,
+        };
         // FILEHDR/PHDRS extend the segment back over the headers, which sit
         // at the very start of the file.
         if secs.is_empty() && (d.filehdr || d.phdrs) {
@@ -151,6 +176,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             offset = back;
             file_end = file_end.max(head_len);
             mem_end = mem_end.max(vaddr + head_len);
+            lma_end = lma_end.max(paddr + head_len);
         }
         let env = LayoutEnv {
             sc,
@@ -172,6 +198,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             page,
             empty: &EmptySections::default(),
         };
+        let load_base = paddr;
         if let Some(e) = &d.at {
             paddr =
                 bald_script_expr::eval(e, &env).map_err(|m| anyhow::anyhow!("PHDRS AT: {m}"))?;
@@ -190,7 +217,11 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             p_vaddr: vaddr,
             p_paddr: paddr,
             p_filesz: file_end.saturating_sub(offset),
-            p_memsz: mem_end.saturating_sub(vaddr),
+            p_memsz: if d.p_type == PT_LOAD {
+                lma_end.saturating_sub(load_base)
+            } else {
+                mem_end.saturating_sub(vaddr)
+            },
             p_align: match d.p_type {
                 PT_LOAD => page,
                 _ if align == 0 => 8,

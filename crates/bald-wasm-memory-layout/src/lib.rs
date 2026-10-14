@@ -215,7 +215,19 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     let stack_top = stack_bottom
         .checked_add(opts.stack_size)
         .context("stack size overflow")?;
-    let heap_base = align(stack_top.max(data_end), 4)?;
+    // As in wasm-ld, the heap base is aligned only when __heap_base is
+    // defined; otherwise memory sizes count from the end of the data, which
+    // follows the stack by default.
+    let synthetic = &symbols[symbols.partition_point(|r| r.0 < synthetic_object)..];
+    let heap_end = stack_top.max(data_end);
+    let heap_base = if synthetic
+        .iter()
+        .any(|r| objects[r.0].symbols[r.1].name == "__heap_base")
+    {
+        align(heap_end, 4)?
+    } else {
+        heap_end
+    };
     ensure!(heap_base <= address_limit, "linear memory overflow");
     let page = opts.page_size;
     // Like wasm-ld, memory64 is limited to 16 GiB.
@@ -229,7 +241,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     let max_heap = max_bytes.saturating_sub(heap_base);
     ensure!(
         opts.initial_heap.is_multiple_of(page),
-        "initial heap must be {page}-byte aligned"
+        "initial heap must be aligned to the page size ({page} bytes)"
     );
     ensure!(
         opts.initial_heap <= max_heap,
@@ -241,7 +253,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     let initial = if let Some(bytes) = opts.initial_memory {
         ensure!(
             bytes.is_multiple_of(page),
-            "initial memory must be {page}-byte aligned"
+            "initial memory must be aligned to the page size ({page} bytes)"
         );
         ensure!(
             bytes >= memory_bytes,
@@ -271,7 +283,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
         let needed = initial.saturating_mul(page);
         ensure!(
             bytes.is_multiple_of(page),
-            "maximum memory must be {page}-byte aligned"
+            "maximum memory must be aligned to the page size ({page} bytes)"
         );
         ensure!(
             bytes >= needed,

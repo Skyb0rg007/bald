@@ -7,6 +7,7 @@ edition.workspace = true
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-extract-drain = { path = "../bald-resolve-extract-drain" }
 bald-resolve-extract-seeds = { path = "../bald-resolve-extract-seeds" }
+bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 anyhow.workspace = true

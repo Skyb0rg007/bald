@@ -5,7 +5,8 @@ use std::cell::Cell;
 use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
-use bald_resolve_extract_seeds::{FileSeed, as_needed_library_demanded, collect_eager_seeds};
+use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
+use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
 use bald_resolve_lazy_table::order::ScanOrder;
 use bald_resolve_lazy_table::{EntryRef, LazyTable, build_lazy_table};
 use bald_resolve_types::{name_confirm, name_hash};
@@ -148,6 +149,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     };
     seed_command_line(storage, name_hash_keys, undefined, want_why, &mut worklist);
     let command_line_seeds = worklist.queue.len();
+    let mut scan = DemandScan::for_candidates(name_hash_keys, files, &lazy);
     let mut file_seeds = collect_eager_seeds(
         name_hash_keys,
         files,
@@ -155,9 +157,24 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         &rename,
         !wrap_rename.is_empty(),
         want_why,
+        scan.as_ref(),
     );
-    let mut held = hold_unneeded_libraries(files, &worklist.live, &mut file_seeds);
+    if let Some(scan) = &mut scan {
+        let hits = file_seeds
+            .iter_mut()
+            .map(|seed| std::mem::take(&mut seed.demand_hits));
+        scan.absorb(hits, &worklist.live);
+    }
     let shadows = dso_shadows(name_hash_keys, &lazy, &file_seeds, &lto, &rename);
+    apply_definitions(&file_seeds);
+    let mut held = hold_unneeded_libraries(
+        name_hash_keys,
+        files,
+        &worklist.live,
+        (&shadows, lazy.order()),
+        &mut file_seeds,
+        &mut scan,
+    );
     // Resolve members once, including shared definitions that shadow their
     // references. The drain then follows entries without extra DSO probes.
     let resolved = resolve_lazy_members(
@@ -171,10 +188,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             shadows: &shadows,
         },
     );
-    let late_commons: Vec<_> = (file_seeds.iter())
-        .flat_map(|file| file.late_commons.iter().copied())
+    let deferred_commons: Vec<_> = (file_seeds.iter())
+        .flat_map(|file| file.deferred_commons.iter().copied())
         .collect();
-    merge_file_seeds(
+    queue_file_seeds(
         file_seeds,
         &shadows,
         lazy.order(),
@@ -184,7 +201,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     );
     drop_defined_command_line_seeds(&mut worklist, command_line_seeds, want_why);
     // The references read before these commons extract their own pick.
-    for common in &late_commons {
+    for common in &deferred_commons {
         common.apply();
     }
     let mut why = why;
@@ -202,7 +219,15 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             },
             &mut worklist,
         )?;
-        if !release_needed_libraries(files, &shadows, want_why, &mut held, &mut worklist) {
+        if !release_needed_libraries(
+            name_hash_keys,
+            files,
+            &shadows,
+            want_why,
+            &mut held,
+            &mut scan,
+            &mut worklist,
+        ) {
             return Ok(worklist.live);
         }
     }
@@ -217,45 +242,85 @@ struct HeldReferences<'link, 'table> {
 }
 
 fn hold_unneeded_libraries<'link, 'table, T: ExtractionInput<'link>>(
+    name_hash_keys: &NameHashKeys,
     files: &[T],
     live: &[bool],
+    (shadows, order): (&DsoShadows, &ScanOrder),
     file_seeds: &mut [FileSeed<'link, 'table>],
+    scan: &mut Option<DemandScan>,
 ) -> Vec<HeldReferences<'link, 'table>> {
-    let mut held = Vec::new();
-    for (library, seed) in file_seeds.iter_mut().enumerate() {
-        if seed.as_needed
-            && !seed.queue.is_empty()
-            && !as_needed_library_demanded(files, library, live)
-        {
-            held.push(HeldReferences {
-                library,
-                seed: FileSeed {
-                    queue: std::mem::take(&mut seed.queue),
-                    names: std::mem::take(&mut seed.names),
-                    ..FileSeed::default()
-                },
-            });
-        }
+    // Only a library a reference of which would still extract something is
+    // asked: every definition is applied, so the rest extract nothing.
+    let mut held: Vec<HeldReferences<'link, 'table>> = file_seeds
+        .iter_mut()
+        .enumerate()
+        .filter(|(library, seed)| {
+            seed.as_needed
+                && seed
+                    .queue
+                    .iter()
+                    .any(|entry| keeps_seed(entry) && !shadows.hides(entry, *library, order))
+        })
+        .map(|(library, seed)| HeldReferences {
+            library,
+            seed: FileSeed {
+                queue: std::mem::take(&mut seed.queue),
+                names: std::mem::take(&mut seed.names),
+                ..FileSeed::default()
+            },
+        })
+        .collect();
+    if held.is_empty() {
+        return held;
     }
+    let libraries: Vec<usize> = held.iter().map(|library| library.library).collect();
+    let demanded = as_needed_libraries_demanded(name_hash_keys, files, &libraries, live, scan);
+    let mut demanded = demanded.into_iter();
+    held.retain_mut(|library| {
+        if demanded.next() != Some(true) {
+            return true;
+        }
+        // Give a demanded library its references back, in place.
+        let seed = &mut file_seeds[library.library];
+        seed.queue = std::mem::take(&mut library.seed.queue);
+        seed.names = std::mem::take(&mut library.seed.names);
+        false
+    });
     held
 }
 
 /// Queue the held references of each library a member extracted since now
 /// needs. Returns whether there is more to drain.
 fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
+    name_hash_keys: &NameHashKeys,
     files: &[T],
     shadows: &DsoShadows,
     want_why: bool,
     held: &mut Vec<HeldReferences<'link, 'table>>,
+    scan: &mut Option<DemandScan>,
     worklist: &mut Worklist<'link, 'table>,
 ) -> bool {
+    // A library whose references the drain has since settled extracts
+    // nothing either way.
+    let order = worklist.lazy.order();
+    held.retain(|library| {
+        library
+            .seed
+            .queue
+            .iter()
+            .any(|entry| keeps_seed(entry) && !shadows.hides(entry, library.library, order))
+    });
     if held.is_empty() {
         return false;
     }
+    let libraries: Vec<usize> = held.iter().map(|library| library.library).collect();
+    let demanded =
+        as_needed_libraries_demanded(name_hash_keys, files, &libraries, &worklist.live, scan);
+    let mut demanded = demanded.into_iter();
     worklist.queue.clear();
     worklist.causes.clear();
     held.retain(|library| {
-        if !as_needed_library_demanded(files, library.library, &worklist.live) {
+        if demanded.next() != Some(true) {
             return true;
         }
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
@@ -399,7 +464,30 @@ where
     shadows
 }
 
-fn merge_file_seeds<'link, 'table>(
+fn seed_merge_is_parallel(file_seeds: &[FileSeed<'_, '_>]) -> bool {
+    let seeds: usize = file_seeds
+        .iter()
+        .map(|file| file.definitions.len() + file.queue.len())
+        .sum();
+    EXTRACTION.parallel_seed_merge(seeds)
+}
+
+fn apply_definitions(file_seeds: &[FileSeed<'_, '_>]) {
+    // Definition states form a monotone max lattice, so this fold is order
+    // independent and runs per file in parallel.
+    let apply_file = |file: &FileSeed<'_, '_>| {
+        for definition in &file.definitions {
+            definition.apply();
+        }
+    };
+    if seed_merge_is_parallel(file_seeds) {
+        file_seeds.par_iter().for_each(apply_file);
+    } else {
+        file_seeds.iter().for_each(apply_file);
+    }
+}
+
+fn queue_file_seeds<'link, 'table>(
     file_seeds: Vec<FileSeed<'link, 'table>>,
     shadows: &DsoShadows,
     order: &ScanOrder,
@@ -407,23 +495,7 @@ fn merge_file_seeds<'link, 'table>(
     queue: &mut Vec<QueueEntry<'table>>,
     causes: &mut Vec<Cause<'link>>,
 ) {
-    let seeds: usize = file_seeds
-        .iter()
-        .map(|file| file.definitions.len() + file.queue.len())
-        .sum();
-    let parallel = EXTRACTION.parallel_seed_merge(seeds);
-    // Definition states form a monotone max lattice, so this fold is order
-    // independent and runs per file in parallel.
-    let apply_file = |file: &FileSeed<'link, 'table>| {
-        for definition in &file.definitions {
-            definition.apply();
-        }
-    };
-    if parallel {
-        file_seeds.par_iter().for_each(apply_file);
-    } else {
-        file_seeds.iter().for_each(apply_file);
-    }
+    let parallel = seed_merge_is_parallel(&file_seeds);
     // Queue seeds remain in file/symbol order: each file filters its own
     // after every definition.
     let filter = |file_index: usize, file: &FileSeed<'link, 'table>| {

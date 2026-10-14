@@ -117,44 +117,26 @@ fn selection(
 
 /// A weak alias of the object's for a name another object's archive member
 /// defines. A full link pulls no member for a name a loose object already
-/// aliases, so the alias may now win over the member the image holds.
+/// aliases, so the alias may now win over the member the image holds. An
+/// alias the full link saw lose to the member stands.
 fn alias_over_member<'o>(state: &State, oi: usize, object: &'o CoffObject<'_>) -> Option<&'o [u8]> {
-    let in_object = |o: &bald_pe_incr_state::state::ObjectState, rva: u64| {
-        let contains = |out: u32, off: u64, len: u64| {
-            let start =
-                state.outputs[(out & !bald_pe_incr_state::state::FIXED_RUN) as usize].rva + off;
-            (start..start + len.max(1)).contains(&rva)
+    let key = bald_pe_incr_state::state::name_key;
+    (0..object.symbols.len()).find_map(|index| {
+        object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))?;
+        let name = object.symbol_name(&object.symbols[index]);
+        let Some(bald_pe_incr_state::state::Resolved::Defined { rva, .. }) = state.resolve(name)
+        else {
+            return None;
         };
-        match &o.detail {
-            Some(detail) => detail
-                .sections
-                .iter()
-                .any(|s| contains(s.out, s.off, s.capacity)),
-            None => o
-                .ranges
-                .iter()
-                .any(|&(out, off, len)| contains(out, off, len)),
+        if (state.kept_aliases)
+            .binary_search(&(oi as u32, key(name)))
+            .is_ok()
+        {
+            return None;
         }
-    };
-    object
-        .symbols
-        .iter()
-        .enumerate()
-        .find_map(|(index, symbol)| {
-            object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))?;
-            let name = object.symbol_name(symbol);
-            let Some(bald_pe_incr_state::state::Resolved::Defined { rva, .. }) =
-                state.resolve(name)
-            else {
-                return None;
-            };
-            let (definer, owner) = state
-                .objects
-                .iter()
-                .enumerate()
-                .find(|(_, o)| in_object(o, rva))?;
-            (definer != oi && owner.name.ends_with(')')).then_some(name)
-        })
+        let definer = state.owner_of(rva)?;
+        (definer != oi && state.objects[definer].name.ends_with(')')).then_some(name)
+    })
 }
 
 pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<Layout, String> {

@@ -59,7 +59,16 @@ impl<'a> TopParser for Parser<'a> {
                     acc.script.entry = Some(self.ident()?);
                     self.expect(")")?;
                 }
-                "INPUT" | "GROUP" => self.file_group(&mut acc.script.inputs, false)?,
+                "INPUT" => self.file_group(&mut acc.script.inputs, false)?,
+                "GROUP" => {
+                    let inputs = &mut acc.script.inputs;
+                    let group = inputs.iter().map(|input| input.group).max().unwrap_or(0);
+                    let start = inputs.len();
+                    self.file_group(inputs, false)?;
+                    inputs[start..]
+                        .iter_mut()
+                        .for_each(|input| input.group = group + 1);
+                }
                 "AS_NEEDED" => self.file_group(&mut acc.script.inputs, true)?,
                 "SEARCH_DIR" => acc.script.search_dirs.extend(parenthesized_words(self)?),
                 "OUTPUT_FORMAT" => parse_output_format(self, acc)?,
@@ -238,7 +247,11 @@ impl<'a> TopParser for Parser<'a> {
                 self.pos = save;
                 return Err(format!("unexpected `(` in a file list {}", self.here()).into());
             }
-            out.push(ScriptInput { path: w, as_needed });
+            out.push(ScriptInput {
+                path: w,
+                as_needed,
+                group: 0,
+            });
         }
     }
 
@@ -391,12 +404,39 @@ impl<'a> TopParser for Parser<'a> {
         // the rest follow it.
         members[0].addr = addr;
         members[0].at = at;
-        // A trailing `>region` applies to every member, as it does in ld.
+        // The trailer, `>region AT>region :phdr... =fill`, applies to every
+        // member, as ld's lang_leave_overlay does: the regions to all, the
+        // segments and fill to those that name none of their own.
+        let (mut region, mut lma_region, mut phdrs, mut fill) = (None, None, Vec::new(), None);
+        loop {
+            self.skip_ws();
+            if self.eat(">") {
+                region = Some(self.word()?);
+            } else if self.eat("=") {
+                fill = Some(self.fill_value()?);
+            } else if self.eat(":") {
+                phdrs.push(self.word()?);
+            } else {
+                let save = self.pos;
+                match self.optional_ident()? {
+                    Some(w) if w == "AT" && self.eat(">") => lma_region = Some(self.word()?),
+                    _ => {
+                        self.pos = save;
+                        break;
+                    }
+                }
+            }
+        }
         self.skip_ws();
-        if self.eat(">") {
-            let region = self.word()?;
-            for m in members.iter_mut() {
-                m.region = Some(region.clone());
+        self.eat(",");
+        for m in members.iter_mut() {
+            m.region.clone_from(&region);
+            m.lma_region.clone_from(&lma_region);
+            if m.phdrs.is_empty() {
+                m.phdrs.clone_from(&phdrs);
+            }
+            if m.fill.is_none() {
+                m.fill.clone_from(&fill);
             }
         }
         let names: Vec<String> = members.iter().map(|m| m.name.clone()).collect();
@@ -706,8 +746,16 @@ fn parse_memory(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
         parser.expect(":")?;
         let region = parse_memory_region(parser, name, attributes)?;
         // GNU ld warns and takes the new ORIGIN and LENGTH, with the
-        // attributes of both, for the region where it was first declared.
-        match acc.regions.iter_mut().find(|r| r.name == region.name) {
+        // attributes of both, for the region where it was first declared,
+        // also when the new declaration names it through a REGION_ALIAS.
+        let mut target = region.name.as_str();
+        for _ in 0..8 {
+            match acc.aliases.iter().find(|(alias, _)| alias == target) {
+                Some((_, aliased)) => target = aliased,
+                None => break,
+            }
+        }
+        match acc.regions.iter_mut().find(|r| r.name == target) {
             Some(earlier) => {
                 (acc.script.warnings)
                     .push(format!("redeclaration of memory region `{}`", region.name));

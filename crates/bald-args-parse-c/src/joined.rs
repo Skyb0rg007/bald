@@ -2,7 +2,7 @@ use super::{
     CommonState, DebugCompress, ElfDynamicState, ElfLayoutState, ElfLinkState, InputKind,
     InputState, LinkerScriptState, MachoArgs, PathBuf, Result, ScriptInputMode, ScriptState,
     apply_linker_script, bail, load_dynamic_list, load_version_script, parse_build_id,
-    parse_hash_style, parse_u64, push_defsym,
+    parse_hash_style, parse_section_address, push_defsym,
 };
 
 pub(super) struct State<'state, 'arg> {
@@ -152,13 +152,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // address of the first (text) segment for a non-PIE image.
         "-Ttext-segment" => {
             state.common.image_base = Some(
-                parse_u64(next("-Ttext-segment")?)
+                parse_section_address(next("-Ttext-segment")?)
                     .map_err(|_| anyhow::anyhow!("invalid address for -Ttext-segment"))?,
             )
         }
         s if s.starts_with("-Ttext-segment=") => {
             state.common.image_base = Some(
-                parse_u64(&s["-Ttext-segment=".len()..])
+                parse_section_address(&s["-Ttext-segment=".len()..])
                     .map_err(|_| anyhow::anyhow!("invalid address for -Ttext-segment"))?,
             )
         }
@@ -166,14 +166,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // large-data segment. Matched before `-T<script>`, which would
         // otherwise read them as a script named `rodata-segment=...`.
         "-Trodata-segment" | "-Tldata-segment" => {
-            let addr =
-                parse_u64(next(arg)?).map_err(|_| anyhow::anyhow!("invalid address for {arg}"))?;
+            let addr = parse_section_address(next(arg)?)
+                .map_err(|_| anyhow::anyhow!("invalid address for {arg}"))?;
             segment_address(state.elf_layout, arg, addr);
         }
         s if s.starts_with("-Trodata-segment=") || s.starts_with("-Tldata-segment=") => {
             let (name, value) = s.split_once('=').unwrap();
-            let addr =
-                parse_u64(value).map_err(|_| anyhow::anyhow!("invalid address for {name}"))?;
+            let addr = parse_section_address(value)
+                .map_err(|_| anyhow::anyhow!("invalid address for {name}"))?;
             segment_address(state.elf_layout, name, addr);
         }
         // -T <script> / --script <script>: a linker script. Everything
@@ -269,6 +269,12 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
             as_needed: state.input.as_needed,
             whole_archive: state.input.whole_archive,
             link_static: state.input.link_static,
+            group: if state.input.in_group {
+                state.input.groups
+            } else {
+                0
+            },
+            lazy: state.input.lazy_objects,
         },
     )?;
     if !default && state.script.script_position.is_none() && state.script.script_sections.is_some()

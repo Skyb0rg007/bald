@@ -110,6 +110,9 @@ pub struct LibraryOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct RunOptions<'a> {
+    /// Refuses IR the plugin must not compile, given the inputs and which
+    /// lazy ones are extracted (`None`: none was selected).
+    pub check_targets: fn(&[RawInput<'_>], Option<&[bool]>) -> Result<()>,
     pub plugin: PluginOptions<'a>,
     pub symbols: SymbolOptions<'a>,
     pub libraries: LibraryOptions<'a>,
@@ -334,6 +337,7 @@ fn integrate_generated<'link>(
             objects.iter().map(parse_generated).collect::<Result<_>>()?
         };
     kept.splice(generated_at..generated_at, generated);
+    input_context.forget_dependencies(&objects);
     // A relocatable link produces an object, not a program; plugin
     // pass-through libraries have nothing valid to contribute under -r.
     if !libraries.is_empty() && !output_kind.is_relocatable() {
@@ -641,6 +645,7 @@ pub fn run<'link: 'options, 'options>(
         options.symbols.undefined,
         options.symbols.wrap,
     )?;
+    (options.check_targets)(&raw, archive_live.as_deref())?;
     // Expansion already classified LTO candidates (bitcode / .gnu.lto_*
     // objects), so detecting IR is a variant check, not a byte scan.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();

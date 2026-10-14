@@ -97,6 +97,8 @@ pub struct SyntheticOptions<'a> {
     pub section_alignment: u32,
     pub pdb_path: Option<&'a str>,
     pub repro: bool,
+    /// `/FORCE:UNRESOLVED`: undefined symbols become absolute zero.
+    pub force_unresolved: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -180,13 +182,28 @@ pub fn prepare_timed<'a>(
         i386,
         export_requests,
     )?;
+    // /FORCE:UNRESOLVED: names nothing defines, imports or aliases may
+    // become absolute zero, which an ARM64 branch reaches through a thunk.
+    let force_unresolved = opts.synthetics.force_unresolved && arm64;
+    let thunk_names: FxHashSet<&[u8]> = if force_unresolved {
+        imports.thunk_syms.iter().map(String::as_bytes).collect()
+    } else {
+        FxHashSet::default()
+    };
+    let unresolved = |name: &[u8]| {
+        !(symbols.defined.contains_key(name)
+            || symbols.alternate_by_source.contains_key(name)
+            || symbols.coff_weak_by_source.contains_key(name)
+            || symbols.common_place.contains_key(name)
+            || thunk_names.contains(name))
+    };
     let synthetics = synthetics::plan(
         objects,
         source_imports,
         opts.synthetics,
         &mut sections,
-        &imports,
-        &exports,
+        (&imports, &exports),
+        force_unresolved.then_some(&unresolved as &dyn Fn(&[u8]) -> bool),
     )?;
 
     let SectionPlan {
@@ -219,7 +236,9 @@ pub fn prepare_timed<'a>(
     let bald_pe_write_exports::ExportPlan {
         requests: export_requests,
         edata: edata_plan,
+        warnings: export_warnings,
     } = exports;
+    let warnings = [warnings, export_warnings].concat();
     let synthetics::SyntheticPlan {
         thunk_base,
         text_idx,

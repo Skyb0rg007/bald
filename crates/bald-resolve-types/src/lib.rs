@@ -194,6 +194,11 @@ pub struct Global<'link> {
     /// a TLS reference to a non-TLS definition, or the reverse, can be
     /// refused after resolution without revisiting any symbol table.
     pub tls: u8,
+    /// A weak definition of this name was lost with a discarded COMDAT
+    /// copy and no strong reference was seen. Only the losing file's own
+    /// live references are then refused (see `diagnose_live_undefined`);
+    /// other weak references bind to zero as in GNU ld and lld.
+    pub lost_weak_copy: bool,
 }
 
 /// An STT_TLS reference or definition was seen.
@@ -252,6 +257,7 @@ impl<'link> Global<'link> {
             undef_type: STT_NOTYPE,
             visibility: 0,
             tls: 0,
+            lost_weak_copy: false,
         }
     }
 
@@ -421,6 +427,25 @@ impl<'link> Resolution<'link> {
     /// Index form of `lookup`, for callers that key side tables by gidx.
     pub fn lookup_idx(&self, name: &[u8]) -> Option<GlobalId> {
         lookup_gidx(&self.shards, self.name_hash_keys, name)
+    }
+
+    /// The COMMON a chain of `--defsym` aliases starting at `name` ends at.
+    pub fn aliased_common(&self, mut name: &'link [u8]) -> Option<GlobalId> {
+        for _ in 0..self.linker_aliases.len() {
+            let &(_, target) = self
+                .linker_aliases
+                .iter()
+                .find(|(alias, _)| *alias == name)?;
+            let index = self.lookup_idx(target)?;
+            match self.globals[index.index()].def {
+                Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
+                    return Some(index);
+                }
+                Definition::LinkerDefined => name = target,
+                _ => return None,
+            }
+        }
+        None
     }
 }
 

@@ -192,11 +192,13 @@ impl<'link> Bin<'link> {
     /// section out: replayed at its final address, the body places its
     /// inputs afresh. The input section before `position` advances to past
     /// the insertion, so what follows it, a script's trailing `_etext = .`
-    /// included, lands after it.
-    pub fn insert_in_script(&mut self, output: OutputSectionId, position: u64, bytes: u64) {
+    /// included, lands after it. At the first input section, the bytes go
+    /// right before it. Whether the body makes the room, and with it the
+    /// section's size, which replaying the body gives.
+    pub fn insert_in_script(&mut self, output: OutputSectionId, position: u64, bytes: u64) -> bool {
         let plan = (self.script_plans.iter_mut()).find(|plan| plan.out_sec == output);
-        let Some(plan) = plan.filter(|_| bytes > 0) else {
-            return;
+        let Some(plan) = plan else {
+            return false;
         };
         let placements = &self.placements;
         let preceding = (plan.items.iter_mut())
@@ -213,6 +215,15 @@ impl<'link> Bin<'link> {
             .last();
         if let Some((offset, advance)) = preceding {
             *advance = (position - offset).max(*advance) + bytes;
+            true
+        } else if let Some(first) =
+            (plan.items.iter()).position(|item| matches!(item, ScriptItem::Input { .. }))
+        {
+            // Before the first input section: a BTI pad group for it.
+            plan.items.insert(first, ScriptItem::Advance(bytes));
+            true
+        } else {
+            false
         }
     }
 }

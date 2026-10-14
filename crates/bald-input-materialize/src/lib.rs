@@ -70,6 +70,7 @@ fn materialize_one<'link>(
                         name,
                         archive_name_len: u.archive_name_len,
                         rank: u.rank,
+                        read_until: u.rank.into(),
                         data,
                         syms: scan.symbols,
                         meta: scan.metadata,

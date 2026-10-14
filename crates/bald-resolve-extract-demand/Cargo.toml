@@ -1,0 +1,18 @@
+[package]
+name = "bald-resolve-extract-demand"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rayon.workspace = true
+rustc-hash.workspace = true
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-name = { path = "../bald-input-name" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

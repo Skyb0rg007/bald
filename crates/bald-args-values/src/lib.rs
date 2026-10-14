@@ -457,10 +457,13 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         "execute-only" | "norelro-nonalloc" => {
             bail!("-z {kw} is not implemented")
         }
-        // lld's: REL rather than RELA dynamic relocations, no PT_GNU_STACK,
-        // and a chosen tombstone for dead debug references. Each changes the
-        // image.
-        "rel" | "nognustack" => bail!("-z {kw} is not implemented"),
+        // lld's dynamic relocation format: bald writes the target's own,
+        // which the link checks this against once the target is known.
+        "rel" => z.flags.dynamic_rela = Some(false),
+        "rela" => z.flags.dynamic_rela = Some(true),
+        // lld's: no PT_GNU_STACK, and a chosen tombstone for dead debug
+        // references. Each changes the image.
+        "nognustack" => bail!("-z {kw} is not implemented"),
         s if s.starts_with("dead-reloc-in-nonalloc=") => bail!("-z {s} is not implemented"),
         s if s.starts_with("common-page-size=") => {
             let v = parse_u64(&s["common-page-size=".len()..])
@@ -636,7 +639,23 @@ pub fn parse_section_start(spec: &str) -> Result<(String, u64)> {
     let Some((name, addr)) = spec.split_once('=') else {
         bail!("--section-start expects NAME=ADDRESS, got `{spec}`");
     };
-    Ok((name.to_string(), parse_address(addr)?))
+    Ok((name.to_string(), parse_section_address(addr)?))
+}
+
+/// The address of `--section-start`, `-Ttext`/`-Tdata`/`-Tbss` and the
+/// `-T*-segment` options: hexadecimal whether or not it has a 0x prefix, as
+/// GNU ld (and lld and Mold, where they take these) read it.
+pub fn parse_section_address(text: &str) -> Result<u64> {
+    let trimmed = text.trim();
+    let hex = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    // `from_str_radix` would also take a sign.
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("cannot parse address `{text}`");
+    }
+    u64::from_str_radix(hex, 16).map_err(|_| anyhow::anyhow!("cannot parse address `{text}`"))
 }
 
 pub fn parse_memtag_mode(mode: &str) -> Result<MemtagMode> {

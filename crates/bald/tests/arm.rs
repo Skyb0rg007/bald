@@ -849,6 +849,58 @@ fn cortex_a8_erratum_branches_go_through_stubs_on_armv7a() {
 /// scan measures the same destination. Here the branch ends a page whose
 /// start holds the library's own `g`, so a direct branch would also be an
 /// erratum site the scan had missed.
+/// Under a linker script a Cortex-A8 stub group between two input sections
+/// keeps its room: replaying the script body put `.text.b` back on the
+/// stub, which overwrote `tail` and looped. The 20 MiB after them keeps the
+/// stub from waiting for the end of `.text`.
+#[test]
+fn cortex_a8_stubs_between_scripted_inputs_keep_their_room() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "a8s.s",
+        "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.section .text.a,\"ax\"\n\
+         \t.balign 4096\n\t.globl _start\n\t.type _start, %function\n\t.thumb_func\n\
+         _start:\n\tb.w 1f\n\t.org 0x800\n2:\tb.w tail\n\t.org 0xffa\n1:\tmov.w r1, #1\n\
+         \tb.w 2b\n\t.section .text.b,\"ax\"\n\t.globl tail\n\t.thumb_func\n\
+         tail:\tmovs r0, #42\n\tmovs r7, #1\n\tsvc #0\n\
+         \t.section .text.fill,\"ax\"\n\t.space 0x1400000\n",
+    );
+    t.write(
+        "a8s.ld",
+        "SECTIONS { . = 0x10000; .text : { *(.text.a) *(.text.b) *(.text.fill) } }\n",
+    );
+    t.tool("as", &["a8s.s", "-o", "a8s.o"]);
+    t.bald_ok(&[
+        "--no-fork",
+        "-static",
+        "-e",
+        "_start",
+        "-T",
+        "a8s.ld",
+        "-o",
+        "a8s",
+        "a8s.o",
+    ]);
+    let start = t.symbol("a8s", "_start").unwrap() & !1;
+    let code = t.view("objdump", &["-d"], "a8s");
+    let site = (code.lines())
+        .find(|line| {
+            line.trim_start()
+                .starts_with(&format!("{:x}:", start + 0xffe))
+        })
+        .unwrap();
+    assert!(!site.contains(&format!("{:x}", start + 0x800)), "{site}");
+    // `tail` keeps its own code: `movs r0, #42`.
+    let tail = t.symbol("a8s", "tail").unwrap() & !1;
+    let first = (code.lines())
+        .find(|line| line.trim_start().starts_with(&format!("{tail:x}:")))
+        .unwrap();
+    assert!(first.contains("202a"), "{first}");
+    assert_eq!(t.run("a8s", &[]).1, Some(42));
+}
+
 #[test]
 fn conditional_thumb_branches_to_preemptible_functions_use_the_plt() {
     let Some(t) = setup() else {
@@ -1682,6 +1734,105 @@ fn cortex_m_range_thunks_stay_in_thumb_state() {
     }
 }
 
+/// Build attributes merge as GNU ld merges them: ARMv7-M with ARMv6-M code
+/// is v7 (bald took the later-numbered v6S-M and gave v7-M code the slower
+/// v6-M thunks), and A-profile code does not link with M-profile code
+/// (bald took the first input's profile, and with it ARM-state thunks a
+/// Cortex-M cannot run).
+#[test]
+fn architecture_profiles_merge_or_conflict_as_in_gnu_ld() {
+    let dir = tempfile::tempdir().unwrap();
+    let far = "__attribute__((section(\".ramfunc\"),noinline)) int fast(int x){ return x*3; }\n";
+    let start = "int fast(int);\nint _start(void){ return fast(2); }\n";
+    let script = dir.path().join("l.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text 0x08000000 : { *(.text*) } .ramfunc 0x20000000 : { *(.ramfunc) } }\n",
+    )
+    .unwrap();
+    let script = script.to_str().unwrap();
+    let objects = ["thumbv7m", "thumbv6m", "armv7a"].map(|cpu| {
+        let (name, source) = if cpu == "thumbv7m" {
+            ("start", start)
+        } else {
+            ("far", far)
+        };
+        bare_object(dir.path(), cpu, name, source, false)
+    });
+    let [Some(caller), Some(v6m), Some(v7a)] = objects else {
+        return;
+    };
+    let (caller, v6m, v7a) = (caller.as_path(), v6m.as_path(), v7a.as_path());
+    for (name, inputs) in [("first", [caller, v6m]), ("last", [v6m, caller])] {
+        let image = dir.path().join(format!("{name}.elf"));
+        elf_tools::bald_ok(&image, &["-T", script], &inputs);
+        let start = sym_addr(&image, "_start") & !1;
+        let thunk = thumb_branch_target(start, &elf_tools::read_at_va(&image, start, 16));
+        // movw ip, #:lower16:fast, not v6-M's push {r0, r1}.
+        let code = elf_tools::read_at_va(&image, thunk, 2);
+        assert_eq!(code, [0x40, 0xf2], "{name}: thunk at {thunk:#x}");
+    }
+    for inputs in [[caller, v7a], [v7a, caller]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-T", script, "-o"])
+            .arg(dir.path().join("mixed.elf"))
+            .args(inputs)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "linked A and M code");
+        assert!(
+            stderr.contains("conflicting architecture profiles"),
+            "{stderr}"
+        );
+    }
+}
+
+/// A thunk group sits on a word of the image, not just of its section:
+/// a 2-aligned Thumb `.text` after a section of odd halfwords started at
+/// 0x08000002, and the ARMv6-M thunk's `ldr r0, [pc, #4]` read its literal
+/// from the wrong word. The section holding thunks is 8-aligned instead,
+/// as GNU ld aligns its stub sections, so `.text` starts at 0x08000008.
+#[test]
+fn thunks_are_word_aligned_in_the_image() {
+    if !elf_tools::available("clang") {
+        eprintln!("skipping: no clang");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let object = elf_tools::clang_object(
+        &dir.path().join("al.s"),
+        ".syntax unified\n.thumb\n\
+         .section .text.a,\"ax\"\n.p2align 1\n.globl afn\n.thumb_func\nafn:\n nop\n\
+         .section .text.start,\"ax\"\n.p2align 1\n.globl _start\n.type _start,%function\n\
+         .thumb_func\n_start:\n bl far\n nop\n\
+         .section .text.c,\"ax\"\n.p2align 1\n.globl far\n.type far,%function\n\
+         .thumb_func\nfar:\n bx lr\n",
+        &["--target=thumbv6m-none-eabi"],
+    );
+    let script = dir.path().join("al.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .a 0x08000000 : { *(.text.a) } .text : { *(.text.start) }\n\
+         .far 0x20000000 : { *(.text.c) } }\n",
+    )
+    .unwrap();
+    let image = dir.path().join("al.elf");
+    elf_tools::bald_ok(&image, &["-T", script.to_str().unwrap()], &[&object]);
+    let start = sym_addr(&image, "_start") & !1;
+    assert_eq!(start, 0x0800_0008);
+    let thunk = thumb_branch_target(start, &elf_tools::read_at_va(&image, start, 4));
+    assert_eq!(thunk % 4, 0, "{thunk:#x}");
+    // push {r0, r1}; ldr r0, [pc, #4]; str r0, [sp, #4]; pop {r0, pc}; far
+    let expected: Vec<u8> = [0xb403u16, 0x4801, 0x9001, 0xbd01]
+        .map(u16::to_le_bytes)
+        .concat()
+        .into_iter()
+        .chain(0x2000_0001u32.to_le_bytes())
+        .collect();
+    assert_eq!(elf_tools::read_at_va(&image, thunk, 12), expected);
+}
+
 /// Thunks after a script's last input section go before its trailing
 /// assignments, as GNU ld places its stubs: `_etext` ended ahead of them.
 /// And a group between two input sections moves the second along, where
@@ -1824,4 +1975,91 @@ fn an_unwind_table_of_another_name_is_completed() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!stderr.contains("several output sections"), "{stderr}");
     assert_searchable(&image, ".ARM", &["_start", "f1", "f2", "g", "r1", "r2"]);
+}
+
+/// ARM code with unwind tables, `_start` calling `far`, which calls `far2`,
+/// each in its own section, for a script to place.
+const UNWOUND_CALLS: &str = ".syntax unified\n.arm\n\
+    .section .text.start,\"ax\"\n.globl _start\n.type _start,%function\n_start:\n\
+    .fnstart\npush {r4, lr}\n.save {r4, lr}\nbl far\npop {r4, pc}\n.fnend\n\
+    .section .text.c,\"ax\"\n.globl far\n.type far,%function\nfar:\n\
+    .fnstart\npush {r4, r5, lr}\n.save {r4, r5, lr}\nbl far2\npop {r4, r5, pc}\n.fnend\n\
+    .section .text.d,\"ax\"\n.globl far2\n.type far2,%function\nfar2:\n\
+    .fnstart\npush {r4, r5, r6, r7, lr}\n.save {r4, r5, r6, r7, lr}\n\
+    pop {r4, r5, r6, r7, pc}\n.fnend\n\
+    .section .text.p,\"ax\"\n.globl __aeabi_unwind_cpp_pr0\n\
+    .type __aeabi_unwind_cpp_pr0,%function\n__aeabi_unwind_cpp_pr0:\n\
+    .fnstart\npush {r4, r5, r6, r7, r8, lr}\n.save {r4, r5, r6, r7, r8, lr}\n\
+    pop {r4, r5, r6, r7, r8, pc}\n.fnend\n";
+
+/// Link [`UNWOUND_CALLS`] with each of `scripts`, which name the unwind
+/// table `name` and bracket it with `__exidx_start` and `__exidx_end`, and
+/// check the table as libgcc's bare-metal `__gnu_Unwind_Find_exidx` reads
+/// it: every entry, the added CANTUNWIND after `far2` included, lies
+/// between the two symbols.
+fn assert_bracketed_tables(test: &str, scripts: &[(&str, &str)]) {
+    if !elf_tools::available("clang") {
+        eprintln!("skipping: no clang");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let object = elf_tools::clang_object(
+        &dir.path().join(format!("{test}.s")),
+        UNWOUND_CALLS,
+        &["--target=armv7a-none-eabi"],
+    );
+    for (i, (name, script)) in scripts.iter().enumerate() {
+        let path = dir.path().join(format!("{test}{i}.ld"));
+        std::fs::write(&path, script).unwrap();
+        let image = dir.path().join(format!("{test}{i}.elf"));
+        elf_tools::bald_ok(&image, &["-T", path.to_str().unwrap()], &[&object]);
+        assert_searchable(&image, name, &["_start", "far", "far2"]);
+        let entries = exidx_entries(&image, name);
+        let terminator = sym_addr(&image, "far2") + 8;
+        assert!(
+            entries.contains(&(terminator, true)),
+            "{script}: no CANTUNWIND at {terminator:#x}: {entries:#x?}"
+        );
+        let (start, end) = (
+            sym_addr(&image, "__exidx_start"),
+            sym_addr(&image, "__exidx_end"),
+        );
+        assert_eq!(end - start, entries.len() as u64 * 8, "{script}");
+    }
+}
+
+/// A script placing the unwind table, `.ARM.exidx : { *(.ARM.exidx*) }` or
+/// STM32's `.ARM`, gets the entries the link adds, as from GNU ld and
+/// ld.lld: replaying the script body shrank the table back to its inputs'
+/// entries, and the link failed with "internal error: .ARM.exidx outgrew
+/// its reservation".
+#[test]
+fn a_scripted_unwind_table_keeps_room_for_added_entries() {
+    let text =
+        "SECTIONS { .text 0x08000000 : { *(.text.start) *(.text.p) *(.text.c) *(.text.d) }\n";
+    let bracket = "{ __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; }";
+    assert_bracketed_tables(
+        "added",
+        &[
+            (".ARM.exidx", &format!("{text}.ARM.exidx : {bracket} }}\n")),
+            (".ARM", &format!("{text}.ARM : {bracket} }}\n")),
+        ],
+    );
+}
+
+/// A thunk's CANTUNWIND entry lies before what a script assigns after the
+/// unwind table, as in GNU ld and ld.lld: the table grew past
+/// `__exidx_end`, so libgcc's bare-metal unwinder, which searches
+/// [`__exidx_start`, `__exidx_end`), missed its last entry.
+#[test]
+fn a_thunks_unwind_entry_lies_within_the_scripts_bounds() {
+    assert_bracketed_tables(
+        "thunk",
+        &[(
+            ".ARM",
+            "SECTIONS { .text 0x08000000 : { *(.text.start) *(.text.p) }\n\
+             .ARM : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; }\n\
+             .far 0x0a000000 : { *(.text.c) *(.text.d) } }\n",
+        )],
+    );
 }

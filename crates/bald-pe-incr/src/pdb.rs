@@ -5,7 +5,7 @@ use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
 use bald_pe_incr_place::place::Layout;
 use bald_pe_incr_state::state::State;
-use bald_pe_incr_tables::headers::{DIRECTORY_DEBUG, Headers};
+use bald_pe_incr_tables::headers::Headers;
 use bald_pe_write_plan::{Def, OutSec, Placement};
 use bald_pe_write_types::OutputSectionId;
 
@@ -16,18 +16,6 @@ pub struct PdbWrites {
     pub states: Vec<(usize, Vec<u8>)>,
     /// Writes to the use-count tables: at offsets, and new lengths.
     pub uses: Option<[bald_pdb_uses::uses::FileWrites; 2]>,
-}
-
-/// The file offset of the image's CodeView GUID (in its RSDS record).
-fn guid_offset(image: &[u8], headers: &Headers) -> Option<usize> {
-    let (rva, size) = headers.directory(image, DIRECTORY_DEBUG)?;
-    let base = headers.file_offset(u64::from(rva))? as usize;
-    (0..size as usize / 28).find_map(|i| {
-        let entry = image.get(base + i * 28..base + i * 28 + 28)?;
-        let kind = u32::from_le_bytes(entry[12..16].try_into().ok()?);
-        let at = u32::from_le_bytes(entry[24..28].try_into().ok()?) as usize;
-        (kind == 2 && image.get(at..at + 4)? == b"RSDS").then_some(at + 4)
-    })
 }
 
 #[expect(clippy::too_many_arguments)]
@@ -44,7 +32,8 @@ pub fn update(
     phase: &mut dyn FnMut(&str),
 ) -> Result<PdbWrites, String> {
     let pdb = pdb_input.bytes;
-    let guid_at = guid_offset(image.base(), headers).ok_or("the image has no CodeView record")?;
+    let guid_at = bald_pe_incr_directories::guid::offset(image.base(), headers)
+        .ok_or("the image has no CodeView record")?;
     let old_guid: [u8; 16] = image.base()[guid_at..guid_at + 16].try_into().unwrap();
     let reader = bald_pe_pdb::PatchReader::new(pdb).ok_or("the PDB is unreadable")?;
     let pdb_guid = reader.guid_offset().ok_or("the PDB is unreadable")?;
@@ -190,7 +179,11 @@ pub fn update(
     for (index, _) in objects {
         guid_input.extend_from_slice(&state.objects[*index].digest);
     }
-    let guid = twox_hash::XxHash3_128::oneshot(&guid_input).to_le_bytes();
+    let guid = if pdb_input.fixed_guid {
+        old_guid
+    } else {
+        twox_hash::XxHash3_128::oneshot(&guid_input).to_le_bytes()
+    };
     // Names the changed objects stopped defining lose their public symbols.
     let retire = |name: &[u8]| retired.contains(&bald_pe_incr_state::state::name_key(name));
     let retire = (!retired.is_empty()).then_some(&retire as bald_pdb_globals::globals::Retired<'_>);

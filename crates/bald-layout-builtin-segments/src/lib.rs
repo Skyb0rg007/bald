@@ -416,9 +416,16 @@ pub fn headers_apart(
     else {
         return false;
     };
+    // Only sections the image maps count: a --section-start naming none of
+    // them places nothing, as in GNU ld.
+    let mapped = |n: &str| {
+        (segments.iter())
+            .flat_map(|seg| &order[seg.first..=seg.last])
+            .any(|o| outsecs[o.index()].name.as_ref() == n.as_bytes())
+    };
     segments[index].flags & PF_X != 0
         && addr & !(page - 1) >= page
-        && section_start.iter().all(|&(_, other)| other >= addr)
+        && (section_start.iter()).all(|(n, other)| *other >= addr || !mapped(n))
 }
 
 /// The segment after the first that a `--section-start` below the image

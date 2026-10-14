@@ -3,6 +3,7 @@
 use crate::symbols::{ImportAddresses, Symbols};
 use anyhow::{Result, bail};
 use bald_coff::CoffObject;
+use bald_coff_archive::{IMPORT_TYPE_CODE, ShortImport};
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::{RelocTargetContext, resolve_target};
@@ -14,19 +15,22 @@ use rustc_hash::FxHashSet;
 /// as absolute zero, as lld-link does. An lld-link-style link (`lld_link`)
 /// checks the COMDATs /OPT:REF collected as well: lld-link resolves symbols
 /// before it collects anything, so what such a COMDAT refers to must be
-/// defined too, there or in another collected COMDAT.
+/// defined too, there or in another collected COMDAT, or imported from
+/// `library_imports` (which a collected COMDAT's reference alone gives no
+/// import entry). Call it once every linker-defined symbol is defined.
 pub fn report<'a>(
     objects: &'a [CoffObject<'a>],
     prepared: &Prepared<'a>,
     symbols: &mut Symbols<'a>,
-    imports: &ImportAddresses,
+    (imports, library_imports): (&ImportAddresses, &[ShortImport]),
     (force, lld_link): (bool, bool),
     warnings: &mut Vec<String>,
 ) -> Result<()> {
     if !force && !lld_link {
         return Ok(());
     }
-    for (name, object) in unresolved(objects, prepared, symbols, imports, (force, lld_link)) {
+    let scan = (force, lld_link);
+    for (name, object) in unresolved(objects, prepared, symbols, (imports, library_imports), scan) {
         let message = format!(
             "undefined symbol `{}` referenced by {}",
             String::from_utf8_lossy(name),
@@ -47,11 +51,32 @@ fn unresolved<'a>(
     objects: &'a [CoffObject<'a>],
     prepared: &Prepared<'a>,
     symbols: &Symbols<'a>,
-    imports: &ImportAddresses,
+    (imports, library_imports): (&ImportAddresses, &[ShortImport]),
     (live, collected): (bool, bool),
 ) -> Vec<(&'a [u8], usize)> {
     let mut seen = FxHashSet::default();
     let mut missing = Vec::new();
+    // A collected COMDAT's import references selected no import entry, but
+    // resolve as the live ones would: through every import an import library
+    // offers (at an address of no consequence, as the section is dropped).
+    let collected_imports = std::cell::OnceCell::new();
+    let collected_imports = || {
+        collected_imports.get_or_init(|| {
+            let mut slots = imports.slots.clone();
+            let mut thunks = imports.thunks.clone();
+            for import in library_imports {
+                slots.entry(import.name.clone()).or_insert(0);
+                if import.import_type == IMPORT_TYPE_CODE {
+                    thunks.entry(import.name.clone()).or_insert(0);
+                }
+            }
+            ImportAddresses {
+                idata_rva: imports.idata_rva,
+                slots,
+                thunks,
+            }
+        })
+    };
     let collected_names: FxHashSet<&[u8]> = (objects.iter().enumerate())
         .filter(|_| collected)
         .flat_map(|(object_index, object)| {
@@ -67,16 +92,6 @@ fn unresolved<'a>(
         })
         .collect();
     for (object_index, object) in objects.iter().enumerate() {
-        let context = RelocTargetContext {
-            absolutes: &symbols.absolutes,
-            definitions: &symbols.definitions,
-            alternate_names: &prepared.alternate_by_source,
-            coff_weak: &prepared.coff_weak_by_source,
-            local_rvas: &symbols.local_rvas[object_index],
-            placements: &prepared.placements[object_index],
-            import_slot_rvas: &imports.slots,
-            thunk_rvas: &imports.thunks,
-        };
         for (section, placement) in prepared.placements[object_index].iter().enumerate() {
             let scanned = if placement.dropped {
                 collected && placement.collected
@@ -86,6 +101,21 @@ fn unresolved<'a>(
             if !scanned {
                 continue;
             }
+            let imports = if placement.dropped {
+                collected_imports()
+            } else {
+                imports
+            };
+            let context = RelocTargetContext {
+                absolutes: &symbols.absolutes,
+                definitions: &symbols.definitions,
+                alternate_names: &prepared.alternate_by_source,
+                coff_weak: &prepared.coff_weak_by_source,
+                local_rvas: &symbols.local_rvas[object_index],
+                placements: &prepared.placements[object_index],
+                import_slot_rvas: &imports.slots,
+                thunk_rvas: &imports.thunks,
+            };
             for reloc in object.relocs(section) {
                 let Some(symbol) = object.symbols.get(reloc.symbol.index()) else {
                     continue;

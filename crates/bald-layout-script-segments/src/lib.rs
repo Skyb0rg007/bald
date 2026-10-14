@@ -7,19 +7,24 @@
 //! `-z separate-code` or a writable section follows read-only ones.
 
 use anyhow::Result;
-use bald_elf_types::{PF_R, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
+use bald_elf_types::{PF_R, PT_LOAD, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
-use bald_layout_script_output::congruent;
+use bald_layout_script_output::{congruent, phdr_members};
+use bald_script_sections::Sections;
 
 /// How a script's image maps to segments: the page size, and whether code
 /// gets segments of its own (`-z separate-code`).
 #[derive(Clone, Copy)]
-pub struct SegmentPolicy {
+pub struct SegmentPolicy<'a> {
     pub page: u64,
     pub separate_code: bool,
     /// The headers must be loaded (the image has a PT_PHDR).
     pub load_headers: bool,
+    /// The script, whose `PHDRS` LOADs, when it declares them, are the
+    /// segments: their sections go in the file by load address, as ld
+    /// lays out a segment (offset = p_offset + lma - p_paddr).
+    pub script: &'a Sections,
 }
 
 fn is_tbss(o: &OutputSection) -> bool {
@@ -34,7 +39,7 @@ pub fn layout(
     order: &[OutputSectionId],
     headers_size: u64,
     base: u64,
-    policy: SegmentPolicy,
+    policy: SegmentPolicy<'_>,
 ) -> Result<(Vec<Segment>, u64, u64)> {
     let page = policy.page;
     if !page.is_power_of_two() {
@@ -113,10 +118,15 @@ pub fn layout(
             group.push((position, s));
         }
     }
+    let declared = !policy.script.phdrs().is_empty();
+    if declared {
+        groups = declared_groups(outsecs, order, policy.script)?;
+    }
     // No segment for a lone `.tbss` at the end.
-    if groups
-        .last()
-        .is_some_and(|g| g.len() == 1 && is_tbss(&outsecs[g[0].1]))
+    if !declared
+        && groups
+            .last()
+            .is_some_and(|g| g.len() == 1 && is_tbss(&outsecs[g[0].1]))
     {
         groups.pop();
     }
@@ -130,7 +140,11 @@ pub fn layout(
     // address 0; under -z separate-code, with code first, they get a
     // segment of their own instead, a page lower when they would otherwise
     // share the code's page — ld's layout.
-    let first = sections.first().map(|&(_, s)| &outsecs[s]);
+    let first = if declared {
+        groups.first().map(|g| &outsecs[g[0].1])
+    } else {
+        sections.first().map(|&(_, s)| &outsecs[s])
+    };
     let mut headers_in_first = first.is_some_and(|o| {
         o.lma & (page - 1) >= headers_size
             || (policy.load_headers && o.lma >= headers_size && o.addr >= headers_size)
@@ -192,12 +206,21 @@ pub fn layout(
             segment.first = segment.first.min(position);
             segment.last = segment.last.max(position);
             segment.flags |= o.perm();
-            let section_offset = segment.offset + (o.addr - segment.vaddr);
+            let section_offset = if declared {
+                (segment.offset + o.lma).wrapping_sub(segment.paddr)
+            } else {
+                segment.offset + (o.addr - segment.vaddr)
+            };
             if o.is_nobits() {
                 o.offset = offset;
             } else {
                 o.offset = section_offset;
-                segment.filesz = section_offset + o.size - segment.offset;
+                let filesz = section_offset + o.size - segment.offset;
+                segment.filesz = if declared {
+                    segment.filesz.max(filesz)
+                } else {
+                    filesz
+                };
                 offset = offset.max(section_offset + o.size);
             }
             // `.tbss` takes no room in the segment, not even its address.
@@ -222,4 +245,37 @@ pub fn layout(
         }
     }
     Ok((segments, offset, image_end))
+}
+
+/// The sections of each `PHDRS` LOAD, in declaration order, each by load
+/// address: ld gives a declared segment its sections whatever their
+/// addresses, where the built-in mapping splits at a page skipped or a
+/// changed address-to-load-address difference. A section in two LOADs
+/// goes in the first.
+fn declared_groups(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    script: &Sections,
+) -> Result<Vec<Vec<(usize, usize)>>> {
+    let members = phdr_members(script, outsecs, order)?;
+    let mut position = vec![usize::MAX; outsecs.len()];
+    for (at, o) in order.iter().enumerate() {
+        position[o.index()] = at;
+    }
+    let mut taken = vec![false; outsecs.len()];
+    let mut groups = Vec::new();
+    for (decl, members) in script.phdrs().iter().zip(members) {
+        if decl.p_type != PT_LOAD {
+            continue;
+        }
+        let mut group: Vec<(usize, usize)> = (members.into_iter())
+            .filter(|&s| !std::mem::replace(&mut taken[s], true))
+            .map(|s| (position[s], s))
+            .collect();
+        group.sort_by_key(|&(at, s)| (outsecs[s].lma, at));
+        if !group.is_empty() {
+            groups.push(group);
+        }
+    }
+    Ok(groups)
 }

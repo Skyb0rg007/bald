@@ -47,11 +47,12 @@ fn source(kind: &str, words: usize, value: u32, tag: u32) -> String {
 fn link(binary: &Path, objects: &[PathBuf], output: &Path, bald: bool) -> Command {
     let mut cmd = Command::new(binary);
     if bald {
-        cmd.args(["--no-fork", "-shared", "-o"]).arg(output);
-    } else {
-        cmd.args(["/dll", "/noentry"])
-            .arg(format!("/out:{}", output.display()));
+        cmd.arg("--no-fork");
     }
+    // Spell Bald's link as the lld-link reference's: a GNU option would make
+    // it a MinGW link, which merges SAME_SIZE with ANY as lld's MinGW mode.
+    cmd.args(["/dll", "/noentry"])
+        .arg(format!("/out:{}", output.display()));
     cmd.args(["/nodefaultlib", "/export:group", "/export:tag"]);
     cmd.args(objects);
     cmd
@@ -74,6 +75,9 @@ fn native_lto_comdat_rules_match_emitted_coff() {
     let session = Session::open(&lib).unwrap();
     let installed = root.path().join(bald.file_name().unwrap());
     std::fs::copy(bald, &installed).unwrap();
+    // A static-PIE bald runs LTO plugins in the dynamic host beside it.
+    let host = Path::new(env!("CARGO_BIN_EXE_bald-dynamic"));
+    std::fs::copy(host, root.path().join(host.file_name().unwrap())).unwrap();
     std::fs::copy(&helper, root.path().join(HELPER_FILE_NAME)).unwrap();
     // A bald link of `objects` with the libLTO and helper under test.
     let lto_link = |objects: &[PathBuf], output: &Path| {
@@ -187,7 +191,11 @@ fn native_lto_comdat_rules_match_emitted_coff() {
                 winner.is_some(),
                 "native reference {case} {modes:?}: {expected:?}"
             );
-            for (label, objects) in [("generated", &generated), ("bitcode", &bitcode)] {
+            for (label, objects) in [
+                ("generated", &generated),
+                ("bitcode", &bitcode),
+                ("native", &native),
+            ] {
                 if label == "generated" && winner.is_none() {
                     continue;
                 }

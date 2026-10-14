@@ -41,6 +41,7 @@ pub fn finish<'link>(
     let map_files = request.map_files();
     let LinkRequest {
         output,
+        output_name: name,
         output_transaction,
         entry: requested_entry,
         shared: dll,
@@ -80,7 +81,7 @@ pub fn finish<'link>(
     directives::excluded_symbols(&objects, &mut excluded_symbols);
     // The import library's DLL name: a `LIBRARY` or `NAME`'s, or the
     // output's. lld-link's export directory names the output regardless.
-    let output_name = output.file_name().map(|name| name.to_string_lossy());
+    let output_name = name.file_name().map(|name| name.to_string_lossy());
     let output_name = output_name.map_or_else(|| "a.dll".to_string(), |name| name.into_owned());
     let import_name = module_definition
         .as_ref()
@@ -360,7 +361,7 @@ pub fn finish<'link>(
         );
         opts.image_base = image_base;
     } else if dll && pe_args.auto_image_base && !pe_args.lld_link {
-        opts.image_base = auto_image_base(&output.to_string_lossy(), i386);
+        opts.image_base = auto_image_base(&name.to_string_lossy(), i386);
     } else if dll {
         // The DLL defaults of lld-link and GNU ld; EXEs keep 0x140000000,
         // or 0x400000 for i386.
@@ -462,7 +463,7 @@ pub fn finish<'link>(
         )
         .with_context(|| format!("cannot create {}", path.display()))?;
     }
-    if let Some(path) = bald_pe_driver_types::manifest_path(pe_args, output) {
+    if let Some(path) = bald_pe_driver_types::manifest_path(pe_args, name) {
         let manifest = resources::default_manifest(&objects, pe_args)?;
         bald_output_io::write_artifact(&path, manifest.as_bytes(), output_transaction)
             .with_context(|| format!("cannot create manifest {}", path.display()))?;

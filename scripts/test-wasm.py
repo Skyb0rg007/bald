@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 import shutil
 import shlex
+import struct
 import subprocess
 import sys
 import tempfile
@@ -605,16 +606,18 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                     self.assertEqual(self.execute(out,'[e.read_value(),Number(e.address())]',imports),[42,4096])
 
     def test_pie_loader_owned_bounds_and_lto(self):
+        # A PIE imports the bounds wasm-ld leaves to the loader. (Current
+        # wasm-ld defines __wasm_first_page_end in a PIE itself.)
         for lto in [[],['-flto']]:
             obj=self.obj('bounds','''
-                extern char __heap_base[],__stack_low[],__stack_high[],__wasm_first_page_end[];
-                int result(void){return (__stack_high-__stack_low)+((unsigned long)__heap_base==131072 && (unsigned long)__wasm_first_page_end==65536);}
+                extern char __heap_base[],__stack_low[],__stack_high[];
+                int result(void){return (__stack_high-__stack_low)+((unsigned long)__heap_base==131072);}
             ''','-fPIC',*lto)
             for inputs in [[obj],[self.partial([obj])]]:
                 out=self.link(inputs,'--pie',IMPORT_DYNAMIC,'--import-memory','--export=result','--export=__wasm_call_ctors',
                     '--stack-first','-z','stack-size=65536','--initial-memory=262144')
                 self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]',
-                    '{__heap_base:131072,__stack_low:65536,__stack_high:65577,__wasm_first_page_end:65536}'),[42,42])
+                    '{__heap_base:131072,__stack_low:65536,__stack_high:65577}'),[42,42])
 
     def test_pie_rejects_incompatible_output_modes(self):
         obj=self.obj('pie_bad','int result(void){return 42;}','-fPIC')
@@ -770,21 +773,50 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             self.assertEqual(table_alignment,0)
             self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[42,42])
 
-    def test_export_all_exports_what_wasm_ld_18_defines(self):
-        # wasm-ld 18's --export-all exports __wasm_call_ctors, the table it
-        # defines and the non-PIC __memory_base and __table_base, but has no
-        # __wasm_first_page_end; a PIE exports __data_end and
-        # __wasm_apply_global_relocs too, a shared library neither.
+    def test_rodata_bounds_cover_read_only_data(self):
+        # As in current wasm-ld, __rodata_start and __rodata_end bound the
+        # .rodata segments, constants and strings but not writable data, and
+        # are both 0 without any; a shared library does not define them.
+        bounds = 'extern const char __rodata_start, __rodata_end; ' \
+                 'unsigned long start(void){return (unsigned long)&__rodata_start;} ' \
+                 'unsigned long end(void){return (unsigned long)&__rodata_end;} '
+        full = self.obj('rodata_full', bounds + 'const int table[5]={1,2,3,4,5}; int data=3; const char *s="hello";'
+                        'const int *t(void){return table;} int *d(void){return &data;} const char *str(void){return s;}')
+        other = self.obj('rodata_other', 'const short other[3]={7,8,9}; const short *o(void){return other;}')
+        empty = self.obj('rodata_empty', bounds + 'int data=3; int *d(void){return &data;}')
+        exports = ['--export=start', '--export=end', '--export=d']
+        for flags in [[], ['--no-merge-data-segments'], ['--no-stack-first']]:
+            for linker in [BINARY, LLD]:
+                out = self.link([full, other], *exports, '--export=t', '--export=str', '--export=o', *flags, linker=linker)
+                start, end, *inside, outside = self.execute(out, '[e.start(), e.end(), e.t(), e.str(), e.o(), e.d()]')
+                self.assertLess(start, end, (flags, linker))
+                for address in inside:
+                    self.assertTrue(start <= address < end, (flags, linker, address))
+                self.assertFalse(start <= outside < end, (flags, linker))
+                out = self.link([empty], *exports, *flags, linker=linker)
+                self.assertEqual(self.execute(out, '[e.start(), e.end()]'), [0, 0], (flags, linker))
+        shared = self.obj('rodata_shared', bounds, '-fPIC')
+        for linker in [BINARY, LLD]:
+            p = run(linker, '--no-entry', '--shared', '--export=start', '--export=end', shared, '-o', self.dir/'rodata.wasm', ok=False)
+            self.assertIn('undefined symbol: __rodata_start', p.stderr, linker)
+
+    def test_export_all_exports_what_wasm_ld_defines(self):
+        # --export-all exports what current wasm-ld defines: __wasm_call_ctors,
+        # __dso_handle, __wasm_first_page_end and an immutable __tls_base
+        # everywhere; for non-PIC output also the table it defines, the stack
+        # pointer and __memory_base and __table_base; a PIE exports __data_end,
+        # the __rodata_* bounds and __wasm_apply_global_relocs too, a shared
+        # library none of them.
         src='int counter=3; static int helper(int x){return x*2;} int (*fptr)(int)=helper; extern int ext_data; int ext_fn(int); int get(void){return counter+fptr(counter);} int call_ext(int x){return ext_fn(x)+ext_data;}'
         plain=self.obj('export_all_plain',src)
         pic=self.obj('export_all_pic',src,'-fPIC','-fvisibility=default')
         js='console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))).map(e=>e.name+":"+e.kind).sort()))'
-        common=['__wasm_call_ctors:function','__dso_handle:global']
+        common=['__wasm_call_ctors:function','__dso_handle:global','__wasm_first_page_end:global','__tls_base:global']
         for obj,flags,present,absent in [
-            (plain,[],common+['__indirect_function_table:table','__memory_base:global','__table_base:global'],['__wasm_first_page_end:global']),
+            (plain,[],common+['__indirect_function_table:table','__memory_base:global','__table_base:global','__stack_pointer:global','__rodata_end:global'],[]),
             (plain,['--import-table'],common+['__memory_base:global','__table_base:global'],['__indirect_function_table:table']),
-            (pic,['--pie'],common+['__data_end:global','__wasm_apply_global_relocs:function'],['__memory_base:global','__wasm_first_page_end:global']),
-            (pic,['--shared'],common,['__data_end:global','__memory_base:global','__wasm_first_page_end:global']),
+            (pic,['--pie'],common+['__data_end:global','__rodata_start:global','__wasm_apply_global_relocs:function'],['__memory_base:global','__stack_pointer:global']),
+            (pic,['--shared'],common,['__data_end:global','__rodata_start:global','__memory_base:global']),
         ]:
             names={}
             for linker in [BINARY,LLD]:
@@ -792,7 +824,8 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                 names[linker]=json.loads(run(NODE,'-e',js,out).stdout)
             for name in present:self.assertIn(name,names[BINARY],flags)
             for name in absent:self.assertNotIn(name,names[BINARY],flags)
-            if LLD_MAJOR==18:self.assertEqual(names[BINARY],names[LLD],flags)
+            pending=lambda names:[n for n in names if not n.startswith('__wasm_apply_data_relocs')]
+            self.assertEqual(pending(names[BINARY]),pending(names[LLD]),flags)
 
     def test_shared_table_leaves_out_functions_the_loader_serves(self):
         # A called function whose address comes from a GOT.func import needs
@@ -1654,7 +1687,7 @@ helper:
         output += section(0, bytes([7])+b'linking'+bytes([2, 8, 1, 0, 5, 5, 1, 1])+b'x'+bytes([2, 4]))
         obj.write_bytes(output)
         for inputs in [[obj], [self.partial([obj])]]:
-            out = self.link(inputs, '--gc-sections', '--global-base=1024')
+            out = self.link(inputs, '--gc-sections', '--no-stack-first', '--global-base=1024')
             self.assertEqual(self.execute(out, 'new DataView(e.memory.buffer).getUint32(1024,true)'), 0x12345678)
 
     def test_imported_memory_bss_fill(self):
@@ -1799,6 +1832,32 @@ helper:
                                 '--allow-undefined', linker=linker)
                 self.assertEqual(self.execute(out, '(e.__wasm_call_ctors(), [e.result(), calls])', imports),
                                  expected, (linker, flags))
+
+    def test_local_no_strip_does_not_make_archive_member_live(self):
+        # wasm-ld roots only global NO_STRIP symbols, so a member extracted
+        # for dead code keeps neither its constructors nor a local `used`
+        # static. bald keeps that static only once the member is live.
+        lib = self.obj('used_lib', 'int dead_fn(void); int lib_func(void) { return 1; } '
+                       'int unused_lib_func(void) { return dead_fn(); }')
+        member = self.obj('used_member', 'extern void hook(int); int dead_fn(void) { return 2; } '
+                          '__attribute__((used)) static int keepme[4] = {0x5eed1, 0x5eed2, 0x5eed3, 0x5eed4}; '
+                          '__attribute__((constructor)) static void init(void) { hook(40); }')
+        archive = self.dir / 'libused.a'
+        run(AR, 'rcs', archive, lib, member)
+        imports = '(()=>{globalThis.calls=[];return {env:{hook:v=>calls.push(v)}}})()'
+        keepme = struct.pack('<4I', 0x5eed1, 0x5eed2, 0x5eed3, 0x5eed4)
+        for source, expected in [
+                ('int lib_func(void); int result(void) { return lib_func(); }', [1, []]),
+                ('int lib_func(void), dead_fn(void); int result(void) { return lib_func() + dead_fn(); }',
+                 [3, [40]])]:
+            main = self.obj('used_main', source)
+            for linker in (BINARY, LLD):
+                out = self.link([main, archive], '--export=result', '--export=__wasm_call_ctors',
+                                '--allow-undefined', linker=linker)
+                self.assertEqual(self.execute(out, '(e.__wasm_call_ctors(), [e.result(), calls])', imports),
+                                 expected, linker)
+                if expected[1] == [] or linker == BINARY:
+                    self.assertEqual(keepme in out.read_bytes(), expected[1] != [], linker)
 
     def test_undefined_option_extracts_without_rooting(self):
         # As in wasm-ld, -u NAME extracts the archive member that defines
@@ -2060,11 +2119,14 @@ helper:
         obj = self.obj('memory_layout', 'int value = 5; int result(void) { return value; }')
         for flags in [['--initial-heap=1000'], ['--initial-heap=4294967296'],
                       ['--initial-heap=65536', '--max-memory=131072'],
+                      ['--initial-heap=4294967296', '--export=__heap_base'],
                       ['--initial-memory=1000'], ['--initial-memory=65536'],
+                      ['--initial-memory=65536', '--export=__heap_base'],
                       ['--initial-memory=8589934592'], ['--max-memory=1000'],
                       ['--max-memory=65536'], ['--max-memory=8589934592'],
                       ['--initial-memory=196608', '--max-memory=131072'],
-                      ['--global-base=2000', '--stack-first'], ['-z', 'stack-size=100']]:
+                      ['--global-base=2000', '--stack-first'], ['--global-base=2000'],
+                      ['-z', 'stack-size=100']]:
             first = {}
             for linker in (BINARY, LLD):
                 p = run(linker, '--no-entry', '--export=result', *flags, obj, '-o', self.dir/'layout.wasm', ok=False)
@@ -2085,13 +2147,14 @@ helper:
             pic = self.obj('memory_layout_pic', 'int value = 5; int result(void) { return value; }', *input_flags)
             for linker in (BINARY, LLD):
                 p = run(linker, mode, '--no-entry', '--initial-heap=1000', pic, '-o', self.dir/'layout.wasm', ok=False)
-                self.assertIn('initial heap must be 65536-byte aligned', p.stderr, (mode, linker))
+                self.assertIn('initial heap must be aligned to the page size (65536 bytes)', p.stderr, (mode, linker))
 
     def test_zero_global_base_is_the_default(self):
-        # wasm-ld treats --global-base=0 as unset: data starts at 1024, or
-        # after the stack with --stack-first.
+        # wasm-ld treats --global-base=0 as unset: data starts after the
+        # stack, which comes first by default, or at 1024 with --no-stack-first.
         obj = self.obj('zero_global_base', 'int x = 5; int *address(void) { return &x; }')
-        for flags, expected in [(['--global-base=0'], 1024),
+        for flags, expected in [([], 65536), (['--global-base=0'], 65536),
+                                (['--global-base=0', '--no-stack-first'], 1024),
                                 (['--global-base=0', '--stack-first'], 65536)]:
             self.compare([obj], ['--export=address', *flags], 'e.address()', expected)
 
@@ -3910,7 +3973,7 @@ x:
             for first in [0,1]:
                 inputs = [objects[first],objects[1-first]]
                 expected = {}
-                end = 1024
+                end = 65536 # after the stack, which comes first
                 for name in orders[first]:
                     size = max(specs[0][name][0],specs[1][name][0])
                     alignment = 1 << max(specs[0][name][1],specs[1][name][1])
@@ -3921,7 +3984,7 @@ x:
                 for stage in [inputs,[self.partial(inputs)]]:
                     out = self.link(stage,'--export-all')
                     self.assertEqual(self.execute(out,expression),[expected[name] for name in names]+[end])
-                    self.assertTrue(self.execute(out,'new Uint8Array(e.memory.buffer,1024,e.__data_end.value-1024).every(x=>x===0)'))
+                    self.assertTrue(self.execute(out,'new Uint8Array(e.memory.buffer,65536,e.__data_end.value-65536).every(x=>x===0)'))
 
     def test_common_and_absolute_symbols(self):
         def symbol_object(filename, flags, payload):
@@ -4387,23 +4450,24 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
         flags = ['--export=data_address', '--export=stack_low', '--export=stack_high',
                  '-z', 'stack-size=32768']
         expression = '[e.data_address(), e.stack_low(), e.stack_high()]'
-        # The negative spelling is newer than the minimum supported LLVM.
-        # Compare Bald's layouts and bytes to the two existing positive/default
-        # modes without requiring that spelling from the reference linker.
+        # As in current wasm-ld, the stack comes first unless --no-stack-first
+        # says otherwise, and the last of the two spellings wins.
         for stack_first, variants in [
+            (True, [[], ['--stack-first'], ['--no-stack-first', '--stack-first']]),
             (False, [['--no-stack-first'], ['--stack-first', '--no-stack-first']]),
-            (True, [['--no-stack-first', '--stack-first']]),
         ]:
-            baseline = self.link([a], *flags, *(['--stack-first'] if stack_first else []))
-            expected_bytes = baseline.read_bytes()
-            expected = self.execute(baseline, expression)
+            reference = self.link([a], *flags, *variants[0], linker=LLD)
+            expected = self.execute(reference, expression)
             self.assertEqual(expected[2] - expected[1], 32768)
             self.assertEqual(expected[0] >= expected[2], stack_first)
+            expected_bytes = None
             for variant in variants:
                 with self.subTest(flags=variant):
                     out = self.link([a], *flags, *variant)
-                    self.assertEqual(out.read_bytes(), expected_bytes)
                     self.assertEqual(self.execute(out, expression), expected)
+                    if expected_bytes is None:
+                        expected_bytes = out.read_bytes()
+                    self.assertEqual(out.read_bytes(), expected_bytes)
 
     def test_command_destructor_wrapper(self):
         a = self.obj('a', 'volatile int x; void __wasm_call_dtors(void) { x+=21; } int result(int n) { return x+n; }')
@@ -4462,6 +4526,24 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                 self.assertEqual(seen[0] is None, obj == leaf and option == '--export')
                 if seen[0] is not None:
                     self.assertIn('__stack_pointer:global', seen[0])
+
+    def test_export_dynamic_and_export_all_export_the_stack_pointer(self):
+        # Current wasm-ld's non-PIC __stack_pointer has default visibility:
+        # --export-dynamic exports it as --export-all does, used or not, but
+        # only when the inputs allow mutable globals; it is defined either way.
+        js = ('console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module('
+              'require("fs").readFileSync(process.argv[1]))).map(e => e.name + ":" + e.kind).sort()))')
+        for cflags in [[], ['-mno-mutable-globals']]:
+            leaf = self.obj('sp_export_leaf', 'int f(int x) { return x + 1; }', *cflags)
+            for flags in [['--export-dynamic'], ['--export-all'], ['--export-dynamic', '--export=__stack_pointer']]:
+                if cflags and '--export=__stack_pointer' in flags:
+                    continue
+                seen = [json.loads(run(NODE, '-e', js, self.link([leaf], '--export=f', *flags, linker=linker)).stdout)
+                        for linker in [BINARY, LLD]]
+                for names in seen:
+                    self.assertEqual('__stack_pointer:global' in names, not cflags, (cflags, flags))
+                if '--export-all' not in flags:
+                    self.assertEqual(seen[0], seen[1], (cflags, flags))
 
     def test_reactor_initialize_keeps_constructors_hidden(self):
         # wasm-ld exports __wasm_call_ctors only when asked, even when code
@@ -4773,8 +4855,9 @@ console.log(JSON.stringify([i?[i.module,i.name]:null,e?e.name:null]));''',out).s
 
     def test_invalid_options_and_memory(self):
         a = self.obj('a', 'int result(void) { return 42; }')
-        for flag in ('--as-needed', '--initial-memory=1', '--initial-memory=65536', '--global-base=4294967296', '--max-memory=4295032832'):
-            p = run(BINARY, '--no-entry', '--export=result', flag, a, '-o', self.dir/'bad.wasm', ok=False)
+        for flags in (['--as-needed'], ['--initial-memory=1'], ['--no-stack-first', '--initial-memory=65536'],
+                      ['--global-base=4294967296'], ['--max-memory=4295032832']):
+            p = run(BINARY, '--no-entry', '--export=result', *flags, a, '-o', self.dir/'bad.wasm', ok=False)
             self.assertNotEqual(p.returncode, 0)
             self.assertNotIn('panicked', p.stderr)
 

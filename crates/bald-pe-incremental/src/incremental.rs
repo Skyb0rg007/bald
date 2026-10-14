@@ -194,8 +194,7 @@ pub fn record(
     let guid_offset = prepared
         .debug_plan
         .as_ref()
-        // A GUID `--build-id` fixed stays as it is across relinks.
-        .filter(|d| d.record_size != 0 && options.build_id_guid.is_none())
+        .filter(|d| d.record_size != 0)
         .map(|d| prepared.outsecs[d.out.index()].file_off + d.record_off + 4);
     put(&mut out, guid_offset.map_or(usize::MAX, |n| n as usize));
     if let Some(at) = guid_offset {
@@ -204,6 +203,9 @@ pub fn record(
         out.extend_from_slice(&[0; 16]);
     }
     out.extend_from_slice(&hash(image).to_le_bytes());
+    // A GUID `--build-id` fixed stays as it is across relinks, in the image
+    // and the PDB.
+    put(&mut out, usize::from(options.build_id_guid.is_some()));
     put(&mut out, archives.len());
     for (path, digest) in archives {
         blob(&mut out, path.as_bytes());
@@ -471,11 +473,13 @@ fn prepare_recorded<D: AsRef<[u8]>>(
     if image_hash != hash(image).to_le_bytes() {
         return Err("the output changed since the last link".into());
     }
+    let fixed_guid = cur.flag().ok_or(CORRUPT)?;
     let mut snapshot = MAGIC.to_vec();
     snapshot.extend_from_slice(&[0; 16]);
     put(&mut snapshot, guid_offset);
     snapshot.extend_from_slice(&old_guid);
     snapshot.extend_from_slice(&image_hash);
+    put(&mut snapshot, usize::from(fixed_guid));
     // A changed archive contributes its changed members, by object name, if
     // it still selects the same members.
     let archive_count = cur.count(24).ok_or(CORRUPT)?;
@@ -701,8 +705,8 @@ fn prepare_recorded<D: AsRef<[u8]>>(
     if !cur.is_done() {
         return Err(CORRUPT.into());
     }
-    let guid = guid.finish();
-    if guid_offset != usize::MAX {
+    let guid = if fixed_guid { old_guid } else { guid.finish() };
+    if guid_offset != usize::MAX && !fixed_guid {
         writes.push((guid_offset, guid.to_vec()));
         snapshot[32..48].copy_from_slice(&guid);
     }

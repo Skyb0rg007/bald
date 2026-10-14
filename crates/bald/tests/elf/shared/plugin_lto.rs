@@ -211,3 +211,39 @@ fn relocatable_lto_with_the_llvm_plugin() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n");
     assert_eq!(ran.status.code(), Some(0));
 }
+
+/// The objects GCC's plugin adds during the link (`/tmp/cc*.ltrans0.ltrans.o`)
+/// are not dependencies: no build provides them and they are gone once the
+/// link ends. GNU ld's --dependency-file leaves them out; bald listed them,
+/// and --reproduce warned that it could not read them.
+#[test]
+fn plugin_generated_objects_are_not_dependencies() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let t = TestDir::new();
+    let mk = |name: &str, src: &str| compile_with(&t, "gcc", &["-O2", "-flto"], name, src);
+    let main = mk("dm.c", "int g(void);\nint main(void) { return g(); }\n");
+    let g = mk("dg.c", "int g(void) { return 0; }\n");
+    let depfile = t.path("lto.d");
+    let tar = t.path("lto.tar");
+    let output = output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-flto", "-o"])
+            .arg(t.path("lto.out"))
+            .arg(&main)
+            .arg(&g)
+            .arg(format!(
+                "-Wl,--dependency-file={},--reproduce={}",
+                depfile.display(),
+                tar.display()
+            )),
+        "LTO link",
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("--reproduce: cannot read"), "{stderr}");
+    let rule = std::fs::read_to_string(&depfile).unwrap();
+    assert!(rule.contains("dm.o"), "{rule}");
+    assert!(!rule.contains("ltrans"), "{rule}");
+}

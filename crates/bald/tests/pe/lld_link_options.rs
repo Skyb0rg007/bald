@@ -1472,6 +1472,51 @@ fn reproduce_response_replays_with_windows_quoting() {
     assert!(!replay.join("quoted.tar").exists());
 }
 
+/// lld-link replaces an output's symbolic link with the image, as lld-link
+/// 18 does, rather than writing the file the link names as GNU ld would.
+#[cfg(unix)]
+#[test]
+fn symbolic_link_output_is_replaced() {
+    let Some(Inputs { t, exe, .. }) = inputs() else {
+        return;
+    };
+    fs::write(t.path("target.exe"), b"previous output").unwrap();
+    std::os::unix::fs::symlink("target.exe", t.path("link.exe")).unwrap();
+    run(bald_as_lld_link(t.dir.path())
+        .current_dir(t.dir.path())
+        .args(["/entry:main", "/nodefaultlib", "/out:link.exe"])
+        .arg(&exe));
+    assert!(fs::symlink_metadata(t.path("link.exe")).unwrap().is_file());
+    assert_eq!(fs::read(t.path("target.exe")).unwrap(), b"previous output");
+}
+
+/// /REPRODUCE is dropped from the response file without an `/out:` too, so
+/// the replay writes no archive of itself; it was kept when no `/out:` told
+/// the writer the link was lld-link's.
+#[cfg(unix)]
+#[test]
+fn reproduce_without_out_is_not_replayed() {
+    let Some(Inputs { t, exe, .. }) = inputs() else {
+        return;
+    };
+    run(bald_as_lld_link(t.dir.path())
+        .current_dir(t.dir.path())
+        .args(["/entry:main", "/nodefaultlib", "/REPRODUCE:plain.tar"])
+        .arg(&exe));
+    let unpacked = t.path("unpacked-plain");
+    fs::create_dir(&unpacked).unwrap();
+    run(Command::new("tar")
+        .arg("xf")
+        .arg(t.path("plain.tar"))
+        .arg("-C")
+        .arg(&unpacked));
+    let response = fs::read_to_string(unpacked.join("plain/response.txt")).unwrap();
+    assert!(
+        !response.to_ascii_lowercase().contains("reproduce"),
+        "{response}"
+    );
+}
+
 /// A load configuration whose Size runs past the input section holding it is
 /// refused, as lld-link refuses it: the image would hand the loader whatever
 /// bytes the layout placed after the structure.

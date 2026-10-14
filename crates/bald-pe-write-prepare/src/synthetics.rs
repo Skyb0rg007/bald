@@ -33,8 +33,8 @@ pub(super) fn plan(
     source_imports: &[ShortImport],
     opts: SyntheticOptions<'_>,
     sections: &mut SectionPlan<'_>,
-    imports: &ImportPlan<'_>,
-    exports: &ExportPlan,
+    (imports, exports): (&ImportPlan<'_>, &ExportPlan),
+    unresolved: bald_pe_range_thunks::Unresolved<'_>,
 ) -> Result<SyntheticPlan> {
     let (mut thunk_base, mut text_idx) = reserve_import_thunks(
         sections,
@@ -55,7 +55,7 @@ pub(super) fn plan(
             objects,
             sections,
             &mut text_idx,
-            opts.section_alignment as u64,
+            (opts.section_alignment as u64, unresolved),
             &mut thunk_base,
         )?
     } else {
@@ -259,11 +259,11 @@ fn reserve_arm64_range_thunks(
     objects: &[CoffObject<'_>],
     sections: &mut SectionPlan<'_>,
     text_idx: &mut Option<OutputSectionId>,
-    section_align: u64,
+    (section_align, unresolved): (u64, bald_pe_range_thunks::Unresolved<'_>),
     thunk_base: &mut u64,
 ) -> Result<RangeThunks> {
     let extra = if text_idx.is_none() { section_align } else { 0 };
-    let sites = bald_pe_range_thunks::sites(objects, sections, extra, section_align)?;
+    let sites = bald_pe_range_thunks::sites(objects, sections, extra, section_align, unresolved)?;
     if sites.is_empty() {
         return Ok(FxHashMap::default());
     }

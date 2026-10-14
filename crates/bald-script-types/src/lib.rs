@@ -5,6 +5,8 @@ use bald_script_sections::Sections;
 pub struct ScriptInput {
     pub path: String,
     pub as_needed: bool,
+    /// Which of the script's `GROUP`s lists it (from one); zero for `INPUT`.
+    pub group: u32,
 }
 
 /// One `NOCROSSREFS` / `NOCROSSREFS_TO` command.

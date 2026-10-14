@@ -20,7 +20,9 @@ use bald_elf_section_table::{
     EHDR_SIZE, Image, Numbering, PHDR_SIZE, SHDR_SIZE, Shdr, parse, write_shdr,
     write_trailing_shdrs,
 };
-use bald_elf_types::{SHF_ALLOC, SHT_NOBITS, SHT_NOTE, SHT_NULL, SHT_REL, SHT_RELA};
+use bald_elf_types::{SHF_ALLOC, SHT_GROUP, SHT_NOBITS, SHT_NOTE, SHT_NULL, SHT_REL, SHT_RELA};
+
+mod symtab;
 
 /// What the rewriter does with one input section.
 #[derive(Clone, Copy, PartialEq)]
@@ -56,7 +58,7 @@ fn rewrite(
         bail!("ELF extra-section name contains a NUL byte");
     }
     // The image's own .shstrtab gives way to the fresh one appended below.
-    let verdicts: Vec<Verdict> = image
+    let mut verdicts: Vec<Verdict> = image
         .shdrs
         .iter()
         .enumerate()
@@ -68,6 +70,21 @@ fn rewrite(
             }
         })
         .collect();
+    // A section group whose members all go goes too, as with
+    // `strip --strip-debug` (gcc -g3's `wm4.*` groups of .debug_macro).
+    for (i, sh) in image.shdrs.iter().enumerate() {
+        if sh.sh_type == SHT_GROUP
+            && let Some(members) =
+                slice_u64(data, sh.sh_offset, sh.sh_size).and_then(|body| body.get(4..))
+            && !members.is_empty()
+            && (members.as_chunks::<4>().0.iter()).all(|m| {
+                let m = u32::from_le_bytes(*m) as usize;
+                verdicts.get(m) == Some(&Verdict::Drop)
+            })
+        {
+            verdicts[i] = Verdict::Drop;
+        }
+    }
     // Old index -> new index. Section 0 is always kept.
     let mut new_index = vec![0u32; image.shdrs.len()];
     let mut kept: Vec<usize> = Vec::with_capacity(image.shdrs.len());
@@ -78,6 +95,11 @@ fn rewrite(
             kept.push(i);
         }
     }
+    // The symbols follow their sections, and those of a dropped section go.
+    let dropped: Vec<bool> = (verdicts.iter().enumerate())
+        .map(|(i, v)| i != 0 && *v == Verdict::Drop)
+        .collect();
+    let symbols = symtab::rewrite_symbols(data, &image.shdrs, &kept, &dropped, &new_index)?;
     let shstrndx = kept
         .len()
         .checked_add(usize::from(extra.is_some()))
@@ -179,9 +201,13 @@ fn rewrite(
         }
         align_to(&mut out, sh.sh_addralign)?;
         new_offset[i] = u64::try_from(out.len()).context("rewritten ELF offset exceeds u64")?;
-        let content = slice_u64(data, sh.sh_offset, sh.sh_size)
-            .context("ELF section contents are outside the image")?;
-        out.extend_from_slice(content);
+        match &symbols.bytes[i] {
+            Some(bytes) => out.extend_from_slice(bytes),
+            None => out.extend_from_slice(
+                slice_u64(data, sh.sh_offset, sh.sh_size)
+                    .context("ELF section contents are outside the image")?,
+            ),
+        }
     }
     let extra_offset = extra
         .map(|(_, body)| -> Result<_> {
@@ -236,7 +262,13 @@ fn rewrite(
             new_index[usize::try_from(sh.sh_info)
                 .context("ELF relocation target-section index exceeds usize")?]
         } else {
-            sh.sh_info
+            symbols.info[i].unwrap_or(sh.sh_info)
+        };
+        let size = match (&symbols.bytes[i], nobits) {
+            (Some(bytes), false) => {
+                u64::try_from(bytes.len()).context("ELF section size exceeds u64")?
+            }
+            _ => sh.sh_size,
         };
         write_shdr(
             &mut out,
@@ -245,7 +277,7 @@ fn rewrite(
             sh.sh_flags,
             sh.sh_addr,
             offset,
-            sh.sh_size,
+            size,
             link,
             info,
             sh.sh_addralign,
@@ -443,10 +475,12 @@ pub fn add_section_tail(
     // The fresh name table replaces the image's own: last in the table, as
     // bald writes it, its header goes to the new section; elsewhere it
     // becomes a hole like the dropped sections.
+    // Section 0 is skipped: with extended numbering its sh_link is the
+    // name table's index, not a link to it.
     let names = image.shstrndx;
     let reused = names + 1 == image.shdrs.len()
         && names != 0
-        && !(image.shdrs.iter()).any(|section| section.sh_link as usize == names);
+        && !(image.shdrs.iter().skip(1)).any(|section| section.sh_link as usize == names);
     let old_count = image.shdrs.len() - usize::from(reused);
     let extra_index = old_count;
     let shstr_index = extra_index

@@ -187,8 +187,10 @@ pub fn finish(context: &InputContext<'_>, cache: CacheCommit<'_>, warned: bool) 
     // The stored notes describe the inputs of the link that wrote them; a
     // full link re-records them all.
     bald_input_cache_state::mark_cache_stale(context.cache_recorder());
-    if let Ok(finalized) = bald_input_cache_state::finish_recording(cache, Vec::new()) {
-        bald_input_cache_store::persist_best_effort(finalized, true);
+    match bald_input_cache_state::finish_recording(cache, Vec::new()) {
+        Ok(finalized) => bald_input_cache_store::persist_best_effort(finalized, true),
+        // No rewrite is stored: the old cache must not take this output.
+        Err(_) => bald_input_cache_store::disown_output_best_effort(cache),
     }
     bald_input_cache_store::finalize_output_best_effort(cache);
 }

@@ -690,6 +690,77 @@ fn section_based_literal_relocation_outside_the_section_is_an_error() {
     }
 }
 
+/// The `to` end of a SUBTRACTOR pair names `__cstring` by section, the field
+/// holding its in-object address: one at or past the section's end, or
+/// before it, names no string, and ld64.lld refuses it as for a lone
+/// relocation. arm64 has the same pair, so the x86-64 object is retargeted
+/// (its SUBTRACTOR type renumbered) to cover that path too.
+#[test]
+fn subtractor_pair_literal_target_outside_the_section_is_an_error() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    let o = t.cc_for(
+        "x86_64-apple-macos11",
+        "cs-sub.s",
+        ".section __TEXT,__text\n.globl _main\n_main: retq\n\
+         .section __TEXT,__cstring,cstring_literals\n.asciz \"pad\"\n\
+         L_str: .asciz \"hi\"\n.data\n_p: .quad L_str - _p\n",
+    );
+    let original = std::fs::read(&o).unwrap();
+    let word = |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    // section_64: the offset and the relocations follow the two names,
+    // address, size and alignment.
+    let header = (original.windows(7))
+        .position(|name| name == b"__data\0")
+        .expect("no __data header");
+    let field = word(&original, header + 48) as usize;
+    let (relocs, count) = (
+        word(&original, header + 56) as usize,
+        word(&original, header + 60),
+    );
+    // __cstring follows the one-byte retq: "pad" at 1, L_str at 5, size 7.
+    for (arch, cpu) in [("x86_64", None), ("arm64", Some(0x0100_000c_u32))] {
+        for (delta, ok) in [
+            (0, true),
+            (2, true),
+            (-4, true),
+            (3, false),
+            (100, false),
+            (-5, false),
+        ] {
+            let mut bytes = original.clone();
+            let value = i64::from_le_bytes(bytes[field..field + 8].try_into().unwrap()) + delta;
+            bytes[field..field + 8].copy_from_slice(&value.to_le_bytes());
+            if let Some(cpu) = cpu {
+                bytes[4..12].copy_from_slice(&[cpu.to_le_bytes(), [0; 4]].concat());
+                for k in 0..count as usize {
+                    let at = relocs + 8 * k + 4;
+                    let info = word(&bytes, at);
+                    // X86_64_RELOC_SUBTRACTOR (5) is ARM64_RELOC_SUBTRACTOR (1).
+                    if info >> 28 == 5 {
+                        bytes[at..at + 4]
+                            .copy_from_slice(&(info & 0x0fff_ffff | 1 << 28).to_le_bytes());
+                    }
+                }
+            }
+            let name = format!("cs-sub-{arch}-{delta}");
+            let input = t.path(&format!("{name}.o"));
+            std::fs::write(&input, bytes).unwrap();
+            let flags = ["-static", "-e", "_main", "-arch", arch];
+            let (_, output) = t.link_to(&format!("{name}.out"), &[&input], &flags);
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.success(), ok, "{arch} {delta}:\n{error}");
+            assert!(
+                ok || error.contains("(__cstring): offset is outside the section"),
+                "{error}"
+            );
+        }
+    }
+}
+
 /// A 4-byte absolute field takes what fits 32 bits, signed on arm64 and
 /// unsigned on x86-64, as lld checks; anything else was truncated. Its
 /// addend is signed, so a small negative one still fits.

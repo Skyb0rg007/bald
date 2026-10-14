@@ -334,16 +334,17 @@ pub fn record<'link>(
 pub fn persist_best_effort(cache: FinalizedCache<'_>, foreground: bool) {
     let (cache, pending) = cache.into_parts();
     if try_persist(cache, pending, foreground).is_err() {
-        disown_output(cache);
+        disown_output_best_effort(cache);
     }
 }
 
 /// Stop the loaded cache vouching for an output it does not describe, when
-/// a rewrite was due but none was stored: zero its argument keys, which
-/// every null and patch proof checks first, before output finalization
-/// stamps this output's identity into it. Its parse tables, keyed by each
-/// input's own identity, stay usable.
-fn disown_output(cache: CacheCommit<'_>) {
+/// a rewrite was due but none was stored (persistence failed, or the
+/// recording could not be finished): zero its argument keys, which every
+/// null and patch proof checks first, before output finalization stamps
+/// this output's identity into it. Its parse tables, keyed by each input's
+/// own identity, stay usable.
+pub fn disown_output_best_effort(cache: CacheCommit<'_>) {
     let file = (cache.cache_path().zip(cache.read().loaded()))
         .and_then(|(path, loaded)| open_loaded_cache(path, loaded.file));
     if let Some(file) = file {

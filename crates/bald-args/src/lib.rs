@@ -4,7 +4,6 @@
 //! requested behavior is already an invariant. Output- or diagnostic-changing
 //! options are rejected explicitly instead of being silently consumed.
 
-mod joined;
 mod lto;
 use bald_args_pe_options::slash;
 
@@ -69,7 +68,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     match parse_options(
         diagnostics,
         (chroot, pe_gnu, slash::Flags::for_program(program)),
-        &mut joined::JoinedValues::new(&mut argv),
+        &mut bald_args_spelling::JoinedValues::new(&mut argv),
     )? {
         ControlFlow::Continue(state) => {
             if state.common.print_version {
@@ -90,7 +89,7 @@ type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
 fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     (chroot, pe_gnu, mut pe_flags): (Option<PathBuf>, bool, slash::Flags),
-    argv: &mut joined::JoinedValues<'_, 'arg, I>,
+    argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
     state.common.chroot = chroot;
@@ -434,6 +433,7 @@ fn build_common_args<'arg>(
     CommonArgs {
         inputs,
         lib_dirs: library_dirs,
+        output_name: output.clone(),
         output,
         entry,
         entry_explicit,

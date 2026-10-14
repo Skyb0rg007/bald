@@ -20,7 +20,7 @@ use bald_args_state::{
 };
 use bald_args_values::{
     check_oformat, fnv1a, parse_build_id, parse_hash_style, parse_pe_subsystem, parse_remap_rule,
-    parse_u64, push_defsym,
+    parse_section_address, parse_u64, push_defsym,
 };
 
 /// GNU ld's PowerPC options: those that tune stub layout, name symbols, or

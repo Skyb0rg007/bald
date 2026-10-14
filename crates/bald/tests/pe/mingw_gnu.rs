@@ -360,3 +360,53 @@ fn gcc_lto_objects_are_reported() {
     run(&mut gcc_bald(gcc, t.dir.path(), &["m.o", "-o", "m.exe"]));
     assert_eq!(output(&t, "m.exe"), "lto\r\n");
 }
+
+/// GNU ld counts a weak external, reference or definition, as no definition
+/// when it searches archives: a strong reference elsewhere still pulls the
+/// member that defines the name, and the member's definition wins. (Only
+/// lld-link lets the weak alias keep the member out.)
+#[test]
+fn weak_externals_do_not_keep_archive_members_out() {
+    let (gcc, ar) = ("x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar");
+    if !have(gcc) || !have(ar) {
+        return;
+    }
+    let t = P::new();
+    compile(&t, gcc, "mem.c", "int chosen(void) { return 7; }\n", &[]);
+    run(Command::new(ar)
+        .current_dir(t.dir.path())
+        .args(["rc", "libchosen.a", "mem.o"]));
+    compile(
+        &t,
+        gcc,
+        "main.c",
+        "#include <stdio.h>\nint chosen(void); int w(void);\n\
+         int main() { printf(\"%d %d\\n\", chosen(), w()); return 0; }\n",
+        &[],
+    );
+    compile(
+        &t,
+        gcc,
+        "wref.c",
+        "extern int chosen(void) __attribute__((weak));\n\
+         int w(void) { return chosen ? chosen() : 1; }\n",
+        &[],
+    );
+    compile(
+        &t,
+        gcc,
+        "wdef.c",
+        "__attribute__((weak)) int chosen(void) { return 1; }\n\
+         int w(void) { return chosen(); }\n",
+        &[],
+    );
+    for weak in ["wref.o", "wdef.o"] {
+        let args = ["main.o", weak, "-L.", "-lchosen", "-o", "gnu.exe"];
+        run(Command::new(gcc).current_dir(t.dir.path()).args(args));
+        let gnu = output(&t, "gnu.exe");
+        assert_eq!(gnu, "7 7\r\n", "GNU ld with {weak}");
+        let args = ["main.o", weak, "-L.", "-lchosen", "-o", "bald.exe"];
+        run(&mut gcc_bald(gcc, t.dir.path(), &args));
+        assert_eq!(output(&t, "bald.exe"), gnu, "{weak}");
+    }
+}

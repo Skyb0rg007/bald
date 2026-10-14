@@ -1247,6 +1247,19 @@ fn slash_only_command_lines_are_lld_link_invocations() {
             .pe
             .lld_link
     );
+    // Bald's own LTO controls do not make it a GNU-style link.
+    let args = ok(&[
+        "/dll",
+        "/out:a.dll",
+        "a.obj",
+        "--lto-library=libLTO.so",
+        "--lto-cache-dir",
+        "cache",
+        "--lto-adapter=libbald-lto.so",
+    ]);
+    assert!(args.pe.lld_link);
+    assert_eq!(args.pe.lto_library, Some(PathBuf::from("libLTO.so")));
+    assert_eq!(args.pe.lto_cache, Some(PathBuf::from("cache")));
     assert!(!ok(&["-shared", "-o", "a.dll", "a.obj"]).pe.lld_link);
     assert!(!ok(&["-e", "entry", "/dll", "a.obj"]).pe.lld_link);
 }

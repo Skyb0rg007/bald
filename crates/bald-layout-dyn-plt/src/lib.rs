@@ -1,7 +1,7 @@
 //! The PLT's sections in a dynamic image: `.rel[a].plt`, the entries'
 //! code, and the slots the loader fills, sized for the target's PLT forms.
 
-use bald_elf_arch_dynamic::{plt_entry_size, plt0_size};
+use bald_elf_arch_dynamic::{SH4_ABSOLUTE_PLT0_SIZE, plt_entry_size, plt0_size};
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, SHT_REL, SHT_RELA};
 use bald_layout_dyn_got::IfuncRouting;
 use bald_layout_merge_types::OutputSectionId;
@@ -27,6 +27,8 @@ pub struct PltProtection {
     /// as in lld; under `bind_now` x86-64's entries have no lazy path.
     pub retpoline: bool,
     pub bind_now: bool,
+    /// A shared library or PIE, whose SH-4 PLT0 computes its own address.
+    pub pic: bool,
 }
 
 /// Size `.rel[a].plt` and the PLT's code and slot sections.
@@ -99,6 +101,7 @@ pub fn configure_plt_relocations(
         // stubs are repeated for Power10 callers after the ordinary ones.
         Arch::Ppc64 => bald_elf_ppc64::plt_header_size(plt_count),
         Arch::Ppc64V1 => bald_elf_ppc64::v1_plt_header_size(plt_count),
+        Arch::Sh4 | Arch::Sh4Be if !protection.pic => SH4_ABSOLUTE_PLT0_SIZE,
         _ => plt0_size(arch) + stub,
     };
     // AArch64's `bti c` and `autia1716` do not fit the 16-byte entry; like

@@ -156,7 +156,8 @@ const RISCV32: Dynamic = Dynamic {
 
 /// SH-4's 16-bit instructions cannot hold an address, so its PLT entries
 /// carry two literal words after six instructions. It has no IFUNC (the
-/// scan refuses one) and no TLS descriptors.
+/// scan refuses one) and no TLS descriptors. PLT0 is the PIC form's; an
+/// executable's is [`SH4_ABSOLUTE_PLT0_SIZE`].
 const SH4: Dynamic = Dynamic {
     relative: sh4::R_SH_RELATIVE,
     glob_dat: sh4::R_SH_GLOB_DAT,
@@ -371,6 +372,9 @@ pub fn dtv_bias(arch: Arch) -> u64 {
 pub fn plt0_size(arch: Arch) -> u64 {
     dynamic(arch).plt0_size
 }
+/// SH-4's PLT0 in an executable, mold's: its literal is `.got.plt`'s
+/// absolute address, so it needs none of the PIC form's address arithmetic.
+pub const SH4_ABSOLUTE_PLT0_SIZE: u64 = 16;
 /// Size of one lazy PLT entry.
 pub const fn plt_entry_size(arch: Arch) -> u64 {
     dynamic(arch).plt_entry_size

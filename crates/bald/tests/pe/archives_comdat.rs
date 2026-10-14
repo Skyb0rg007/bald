@@ -1048,7 +1048,14 @@ fn a_weak_alias_keeps_archive_definitions_out_unless_queued_first() {
         ([library, user, weak], true),
         ([user, library, weak], true),
     ] {
-        let mut images = vec![t.link_bald("weak_alias.exe", "entry", &order)];
+        // The lld-link driver only: GNU ld pulls the member (see
+        // pe_mingw_gnu's `weak_externals_do_not_keep_archive_members_out`).
+        let image = t.path("weak_alias.exe");
+        run(Command::new(bald_executable())
+            .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
+            .arg(format!("/out:{}", image.display()))
+            .args(order));
+        let mut images = vec![image];
         if has("lld-link") {
             images.push(t.link_lld("weak_alias_lld.exe", "entry", &order));
         }

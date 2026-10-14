@@ -1033,6 +1033,58 @@ fn pdb_publics_truncate_overlong_names() {
     }
 }
 
+/// An incremental PDB patch replaces or retires a public whose name its
+/// record cuts short, leaving the publics a fresh link writes, not a stale
+/// duplicate.
+#[test]
+fn incremental_pdb_patches_replace_overlong_publics() {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let long = "L".repeat(70_000);
+    let big = format!("int big(void) __asm__(\"{long}\");\n");
+    let versions = [
+        format!("{big}int big(void){{ return 1; }}\nint start(void){{ return 0; }}\n"),
+        format!(
+            "{big}int pad(void){{ return 7; }}\nint big(void){{ return 2 + pad(); }}\nint start(void){{ return 0; }}\n"
+        ),
+        "int start(void){ return 0; }\nint other(void){ return 5; }\n".to_owned(),
+    ];
+    let publics = |object: &Path, name: &str, incremental: bool| {
+        let pdb = t.path(&format!("{name}.pdb"));
+        let mut command = bald("start", &t.path(&format!("{name}.exe")));
+        command
+            .args(["-m", "i386pep"])
+            .arg(format!("--pdb={}", pdb.display()))
+            .arg(object)
+            .env_remove("BALD_CACHE");
+        if incremental {
+            command.arg("--incremental");
+        }
+        run(&mut command);
+        let dump = pdbutil(&["dump", "--publics"], &pdb);
+        let mut names: Vec<String> = dump
+            .lines()
+            .filter_map(|line| line.split_once("S_PUB32 ").map(|(_, rest)| rest))
+            .map(|line| line.split('`').nth(1).unwrap_or_default().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    for src in &versions {
+        let object = t.cc_flags("x86_64-w64-mingw32", "v.c", src, &["-g", "-O1"]);
+        let patched = publics(&object, "inc", true);
+        let fresh = publics(&object, "fresh", false);
+        // Name lengths keep a failure's message short.
+        let lengths = |names: &[String]| names.iter().map(String::len).collect::<Vec<_>>();
+        assert!(!fresh.is_empty());
+        assert_eq!(lengths(&patched), lengths(&fresh));
+        assert!(patched == fresh);
+    }
+}
+
 /// x86 objects describe frame-pointer-omitted frames in DEBUG_S_FRAMEDATA:
 /// the PDB carries them, by RVA, in the New FPO stream debuggers unwind
 /// with, as lld-link writes it.
@@ -1315,6 +1367,95 @@ fn gnu_build_id_writes_a_codeview_record() {
     );
 }
 
+/// A GUID `--build-id=0x<hex>` fixes stays in the image and the PDB across
+/// incremental relinks, re-placing or in place, as a fresh link writes it.
+#[test]
+fn gnu_build_id_guid_survives_incremental_pdb_relinks() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let image = t.path("q.exe");
+    let pdb = t.path("q.pdb");
+    for replace in ["1", "0"] {
+        for src in [
+            "int start(void){ return 3; }\n",
+            "int start(void){ return 4; }\n",
+            "int h(void){ return 5; }\nint start(void){ return h() + 4; }\n",
+        ] {
+            let object = t.cc_flags("x86_64-w64-mingw32", "q.c", src, &["-g"]);
+            run(bald("start", &image)
+                .args(["-m", "i386pep", "--incremental", "--build-id=0x1234"])
+                .arg(format!("--pdb={}", pdb.display()))
+                .arg(&object)
+                .env_remove("BALD_CACHE")
+                .env("BALD_INTERNAL_TEST_PE_REPLACE", replace));
+            let text = readobj(&["--coff-debug-directory"], &image);
+            assert!(
+                text.contains("PDBGUID: (00 00 34 12 00 00 00 00 00 00 00 00 00 00 00 00)"),
+                "{replace} {src}: {text}"
+            );
+            let summary = pdbutil(&["dump", "-summary"], &pdb);
+            assert!(
+                summary.contains("GUID: {12340000-0000-0000-0000-000000000000}"),
+                "{replace} {src}: {summary}"
+            );
+        }
+    }
+}
+
+/// Without a PDB, a re-placing patch gives the image the build-ID GUID a
+/// fresh link of its inputs hashes, and keeps one `--build-id=0x<hex>` fixes.
+#[test]
+fn gnu_build_id_guid_after_replacing_patches_matches_a_fresh_link() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let a = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "a.c",
+        "int a(void){ return 1; }\n",
+        &[],
+    );
+    let guid = |image: &Path| {
+        let text = readobj(&["--coff-debug-directory"], image);
+        let line = text.lines().find(|line| line.contains("PDBGUID"));
+        line.expect("a CodeView record").trim().to_owned()
+    };
+    for style in ["--build-id", "--build-id=0x1234"] {
+        let _ = fs::remove_file(t.path("q.exe.bald-cache"));
+        for n in 1..=3 {
+            // Each edit adds a function, so the patch re-places the object.
+            let pads: String = (0..n)
+                .map(|i| format!("int p{i}(void){{ return {i}; }}\n"))
+                .collect();
+            let src = format!("int a(void);\n{pads}int start(void){{ return a() + {n}; }}\n");
+            let q = t.cc_flags("x86_64-w64-mingw32", "q.c", &src, &[]);
+            let link = |out: &str, incremental: bool| {
+                let mut command = bald("start", &t.path(out));
+                command
+                    .args(["-m", "i386pep", style, "--stats"])
+                    .args([&a, &q]);
+                if incremental {
+                    command.arg("--incremental").env_remove("BALD_CACHE");
+                }
+                link_log(&mut command)
+            };
+            let log = link("q.exe", true);
+            assert!(n == 1 || log.contains("patch-link"), "{style} {n}: {log}");
+            link("fresh.exe", false);
+            let patched = guid(&t.path("q.exe"));
+            assert_eq!(patched, guid(&t.path("fresh.exe")), "{style} {n}");
+            if style != "--build-id" {
+                assert!(patched.contains("(00 00 34 12 00 00"), "{patched}");
+            }
+        }
+    }
+}
+
 /// GNU ld's `-x` leaves the inputs' local symbols out of the COFF symbol
 /// table, `--retain-symbols-file` lists only the names it holds, and `-N`
 /// makes `.text` writable.
@@ -1407,6 +1548,44 @@ fn insert_timestamp_follows_source_date_epoch_across_relinks() {
             "{epoch}: {header}"
         );
     }
+}
+
+/// An incremental relink whose edit defines the entry symbol the last link
+/// lacked starts at it, as a fresh link (and GNU ld) does, not at the
+/// `.text` fallback the last link chose.
+#[test]
+fn incremental_relink_defining_a_missing_entry_starts_there() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let image = t.path("i.exe");
+    let link = |src: &str, out: &Path, incremental: bool| {
+        let object = t.cc_flags("x86_64-w64-mingw32", "i.c", src, &["-O1"]);
+        let mut command = bald("mymain", out);
+        command.args(["-m", "i386pep"]).arg(&object);
+        if incremental {
+            command.arg("--incremental");
+        }
+        output_ok(&mut command, "bald")
+    };
+    let output = link("int other(void){ return 1; }\n", &image, true);
+    assert!(
+        stderr(&output).contains("cannot find entry symbol mymain"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(header_field(&image, "AddressOfEntryPoint"), "0x1000");
+    let edited = "int other(void){ return 1; }\nint mymain(void){ return 3; }\n";
+    link(edited, &image, true);
+    link(edited, &t.path("fresh.exe"), false);
+    let entry = header_field(&image, "AddressOfEntryPoint");
+    assert_ne!(entry, "0x1000");
+    assert_eq!(
+        entry,
+        header_field(&t.path("fresh.exe"), "AddressOfEntryPoint")
+    );
 }
 
 /// A module's S_OBJNAME is the object's own record, as lld-link and GNU

@@ -66,6 +66,12 @@ impl PadSection {
         *self.prefix.last().unwrap()
     }
 
+    /// Each group's position and size in bytes.
+    pub fn groups(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let sizes = self.prefix.windows(2).map(|pair| pair[1] - pair[0]);
+        self.positions.iter().copied().zip(sizes)
+    }
+
     /// Each pad as (group position, its offset from the first pad group's
     /// start ignoring other islands, target offset).
     pub fn pads(&self) -> impl Iterator<Item = (u64, u64, u64)> + '_ {

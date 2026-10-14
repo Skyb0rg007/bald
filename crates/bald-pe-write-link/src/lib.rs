@@ -154,6 +154,7 @@ fn link_output<'a>(
             section_alignment: opts.section_alignment,
             pdb_path: opts.pdb_path.as_deref(),
             repro: opts.repro,
+            force_unresolved: opts.force_unresolved,
         },
     };
     // Type graphs need no output addresses. Overlap their merge with COMDAT,
@@ -212,16 +213,16 @@ fn link_output<'a>(
     if opts.gnu_symbols {
         bald_pe_gnu_symbols::define(&mut symbols, objects, &prepared, &import_addresses, opts);
     }
+    security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
     bald_pe_image_layout::unresolved::report(
         objects,
         &prepared,
         &mut symbols,
-        &import_addresses,
+        (&import_addresses, imports),
         // `gnu_symbols`: a GNU-style link, which checks only what it keeps.
         (opts.force_unresolved, !opts.gnu_symbols),
         &mut warnings,
     )?;
-    security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
     phase("pe-symbols");
     let mut file = image::build(&prepared, &image_layout)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;
@@ -286,7 +287,8 @@ fn link_output<'a>(
     if let Some(definition) = symbols.definitions.get(tls_name) {
         metadata::set_tls_alignment(&mut file, objects, &prepared, definition, i386);
     }
-    let entry_rva = match symbols.definitions.get(opts.entry.as_bytes()) {
+    let entry_definition = symbols.definitions.get(opts.entry.as_bytes());
+    let entry_rva = match entry_definition {
         Some(definition) => definition.rva,
         None if opts.dll && !opts.require_entry => 0,
         None if opts.dll => bail!("undefined symbol: {}", opts.entry),
@@ -403,8 +405,11 @@ fn link_output<'a>(
     let image_writer = image_writer
         .filter(|(_, maximum)| file.len() <= *maximum)
         .map(|(writer, _)| writer);
+    // A patch that defines a missing entry would leave the entry point at
+    // its fallback: record no re-placing state, so the relink is in full.
     let record = opts.incremental
         && opts.incremental_record
+        && entry_definition.is_some()
         && !opts.icf.enabled()
         && !opts.fixed
         && !(opts.call_graph_profile_sort
@@ -452,6 +457,10 @@ fn link_output<'a>(
                     image_base: opts.image_base,
                     image: &file,
                     entry: &opts.entry,
+                    guid_imports: (prepared.debug_plan.as_ref())
+                        .is_some_and(|d| d.record_size != 0 && !d.unsigned_record)
+                        .then_some(imports)
+                        .filter(|_| opts.build_id_guid.is_none()),
                 });
                 (archives, state)
             })
@@ -538,53 +547,5 @@ fn link_output<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::alongside_image;
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    };
-    use std::time::Duration;
-
-    #[test]
-    fn image_write_overlaps_pdb_and_joins_before_error() {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(2)
-            .build()
-            .unwrap();
-        let done = Arc::new(AtomicBool::new(false));
-        let (started_tx, started_rx) = mpsc::channel();
-        let (finish_tx, finish_rx) = mpsc::channel();
-        let image_done = done.clone();
-        let pdb_done = done.clone();
-        let result: anyhow::Result<()> = pool.install(move || {
-            alongside_image(
-                move || {
-                    started_tx.send(()).unwrap();
-                    finish_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-                    image_done.store(true, Ordering::SeqCst);
-                    anyhow::bail!("image failure")
-                },
-                move || {
-                    started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-                    assert!(!pdb_done.load(Ordering::SeqCst));
-                    finish_tx.send(()).unwrap();
-                    anyhow::bail!("PDB failure")
-                },
-            )
-        });
-        assert!(done.load(Ordering::SeqCst));
-        assert_eq!(result.unwrap_err().to_string(), "PDB failure");
-    }
-
-    #[test]
-    fn image_errors_propagate_in_single_worker_pool() {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
-        let result = pool.install(|| alongside_image(|| anyhow::bail!("image failure"), || Ok(42)));
-        assert_eq!(result.unwrap_err().to_string(), "image failure");
-    }
-}
+#[path = "../tests/support/lib_tests.rs"]
+mod tests;

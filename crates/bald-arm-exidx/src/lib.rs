@@ -30,8 +30,10 @@ use anyhow::Result;
 use bald_elf_arm::{EXIDX_CANTUNWIND, SHT_ARM_EXIDX};
 use bald_elf_types::{EM_ARM, SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::FileRef;
+use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::Placement;
+use bald_layout_script_types::{ScriptItem, ScriptSecPlan};
 use rayon::prelude::*;
 
 const NAME: &[u8] = b".ARM.exidx";
@@ -149,6 +151,36 @@ impl Walk {
     }
 }
 
+/// Grow `table` by `bytes` of entries the link adds. A script body lays the
+/// table out afresh at its final address, so the room goes there too,
+/// after its last input: what the body assigns after the inputs,
+/// `__exidx_end = .` included, then covers the added entries, as in GNU ld
+/// and ld.lld.
+fn grow(
+    placements: &[&mut [Placement]],
+    plans: &mut [ScriptSecPlan],
+    outsecs: &mut [OutputSection],
+    table: usize,
+    bytes: u64,
+) {
+    outsecs[table].size += bytes;
+    let plan = plans.iter_mut().find(|plan| plan.out_sec.index() == table);
+    let last = (plan.into_iter().flat_map(|plan| plan.items.iter_mut()))
+        .filter_map(|item| match item {
+            ScriptItem::Input {
+                section, advance, ..
+            } => {
+                let placement = &placements[section.file().index()][section.section().index()];
+                Some((placement.offset, advance))
+            }
+            _ => None,
+        })
+        .max_by_key(|&(offset, _)| offset);
+    if let Some((_, advance)) = last {
+        *advance += bytes;
+    }
+}
+
 /// Grow each table by the entries the link adds to it — for the first, a
 /// CANTUNWIND for each piece of undescribed code and the terminating one —
 /// less those ld's walk drops within each output section of code.
@@ -156,6 +188,7 @@ pub fn reserve(
     files: &[FileRef],
     placements: &[&mut [Placement]],
     outsecs: &mut [OutputSection],
+    plans: &mut [ScriptSecPlan],
     merge: bool,
 ) {
     let Some(exidx) = exidx_section(outsecs).filter(|_| arm(files)) else {
@@ -221,16 +254,19 @@ pub fn reserve(
         // The inputs' own entries are placed in the table at their offsets,
         // so it keeps at least their room; merging can only spare added
         // entries.
-        outsecs[table].size += kept.saturating_sub(copied) * 8;
+        let bytes = kept.saturating_sub(copied) * 8;
+        grow(placements, plans, outsecs, table, bytes);
     }
 }
 
 /// Grow the table by an entry for each of `groups` groups of thunks the
 /// link inserts between the code: [`finish`] says no thunk can be unwound
 /// through, which takes at most one entry a group.
-pub fn reserve_thunks(files: &[FileRef], outsecs: &mut [OutputSection], groups: usize) {
+pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: usize) {
+    let outsecs = &mut bin.outsecs.secs;
     if let Some(exidx) = exidx_section(outsecs).filter(|_| arm(files)) {
-        outsecs[exidx].size += groups as u64 * 8;
+        let plans = &mut bin.script_plans;
+        grow(&bin.placements, plans, outsecs, exidx, groups as u64 * 8);
     }
 }
 

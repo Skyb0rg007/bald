@@ -235,6 +235,13 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
                 continue;
             }
             (1, table)
+        } else if name == "__stack_pointer"
+            && !features.contains_key("mutable-globals")
+            && !(opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == &name)
+        {
+            // Like wasm-ld, --export-all and --export-dynamic leave out the
+            // mutable stack pointer unless the inputs allow mutable globals.
+            continue;
         } else {
             (3, global_imports.len() as u32 + synthetic_global_ids[&name])
         };

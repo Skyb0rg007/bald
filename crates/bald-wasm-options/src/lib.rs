@@ -193,7 +193,8 @@ impl Default for Options {
             allowed_undefined: Default::default(),
             gc: true,
             stack_size: 65536,
-            stack_first: false,
+            // As in current wasm-ld, the stack sits below static data.
+            stack_first: true,
             global_base: None,
             threads: None,
             initial_memory: None,

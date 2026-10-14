@@ -786,6 +786,10 @@ fn debug_rewriters_handle_extended_section_numbering() {
     let headers = count(&exe);
     assert!(headers.contains(" .gdb_index "), "no .gdb_index");
     assert_eq!(headers.matches(" .shstrtab ").count(), 1);
+    // The old name table's slot goes to .gdb_index: section 0's sh_link
+    // (the name table's index here) is no link to it, so no hole is left.
+    let holes = (headers.lines()).filter(|l| l.contains(" NULL ")).count();
+    assert_eq!(holes, 1, "{headers}");
     let exe = t.link_ok(&["--separate-debug-file"]);
     assert_eq!(run(&exe).status.code(), Some(0));
     assert!(count(&exe).contains(" .gnu_debuglink "));
@@ -879,6 +883,103 @@ fn macro_imports_name_the_kept_copy_of_their_group() {
             );
         }
     }
+}
+
+/// Each `.symtab` row as (name, value, section name), the section looked up
+/// by the symbol's index; the index itself when it names no section.
+fn symbols_by_section(file: &Path) -> Vec<(String, String, String)> {
+    let headers = readelf_stdout(&["-S", "-W"], file);
+    let section = |index: &str| -> String {
+        let key = format!("[{index:>2}]");
+        (headers.lines())
+            .find_map(|l| {
+                let l = l.trim_start();
+                l.strip_prefix(&key)
+                    .map(|rest| rest.split_whitespace().next().unwrap_or("").to_string())
+            })
+            .unwrap_or_else(|| index.to_string())
+    };
+    readelf_stdout(&["-s", "-W"], file)
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f.len() >= 8 && f[0].ends_with(':')).then(|| {
+                let ndx = section(f[6]);
+                (f[7].to_string(), f[1].to_string(), ndx)
+            })
+        })
+        .collect()
+}
+
+/// With `--emit-relocs` the symbol table has a symbol for each section, the
+/// debug sections' included. The program file drops those sections, and
+/// with them their symbols, as `strip --strip-debug` does; the other
+/// symbols, and the relocations and section groups that index them, follow
+/// to the new indices. They kept the old ones: readelf saw `BAD[0xa]`
+/// sections and wrong relocation symbols.
+#[test]
+fn separate_debug_file_renumbers_the_symbols_it_keeps() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("sds.c", HELPER_START, DEBUG_FLAGS);
+    let full = t.link_ok(&["--emit-relocs"]);
+    let full_symbols = symbols_by_section(&full);
+    // Each relocation's offset, type and symbol name.
+    let relocs = |file: &Path| -> Vec<String> {
+        readelf_stdout(&["-r", "-W"], file)
+            .lines()
+            .filter(|l| l.contains("R_X86_64"))
+            .map(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                format!("{} {} {}", f[0], f[2], f.get(4).unwrap_or(&""))
+            })
+            .collect()
+    };
+    let full_relocs = relocs(&full);
+    let split = t.link_ok(&["--emit-relocs", "--separate-debug-file"]);
+    assert_eq!(run(&split).status.code(), Some(0));
+    let symbols = symbols_by_section(&split);
+    let expected: Vec<_> = (full_symbols.into_iter())
+        .filter(|s| !s.2.starts_with(".debug_"))
+        .collect();
+    assert_eq!(symbols, expected);
+    // Only .rela.text is left, its symbols the same.
+    let text_relocs: Vec<String> = (full_relocs.into_iter())
+        .filter(|r| r.starts_with("0000000000401"))
+        .collect();
+    assert!(!text_relocs.is_empty());
+    assert_eq!(relocs(&split), text_relocs);
+
+    // A partial link's section groups: gcc -g3 puts each header's macros
+    // in a `wm4.*` group of .debug_macro alone, which goes with it; a
+    // code group keeps its member under its new index.
+    let mut t = TestDir::new();
+    std::fs::write(t.path("m.h"), "#define MACRO_COMMON 7\n").unwrap();
+    t.compile(
+        "grp.cc",
+        "#include \"m.h\"\ninline int inl(int x) { return x + MACRO_COMMON; }\n\
+         int f1(int y) { return inl(y); }\n",
+        &["-g3", "-O0"],
+    );
+    let obj = t.link_ok(&["-r", "--separate-debug-file"]);
+    let out = Command::new(readelf())
+        .args(["-g", "-W"])
+        .arg(&obj)
+        .output()
+        .expect("readelf");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.is_empty(), "{stderr}");
+    let groups = String::from_utf8_lossy(&out.stdout);
+    assert!(!groups.contains("wm4."), "{groups}");
+    assert!(
+        groups.contains("contains 1 sections") && groups.contains(".text._Z3inli"),
+        "{groups}"
+    );
+    let groups = readelf_stdout(&["-g", "-W"], &obj.with_file_name("out.dbg"));
+    assert!(groups.contains("[wm4."), "{groups}");
 }
 
 /// A split partial link moves each debug section's relocations with it.

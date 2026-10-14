@@ -790,6 +790,7 @@ fn write_signed(
     use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
     let macho_layout::LinkedImage {
         mut image,
+        holes,
         mut linkedit,
         linkedit_start: base,
         early,
@@ -803,9 +804,13 @@ fn write_signed(
     let (written, hashes) = rayon::join(
         || -> std::io::Result<()> {
             let end = uuid.start.min(head);
-            file.write_all_at(&image[..end], 0)?;
+            let write = |range: std::ops::Range<usize>| {
+                let at = range.start as u64;
+                bald_macho_linkedit::write_around_holes(file, &image[range], at, &holes)
+            };
+            write(0..end)?;
             if uuid.end < head {
-                file.write_all_at(&image[uuid.end..head], uuid.end as u64)?;
+                write(uuid.end..head)?;
             }
             file.write_all_at(&linkedit[..blob.start - base], base as u64)?;
             file.write_all_at(&linkedit[blob.end - base..], blob.end as u64)

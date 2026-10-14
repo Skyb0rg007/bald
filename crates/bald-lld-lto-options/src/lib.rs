@@ -127,7 +127,9 @@ pub fn plugin_options(
         } else {
             continue;
         };
-        check_value(lld, &value)?;
+        let Some(value) = check_value(lld, value)? else {
+            return Ok(Some(Vec::new()));
+        };
         return Ok(Some(vec![format!("{plugin}{value}")]));
     }
     // `--thinlto-index-only=FILE` names the file the index list goes to.
@@ -155,22 +157,39 @@ pub fn plugin_options(
 }
 
 /// lld checks these values as it reads the command line, with or without
-/// IR inputs to use them on; so does bald, with lld's messages.
-fn check_value(lld: &str, value: &str) -> Result<()> {
+/// IR inputs to use them on; so does bald, with lld's messages. The value
+/// to pass on: a count in decimal, as lld read it, or `None` for lld's
+/// default, which asks the plugin for nothing.
+fn check_value(lld: &str, value: String) -> Result<Option<String>> {
     match lld {
-        "--lto-partitions" => match llvm_integer(value) {
+        // lld reads both counts in radix 10 (`getAsInteger(10, ...)`): no
+        // `0x`, and a leading zero is not octal.
+        "--lto-partitions" => match decimal(&value) {
             None => bail!("{lld}={value}: number expected, but got '{value}'"),
             Some(0) => bail!("{lld}: number of threads must be > 0"),
-            Some(_) => {}
+            Some(count) => return Ok(Some(count.to_string())),
         },
-        "--thinlto-jobs" if value != "all" && llvm_integer(value).is_none() => {
-            bail!("{lld}: invalid job count: {value}")
+        // An empty count is lld's default; a job count is 32 bits.
+        "--thinlto-jobs" if value.is_empty() => return Ok(None),
+        "--thinlto-jobs" if value != "all" => {
+            match decimal(&value).filter(|&jobs| u32::try_from(jobs).is_ok()) {
+                Some(jobs) => return Ok(Some(jobs.to_string())),
+                None => bail!("{lld}: invalid job count: {value}"),
+            }
         }
-        "--thinlto-cache-policy" => check_cache_policy(value)
+        "--thinlto-cache-policy" => check_cache_policy(&value)
             .map_err(|why| anyhow::anyhow!("{lld}: invalid cache policy: {why}"))?,
         _ => {}
     }
-    Ok(())
+    Ok(Some(value))
+}
+
+/// An unsigned decimal integer, as LLVM's `getAsInteger(10, ...)` reads one.
+fn decimal(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 /// An unsigned integer as LLVM's `getAsInteger` with radix 0 reads one:
@@ -265,10 +284,19 @@ mod tests {
         );
         assert!(map(&["--thinlto-cache-policy=prune_interval=1x"]).is_err());
         assert!(map(&["--thinlto-cache-policy=cache_size=101%"]).is_err());
+        // Radix 10, as lld 18 reads both counts.
+        for bad in [
+            "--thinlto-jobs=0x10",
+            "--thinlto-jobs=4294967296",
+            "--lto-partitions=0x10",
+        ] {
+            assert!(map(&[bad]).is_err(), "{bad}");
+        }
         for good in [
             "--thinlto-jobs=0",
+            "--thinlto-jobs=08",
             "--thinlto-jobs=all",
-            "--lto-partitions=0x10",
+            "--lto-partitions=08",
             "--thinlto-cache-policy=",
             "--thinlto-cache-policy=prune_interval=1h:cache_size=50%:cache_size_bytes=4g",
             "--thinlto-cache-policy=prune_after=30s:cache_size_files=100",
@@ -288,6 +316,14 @@ mod tests {
             map(&["--lto-partitions=8"]).unwrap().unwrap(),
             ["lto-partitions=8"]
         );
+        // Counts pass on as lld read them; an empty job count is lld's
+        // default, which asks the plugin for nothing.
+        assert_eq!(
+            map(&["--lto-partitions=010"]).unwrap().unwrap(),
+            ["lto-partitions=10"]
+        );
+        assert_eq!(map(&["--thinlto-jobs=08"]).unwrap().unwrap(), ["jobs=8"]);
+        assert!(map(&["--thinlto-jobs="]).unwrap().unwrap().is_empty());
         assert_eq!(
             map(&["--lto-whole-program-visibility"]).unwrap().unwrap(),
             ["whole-program-visibility"]

@@ -215,6 +215,8 @@ version = "0.1.0"
 dependencies = [
  "bald-args-common",
  "bald-args-state",
+ "bald-chroot",
+ "bald-pe-definition",
 ]
 
 [[package]]
@@ -814,6 +816,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-performance-policy",
+ "bald-special-output",
  "libc",
  "memmap2",
  "rayon",
@@ -1696,6 +1699,7 @@ name = "bald-special-output"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-output-stage",
 ]
 
 [[package]]

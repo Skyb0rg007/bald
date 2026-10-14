@@ -521,6 +521,53 @@ fn linker_script_phdrs_declares_the_program_headers() {
     );
 }
 
+/// A PHDRS LOAD holding NOBITS sections alone has nothing in the file, but
+/// its offset must stay congruent to its address modulo the page: GNU ld
+/// gives the lowest such offset, where 0 made the loader refuse the image
+/// ("address/offset not page-aligned").
+#[test]
+fn a_phdrs_load_of_nobits_alone_keeps_its_offset_congruent() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "n.s",
+        ".text\n.globl _start\n_start:\n mov $60, %eax\n syscall\n\
+         .data\n.quad 2\n.bss\n.p2align 5\n.space 64\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "n.ld",
+        "ENTRY(_start)\nPHDRS { text PT_LOAD FILEHDR PHDRS; data PT_LOAD; bss PT_LOAD; }\n\
+         SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) } :text\n\
+         . = ALIGN(0x1000);\n  .data : { *(.data) } :data\n\
+         . = ALIGN(0x1000) + 0x10;\n  .bss : { *(.bss) } :bss\n}\n",
+    );
+    // The last LOAD, .bss's, as readelf prints it, offset included.
+    let bss_load = |exe: &Path| -> String {
+        readelf_stdout(&["-lW"], exe)
+            .lines()
+            .rfind(|l| l.trim_start().starts_with("LOAD"))
+            .unwrap_or_default()
+            .to_string()
+    };
+    for page in [&[][..], &["-z", "max-page-size=0x200000"][..]] {
+        let mut args = page.to_vec();
+        args.extend(["-T", script.to_str().unwrap()]);
+        let ours = t.link_ok(&args);
+        assert_eq!(run(&ours).status.code(), Some(0));
+        let theirs = t.path("gnu.out");
+        gnu_ld(ld, page, &theirs, &script, &obj);
+        assert_eq!(bss_load(&ours), bss_load(&theirs), "{page:?}");
+    }
+}
+
 #[test]
 fn linker_script_handles_gnu_lds_own_default_script() {
     if !x86_64_host() {
@@ -944,6 +991,148 @@ fn linker_script_overlays_share_an_address() {
             symbol_value(&theirs, sym),
             "{sym}"
         );
+    }
+}
+
+/// The segments, fill and regions after an OVERLAY's closing brace apply
+/// to its members, the segments to those that name none of their own, as
+/// GNU ld's grammar has them.
+#[test]
+fn an_overlays_trailing_phdrs_apply_to_its_members() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.section .foo,\"a\"\n.byte 1\n\
+         .section .bar,\"a\"\n.byte 2\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "o.ld",
+        "PHDRS { text PT_LOAD; foo PT_LOAD; bar PT_LOAD; }\n\
+         SECTIONS { .text 0x10000 : { *(.text) } :text\n\
+         OVERLAY 0x20000 : { .foo { *(.foo) } .bar { *(.bar) } :bar } :foo =0x90,\n}\n",
+    );
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let theirs = t.path("gnu.out");
+    gnu_ld(ld, &[], &theirs, &script, &obj);
+    let headers = |exe: &Path| -> String {
+        let text = readelf_stdout(&["-lW"], exe);
+        text[text.find("Program Headers").unwrap_or(0)..].to_string()
+    };
+    assert_eq!(headers(&ours), headers(&theirs));
+}
+
+/// A script of MEMORY alone lays the image out as an empty SECTIONS
+/// command would, every section placed in the region its attributes pick:
+/// GNU ld's layout under `-T`. Read as an input file it is accepted too,
+/// with no "did you forget -T?" warning.
+#[test]
+fn a_memory_only_script_places_sections_in_its_regions() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "m.s",
+        ".text\n.globl _start\n_start:\n mov dv(%rip), %edi\n sub $5, %edi\n\
+         mov $60, %eax\n syscall\n.data\ndv: .long 5\n.bss\n.long 0\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "m.ld",
+        "MEMORY { ROM (rx) : ORIGIN = 0x900000, LENGTH = 1M\n\
+         RAM (w) : ORIGIN = 0xa00000, LENGTH = 1M }\nfoo = 0x1234;\n",
+    );
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    assert_eq!(run(&ours).status.code(), Some(0));
+    let theirs = t.path("gnu.out");
+    gnu_ld(ld, &[], &theirs, &script, &obj);
+    assert_eq!(allocated(&ours), allocated(&theirs));
+    assert_eq!(load_segments(&ours), load_segments(&theirs));
+    assert_eq!(symbol_value(&ours, "foo"), Some(0x1234));
+
+    let (exe, out) = t.link(&[script.to_str().unwrap()]);
+    assert_success(&out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("did you forget -T"), "{stderr}");
+    assert_eq!(run(&exe).status.code(), Some(0));
+    let secs = allocated(&exe);
+    assert_eq!(find(&secs, ".text").1, 0x900000, "{secs:?}");
+    assert_eq!(find(&secs, ".data").1, 0xa00000, "{secs:?}");
+}
+
+/// Within a PHDRS LOAD, ld lays the sections out in the file by load
+/// address (offset = p_offset + lma - p_paddr), whatever their addresses:
+/// across a gap of more than a page, across one inside a page, for OVERLAY
+/// members at one address, and for an `AT()` that moves one. The segment's
+/// file and memory sizes run the same way. bald placed them by address, so
+/// such a LOAD did not cover its sections.
+#[test]
+fn a_phdrs_load_lays_its_sections_out_by_load_address() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.section .foo,\"a\"\n.byte 1\n\
+         .section .bar,\"a\"\n.byte 2\n",
+        &[],
+    );
+    let head =
+        "PHDRS { text PT_LOAD; data PT_LOAD; }\nSECTIONS { .text 0x10000 : { *(.text) } :text\n";
+    let layouts = [
+        ".foo 0x20000 : { *(.foo) } .bar 0x20001 : { *(.bar) } }",
+        ".foo 0x10100 : { *(.foo) } .bar 0x10800 : { *(.bar) } }",
+        "OVERLAY 0x20000 : { .foo { *(.foo) } .bar { *(.bar) } } :text }",
+        "OVERLAY 0x10100 : AT(0x10200) { .foo { *(.foo) } .bar { *(.bar) } :data } :text }",
+        ".foo 0x30000 : AT(0x10400) { *(.foo) } .bar 0x10800 : { *(.bar) } }",
+    ];
+    // The program headers, and each section's address and file offset.
+    let layout = |exe: &Path| -> String {
+        // An empty LOAD's offset is another matter: only those with bytes.
+        let phdrs: Vec<String> = readelf_stdout(&["-lW"], exe)
+            .lines()
+            .filter(|l| l.contains("LOAD") && !l.contains(" 0x000000 0x000000 "))
+            .map(str::to_string)
+            .collect();
+        let phdrs = phdrs.join("\n");
+        let sections: Vec<String> = readelf_stdout(&["-SW"], exe)
+            .lines()
+            .filter(|l| [".text ", ".foo ", ".bar "].iter().any(|n| l.contains(n)))
+            .map(|l| {
+                l.split_whitespace()
+                    .skip(1)
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        format!("{phdrs}\n{}", sections.join("\n"))
+    };
+    for (i, body) in layouts.iter().enumerate() {
+        let script = write_file(&t, &format!("l{i}.ld"), format!("{head}{body}\n"));
+        let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+        let theirs = t.path("gnu.out");
+        gnu_ld(ld, &[], &theirs, &script, &obj);
+        assert_eq!(layout(&ours), layout(&theirs), "{body}");
     }
 }
 

@@ -30,6 +30,8 @@ pub struct ResolveInputs<'a, 'link> {
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub shared: bool,
     pub relocatable: bool,
+    /// Commons get their slots in this link (`-d` under `-r`).
+    pub allocate_common: bool,
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
     pub undefined: &'a [String],
@@ -570,9 +572,16 @@ fn diagnose_undefined<'link>(
     // Only candidate globals matter. Mark them, then find their live and
     // discarded references with one parallel pass over each file's
     // relocations.
-    let mut candidate = vec![false; globals.len()];
-    for &(index, _, _) in &candidates {
-        candidate[index.index()] = true;
+    // 2 marks a weak definition lost with a discarded COMDAT copy: only
+    // references through the losing file's own definition count.
+    let mut candidate = vec![0u8; globals.len()];
+    for &(index, reference, _) in &candidates {
+        let global = &globals[index.index()];
+        candidate[index.index()] = if reference.is_none() && global.lost_weak_copy {
+            2
+        } else {
+            1
+        };
     }
     // Discarded references only excuse a hidden or protected candidate, and
     // only non-allocated sections (debug information above all) hold most
@@ -590,7 +599,7 @@ fn diagnose_undefined<'link>(
             // A file whose symbol table names no candidate can't reference one.
             if !file_globals[file_index]
                 .iter()
-                .any(|global| candidate[global.index()])
+                .any(|global| candidate[global.index()] != 0)
             {
                 return (live, dead_refs);
             }
@@ -620,7 +629,11 @@ fn diagnose_undefined<'link>(
                     if symbol >= object.first_global
                         && let Some(&global) =
                             file_globals[file_index].get(symbol - object.first_global)
-                        && candidate[global.index()]
+                        && match candidate[global.index()] {
+                            0 => false,
+                            1 => true,
+                            _ => !object.symbols[symbol].is_undef(),
+                        }
                     {
                         if dead {
                             dead_refs.push(global);
@@ -749,6 +762,7 @@ pub fn resolve_finish<'link>(
         dsos,
         shared,
         relocatable,
+        allocate_common,
         defsyms,
         defsym_aliases,
         undefined: undefined_names,
@@ -847,6 +861,7 @@ pub fn resolve_finish<'link>(
         bald_resolve_defsym::DefsymAliases {
             aliases: defsym_aliases,
             relocatable,
+            allocate_common,
         },
         &mut shards,
         &mut globals,
@@ -915,6 +930,9 @@ pub fn diagnose_live_undefined<'link>(
             let reference = match global.strong_ref {
                 Some(reference) => Some(reference),
                 None if bald_byte_search::find(b'@', global.name).is_some() => None,
+                // Only the lost copy's own references: the relocation scan
+                // counts just those made through a defined symbol.
+                None if global.lost_weak_copy => None,
                 None => return None,
             };
             Some((

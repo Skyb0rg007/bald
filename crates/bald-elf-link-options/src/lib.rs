@@ -149,6 +149,20 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             "--execute-only is only supported on aarch64 targets",
         ));
     }
+    // lld's -z rel and -z rela choose the dynamic relocation format; bald
+    // writes the target's own (REL on i386 and ARM, RELA elsewhere), so a
+    // request for the other is refused rather than ignored. ld.bfd ignores
+    // both with a warning.
+    if let Some(rela) = args.elf.linking.z_flags.dynamic_rela
+        && rela != arch.uses_rela()
+        && !relocatable
+    {
+        return Err(bald_error::unsupported(format!(
+            "-z {} is not implemented for {arch:?}: bald writes its dynamic relocations as {}",
+            if rela { "rela" } else { "rel" },
+            if rela { "REL" } else { "RELA" },
+        )));
+    }
     // A REL target keeps its addends in the relocated places, so there is
     // nothing to leave out; mold refuses the request there too.
     if args.elf.layout.content.apply_dynamic_relocs == Some(false) && arch.is_32bit() {

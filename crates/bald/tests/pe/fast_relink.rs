@@ -3236,3 +3236,47 @@ fn a_new_weak_alias_over_an_archive_member_links_in_full() {
     assert_patched(&link_replacing(&t, &object, &extra), "body edit");
     assert_exit(&t, 43);
 }
+
+/// A weak alias the full link saw lose to an archive member (pulled in for
+/// another name it defines) is no reason to link in full: an edit beside it
+/// re-places, and the member keeps the name, as a fresh link resolves it.
+#[test]
+fn a_weak_alias_an_archive_member_already_overrides_still_patches() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = cv(
+        &t,
+        "entry.c",
+        "int chosen(void);int other(void);int needed(void);\
+         int entry(void){return chosen()+other()+needed();}",
+    );
+    let member = cv(
+        &t,
+        "member.c",
+        "volatile unsigned long long marker = 0x5a17e0c3d2b1f48eULL;\
+         int chosen(void){return (int)(marker>>60);}int needed(void){return 30;}",
+    );
+    let archive = t.llvm_ar("chosen.lib", &[&member]);
+    let helper = |other: u32| {
+        cv(
+            &t,
+            "helper.c",
+            &format!(
+                "int other(void){{return {other};}}int pad{other}(void){{return 0;}}\
+                 __attribute__((weak)) int chosen(void){{return 41;}}"
+            ),
+        )
+    };
+    let extra = [entry.to_str().unwrap(), archive.to_str().unwrap()];
+    let object = helper(1);
+    assert_full(&link_replacing(&t, &object, &extra), "first link");
+    assert!(file_has_u64(&t.path("app.exe"), 0x5a17_e0c3_d2b1_f48e));
+    for other in [2, 3] {
+        helper(other);
+        assert_patched(&link_replacing(&t, &object, &extra), "body edit");
+        assert!(file_has_u64(&t.path("app.exe"), 0x5a17_e0c3_d2b1_f48e));
+        assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix"), 35 + other as i32);
+    }
+}
