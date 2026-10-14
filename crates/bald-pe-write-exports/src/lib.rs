@@ -29,6 +29,10 @@ pub struct ExportPlan {
     pub edata: Option<export::Edata>,
     /// Conflicting duplicate export specifications that were ignored.
     pub warnings: Vec<String>,
+    /// lld-link: each (name, target) of a request for another target that
+    /// merging ignored. lld-link takes every export's target as a reference
+    /// before it merges them, so this target must resolve too.
+    pub dropped: Vec<(String, String)>,
 }
 
 /// The export requests in order, directives first, each target decorated
@@ -73,7 +77,11 @@ pub fn plan(
 ) -> Result<ExportPlan> {
     let mut warnings = Vec::new();
     let directives = requests.len().saturating_sub(opts.requests.len());
-    let mut requests = merge_requests(requests, directives, &mut warnings)?;
+    let mut dropped = Vec::new();
+    let mut requests = merge_requests(requests, directives, &mut warnings, &mut dropped)?;
+    if !opts.stdcall.msvc {
+        dropped.clear();
+    }
     if opts.all_symbols {
         add_all_symbols(
             &mut requests,
@@ -104,6 +112,7 @@ pub fn plan(
         requests,
         edata,
         warnings,
+        dropped,
     })
 }
 
@@ -117,11 +126,12 @@ pub fn plan(
 /// for LNK4197. (lld-link 22 and older let the last directive win.) A
 /// specification is kept or replaced whole; its ordinal and flags never merge
 /// with another's. `directives` counts the leading requests that came from
-/// `.drectve`.
+/// `.drectve`; `dropped` gets each ignored request's name and other target.
 fn merge_requests(
     requests: Vec<ExportRequest>,
     directives: usize,
     warnings: &mut Vec<String>,
+    dropped: &mut Vec<(String, String)>,
 ) -> Result<FxHashMap<String, ExportRequest>> {
     let mut seen_directives = rustc_hash::FxHashSet::default();
     let requests: Vec<(ExportRequest, bool)> = requests
@@ -150,6 +160,10 @@ fn merge_requests(
             merged.insert(request.name.clone(), (request, directive));
             continue;
         };
+        if previous.target != request.target && !request.forwarder {
+            dropped.push((request.name, request.target));
+            continue;
+        }
         if *previous == request || previous.target != request.target {
             continue;
         }

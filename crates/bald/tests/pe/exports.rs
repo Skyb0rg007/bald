@@ -1554,6 +1554,58 @@ int three(void){ return 3; }
     assert!(stderr.contains("duplicate export ordinal"), "{stderr}");
 }
 
+/// lld-link takes every export's target as a reference before it merges
+/// duplicates, so a request it ignores still needs its target defined. GNU
+/// ld, which bald's GNU-style links follow, does not look at it.
+#[test]
+fn ignored_duplicate_exports_still_need_their_targets() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "duplicate_undefined.c",
+        "#pragma comment(linker, \"/export:foo\")\n\
+         int foo(void){ return 1; }\nint bar(void){ return 2; }\n",
+    );
+    for (options, links) in [
+        (&["/export:foo=nonexistent"][..], false),
+        (&["/export:baz=bar", "/export:baz=nonexistent"][..], false),
+        (&["/export:baz=bar", "/export:baz=foo"][..], true),
+    ] {
+        let dll = t.path("duplicate_undefined.dll");
+        let output = bald_as_lld_link(t.dir.path())
+            .args(["/dll", "/noentry", "/nodefaultlib"])
+            .arg(format!("/out:{}", dll.display()))
+            .arg(&object)
+            .args(options)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), links, "{options:?}: {stderr}");
+        if !links {
+            assert!(
+                stderr.contains("targets symbol `nonexistent` in an ignored duplicate export"),
+                "{stderr}"
+            );
+        }
+        let output = lld_dll(&t.path("duplicate_undefined_lld.dll"))
+            .arg(&object)
+            .args(options)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), links, "lld-link {options:?}");
+        if !links {
+            assert!(stderr.contains("undefined symbol: nonexistent"), "{stderr}");
+        }
+    }
+    let definition = t.path("duplicate_undefined.def");
+    fs::write(&definition, "EXPORTS\n  foo=nonexistent\n").unwrap();
+    run(bald_dll(&t.path("duplicate_undefined_gnu.dll")).args([&object, &definition]));
+}
+
 /// Each export's ordinal and name with its target spelled as the plain export
 /// `one` or `two` sharing its RVA, and the import library's defined symbols
 /// (whose `D`/`T` types and presence carry `DATA` and `PRIVATE`).

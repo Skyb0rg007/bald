@@ -55,6 +55,9 @@ pub struct Prepared<'a> {
     pub delay_layout: Option<DelayLayout>,
     pub idata_section: Option<IdataSection>,
     pub export_requests: Vec<AssignedExport>,
+    /// lld-link's: the export requests merging ignored whose other targets
+    /// must resolve too (`bald_pe_write_exports::ExportPlan::dropped`).
+    pub dropped_exports: Vec<(String, String)>,
     pub edata_plan: Option<export::Edata>,
     pub thunk_base: u64,
     pub text_idx: Option<OutputSectionId>,
@@ -246,6 +249,7 @@ pub fn prepare_timed<'a>(
         requests: export_requests,
         edata: edata_plan,
         warnings: export_warnings,
+        dropped: dropped_exports,
     } = exports;
     let warnings = [warnings, export_warnings].concat();
     let synthetics::SyntheticPlan {
@@ -290,6 +294,7 @@ pub fn prepare_timed<'a>(
         delay_layout,
         idata_section,
         export_requests,
+        dropped_exports,
         edata_plan,
         thunk_base,
         text_idx,

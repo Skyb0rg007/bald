@@ -1525,7 +1525,10 @@ ones, from COFF objects, import libraries and static archives.
   directive, is ignored with a warning, so the first specification wins, as
   link.exe documents for LNK4197. lld-link 22 and older let the last
   directive win instead. Flags and ordinals never merge, and an ordinal requested twice is
-  an error even for one name. bald reads every directive first, so a
+  an error even for one name. An lld-link-style link still requires an
+  ignored request's other target to be defined, as lld-link takes every
+  export's target as a reference before it merges them; a GNU-style link
+  does not, as GNU ld does not. bald reads every directive first, so a
   member's directive keeps its target against a command-line export of the
   same name, as lld-link does for a member loaded by an object's reference,
   `/INCLUDE` or as a plain object. lld-link alone takes the command line's

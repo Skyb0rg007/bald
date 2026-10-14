@@ -17,6 +17,7 @@ use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 /// it would: to a definition, the image base (RVA 0), or an import's thunk
 /// or `__imp_` slot, as lld-link exports them. An absolute target has no
 /// RVA and is an error (lld-link writes its value less the image base).
+/// The other target of a duplicate export lld-link ignored must resolve too.
 pub fn write_exports(
     file: &mut [u8],
     prepared: &Prepared<'_>,
@@ -55,6 +56,14 @@ pub fn write_exports(
                 rvas.insert(request.name.clone(), target.rva);
             }
             Err(_) => bail!("{which} is undefined"),
+        }
+    }
+    for (name, target) in &prepared.dropped_exports {
+        if resolve_name(target.as_bytes(), &context, || None).is_err() {
+            bail!(
+                "exported symbol `{name}` targets symbol `{target}` in an ignored duplicate \
+                 export, which is undefined"
+            );
         }
     }
     let section = &prepared.outsecs[section_index.index()];
