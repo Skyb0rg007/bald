@@ -1193,6 +1193,38 @@ fn force_multipleres_keeps_the_first_duplicate_resource() {
     }
 }
 
+/// Each resource's data starts 8-byte aligned, as cvtres and lld-link place
+/// it, whatever the size of the data before it.
+#[test]
+fn resource_data_is_eight_byte_aligned() {
+    let Some(Inputs { t, exe, .. }) = inputs() else {
+        return;
+    };
+    let mut res = resource_file(b"thirteen-byte", 1);
+    for (id, data) in [(2u16, &b"five!"[..]), (3, b"abc"), (4, b"0123456789a")] {
+        res.extend_from_slice(&resource_file(data, id)[32..]);
+    }
+    fs::write(t.path("odd.res"), res).unwrap();
+    let image = t.path("aligned.exe");
+    assert_ok(
+        &bald_as_lld_link(t.dir.path())
+            .args(["/entry:main", "/nodefaultlib"])
+            .arg(format!("/out:{}", image.display()))
+            .arg(&exe)
+            .arg(t.path("odd.res"))
+            .output()
+            .unwrap(),
+    );
+    let dump = readobj(&["--coff-resources"], &image);
+    let rvas: Vec<u64> = dump
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("DataRVA: "))
+        .map(hex)
+        .collect();
+    assert_eq!(rvas.len(), 4, "{dump}");
+    assert!(rvas.iter().all(|rva| rva % 8 == 0), "{dump}");
+}
+
 /// /DEPENDENTLOADFLAG fills the load configuration's field, /ALIGNCOMM a
 /// common's alignment, /NOIMPLIB drops /IMPLIB, and /WINSYSROOT adds the
 /// toolchain's library directories as lld-link derives them.

@@ -273,12 +273,14 @@ pub(super) fn object<'a>(
         put32(&mut resource, offset + 8, codepage);
         data_entries.push((offset, data));
     }
+    // Each resource's data is 8-byte aligned, as cvtres and lld-link align it.
     for &(at, data) in &data_entries {
+        resource.resize(resource.len().checked_next_multiple_of(8)?, 0);
         let offset = u32::try_from(resource.len()).ok()?;
         put32(&mut resource, at, offset);
         resource.extend_from_slice(data);
-        resource.resize(align4(resource.len())?, 0);
     }
+    resource.resize(resource.len().checked_next_multiple_of(8)?, 0);
     let relocations: Vec<_> = data_entries.iter().map(|&(at, _)| at).collect();
     wrap(&resource, &relocations, machine, timestamp)
 }
@@ -307,7 +309,7 @@ pub(super) fn wrap(
     put32(&mut out, 40, 60);
     put32(&mut out, 44, u32::try_from(reloc_table).ok()?);
     put16(&mut out, 52, u16::try_from(relocations.len()).ok()?);
-    put32(&mut out, 56, 0x4030_0040); // read-only initialized data, four-byte alignment
+    put32(&mut out, 56, 0x4040_0040); // read-only initialized data, eight-byte alignment
     out[60..reloc_table].copy_from_slice(resource);
     for (i, &at) in relocations.iter().enumerate() {
         put32(&mut out, reloc_table + i * 10, u32::try_from(at).ok()?);
