@@ -1512,48 +1512,101 @@ fn re_placed_types_retire_their_superseded_definitions() {
         assert_patched(&out, "changed struct layout");
         assert_exit(&t, 42);
         assert_pdb_matches(&t);
-        let pdb = t.path("app.pdb");
-        let types = pdbutil(&["dump", "-types"], &pdb);
-        // Each LF_STRUCTURE `Shape`: its index, and the line naming its options.
-        let lines: Vec<&str> = types.lines().collect();
-        let shapes: Vec<(&str, &str)> = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| line.contains("LF_STRUCTURE") && line.ends_with("`Shape`"))
-            .map(|(i, line)| {
-                let options = lines[i..].iter().find(|l| l.contains("options:")).unwrap();
-                (line.trim().split(' ').next().unwrap(), options.trim())
-            })
-            .collect();
-        let definitions: Vec<_> = shapes
-            .iter()
-            .filter(|(_, options)| !options.contains("forward ref"))
-            .collect();
-        assert_eq!(definitions.len(), 1, "{types}");
-        let (current, options) = definitions[0];
-        assert!(options.ends_with(&format!("sizeof {size}")), "{types}");
-        // Every forward reference resolves to the current definition.
-        for (_, options) in shapes.iter().filter(|(_, o)| o.contains("forward ref")) {
-            assert!(
-                !options.contains("forward ref (") || options.contains(current),
-                "{options}\n{types}"
-            );
-        }
-        let globals = pdbutil(&["dump", "-globals"], &pdb);
-        assert_eq!(
-            globals.matches("S_UDT [size = 16] `Shape`").count(),
-            1,
-            "{globals}"
-        );
-        let udt = globals.split("`Shape`").nth(1).unwrap();
-        assert!(
-            udt.trim_start()
-                .starts_with(&format!("original type = {current}")),
-            "{globals}"
-        );
-        // The PDB's hashes stay consistent with its records.
-        let extras = pdbutil(&["dump", "-types", "-type-extras"], &pdb);
-        assert!(!extras.contains("our hash"), "{extras}");
+        let (definitions, udts) = shape_layouts(&t, size);
+        assert_eq!((definitions, udts), (1, 1));
+    }
+}
+
+/// The PDB's `Shape` definitions all have `size` bytes, as do those its
+/// forward references and global S_UDTs name, and its type hashes match
+/// its records: the counts of definitions and S_UDTs.
+fn shape_layouts(t: &P, size: u32) -> (usize, usize) {
+    let pdb = t.path("app.pdb");
+    let types = pdbutil(&["dump", "-types"], &pdb);
+    // Each LF_STRUCTURE `Shape`: its index, and the line naming its options.
+    let lines: Vec<&str> = types.lines().collect();
+    let shapes: Vec<(&str, &str)> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.contains("LF_STRUCTURE") && line.ends_with("`Shape`"))
+        .map(|(i, line)| {
+            let options = lines[i..].iter().find(|l| l.contains("options:")).unwrap();
+            (line.trim().split(' ').next().unwrap(), options.trim())
+        })
+        .collect();
+    let definitions: Vec<&str> = shapes
+        .iter()
+        .filter(|(_, options)| !options.contains("forward ref"))
+        .map(|(index, options)| {
+            assert!(options.ends_with(&format!("sizeof {size}")), "{types}");
+            *index
+        })
+        .collect();
+    // Every forward reference resolves to a current definition.
+    for (_, options) in shapes.iter().filter(|(_, o)| o.contains("forward ref (")) {
+        let target = options.split(['>', ')']).nth(1).unwrap().trim();
+        assert!(definitions.contains(&target), "{options}\n{types}");
+    }
+    let globals = pdbutil(&["dump", "-globals"], &pdb);
+    let udts: Vec<&str> = globals
+        .split("S_UDT [size = 16] `Shape`")
+        .skip(1)
+        .map(|udt| udt.trim_start().strip_prefix("original type = ").unwrap())
+        .map(|udt| udt.split_whitespace().next().unwrap())
+        .collect();
+    assert!(
+        udts.iter().all(|udt| definitions.contains(udt)),
+        "{globals}\n{types}"
+    );
+    // The PDB's hashes stay consistent with its records.
+    let extras = pdbutil(&["dump", "-types", "-type-extras"], &pdb);
+    assert!(!extras.contains("our hash"), "{extras}");
+    (definitions.len(), udts.len())
+}
+
+/// A struct in a header several objects include changes layout and they
+/// all rebuild: the definition they shared retires when the last of them
+/// stops using it, and its S_UDT leaves the globals hash.
+#[test]
+fn re_placed_shared_header_types_retire_once_no_module_uses_them() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    let t = P::new();
+    let entry = cv(
+        &t,
+        "entry.c",
+        "int fa(void);int fb(void);static int (*volatile const p)(void)=fa;\
+         int entry(void){return p()+fb();}",
+    );
+    let user = |name: &str, fields: &str| {
+        fs::write(
+            t.path("shape.h"),
+            format!("typedef struct Shape {{ {fields} }} Shape;\n"),
+        )
+        .unwrap();
+        cv(
+            &t,
+            &format!("{name}.c"),
+            &format!(
+                "#include \"shape.h\"\nShape s{name};\n\
+                 int f{name}(void){{ return 21 + s{name}.a; }}\n"
+            ),
+        )
+    };
+    let objects = |fields: &str| [user("a", fields), user("b", fields)];
+    let [a, b] = objects("int a;");
+    let extra = [b.to_str().unwrap(), entry.to_str().unwrap()];
+    link_replacing(&t, &a, &extra);
+    for (fields, size) in [("int a; double b; long long c;", 24), ("int a; char d;", 8)] {
+        let [a, b] = objects(fields);
+        let extra = [b.to_str().unwrap(), entry.to_str().unwrap()];
+        let out = link_replacing(&t, &a, &extra);
+        assert_patched(&out, "changed header struct layout");
+        assert_exit(&t, 42);
+        assert_pdb_matches(&t);
+        let (definitions, udts) = shape_layouts(&t, size);
+        assert!(definitions >= 1 && udts >= 1, "{definitions} {udts}");
     }
 }
 

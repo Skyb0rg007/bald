@@ -518,6 +518,7 @@ fn link_output<'a>(
     phase("pe-incremental-record");
     Ok(LinkOutput {
         incremental,
+        incremental_uses: incremental_state.as_ref().and(pdb.uses),
         incremental_state,
         image: file,
         pdb: pdb.bytes,

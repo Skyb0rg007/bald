@@ -282,13 +282,44 @@ pub fn state_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBu
 /// Drop the re-placing state before a full link writes the image: should
 /// the link fail to write a new one, no patch reads the old.
 pub fn forget_state(context: &InputContext<'_>) {
-    if let Some(path) = state_path(context.cache_read()) {
+    for path in state_path(context.cache_read())
+        .into_iter()
+        .chain(uses_paths(context.cache_read()).into_iter().flatten())
+    {
         let _ = std::fs::remove_file(path);
     }
 }
 
+/// Where the re-placing state's use-count tables (`bald_pdb_uses`) are kept.
+pub fn uses_paths(cache: bald_input_cache_state::CacheRead<'_>) -> Option<[PathBuf; 2]> {
+    let path = state_path(cache)?;
+    Some([".types", ".globals"].map(|suffix| {
+        let mut path = path.clone().into_os_string();
+        path.push(suffix);
+        PathBuf::from(path)
+    }))
+}
+
 /// Save a full link's re-placing state, or say why it could not be.
-pub fn save_state(context: &InputContext<'_>, bytes: &[u8]) -> Result<(), String> {
+pub fn save_state(
+    context: &InputContext<'_>,
+    bytes: &[u8],
+    uses: Option<&[Vec<u8>; 2]>,
+) -> Result<(), String> {
+    // The PDB's use counts, if it has a PDB to patch: without them a patch
+    // would retire nothing, or the wrong records, so it links in full.
+    if let Some(paths) = uses_paths(context.cache_read()) {
+        let saved = match uses {
+            Some(uses) => (paths.iter().zip(uses)).all(|(p, b)| save_bytes(p, b).is_some()),
+            None => paths
+                .iter()
+                .all(|path| std::fs::remove_file(path).is_ok() || !path.exists()),
+        };
+        if !saved {
+            forget_state(context);
+            return Err("cannot write the incremental link's use counts".into());
+        }
+    }
     if let Some(path) = state_path(context.cache_read()) {
         if bytes.len() > STATE_LIMIT {
             let _ = std::fs::remove_file(&path);
@@ -601,7 +632,9 @@ fn patch(
             len: None,
             saves: vec![(snapshot_path, snapshot)],
             tails: Vec::new(),
-            removes: state_path(context.cache_read()).into_iter().collect(),
+            removes: (state_path(context.cache_read()).into_iter())
+                .chain(uses_paths(context.cache_read()).into_iter().flatten())
+                .collect(),
             repairs,
             renamed,
             old_args_hash: loaded.args_hash,
@@ -648,10 +681,24 @@ fn replace(
         None => None,
     };
     timer.phase("pe-replace-map");
+    // The use counts the re-placing patch retires the PDB's records by.
+    let uses_paths = uses_paths(c.context.cache_read());
+    // Mapped: a patch reads only the counts it changes.
+    let uses: Option<Vec<memmap2::Mmap>> = (uses_paths.iter().flatten())
+        .map(|path| {
+            let file = std::fs::File::open(path).ok()?;
+            // SAFETY: a read-only map of a state file only Bald writes; it
+            // closes before the commit rewrites the file.
+            unsafe { memmap2::Mmap::map(&file) }.ok()
+        })
+        .collect();
     let input = pdb.as_ref().map(|(_, _, bytes)| bald_pe_incr::PdbInput {
         bytes,
         page_size: c.request.options.pdb_page_size,
         code_publics: !c.request.options.lld_link,
+        uses: uses
+            .as_deref()
+            .and_then(|uses| Some([&uses.first()?[..], &uses.get(1)?[..]])),
     });
     let patched = bald_pe_incr::patch(&state, changed, removed, &output, input, &mut |name| {
         timer.phase(name)
@@ -663,9 +710,13 @@ fn replace(
     timer.phase("pe-replace");
     c.len = (patched.len != output.len()).then_some(patched.len as u64);
     drop(output);
+    drop(uses);
     c.writes = patched.writes;
     if let (Some((path, id, map)), Some(writes)) = (pdb, patched.pdb) {
         drop(map);
+        let paths = uses_paths.into_iter().flatten();
+        let written = writes.uses.into_iter().flatten();
+        c.tails.extend(paths.zip(written));
         c.pdb = Some((
             path,
             id,
@@ -678,7 +729,8 @@ fn replace(
     // The state's name tables are the full link's; rewrite only the rest,
     // in place, rather than a whole new file of tens of MiB.
     let (at, tail) = patched.state;
-    c.tails = vec![(state_path, at as u64, tail)];
+    let len = (at + tail.len()) as u64;
+    c.tails.push((state_path, (vec![(at as u64, tail)], len)));
     commit(&c, timer)
 }
 
@@ -713,8 +765,8 @@ struct Commit<'r, 'c, 'k, 'v, 'a> {
     len: Option<u64>,
     /// Patch state files to write, and to remove, once the image is written.
     saves: Vec<(PathBuf, Vec<u8>)>,
-    /// State files to rewrite in place from an offset to their new end.
-    tails: Vec<(PathBuf, u64, Vec<u8>)>,
+    /// State files to rewrite in place: writes at offsets, and new lengths.
+    tails: Vec<(PathBuf, bald_pdb_uses::uses::FileWrites)>,
     removes: Vec<PathBuf>,
     /// Cache note fields to rewrite: an offset and its little-endian bytes.
     repairs: Vec<(usize, Vec<u8>)>,
@@ -800,13 +852,15 @@ fn commit(
             .saves
             .iter()
             .all(|(path, bytes)| save_bytes(path, bytes).is_some());
-        for (path, at, bytes) in &c.tails {
+        for (path, (writes, len)) in &c.tails {
             let rewritten = std::fs::OpenOptions::new()
                 .write(true)
                 .open(path)
                 .and_then(|file| {
-                    write_all_at(&file, bytes, *at)?;
-                    file.set_len(at + bytes.len() as u64)
+                    for (at, bytes) in writes {
+                        write_all_at(&file, bytes, *at)?;
+                    }
+                    file.set_len(*len)
                 });
             if rewritten.is_err() {
                 let _ = std::fs::remove_file(path);

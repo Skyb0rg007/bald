@@ -166,22 +166,28 @@ reference keeps its address:
    changed global data records are retired and appended like procedure
    references. A changed type graph is appended to TPI/IPI, deduplicated
    only against the records its previous graph used, so no type index
-   moves and no other module's type proof changes. The records its old
-   graph used that the new one does not are superseded; those the module
-   alone used (the full link records which module maps each record, and
-   an appended record is its module's alone) are retired, so a lookup by
-   name finds only the new layout, as in a fresh PDB: each full struct,
-   class, union, interface or enum definition among them becomes, in
-   place, a forward reference without fields, rehashed in the TPI hash
-   stream, and the module's old S_UDT and S_CONSTANT records naming them
-   leave the globals hash. The work is in proportion to the edited
-   modules' graphs. Records several modules used stay, and so do S_UDT
-   and S_CONSTANT records of simple types, which other modules may share:
-   a type nothing uses any more, or an old constant's value, can then
-   still be found by name until a full link, and a module the state
-   records no type map for (an object not recorded in detail, on its
-   first edit) retires nothing. The type streams'
-   hash streams keep a block offset at every 8 KiB of records, which
+   moves and no other module's type proof changes. Beside the state, the
+   full link keeps use counts (`<cache>.pe-incr.types` and
+   `.pe-incr.globals`, for the PDB GUID they hold for): per TPI record,
+   how many entries of the modules' type maps name it, and per file-scope
+   S_UDT/S_CONSTANT global record, how many entries of the modules'
+   global-reference lists name it. A re-placing patch takes each edited
+   module's old map and list out of the counts and puts its new ones in.
+   A record no module uses any more is retired, so a lookup by name finds
+   only what a fresh PDB would: each full struct, class, union,
+   interface or enum definition among the TPI records becomes, in place,
+   a forward reference without fields, rehashed in the TPI hash stream,
+   and the global records leave the globals hash. This covers a header
+   type several edited objects shared, a constant's old value, and a type
+   nothing uses any more. The work is in proportion to the edited
+   modules' graphs and lists, and the patch writes back only the counts
+   it changed and those of records it appended. Counts that do not match
+   the PDB (a link before them, or an in-place patch since) make the
+   re-placing patch link in full. Two kinds of count are conservative:
+   one of 65,535 or more stays, and a module the state records no type
+   map for (an object not recorded in detail, on its first edit) keeps
+   its old graph counted, so neither is retired until a full link. The
+   type streams' hash streams keep a block offset at every 8 KiB of records, which
    index the existing records in parallel. Streams that grow
    take new pages at the end of the MSF file, under a new directory,
    rather than a repack. The image and PDB move to a new GUID together.

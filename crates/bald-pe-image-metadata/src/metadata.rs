@@ -142,6 +142,8 @@ pub struct PdbOutput {
     pub bytes: Option<Vec<u8>>,
     pub patches: Vec<Vec<bald_pdb_model::C13Patch>>,
     pub states: Vec<Vec<u8>>,
+    /// The use-count tables an incremental link keeps for re-placing patches.
+    pub uses: Option<[Vec<u8>; 2]>,
 }
 
 // Timing and mapped-output callbacks accompany the prepared image metadata.
@@ -163,6 +165,7 @@ pub fn pdb(
             bytes: None,
             patches: Vec::new(),
             states: Vec::new(),
+            uses: None,
         });
     };
     let record_patches =
@@ -332,6 +335,7 @@ pub fn pdb(
         })
         .collect();
     let states = written.incremental;
+    let uses = written.uses;
     drop(modules);
     drop(contributions);
     phase("pe-pdb-free-inputs");
@@ -339,6 +343,7 @@ pub fn pdb(
         bytes: output,
         patches,
         states,
+        uses,
     })
 }
 

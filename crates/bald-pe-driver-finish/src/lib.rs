@@ -511,7 +511,7 @@ pub fn finish<'link>(
         )?;
     }
     if let Some(bytes) = &linked.incremental_state
-        && let Err(why) = relink::save_state(input_context, bytes)
+        && let Err(why) = relink::save_state(input_context, bytes, linked.incremental_uses.as_ref())
     {
         diagnostics.warn(format_args!("{why}"));
     }

@@ -232,12 +232,11 @@ pub fn retire_ownership(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(serialize_state(s.types, &s))
 }
 /// For a module whose re-placing patch appended its new graph (`map`, every
-/// record from `start` on new): the new map's ownership proof, and the TPI
-/// indices the module alone used before (`state`) and no longer uses. An
-/// appended record is the module's alone: other graphs reuse only records
+/// record from `start` on new), the new map's ownership proof: an appended
+/// record is the module's alone, since other graphs reuse only records
 /// their own previous graphs used.
-pub fn supersede(state: &State<'_>, map: &Map, start: [usize; 2]) -> (Vec<bool>, FxHashSet<u32>) {
-    let mut previous: rustc_hash::FxHashMap<(usize, usize), bool> = state
+pub fn supersede(state: &State<'_>, map: &Map, start: [usize; 2]) -> Vec<bool> {
+    let previous: rustc_hash::FxHashMap<(usize, usize), bool> = state
         .map
         .records
         .iter()
@@ -245,23 +244,13 @@ pub fn supersede(state: &State<'_>, map: &Map, start: [usize; 2]) -> (Vec<bool>,
         .filter(|(index, _)| index.value != u32::MAX)
         .map(|(index, &owned)| (position(index), owned))
         .collect();
-    let owned = map
-        .records
+    map.records
         .iter()
         .map(|index| {
             let (space, i) = position(index);
             i >= start[space] || previous.get(&(space, i)) == Some(&true)
         })
-        .collect();
-    for index in map.records.iter() {
-        previous.remove(&position(index));
-    }
-    let superseded = previous
-        .into_iter()
-        .filter(|&((space, _), owned)| space == 0 && owned)
-        .map(|((_, i), _)| FIRST + i as u32)
-        .collect();
-    (owned, superseded)
+        .collect()
 }
 // New local graphs may reuse earlier types, reshape exclusively owned records,
 // or extend the final type range. No unrelated type index may change.

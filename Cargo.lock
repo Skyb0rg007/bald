@@ -5935,6 +5935,7 @@ dependencies = [
  "bald-codeview-types",
  "bald-pdb-index",
  "bald-pdb-model",
+ "bald-pdb-uses",
  "rayon",
  "rustc-hash",
 ]
@@ -5955,6 +5956,7 @@ dependencies = [
  "bald-pdb-msf",
  "bald-pdb-sections",
  "bald-pdb-symbols",
+ "bald-pdb-uses",
  "rayon",
  "rustc-hash",
 ]
@@ -6094,6 +6096,16 @@ dependencies = [
  "bald-codeview-types",
  "bald-pdb-model",
  "bald-pdb-msf",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pdb-uses"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-codeview-types",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -6343,6 +6355,7 @@ dependencies = [
  "bald-input-name",
  "bald-output-io",
  "bald-output-retain",
+ "bald-pdb-uses",
  "bald-pe-driver-types",
  "bald-pe-incr",
  "bald-pe-incremental",
@@ -6578,6 +6591,7 @@ dependencies = [
  "bald-pdb-incremental-edits",
  "bald-pdb-incremental-state",
  "bald-pdb-model",
+ "bald-pdb-uses",
  "bald-pe-incr-directories",
  "bald-pe-incr-expand",
  "bald-pe-incr-image",
@@ -6804,6 +6818,7 @@ dependencies = [
  "bald-pdb-symbols",
  "bald-pdb-type-merge",
  "bald-pdb-type-server",
+ "bald-pdb-uses",
  "rayon",
  "rustc-hash",
 ]

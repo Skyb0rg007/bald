@@ -264,27 +264,28 @@ pub fn replace_procedures(
     Ok(())
 }
 
+/// Drop the global records at `offsets`, which no module refers to any
+/// more, from the globals hash; their bytes stay, unreachable.
+fn retire_records(hash: &mut GlobalsHash, global: &[u8], offsets: &[u32]) {
+    let names: Vec<&[u8]> = (offsets.iter())
+        .filter_map(|&offset| global_name(record_at(global, offset).ok()?).ok())
+        .collect();
+    let gone: FxHashSet<usize> = offsets.iter().map(|&o| o as usize).collect();
+    let _ = hash.remove_all(&names, global, |record| {
+        gone.contains(&(record.as_ptr() as usize - global.as_ptr() as usize))
+    });
+}
+
 /// A re-placed module's global-reference list for its file-scope S_UDT and
 /// S_CONSTANT records (`records`): each refers to an identical record the
 /// stream already has, or to one appended to it and indexed.
 pub fn replace_global_references(
     records: &[u8],
     previous: &[u32],
-    retired: Option<&FxHashSet<u32>>,
     global: &mut Vec<u8>,
     hash: &mut GlobalsHash,
+    uses: Option<&mut bald_pdb_uses::uses::Uses>,
 ) -> Result<Vec<u8>> {
-    // Its old records naming types only it used (`retired`) leave the hash:
-    // no other module's record can be the same.
-    if let Some(retired) = retired {
-        let stale: FxHashSet<&[u8]> = previous
-            .iter()
-            .filter_map(|&offset| record_at(global, offset).ok())
-            .filter(|r| u32_at(r, 4).is_ok_and(|t| retired.contains(&t)))
-            .collect();
-        let names: Vec<&[u8]> = stale.iter().filter_map(|r| global_name(r).ok()).collect();
-        let _ = hash.remove_all(&names, global, |record| stale.contains(record));
-    }
     let wanted = scope_free_records(records)?;
     // Most records are as they were: their old references stand.
     let old: rustc_hash::FxHashMap<&[u8], u32> = previous
@@ -319,6 +320,13 @@ pub fn replace_global_references(
         push32(&mut list, offset);
     }
     hash.insert_all(&added, global)?;
+    // The records no module refers to any more, counted (`uses`), go.
+    if let Some(uses) = uses {
+        let new: Vec<u32> = (list.as_chunks::<4>().0.iter())
+            .map(|b| u32::from_le_bytes(*b))
+            .collect();
+        retire_records(hash, global, &uses.move_globals(previous, &new)?);
+    }
     let mut out = Vec::with_capacity(list.len() + 4);
     push32(&mut out, u32::try_from(list.len())?);
     out.extend(list);

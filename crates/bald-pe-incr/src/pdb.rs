@@ -14,6 +14,8 @@ pub struct PdbWrites {
     pub len: usize,
     /// Each changed object's next PDB type state.
     pub states: Vec<(usize, Vec<u8>)>,
+    /// Writes to the use-count tables: at offsets, and new lengths.
+    pub uses: Option<[bald_pdb_uses::uses::FileWrites; 2]>,
 }
 
 /// The file offset of the image's CodeView GUID (in its RSDS record).
@@ -210,6 +212,7 @@ pub fn update(
         &changes,
         sections,
         pdb_input.page_size,
+        pdb_input.uses,
         phase,
     )
     .map_err(|e| format!("the PDB update is outside the recorded proof: {e}"))?;
@@ -239,5 +242,6 @@ pub fn update(
         writes: update.writes,
         len: update.len,
         states: advanced,
+        uses: update.uses,
     })
 }

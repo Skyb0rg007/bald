@@ -91,6 +91,8 @@ pub struct PdbInput<'p> {
     pub page_size: Option<u32>,
     /// GNU ld's rule for public functions (`ModuleMetadata::code_publics`).
     pub code_publics: bool,
+    /// The use-count tables (`bald_pdb_uses`) of the full link and patches.
+    pub uses: Option<[&'p [u8]; 2]>,
 }
 
 /// A COFF object with nothing in it: what a removed input becomes.

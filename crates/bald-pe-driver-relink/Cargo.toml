@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pdb-uses = { path = "../bald-pdb-uses" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 rayon.workspace = true
 memmap2.workspace = true

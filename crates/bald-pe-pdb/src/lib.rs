@@ -62,6 +62,8 @@ pub struct Written {
     /// Per module, the byte length of the global-reference list that ends its
     /// stream after the C13 lines.
     pub reference_bytes: Vec<usize>,
+    /// For an incremental link, its use-count tables (`bald_pdb_uses`).
+    pub uses: Option<[Vec<u8>; 2]>,
 }
 
 /// Build a PDB in memory with default options.
@@ -281,6 +283,18 @@ pub fn write_pdb_with_prepared_types_timed(
             old_fpo: old_fpo_index,
         },
     )?;
+    // What re-placing patches retire by: use counts, for incremental links.
+    let uses = incremental.iter().any(|state| !state.is_empty()).then(|| {
+        let end = u32::from_le_bytes([
+            streams[2][12],
+            streams[2][13],
+            streams[2][14],
+            streams[2][15],
+        ]);
+        let types = bald_pdb_uses::uses::count_types(&merged.maps, (end - 0x1000) as usize);
+        bald_pdb_uses::uses::encode(guid, &types, &indexes.module_refs)
+    });
+    phase("pe-pdb-uses");
     let named = injected::add(options.injected_sources, &name_ids, &mut streams)?;
     streams[1] = info_stream(guid, &named)?;
     phase("pe-pdb-streams");
@@ -298,6 +312,7 @@ pub fn write_pdb_with_prepared_types_timed(
     Ok(Written {
         incremental,
         reference_bytes,
+        uses,
     })
 }
 

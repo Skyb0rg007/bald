@@ -13,6 +13,7 @@ use bald_pdb_incremental_edits::edits::{retire_definitions, same_types, type_dig
 use bald_pdb_incremental_state::state::{
     History, State, names, position, rebuild_graph, serialize_state, state, supersede,
 };
+use bald_pdb_uses::uses::{FileWrites, Uses};
 use std::collections::BTreeMap;
 
 pub struct Change<'a> {
@@ -38,18 +39,21 @@ pub struct Update {
     pub repacked: bool,
     pub writes: Vec<(usize, Vec<u8>)>,
     pub len: usize,
+    /// A re-placing patch's writes to the use-count tables.
+    pub uses: Option<[FileWrites; 2]>,
 }
 /// `sections` is the image's new section header table, when the patch
-/// changed it.
+/// changed it; `uses`, a re-placing patch's use-count tables.
 pub fn prepare(
     bytes: &[u8],
     guid: [u8; 16],
     changes: &[Change<'_>],
     sections: Option<&[u8]>,
     page_size: Option<u32>,
+    uses: Option<[&[u8]; 2]>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Update, String> {
-    prepare_checked(bytes, guid, changes, sections, page_size, phase)
+    prepare_checked(bytes, guid, changes, sections, page_size, uses, phase)
         .map_err(|error| format!("{error:#}"))
 }
 fn prepare_checked(
@@ -58,6 +62,7 @@ fn prepare_checked(
     changes: &[Change<'_>],
     sections: Option<&[u8]>,
     page_size: Option<u32>,
+    uses: Option<[&[u8]; 2]>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Update> {
     let reader = crate::msf::Reader::new(bytes)?;
@@ -139,8 +144,17 @@ fn prepare_checked(
             })
         })
         .collect::<Result<_>>()?;
-    // Per re-placed module, the type indices its old graph alone used.
-    let mut retired: rustc_hash::FxHashMap<usize, rustc_hash::FxHashSet<u32>> = Default::default();
+    // A re-placing patch moves the edited modules' use counts, and retires
+    // what no module uses any more (`bald_pdb_uses`).
+    let info = stream(1)?;
+    let mut uses = uses
+        .filter(|_| replacing)
+        .and_then(|[types, globals]| Uses::decode(types, globals, info.get(12..28)?));
+    ensure!(
+        !replacing || uses.is_some(),
+        "the PDB records no use counts"
+    );
+    let mut retired = rustc_hash::FxHashSet::default();
     let mut retired_ranges = Vec::new();
     if replacing && graphs.iter().any(Option::is_some) {
         // A re-placing patch need not match a full link's bytes: changed
@@ -158,11 +172,10 @@ fn prepare_checked(
             let start = [types[0].len(), types[1].len()];
             let (map, next) = types::append_graph(change.input.types, types, &state.map)?;
             types = next;
-            let (owned, superseded) = supersede(state, &map, start);
-            if !superseded.is_empty() {
-                retired.insert(change.module, superseded);
+            if let Some(uses) = uses.as_mut() {
+                retired.extend(uses.move_types(&state.map, &map, types[0].len())?);
             }
-            state.owned = owned;
+            state.owned = supersede(state, &map, start);
             state.map = map;
             state.total = [types[0].len(), types[1].len()];
             (state.before, state.after) = (state.total, state.total);
@@ -172,11 +185,9 @@ fn prepare_checked(
         }
         // Superseded definitions become forward references, so lookups by
         // name find the appended ones.
-        if let Some(hashes) = old_hashes[0].as_mut() {
-            for superseded in retired.values() {
-                retired_ranges.extend(retire_definitions(&mut types[0], hashes, superseded)?);
-            }
-            retired_ranges.sort_unstable_by_key(|range: &std::ops::Range<usize>| range.start);
+        if let (Some(hashes), Some(uses)) = (old_hashes[0].as_mut(), &uses) {
+            retired.retain(|&index| uses.type_count(index) == 0);
+            retired_ranges = retire_definitions(&mut types[0], hashes, &retired)?;
         }
         phase("pe-patch-type-append");
         changed_spaces = [true; 2];
@@ -405,9 +416,9 @@ fn prepare_checked(
                 bald_pdb_globals::globals::replace_global_references(
                     &built.globals,
                     &previous,
-                    retired.get(&change.module),
                     &mut global,
                     globals_hash.as_mut().unwrap(),
+                    uses.as_mut(),
                 )?
             }
             Err(error) => return Err(error),
@@ -539,11 +550,12 @@ fn prepare_checked(
         streams.insert(usize::from(hash), hashes);
     }
     phase("pe-patch-type-hashes");
-    let mut info = stream(1)?;
+    let mut info = info;
     info.get_mut(12..28)
         .context("truncated GUID")?
         .copy_from_slice(&guid);
     streams.insert(1, info);
+    let uses = uses.map(|mut uses| uses.writes(guid));
     // A re-placing patch matches a full link in behaviour, not bytes, so it
     // may grow streams in place rather than repack the whole file.
     let written = reader.write_back(streams, page_size, replacing, &kept)?;
@@ -558,5 +570,6 @@ fn prepare_checked(
         repacked: written.repacked,
         writes: written.writes,
         len: written.len,
+        uses,
     })
 }
