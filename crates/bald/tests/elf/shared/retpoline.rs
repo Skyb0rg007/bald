@@ -39,7 +39,7 @@ fn disassemble(image: &Path, section: &str) -> String {
 }
 
 /// x86-64's lazy and `-z now` forms and i386's PIC and absolute ones are
-/// ld.lld 18's byte for byte, `.got.plt`'s lazy slots included.
+/// the reference ld.lld's byte for byte, `.got.plt`'s lazy slots included.
 #[test]
 fn retpoline_plts_match_lld() {
     if !elf_x86_64_host() {
