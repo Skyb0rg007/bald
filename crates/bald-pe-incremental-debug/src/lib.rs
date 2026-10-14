@@ -766,6 +766,7 @@ pub struct Change {
     pub name: String,
     context: Context,
     sizes: Vec<(u16, u32, u32, u32)>,
+    data_crcs: Vec<(u16, u32, u32, u32)>,
     module: usize,
 }
 pub struct Patch {
@@ -803,6 +804,7 @@ pub fn prepare(
     }
     let mut writes = Vec::new();
     let mut sizes = Vec::new();
+    let mut data_crcs = Vec::new();
     for si in 0..o.sections.len() {
         let s = &context.sections[si];
         if !s.editable {
@@ -841,6 +843,20 @@ pub fn prepare(
                 u32::try_from(len).map_err(|_| RANGE)?,
             ));
         }
+        // Its contribution keeps its bytes' CRC.
+        let (number, header) = (context.numbers[s.placement.out.index()], &o.sections[si]);
+        if number != 0 {
+            data_crcs.push((
+                number,
+                u32::try_from(s.placement.off).map_err(|_| RANGE)?,
+                u32::try_from(len).map_err(|_| RANGE)?,
+                bald_pdb_model::data_crc(
+                    o.data,
+                    header.pointer_to_raw_data,
+                    header.size_of_raw_data,
+                ),
+            ));
+        }
         context.sections[si].len = len;
     }
     let old_state = context.state.clone();
@@ -864,6 +880,7 @@ pub fn prepare(
             name: o.name.clone(),
             context,
             sizes,
+            data_crcs,
             module,
         },
     })
@@ -908,6 +925,7 @@ impl Change {
             input,
             state: &c.state,
             sizes: self.sizes.clone(),
+            data_crcs: self.data_crcs.clone(),
             contributions: None,
             publics: Vec::new(),
             retired: None,

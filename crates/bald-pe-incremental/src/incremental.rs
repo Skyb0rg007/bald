@@ -29,6 +29,10 @@ struct Slot {
     capacity: usize,
     fill: u32,
     windows: Vec<(usize, usize)>,
+    /// The section's data CRC in the PDB, and where the DBI stream keeps
+    /// it (`bald_pdb_dbi::crc_positions`; 0 for none).
+    crc: u32,
+    crc_at: [usize; 2],
 }
 struct DebugSlot {
     range: bald_pdb_model::C13Patch,
@@ -119,6 +123,9 @@ fn write_slot(out: &mut Vec<u8>, slot: &Slot) {
         put(out, a);
         put(out, b);
     }
+    for n in [slot.crc as usize, slot.crc_at[0], slot.crc_at[1]] {
+        put(out, n);
+    }
 }
 /// What decides which of an archive's members a link selects, and what it
 /// reads from members it has no object for: its symbol index (by member
@@ -187,6 +194,7 @@ pub fn record(
     numbers: &[u16],
     options: &bald_pe_write_plan::PeOptions,
     states: &[Vec<u8>],
+    crcs: &[Vec<(usize, u32, [usize; 2])>],
 ) -> Vec<u8> {
     use rayon::prelude::*;
     let mut out = MAGIC.to_vec();
@@ -231,6 +239,7 @@ pub fn record(
                 numbers,
                 options,
                 states,
+                crcs.get(oi).map_or(&[], Vec::as_slice),
             );
             out
         })
@@ -271,6 +280,7 @@ fn record_object(
     numbers: &[u16],
     options: &bald_pe_write_plan::PeOptions,
     states: &[Vec<u8>],
+    crcs: &[(usize, u32, [usize; 2])],
 ) {
     blob(out, object.name.as_bytes());
     let digest = prepared
@@ -332,7 +342,13 @@ fn record_object(
                 windows.push((at.saturating_sub(output), end.min(output + len) - output));
             }
         }
+        let (crc, crc_at) = crcs
+            .iter()
+            .find(|c| c.0 == si)
+            .map_or((0, [0; 2]), |&(_, crc, at)| (crc, at));
         slots.push(Slot {
+            crc,
+            crc_at,
             section: si,
             output,
             len,
@@ -561,6 +577,11 @@ fn prepare_recorded<D: AsRef<[u8]>>(
                 return Err(CORRUPT.into());
             }
             let windows = cur.ranges(len).ok_or(CORRUPT)?;
+            let crc = cur
+                .num()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or(CORRUPT)?;
+            let crc_at = [cur.num().ok_or(CORRUPT)?, cur.num().ok_or(CORRUPT)?];
             slots.push(Slot {
                 section,
                 output,
@@ -568,6 +589,8 @@ fn prepare_recorded<D: AsRef<[u8]>>(
                 capacity,
                 fill,
                 windows,
+                crc,
+                crc_at,
             });
         }
         let nd = cur.count(48).ok_or(CORRUPT)?;
@@ -675,6 +698,26 @@ fn prepare_recorded<D: AsRef<[u8]>>(
                             .map(|(to, from)| to.copy_from_slice(from))?;
                     }
                     writes.push((slot.output, bytes));
+                    // The section's contribution keeps its bytes' CRC.
+                    if slot.crc_at != [0; 2] {
+                        let header = &object.sections[slot.section];
+                        let crc = bald_pdb_model::data_crc(
+                            object.data,
+                            header.pointer_to_raw_data,
+                            header.size_of_raw_data,
+                        );
+                        if crc != slot.crc {
+                            for &from_end in slot.crc_at.iter().filter(|&&at| at != 0) {
+                                pdb_patches.push(PdbPatch {
+                                    stream: 3,
+                                    from_end,
+                                    bytes: crc.to_le_bytes().to_vec(),
+                                    before: hash(&slot.crc.to_le_bytes()).to_le_bytes(),
+                                });
+                            }
+                            slot.crc = crc;
+                        }
+                    }
                 }
             }
         }

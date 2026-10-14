@@ -1,5 +1,6 @@
 //! Input-section planning for the PE image writer.
 
+pub mod data_crcs;
 mod synthetics;
 
 use anyhow::Result;

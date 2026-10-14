@@ -32,14 +32,25 @@ pub fn contribution(c: &Contribution) -> [u8; 28] {
     put32(&mut out, 8, c.size);
     put32(&mut out, 12, c.characteristics);
     put16(&mut out, 16, c.module);
+    put32(&mut out, 20, c.data_crc);
     out
 }
-pub fn contributions(all: &[Contribution], headers: &[u8], modules: usize) -> Result<Vec<u8>> {
+/// The DBI's section contribution substream of `all`, and its order: the
+/// index in `all` of each record it holds.
+pub fn contributions(
+    all: &[Contribution],
+    headers: &[u8],
+    modules: usize,
+) -> Result<(Vec<u8>, Vec<u32>)> {
     if all.is_empty() {
-        return Ok(vec![]);
+        return Ok((vec![], vec![]));
     }
-    let mut all: Vec<_> = all.iter().collect();
-    all.par_sort_by_key(|c| (c.section, c.offset, c.module));
+    let mut order: Vec<u32> =
+        (0..u32::try_from(all.len()).context("too many PDB contributions")?).collect();
+    order.par_sort_by_key(|&i| {
+        let c = &all[i as usize];
+        (c.section, c.offset, c.module)
+    });
     let size = all
         .len()
         .checked_mul(28)
@@ -47,7 +58,7 @@ pub fn contributions(all: &[Contribution], headers: &[u8], modules: usize) -> Re
         .context("PDB contribution stream size overflow")?;
     let mut out = Vec::with_capacity(size);
     push32(&mut out, 0xeffe0000 + 19970605);
-    for c in all {
+    for c in order.iter().map(|&i| &all[i as usize]) {
         ensure!(
             (c.module as usize) < modules,
             "invalid PDB contribution module"
@@ -69,7 +80,7 @@ pub fn contributions(all: &[Contribution], headers: &[u8], modules: usize) -> Re
         );
         out.extend(contribution(c));
     }
-    Ok(out)
+    Ok((out, order))
 }
 pub fn map(headers: &[u8]) -> Result<Vec<u8>> {
     if headers.is_empty() {
@@ -124,8 +135,9 @@ mod tests {
             offset: 16,
             size: 16,
             characteristics: 0x60000020,
+            data_crc: 0,
         };
-        assert_eq!(contributions(&[valid], &headers, 1).unwrap().len(), 32);
+        assert_eq!(contributions(&[valid], &headers, 1).unwrap().0.len(), 32);
         for bad in [
             Contribution { module: 1, ..valid },
             Contribution {

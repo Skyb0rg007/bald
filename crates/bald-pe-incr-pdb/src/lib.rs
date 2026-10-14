@@ -121,6 +121,11 @@ pub fn update(
                 offset: u32::try_from(p.off).map_err(|_| "a contribution is past 4 GiB")?,
                 size,
                 characteristics: header.characteristics,
+                data_crc: bald_pdb_model::data_crc(
+                    object.data,
+                    header.pointer_to_raw_data,
+                    header.size_of_raw_data,
+                ),
             });
         }
         let module = u16::try_from(*index).map_err(|_| "too many PDB modules")?;
@@ -237,6 +242,7 @@ pub fn update(
                 input,
                 state: detail_state(index),
                 sizes: Vec::new(),
+                data_crcs: Vec::new(),
                 contributions: Some(contributions),
                 publics,
                 retired: retire,

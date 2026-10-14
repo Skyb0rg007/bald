@@ -1569,7 +1569,16 @@ one case: lld-link merges `.bss` into `.data`, so when every `.bss` input
 is empty it still records them, and their `S_COFFGROUP`, with no length
 at the end of `.data`; Bald keeps `.bss` a section of its own and leaves
 an empty one out of the image, so those empty inputs have no section to
-be recorded in. The last module is lld-link's `* Linker *`: the PDB path in the DBI's
+be recorded in. An input section's contribution carries lld-link's
+`DataCrc`: LLVM's JamCRC from 0 (zlib's CRC-32 from 0, not inverted at the
+end) of the section's raw bytes in its object, before relocation, and
+0xFFFFFFFF for a section with no raw data (uninitialized data), which is
+what an LLVM built with zlib computes there (one without zlib writes 0);
+`RelocCrc` is 0, as lld-link leaves it, and the linker's own
+contributions have no CRCs. Nothing we know of reads them back (DIA
+exposes them as `IDiaSectionContrib::get_dataCrc`/`get_relocationsCrc`);
+the relocation pass takes each CRC as it copies the section, so a large
+link pays almost nothing for it. The last module is lld-link's `* Linker *`: the PDB path in the DBI's
 EC name table, the linker's `S_COMPILE3`, an `S_ENVBLOCK` (working
 directory or `/PDBSOURCEPATH`, program, PDB and the options after
 response-file expansion, inputs and bald's own process controls left out)

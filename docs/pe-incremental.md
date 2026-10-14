@@ -230,7 +230,18 @@ reference keeps its address:
    the group the contribution ends, as a scratch link computes it, and
    finds the contribution by its offset and old size, since an empty
    section of the module (which has a contribution too) may share the
-   offset. The
+   offset.
+
+   Each input contribution's data CRC (lld-link's JamCRC of the section's
+   raw bytes) follows its bytes. A full incremental link records, per
+   patchable section, its CRC and where the DBI stream keeps it (in the
+   contribution substream and, for a module's first contribution, in the
+   module's record), as bytes from the stream's end, which in-place
+   patches never move; the in-place patch that writes a section's bytes
+   directly rewrites those four bytes when the CRC changes, checking the
+   old value first, and the in-place patch that rebuilds modules sets the
+   CRC of each section it rewrote. A re-placing patch's contributions of
+   its changed modules carry theirs. The
    delay-load code's publics (`__tailMerge_<dll>`, `__imp___load_<name>`)
    stay as they are: no patch moves that code, and an import a patch would
    newly delay-load links in full.

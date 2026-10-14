@@ -483,6 +483,7 @@ pub fn contributions(image: &Image<'_>, chunks: &[Chunk], module: u16) -> Vec<Co
                 offset,
                 size: u32::try_from(chunk.size).ok()?,
                 characteristics,
+                data_crc: 0,
             })
         })
         .collect()

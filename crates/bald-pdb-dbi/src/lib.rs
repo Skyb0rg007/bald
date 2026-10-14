@@ -128,6 +128,57 @@ pub fn dbi_stream(
     Ok(out)
 }
 
+/// Where each of the input contributions `inputs` keeps its data CRC in
+/// the DBI stream `dbi`, as bytes from the stream's end, for patches that
+/// rewrite it in place: its record in the contribution substream, whose
+/// records `order` lists by index in the contributions (the inputs first),
+/// and, for a module's first contribution, the copy in the module's
+/// record; 0 where there is none.
+pub fn crc_positions(
+    dbi: &[u8],
+    order: &[u32],
+    inputs: &[bald_pdb_model::Contribution],
+) -> Result<Vec<[usize; 2]>> {
+    let at32 = |at: usize| -> Result<usize> {
+        let bytes = dbi.get(at..at + 4).context("truncated DBI stream")?;
+        Ok(u32::from_le_bytes(bytes.try_into().unwrap()) as usize)
+    };
+    let module_end = 64 + at32(24)?;
+    let mut out = vec![[0; 2]; inputs.len()];
+    for (k, &i) in order.iter().enumerate() {
+        if let Some(slot) = out.get_mut(i as usize) {
+            slot[0] = dbi.len() - (module_end + 4 + 28 * k + 20);
+        }
+    }
+    // Each module record's start, then its first input contribution's.
+    let mut records = Vec::new();
+    let mut at = 64;
+    while at + 64 <= module_end {
+        records.push(at);
+        let name = string_end(dbi, at + 64)?;
+        at = (string_end(dbi, name)? + 3) & !3;
+    }
+    let mut seen = vec![false; records.len()];
+    for (slot, c) in out.iter_mut().zip(inputs) {
+        let module = usize::from(c.module);
+        if let Some(first) = seen.get_mut(module).filter(|seen| !**seen) {
+            *first = true;
+            slot[1] = dbi.len() - (records[module] + 4 + 20);
+        }
+    }
+    Ok(out)
+}
+
+/// The offset just past the NUL that ends the string at `at`.
+fn string_end(bytes: &[u8], at: usize) -> Result<usize> {
+    let tail = bytes.get(at..).context("truncated DBI module record")?;
+    let nul = tail
+        .iter()
+        .position(|&b| b == 0)
+        .context("unterminated DBI module name")?;
+    Ok(at + nul + 1)
+}
+
 fn build_file_info(modules: &[DbiModule<'_>]) -> Result<Vec<u8>> {
     let total = modules.iter().try_fold(0usize, |total, module| {
         total
