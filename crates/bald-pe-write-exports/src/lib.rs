@@ -62,7 +62,7 @@ pub fn plan(
 ) -> Result<ExportPlan> {
     let mut warnings = Vec::new();
     let directives = requests.len().saturating_sub(opts.requests.len());
-    let mut requests = merge_requests(requests, directives, &mut warnings);
+    let mut requests = merge_requests(requests, directives, &mut warnings)?;
     if opts.all_symbols {
         add_all_symbols(
             &mut requests,
@@ -96,54 +96,70 @@ pub fn plan(
     })
 }
 
-/// Merge the requests that name one export as lld-link does (and as link.exe
-/// documents for LNK4197): the first specification wins and a different
-/// later one only warns, except that a command-line or `.def` export of the
-/// same target silently replaces a `.drectve` one. A specification is kept
-/// or replaced whole; its ordinal and flags never merge with another's.
-/// `directives` counts the leading requests that came from `.drectve`.
+/// Merge the requests that name one export as lld-link's fixupExports()
+/// does. A `.drectve` export identical to an earlier one is dropped, and an
+/// ordinal requested twice is then an error even if both requests name one
+/// export. A later request for another target, or identical to the kept one,
+/// is ignored silently. Otherwise a later request of the same target replaces
+/// a kept `.drectve` one silently (so the last directive wins, and the
+/// command line or `.def` file beats directives), and anything else keeps the
+/// first and warns. A specification is kept or replaced whole; its ordinal
+/// and flags never merge with another's. `directives` counts the leading
+/// requests that came from `.drectve`.
 fn merge_requests(
     requests: Vec<ExportRequest>,
     directives: usize,
     warnings: &mut Vec<String>,
-) -> FxHashMap<String, ExportRequest> {
+) -> Result<FxHashMap<String, ExportRequest>> {
+    let mut seen_directives = rustc_hash::FxHashSet::default();
+    let requests: Vec<(ExportRequest, bool)> = requests
+        .into_iter()
+        .enumerate()
+        .map(|(index, request)| (request, index < directives))
+        .filter(|(request, directive)| !*directive || seen_directives.insert(request.clone()))
+        .collect();
+    let mut claimed = FxHashMap::default();
+    for (request, _) in &requests {
+        if let Some(ordinal) = request.ordinal
+            && let Some(previous) = claimed.insert(ordinal, &request.name)
+        {
+            if *previous == request.name {
+                bail!("export `{previous}` requests ordinal {ordinal} more than once");
+            }
+            bail!(
+                "exported names `{previous}` and `{}` both request ordinal {ordinal}",
+                request.name
+            );
+        }
+    }
     let mut merged: FxHashMap<String, (ExportRequest, bool)> = FxHashMap::default();
-    for (index, request) in requests.into_iter().enumerate() {
-        let directive = index < directives;
+    for (request, directive) in requests {
         let Some((previous, previous_directive)) = merged.get_mut(&request.name) else {
             merged.insert(request.name.clone(), (request, directive));
             continue;
         };
-        if *previous == request {
+        if *previous == request || previous.target != request.target {
             continue;
         }
-        if previous.target == request.target && *previous_directive && !directive {
+        if *previous_directive {
             *previous = request;
-            *previous_directive = false;
+            *previous_directive = directive;
             continue;
         }
+        // Directives all come first, so both are from the command line or
+        // a `.def` file here.
         warnings.push(format!(
             "export `{}` specified multiple times; using the first specification \
-             (`{}` from {}) and ignoring `{}` from {}",
+             (`{}`) and ignoring `{}`",
             request.name,
             spec(previous),
-            source(*previous_directive),
             spec(&request),
-            source(directive),
         ));
     }
-    merged
+    Ok(merged
         .into_iter()
         .map(|(name, (request, _))| (name, request))
-        .collect()
-}
-
-fn source(directive: bool) -> &'static str {
-    if directive {
-        "a .drectve directive"
-    } else {
-        "the command line or .def file"
-    }
+        .collect())
 }
 
 /// A request in `/EXPORT:` syntax, for diagnostics.

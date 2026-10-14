@@ -1281,12 +1281,16 @@ fn a_weak_export_does_not_pull_an_unreferenced_strong_archive_definition() {
     }
 }
 
-/// A name exported more than once keeps its first specification whole, as
-/// lld-link does and link.exe documents (LNK4197): a later conflicting
-/// ordinal, target or flag set only warns. A command-line or `.def` export of
-/// the same target instead replaces a `.drectve` one, without a warning.
+/// A name exported more than once resolves as lld-link's fixupExports()
+/// does. A later request for another target is ignored silently, as is one
+/// identical to the kept request. Otherwise a later request replaces a
+/// `.drectve` one silently, so the last directive wins and the command line
+/// or a `.def` file beats directives, while one from the command line or a
+/// `.def` file is kept and the later one only warns. A specification is kept
+/// or replaced whole. An ordinal requested twice fails the link, even for one
+/// export.
 #[test]
-fn conflicting_duplicate_exports_keep_the_first_specification_like_lld() {
+fn conflicting_duplicate_exports_resolve_like_lld() {
     if !tools() || !has("lld-link") || !has("llvm-nm") {
         eprintln!("skipping: tools unavailable");
         return;
@@ -1308,6 +1312,7 @@ int two(void){ return 2; }
         r#"
 #pragma comment(linker, "/export:foo=two,@6")
 #pragma comment(linker, "/export:bar=one,PRIVATE")
+#pragma comment(linker, "/export:baz=two,@8,NONAME")
 int three(void){ return 3; }
 "#,
     );
@@ -1315,19 +1320,25 @@ int three(void){ return 3; }
     fs::write(&definition, "EXPORTS\n  q=one @3 DATA\n").unwrap();
     let definition = format!("/def:{}", definition.display());
     let second = second.display().to_string();
-    // (case, extra inputs and options, whether Bald warns)
-    let cases: [(&str, Vec<&str>, bool); 5] = [
-        ("objects", vec![&second], true),
+    // (case, extra inputs and options, whether both linkers warn)
+    let cases: [(&str, Vec<&str>, bool); 7] = [
+        ("objects", vec![&second], false),
         (
             "replace",
             vec!["/export:foo=one,@7", "/export:bar=one,PRIVATE"],
             false,
         ),
-        ("target", vec!["/export:foo=two,@7"], true),
+        ("target", vec!["/export:foo=two,@7"], false),
+        ("directive", vec![&second, "/export:baz=two,@9"], false),
         ("definition", vec!["/export:q=one,@4", &definition], true),
         (
             "flags",
             vec!["/export:baz=two,DATA", "/export:baz=two,PRIVATE"],
+            true,
+        ),
+        (
+            "ordinals",
+            vec!["/export:baz=two,@9", "/export:baz=two,@10,NONAME"],
             true,
         ),
     ];
@@ -1350,16 +1361,36 @@ int three(void){ return 3; }
         );
         let lld = t.path(&format!("duplicate_{case}_lld.dll"));
         let lld_implib = t.path(&format!("duplicate_{case}_lld.lib"));
-        run(lld_dll(&lld)
+        let output = lld_dll(&lld)
             .arg(format!("/implib:{}", lld_implib.display()))
             .arg(&first)
-            .args(&extra));
+            .args(&extra)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{case}: {stderr}");
+        assert_eq!(stderr.contains("duplicate"), warns, "{case}: {stderr}");
         assert_eq!(
             export_identity(&dll, &implib),
             export_identity(&lld, &lld_implib),
             "{case}"
         );
     }
+    // lld-link checks ordinals before it merges names, so even a repeated
+    // request fails.
+    let repeated = ["/export:baz=two,@9", "/export:baz=two,@9"];
+    let dll = t.path("duplicate_ordinal.dll");
+    let output = bald_dll(&dll).arg(&first).args(repeated).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("requests ordinal 9 more than once"),
+        "{stderr}"
+    );
+    let output = lld_dll(&dll).arg(&first).args(repeated).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("duplicate export ordinal"), "{stderr}");
 }
 
 /// Each export's ordinal and name with its target spelled as the plain export
