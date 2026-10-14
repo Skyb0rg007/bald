@@ -5,7 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-wasm-binary = { path = "../bald-wasm-binary" }
-rayon.workspace = true
+hashbrown.workspace = true
 
 [lints]
 workspace = true

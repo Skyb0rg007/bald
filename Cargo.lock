@@ -8380,7 +8380,7 @@ name = "bald-wasm-data-order"
 version = "0.1.0"
 dependencies = [
  "bald-wasm-binary",
- "rayon",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]
@@ -8817,6 +8817,7 @@ dependencies = [
  "bald-wasm-dwarf",
  "bald-wasm-memory-types",
  "bald-wasm-resolution",
+ "bald-wasm-segments",
  "bald-wasm-select",
  "bald-wasm-strings",
  "hashbrown 0.15.5",
@@ -8969,6 +8970,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
+ "bald-wasm-data-order",
  "bald-wasm-definitions",
  "bald-wasm-dwarf",
  "bald-wasm-features",

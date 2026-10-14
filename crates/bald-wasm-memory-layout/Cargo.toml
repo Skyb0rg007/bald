@@ -9,6 +9,7 @@ bald-wasm-data-order = { path = "../bald-wasm-data-order" }
 bald-wasm-dwarf = { path = "../bald-wasm-dwarf" }
 bald-wasm-memory-types = { path = "../bald-wasm-memory-types" }
 bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-segments = { path = "../bald-wasm-segments" }
 bald-wasm-select = { path = "../bald-wasm-select" }
 bald-wasm-strings = { path = "../bald-wasm-strings" }
 anyhow.workspace = true

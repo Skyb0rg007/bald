@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 use bald_ragged_table::RaggedTable;
 use bald_wasm_dwarf::dwarf;
 use bald_wasm_memory_types::{LaidOut, MemoryInputs};
+use bald_wasm_segments::segments;
 use bald_wasm_select::select::align;
 use hashbrown::HashMap;
 use std::collections::BTreeMap;
@@ -39,7 +40,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     for (index, &(oi, ci)) in functions.iter().enumerate() {
         function_ids[oi][ci] = Some(imports.len() as u32 + index as u32);
     }
-    let mut data: Vec<_> = live_data.into_positions();
+    let mut data: Vec<_> = live_data.into_sorted_positions();
     data.retain(|&(oi, di)| !objects[oi].runtime_data(di));
     let retained_dwarf = dwarf::protected_objects(
         opts,
@@ -78,18 +79,14 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
         .enumerate()
         .map(|(index, &(oi, ei, _))| ((oi, ei), index as u32))
         .collect();
-    let data_class = |&(oi, di): &(usize, usize)| {
-        (
-            !objects[oi].data[di].tls,
-            objects[oi].data_names[di].starts_with(".bss"),
-        )
-    };
-    bald_wasm_data_order::data_order::by_class_and_name(
-        &mut data,
-        data_class,
-        |(oi, di)| objects[oi].data_names[di],
-        archive_pool.as_deref(),
-    );
+    // As in current wasm-ld: read-only data, data, other names, TLS, then
+    // BSS, each output segment in input order.
+    let segment_starts =
+        bald_wasm_data_order::data_order::by_output_segment(&mut data, |(oi, di)| {
+            let tls = objects[oi].data[di].tls;
+            let name = objects[oi].data_names[di];
+            (segments::name(name, tls, opts.merge_data_segments), tls)
+        });
     let mut strings = bald_wasm_strings::strings::Strings::new(opts, objects, &data)?;
     let mut data_addrs = RaggedTable::filled(objects.iter().map(|object| object.data.len()), None);
     let data_start = opts.global_base.unwrap_or(if opts.stack_first {
@@ -101,43 +98,49 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
         !opts.stack_first || data_start >= opts.stack_size,
         "--global-base cannot be less than stack size when --stack-first is used"
     );
-    let tls_alignment = data
-        .iter()
-        .filter_map(|&(oi, di)| {
-            objects[oi].data[di]
-                .tls
-                .then_some(objects[oi].data[di].alignment())
-        })
-        .max()
-        .unwrap_or(0);
-    let tls_base = align(data_start, tls_alignment)?;
-    let mut memory_end = tls_base;
-    let mut tls_end = tls_base;
-    for &(i, di) in &data {
-        let d = &objects[i].data[di];
-        // Native string pools only admit segments carrying the string flag.
-        // Other data needs no sparse-index lookup here or during relocation.
-        if objects[i].data_strings[di]
-            && let Some(pool) = strings.pool((i, di))
-        {
-            if strings.pools[pool].base.is_none() {
-                strings.pools[pool].base = Some(memory_end);
-                memory_end = memory_end
-                    .checked_add(strings.pools[pool].bytes.len() as u64)
-                    .context("string pool overflow")?;
+    let mut memory_end = data_start;
+    let mut tls_bounds = None;
+    for bounds in segment_starts.windows(2) {
+        let segment = &data[bounds[0]..bounds[1]];
+        // Each output segment starts at its largest alignment.
+        let alignment = segment
+            .iter()
+            .map(|&(oi, di)| objects[oi].data[di].alignment())
+            .max()
+            .unwrap_or(0);
+        memory_end = align(memory_end, alignment)?;
+        let start = memory_end;
+        for &(i, di) in segment {
+            let d = &objects[i].data[di];
+            // Native string pools only admit segments carrying the string flag.
+            // Other data needs no sparse-index lookup here or during relocation.
+            if objects[i].data_strings[di]
+                && let Some(pool) = strings.pool((i, di))
+            {
+                if strings.pools[pool].base.is_none() {
+                    strings.pools[pool].base = Some(memory_end);
+                    memory_end = memory_end
+                        .checked_add(strings.pools[pool].bytes.len() as u64)
+                        .context("string pool overflow")?;
+                }
+                data_addrs[i][di] = Some(strings.address((i, di), 0).unwrap());
+                continue;
             }
-            data_addrs[i][di] = Some(strings.address((i, di), 0).unwrap());
-            continue;
+            memory_end = align(memory_end, d.alignment())?;
+            data_addrs[i][di] = Some(memory_end);
+            memory_end = memory_end
+                .checked_add(d.bytes.len().try_into()?)
+                .context("linear memory overflow")?;
         }
-        memory_end = align(memory_end, d.alignment())?;
-        data_addrs[i][di] = Some(memory_end);
-        memory_end = memory_end
-            .checked_add(d.bytes.len().try_into()?)
-            .context("linear memory overflow")?;
-        if d.tls {
-            tls_end = memory_end;
+        if segment
+            .first()
+            .is_some_and(|&(oi, di)| objects[oi].data[di].tls)
+        {
+            tls_bounds = Some((start, memory_end, alignment));
         }
     }
+    // Without TLS, __tls_base is the start of the data, as in wasm-ld.
+    let (tls_base, tls_end, tls_alignment) = tls_bounds.unwrap_or((data_start, data_start, 0));
     let tls_size = tls_end - tls_base;
     // Reachable symbols arrive in input-coordinate order. Collect their
     // common allocations in that same order, temporarily storing alignment

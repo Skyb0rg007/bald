@@ -183,6 +183,84 @@ def memory_limits(path, imported):
     raise AssertionError('missing memory')
 
 
+def skip_import(payload, pos):
+    """Return the kind of the import at ``pos`` and the following position."""
+    for _ in range(2):
+        length, pos = read_leb(payload, pos)
+        pos += length
+    kind = payload[pos]
+    pos += 1
+    if kind == 0:
+        pos = read_leb(payload, pos)[1]
+    elif kind in (1, 2):
+        pos += kind == 1
+        flags, pos = read_leb(payload, pos)
+        for _ in range(2 if flags & 1 else 1):
+            pos = read_leb(payload, pos)[1]
+        if kind == 2 and flags & 8:
+            pos = read_leb(payload, pos)[1]
+    elif kind == 3:
+        pos += 2
+    elif kind == 4:
+        pos = read_leb(payload, pos + 1)[1]
+    else:
+        raise AssertionError(kind)
+    return kind, pos
+
+
+def constant(payload, pos):
+    """Evaluate a constant expression, reading global.get as 0 (a zero
+    __memory_base); return its value and the following position."""
+    value = 0
+    while payload[pos] != 0x0b:
+        opcode = payload[pos]
+        if opcode in (0x41, 0x42):
+            value, pos = read_leb(payload, pos + 1, signed=True)
+        elif opcode == 0x23:
+            pos = read_leb(payload, pos + 1)[1]
+        elif opcode in (0x6a, 0x7c):
+            pos += 1
+        else:
+            raise AssertionError(hex(opcode))
+    return value, pos + 1
+
+
+def data_layout(path):
+    """Return the module's constant global exports by name, and the start and
+    image of its active data segments, without leading or trailing zeros."""
+    imported, globals, exports, image = 0, [], {}, bytearray()
+    for kind, payload in wasm_sections(path.read_bytes()):
+        count, pos = read_leb(payload, 0)
+        for _ in range(count if kind in (2, 6, 7, 11) else 0):
+            if kind == 2:
+                import_kind, pos = skip_import(payload, pos)
+                imported += import_kind == 3
+            elif kind == 6:
+                value, pos = constant(payload, pos + 2)
+                globals.append(value)
+            elif kind == 7:
+                length, pos = read_leb(payload, pos)
+                name = payload[pos:pos + length].decode()
+                export = payload[pos + length]
+                index, pos = read_leb(payload, pos + length + 1)
+                if export == 3 and index >= imported:
+                    exports[name] = globals[index - imported]
+            else:
+                flags, pos = read_leb(payload, pos)
+                address = None
+                if flags != 1:
+                    pos = read_leb(payload, pos)[1] if flags == 2 else pos
+                    address, pos = constant(payload, pos)
+                length, pos = read_leb(payload, pos)
+                if address is not None:
+                    image.extend(bytes(max(0, address + length - len(image))))
+                    image[address:address + length] = payload[pos:pos + length]
+                pos += length
+    data = bytes(image).rstrip(b'\0')
+    start = len(data) - len(data.lstrip(b'\0'))
+    return exports, start, data[start:]
+
+
 class WasmTests(unittest.TestCase):
     def setUp(self):
         self.node_flags = []
@@ -827,6 +905,53 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         for linker in [BINARY, LLD]:
             p = run(linker, '--no-entry', '--shared', '--export=start', '--export=end', shared, '-o', self.dir/'rodata.wasm', ok=False)
             self.assertIn('undefined symbol: __rodata_start', p.stderr, linker)
+
+    def test_data_layout_matches_wasm_ld(self):
+        # Current wasm-ld places read-only data, data, other names, TLS and
+        # BSS, each output segment where its first chunk appears in input
+        # order, its chunks in input order and its start at its largest
+        # alignment. Merged strings take
+        # the place of the first string chunk of their segment.
+        sources = {
+            'a': 'extern int c_data; int *a_c=&c_data; char a_bss[3]; const char a_ro[]="hello"; int a_data=5;'
+                 '_Thread_local int a_tls=7; _Thread_local int a_tbss;'
+                 '__attribute__((section("items"))) int a_item=9; const char *a_str="string-a";'
+                 'const char *a_dup="shared"; const char *a_item_str(void){return "item";}',
+            'b': '_Alignas(16) char b_bss[5]; _Alignas(32) const char b_ro[]="w"; char b_data=1;'
+                 '_Thread_local char b_tls=3; _Thread_local _Alignas(8) long long b_tbss;'
+                 '__attribute__((section("items"))) int b_item=10; const char *b_str="string-b";'
+                 'const char *b_dup="shared"; const char *b_more="more"; char b_late=2;',
+            'c': 'int c_data=4; const int c_ro=6; char c_bss[7]; _Thread_local int c_tls=8;',
+        }
+        names = re.findall(r'\b([abc]_[a-z_]+)(?:\[\d*\])?(?:=|;)', ''.join(sources.values()))
+        names = list(dict.fromkeys(names))
+        exports = ['--export=' + name for name in names]
+        for pic in [False, True]:
+            flags = ['-matomics', '-mbulk-memory', *(['-fPIC'] if pic else [])]
+            objects = {key: self.obj(f'layout_{key}{"_pic" if pic else ""}', source, *flags)
+                       for key, source in sources.items()}
+            archive = self.dir/f'layout{"_pic" if pic else ""}.a'
+            archive.unlink(missing_ok=True)
+            run(AR, 'rcs', archive, objects['c'])
+            inputs = [objects['a'], objects['b'], archive]
+            modes = [['--pie', '--shared-memory', '--max-memory=1048576', '--export=__data_end'],
+                     ['--shared', '--shared-memory', '--max-memory=1048576']] if pic else \
+                [['--export=__data_end'], ['--no-merge-data-segments'], ['--no-stack-first', '--global-base=4100'],
+                 ['-O0'], ['--shared-memory', '--import-memory', '--max-memory=1048576'],
+                 ['--shared-memory', '--max-memory=1048576', '--export=__data_end']]
+            for mode in modes:
+                layouts = [data_layout(self.link(inputs, *exports, *mode, linker=linker)) for linker in (BINARY, LLD)]
+                self.maxDiff = None
+                self.assertEqual(layouts[0], layouts[1], mode)
+                self.assertLessEqual(set(names), layouts[0][0].keys(), mode)
+            # Partial output orders its segments the same way.
+            segments = []
+            for linker in (BINARY, LLD):
+                dump = run('llvm-readobj', '--symbols', self.partial(inputs[:2], linker=linker)).stdout
+                segments.append(sorted((int(segment, 16), int(offset, 16), name) for name, offset, segment in re.findall(
+                    r'Name: ([abc]_\w+)\n\s+Type: DATA.*?\n\s+Offset: (\w+)\n\s+Segment: (\w+)', dump, re.S)))
+            self.assertEqual(segments[0], segments[1], pic)
+            self.assertEqual(len(segments[0]), len([name for name in names if not name.startswith('c_')]), pic)
 
     def test_export_all_exports_what_wasm_ld_defines(self):
         # --export-all exports what current wasm-ld defines: __wasm_call_ctors,
@@ -3880,21 +4005,22 @@ end_function
             self.assertEqual(self.execute(out, 'e.result()'), 42)
             self.assertEqual(self.custom_sections(out)['mysec'], bytes(8), linker)
 
-    def test_shared_memory_tls_export_is_tls_offset(self):
-        # Exported TLS globals hold the offset from __tls_base whenever the
-        # module keeps a real TLS block, as wasm-ld does.
+    def test_tls_export_is_tls_offset(self):
+        # Exported TLS globals hold the offset from __tls_base, as in wasm-ld,
+        # with or without shared memory.
         obj = self.obj('tls_export', '''
             int pad=1; _Thread_local int first=1; _Thread_local int tv=7;
             int get(void){return tv+pad+first;}
             void *address(void){return &tv;}
             void *base(void){return __builtin_wasm_tls_base();}''', '-matomics', '-mbulk-memory')
-        for linker in [BINARY, LLD]:
-            out = self.link([obj], '--shared-memory', '--max-memory=131072', '--export=get', '--export=address',
-                            '--export=base', '--export=tv', linker=linker)
-            self.assertEqual(self.execute(out, 'e.get()'), 9, linker)
-            offset, value = self.execute(out, '[e.address()-e.base(),e.tv.value]')
-            self.assertEqual(value, offset, linker)
-            self.assertLess(value, 8, linker)
+        for flags in [['--shared-memory', '--max-memory=131072'], []]:
+            for linker in [BINARY, LLD]:
+                out = self.link([obj], *flags, '--export=get', '--export=address',
+                                '--export=base', '--export=tv', linker=linker)
+                self.assertEqual(self.execute(out, 'e.get()'), 9, (flags, linker))
+                offset, value = self.execute(out, '[e.address()-e.base(),e.tv.value]')
+                self.assertEqual(value, offset, (flags, linker))
+                self.assertLess(value, 8, (flags, linker))
 
     def test_explicit_import_name_exempts_undefined_globals(self):
         # Like functions, globals need an explicit import name to be
