@@ -244,7 +244,8 @@ reference keeps its address:
    object module's symbols and contributions, the globals, and every
    public. What a patch may leave behind may stay (publics of definitions
    nothing uses, thunks no code calls and their DLLs' modules, the modules
-   of objects that are gone, groups and sections no longer needed), and
+   of objects that are gone, groups and sections no longer needed, and
+   an empty input section's contribution in such a section), and
    the linker module's contributions, which describe each image's own
    layout, must name the output sections the fresh link's do.
 
