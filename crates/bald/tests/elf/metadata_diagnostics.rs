@@ -829,6 +829,66 @@ fn dependent_libraries_are_added_to_the_link() {
     assert_stderr_has(&out, "sqrt");
 }
 
+/// A link of a few hundred inputs takes the automatic two-stage route (its
+/// own expansion pool), which must add an object's `.deplibs` request as
+/// the ordinary route does; it once skipped them, and the library an object
+/// asked for was never read.
+#[test]
+fn dependent_libraries_are_added_on_the_two_stage_route() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let assemble = |name: &str, source: &str| {
+        let src = write_file(&t, &format!("{name}.s"), source);
+        let obj = t.path(&format!("{name}.o"));
+        let out = Command::new("clang")
+            .arg("-c")
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj)
+            .output();
+        out.is_ok_and(|out| out.status.success()).then_some(obj)
+    };
+    let Some(main) = assemble(
+        "main",
+        ".section .deplibs,\"MS\",@llvm_dependent_libraries,1\n.asciz \"dep\"\n\
+         .text\n.globl _start\n_start:\n call depfun\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+    ) else {
+        eprintln!("note: no assembler here writes .deplibs, skipping");
+        return;
+    };
+    let dep = assemble(
+        "dep",
+        ".text\n.globl depfun\ndepfun:\n mov $42, %eax\n ret\n",
+    )
+    .unwrap();
+    let filler = assemble("fill", ".data\n.byte 1\n").unwrap();
+    output_ok(
+        Command::new("ar")
+            .arg("rcs")
+            .arg(t.path("libdep.a"))
+            .arg(&dep),
+        "ar",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .env_remove("RAYON_NUM_THREADS")
+        .args(["--no-fork", "--stats", "-o"])
+        .arg(t.path("out"))
+        .arg(&main)
+        .args(std::iter::repeat_n(&filler, 320))
+        .arg("-L")
+        .arg(t.dir.path())
+        .output()
+        .unwrap();
+    assert_success(&out);
+    if !String::from_utf8_lossy(&out.stderr).contains("bootstrap-pool") {
+        eprintln!("skipping: this host is too narrow for the two-stage route");
+        return;
+    }
+    assert_eq!(run(&t.path("out")).status.code(), Some(42));
+}
+
 /// No option in the `--help` of ld, gold or lld is an "unknown flag" to bald:
 /// each is implemented, accepted as a no-op, or refused by name.
 #[test]

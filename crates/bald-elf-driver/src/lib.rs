@@ -364,20 +364,7 @@ fn link_full<'arg: 'link, 'link>(
         .map(|(common, elf)| LinkArgs { common, elf });
     let args = scripted.as_ref().unwrap_or(args);
     let mut raw = expanded.units;
-    append_dependent_libraries(
-        input_context,
-        args.elf.linking.dependent_libraries,
-        &args.common.inputs,
-        args.elf.linking.static_mode,
-        args.elf.linking.verbose,
-        &args.common.lib_dirs,
-        &mut raw,
-    )?;
-    // ppc64's `-Os` register save/restore routines, which the linker owes
-    // the link, are offered like a library member: taken only if named.
-    if !args.elf.output_kind.is_relocatable() {
-        bald_ppc64_save_restore::append_member(input_context.storage(), &mut raw)?;
-    }
+    append_implied_inputs(input_context, args, &mut raw)?;
     if let Some(post_workers) = pool::expanded_refinement_workers(
         runtime.workers,
         args.common.threads,
@@ -580,7 +567,8 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     };
     timer.phase("expand");
 
-    let raw = expanded.units;
+    let mut raw = expanded.units;
+    append_implied_inputs(input_context, args, &mut raw)?;
     let (post_pool, refined) = if let Some(late) = plan
         .late_post
         .filter(|late| late.applies(args.common.inputs.len(), raw.len(), expanded.object_bytes))
@@ -642,6 +630,29 @@ fn link_full_two_stage<'arg: 'link, 'link>(
 
 #[cfg(test)]
 mod tests;
+
+/// What both link routes add after the command line's inputs: `.deplibs`
+/// requests, and ppc64's `-Os` save/restore routines (a member, taken if
+/// named).
+fn append_implied_inputs<'link>(
+    input_context: &InputContext<'link>,
+    args: &LinkArgs<'_, '_>,
+    raw: &mut Vec<bald_input_types::RawInput<'link>>,
+) -> Result<()> {
+    append_dependent_libraries(
+        input_context,
+        args.elf.linking.dependent_libraries,
+        &args.common.inputs,
+        args.elf.linking.static_mode,
+        args.elf.linking.verbose,
+        &args.common.lib_dirs,
+        raw,
+    )?;
+    if !args.elf.output_kind.is_relocatable() {
+        bald_ppc64_save_restore::append_member(input_context.storage(), raw)?;
+    }
+    Ok(())
+}
 
 fn expand_inputs<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
