@@ -1440,13 +1440,14 @@ ones, from COFF objects, import libraries and static archives.
   export targets pull lazy archive members. The import library is laid out
   like `llvm-lib`'s: both linker members, a `//` long-name table for DLL
   names past 15 bytes, and no bare-name index entry for `DATA` imports.
-- A name exported more than once resolves as in lld-link, in both drivers
-  (lld's MinGW driver does the same; GNU ld merges the flags instead). A
-  later request for another target, or an identical one, is ignored; a later
-  request of the same target replaces a `.drectve` one silently, so the last
-  directive wins and the command line or a `.def` file beats directives; a
-  conflicting one after a command-line or `.def` request is ignored with a
-  warning. Flags and ordinals never merge, and an ordinal requested twice is
+- A name exported more than once resolves as in lld-link 23, in both
+  drivers (lld's MinGW driver does the same; GNU ld merges the flags
+  instead). A later request for another target, or an identical one, is
+  ignored; a command-line or `.def` request of the same target replaces a
+  `.drectve` one silently; any other conflicting request, including a second
+  directive, is ignored with a warning, so the first specification wins, as
+  link.exe documents for LNK4197. lld-link 22 and older let the last
+  directive win instead. Flags and ordinals never merge, and an ordinal requested twice is
   an error even for one name. bald reads every directive first, so a
   member's directive keeps its target against a command-line export of the
   same name, as lld-link does for a member loaded by an object's reference,

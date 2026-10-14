@@ -1281,14 +1281,13 @@ fn a_weak_export_does_not_pull_an_unreferenced_strong_archive_definition() {
     }
 }
 
-/// A name exported more than once resolves as lld-link's fixupExports()
+/// A name exported more than once resolves as lld-link 23's fixupExports()
 /// does. A later request for another target is ignored silently, as is one
-/// identical to the kept request. Otherwise a later request replaces a
-/// `.drectve` one silently, so the last directive wins and the command line
-/// or a `.def` file beats directives, while one from the command line or a
-/// `.def` file is kept and the later one only warns. A specification is kept
-/// or replaced whole. An ordinal requested twice fails the link, even for one
-/// export.
+/// identical to the kept request. Otherwise a command-line or `.def` request
+/// replaces a `.drectve` one silently, while any other conflict, two
+/// directives included, keeps the first and warns (lld-link 22 and older let
+/// the last directive win). A specification is kept or replaced whole. An
+/// ordinal requested twice fails the link, even for one export.
 #[test]
 fn conflicting_duplicate_exports_resolve_like_lld() {
     if !tools() || !has("lld-link") || !has("llvm-nm") {
@@ -1322,14 +1321,14 @@ int three(void){ return 3; }
     let second = second.display().to_string();
     // (case, extra inputs and options, whether both linkers warn)
     let cases: [(&str, Vec<&str>, bool); 7] = [
-        ("objects", vec![&second], false),
+        ("objects", vec![&second], true),
         (
             "replace",
             vec!["/export:foo=one,@7", "/export:bar=one,PRIVATE"],
             false,
         ),
         ("target", vec!["/export:foo=two,@7"], false),
-        ("directive", vec![&second, "/export:baz=two,@9"], false),
+        ("directive", vec![&second, "/export:baz=two,@9"], true),
         ("definition", vec!["/export:q=one,@4", &definition], true),
         (
             "flags",

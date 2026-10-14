@@ -96,16 +96,17 @@ pub fn plan(
     })
 }
 
-/// Merge the requests that name one export as lld-link's fixupExports()
+/// Merge the requests that name one export as lld-link 23's fixupExports()
 /// does. A `.drectve` export identical to an earlier one is dropped, and an
 /// ordinal requested twice is then an error even if both requests name one
 /// export. A later request for another target, or identical to the kept one,
-/// is ignored silently. Otherwise a later request of the same target replaces
-/// a kept `.drectve` one silently (so the last directive wins, and the
-/// command line or `.def` file beats directives), and anything else keeps the
-/// first and warns. A specification is kept or replaced whole; its ordinal
-/// and flags never merge with another's. `directives` counts the leading
-/// requests that came from `.drectve`.
+/// is ignored silently. Otherwise a command-line or `.def` request of the
+/// same target replaces a kept `.drectve` one silently, and anything else,
+/// two directives included, keeps the first and warns, as link.exe documents
+/// for LNK4197. (lld-link 22 and older let the last directive win.) A
+/// specification is kept or replaced whole; its ordinal and flags never merge
+/// with another's. `directives` counts the leading requests that came from
+/// `.drectve`.
 fn merge_requests(
     requests: Vec<ExportRequest>,
     directives: usize,
@@ -141,13 +142,11 @@ fn merge_requests(
         if *previous == request || previous.target != request.target {
             continue;
         }
-        if *previous_directive {
+        if *previous_directive && !directive {
             *previous = request;
-            *previous_directive = directive;
+            *previous_directive = false;
             continue;
         }
-        // Directives all come first, so both are from the command line or
-        // a `.def` file here.
         warnings.push(format!(
             "export `{}` specified multiple times; using the first specification \
              (`{}`) and ignoring `{}`",
