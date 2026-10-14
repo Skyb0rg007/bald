@@ -712,11 +712,15 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
         if scratch.modules.contains_key(name) {
             continue;
         }
-        let empty = have.contributions.is_empty()
-            && have
-                .symbols
-                .iter()
-                .all(|s| s.starts_with("S_OBJNAME") || s.starts_with("S_COMPILE3"));
+        // A gone object is re-placed as one that defines nothing: its
+        // module may keep contributions, all empty.
+        let empty = have.contributions.iter().all(|c| {
+            c.split_once("] ")
+                .is_some_and(|(_, rest)| rest.split(" |").next() == Some("0"))
+        }) && have
+            .symbols
+            .iter()
+            .all(|s| s.starts_with("S_OBJNAME") || s.starts_with("S_COMPILE3"));
         let import =
             name.starts_with("Import:") || live.modules.contains_key(&format!("Import:{name}"));
         if !empty && !import {
