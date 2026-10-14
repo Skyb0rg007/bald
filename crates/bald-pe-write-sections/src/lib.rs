@@ -84,6 +84,8 @@ pub fn plan_with_security_timed<'a>(
         discovery.guard_cf,
         slotted,
     )?;
-    plan.warnings = warnings;
+    if discovery.warn_multiple {
+        plan.warnings = warnings;
+    }
     Ok(plan)
 }

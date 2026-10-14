@@ -7014,6 +7014,7 @@ dependencies = [
  "bald-pe-incremental",
  "bald-pe-map",
  "bald-pe-pdb",
+ "bald-pe-section-discovery",
  "bald-pe-section-plan",
  "bald-pe-write-exports",
  "bald-pe-write-headers",
