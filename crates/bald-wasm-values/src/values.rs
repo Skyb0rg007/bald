@@ -76,8 +76,8 @@ pub enum TableIndices {
 }
 impl TableIndices {
     pub fn new(functions: &[u64], table_base: u64) -> Self {
-        let first = functions.first().copied().unwrap_or(0);
-        let last = functions.last().copied().unwrap_or(0);
+        let first = functions.iter().copied().min().unwrap_or(0);
+        let last = functions.iter().copied().max().unwrap_or(0);
         if let Some(mut entries) =
             DenseRange::with_bounds(first, last, functions.len().saturating_mul(2))
         {
@@ -331,6 +331,9 @@ mod tests {
             vec![4, 8],
             vec![0, u64::MAX],
             vec![u64::MAX - 1, u64::MAX],
+            // Slots follow first references, not function order.
+            vec![1, 5, 0, 3],
+            vec![u64::MAX, 0],
         ] {
             for base in [0, 1, u64::MAX - functions.len() as u64] {
                 let indices = super::TableIndices::new(&functions, base);

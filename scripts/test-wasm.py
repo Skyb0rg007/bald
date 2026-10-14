@@ -998,6 +998,22 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                 results.append((functions, data_layout(out)))
             self.assertEqual(results[0], results[1], (flags, inputs))
 
+    def test_table_slots_follow_first_reference_as_in_wasm_ld(self):
+        # wasm-ld gives table slots in the order relocations first reference
+        # the functions, walking each object's functions, then its data.
+        a = self.obj('slots_a', 'int fb1(void); int fb2(void); int fa2(void);'
+                     'int (*code_pointer(void))(void){return fb2;}'
+                     'int (*table[])(void)={fb1,fa2,fb2};'
+                     'int fa2(void){return 2;}')
+        b = self.obj('slots_b', 'int fb1(void){return 3;} int fb2(void){return 4;}'
+                     'int (*late[])(void)={fb1};')
+        c = self.obj('slots_c', 'int fc(void){return 5;} int (*c_table[])(void)={fc,fc};')
+        for inputs in [[a, b, c], [c, b, a]]:
+            results = [(data_layout(out := self.link(inputs, '--export-all', linker=linker)),
+                        self.execute(out, '[e.code_pointer(), e.__indirect_function_table.length]'))
+                       for linker in (BINARY, LLD)]
+            self.assertEqual(results[0], results[1], inputs)
+
     def test_memory_initialization_functions_match_wasm_ld(self):
         # wasm-ld creates __wasm_init_memory, and with shared memory
         # __wasm_init_memory_flag, only when some segment needs passive
