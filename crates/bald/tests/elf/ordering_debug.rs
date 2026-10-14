@@ -215,8 +215,9 @@ fn sized_functions(sizes: &[u32]) -> TestDir {
     t
 }
 
-/// Both of lld's algorithms give lld's order, ties and self-calls included
-/// (orders taken from ld.lld 18).
+/// Both of lld's algorithms give lld's order, ties and self-calls included:
+/// the written orders are ld.lld's (18.1.3 and 23.1.1 agree), and the
+/// reference ld.lld must still produce them.
 #[test]
 fn call_graph_profile_sort_algorithms_match_lld() {
     if !elf_x86_64_host() {
@@ -237,6 +238,23 @@ fn call_graph_profile_sort_algorithms_match_lld() {
     ] {
         let exe = t.link_ok(&[&graph, &format!("--call-graph-profile-sort={algorithm}")]);
         assert_eq!(text_symbol_order(&exe).join(" "), expected, "{algorithm}");
+        let lld = t.path("lld");
+        output_ok(
+            reference_lld(Flavor::LdLld)
+                .args([
+                    graph.as_str(),
+                    &format!("--call-graph-profile-sort={algorithm}"),
+                    "-o",
+                ])
+                .arg(&lld)
+                .args(&t.objects),
+            "ld.lld",
+        );
+        assert_eq!(
+            text_symbol_order(&lld).join(" "),
+            expected,
+            "lld {algorithm}"
+        );
     }
 }
 
