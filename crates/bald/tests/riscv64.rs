@@ -628,6 +628,62 @@ fn shortened_align_padding_is_whole_nops() {
     );
 }
 
+/// A function's `st_size` shrinks with the calls relaxed inside it, as GNU
+/// ld's does: global, hidden (made local) and local definitions alike, and
+/// whether or not the link records a relink cache.
+#[test]
+fn relaxed_functions_symbol_sizes_shrink() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let o = t.clang(
+        "sizes.s",
+        ".globl _start, f, h\n.hidden h\n.p2align 1\n\
+         _start:\n call f\n call h\n call l\n li a7, 93\n ecall\n.size _start, .-_start\n\
+         .type f,@function\nf:\n call far\n call far\n ret\n.size f, .-f\n\
+         .type h,@function\nh:\n call far\n call far\n ret\n.size h, .-h\n\
+         .type l,@function\nl:\n call far\n call far\n ret\n.size l, .-l\n\
+         far: ret\n",
+        &["-march=rv64gc"],
+    );
+    let sizes = |exe: &Path| -> Vec<(String, u64, u64)> {
+        let syms = readelf_stdout(&["-sW"], exe);
+        ["f", "h", "l", "far"]
+            .iter()
+            .map(|name| {
+                let fields: Vec<&str> = syms
+                    .lines()
+                    .map(|line| line.split_whitespace().collect::<Vec<_>>())
+                    .find(|fields| fields.len() == 8 && fields[7] == *name)
+                    .unwrap_or_else(|| panic!("no symbol {name}:\n{syms}"));
+                (
+                    name.to_string(),
+                    u64::from_str_radix(fields[1], 16).unwrap(),
+                    fields[2].parse().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let plain = t.link_ok("sizes.elf", "_start", &[&o], &[]);
+    let recorded = t.link_ok("sizes-inc.elf", "_start", &[&o], &["--incremental"]);
+    let dis = objdump(&plain, "f");
+    assert!(dis.contains("\tjal\t"), "calls did not relax:\n{dis}");
+    for exe in [&plain, &recorded] {
+        let sizes = sizes(exe);
+        for pair in sizes.windows(2) {
+            let ((name, addr, size), (_, next, _)) = (&pair[0], &pair[1]);
+            assert_eq!(
+                *size,
+                next - addr,
+                "{name} keeps its unrelaxed size in {}: {sizes:?}",
+                exe.display()
+            );
+        }
+    }
+}
+
 /// The relaxation is conditional on the link defining `__global_pointer$` —
 /// nothing else puts a value in that register — so the same source linked
 /// without a reference to it must keep the full pair.

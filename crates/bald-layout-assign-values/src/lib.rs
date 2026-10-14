@@ -671,14 +671,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     self.layout.sections.placements[reference.file.index()].get(shndx as usize)
                 && placement.out_sec.output_section().is_some()
             {
+                // The input section the deletions are keyed by, not the
+                // output section the record names below.
+                let section =
+                    InputSectionId::from_usize_unchecked(reference.file.index(), shndx as usize);
                 let offset = if RELAXED {
-                    self.deletions.remap(
-                        InputSectionId::from_usize_unchecked(
-                            reference.file.index(),
-                            shndx as usize,
-                        ),
-                        symbol.st_value,
-                    )
+                    self.deletions.remap(section, symbol.st_value)
                 } else {
                     symbol.st_value
                 };
@@ -686,7 +684,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     + placement.offset
                     + offset;
                 global.value = SymbolValue::resolved(value);
-                let (shndx, index) =
+                let (out_shndx, index) =
                     symbol_section(self.prep.sec_shndx[placement.out_sec.output_index()]);
                 return Ok(Some(FastGlobalOut {
                     symbol: Sym {
@@ -694,17 +692,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         st_info: global
                             .defined_info(plain_binding(symbol.st_info, self.gnu_unique)),
                         st_other: global.visibility() | (symbol.st_other & self.prep.other_mask),
-                        st_shndx: shndx,
+                        st_shndx: out_shndx,
                         st_value: if symbol.sym_type() == STT_TLS {
                             value.wrapping_sub(self.prep.tls_vaddr)
                         } else {
                             value
                         },
                         st_size: self.deletions.remap_size(
-                            InputSectionId::from_usize_unchecked(
-                                reference.file.index(),
-                                shndx as usize,
-                            ),
+                            section,
                             symbol.st_value,
                             symbol.st_size,
                         ),
