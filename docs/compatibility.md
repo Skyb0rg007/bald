@@ -28,13 +28,15 @@ their own sections below.
   member's position is its archive's) — the input's own archive, then the
   rest of its `--start-group` up to the group's end and back round from its
   start, then the inputs after it — weak and strong definitions alike, the
-  first defining member within an archive. Only where none of those provides
-  it, and GNU ld would report the symbol undefined, does bald take lld's
-  choice instead, the first provider on the command line (`--warn-backrefs`
-  reports these); a later object's or unconditionally linked shared
-  library's definition is what GNU ld binds such a reference to, and so does
-  bald. Once one reference to the symbol has extracted its provider, others
-  that would take another archive's provider extract nothing, as GNU ld
+  first defining member within an archive. Where none of those provides it,
+  an object or shared library read after the reference that defines the
+  name is what GNU ld binds it to, and so does bald, extracting nothing; an
+  `--as-needed` library becomes needed for it, as in GNU ld. Only where
+  nothing does, and GNU ld would report the symbol undefined, does bald
+  take lld's choice instead, the first provider on the command line
+  (`--warn-backrefs` reports these). Once one reference to the symbol has
+  extracted its provider, others that would take another archive's
+  provider extract nothing, as GNU ld
   extracts one such provider and the symbol is defined from then on: a
   static glibc link's `--start-group -lgcc -lgcc_eh -lc` gets one
   `__clz_tab` where libgcc's and libc's references would each take their
@@ -47,10 +49,10 @@ their own sections below.
   nothing for a name that what the inputs before it pull in defines, at the
   end of a member chain too (GNU ld scans an archive to completion before
   reading on; lld extracts depth-first), and each such reference settles
-  before the next is looked at. Its common symbol does not pull in a member
-  defining the name, while one read before the archive does, as in GNU ld
-  (a later archive's member does not upgrade a common read between two
-  providers, where GNU ld's would). Besides `-u`, the entry symbol (`-e`,
+  before the next is looked at. Its common symbol does not pull in that
+  archive's member defining the name, while one read before the archive
+  does, as in GNU ld, and so does a later archive's for a common read
+  between two archives that provide it. Besides `-u`, the entry symbol (`-e`,
   `ENTRY`, or `_start` for an executable under the built-in layout) and every
   symbol a `--defsym` or script expression reads extract members, as in GNU
   ld. `-L`/`-l` search, `--whole-archive`, `--exclude-libs`. As in GNU ld,
@@ -61,8 +63,10 @@ their own sections below.
   `--as-needed`), that defines a name after an archive providing it keeps
   the member out for references read after it, which bind to it: GNU ld
   scans the archive only at its position, and lld lets the later definition
-  replace the lazy one. A reference read before it still extracts the
-  member if GNU ld's scan reaches that first, and the member's definition
+  replace the lazy one. A reference read before it, an `--as-needed`
+  library's included, binds to it where GNU ld's scan reaches it before any
+  provider, the library then being needed; it still extracts the member if
+  GNU ld's scan reaches that first, and the member's definition
   then beats a later object's weak one (the first of two weak definitions or
   COMDAT copies wins) or collides with a strong one, as in GNU ld and lld. An object's or archive member's hidden,
   internal or protected reference binds to no shared library's definition,

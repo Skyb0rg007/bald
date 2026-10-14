@@ -41,6 +41,10 @@ struct DsoShadows {
     /// archive provider, which only a reference codegen added binds to.
     /// Filled only when there are LTO objects.
     codegen: FxHashSet<usize>,
+    /// The same entries, valued by the last such library: a reference read
+    /// before it binds to it, and so needs it, where GNU ld's scan reaches
+    /// it before the member the reference picked.
+    needed: FxHashMap<usize, usize>,
 }
 
 impl DsoShadows {
@@ -50,16 +54,24 @@ impl DsoShadows {
         if entry.local {
             return self.hides_regular(entry, file, order);
         }
-        if (self.first.is_empty() && self.codegen.is_empty()) || entry.upgrade_common {
+        // `codegen` holds only `needed`'s entries.
+        if (self.first.is_empty() && self.needed.is_empty()) || entry.upgrade_common {
             return false;
         }
         let key = entry.entry.key();
         let added_by_codegen =
             || self.lto_objects.contains(&file) && !self.lto_references.contains(&key);
-        match self.first.get(&key) {
+        let hidden = match self.first.get(&key) {
             Some(&library) => read_first(order, library, entry, file) || added_by_codegen(),
             None => self.codegen.contains(&key) && added_by_codegen(),
-        }
+        };
+        // Only a pick before the reference, or among several providers, can
+        // come after a later library in the scan.
+        hidden
+            || ((entry.target() < file || entry.entry.multi())
+                && self.needed.get(&key).is_some_and(|&library| {
+                    library > file && read_first(order, library, entry, file)
+                }))
     }
 
     /// Whether a non-default-visibility reference from input `file` binds to
@@ -159,6 +171,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             shadows: &shadows,
         },
     );
+    let late_commons: Vec<_> = (file_seeds.iter())
+        .flat_map(|file| file.late_commons.iter().copied())
+        .collect();
     merge_file_seeds(
         file_seeds,
         &shadows,
@@ -168,6 +183,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         &mut worklist.causes,
     );
     drop_defined_command_line_seeds(&mut worklist, command_line_seeds, want_why);
+    // The references read before these commons extract their own pick.
+    for common in &late_commons {
+        common.apply();
+    }
     let mut why = why;
     loop {
         drain_with_pipeline(
@@ -358,13 +377,16 @@ where
                 shadows.regular.entry(entry.key()).or_insert(file_index);
             }
         }
+        for entry in &file.codegen_shadows {
+            shadows.needed.insert(entry.key(), file_index);
+        }
         if lto.count != 0 {
             shadows
                 .codegen
                 .extend(file.codegen_shadows.iter().map(|entry| entry.key()));
         }
     }
-    if (shadows.first.is_empty() && shadows.codegen.is_empty()) || lto.count == 0 {
+    if (shadows.first.is_empty() && shadows.needed.is_empty()) || lto.count == 0 {
         return shadows;
     }
     shadows.lto_objects = lto.start..lto.start + lto.count;
@@ -487,7 +509,7 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
         slots: &mut [Option<EntryRef<'table>>],
     ) {
         // Static links keep the existing loop: no per-symbol shadow test.
-        if self.shadows.first.is_empty() {
+        if self.shadows.first.is_empty() && self.shadows.needed.is_empty() {
             self.resolve_with::<false>(index, syms, slots);
         } else {
             self.resolve_with::<true>(index, syms, slots);

@@ -278,6 +278,63 @@ fn a_shared_definition_read_before_a_reference_keeps_an_earlier_archive_out() {
 }
 
 #[test]
+fn a_reference_no_later_archive_provides_binds_to_a_later_shared_definition() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // libb.a's bar is read after libf1.a, the only archive providing foo:
+    // GNU ld scans on and binds foo to libfs.so's definition, which makes
+    // an --as-needed libfs.so needed. lld's fallback, the first provider
+    // on the command line, is not taken, so --warn-backrefs is quiet.
+    let t = TestDir::new();
+    write(&t, "f1.c", "int foo(void) { return 1; }\n");
+    write(&t, "fs.c", "int foo(void) { return 7; }\n");
+    write(
+        &t,
+        "b.c",
+        "int foo(void);\nint bar(void) { return foo(); }\n",
+    );
+    write(
+        &t,
+        "m.c",
+        "int bar(void);\nint main(void) { return bar(); }\n",
+    );
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-c", "f1.c", "fs.c", "b.c", "m.c"]);
+    with_bald_in_dir(&t, "gcc", &["-shared", "fs.o", "-o", "libfs.so"]);
+    for (archive, member) in [("libf1.a", "f1.o"), ("libb.a", "b.o")] {
+        output_ok(
+            Command::new("ar")
+                .current_dir(t.dir.path())
+                .args(["rcs", archive, member]),
+            "ar",
+        );
+    }
+    for as_needed in ["-Wl,--no-as-needed", "-Wl,--as-needed"] {
+        let args = [
+            "-Wl,--warn-backrefs",
+            "m.o",
+            "libf1.a",
+            "libb.a",
+            "-L.",
+            as_needed,
+            "-lfs",
+            "-o",
+            "prog",
+        ];
+        let out = with_bald_in_dir(&t, "gcc", &args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("backward reference"), "{stderr}");
+        let output = Command::new(t.path("prog"))
+            .env("LD_LIBRARY_PATH", t.dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(7), "{as_needed}");
+        let dynamic = readelf_stdout(&["-d", "-W"], &t.path("prog"));
+        assert!(dynamic.contains("[libfs.so]"), "{as_needed}: {dynamic}");
+    }
+}
+
+#[test]
 fn a_hidden_reference_extracts_a_member_despite_an_earlier_shared_definition() {
     if !elf_x86_64_host() {
         return;

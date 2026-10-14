@@ -2109,6 +2109,40 @@ fn reference_no_later_archive_provides_falls_back_to_the_first() {
     }
 }
 
+/// A common symbol read after one archive providing its name and before
+/// another is upgraded by the later archive's member, as GNU ld's scan of
+/// that archive does; a reference read before the first archive still
+/// extracts its member, whose definition the common then joins.
+#[test]
+fn common_read_between_two_providers_takes_the_later_definition() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let define_x = |value: u8| format!(".data\n.globl x\nx:\n .long {value}\n");
+    let (one, two) = (define_x(1), define_x(2));
+    let common = (
+        "c.o",
+        ".text\n.globl bar\nbar:\n mov x(%rip), %eax\n ret\n.comm x,4,4\n",
+    );
+    let exit_code = |items: &[(&str, &str)]| link_backref_case(items, &[]).0;
+    assert_eq!(
+        exit_code(&[("lib1.a", &one), common, ("lib2.a", &two)]),
+        Some(2)
+    );
+    assert_eq!(
+        exit_code(&[
+            ("r.o", ".data\n.quad x\n"),
+            ("lib1.a", &one),
+            common,
+            ("lib2.a", &two)
+        ]),
+        Some(1)
+    );
+    // No later archive provides it: the common stays.
+    assert_eq!(exit_code(&[("lib1.a", &one), common]), Some(0));
+}
+
 /// Two archives in a group each have a member defining `foo` and a member
 /// calling it, and both callers are extracted, as with libgcc.a's and
 /// libc.a's `__clz_tab` in a static glibc link. Each caller's own archive

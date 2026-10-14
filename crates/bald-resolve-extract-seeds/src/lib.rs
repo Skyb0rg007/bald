@@ -11,7 +11,9 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
 use bald_resolve_extract_drain::{COMMON_DEF, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
-use bald_resolve_lazy_table::{EntryRef, LazyMatch, LazyTable, raise_definition_state};
+use bald_resolve_lazy_table::{
+    EntryRef, LazyMatch, LazyTable, MemberIndex, raise_definition_state,
+};
 use bald_resolve_types::{name_confirm, name_hash};
 
 #[derive(Clone, Copy)]
@@ -52,9 +54,16 @@ pub struct FileSeed<'link, 'table> {
     /// Entries this input defines after their first archive provider: a
     /// reference read after the input binds to it rather than extracting.
     pub shadows: Vec<EntryRef<'table>>,
-    /// The same from an --as-needed shared library: only a reference that
-    /// LTO code generation added binds to it.
+    /// The same from an --as-needed shared library: a reference read before
+    /// it binds to it, needing the library, where GNU ld's scan reaches it
+    /// before any provider; otherwise only a reference that LTO code
+    /// generation added does.
     pub codegen_shadows: Vec<EntryRef<'table>>,
+    /// Common symbols read between two archives that provide the name: the
+    /// later one's member upgrades them. Their state is raised only once the
+    /// references read before them, which extract the earlier provider in
+    /// GNU ld, are queued.
+    pub late_commons: Vec<DefinitionSeed<'table>>,
     /// The input is a shared library.
     pub dso: bool,
     /// The input is a shared library linked --as-needed: its references
@@ -262,7 +271,7 @@ fn record_object_hit<'link, 'table>(
             }
         }
     } else if symbol.is_common() {
-        common(file_index, target, name, want_why, seed);
+        common(lazy, file_index, target, name, want_why, seed);
     } else {
         let state = if symbol.binding() == STB_WEAK {
             WEAK_DEF
@@ -296,26 +305,48 @@ fn define<'table>(
 
 /// A common symbol. One before the name's first archive provider may be
 /// upgraded to the member's real definition (GNU ld); one after it is read
-/// after the archive and, as in GNU ld and lld, extracts nothing: it shadows
-/// the provider like any later definition.
+/// after the archive and, as in GNU ld and lld, extracts nothing from it: it
+/// shadows the provider like any later definition. A later archive's member
+/// that GNU ld's scan reaches still upgrades it.
 #[inline(always)]
 fn common<'link, 'table>(
+    lazy: &LazyTable,
     file_index: usize,
     target: EntryRef<'table>,
     name: &'link [u8],
     want_why: bool,
     seed: &mut FileSeed<'link, 'table>,
 ) {
+    let mut upgrade = QueueEntry::new(target, true);
+    let definition = DefinitionSeed::new(target.as_match(), COMMON_DEF);
     if file_index > target.as_match().member.index() {
         seed.shadows.push(target);
-        return;
+        let Some(member) = later_upgrade(lazy, target, file_index) else {
+            return;
+        };
+        upgrade.member = Some(member);
+        seed.late_commons.push(definition);
+    } else {
+        seed.definitions.push(definition);
     }
-    seed.definitions
-        .push(DefinitionSeed::new(target.as_match(), COMMON_DEF));
-    seed.queue.push(QueueEntry::new(target, true));
+    seed.queue.push(upgrade);
     if want_why {
         seed.names.push(name);
     }
+}
+
+/// The member of an archive after input `file_index` whose real definition
+/// upgrades its common symbol, where an earlier archive provides the name
+/// too: the first GNU ld's scan reaches from the input.
+#[cold]
+#[inline(never)]
+fn later_upgrade(lazy: &LazyTable, target: EntryRef<'_>, file_index: usize) -> Option<MemberIndex> {
+    if !target.multi() {
+        return None;
+    }
+    lazy.pick_strong(target, file_index).filter(|member| {
+        member.index() > file_index && !lazy.order().backward(member.index(), file_index)
+    })
 }
 
 #[expect(
@@ -364,7 +395,7 @@ fn collect_summary_seed<'link, 'table, R>(
         // A definition raises its state; a strong reference, and a common
         // that a real definition may still upgrade, queues a lookup.
         if upgrade {
-            common(file_index, target, name, want_why, seed);
+            common(lazy, file_index, target, name, want_why, seed);
         } else if state != NO_DEF {
             define(file_index, target, state, seed);
         } else {
@@ -392,8 +423,9 @@ fn collect_dso_definitions<'link, 'table>(
         // the references that follow it. GNU ld drops an --as-needed
         // library's definitions until something before it needs one, so
         // only a library linked unconditionally does that for ordinary
-        // references. A library call LTO code generation adds is read after
-        // every input and binds to either, as in lld.
+        // references; a reference read before either binds to it where GNU
+        // ld's scan reaches it first. A library call LTO code generation
+        // adds is read after every input and binds to either, as in lld.
         if file_index < target.as_match().member.index() {
             seed.definitions.push(DefinitionSeed::shared(target));
         } else if !dso.as_needed {
