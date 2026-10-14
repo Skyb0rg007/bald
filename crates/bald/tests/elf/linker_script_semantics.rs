@@ -1043,6 +1043,34 @@ fn memory_region_redeclaration_warns_and_takes_the_last() {
     assert_eq!(text.iter().find(|s| s.0 == ".text").unwrap().1, 0x800000);
 }
 
+/// Redeclaring a region through a REGION_ALIAS name redeclares the region
+/// it aliases: GNU ld warns, naming the alias, and moves the region.
+#[test]
+fn memory_region_redeclared_through_an_alias_moves_the_region() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    let (exe, out) = link(
+        &t,
+        "aliasm",
+        "MEMORY { ROM (rx) : ORIGIN = 0x400000, LENGTH = 1M }\n\
+         REGION_ALIAS(\"R2\", ROM)\n\
+         MEMORY { R2 (rx) : ORIGIN = 0x900000, LENGTH = 1M }\n\
+         SECTIONS { .text : { *(.text*) } > ROM }\n",
+        &[],
+    );
+    assert_success(&out);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("redeclaration of memory region `R2`"),
+        "{stderr}"
+    );
+    let text = section_table(&exe);
+    assert_eq!(text.iter().find(|s| s.0 == ".text").unwrap().1, 0x900000);
+}
+
 fn check_relocatable_object_reference(source: &str, expected: i32) {
     if !x86_64_host() {
         return;
