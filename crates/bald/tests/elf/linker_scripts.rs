@@ -521,6 +521,53 @@ fn linker_script_phdrs_declares_the_program_headers() {
     );
 }
 
+/// A PHDRS LOAD holding NOBITS sections alone has nothing in the file, but
+/// its offset must stay congruent to its address modulo the page: GNU ld
+/// gives the lowest such offset, where 0 made the loader refuse the image
+/// ("address/offset not page-aligned").
+#[test]
+fn a_phdrs_load_of_nobits_alone_keeps_its_offset_congruent() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "n.s",
+        ".text\n.globl _start\n_start:\n mov $60, %eax\n syscall\n\
+         .data\n.quad 2\n.bss\n.p2align 5\n.space 64\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "n.ld",
+        "ENTRY(_start)\nPHDRS { text PT_LOAD FILEHDR PHDRS; data PT_LOAD; bss PT_LOAD; }\n\
+         SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) } :text\n\
+         . = ALIGN(0x1000);\n  .data : { *(.data) } :data\n\
+         . = ALIGN(0x1000) + 0x10;\n  .bss : { *(.bss) } :bss\n}\n",
+    );
+    // The last LOAD, .bss's, as readelf prints it, offset included.
+    let bss_load = |exe: &Path| -> String {
+        readelf_stdout(&["-lW"], exe)
+            .lines()
+            .rfind(|l| l.trim_start().starts_with("LOAD"))
+            .unwrap_or_default()
+            .to_string()
+    };
+    for page in [&[][..], &["-z", "max-page-size=0x200000"][..]] {
+        let mut args = page.to_vec();
+        args.extend(["-T", script.to_str().unwrap()]);
+        let ours = t.link_ok(&args);
+        assert_eq!(run(&ours).status.code(), Some(0));
+        let theirs = t.path("gnu.out");
+        gnu_ld(ld, page, &theirs, &script, &obj);
+        assert_eq!(bss_load(&ours), bss_load(&theirs), "{page:?}");
+    }
+}
+
 #[test]
 fn linker_script_handles_gnu_lds_own_default_script() {
     if !x86_64_host() {

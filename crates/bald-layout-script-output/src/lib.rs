@@ -131,7 +131,14 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         }
         let mut vaddr = vaddr.unwrap_or(0);
         let mut paddr = paddr.unwrap_or(0);
-        let mut offset = offset.unwrap_or(0);
+        // A LOAD with nothing in the file (NOBITS alone) still names an
+        // offset congruent to its address, the lowest, as GNU ld does: 0
+        // breaks p_offset = p_vaddr (mod p_align) and the loader refuses it.
+        let mut offset = match offset {
+            Some(offset) => offset,
+            None if d.p_type == PT_LOAD && !secs.is_empty() => vaddr % page.max(1),
+            None => 0,
+        };
         // FILEHDR/PHDRS extend the segment back over the headers, which sit
         // at the very start of the file.
         if secs.is_empty() && (d.filehdr || d.phdrs) {
