@@ -193,18 +193,18 @@ fn apply_section(
         };
         let (target_section_offset, target_section_number) =
             target_section(target, prepared, section_numbers)?;
-        let target_rva = maybe_write_range_thunk(
+        let (target_rva, target_absolute) = maybe_write_range_thunk(
             output,
             prepared,
             RelocationSite::from_indices_unchecked(job.object, job.section, reloc_index),
             reloc.rtype,
             site_rva,
-            target.rva,
+            target,
         )?;
         apply_reloc(
             file,
             RelocInput {
-                target_absolute: target.absolute,
+                target_absolute,
                 machine: opts.machine,
                 field: reloc.virtual_address as usize,
                 rtype: reloc.rtype,
@@ -242,27 +242,39 @@ fn maybe_write_range_thunk(
     location: RelocationSite,
     reloc_type: u16,
     site_rva: u64,
-    target_rva: u64,
-) -> Result<u64> {
+    target: bald_pe_write_plan::RelocTarget,
+) -> Result<(u64, bool)> {
     // The relocation writer already checks direct branch ranges and applies
     // their addends. No routing work is needed when no veneers were reserved.
+    let unrouted = Ok((target.rva, target.absolute));
     if !prepared.arm64 || prepared.arm64_range_thunks.is_empty() {
-        return Ok(target_rva);
+        return unrouted;
     }
-    match prepared
-        .arm64
-        .then(|| arm64_branch_bits(reloc_type))
-        .flatten()
-    {
+    let thunks = &prepared.arm64_range_thunks;
+    match arm64_branch_bits(reloc_type) {
+        // A thunk reserved for a branch to an absolute address (a symbol
+        // /FORCE:UNRESOLVED leaves at zero) loads it whole.
+        Some(_) if target.absolute && thunks.contains_key(&location) => {
+            let thunk = bald_pe_range_thunks::route_absolute(
+                file,
+                thunks,
+                &prepared.outsecs,
+                location,
+                target.rva,
+            )?;
+            Ok((thunk, false))
+        }
+        Some(_) if target.absolute => unrouted,
         Some(bits) => bald_pe_range_thunks::route(
             file,
-            &prepared.arm64_range_thunks,
+            thunks,
             &prepared.outsecs,
             (location, bits),
             site_rva,
-            target_rva,
-        ),
-        None => Ok(target_rva),
+            target.rva,
+        )
+        .map(|rva| (rva, false)),
+        None => unrouted,
     }
 }
 

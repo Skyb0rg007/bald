@@ -558,6 +558,52 @@ fn arm64_range_thunks_sit_next_to_their_branches() {
     assert_eq!(code, 42, "the branches did not run through their islands");
 }
 
+/// /FORCE:UNRESOLVED leaves a missing symbol at absolute zero, out of any
+/// branch's or ADRP's reach from an image at 0x140000000. Each branch goes
+/// through a thunk that loads zero whole, and the ADRP becomes a MOVZ of
+/// zero, so a call or load faults at null. (lld-link's ADRP thunks and
+/// fields truncate the page delta and land at 0x200000000 instead.)
+#[test]
+fn arm64_force_unresolved_branches_and_pages_target_null() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_target(
+        "aarch64-pc-windows-msvc",
+        "unresolved.s",
+        ".text\n.globl entry\nentry:\n bl missing_call\n b.eq missing_cond\n\
+         cbz x0, missing_cbz\n tbz x0, #3, missing_tbz\n adrp x1, missing_page\n\
+         add x1, x1, :lo12:missing_page\n ldr x2, [x1, :lo12:missing_page]\n ret\n",
+    );
+    let exe = t.path("unresolved.exe");
+    run(bald("entry", &exe).arg("/force:unresolved").arg(&object));
+    let (_, text) = pe_section(&exe, b".text");
+    let null_thunk = [0xd280_0010u32, 0xf2a0_0010, 0xd61f_0200]; // movz/movk x16, br x16
+    for (word, field) in [
+        (0, 0x3ff_ffff),    // BL: imm26
+        (1, 0x7_ffff << 5), // B.cond: imm19
+        (2, 0x7_ffff << 5), // CBZ: imm19
+        (3, 0x3fff << 5),   // TBZ: imm14
+    ] {
+        let instruction = read_u32(&text, word * 4);
+        let target = word * 4 + ((instruction & field) >> field.trailing_zeros()) as usize * 4;
+        let thunk: Vec<u32> = (0..3).map(|i| read_u32(&text, target + i * 4)).collect();
+        assert_eq!(
+            thunk, null_thunk,
+            "branch {word} does not reach a null thunk"
+        );
+    }
+    assert_eq!(
+        read_u32(&text, 16),
+        0xd280_0001,
+        "ADRP is not `movz x1, #0`"
+    );
+    assert_eq!(read_u32(&text, 20), 0x9100_0021, "ADD keeps a zero offset");
+    assert_eq!(read_u32(&text, 24), 0xf940_0022, "LDR keeps a zero offset");
+}
+
 #[test]
 fn arm64_branch_to_misaligned_symbol_is_rejected() {
     if !tools() {

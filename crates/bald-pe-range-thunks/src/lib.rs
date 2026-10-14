@@ -17,11 +17,14 @@ use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_reloc::{
     arm64_branch_addend, arm64_branch_bits, arm64_branch_offset_fits, fits_signed,
-    write_arm64_range_thunk,
+    write_arm64_absolute_thunk, write_arm64_range_thunk,
 };
 use bald_pe_write_types::{OutputSectionId, RangeThunk, RelocationSite};
 
 pub type RangeThunks = FxHashMap<RelocationSite, RangeThunk>;
+
+/// Under `/FORCE:UNRESOLVED`, whether nothing may define an external name.
+pub type Unresolved<'a> = Option<&'a dyn Fn(&[u8]) -> bool>;
 
 const THUNK_SIZE: u64 = 12;
 
@@ -66,12 +69,15 @@ enum Target<'a> {
 }
 
 /// Branches that may not reach their target in an image of the planned
-/// size. Overestimating the size only reserves unused slots.
+/// size, and under `/FORCE:UNRESOLVED` those to an external name that
+/// `unresolved` says nothing may define, which becomes an absolute zero far
+/// from the image. Overestimating either only reserves unused slots.
 pub fn sites<'a>(
     objects: &'a [CoffObject<'a>],
     sections: &SectionPlan<'_>,
     extra: u64,
     section_align: u64,
+    unresolved: Unresolved<'_>,
 ) -> Result<Vec<Site<'a>>> {
     let mut sites = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
@@ -136,7 +142,12 @@ pub fn sites<'a>(
                     .and_then(|value| value.checked_add(section_align.max(section.align)))
                     .context("PE virtual image size overflow")
             })?;
-    sites.retain(|site| upper >= 1u64 << (site.bits - 1));
+    sites.retain(|site| {
+        upper >= 1u64 << (site.bits - 1)
+            || unresolved.is_some_and(
+                |unresolved| matches!(site.target, Target::Name(name, _) if unresolved(name)),
+            )
+    });
     Ok(sites)
 }
 
@@ -281,24 +292,10 @@ pub fn route(
     let thunk = thunks.get(&location);
     let addend = thunk.map_or(0, |thunk| thunk.addend());
     let effective = target_rva.wrapping_add_signed(addend);
-    if let Some(&RangeThunk { out, off, .. }) = thunk
-        && thunk.is_some_and(|thunk| thunk.writes())
+    if let Some(&thunk) = thunk
+        && thunk.writes()
     {
-        let thunk_rva = outsecs[out.index()].rva + off;
-        let thunk_file = usize::try_from(
-            outsecs[out.index()]
-                .file_off
-                .checked_add(off)
-                .context("PE range-thunk file offset overflows u64")?,
-        )
-        .context("PE range-thunk file offset exceeds usize")?;
-        let thunk_end = thunk_file
-            .checked_add(THUNK_SIZE as usize)
-            .filter(|&end| end <= file.len())
-            .context("PE range-thunk extends past the output image")?;
-        // SAFETY: `place` gives each slot one writing site, in an island no
-        // input contribution overlaps.
-        let bytes = unsafe { file.range(thunk_file..thunk_end) };
+        let (thunk_rva, bytes) = thunk_bytes(file, outsecs, thunk)?;
         write_arm64_range_thunk(bytes, 0, thunk_rva, effective)?;
     }
     let delta = i64::try_from(i128::from(effective) - i128::from(site_rva))
@@ -316,4 +313,51 @@ pub fn route(
     }
     // The generic relocation writer applies the original instruction addend.
     Ok(thunk_rva.wrapping_sub_signed(addend))
+}
+
+/// The RVA a branch to the absolute address `value` goes to: always its
+/// thunk, which loads the address whole, so a call to a symbol
+/// `/FORCE:UNRESOLVED` left at zero faults at null. (lld-link's thunk forms
+/// the address with ADRP, which cannot reach zero from an image above
+/// 4 GiB, and lands at a truncated address instead.)
+pub fn route_absolute(
+    file: SharedMut<'_, u8>,
+    thunks: &RangeThunks,
+    outsecs: &[OutSec],
+    location: RelocationSite,
+    value: u64,
+) -> Result<u64> {
+    let &thunk = thunks
+        .get(&location)
+        .context("ARM64 branch to an absolute symbol has no thunk")?;
+    let thunk_rva = outsecs[thunk.out.index()].rva + thunk.off;
+    if thunk.writes() {
+        let (_, bytes) = thunk_bytes(file, outsecs, thunk)?;
+        write_arm64_absolute_thunk(bytes, value.wrapping_add_signed(thunk.addend()))?;
+    }
+    // The generic relocation writer applies the original instruction addend.
+    Ok(thunk_rva.wrapping_sub_signed(thunk.addend()))
+}
+
+/// A thunk slot's RVA and output bytes, for the site that writes it.
+fn thunk_bytes<'f>(
+    file: SharedMut<'f, u8>,
+    outsecs: &[OutSec],
+    RangeThunk { out, off, .. }: RangeThunk,
+) -> Result<(u64, &'f mut [u8])> {
+    let thunk_rva = outsecs[out.index()].rva + off;
+    let thunk_file = usize::try_from(
+        outsecs[out.index()]
+            .file_off
+            .checked_add(off)
+            .context("PE range-thunk file offset overflows u64")?,
+    )
+    .context("PE range-thunk file offset exceeds usize")?;
+    let thunk_end = thunk_file
+        .checked_add(THUNK_SIZE as usize)
+        .filter(|&end| end <= file.len())
+        .context("PE range-thunk extends past the output image")?;
+    // SAFETY: `place` gives each slot one writing site, in an island no
+    // input contribution overlaps.
+    Ok((thunk_rva, unsafe { file.range(thunk_file..thunk_end) }))
 }
