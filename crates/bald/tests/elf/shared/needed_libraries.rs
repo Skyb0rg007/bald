@@ -538,3 +538,86 @@ fn a_cross_link_loads_needed_libraries_like_a_cross_gnu_ld() {
         eprintln!("skipping: no cross toolchain with qemu");
     }
 }
+
+/// A shared library checks its libraries' references only when asked:
+/// --no-allow-shlib-undefined (or an --unresolved-symbols mode reporting
+/// them), given last, has GNU ld load what they need and report what
+/// nobody defines; the library's own undefined references stay allowed.
+#[test]
+fn an_explicit_no_allow_shlib_undefined_checks_a_shared_output() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    callback_chain(&t);
+    std::fs::write(
+        t.path("x.c"),
+        "extern int afun(void), elsewhere(void);\n\
+         int g(void) { return afun() + elsewhere(); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("y.c"),
+        "extern int afun(void);\nint cb(void) { return 1; }\nint g(void) { return afun(); }\n",
+    )
+    .unwrap();
+    let no_allow = "-Wl,--no-allow-shlib-undefined";
+    let report_all = "-Wl,--unresolved-symbols=report-all";
+    let cb = ["dep/libl.so: undefined reference to `cb'"];
+    // (source, flags, the libraries' undefined references reported)
+    let cases: [(&str, &[&str], &[&str]); 6] = [
+        ("x.c", &["-Wl,-rpath-link,dep"], &[]),
+        ("x.c", &[no_allow, "-Wl,-rpath-link,dep"], &cb),
+        ("x.c", &["-Wl,-rpath-link,dep", no_allow], &cb),
+        ("x.c", &[no_allow, "-Wl,--allow-shlib-undefined"], &[]),
+        ("y.c", &[no_allow, "-Wl,-rpath-link,dep"], &[]),
+        ("y.c", &[report_all, "-Wl,-rpath-link,dep"], &[]),
+    ];
+    for (source, flags, reported) in cases {
+        for linker in gnu_linkers() {
+            let mut args = vec![
+                "-shared",
+                "-fPIC",
+                source,
+                "-o",
+                "libout.so",
+                "-Ldep",
+                "-la",
+            ];
+            args.extend(flags);
+            let out = link(&t, linker, &args, &[]);
+            assert_eq!(
+                out.status.success(),
+                reported.is_empty(),
+                "{linker:?} {source} {flags:?}: {}",
+                stderr(&out)
+            );
+            assert_eq!(
+                diagnostic_lines(&out, "dep/libl.so: undefined reference"),
+                reported,
+                "{linker:?} {source} {flags:?}"
+            );
+        }
+    }
+    // Asked for, a library nowhere to be found is warned of too.
+    for linker in gnu_linkers() {
+        let args = [
+            "-shared",
+            "-fPIC",
+            "y.c",
+            "-o",
+            "libout.so",
+            "-Ldep",
+            "-la",
+            no_allow,
+        ];
+        let out = link(&t, linker, &args, &[]);
+        assert!(!out.status.success(), "{linker:?}");
+        assert_eq!(
+            diagnostic_lines(&out, "libl.so, needed by"),
+            ["libl.so, needed by dep/liba.so, not found (try using -rpath or -rpath-link)"],
+            "{linker:?}: {}",
+            stderr(&out)
+        );
+    }
+}

@@ -325,8 +325,8 @@ their own sections below.
 - Libraries a shared library needs: run as GNU ld, bald loads what a
   linked library names in DT_NEEDED and the line does not supply, as GNU
   ld does whenever shared libraries' undefined references are checked (an
-  executable's default; not under `--allow-shlib-undefined`, nor for
-  `-shared` or `-r`). It searches, in GNU ld's order, `-rpath-link`,
+  executable's default, a shared library's when asked for; never under
+  `--allow-shlib-undefined` or for `-r`). It searches, in GNU ld's order, `-rpath-link`,
   `-rpath` (under `--sysroot`), `LD_RUN_PATH` when neither option is given
   and `LD_LIBRARY_PATH` (both only when the target is the host's), the
   needing library's DT_RUNPATH (else DT_RPATH) with `$ORIGIN` and `$LIB`
@@ -454,7 +454,10 @@ their own sections below.
   `--unresolved-symbols=ignore-all` given anywhere (GNU ld lets the later
   of the two win).
   `--fatal-warnings` turns warnings into failure with no output.
-  `--no-allow-shlib-undefined` is the executable default; it checks the
+  `--no-allow-shlib-undefined` is the executable default; given last (or
+  an `--unresolved-symbols` mode that reports shared libraries'
+  references), it checks a `-shared` output's libraries too, as in GNU ld,
+  whose own undefined references stay allowed. It checks the
   libraries loaded for DT_NEEDED too (see above). Run as ld.lld, the check
   follows DT_NEEDED chains including `$ORIGIN` itself and, as lld does,
   reports nothing for a library whose dependencies are not all found. A name `-u` leaves undefined is not

@@ -233,6 +233,9 @@ pub struct ElfLinkState {
     pub retain_symbols: Option<Vec<Vec<u8>>>,
     pub undef_action: UndefAction,
     pub allow_shlib_undefined: bool,
+    /// The last option deciding shared libraries' references asked for
+    /// them to be reported, which a shared output then does too.
+    pub report_shlib_undefined: bool,
     pub just_symbols: Vec<String>,
     pub z: ZOptions,
     pub print_gc_sections: bool,
@@ -265,25 +268,32 @@ impl ElfLinkState {
     pub fn set_unresolved(&mut self, mode: Unresolved) {
         self.unresolved = mode;
         self.allow_shlib_undefined = mode.ignores_shared_libs();
+        self.report_shlib_undefined = !mode.ignores_shared_libs();
     }
 
     /// `--(no-)allow-shlib-undefined`, replacing the shared-library half of
     /// an earlier `--unresolved-symbols=MODE`.
     pub fn set_allow_shlib_undefined(&mut self, allow: bool) {
         self.allow_shlib_undefined = allow;
+        self.report_shlib_undefined = !allow;
         self.unresolved = self.unresolved.with_shlib_undefined(allow);
     }
 
     /// GNU ld's -shared makes unresolved symbols ignored unless a policy was
     /// given, and a later -pie or -no-pie makes an executable that keeps it;
-    /// -z defs is a policy too.
+    /// -z defs is a policy too. An explicit --no-allow-shlib-undefined still
+    /// has shared libraries' references reported.
     pub fn keep_shared_unresolved(&mut self, common: &CommonState) {
         if common.shared_seen
             && !common.shared
             && self.unresolved == Unresolved::Default
             && !self.z.no_undefined
         {
-            self.unresolved = Unresolved::IgnoreAll;
+            self.unresolved = if self.report_shlib_undefined {
+                Unresolved::IgnoreInObjectFiles
+            } else {
+                Unresolved::IgnoreAll
+            };
         }
     }
 }
@@ -495,6 +505,7 @@ impl Default for ElfLinkState {
             retain_symbols: None,
             undef_action: UndefAction::default(),
             allow_shlib_undefined: false,
+            report_shlib_undefined: false,
             just_symbols: Vec::new(),
             z: ZOptions::default(),
             print_gc_sections: false,

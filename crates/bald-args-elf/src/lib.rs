@@ -245,11 +245,12 @@ impl ElfArgs {
     }
 
     /// Whether the shared libraries' own undefined references are checked
-    /// (`--no-allow-shlib-undefined`, an executable's default).
+    /// (`--no-allow-shlib-undefined`, an executable's default; a shared
+    /// library's only when asked for).
     pub fn checks_shlib_undefined(&self) -> bool {
         !self.linking.allow_shlib_undefined
             && !self.linking.unresolved.ignores_shared_libs()
-            && !self.output_kind.is_shared()
+            && (!self.output_kind.is_shared() || self.linking.report_shlib_undefined)
             && !self.output_kind.is_relocatable()
     }
 }
@@ -416,6 +417,10 @@ pub struct LinkingArgs {
     /// the line can bind their own references. ld's default is to check for
     /// an executable and to skip it for a shared library, and so is this.
     pub allow_shlib_undefined: bool,
+    /// `--no-allow-shlib-undefined` (or an `--unresolved-symbols` mode that
+    /// reports shared libraries' references) was given last: a shared
+    /// output checks them too, as in GNU ld.
+    pub report_shlib_undefined: bool,
     /// Run as ld.lld: where GNU ld and lld differ, follow lld.
     pub ld_lld: bool,
     /// `--retain-symbols-file=FILE`: the only names `.symtab` keeps. The
