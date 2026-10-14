@@ -158,6 +158,7 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
             link_static: state.input.link_static,
             binary: state.input.binary_format,
             lazy: state.input.lazy_objects,
+            group: 0,
         });
         return Ok(true);
     }

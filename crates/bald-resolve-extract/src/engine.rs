@@ -6,6 +6,7 @@ use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
 use bald_resolve_extract_seeds::{FileSeed, as_needed_library_demanded, collect_eager_seeds};
+use bald_resolve_lazy_table::order::ScanOrder;
 use bald_resolve_lazy_table::{EntryRef, LazyTable, build_lazy_table};
 use bald_resolve_types::{name_confirm, name_hash};
 
@@ -20,9 +21,10 @@ use bald_resolve_extract_drain::{Cause, DrainState, NO_DEF, QueueEntry, REAL_DEF
 /// Where a shared library or an object defines a name after an archive that
 /// provides it. GNU ld scans an archive only at its position, and lld lets
 /// the later definition replace the lazy one: either way a reference read
-/// after the input binds to it rather than extracting the earlier member,
-/// and one read before still extracts it. Keyed by table entry, valued by
-/// the first such input's index.
+/// after the input binds to it rather than extracting the earlier member.
+/// One read before still extracts the member it picked if GNU ld's scan
+/// reaches that first; otherwise GNU ld binds it to the definition, and so
+/// does bald. Keyed by table entry, valued by the first such input's index.
 #[derive(Default)]
 struct DsoShadows {
     first: FxHashMap<usize, usize>,
@@ -44,9 +46,9 @@ struct DsoShadows {
 impl DsoShadows {
     /// Whether a plain reference from input `file` binds to a later input.
     #[inline]
-    fn hides(&self, entry: &QueueEntry<'_>, file: usize) -> bool {
+    fn hides(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder) -> bool {
         if entry.local {
-            return self.hides_regular(entry, file);
+            return self.hides_regular(entry, file, order);
         }
         if (self.first.is_empty() && self.codegen.is_empty()) || entry.upgrade_common {
             return false;
@@ -55,18 +57,30 @@ impl DsoShadows {
         let added_by_codegen =
             || self.lto_objects.contains(&file) && !self.lto_references.contains(&key);
         match self.first.get(&key) {
-            Some(&library) => library < file || added_by_codegen(),
+            Some(&library) => read_first(order, library, entry, file) || added_by_codegen(),
             None => self.codegen.contains(&key) && added_by_codegen(),
         }
     }
 
     /// Whether a non-default-visibility reference from input `file` binds to
     /// a later object.
-    fn hides_regular(&self, entry: &QueueEntry<'_>, file: usize) -> bool {
+    fn hides_regular(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder) -> bool {
         self.regular
             .get(&entry.entry.key())
-            .is_some_and(|&object| object < file)
+            .is_some_and(|&object| read_first(order, object, entry, file))
     }
+}
+
+/// Whether GNU ld reads the input at `definer`, the first after the name's
+/// first provider to define it, before the member a reference from input
+/// `file` extracts: it is read already, or comes first in the scan from
+/// `file`, or the scan never reaches the member (where lld takes it).
+#[inline]
+fn read_first(order: &ScanOrder, definer: usize, entry: &QueueEntry<'_>, file: usize) -> bool {
+    let member = entry.target();
+    definer < file
+        || order.backward(member, file)
+        || order.key(definer, file) < order.key(member, file)
 }
 
 struct Worklist<'link, 'table> {
@@ -148,6 +162,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     merge_file_seeds(
         file_seeds,
         &shadows,
+        lazy.order(),
         want_why,
         &mut worklist.queue,
         &mut worklist.causes,
@@ -226,7 +241,7 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
         }
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
         for (index, entry) in library.seed.queue.iter().enumerate() {
-            if keeps_seed(entry) && !shadows.hides(entry, library.library) {
+            if keeps_seed(entry) && !shadows.hides(entry, library.library, worklist.lazy.order()) {
                 worklist.queue.push(*entry);
                 if want_why {
                     worklist.causes.push((library.seed.names[index], referrer));
@@ -365,6 +380,7 @@ where
 fn merge_file_seeds<'link, 'table>(
     file_seeds: Vec<FileSeed<'link, 'table>>,
     shadows: &DsoShadows,
+    order: &ScanOrder,
     want_why: bool,
     queue: &mut Vec<QueueEntry<'table>>,
     causes: &mut Vec<Cause<'link>>,
@@ -393,7 +409,7 @@ fn merge_file_seeds<'link, 'table>(
         let mut entries = Vec::new();
         let mut file_causes = Vec::new();
         for (symbol_index, entry) in file.queue.iter().enumerate() {
-            let keep = keeps_seed(entry) && !shadows.hides(entry, file_index);
+            let keep = keeps_seed(entry) && !shadows.hides(entry, file_index, order);
             if keep {
                 entries.push(*entry);
                 if want_why {
@@ -506,9 +522,9 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
                 && slot.is_some_and(|entry| {
                     let reference = QueueEntry {
                         local: meta.flags & GsymMeta::LOCAL_REFERENCE != 0,
-                        ..QueueEntry::new(entry, false)
+                        ..QueueEntry::picked(entry, self.lazy.pick(entry, index))
                     };
-                    self.shadows.hides(&reference, index)
+                    self.shadows.hides(&reference, index, self.lazy.order())
                 })
             {
                 *slot = None;
@@ -702,6 +718,7 @@ where
         rename,
         want_why,
         DrainState {
+            lazy: worklist.lazy,
             queue: &mut worklist.queue,
             causes: &mut worklist.causes,
             live: &mut worklist.live,

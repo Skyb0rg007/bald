@@ -1,8 +1,9 @@
 //! The archive-extraction worklist drain.
 //!
 //! The drain pops queued undefined references in FIFO order. A reference is
-//! queued only while its symbol has no definition, and it extracts the first
-//! member providing the symbol unless that member is already live, even when
+//! queued only while its symbol has no definition, and it extracts the member
+//! `LazyTable::pick` chose for it (the provider GNU ld's scan reaches first
+//! from the reference) unless that member is already live, even when
 //! a member extracted after the reference was queued defines the symbol
 //! since. GNU ld and lld behave this way: an earlier archive's strong
 //! definition beats a weak one, or collides with a strong one, that another
@@ -29,7 +30,7 @@ use std::cell::Cell;
 
 use bald_input_types::{FileId, GsymMeta, LazySym};
 use bald_resolve_extract_types::WhyReferrer;
-use bald_resolve_lazy_table::{EntryRef, raise_definition_state};
+use bald_resolve_lazy_table::{EntryRef, LazyTable, MemberIndex, raise_definition_state};
 
 pub const NO_DEF: u8 = 0;
 pub const WEAK_DEF: u8 = 1;
@@ -48,8 +49,11 @@ pub type Cause<'link> = (&'link [u8], WhyReferrer);
 #[derive(Clone, Copy)]
 pub struct QueueEntry<'table> {
     pub entry: EntryRef<'table>,
+    /// The member the reference extracts; for a common, the member whose
+    /// real definition upgrades it, if there is one.
+    pub member: Option<MemberIndex>,
     pub upgrade_common: bool,
-    /// An input read after the symbol's first archive provider made this
+    /// An input read after the archive of `member` made this
     /// plain reference: a definition raised since it was queued settles it.
     pub after_provider: bool,
     /// A hidden, internal or protected reference: only a regular input's
@@ -59,9 +63,27 @@ pub struct QueueEntry<'table> {
 
 impl<'table> QueueEntry<'table> {
     pub fn new(entry: EntryRef<'table>, upgrade_common: bool) -> Self {
+        let (_, any_member, real_member) = entry.state_and_members();
         Self {
             entry,
+            member: if upgrade_common {
+                real_member
+            } else {
+                Some(any_member)
+            },
             upgrade_common,
+            after_provider: false,
+            local: false,
+        }
+    }
+
+    /// A plain reference extracting `member`, as `LazyTable::pick` chose.
+    #[inline]
+    pub fn picked(entry: EntryRef<'table>, member: MemberIndex) -> Self {
+        Self {
+            entry,
+            member: Some(member),
+            upgrade_common: false,
             after_provider: false,
             local: false,
         }
@@ -69,13 +91,20 @@ impl<'table> QueueEntry<'table> {
 
     /// A plain reference from the eager input at position `file`.
     #[inline]
-    pub fn reference_from(entry: EntryRef<'table>, file: usize) -> Self {
+    pub fn reference_from(lazy: &LazyTable, entry: EntryRef<'table>, file: usize) -> Self {
+        let member = lazy.pick(entry, file);
         Self {
-            entry,
-            upgrade_common: false,
-            after_provider: file > entry.as_match().member.index(),
-            local: false,
+            after_provider: file > member.index(),
+            ..Self::picked(entry, member)
         }
+    }
+
+    /// The member a plain reference extracts.
+    #[inline]
+    pub fn target(&self) -> usize {
+        self.member
+            .unwrap_or_else(|| self.entry.as_match().member)
+            .index()
     }
 
     /// Whether a reference read after its provider's archive needs nothing
@@ -102,6 +131,7 @@ pub type MemberSymbols<'a, 'link, 'table> = (
 /// The drain's mutable state. `causes` is kept in lockstep with `queue` only
 /// when `want_why` is set.
 pub struct DrainState<'s, 'link, 'table> {
+    pub lazy: &'table LazyTable,
     pub queue: &'s mut Vec<QueueEntry<'table>>,
     pub causes: &'s mut Vec<Cause<'link>>,
     pub live: &'s mut [bool],
@@ -157,6 +187,7 @@ where
     E: FnMut(usize, Option<Cause<'link>>),
 {
     let DrainState {
+        lazy,
         queue,
         causes,
         live,
@@ -166,6 +197,7 @@ where
     let late = take_late_references(queue, causes, want_why);
     let mut head = 0usize;
     settle(
+        lazy,
         members,
         rename,
         want_why,
@@ -180,12 +212,13 @@ where
     // Each late reference is decided once everything read before it has
     // settled, and what it extracts settles before the next one.
     for (entry, cause) in late {
-        if entry.settled() || live[entry.entry.as_match().member.index()] {
+        if entry.settled() || live[entry.target()] {
             continue;
         }
         queue.push(entry);
         causes.extend(cause);
         settle(
+            lazy,
             members,
             rename,
             want_why,
@@ -234,6 +267,7 @@ fn take_late_references<'link, 'table>(
 /// Drain the queue from `head` until nothing more is queued.
 #[expect(clippy::too_many_arguments)]
 fn settle<'a, 'link, 'table, M, R, E>(
+    lazy: &'table LazyTable,
     members: &M,
     rename: &R,
     want_why: bool,
@@ -264,7 +298,7 @@ where
             let stop = segment_end.max(*head + 1).min(end);
             while *head < stop {
                 serial_step(
-                    members, rename, want_why, queue, causes, live, *head, on_extract,
+                    lazy, members, rename, want_why, queue, causes, live, *head, on_extract,
                 )?;
                 *head += 1;
             }
@@ -272,6 +306,7 @@ where
         }
         *head = speculate(
             own_pool.get().then(drain_pool).flatten(),
+            lazy,
             members,
             rename,
             want_why,
@@ -287,6 +322,7 @@ where
 
 #[expect(clippy::too_many_arguments)]
 fn serial_step<'a, 'link, 'table, M, R, E>(
+    lazy: &'table LazyTable,
     members: &M,
     rename: &R,
     want_why: bool,
@@ -307,19 +343,18 @@ where
         ahead.entry.prefetch();
     }
     let entry = queue[position];
-    let (state, any_member, real_member) = entry.entry.state_and_members();
     // A plain reference was queued while its symbol had no definition; one
-    // raised since does not stop it from extracting the first provider,
-    // unless the reference was read after that provider's archive.
+    // raised since does not stop it from extracting its provider, unless
+    // the reference was read after that provider's archive.
     let member = if entry.upgrade_common {
-        if state != COMMON_DEF {
+        if entry.entry.state_and_members().0 != COMMON_DEF {
             return Ok(());
         }
-        real_member
+        entry.member
     } else if entry.settled() {
         return Ok(());
     } else {
-        Some(any_member)
+        entry.member
     };
     let Some(member) = member else {
         return Ok(());
@@ -332,7 +367,7 @@ where
     on_extract(member, causes.get(position).copied());
     if let Some(symbols) = members(member) {
         raise_definitions(symbols)?;
-        let (entries, member_causes) = references(symbols, rename, want_why, member, live);
+        let (entries, member_causes) = references(lazy, symbols, rename, want_why, member, live);
         queue.extend(entries);
         causes.extend(member_causes);
     }
@@ -361,6 +396,7 @@ fn raise_definitions((symbols, _, resolved): MemberSymbols<'_, '_, '_>) -> Resul
 /// were raised. Definition states only rise and members only become live,
 /// so an entry the drain would already skip is never queued.
 fn references<'link, 'table, R>(
+    lazy: &LazyTable,
     (symbols, metadata, resolved): MemberSymbols<'_, 'link, 'table>,
     rename: &R,
     want_why: bool,
@@ -379,7 +415,7 @@ where
                 let Some(entry) = entry else {
                     continue;
                 };
-                let (state, any_member, _) = entry.state_and_members();
+                let state = entry.state_and_members().0;
                 // A shared library's definition does not satisfy a hidden
                 // reference, which needs one in the output.
                 let unmet = state == NO_DEF
@@ -387,10 +423,14 @@ where
                         && metadata
                             .get(index)
                             .is_some_and(|meta| meta.flags & GsymMeta::LOCAL_REFERENCE != 0));
-                if !unmet || live[any_member.index()] {
+                if !unmet {
                     continue;
                 }
-                entries.push(QueueEntry::new(entry, false));
+                let provider = lazy.pick(entry, member);
+                if live[provider.index()] {
+                    continue;
+                }
+                entries.push(QueueEntry::picked(entry, provider));
                 if want_why {
                     member_causes.push((rename(name).unwrap_or(name), referrer));
                 }
@@ -398,7 +438,10 @@ where
             LazySym::Common(name) => {
                 // raise_definitions already proved the entry exists.
                 if let Some(entry) = entry {
-                    entries.push(QueueEntry::new(entry, true));
+                    entries.push(QueueEntry {
+                        member: lazy.pick_strong(entry, member),
+                        ..QueueEntry::new(entry, true)
+                    });
                     if want_why {
                         member_causes.push((name, referrer));
                     }
@@ -436,6 +479,7 @@ fn on_drain_pool<R: Send>(pool: Option<&rayon::ThreadPool>, work: impl FnOnce() 
 #[expect(clippy::too_many_arguments)]
 fn speculate<'a, 'link, 'table, M, R, E>(
     pool: Option<&rayon::ThreadPool>,
+    lazy: &'table LazyTable,
     members: &M,
     rename: &R,
     want_why: bool,
@@ -471,7 +515,7 @@ where
             .par_iter()
             .map(|&(_, member)| {
                 members(member).map_or_else(Default::default, |symbols| {
-                    references(symbols, rename, want_why, member, live)
+                    references(lazy, symbols, rename, want_why, member, live)
                 })
             })
             .collect();
@@ -546,8 +590,8 @@ fn claim_segment(segment: &[QueueEntry<'_>], live: &[bool]) -> Vec<(usize, usize
         .enumerate()
         .with_min_len(1024)
         .filter_map(|(offset, entry)| {
-            let any_member = entry.entry.as_match().member;
-            (!entry.settled() && !live[any_member.index()]).then_some((offset, any_member.index()))
+            let member = entry.target();
+            (!entry.settled() && !live[member]).then_some((offset, member))
         })
         .collect();
     let mut seen = FxHashSet::default();

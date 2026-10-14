@@ -158,6 +158,7 @@ pub fn handle<'arg>(
                 link_static: false,
                 binary: false,
                 lazy: pending.in_lib,
+                group: 0,
             }),
         },
         "order" => {

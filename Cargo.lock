@@ -7551,6 +7551,7 @@ dependencies = [
  "bald-resolve-types",
  "hashbrown 0.15.5",
  "rayon",
+ "rustc-hash",
 ]
 
 [[package]]

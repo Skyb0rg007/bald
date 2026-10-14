@@ -902,26 +902,8 @@ impl<'link> ObjectFile<'link> {
 }
 
 #[cfg(all(test, target_pointer_width = "64"))]
-mod tests {
-    use super::{CacheRecordId, SectionNameLength};
-
-    #[test]
-    fn cache_record_id_preserves_index_and_option_niche() {
-        let id = CacheRecordId::from_index(37).unwrap();
-        assert_eq!(id.index(), 37);
-        assert_eq!(std::mem::size_of::<Option<CacheRecordId>>(), 4);
-        assert!(CacheRecordId::from_index(u32::MAX as usize).is_none());
-    }
-
-    #[test]
-    fn compact_section_name_lengths_reject_the_reserved_boundary() {
-        assert_eq!(
-            SectionNameLength::try_known(17).and_then(|len| len.get()),
-            Some(17)
-        );
-        assert!(SectionNameLength::try_known(u32::MAX as usize).is_none());
-    }
-}
+#[path = "../tests/support/lib_tests.rs"]
+mod tests;
 
 /// An input file: eagerly parsed object, an archive member that stays a
 /// cheap symbol summary until the reachability fixpoint extracts it, or a
@@ -935,7 +917,7 @@ pub enum LoadedFile<'link> {
 }
 const _: [(); 2 * std::mem::size_of::<usize>()] = [(); std::mem::size_of::<LoadedFile<'static>>()];
 #[cfg(target_pointer_width = "64")]
-const _: [(); 328] = [(); std::mem::size_of::<ObjectFile<'static>>()];
+const _: [(); 336] = [(); std::mem::size_of::<ObjectFile<'static>>()];
 
 /// An input unit produced by path expansion. Expansion is the pass that has
 /// every input's bytes hot in cache (it just read them), so it also does the
@@ -978,6 +960,8 @@ pub struct ExpandedInputs<'link> {
 pub struct LtoUnit<'link> {
     pub name: &'link str,
     pub archive_name_len: u32,
+    /// The input's place in the archive scan, as `Origin::rank`.
+    pub rank: u32,
     pub data: &'link [u8],
     /// Linker-visible IR symbol summary for archive reachability: GCC's
     /// `.gnu.lto_.symtab`, or LLVM bitcode's IR symbol table. An unreadable
@@ -994,6 +978,8 @@ pub struct LtoUnit<'link> {
 pub struct MemberUnit<'link> {
     pub name: &'link str,
     pub archive_name_len: u32,
+    /// The archive's place in the archive scan, as `Origin::rank`.
+    pub rank: u32,
     pub data: &'link [u8],
     pub syms: &'link [LazySym<'link>],
     pub meta: &'link [GsymMeta],

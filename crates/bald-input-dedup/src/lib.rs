@@ -61,6 +61,7 @@ mod tests {
         let first = MemberUnit {
             name: "a(member)",
             archive_name_len: 0,
+            rank: 0,
             data: first_bytes.as_slice(),
             syms: &[],
             meta: &[],
@@ -69,6 +70,7 @@ mod tests {
         let repeated = MemberUnit {
             name: &repeated_name,
             archive_name_len: 0,
+            rank: 0,
             data: first_bytes.as_slice(),
             syms: &[],
             meta: &[],
@@ -76,6 +78,7 @@ mod tests {
         let alias = MemberUnit {
             name: "alias(member)",
             archive_name_len: 0,
+            rank: 0,
             data: first_bytes.as_slice(),
             syms: &[],
             meta: &[],
@@ -83,6 +86,7 @@ mod tests {
         let different = MemberUnit {
             name: "a(member)",
             archive_name_len: 0,
+            rank: 0,
             data: other_bytes.as_slice(),
             syms: &[],
             meta: &[],
@@ -90,6 +94,7 @@ mod tests {
         let lto = LtoUnit {
             name: "a(member)",
             archive_name_len: 0,
+            rank: 0,
             data: first_bytes.as_slice(),
             syms: None,
             meta: &[],
@@ -119,6 +124,7 @@ mod tests {
         let member = MemberUnit {
             name: "a(member)",
             archive_name_len: 0,
+            rank: 0,
             data: &data,
             syms: &[],
             meta: &[],

@@ -345,6 +345,7 @@ pub fn append_member<'link>(
         arena.boxed(MemberUnit {
             name: MEMBER_NAME,
             archive_name_len: 0,
+            rank: u32::MAX - 1,
             data,
             syms: scan.symbols,
             meta: scan.metadata,

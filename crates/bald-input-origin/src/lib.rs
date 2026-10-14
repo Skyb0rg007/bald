@@ -1,19 +1,39 @@
 //! Source identity survives parsing without interpreting display-name punctuation.
 
-/// An archive display name's exact prefix length; zero for ordinary objects.
+/// An archive display name's exact prefix length (zero for ordinary
+/// objects), and the input's place in GNU ld's archive scan.
 #[derive(Clone, Copy, Debug, Default)]
-#[repr(transparent)]
-pub struct Origin(u32);
+pub struct Origin {
+    archive_name_len: u32,
+    rank: u32,
+}
 
 impl Origin {
     #[inline]
     pub fn archive_name_len(self) -> u32 {
-        self.0
+        self.archive_name_len
     }
 
     #[inline]
-    pub fn with_archive_name_len(self, length: u32) -> Self {
-        Self(length)
+    pub fn with_archive_name_len(self, archive_name_len: u32) -> Self {
+        Self {
+            archive_name_len,
+            ..self
+        }
+    }
+
+    /// Command-line inputs outside `--start-group` rank in order, one each;
+    /// an archive's members share its rank, and so do a group's inputs.
+    /// GNU ld can extract an archive member for a reference only from an
+    /// archive of the same or a later rank.
+    #[inline]
+    pub fn rank(self) -> u32 {
+        self.rank
+    }
+
+    #[inline]
+    pub fn with_rank(self, rank: u32) -> Self {
+        Self { rank, ..self }
     }
 
     #[inline]

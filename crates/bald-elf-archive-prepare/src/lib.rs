@@ -388,6 +388,7 @@ mod tests {
         let member = MemberUnit {
             name: "libsample.a(member.o)",
             archive_name_len: 11,
+            rank: 0,
             data: b"object bytes",
             syms: &symbols,
             meta: &metadata,

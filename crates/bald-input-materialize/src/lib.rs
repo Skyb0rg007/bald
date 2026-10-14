@@ -69,14 +69,17 @@ fn materialize_one<'link>(
                     arena.boxed(MemberUnit {
                         name,
                         archive_name_len: u.archive_name_len,
+                        rank: u.rank,
                         data,
                         syms: scan.symbols,
                         meta: scan.metadata,
                     })
                 })))
             } else {
+                let object = parse_object(storage, name, data)?;
+                object.origin = object.origin.with_rank(u.rank);
                 Ok(LoadedFile::Eager(with_archive_origin(
-                    parse_object(storage, name, data)?,
+                    object,
                     u.archive_name_len,
                 )))
             }

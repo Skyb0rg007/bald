@@ -18,6 +18,10 @@ pub trait ExtractionInput<'link>: Sync {
     fn archive_name_len(&self) -> u32 {
         0
     }
+    /// The input's `Origin::rank`; zero where unknown.
+    fn rank(&self) -> u32 {
+        0
+    }
 }
 
 impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
@@ -25,6 +29,14 @@ impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
         match self {
             LoadedFile::Eager(object) => object.origin.archive_name_len(),
             LoadedFile::Lazy(member) => member.archive_name_len,
+            LoadedFile::Dso(_) => 0,
+        }
+    }
+
+    fn rank(&self) -> u32 {
+        match self {
+            LoadedFile::Eager(object) => object.origin.rank(),
+            LoadedFile::Lazy(member) => member.rank,
             LoadedFile::Dso(_) => 0,
         }
     }
@@ -50,6 +62,15 @@ impl<'link> ExtractionInput<'link> for RawInput<'link> {
             RawInput::Object(object) => object.origin.archive_name_len(),
             RawInput::Lto(unit) => unit.archive_name_len,
             RawInput::Member(unit) => unit.archive_name_len,
+            RawInput::Dso(_) => 0,
+        }
+    }
+
+    fn rank(&self) -> u32 {
+        match self {
+            RawInput::Object(object) => object.origin.rank(),
+            RawInput::Lto(unit) => unit.rank,
+            RawInput::Member(unit) => unit.rank,
             RawInput::Dso(_) => 0,
         }
     }
