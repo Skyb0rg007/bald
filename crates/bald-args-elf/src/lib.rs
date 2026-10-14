@@ -243,6 +243,15 @@ impl ElfArgs {
         self.linking.export_dynamic
             && (has_dsos || !matches!(self.output_kind, OutputKind::Executable))
     }
+
+    /// Whether the shared libraries' own undefined references are checked
+    /// (`--no-allow-shlib-undefined`, an executable's default).
+    pub fn checks_shlib_undefined(&self) -> bool {
+        !self.linking.allow_shlib_undefined
+            && !self.linking.unresolved.ignores_shared_libs()
+            && !self.output_kind.is_shared()
+            && !self.output_kind.is_relocatable()
+    }
 }
 
 /// Parsed ELF configuration, retained in concern-specific groups.

@@ -30,6 +30,16 @@ pub fn prepare_link_expanded<'link>(
         ElfOutputKind::Shared => lto::OutputKind::Shared,
         ElfOutputKind::Relocatable => lto::OutputKind::Relocatable,
     };
+    // What GNU ld loads for the shared libraries' DT_NEEDED, before the
+    // plugin runs: their references keep IR definitions exported.
+    let line: Vec<_> = (raw.iter())
+        .filter_map(|unit| match unit {
+            input_types::RawInput::Dso(dso) => Some(&**dso),
+            _ => None,
+        })
+        .collect();
+    let needed = bald_elf_needed::load(input_context, args, &line)?;
+    drop(line);
     // Archive IR is selected before the plugin runs, so it needs every root
     // the ordinary extraction below starts from.
     let extract_only = extraction_roots(args);
@@ -81,6 +91,7 @@ pub fn prepare_link_expanded<'link>(
                     allow_multiple_definitions: args.common.allow_multiple_def,
                     demangle: diagnostics.demangles(),
                     dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
+                    needed: &needed.libraries,
                 },
                 libraries: lto::LibraryOptions {
                     directories: &args.common.lib_dirs,
@@ -151,7 +162,7 @@ pub fn prepare_link_expanded<'link>(
         .any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
     if bald_performance_policy::extraction::PRODUCTION.direct_raw_members(raw_members, has_lto) {
         timer.phase("parse");
-        return bald_elf_archive_prepare::prepare_raw(
+        let prepared = bald_elf_archive_prepare::prepare_raw(
             input_context.storage(),
             input_context.cache_recorder(),
             output_transaction,
@@ -160,12 +171,13 @@ pub fn prepare_link_expanded<'link>(
             raw,
             lto,
             layout_prepopulate,
-        );
+        )?;
+        return Ok(PreparedLink { needed, ..prepared });
     }
     let loaded = input_materialize::materialize_raw(input_context.storage(), raw)?;
     timer.phase("parse");
 
-    bald_elf_archive_prepare::prepare_loaded(
+    let prepared = bald_elf_archive_prepare::prepare_loaded(
         input_context.storage(),
         input_context.cache_recorder(),
         output_transaction,
@@ -175,7 +187,8 @@ pub fn prepare_link_expanded<'link>(
         lto,
         excluded_lto_symbols,
         layout_prepopulate,
-    )
+    )?;
+    Ok(PreparedLink { needed, ..prepared })
 }
 
 /// Refuse LLVM bitcode compiled for another target before the plugin

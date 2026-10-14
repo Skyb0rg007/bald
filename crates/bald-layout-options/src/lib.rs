@@ -123,6 +123,8 @@ pub struct DynamicOptions<'a> {
     /// ld.lld's exports: an executable exports what any shared library on
     /// the line references, kept or dropped (GNU ld only kept ones').
     pub lld_exports: bool,
+    /// The libraries GNU ld loads for the DT_NEEDED of those on the line.
+    pub needed: &'a [bald_dynamic::SharedObject<'a>],
     pub soname: Option<&'a str>,
     pub export_dynamic: bool,
     pub rpath: Option<&'a str>,

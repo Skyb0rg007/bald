@@ -28,6 +28,8 @@ pub struct PreparedLink<'link> {
     pub file_indices: Vec<usize>,
     pub dsos: Vec<bald_dynamic::SharedObject<'link>>,
     pub dso_indices: Vec<usize>,
+    /// What GNU ld loads for the DT_NEEDED of `dsos`.
+    pub needed: bald_elf_needed::NeededLibraries<'link>,
     pub merge_pipeline: Option<bald_layout_bin_merge_scan::MergePipeline<'link>>,
     pub gc_pipeline: Option<bald_gc_pre::GcPipeline<'link>>,
     pub lto: Option<bald_lto::LtoPlugin<'link>>,

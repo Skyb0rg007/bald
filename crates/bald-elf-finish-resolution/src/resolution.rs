@@ -45,6 +45,9 @@ pub struct GcOptions<'a> {
     /// Symbols the output's header names besides the entry, which must
     /// survive collection: ppc64 ELFv1's DT_INIT and DT_FINI descriptors.
     pub roots: &'a [String],
+    /// The libraries GNU ld loads for the DT_NEEDED of those on the line,
+    /// whose names an executable exports too.
+    pub needed: &'a [bald_dynamic::SharedObject<'a>],
 }
 
 #[derive(Clone, Copy)]
@@ -498,7 +501,7 @@ fn gc_dynamic_globals(
     if !gc.enabled || gc.keep_exported || dsos.is_empty() {
         return Vec::new();
     }
-    bald_dynamic::export_candidate_names(dsos)
+    bald_dynamic::export_candidate_names(dsos, gc.needed)
         .par_iter()
         .map(|name| resolution.lookup_idx(name))
         .collect()

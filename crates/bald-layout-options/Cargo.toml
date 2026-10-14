@@ -8,6 +8,7 @@ bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 rustc-hash.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }
+bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-control = { path = "../bald-layout-control" }
 bald-script-sections = { path = "../bald-script-sections" }

@@ -116,6 +116,14 @@ fn run(
         // The same arguments link differently under ld.lld: a cached link
         // the other driver made is no match.
         parsed.elf.dynamic.aux_hash ^= 0x6c64_2e6c_6c64;
+    } else {
+        // GNU ld searches these for the libraries a shared library needs,
+        // so a cached link made under other values is no match.
+        for name in ["LD_LIBRARY_PATH", "LD_RUN_PATH"] {
+            let value = std::env::var_os(name).map(|value| value.into_encoded_bytes());
+            let hash = &mut parsed.elf.dynamic.aux_hash;
+            *hash = hash.rotate_left(17) ^ value.map_or(0, |value| bald_args_values::fnv1a(&value));
+        }
     }
     if !one_shot {
         // Only a one-shot process may fork or leave through a quick exit.

@@ -878,10 +878,12 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-driver-inputs",
+ "bald-elf-needed",
  "bald-elf-reports",
  "bald-elf-types",
  "bald-input-load",
  "bald-input-types",
+ "bald-layout-dyn-common",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
@@ -962,6 +964,7 @@ name = "bald-elf-driver-state"
 version = "0.1.0"
 dependencies = [
  "bald-dynamic",
+ "bald-elf-needed",
  "bald-gc-pre",
  "bald-input-types",
  "bald-layout-bin-merge-scan",
@@ -1157,6 +1160,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-needed"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-input-cache-state",
+ "bald-input-elf32",
+ "bald-input-load",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-post"
 version = "0.1.0"
 dependencies = [
@@ -1200,6 +1217,7 @@ dependencies = [
  "bald-elf-archive-prepare",
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
+ "bald-elf-needed",
  "bald-elf-reports",
  "bald-elf-types",
  "bald-input-cache-state",
@@ -3073,6 +3091,7 @@ dependencies = [
  "bald-args-elf",
  "bald-balanced-order-types",
  "bald-call-graph-types",
+ "bald-dynamic",
  "bald-elf-types",
  "bald-layout-control",
  "bald-script-sections",
@@ -4901,6 +4920,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-types",
+ "bald-args-values",
  "bald-bumpalloc",
  "bald-chroot",
  "bald-driver-reports",

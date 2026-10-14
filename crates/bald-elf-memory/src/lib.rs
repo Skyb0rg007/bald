@@ -301,6 +301,16 @@ pub fn live_unmerged_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bo
         .sum()
 }
 
+/// Live copied bytes, less GNU pubnames when `--gdb-index` omits them.
+pub fn live_output_bytes(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+    omit_pubnames: bool,
+) -> u64 {
+    let pubnames = omit_pubnames.then(|| live_gnu_pubnames_bytes(files, discarded));
+    live_file_section_bytes(files, discarded) - pubnames.unwrap_or(0)
+}
+
 /// Copied bytes of live `.debug_gnu_pubnames`/`.debug_gnu_pubtypes`, which
 /// an in-place `--gdb-index` reads from the inputs instead of copying.
 pub fn live_gnu_pubnames_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>]) -> u64 {

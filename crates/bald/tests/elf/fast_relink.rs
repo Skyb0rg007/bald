@@ -1721,3 +1721,83 @@ fn arm_erratum_sites_relink_in_full() {
         assert!(std::fs::read(&exe).unwrap() == fresh, "{base} to {edit}");
     }
 }
+
+/// The libraries GNU ld loads for a shared library's DT_NEEDED are inputs
+/// of the link: rebuilding one, or a library appearing earlier on the
+/// search path, relinks rather than reusing the cached output.
+#[test]
+fn a_library_loaded_for_dt_needed_is_an_input_of_the_relink_cache() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    std::fs::create_dir_all(t.path("dep")).unwrap();
+    fn shared(t: &mut TestDir, path: &str, source: &str, extra: &[&str]) {
+        let object = t.obj("lib.s", source, &[]);
+        let soname = format!("-soname={}", path.rsplit('/').next().unwrap());
+        output_ok(
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args(["-shared", &soname, "-o"])
+                .arg(t.path(path))
+                .arg(object)
+                .args(extra),
+            "bald -shared",
+        );
+    }
+    let libl = |callback: &str| {
+        format!(".text\n.globl lfun\n.type lfun,@function\nlfun:\n jmp {callback}@PLT\n")
+    };
+    shared(&mut t, "dep/libl.so", &libl("cb1"), &[]);
+    let needs_libl = t.path("dep/libl.so").display().to_string();
+    shared(
+        &mut t,
+        "liba.so",
+        ".text\n.globl afun\n.type afun,@function\nafun:\n jmp lfun@PLT\n",
+        &[&needs_libl],
+    );
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call afun@PLT\n mov $60, %eax\n syscall\n\
+         .globl cb1\n.type cb1,@function\ncb1:\n ret\n\
+         .globl cb2\n.type cb2,@function\ncb2:\n ret\n",
+        &[],
+    );
+    let liba = t.path("liba.so").display().to_string();
+    let search = format!("{}:{}", t.path("first").display(), t.path("dep").display());
+    let flags = [
+        "--no-fork",
+        "--stats",
+        "-pie",
+        "-dynamic-linker",
+        "/lib64/ld-linux-x86-64.so.2",
+        "-rpath-link",
+        &search,
+        &liba,
+    ];
+    let out_path = t.path("out");
+    let callbacks = |out: &std::process::Output, verdict: &str| {
+        assert_verdict(out, verdict);
+        let symbols = readelf_stdout(&["--dyn-syms", "-W"], &out_path);
+        let defined = |name: &str| {
+            symbols.lines().any(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                fields.len() >= 8 && fields[6] != "UND" && fields[7] == name
+            })
+        };
+        (defined("cb1"), defined("cb2"))
+    };
+    let (_, out) = t.link(&flags);
+    assert_eq!(callbacks(&out, "full"), (true, false));
+    let (_, out) = t.link(&flags);
+    assert_eq!(callbacks(&out, "null"), (true, false));
+    // libl.so now calls cb2.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    shared(&mut t, "dep/libl.so", &libl("cb2"), &[]);
+    let (_, out) = t.link(&flags);
+    assert_eq!(callbacks(&out, "full"), (false, true));
+    // A libl.so in a directory searched first, which did not exist.
+    std::fs::create_dir_all(t.path("first")).unwrap();
+    shared(&mut t, "first/libl.so", &libl("cb1"), &[]);
+    let (_, out) = t.link(&flags);
+    assert_eq!(callbacks(&out, "full"), (true, false));
+}

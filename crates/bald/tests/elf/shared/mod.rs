@@ -33,6 +33,7 @@ mod ifunc_exports;
 mod lto_resolution;
 mod lto_symbol_rules;
 mod mold_regressions;
+mod needed_libraries;
 mod options;
 mod parallel_symbols;
 mod plugin_lto;

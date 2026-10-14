@@ -93,14 +93,19 @@ fn repeated_dso_imports_keep_each_error_origin_and_accept_late_providers() {
             }
         }
     }
-    // With a transitive dependency missing, the import may still be supplied
-    // at run time, so there is no fatal warning.
+    // With a transitive dependency missing, GNU ld warns that it is not
+    // found (fatal here) and reports the imports it might have supplied.
     std::fs::remove_file(&needed).unwrap();
-    output_ok(
-        with_bald("gcc", &t)
+    let mut linkers = vec![with_bald("gcc", &t)];
+    if Command::new("ld.bfd").arg("--version").output().is_ok() {
+        let mut gnu = Command::new("gcc");
+        gnu.arg("-fuse-ld=bfd");
+        linkers.push(gnu);
+    }
+    for mut link in linkers {
+        let linked = link
             .env("BALD_CACHE", "off")
             .args([
-                "-Wl,--no-fork",
                 "-Wl,--no-as-needed",
                 "-Wl,--fatal-warnings",
                 "-Wl,--no-allow-shlib-undefined",
@@ -109,9 +114,17 @@ fn repeated_dso_imports_keep_each_error_origin_and_accept_late_providers() {
             ])
             .arg(t.path("audit-incomplete"))
             .arg(&main)
-            .args(&importers),
-        "gcc",
-    );
+            .args(&importers)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&linked.stderr);
+        assert!(!linked.status.success(), "{stderr}");
+        let warning = format!(
+            "libaudit-needed.so, needed by {}, not found",
+            importers[0].display()
+        );
+        assert!(stderr.contains(&warning), "{stderr}");
+    }
 }
 
 /// `-u name` for a symbol a library needs and nothing defines makes the name

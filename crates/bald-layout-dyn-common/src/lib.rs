@@ -113,10 +113,13 @@ pub fn mark_available_dsos(
 /// The sonames of the libraries an output keeps, which GNU ld loads the
 /// symbols of: those linked unconditionally, the --as-needed ones selection
 /// kept (`used_dsos`), and, transitively, what a kept one names in
-/// DT_NEEDED. None when it keeps every library on the line.
+/// DT_NEEDED, whether on the line or among the libraries loaded for
+/// DT_NEEDED (`needed`). None when it keeps every library on the line, and
+/// so every library loaded for one.
 pub fn kept_sonames<'a>(
     dsos: &'a [bald_dynamic::SharedObject<'_>],
     used_dsos: &FxHashSet<DsoId>,
+    needed: &'a [bald_dynamic::SharedObject<'_>],
 ) -> Option<FxHashSet<&'a [u8]>> {
     let kept_at = |index: usize| {
         !dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index))
@@ -124,21 +127,54 @@ pub fn kept_sonames<'a>(
     if (0..dsos.len()).all(kept_at) {
         return None;
     }
-    let mut kept = FxHashSet::default();
-    let mut pending: Vec<&[u8]> = (0..dsos.len())
+    let roots = (0..dsos.len())
         .filter(|&index| kept_at(index))
-        .map(|index| dsos[index].soname.as_bytes())
-        .collect();
+        .map(|index| dsos[index].soname.as_bytes());
+    Some(needed_closure(roots, dsos, needed))
+}
+
+/// The libraries whose references the output answers for: run as GNU ld,
+/// those `kept_sonames` names, on the line or loaded for DT_NEEDED; run as
+/// ld.lld (`lld`), those on the line that selection kept.
+pub fn kept_libraries<'a, 'link>(
+    dsos: &'a [bald_dynamic::SharedObject<'link>],
+    used_dsos: &FxHashSet<DsoId>,
+    needed: &'a [bald_dynamic::SharedObject<'link>],
+    lld: bool,
+) -> Vec<&'a bald_dynamic::SharedObject<'link>> {
+    if lld {
+        let kept_at = |index: usize| {
+            !dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index))
+        };
+        return (0..dsos.len())
+            .filter(|&i| kept_at(i))
+            .map(|i| &dsos[i])
+            .collect();
+    }
+    let kept = kept_sonames(dsos, used_dsos, needed);
+    (dsos.iter().chain(needed))
+        .filter(|dso| (kept.as_ref()).is_none_or(|kept| kept.contains(dso.soname.as_bytes())))
+        .collect()
+}
+
+/// `roots` and, transitively, every soname they name in DT_NEEDED: a
+/// library on the line answers to its soname, one loaded for DT_NEEDED to
+/// the name it was loaded for.
+pub fn needed_closure<'a>(
+    roots: impl Iterator<Item = &'a [u8]>,
+    dsos: &'a [bald_dynamic::SharedObject<'_>],
+    needed: &'a [bald_dynamic::SharedObject<'_>],
+) -> FxHashSet<&'a [u8]> {
+    let mut kept = FxHashSet::default();
+    let mut pending: Vec<&[u8]> = roots.collect();
     while let Some(soname) = pending.pop() {
         if !kept.insert(soname) {
             continue;
         }
-        let needed = dsos.iter().filter(|dso| dso.soname.as_bytes() == soname);
-        pending.extend(needed.flat_map(|dso| &dso.refs).filter_map(|reference| {
-            (reference.kind == bald_dynamic::DsoRefKind::Needed).then_some(reference.name)
-        }));
+        let named = (dsos.iter().chain(needed)).filter(|dso| dso.soname.as_bytes() == soname);
+        pending.extend(named.flat_map(|dso| dso.needed.iter().copied()));
     }
-    Some(kept)
+    kept
 }
 
 /// A negative-only screen for costly full-name lookups. A hit must always be

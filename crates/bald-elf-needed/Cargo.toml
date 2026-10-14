@@ -1,0 +1,17 @@
+[package]
+name = "bald-elf-needed"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args-elf = { path = "../bald-args-elf" }
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-elf32 = { path = "../bald-input-elf32" }
+bald-input-load = { path = "../bald-input-load" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

@@ -72,6 +72,8 @@ pub struct ScanPrepareOptions<'a> {
     /// Export what a dropped --as-needed library references too, as lld
     /// does (see `drop_unneeded_exports`).
     pub lld_exports: bool,
+    /// The libraries GNU ld loads for the DT_NEEDED of those on the line.
+    pub needed: &'a [bald_dynamic::SharedObject<'a>],
 }
 
 #[derive(Clone, Copy)]
@@ -149,7 +151,8 @@ impl ScanPrepare {
 /// lld refuses the link (GNU ld too, even under --allow-shlib-undefined)
 /// rather than leave the loader to fail. Only a library the output depends
 /// on counts: an --as-needed one the link drops takes its references with
-/// it, in both. `used_dsos` holds the --as-needed libraries kept.
+/// it, in both. `used_dsos` holds the --as-needed libraries kept. GNU ld
+/// counts a library it loads for a kept one's DT_NEEDED too.
 pub fn check_excluded_references(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -161,13 +164,12 @@ pub fn check_excluded_references(
     if opts.shared || opts.allow_shlib_undefined || exclude_libs.is_empty() {
         return Ok(());
     }
-    let kept = dsos.iter().enumerate().filter(|(index, dso)| {
-        !dso.as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(*index))
-    });
-    for (_, dso) in kept {
+    let needed = opts.needed;
+    let kept = bald_layout_dyn_common::kept_libraries(dsos, used_dsos, needed, opts.lld_exports);
+    for dso in kept {
         for reference in &dso.refs {
             if reference.kind != bald_dynamic::DsoRefKind::Strong
-                || (dsos.iter()).any(|other| other.defs.contains_key(reference.name))
+                || (dsos.iter().chain(needed)).any(|other| other.defs.contains_key(reference.name))
             {
                 continue;
             }
@@ -220,8 +222,8 @@ fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: GlobalId)
 
 /// GNU ld takes in an --as-needed library's symbols only once it knows the
 /// output depends on it, so an executable exports what the libraries it
-/// keeps (`kept_sonames`) define or reference, not what one it drops does;
-/// lld exports both. `exports[library_exports..]` are the exports only a
+/// keeps (`kept_sonames`, with those loaded for DT_NEEDED) define or
+/// reference, not what one it drops does; lld exports both. `exports[library_exports..]` are the exports only a
 /// library asked for.
 pub fn drop_unneeded_exports(
     files: &[FileRef],
@@ -235,12 +237,12 @@ pub fn drop_unneeded_exports(
     if opts.lld_exports || library_exports == exports.len() {
         return;
     }
-    let Some(kept) = bald_layout_dyn_common::kept_sonames(dsos, used_dsos) else {
+    let Some(kept) = bald_layout_dyn_common::kept_sonames(dsos, used_dsos, opts.needed) else {
         return;
     };
-    let wanted: FxHashSet<GlobalId> = (dsos.iter())
+    let wanted: FxHashSet<GlobalId> = (dsos.iter().chain(opts.needed))
         .filter(|dso| kept.contains(dso.soname.as_bytes()))
-        .flat_map(|dso| bald_dynamic::export_candidate_names(std::slice::from_ref(dso)))
+        .flat_map(|dso| bald_dynamic::export_candidate_names(std::slice::from_ref(dso), &[]))
         .filter_map(|name| resolution.lookup_idx(name))
         .map(|gidx| exported_spelling(files, resolution, gidx))
         .collect();
@@ -278,6 +280,7 @@ pub fn scan_prepare(
         gc_sections: _,
         allow_shlib_undefined: _,
         lld_exports: _,
+        needed,
     } = opts;
     // A script's assignments define symbols as an object would, and ld
     // exports them alike: `g = 5;` in a shared library's script is in
@@ -571,7 +574,7 @@ pub fn scan_prepare(
         // them all in parallel, then admit the hits serially in DSO order,
         // which is the export order.
         // `--gc-sections` may have probed the same list already.
-        let names = bald_dynamic::export_candidate_names(dsos);
+        let names = bald_dynamic::export_candidate_names(dsos, needed);
         let found: Vec<Option<GlobalId>> = if resolution.dso_name_globals.len() == names.len() {
             resolution.dso_name_globals.clone()
         } else {

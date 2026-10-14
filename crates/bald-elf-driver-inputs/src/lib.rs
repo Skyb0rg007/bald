@@ -109,14 +109,21 @@ pub struct DsoSearchPaths<'a> {
 /// set difference: glibc references the dynamic loader's private symbols,
 /// and one library commonly leans on another it names itself. Following the
 /// chain is what keeps the check from reporting things that are perfectly
-/// resolvable, and it is walked only when the check runs. Under `warn`
+/// resolvable. GNU ld loaded that chain before the link (`needed`, with
+/// `retained` the sonames of every library it keeps): those libraries are
+/// checked too, and what none of them defines is reported, found or not.
+/// Run as ld.lld (`needed` is None), the chain is walked here only when the
+/// check runs, and an unavailable dependency excuses the rest. Under `warn`
 /// (`--warn-unresolved-symbols`) what is missing is reported as warnings.
 #[allow(clippy::too_many_arguments)]
 pub fn check_shlib_undefined<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     paths: DsoSearchPaths<'_>,
-    dsos: &[bald_dynamic::SharedObject<'link>],
+    (dsos, needed): (
+        &[bald_dynamic::SharedObject<'link>],
+        Option<&[bald_dynamic::SharedObject<'link>]>,
+    ),
     resolution: &resolve::Resolution<'link>,
     retained: &rustc_hash::FxHashSet<&[u8]>,
     gc_sections: bool,
@@ -134,8 +141,7 @@ pub fn check_shlib_undefined<'link>(
         .map(|name| name.as_encoded_bytes());
     // Provider eligibility is constant throughout this audit. Compute it once
     // rather than hashing each SONAME again for every undefined symbol.
-    let providers: Vec<_> = dsos
-        .iter()
+    let providers: Vec<_> = (dsos.iter().chain(needed.unwrap_or_default()))
         .filter(|dso| {
             retained.contains(dso.soname.as_bytes())
                 || interpreter_soname == Some(dso.soname.as_bytes())
@@ -169,7 +175,7 @@ pub fn check_shlib_undefined<'link>(
         }) || providers.iter().any(|d| d.defs.contains_key(name))
     };
     let mut open: Vec<(&'link [u8], &str)> = Vec::new();
-    for dso in dsos {
+    for dso in dsos.iter().chain(needed.unwrap_or_default()) {
         if !retained.contains(dso.soname.as_bytes()) {
             continue;
         }
@@ -182,8 +188,8 @@ pub fn check_shlib_undefined<'link>(
             }
         }
     }
-    if open.is_empty() {
-        return Ok(());
+    if open.is_empty() || needed.is_some() {
+        return report_shlib_undefined(diagnostics, open, warn);
     }
 
     // Something is missing, so the DT_NEEDED chain has to be walked: a
@@ -314,7 +320,14 @@ pub fn check_shlib_undefined<'link>(
         open.retain(|(sym, _)| !dep.defs.contains_key(sym));
         enqueue(&mut queue, &dep, &name);
     }
+    report_shlib_undefined(diagnostics, open, warn)
+}
 
+fn report_shlib_undefined(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    open: Vec<(&[u8], &str)>,
+    warn: bool,
+) -> Result<()> {
     if open.is_empty() {
         return Ok(());
     }

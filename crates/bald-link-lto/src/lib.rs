@@ -100,6 +100,9 @@ pub struct SymbolOptions<'a> {
     pub demangle: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
+    /// The libraries GNU ld loads for the DT_NEEDED of those on the line:
+    /// what they reference must stay exported too.
+    pub needed: &'a [bald_dynamic::SharedObject<'a>],
 }
 
 #[derive(Clone, Copy)]
@@ -492,6 +495,10 @@ fn claim_inputs<'link: 'names, 'names>(
     for name in (symbol_options.script.iter()).flat_map(|script| script.symbol_refs()) {
         native.references.insert(name.as_bytes());
     }
+    for dso in symbol_options.needed {
+        native.dynamic.extend(dso.defs.keys().copied());
+        native.references.extend(dso_references(dso));
+    }
     // LLVM names a module by the name it was claimed under, and ThinLTO
     // needs those names unique: two archive members can share one. GNU ld
     // passes the member's archive offset for the plugin to append; these
@@ -564,15 +571,7 @@ fn claim_inputs<'link: 'names, 'names>(
             }
             RawInput::Dso(dso) => {
                 native.dynamic.extend(dso.defs.keys().copied());
-                // A library's undefined dynsym entries, weak ones too, are
-                // references the IR definition must stay exported for, as
-                // GNU ld and lld export a definition any shared library uses.
-                native.references.extend(
-                    dso.refs
-                        .iter()
-                        .filter(|reference| reference.kind != DsoRefKind::Needed)
-                        .map(|reference| reference.name),
-                );
+                native.references.extend(dso_references(&dso));
                 kept_positions.push(index);
                 kept.push(RawInput::Dso(dso));
             }
@@ -588,6 +587,15 @@ fn claim_inputs<'link: 'names, 'names>(
         native,
         temporary_directory,
     })
+}
+
+/// A library's undefined dynsym entries, weak ones too: references the IR
+/// definition must stay exported for, as GNU ld and lld export a definition
+/// any shared library uses.
+fn dso_references<'a>(dso: &bald_dynamic::SharedObject<'a>) -> impl Iterator<Item = &'a [u8]> {
+    (dso.refs.iter())
+        .filter(|reference| reference.kind != DsoRefKind::Needed)
+        .map(|reference| reference.name)
 }
 
 pub struct RunOutput<'link> {

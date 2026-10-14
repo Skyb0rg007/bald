@@ -322,6 +322,27 @@ their own sections below.
   bald exports what a dropped library defines or references too, as lld
   does. For exports, a library on the line that a kept one names in
   DT_NEEDED counts as kept, as in GNU ld.
+- Libraries a shared library needs: run as GNU ld, bald loads what a
+  linked library names in DT_NEEDED and the line does not supply, as GNU
+  ld does whenever shared libraries' undefined references are checked (an
+  executable's default; not under `--allow-shlib-undefined`, nor for
+  `-shared` or `-r`). It searches, in GNU ld's order, `-rpath-link`,
+  `-rpath` (under `--sysroot`), `LD_RUN_PATH` when neither option is given
+  and `LD_LIBRARY_PATH` (both only when the target is the host's), the
+  needing library's DT_RUNPATH (else DT_RPATH) with `$ORIGIN` and `$LIB`
+  expanded, the directories `/etc/ld.so.conf` lists, then a Debian-style
+  GNU ld's default directories under the sysroot; `-L` directories are not
+  searched. Like GNU ld it first passes over a library that needs no libc
+  or another version of a library on the line. Such a library never binds
+  the link's own references, extracts no archive member and gets no
+  DT_NEEDED entry; an executable exports what it references, and
+  `--no-allow-shlib-undefined` and `--exclude-libs` see its references
+  and definitions once a kept library needs it. An entry found nowhere
+  gets GNU ld's warning (`libl.so, needed by liba.so, not found (try using
+  -rpath or -rpath-link)`), and the references only it could answer are
+  then reported. The files read and the paths probed are inputs of the
+  relink cache, and the two variables part of its argument identity. Run
+  as ld.lld, bald loads none, as lld does.
 - Past 65,279 output sections, `-r` and final links alike use extended
   section numbering: a `.symtab` symbol in a higher section says
   SHN_XINDEX and `.symtab_shndx` holds its index; `.dynsym`, which has no
@@ -433,8 +454,10 @@ their own sections below.
   `--unresolved-symbols=ignore-all` given anywhere (GNU ld lets the later
   of the two win).
   `--fatal-warnings` turns warnings into failure with no output.
-  `--no-allow-shlib-undefined` is the executable default; the check follows
-  DT_NEEDED chains including `$ORIGIN`. A name `-u` leaves undefined is not
+  `--no-allow-shlib-undefined` is the executable default; it checks the
+  libraries loaded for DT_NEEDED too (see above). Run as ld.lld, the check
+  follows DT_NEEDED chains including `$ORIGIN` itself and, as lld does,
+  reports nothing for a library whose dependencies are not all found. A name `-u` leaves undefined is not
   reported against a library that needs it (except under `--gc-sections`),
   as in GNU ld; lld reports it. `--error-limit=N` caps error lists.
 - Loader flags: `-z nodelete`, `nodlopen`, `interpose`, `initfirst`,

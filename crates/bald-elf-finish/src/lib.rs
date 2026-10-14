@@ -5,7 +5,7 @@ use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
 use bald_elf_memory::{
-    build_primed_route_pool, live_file_section_bytes, live_gnu_pubnames_bytes,
+    build_primed_route_pool, live_file_section_bytes, live_output_bytes,
     live_unmerged_section_bytes,
 };
 use bald_elf_post::post_process_debug;
@@ -37,6 +37,7 @@ pub fn finish_link_expanded<'link>(
         mut file_indices,
         dsos,
         dso_indices,
+        needed,
         merge_pipeline,
         gc_pipeline,
         mut lto,
@@ -196,6 +197,7 @@ pub fn finish_link_expanded<'link>(
         args,
         files: &files,
         dsos: &dsos,
+        needed: &needed.libraries,
         file_indices: &file_indices,
         dso_indices: &dso_indices,
         excluded_lto_symbols: &excluded_lto_symbols,
@@ -280,6 +282,7 @@ pub fn finish_link_expanded<'link>(
                     && !args.elf.output_kind.is_relocatable(),
                 script: args.elf.script.script_sections.as_deref(),
                 roots: &v1_roots,
+                needed: &needed.libraries,
             },
             pre_layout: resolution::PreLayoutOptions {
                 enabled: !args.elf.output_kind.is_relocatable(),
@@ -378,6 +381,7 @@ pub fn finish_link_expanded<'link>(
             args,
             files: &files,
             dsos: &dsos,
+            needed: &needed.libraries,
             file_indices: &file_indices,
             dso_indices: &dso_indices,
             excluded_lto_symbols: &excluded_lto_symbols,
@@ -664,16 +668,14 @@ pub fn finish_link_expanded<'link>(
                     output: &args.common.output_name,
                 },
                 shared_objects: bald_elf_diagnostics::SharedObjectOptions {
-                    check_undefined: !args.elf.linking.allow_shlib_undefined
-                        && !args.elf.linking.unresolved.ignores_shared_libs()
-                        && !args.elf.output_kind.is_shared()
-                        && !args.elf.output_kind.is_relocatable(),
+                    check_undefined: args.elf.checks_shlib_undefined(),
                     dynamic_linker: &args.elf.layout.dynamic_linker,
                     library_paths: &args.common.lib_dirs,
                     rpath_link: &args.elf.dynamic.rpath_link,
                     rpath: &args.common.rpath,
                     gc_sections: args.elf.layout.gc_sections,
                     warn: args.elf.linking.undef_action == bald_args_elf::UndefAction::Warn,
+                    ld_lld: args.elf.linking.ld_lld,
                 },
                 no_cross_refs: &args.elf.linking.no_cross_refs,
                 map: bald_elf_diagnostics::MapOptions {
@@ -684,6 +686,7 @@ pub fn finish_link_expanded<'link>(
             },
             files: &files,
             dsos: &dsos,
+            needed: &needed,
             resolution: &resolution,
         },
         bald_elf_diagnostics::PostLayoutView {
@@ -867,16 +870,6 @@ pub fn finish_link_expanded<'link>(
     }
 
     Ok(())
-}
-
-/// Live copied bytes, less GNU pubnames when `--gdb-index` omits them.
-fn live_output_bytes(
-    files: &[bald_input_types::FileRef],
-    discarded: &[Option<Vec<bool>>],
-    omit_pubnames: bool,
-) -> u64 {
-    let pubnames = omit_pubnames.then(|| live_gnu_pubnames_bytes(files, discarded));
-    live_file_section_bytes(files, discarded) - pubnames.unwrap_or(0)
 }
 
 /// Prove the aggregate compact-ID bounds once, before GC, ICF, merge

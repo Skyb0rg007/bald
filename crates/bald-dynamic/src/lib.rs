@@ -88,8 +88,8 @@ pub struct SharedObject<'link> {
     /// weak reference is allowed to stay unbound, a strong one is what
     /// `--no-allow-shlib-undefined` reports.
     pub strong_undefs: Vec<&'link [u8]>,
-    /// This library's own DT_NEEDED entries and DT_RUNPATH/DT_RPATH, used to
-    /// follow the dependency chain when checking it for undefined symbols.
+    /// This library's own DT_NEEDED entries and DT_RUNPATH (else DT_RPATH)
+    /// directories, used to follow its dependency chain.
     pub needed: Vec<&'link [u8]>,
     pub runpath: Vec<&'link [u8]>,
     /// Dynamic references: strong/weak undefined symbols and DT_NEEDED
@@ -122,11 +122,15 @@ pub struct SharedObject<'link> {
     pub aarch64_features: u32,
 }
 
-/// Every name the shared libraries define or reference, in library order:
-/// an executable exports its regular definition of any of them. Both
+/// Every name the shared libraries define or reference, in library order
+/// (those on the line, then those loaded for their DT_NEEDED): an
+/// executable exports its regular definition of any of them. Both
 /// `--gc-sections` and the dynamic export scan walk this one list.
-pub fn export_candidate_names<'link>(dsos: &[SharedObject<'link>]) -> Vec<&'link [u8]> {
-    dsos.iter()
+pub fn export_candidate_names<'link>(
+    dsos: &[SharedObject<'link>],
+    needed: &[SharedObject<'link>],
+) -> Vec<&'link [u8]> {
+    (dsos.iter().chain(needed))
         .flat_map(|dso| {
             let refs = (dso.refs.iter())
                 .filter(|reference| reference.kind != DsoRefKind::Needed)
@@ -220,7 +224,7 @@ impl<'link> SharedObject<'link> {
         let mut defs: FxHashMap<&'link [u8], &'link DsoSym<'link>> = FxHashMap::default();
         let mut strong_undefs: Vec<&'link [u8]> = Vec::new();
         let mut needed: Vec<&'link [u8]> = Vec::new();
-        let mut runpath: Vec<&'link [u8]> = Vec::new();
+        let (mut runpath, mut rpath): (Vec<&'link [u8]>, Vec<&'link [u8]>) = Default::default();
         let mut refs: Vec<DsoRef<'link>> = Vec::new();
         let mut soname: Option<String> = None;
 
@@ -445,9 +449,8 @@ impl<'link> SharedObject<'link> {
                                     });
                                 }
                             }
-                            // Either spelling names directories to look in;
-                            // the difference between them is a runtime search
-                            // order that does not apply to a link-time check.
+                            // Directories to look in. As for the loader, a
+                            // DT_RUNPATH makes GNU ld ignore DT_RPATH.
                             DT_RUNPATH | DT_RPATH => {
                                 let string_offset = d.d_val;
                                 let value = c_str(strtab, string_offset).with_context(|| {
@@ -455,7 +458,12 @@ impl<'link> SharedObject<'link> {
                                         "{name}: dynamic path string offset {string_offset} is outside .dynstr"
                                     )
                                 })?;
-                                runpath.extend(value.split(|&b| b == b':'));
+                                let list = if d.d_tag == DT_RUNPATH {
+                                    &mut runpath
+                                } else {
+                                    &mut rpath
+                                };
+                                list.extend(value.split(|&b| b == b':'));
                             }
                             _ => {}
                         }
@@ -470,6 +478,9 @@ impl<'link> SharedObject<'link> {
         // search retains the requested library filename rather than the
         // filesystem path found through -L.
         let soname = soname.unwrap_or_else(|| fallback_soname.to_string());
+        if runpath.is_empty() {
+            runpath = rpath;
+        }
         Ok(SharedObject {
             name,
             soname,

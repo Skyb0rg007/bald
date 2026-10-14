@@ -1,0 +1,540 @@
+//! GNU ld loads the libraries a linked shared library names in DT_NEEDED
+//! (ldelf.c's `ldelf_handle_dt_needed`): an executable exports what they
+//! reference, and `--no-allow-shlib-undefined` and `--exclude-libs` see
+//! them. They come from -rpath-link, -rpath, LD_RUN_PATH, LD_LIBRARY_PATH,
+//! the needing library's DT_RUNPATH, ld.so.conf and the default
+//! directories, never -L. ld.lld loads none. Each case is checked against
+//! the reference linker when it is installed.
+
+use super::*;
+
+/// How a test links: through gcc, with bald or a reference linker under
+/// the name it runs as.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Linker {
+    Bald,
+    Bfd,
+    BaldLld,
+    Lld,
+}
+
+/// Environment variables a link runs with.
+type Env = Vec<(&'static str, String)>;
+
+fn installed(tool: &str) -> bool {
+    Command::new(tool)
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+/// The linkers to compare: bald, and GNU ld when it is installed.
+fn gnu_linkers() -> Vec<Linker> {
+    let mut linkers = vec![Linker::Bald];
+    if installed("ld.bfd") {
+        linkers.push(Linker::Bfd);
+    }
+    linkers
+}
+
+/// A directory holding bald as `ld.lld`, for `gcc -fuse-ld=lld -B`.
+fn bald_as_ld_lld(t: &TestDir) -> PathBuf {
+    let dir = t.path("lld-bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = dir.join("ld.lld");
+    if !link.exists() {
+        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    }
+    dir
+}
+
+/// `gcc args` in the test directory with `linker`, LD_LIBRARY_PATH and
+/// LD_RUN_PATH cleared and then set from `env`.
+fn link(t: &TestDir, linker: Linker, args: &[&str], env: &[(&str, String)]) -> Output {
+    let mut command = Command::new("gcc");
+    match linker {
+        Linker::Bald => {
+            command.arg(format!("-B{}", bald_as_ld(t).display()));
+        }
+        Linker::Bfd => {
+            command.arg("-fuse-ld=bfd");
+        }
+        Linker::BaldLld => {
+            command.arg(format!("-B{}", bald_as_ld_lld(t).display()));
+            command.arg("-fuse-ld=lld");
+        }
+        Linker::Lld => {
+            command.arg("-fuse-ld=lld");
+        }
+    }
+    command
+        .current_dir(t.dir.path())
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("LD_RUN_PATH")
+        .envs(env.iter().map(|(name, value)| (name, value)))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// Build `dir/lib<name>.so` from C `source`, with gcc and GNU ld.
+fn library(t: &TestDir, dir: &str, name: &str, source: &str, extra: &[&str]) -> PathBuf {
+    std::fs::create_dir_all(t.path(dir)).unwrap();
+    let src = t.path(&format!("{dir}/{name}.c"));
+    std::fs::write(&src, source).unwrap();
+    let out = t.path(&format!("{dir}/lib{name}.so"));
+    checked(
+        Command::new("gcc")
+            .current_dir(t.dir.path())
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&out)
+            .arg(&src)
+            .args(extra),
+    );
+    out
+}
+
+/// The names `image` defines in its .dynsym.
+fn exported(image: &Path) -> Vec<String> {
+    let mut names: Vec<String> = readelf_stdout(&["--dyn-syms", "-W"], image)
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.len() >= 8 && fields[6] != "UND" && fields[6] != "Ndx")
+                .then(|| fields[7].split('@').next().unwrap().to_string())
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// A diagnostic without the reporting linker's name and bald's category.
+fn diagnostic_lines(out: &Output, marker: &str) -> Vec<String> {
+    stderr(out)
+        .lines()
+        .filter_map(|line| line.find(marker).map(|at| line[at..].to_string()))
+        .collect()
+}
+
+const LIBL: &str = "extern int cb(void);\nint lfun(void) { return cb(); }\n";
+const LIBA: &str = "extern int lfun(void);\nint afun(void) { return lfun(); }\n";
+const MAIN: &str = "extern int afun(void);\nint cb(void) { return 42; }\n\
+                    int main(void) { return afun(); }\n";
+
+/// libl.so calls back into the program, liba.so needs libl.so, and the
+/// program links only liba.so: `dep` holds both libraries.
+fn callback_chain(t: &TestDir) {
+    library(t, "dep", "l", LIBL, &[]);
+    library(t, "dep", "a", LIBA, &["-Ldep", "-ll"]);
+    std::fs::write(t.path("main.c"), MAIN).unwrap();
+}
+
+fn skip() -> bool {
+    if !elf_x86_64_host() || !installed("gcc") {
+        eprintln!("skipping: needs an x86-64 Linux host with gcc");
+        return true;
+    }
+    false
+}
+
+/// GNU ld finds libl.so through -rpath-link and exports the program's cb,
+/// which libl.so binds to at run time; ld.lld loads nothing for DT_NEEDED,
+/// so the program it links fails to start.
+#[test]
+fn a_needed_librarys_reference_is_exported_and_binds_at_run_time() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    callback_chain(&t);
+    let args = ["main.c", "-o", "out", "-Ldep", "-la", "-Wl,-rpath-link,dep"];
+    for linker in gnu_linkers() {
+        let out = link(&t, linker, &args, &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        assert!(
+            exported(&t.path("out")).contains(&"cb".to_string()),
+            "{linker:?}"
+        );
+        let ran = run_with_library_path(&t.path("out"), t.path("dep"));
+        assert_eq!(ran.status.code(), Some(42), "{linker:?}: {}", stderr(&ran));
+        let needed = readelf_stdout(&["-d", "-W"], &t.path("out"));
+        assert!(
+            !needed.contains("[libl.so]"),
+            "{linker:?} added libl.so: {needed}"
+        );
+    }
+    let mut lld = vec![Linker::BaldLld];
+    if installed("ld.lld") {
+        lld.push(Linker::Lld);
+    }
+    for linker in lld {
+        let out = link(&t, linker, &args, &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        assert!(
+            !exported(&t.path("out")).contains(&"cb".to_string()),
+            "{linker:?}"
+        );
+        let ran = run_with_library_path(&t.path("out"), t.path("dep"));
+        assert_ne!(ran.status.code(), Some(42), "{linker:?}");
+        assert!(
+            stderr(&ran).contains("undefined symbol: cb"),
+            "{}",
+            stderr(&ran)
+        );
+    }
+}
+
+/// Under LTO the plugin is told what a needed library references, so the
+/// program's cb stays exported and the program runs. (GNU ld 2.42 with
+/// GCC's plugin loses cb: its program fails to start.)
+#[test]
+fn an_lto_definition_a_needed_library_references_stays_exported() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    callback_chain(&t);
+    let args = [
+        "-flto",
+        "-O2",
+        "main.c",
+        "-o",
+        "out",
+        "-Ldep",
+        "-la",
+        "-Wl,-rpath-link,dep",
+    ];
+    let out = link(&t, Linker::Bald, &args, &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(exported(&t.path("out")).contains(&"cb".to_string()));
+    let ran = run_with_library_path(&t.path("out"), t.path("dep"));
+    assert_eq!(ran.status.code(), Some(42), "{}", stderr(&ran));
+}
+
+/// -rpath-link before -rpath before LD_LIBRARY_PATH before the needing
+/// library's DT_RUNPATH (`$ORIGIN` expanded); LD_RUN_PATH only without
+/// either option; -L never. Each libl.so variant calls back a different
+/// name, so the export shows which one GNU ld loaded.
+#[test]
+fn the_dt_needed_search_order_is_gnu_lds() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    for variant in ["a", "b", "c", "d"] {
+        let source = format!(
+            "extern int cb_{variant}(void);\nint lfun(void) {{ return cb_{variant}(); }}\n"
+        );
+        library(&t, &format!("var_{variant}"), "l", &source, &[]);
+    }
+    library(&t, "plain", "a", LIBA, &["-Lvar_a", "-ll"]);
+    // DT_RUNPATH (Ubuntu's GNU ld writes new dtags) relative to liba.so.
+    let runpath = ["-Lvar_a", "-ll", "-Wl,-rpath,$ORIGIN/../../var_c"];
+    library(&t, "rp/sub", "a", LIBA, &runpath);
+    std::fs::write(
+        t.path("main.c"),
+        "extern int afun(void);\n\
+         int cb_a(void) { return 1; } int cb_b(void) { return 2; }\n\
+         int cb_c(void) { return 3; } int cb_d(void) { return 4; }\n\
+         int main(void) { return afun(); }\n",
+    )
+    .unwrap();
+    let dir = |name: &str| t.path(name).display().to_string();
+    let rpath_b = format!("-Wl,-rpath,{}", dir("var_b"));
+    let empty = t.path("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    // (link flags, environment, the callback exported; None: libl.so is
+    // not found, and liba.so's reference to lfun is an error)
+    let cases: Vec<(Vec<&str>, Env, Option<&str>)> = vec![
+        (
+            vec!["-Lplain", "-Wl,-rpath-link,var_a", &rpath_b],
+            vec![],
+            Some("cb_a"),
+        ),
+        (vec!["-Lplain", &rpath_b], vec![], Some("cb_b")),
+        (vec!["-Lrp/sub", &rpath_b], vec![], Some("cb_b")),
+        (vec!["-Lrp/sub"], vec![], Some("cb_c")),
+        (
+            vec!["-Lrp/sub"],
+            vec![("LD_LIBRARY_PATH", dir("var_d"))],
+            Some("cb_d"),
+        ),
+        (
+            vec!["-Lplain"],
+            vec![("LD_RUN_PATH", dir("var_d"))],
+            Some("cb_d"),
+        ),
+        (
+            vec!["-Lplain", "-Wl,-rpath-link,empty"],
+            vec![("LD_RUN_PATH", dir("var_d"))],
+            None,
+        ),
+        (vec!["-Lplain", "-Lvar_a"], vec![], None),
+    ];
+    for (flags, env, want) in &cases {
+        for linker in gnu_linkers() {
+            let mut args = vec!["main.c", "-o", "out"];
+            args.extend(flags.iter().copied());
+            args.push("-la");
+            let out = link(&t, linker, &args, env);
+            let got = out.status.success().then(|| {
+                exported(&t.path("out"))
+                    .into_iter()
+                    .filter(|name| name.starts_with("cb_"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            });
+            assert_eq!(
+                got.as_deref(),
+                *want,
+                "{linker:?} {flags:?} {env:?}: {}",
+                stderr(&out)
+            );
+        }
+    }
+}
+
+/// A definition `--exclude-libs` hides from the executable cannot answer a
+/// needed library's reference: GNU ld refuses the link. Under
+/// --allow-shlib-undefined it loads nothing for DT_NEEDED, and links.
+#[test]
+fn a_needed_librarys_reference_to_an_excluded_definition_is_refused() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    callback_chain(&t);
+    std::fs::write(t.path("cb.c"), "int cb(void) { return 42; }\n").unwrap();
+    checked(
+        Command::new("gcc")
+            .current_dir(t.dir.path())
+            .args(["-c", "-fPIC", "cb.c"]),
+    );
+    checked(
+        Command::new("ar")
+            .current_dir(t.dir.path())
+            .args(["rcs", "libcb.a", "cb.o"]),
+    );
+    std::fs::write(
+        t.path("main3.c"),
+        "extern int afun(void), cb(void);\nint main(void) { return afun() + cb() - 42; }\n",
+    )
+    .unwrap();
+    let base = [
+        "main3.c",
+        "-o",
+        "out",
+        "-Ldep",
+        "-la",
+        "-L.",
+        "-lcb",
+        "-Wl,-rpath-link,dep",
+        "-Wl,--exclude-libs,ALL",
+    ];
+    for linker in gnu_linkers() {
+        let out = link(&t, linker, &base, &[]);
+        assert!(!out.status.success(), "{linker:?} linked");
+        assert!(stderr(&out).contains("cb"), "{linker:?}: {}", stderr(&out));
+        let mut allow = base.to_vec();
+        allow.push("-Wl,--allow-shlib-undefined");
+        let out = link(&t, linker, &allow, &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        // Without the hiding, the program exports cb and runs.
+        let out = link(&t, linker, &base[..8], &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        let ran = run_with_library_path(&t.path("out"), t.path("dep"));
+        assert_eq!(ran.status.code(), Some(42), "{linker:?}");
+    }
+}
+
+/// `--no-allow-shlib-undefined` checks a library loaded for DT_NEEDED as
+/// well as those on the line: libl.so's reference to a name nobody defines
+/// is an error, which --allow-shlib-undefined waives.
+#[test]
+fn a_needed_librarys_undefined_reference_is_reported() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    library(
+        &t,
+        "dep",
+        "l",
+        "extern int nowhere(void);\nint lfun(void) { return nowhere(); }\n",
+        &[],
+    );
+    library(&t, "dep", "a", LIBA, &["-Ldep", "-ll"]);
+    std::fs::write(t.path("main.c"), MAIN).unwrap();
+    let args = ["main.c", "-o", "out", "-Ldep", "-la", "-Wl,-rpath-link,dep"];
+    for linker in gnu_linkers() {
+        let out = link(&t, linker, &args, &[]);
+        assert!(!out.status.success(), "{linker:?} linked");
+        assert_eq!(
+            diagnostic_lines(&out, "dep/libl.so: undefined reference"),
+            ["dep/libl.so: undefined reference to `nowhere'"],
+            "{linker:?}: {}",
+            stderr(&out)
+        );
+        let mut allow = args.to_vec();
+        allow.push("-Wl,--allow-shlib-undefined");
+        let out = link(&t, linker, &allow, &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+    }
+}
+
+/// GNU ld warns of a DT_NEEDED entry it cannot find, and then reports the
+/// references only that library could have answered; a library -L finds
+/// is not found. An --as-needed library the link drops needs nothing, and
+/// ld.lld looks for nothing.
+#[test]
+fn a_needed_library_nowhere_to_be_found_is_warned_of() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    callback_chain(&t);
+    let args = ["main.c", "-o", "out", "-Ldep", "-la"];
+    for linker in gnu_linkers() {
+        let out = link(&t, linker, &args, &[]);
+        assert!(!out.status.success(), "{linker:?} linked");
+        assert_eq!(
+            diagnostic_lines(&out, "libl.so, needed by"),
+            ["libl.so, needed by dep/liba.so, not found (try using -rpath or -rpath-link)"],
+            "{linker:?}: {}",
+            stderr(&out)
+        );
+        assert_eq!(
+            diagnostic_lines(&out, "dep/liba.so: undefined reference"),
+            ["dep/liba.so: undefined reference to `lfun'"],
+            "{linker:?}"
+        );
+        // gcc passes --as-needed: nothing uses liba.so, so the link drops it.
+        std::fs::write(t.path("lone.c"), "int main(void) { return 0; }\n").unwrap();
+        let out = link(&t, linker, &["lone.c", "-o", "out", "-Ldep", "-la"], &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        assert!(
+            !stderr(&out).contains("needed by"),
+            "{linker:?}: {}",
+            stderr(&out)
+        );
+    }
+    let mut lld = vec![Linker::BaldLld];
+    if installed("ld.lld") {
+        lld.push(Linker::Lld);
+    }
+    for linker in lld {
+        let out = link(&t, linker, &args, &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        assert!(!stderr(&out).contains("needed by"), "{linker:?}");
+    }
+}
+
+/// A cross link searches -rpath-link, -rpath and DT_RUNPATH but not the
+/// host's LD_LIBRARY_PATH, as a cross GNU ld does; the program then binds
+/// its callback under qemu.
+#[test]
+fn a_cross_link_loads_needed_libraries_like_a_cross_gnu_ld() {
+    let mut ran = 0;
+    for (triple, qemu) in [
+        ("aarch64-linux-gnu", "qemu-aarch64-static"),
+        ("riscv64-linux-gnu", "qemu-riscv64-static"),
+    ] {
+        let gcc = format!("{triple}-gcc");
+        let sysroot = format!("/usr/{triple}");
+        if !installed(&gcc) || !installed(qemu) || !Path::new(&sysroot).is_dir() {
+            eprintln!("skipping {triple}: needs {gcc}, {qemu} and {sysroot}");
+            continue;
+        }
+        ran += 1;
+        let t = TestDir::new();
+        std::fs::create_dir_all(t.path("dep")).unwrap();
+        let cross = |args: &[&str], bald: bool, env: &[(&str, String)]| {
+            let mut command = Command::new(&gcc);
+            if bald {
+                command.arg(format!("-B{}", bald_as_ld(&t).display()));
+            }
+            command
+                .current_dir(t.dir.path())
+                .env_remove("LD_LIBRARY_PATH")
+                .env_remove("LD_RUN_PATH")
+                .envs(env.iter().map(|(name, value)| (name, value)))
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        for (name, source) in [("l", LIBL), ("a", LIBA), ("main", MAIN)] {
+            std::fs::write(t.path(&format!("{name}.c")), source).unwrap();
+        }
+        checked(Command::new(&gcc).current_dir(t.dir.path()).args([
+            "-shared",
+            "-fPIC",
+            "l.c",
+            "-o",
+            "dep/libl.so",
+        ]));
+        checked(Command::new(&gcc).current_dir(t.dir.path()).args([
+            "-shared",
+            "-fPIC",
+            "a.c",
+            "-o",
+            "dep/liba.so",
+            "-Ldep",
+            "-ll",
+        ]));
+        let dep = t.path("dep").display().to_string();
+        let rpath = format!("-Wl,-rpath,{dep}");
+        let cases: [(&[&str], Env, bool); 3] = [
+            (&["-Wl,-rpath-link,dep"], vec![], true),
+            (&[rpath.as_str()], vec![], true),
+            (&[], vec![("LD_LIBRARY_PATH", dep.clone())], false),
+        ];
+        for (flags, env, links) in &cases {
+            let mut args = vec!["main.c", "-o", "out", "-Ldep", "-la"];
+            args.extend(flags.iter().copied());
+            for bald in [true, false] {
+                let out = cross(&args, bald, env);
+                assert_eq!(
+                    out.status.success(),
+                    *links,
+                    "{triple} bald={bald} {flags:?} {env:?}: {}",
+                    stderr(&out)
+                );
+                if !links {
+                    assert_eq!(
+                        diagnostic_lines(&out, "libl.so, needed by"),
+                        [
+                            "libl.so, needed by dep/liba.so, not found (try using -rpath or -rpath-link)"
+                        ],
+                        "{triple} bald={bald}"
+                    );
+                    continue;
+                }
+                assert!(exported(&t.path("out")).contains(&"cb".to_string()));
+                let run = Command::new(qemu)
+                    .current_dir(t.dir.path())
+                    .args([
+                        "-L",
+                        &sysroot,
+                        "-E",
+                        &format!("LD_LIBRARY_PATH={dep}"),
+                        "./out",
+                    ])
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    run.status.code(),
+                    Some(42),
+                    "{triple} bald={bald}: {}",
+                    stderr(&run)
+                );
+            }
+        }
+    }
+    if ran == 0 {
+        eprintln!("skipping: no cross toolchain with qemu");
+    }
+}
