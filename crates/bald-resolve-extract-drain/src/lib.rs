@@ -18,7 +18,10 @@
 //! providers; the first one to extract its pick takes the name, and every
 //! other such name the member defines, and the rest extract nothing: GNU
 //! ld's serial scan extracts one provider, after which the names it
-//! defines are defined.
+//! defines are defined. Which reference comes first is GNU ld's scan order,
+//! not the queue's: where a reference meets another provider than the one
+//! chosen and the scan may have met it first, `Chosen` records the contest,
+//! and the caller drains again `in_scan_order`.
 //! Large queues are drained speculatively instead: whether a reference
 //! extracts depends only on which members are live, so a segment's
 //! first reference to each member that is not live claims it, exactly as
@@ -32,9 +35,13 @@ use anyhow::Result;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bald_input_types::{FileId, GsymMeta, LazySym};
 use bald_resolve_extract_types::WhyReferrer;
+use bald_resolve_lazy_table::order::{ScanOrder, Visit};
 use bald_resolve_lazy_table::{EntryRef, LazyTable, MemberIndex, raise_definition_state};
 
 pub const NO_DEF: u8 = 0;
@@ -140,22 +147,77 @@ enum Claim {
 }
 
 /// The provider chosen for each name more than one archive provides, by
-/// table entry, and how.
+/// table entry, and how; kept across the drain's rounds.
 #[derive(Default)]
-struct Chosen(FxHashMap<usize, (usize, Claim)>);
+pub struct Chosen {
+    providers: FxHashMap<usize, (usize, Claim)>,
+    /// A reference took, or found, another provider of such a name than
+    /// the one chosen, and GNU ld's scan may have met it first.
+    contested: AtomicBool,
+    /// Draining in GNU ld's scan order: when its scan reads each input
+    /// or extracts each member.
+    visits: Option<Vec<Visit>>,
+}
 
 impl Chosen {
+    /// Drain in GNU ld's scan order, so that the first reference to choose
+    /// a provider is the one its scan meets first.
+    pub fn in_scan_order(lazy: &LazyTable, inputs: usize) -> Self {
+        Self {
+            visits: Some((0..inputs).map(|input| lazy.order().read(input)).collect()),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the drain follows GNU ld's scan order.
+    pub fn in_order(&self) -> bool {
+        self.visits.is_some()
+    }
+
+    /// Whether the extraction order may have chosen another provider than
+    /// GNU ld's scan order would: draining again `in_scan_order` decides.
+    pub fn contested(&self) -> bool {
+        self.contested.load(Ordering::Relaxed)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn contest(&self) {
+        self.contested.store(true, Ordering::Relaxed);
+    }
+
+    /// Note a reference from `referrer` to a name more than one archive
+    /// provides that is defined already. Its pick may be the provider GNU
+    /// ld's scan extracts unless what was chosen comes from an archive the
+    /// scan passed before reading `referrer`.
+    #[cold]
+    #[inline(never)]
+    fn note_defined(&self, lazy: &LazyTable, entry: EntryRef<'_>, referrer: usize) {
+        let Some(&(provider, _)) = self.providers.get(&entry.key()) else {
+            return;
+        };
+        if self.visits.is_none()
+            && lazy.pick(entry, referrer).index() != provider
+            && !lazy.order().backward(provider, referrer)
+        {
+            self.contest();
+        }
+    }
+
     /// Whether a plain reference may extract `member`, its pick: no
     /// reference before it extracted another provider of the name, and no
     /// member extracted since defines it, unless that member came by lld's
     /// choice and this pick is lld's choice too (lld extracts both then).
+    /// The scan reads the reference after the provider chosen when that
+    /// provider's archive comes before the pick's: the pick would be it
+    /// otherwise.
     #[inline]
-    fn admits(&mut self, entry: &QueueEntry<'_>, member: usize) -> bool {
+    fn admits(&mut self, order: &ScanOrder, entry: &QueueEntry<'_>, member: usize) -> bool {
         if entry.upgrade_common || !entry.entry.multi() {
             return true;
         }
         let chosen = self
-            .0
+            .providers
             .entry(entry.entry.key())
             .or_insert((member, Claim::Picked));
         match *chosen {
@@ -164,7 +226,12 @@ impl Chosen {
                 *chosen = (member, Claim::Picked);
                 true
             }
-            _ => false,
+            (provider, _) => {
+                if !order.backward(provider, member) {
+                    *self.contested.get_mut() = true;
+                }
+                false
+            }
         }
     }
 
@@ -184,9 +251,12 @@ impl Chosen {
     /// other flags define the same names in different members, and an
     /// archive named twice has two copies of each member). Where both
     /// `entry` and a later reference to such a name take lld's choice,
-    /// lld extracts both members, and so does bald.
+    /// lld extracts both members, and so does bald. Where GNU ld's scan
+    /// may extract `member` before the provider a reference to the name
+    /// chose, it extracts no other.
     fn claim_names(
         &mut self,
+        order: &ScanOrder,
         entry: &QueueEntry<'_>,
         member: usize,
         names: impl IntoIterator<Item = usize>,
@@ -197,7 +267,12 @@ impl Chosen {
             Claim::Lld
         };
         for key in names {
-            self.0.entry(key).or_insert((member, claim));
+            let chosen = *self.providers.entry(key).or_insert((member, claim));
+            // A provider extracted for another name stays either way.
+            if chosen.1 == Claim::Picked && chosen.0 != member && !order.backward(chosen.0, member)
+            {
+                *self.contested.get_mut() = true;
+            }
         }
     }
 
@@ -233,6 +308,7 @@ pub struct DrainState<'s, 'link, 'table> {
     pub queue: &'s mut Vec<QueueEntry<'table>>,
     pub causes: &'s mut Vec<Cause<'link>>,
     pub live: &'s mut [bool],
+    pub chosen: &'s mut Chosen,
     /// Run the parallel steps on the drain's own pool once set: the caller
     /// sets it when extractions start queueing work (member parsing) on the
     /// link pool. Until then a second pool only oversubscribes the cores.
@@ -289,15 +365,15 @@ where
         queue,
         causes,
         live,
+        chosen,
         own_pool,
     } = state;
 
     let late = take_late_references(queue, causes, want_why);
     let mut head = 0usize;
-    let mut chosen = Chosen::default();
     settle(
         lazy,
-        &mut chosen,
+        chosen,
         members,
         rename,
         want_why,
@@ -319,7 +395,7 @@ where
         causes.extend(cause);
         settle(
             lazy,
-            &mut chosen,
+            chosen,
             members,
             rename,
             want_why,
@@ -388,6 +464,11 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
     E: FnMut(usize, Option<Cause<'link>>),
 {
+    if chosen.visits.is_some() {
+        return settle_in_scan_order(
+            lazy, chosen, members, rename, queue, causes, live, head, on_extract,
+        );
+    }
     while *head < queue.len() {
         let end = queue.len();
         // COMMON upgrades are decided serially: their state may still rise
@@ -423,6 +504,59 @@ where
     Ok(())
 }
 
+/// Drain the queue from `head` in GNU ld's scan order: each reference
+/// extracts its member when the scan next visits the member's archive after
+/// reading or extracting the referrer, so the first reference to take a
+/// provider of a name more than one archive provides is the one GNU ld's
+/// scan meets first, and no member that only another provider pulls in is
+/// extracted. Serial, and `causes` name every reference's referrer.
+#[expect(clippy::too_many_arguments)]
+#[cold]
+#[inline(never)]
+fn settle_in_scan_order<'a, 'link, 'table, M, R, E>(
+    lazy: &'table LazyTable,
+    chosen: &mut Chosen,
+    members: &M,
+    rename: &R,
+    queue: &mut Vec<QueueEntry<'table>>,
+    causes: &mut Vec<Cause<'link>>,
+    live: &mut [bool],
+    head: &mut usize,
+    on_extract: &mut E,
+) -> Result<()>
+where
+    'link: 'a,
+    'table: 'a,
+    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
+    R: Fn(&[u8]) -> Option<&'link [u8]>,
+    E: FnMut(usize, Option<Cause<'link>>),
+{
+    let order = lazy.order();
+    let mut pending = BinaryHeap::new();
+    for (position, entry) in queue.iter().enumerate().skip(*head) {
+        let from = match (causes.get(position), &chosen.visits) {
+            (Some(&(_, WhyReferrer::File(file))), Some(visits)) => visits[file.index()],
+            _ => Visit::default(),
+        };
+        pending.push(Reverse((order.next_visit(entry.target(), from), position)));
+    }
+    *head = queue.len();
+    while let Some(Reverse((visit, position))) = pending.pop() {
+        let extracted = serial_step(
+            lazy, chosen, members, rename, true, queue, causes, live, position, on_extract,
+        )?;
+        if let (Some(member), Some(visits)) = (extracted, &mut chosen.visits) {
+            visits[member] = visit;
+        }
+        for (position, entry) in queue.iter().enumerate().skip(*head) {
+            pending.push(Reverse((order.next_visit(entry.target(), visit), position)));
+        }
+        *head = queue.len();
+    }
+    Ok(())
+}
+
+/// Decide the reference at `position`, and return the member it extracts.
 #[expect(clippy::too_many_arguments)]
 fn serial_step<'a, 'link, 'table, M, R, E>(
     lazy: &'table LazyTable,
@@ -435,7 +569,7 @@ fn serial_step<'a, 'link, 'table, M, R, E>(
     live: &mut [bool],
     position: usize,
     on_extract: &mut E,
-) -> Result<()>
+) -> Result<Option<usize>>
 where
     'link: 'a,
     'table: 'a,
@@ -443,6 +577,7 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]>,
     E: FnMut(usize, Option<Cause<'link>>),
 {
+    let none = Ok(None);
     if let Some(ahead) = queue.get(position + 16) {
         ahead.entry.prefetch();
     }
@@ -452,31 +587,32 @@ where
     // the reference was read after that provider's archive.
     let member = if entry.upgrade_common {
         if entry.entry.state_and_members().0 != COMMON_DEF {
-            return Ok(());
+            return none;
         }
         entry.member
     } else if entry.settled() {
-        return Ok(());
+        return none;
     } else {
         entry.member
     };
     let Some(member) = member else {
-        return Ok(());
+        return none;
     };
     let member = member.index();
-    if live[member] || !chosen.admits(&entry, member) {
-        return Ok(());
+    if live[member] || !chosen.admits(lazy.order(), &entry, member) {
+        return none;
     }
     live[member] = true;
     on_extract(member, causes.get(position).copied());
     if let Some(symbols) = members(member) {
-        chosen.claim_names(&entry, member, Chosen::multi_names(symbols));
+        chosen.claim_names(lazy.order(), &entry, member, Chosen::multi_names(symbols));
         raise_definitions(symbols)?;
-        let (entries, member_causes) = references(lazy, symbols, rename, want_why, member, live);
+        let (entries, member_causes) =
+            references(lazy, chosen, symbols, rename, want_why, member, live);
         queue.extend(entries);
         causes.extend(member_causes);
     }
-    Ok(())
+    Ok(Some(member))
 }
 
 /// Raise every definition state a member contributes.
@@ -502,6 +638,7 @@ fn raise_definitions((symbols, _, resolved): MemberSymbols<'_, '_, '_>) -> Resul
 /// so an entry the drain would already skip is never queued.
 fn references<'link, 'table, R>(
     lazy: &LazyTable,
+    chosen: &Chosen,
     (symbols, metadata, resolved): MemberSymbols<'_, 'link, 'table>,
     rename: &R,
     want_why: bool,
@@ -529,6 +666,9 @@ where
                             .get(index)
                             .is_some_and(|meta| meta.flags & GsymMeta::LOCAL_REFERENCE != 0));
                 if !unmet {
+                    if entry.multi() {
+                        chosen.note_defined(lazy, entry, member);
+                    }
                     continue;
                 }
                 let provider = lazy.pick(entry, member);
@@ -607,13 +747,16 @@ where
     let segment = &queue[range];
     let claimed = {
         let live: &[bool] = live;
-        on_drain_pool(pool, || claim_segment(segment, live, chosen, members))
+        on_drain_pool(pool, || {
+            claim_segment(segment, live, (chosen, lazy.order()), members)
+        })
     };
     for &(offset, member) in &claimed {
         live[member] = true;
         on_extract(member, causes.get(head + offset).copied());
     }
     let live: &[bool] = live;
+    let chosen: &Chosen = chosen;
     let found = on_drain_pool(pool, || -> Result<Vec<_>> {
         // References are found before any claimed member's definitions are
         // raised, so each sees the state at the segment start.
@@ -621,7 +764,7 @@ where
             .par_iter()
             .map(|&(_, member)| {
                 members(member).map_or_else(Default::default, |symbols| {
-                    references(lazy, symbols, rename, want_why, member, live)
+                    references(lazy, chosen, symbols, rename, want_why, member, live)
                 })
             })
             .collect();
@@ -693,7 +836,7 @@ fn append_runs<'r, T: Copy + Send + Sync + 'r>(
 fn claim_segment<'a, 'link, 'table, M>(
     segment: &[QueueEntry<'table>],
     live: &[bool],
-    chosen: &mut Chosen,
+    (chosen, order): (&mut Chosen, &ScanOrder),
     members: &M,
 ) -> Vec<(usize, usize)>
 where
@@ -730,11 +873,11 @@ where
         .into_iter()
         .filter(|&(offset, member)| {
             let slot = slots[&member];
-            if taken[slot] || !chosen.admits(&segment[offset], member) {
+            if taken[slot] || !chosen.admits(order, &segment[offset], member) {
                 return false;
             }
             taken[slot] = true;
-            chosen.claim_names(&segment[offset], member, names[slot].iter().copied());
+            chosen.claim_names(order, &segment[offset], member, names[slot].iter().copied());
             true
         })
         .collect()

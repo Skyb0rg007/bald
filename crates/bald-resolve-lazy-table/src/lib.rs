@@ -211,6 +211,16 @@ impl LazyTable {
         &self.order
     }
 
+    /// Clear every definition state, for extraction to start over.
+    pub fn reset_states(&self) {
+        self.shards.par_iter().for_each(|shard| {
+            for entry in shard.iter() {
+                entry.state.store(NO_DEF, Ordering::Relaxed);
+                entry.shared.store(NO_DEF, Ordering::Relaxed);
+            }
+        });
+    }
+
     /// The member a plain reference from input `referrer` extracts: the
     /// first provider GNU ld's scan reaches from there, so the one it would
     /// extract; failing that, as in lld, the first on the command line.

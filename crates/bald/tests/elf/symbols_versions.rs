@@ -2216,6 +2216,126 @@ fn references_in_a_group_extract_one_provider_of_a_name() {
     }
 }
 
+/// Link `main` (an `_start` that exits with `%eax`) and the archives, each
+/// a list of members, in a group when `group` is set, with GNU ld and with
+/// bald. `main` also calls `count` functions of a later archive: enough
+/// references in one wave for the speculative drain. Returns both exit
+/// codes; a link that fails gives `None`.
+fn gnu_and_bald_exit_codes(
+    main: &str,
+    archives: &[(&str, &[&str])],
+    group: bool,
+    count: usize,
+) -> (Option<i32>, Option<i32>) {
+    let mut t = TestDir::new();
+    let mut start = String::from(".text\n.globl _start\n_start:\n");
+    for index in 0..count {
+        start.push_str(&format!(" call pad_{index}\n"));
+    }
+    start.push_str(main);
+    start.push_str(" mov %eax, %edi\n mov $60, %eax\n syscall\n");
+    t.compile("main.s", &start, &[]);
+    if group {
+        t.objects.push(PathBuf::from("--start-group"));
+    }
+    for (archive, members) in archives {
+        let objects: Vec<PathBuf> = (members.iter().enumerate())
+            .map(|(index, source)| t.obj(&format!("{archive}-{index}.s"), source, &[]))
+            .collect();
+        let objects: Vec<&Path> = objects.iter().map(PathBuf::as_path).collect();
+        t.archive(archive, &objects, "rcs");
+    }
+    if group {
+        t.objects.push(PathBuf::from("--end-group"));
+    }
+    let mut pad = String::from(".text\n");
+    for index in 0..count {
+        pad.push_str(&format!(".globl pad_{index}\npad_{index}:\n"));
+    }
+    pad.push_str(" ret\n");
+    let pad = t.obj("pad.s", &pad, &[]);
+    t.archive("libpad.a", &[&pad], "rcs");
+    let gnu = t.path("gnu.out");
+    let linked = Command::new("ld")
+        .args(["-static", "-o"])
+        .arg(&gnu)
+        .args(&t.objects)
+        .status()
+        .is_ok_and(|status| status.success());
+    let gnu = linked.then(|| run(&gnu).status.code()).flatten();
+    let (exe, out) = t.link(&["-static"]);
+    let bald = out
+        .status
+        .success()
+        .then(|| run(&exe).status.code())
+        .flatten();
+    (gnu, bald)
+}
+
+/// Two archives each provide `T`, and a member of each reads it: the
+/// first archive's member, which `main` pulls in, makes `T` undefined while
+/// GNU ld scans that archive, so its own `T` is extracted, whichever
+/// member bald extracts first. With the archives swapped, the other `T`.
+#[test]
+fn group_provider_is_the_one_gnu_ld_scan_extracts_first() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // Exit with 10 * c_fn() + g_fn().
+    let main = " call c_fn\n imul $10, %eax\n mov %eax, %ebx\n call g_fn\n add %ebx, %eax\n";
+    let g_fn = ".text\n.globl g_fn\ng_fn:\n call c_helper\n mov T(%rip), %eax\n ret\n";
+    let c_fn = ".text\n.globl c_fn\nc_fn:\n mov T(%rip), %eax\n ret\n";
+    let c_helper = ".text\n.globl c_helper\nc_helper:\n ret\n";
+    let t = |value: u8| format!(".data\n.globl T\nT:\n .long {value}\n");
+    let (g_t, c_t) = (t(1), t(2));
+    let libg: (&str, &[&str]) = ("libg.a", &[g_fn, &g_t]);
+    let libc: (&str, &[&str]) = ("libc2.a", &[c_fn, c_helper, &c_t]);
+    for count in [0, 300] {
+        let codes = gnu_and_bald_exit_codes(main, &[libg, libc], true, count);
+        assert_eq!(codes, (Some(11), Some(11)), "{count} references");
+        let codes = gnu_and_bald_exit_codes(main, &[libc, libg], true, count);
+        assert_eq!(codes, (Some(22), Some(22)), "{count} references, swapped");
+    }
+}
+
+/// The shape of a static glibc link's `--start-group -lgcc -lgcc_eh -lc`:
+/// libc's printf pulls in libgcc's `udiv`, which reads libgcc's `tab`, and
+/// libc's `fp`, which reads libc's own. GNU ld's first pass over the group
+/// extracts libc's members and libc's `tab`; libgcc's `udiv` comes only on
+/// the second pass, and finds `tab` defined. libgcc's `tab` would pull in
+/// a libgcc_eh member that collides with `main`'s `dup`: neither it nor
+/// what it alone pulls in may stay. Where `main` calls `udiv` itself, the
+/// first pass extracts it, and libgcc's `tab`, from libgcc.
+#[test]
+fn glibc_shaped_group_takes_the_provider_of_gnu_ld_first_pass() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let udiv = ".text\n.globl udiv\nudiv:\n mov tab(%rip), %eax\n ret\n";
+    let gcc_tab = ".data\n.globl tab\ntab:\n .long 1\n .quad chain\n";
+    let unwind = ".text\n.globl unwind\nunwind:\n ret\n";
+    let chain = ".text\n.globl chain\nchain:\n.globl dup\ndup:\n ret\n";
+    let printf = ".text\n.globl printf_like\nprintf_like:\n call unwind\n call udiv\n jmp fp\n";
+    let fp = ".text\n.globl fp\nfp:\n mov tab(%rip), %eax\n ret\n";
+    let libc_tab = ".data\n.globl tab\ntab:\n .long 2\n";
+    let archives: [(&str, &[&str]); 3] = [
+        ("libgcc.a", &[udiv, gcc_tab]),
+        ("libgcc_eh.a", &[unwind, chain]),
+        ("libc.a", &[printf, fp, libc_tab]),
+    ];
+    let dup = ".data\n.globl dup\ndup:\n.text\n";
+    for count in [0, 300] {
+        let main = format!(" call printf_like\n{dup}");
+        let codes = gnu_and_bald_exit_codes(&main, &archives, true, count);
+        assert_eq!(codes, (Some(2), Some(2)), "{count} references");
+        let main = " call udiv\n call printf_like\n";
+        let codes = gnu_and_bald_exit_codes(main, &archives, true, count);
+        assert_eq!(codes, (Some(1), Some(1)), "{count} references, udiv first");
+    }
+}
+
 /// Two archives with a member each defining both `x` and `y`, as Chrome's
 /// libicuuc.a and libicuuc_hidden_visibility.a do. main.o's `y` extracts
 /// the first archive's member, which defines `x` too, so GNU ld extracts

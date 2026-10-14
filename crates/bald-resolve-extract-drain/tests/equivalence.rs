@@ -2,7 +2,7 @@
 
 use bald_input_name::NameHashContext;
 use bald_input_types::{GsymMeta, LazySym, LoadedFile, MemberUnit};
-use bald_resolve_extract_drain::{DrainState, QueueEntry, drain_with_threshold};
+use bald_resolve_extract_drain::{Chosen, DrainState, QueueEntry, drain_with_threshold};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{EntryRef, LazyTable, build_lazy_table};
 use bald_resolve_types::{name_confirm, name_hash};
@@ -146,6 +146,7 @@ fn run(
             queue: &mut queue,
             causes: &mut causes,
             live: &mut live,
+            chosen: &mut Chosen::default(),
             own_pool: &std::cell::Cell::new(true),
         },
         |member, cause| {

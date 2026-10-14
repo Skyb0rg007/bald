@@ -17,7 +17,7 @@ use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, Wh
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::Range;
 
-use bald_resolve_extract_drain::{Cause, DrainState, NO_DEF, QueueEntry, REAL_DEF};
+use bald_resolve_extract_drain::{Cause, Chosen, DrainState, NO_DEF, QueueEntry, REAL_DEF};
 
 /// Where a shared library or an object defines a name after an archive that
 /// provides it. GNU ld scans an archive only at its position, and lld lets
@@ -107,6 +107,7 @@ struct Pipeline<'a, 'link> {
     pre: Option<&'a PreParsed<'link>>,
     on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&'a mut Vec<WhyExtract<'link>>>,
+    chosen: &'a mut Chosen,
 }
 
 pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
@@ -119,16 +120,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
 ) -> Result<Vec<bool>> {
     u32::try_from(files.len()).context("linker input count exceeds u32")?;
     let name_hash_keys = storage.name_hash().keys();
-    let want_why = why.is_some();
-    let live: Vec<bool> = files
-        .iter()
-        .map(|file| {
-            !matches!(
-                file.extraction_view(),
-                ExtractionView::Summary { lazy: true, .. }
-            )
-        })
-        .collect();
+    let live = eager_inputs(files);
     if live.iter().all(|is_live| *is_live) {
         return Ok(live);
     }
@@ -141,21 +133,99 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let lazy_metadata = collect_lazy_metadata(files, pre);
     let lazy = build_lazy_table(name_hash_keys, files, &lazy_metadata);
+    let link = Link {
+        storage,
+        files,
+        undefined,
+        lto: &lto,
+        rename: &rename,
+        has_wrap: !wrap_rename.is_empty(),
+        lazy_metadata: &lazy_metadata,
+        pre,
+        on_parsed,
+    };
+    let mut why = why;
+    let recorded = why.as_ref().map_or(0, |records| records.len());
+    let mut chosen = Chosen::default();
+    let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
+    if !chosen.contested() {
+        return Ok(selected);
+    }
+    // A name more than one archive provides may have taken another
+    // provider than the one GNU ld's scan reaches first: start over in
+    // that order.
+    lazy.reset_states();
+    if let Some(records) = why.as_deref_mut() {
+        records.truncate(recorded);
+    }
+    let mut chosen = Chosen::in_scan_order(&lazy, files.len());
+    extract(&link, &lazy, eager_inputs(files), &mut chosen, why)
+}
+
+/// Every input but the archive members, which start out not live.
+fn eager_inputs<'link, T: ExtractionInput<'link>>(files: &[T]) -> Vec<bool> {
+    let member = |view| matches!(view, ExtractionView::Summary { lazy: true, .. });
+    files
+        .iter()
+        .map(|file| !member(file.extraction_view()))
+        .collect()
+}
+
+/// What extraction reads besides the table.
+struct Link<'a, 'link, T, R> {
+    storage: &'link bald_input_storage::LinkStorage,
+    files: &'a [T],
+    undefined: &'a [String],
+    lto: &'a LtoObjects<'a>,
+    rename: &'a R,
+    has_wrap: bool,
+    lazy_metadata: &'a [(&'link [GsymMeta], usize)],
+    pre: Option<&'a PreParsed<'link>>,
+    on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
+}
+
+/// Select the live members from the eager inputs' references, choosing
+/// providers as `chosen` says.
+fn extract<'link, T, R>(
+    link: &Link<'_, 'link, T, R>,
+    lazy: &LazyTable,
+    live: Vec<bool>,
+    chosen: &mut Chosen,
+    mut why: Option<&mut Vec<WhyExtract<'link>>>,
+) -> Result<Vec<bool>>
+where
+    T: ExtractionInput<'link>,
+    R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
+{
+    let &Link {
+        storage,
+        files,
+        undefined,
+        lto,
+        rename,
+        has_wrap,
+        lazy_metadata,
+        pre,
+        on_parsed,
+    } = link;
+    let name_hash_keys = storage.name_hash().keys();
+    // Draining in scan order follows every reference's referrer.
+    let want_why = why.is_some() || chosen.in_order();
     let mut worklist = Worklist {
-        lazy: &lazy,
+        lazy,
         queue: Vec::new(),
         causes: Vec::new(),
         live,
     };
     seed_command_line(storage, name_hash_keys, undefined, want_why, &mut worklist);
     let command_line_seeds = worklist.queue.len();
-    let mut scan = DemandScan::for_candidates(name_hash_keys, files, &lazy);
+    let mut scan = DemandScan::for_candidates(name_hash_keys, files, lazy);
     let mut file_seeds = collect_eager_seeds(
         name_hash_keys,
         files,
         worklist.lazy,
-        &rename,
-        !wrap_rename.is_empty(),
+        rename,
+        has_wrap,
         want_why,
         scan.as_ref(),
     );
@@ -165,7 +235,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             .map(|seed| std::mem::take(&mut seed.demand_hits));
         scan.absorb(hits, &worklist.live);
     }
-    let shadows = dso_shadows(name_hash_keys, &lazy, &file_seeds, &lto, &rename);
+    let shadows = dso_shadows(name_hash_keys, lazy, &file_seeds, lto, rename);
     apply_definitions(&file_seeds);
     let mut held = hold_unneeded_libraries(
         name_hash_keys,
@@ -181,10 +251,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         files,
         MemberResolver {
             name_hash_keys,
-            lazy_metadata: &lazy_metadata,
-            lazy: &lazy,
-            rename: &rename,
-            has_wrap: !wrap_rename.is_empty(),
+            lazy_metadata,
+            lazy,
+            rename,
+            has_wrap,
             shadows: &shadows,
         },
     );
@@ -204,18 +274,18 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     for common in &deferred_commons {
         common.apply();
     }
-    let mut why = why;
     loop {
         drain_with_pipeline(
             storage,
             files,
             &resolved,
-            &rename,
+            rename,
             want_why,
             Pipeline {
                 pre,
                 on_parsed,
                 why: why.as_deref_mut(),
+                chosen: &mut *chosen,
             },
             &mut worklist,
         )?;
@@ -733,6 +803,7 @@ where
         pre,
         on_parsed,
         why,
+        chosen,
     } = pipeline;
     match pre {
         Some(parsed) => rayon::scope(|scope| {
@@ -743,7 +814,7 @@ where
                 resolved,
                 rename,
                 want_why,
-                why,
+                (why, chosen),
                 worklist,
                 &spawned,
                 |member, name, data| {
@@ -771,7 +842,7 @@ where
             resolved,
             rename,
             want_why,
-            why,
+            (why, chosen),
             worklist,
             &Cell::new(false),
             |_, _, _| {},
@@ -788,7 +859,7 @@ fn drain<'link, 'table, T, R, S>(
     resolved: &ResolvedMembers<'_, 'link, 'table>,
     rename: &R,
     want_why: bool,
-    mut why: Option<&mut Vec<WhyExtract<'link>>>,
+    (mut why, chosen): (Option<&mut Vec<WhyExtract<'link>>>, &mut Chosen),
     worklist: &mut Worklist<'link, 'table>,
     own_pool: &Cell<bool>,
     mut spawn: S,
@@ -816,6 +887,7 @@ where
             queue: &mut worklist.queue,
             causes: &mut worklist.causes,
             live: &mut worklist.live,
+            chosen,
             own_pool,
         },
         |member, cause| {

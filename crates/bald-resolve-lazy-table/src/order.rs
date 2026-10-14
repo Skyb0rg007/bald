@@ -76,6 +76,46 @@ impl ScanOrder {
     pub fn archive_start(&self, input: usize) -> usize {
         self.start[input] as usize
     }
+
+    /// When GNU ld's scan reads `input`, an object or shared library: its
+    /// group's first pass.
+    pub fn read(&self, input: usize) -> Visit {
+        Visit {
+            rank: self.rank[input],
+            pass: 0,
+            archive: self.start[input],
+        }
+    }
+
+    /// When GNU ld's scan, at `from`, next visits `input`'s archive: in
+    /// this pass of the group if the archive is at or after the one
+    /// scanned, in the next if before it. One it has passed for good only
+    /// lld extracts, at once.
+    pub fn next_visit(&self, input: usize, from: Visit) -> Visit {
+        let (rank, archive) = (self.rank[input], self.start[input]);
+        match rank.cmp(&from.rank) {
+            std::cmp::Ordering::Greater => Visit {
+                rank,
+                pass: 0,
+                archive,
+            },
+            std::cmp::Ordering::Equal => Visit {
+                rank,
+                pass: from.pass + u32::from(archive < from.archive),
+                archive,
+            },
+            std::cmp::Ordering::Less => from,
+        }
+    }
+}
+
+/// A point in GNU ld's scan: one archive's (or input's) visit, in a pass
+/// over its group. Later visits compare greater.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Visit {
+    rank: u32,
+    pass: u32,
+    archive: u32,
 }
 
 /// Rank the inputs expansion could not (shared libraries, LTO objects)
@@ -105,6 +145,24 @@ fn derive_unknown_ranks(rank: &mut [u32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_group_revisits_its_earlier_archives_in_the_next_pass() {
+        // An object, then a group of two archives of two members each.
+        let order = ScanOrder {
+            rank: vec![2, 4, 4, 4, 4],
+            start: vec![0, 1, 1, 3, 3],
+        };
+        let object = order.read(0);
+        let first = order.next_visit(1, object);
+        assert_eq!(order.next_visit(2, first), first);
+        let second = order.next_visit(4, first);
+        assert!(first < second);
+        let again = order.next_visit(2, second);
+        assert!(second < again && again.pass == 1);
+        // Nothing GNU ld passed for good is visited again.
+        assert_eq!(order.next_visit(0, again), again);
+    }
 
     #[test]
     fn unknown_ranks_join_their_group_or_fall_between_inputs() {

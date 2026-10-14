@@ -44,9 +44,12 @@ their own sections below.
   member defines, so twin archives built from the same sources (Chrome's
   `libicuuc.a` and `libicuuc_hidden_visibility.a`) or an archive named
   twice give one copy of each member; only where both references take the
-  first provider on the command line, as lld would, are both extracted. bald's first reference to extract, in extraction order,
-  need not be the one GNU ld's scan meets first, so the provider can differ
-  (libgcc's there, where GNU ld takes libc's). A reference extracts its
+  first provider on the command line, as lld would, are both extracted.
+  The provider is the one GNU ld's scan extracts first, wherever bald's
+  extraction order meets the references: where they disagree, bald drains
+  again in GNU ld's scan order, each archive visit in its group pass (libc's
+  `__clz_tab` there, as libgcc's caller comes only on the group's second
+  pass). A reference extracts its
   member even when a member another reference pulled in later defines the
   symbol too: a later weak definition loses to
   it, and a later strong one is a duplicate. An input read after the archive extracts
