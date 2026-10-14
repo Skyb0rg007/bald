@@ -269,7 +269,7 @@ Dispatch **WebAssembly acceptance** from GitHub Actions or with
 `gh workflow run deep-validation.yml --ref BRANCH -f wasm_only=true`. It has
 no push, pull-request or schedule trigger. Jobs:
 
-- `wasm`: crate tests, harness self-tests, LLVM 18 differential tests through
+- `wasm`: crate tests, harness self-tests, wasm-ld 23 differential tests through
   both entry points, toolchains (including Rust 1.96.0), Emscripten, dynamic
   linking and TLS, GC in both widths, and packaging with Linux isolation.
 - `sdk-lto`: builds (and caches by recipe hash) the LLVM 22 SDK matching

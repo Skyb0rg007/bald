@@ -5,6 +5,10 @@ WebAssembly modules. It implements linking itself and does not invoke LLD. The
 same backend runs through `bald --wasm`, `bald -m wasm32` and `bald -m wasm64`
 on any host that builds bald. The backend is experimental.
 
+Bald follows the current `wasm-ld` release, today wasm-ld 23 (checked against
+LLD 23.1.1). Where an older release behaved differently, Bald does what the
+current one does; older releases are not a target.
+
 - [PARITY.md](PARITY.md): implemented features, remaining gaps and evidence.
 - [VALIDATION.md](VALIDATION.md): checks performed while linking versus
   external validation.
@@ -53,8 +57,7 @@ the default. The default stack is 64 KiB.
 `-z stack-size=BYTES` (a multiple of 16), `--initial-memory=BYTES` and
 `--max-memory=BYTES` (multiples of 64 KiB) set memory bounds, and
 `--initial-heap=BYTES` (also a multiple of 64 KiB) adds to the initial memory.
-They are validated with wasm-ld's diagnostics. `--no-growable-memory` (from
-wasm-ld 19) fixes the maximum at the initial size and, as there, cannot be
+They are validated with wasm-ld's diagnostics. `--no-growable-memory` fixes the maximum at the initial size and, as there, cannot be
 combined with `--max-memory`.
 
 Unresolved function imports are errors unless `--allow-undefined` is given.
@@ -67,7 +70,7 @@ or names are errors ("import module mismatch for symbol"), as in wasm-ld;
 distinct symbols share an import when its module, name and type agree.
 Undefined globals, tables and tags are imported under `--allow-undefined`,
 `--unresolved-symbols=ignore-all` with `--import-undefined`, or
-`--warn-unresolved-symbols` with it (with a warning); like wasm-ld 18,
+`--warn-unresolved-symbols` with it (with a warning); as in wasm-ld,
 `--import-undefined` alone reports them.
 
 | Option | Unresolved functions | Unresolved data |
@@ -150,7 +153,8 @@ target/release/bald-wasm --shared library.o -o library.wasm
 The loader supplies memory, a function table, the stack pointer and the
 memory/table bases. `dylink.0` is the first section and records allocation
 sizes, alignment and weak imports. The loader resolves GOT entries and calls
-`__wasm_apply_data_relocs` before `__wasm_call_ctors` or any export. Data
+`__wasm_apply_data_relocs`, which as in current wasm-ld exists only when data
+holds addresses, before `__wasm_call_ctors` or any export. Data
 exports are offsets from the memory base. Default-visible addresses resolve
 through the loader's GOT; local and hidden addresses use the module bases. A
 start function initializes local GOT entries at instantiation. The data fixup
@@ -161,7 +165,7 @@ and table64 ABIs. As in wasm-ld, `--initial-memory`, `--max-memory` and
 the data; stack and table layout options are accepted but allocate nothing,
 and `--export-table` is rejected for shared and PIE output alike.
 
-As in wasm-ld 19 and later, shared and PIE links report undefined symbols
+As in wasm-ld, shared and PIE links report undefined symbols
 under the same policies as any other link. Pass
 `--unresolved-symbols=import-dynamic` to import them for the loader:
 functions from `env` and data through mutable `GOT.mem` globals.
@@ -200,7 +204,7 @@ separately loaded module. Library inputs require `--shared` or `--pie`.
 - `-lfoo` searches each `-L` directory for `libfoo.so`, then `libfoo.a`.
   `-l:libfoo.a` selects an exact name.
 - `-Bstatic` (or `-static`) restricts later `-l` searches to archives;
-  `-Bdynamic` restores shared preference. As in wasm-ld 20 and later, a shared
+  `-Bdynamic` restores shared preference. As in wasm-ld, a shared
   library named by an exact `-l:` name or a path in a static mode is an
   error ("attempted static link of dynamic object"); links without `--shared`
   or `--pie` start in that mode.

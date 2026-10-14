@@ -2529,21 +2529,26 @@ backend documentation. See
 [the WebAssembly backend documentation](../crates/bald-wasm/README.md) for
 commands, tests and parity gaps.
 
-As wasm-ld 18 does, PIC output imports `env.__stack_pointer` only when code
-uses it; a shared library's default entry is `__wasm_call_ctors`, so it is
-exported unless `--no-entry`/`--entry` say otherwise, and other output
+Bald follows the current wasm-ld release (wasm-ld 23); older releases are not
+a target. As wasm-ld does, PIC output imports `env.__stack_pointer` only when
+code uses it; a shared library's default entry is `__wasm_call_ctors`, so it
+is exported unless `--no-entry`/`--entry` say otherwise, and other output
 exports it only when asked, even when code (a reactor's `_initialize`)
-calls it; `--unresolved-symbols=import-dynamic` gives non-PIC output
-an exported (empty) `__wasm_apply_data_relocs`. `--export` and
-`--export-if-defined` can name the non-PIC `__stack_pointer`, which
-wasm-ld 18 always defines, and `__indirect_function_table` when the module
-has a table. As in wasm-ld 18, an `--export` naming no definition is left
-out under `--allow-undefined`, `--unresolved-symbols=ignore-all` or
-`import-dynamic`, a warning under `--warn-unresolved-symbols`, and an
-error otherwise; a weak undefined function, which wasm-ld 18 defines as a
-hidden stub in non-PIC output, is silently left out.
-`--export-all` exports what wasm-ld 18 defines: always `__wasm_call_ctors`
-(empty if nothing needs it, and then exports are not wrapped to call it);
-for non-PIC output also the table it defines, `__memory_base` (0) and
-`__table_base`, but not `__wasm_first_page_end`, which wasm-ld 18 lacks; for
-a PIE also `__data_end` and `__wasm_apply_global_relocs`.
+calls it. `__wasm_apply_data_relocs` exists, and is exported, only when it
+applies a relocation (PIC data addresses, or dynamic data imports stored in
+non-PIC data), and a reference to it from an input stays undefined, as in
+wasm-ld 23. The stack comes first in memory unless `--no-stack-first` is
+given. `--export` and `--export-if-defined` can name the non-PIC
+`__stack_pointer`, used or not, and `__indirect_function_table` when the
+module has a table; `--export-dynamic` and `--export-all` export the stack
+pointer when the inputs allow mutable globals. As in wasm-ld, an `--export`
+naming no definition is left out under `--allow-undefined`,
+`--unresolved-symbols=ignore-all` or `import-dynamic`, a warning under
+`--warn-unresolved-symbols`, and an error otherwise; a weak undefined
+function is silently left out. `--export-all` exports what wasm-ld defines:
+always `__wasm_call_ctors` (empty if nothing needs it, and then exports are
+not wrapped to call it), `__dso_handle`, `__wasm_first_page_end` and, without
+shared memory, an immutable `__tls_base`; for non-PIC output also the table it
+defines, the stack pointer, `__memory_base` (0), `__table_base` and the
+`__rodata_start`/`__rodata_end` bounds of read-only data; for a PIE also
+`__data_end`, the `__rodata_*` bounds and `__wasm_apply_global_relocs`.
