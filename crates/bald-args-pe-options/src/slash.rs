@@ -40,8 +40,16 @@ impl Flags {
 
     /// Note the GNU spellings that also decide lld-link's late defaults.
     pub fn gnu_option(&mut self, arg: &str) {
-        // Bald's own process controls say nothing about the driver.
-        const NEUTRAL: [&str; 5] = ["--no-fork", "--fork", "--stats", "--perf", "--threads"];
+        // Bald's own process and LTO controls say nothing about the driver.
+        const NEUTRAL: [&str; 7] = [
+            "--no-fork",
+            "--fork",
+            "--stats",
+            "--perf",
+            "--threads",
+            "--lto-library",
+            "--lto-cache-dir",
+        ];
         self.gnu |= !NEUTRAL.iter().any(|neutral| {
             arg.strip_prefix(neutral)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))

@@ -1638,7 +1638,9 @@ and data exports, rebasing).
   `cargo build`. PE falls back to the compiler's libLTO beside tools on `PATH`
   if that SDK is no longer installed; `--lto-library PATH`
   selects it (and selects PE). For bitcode-only PE links, use `/MACHINE:x64`
-  or `/MACHINE:arm64`.
+  or `/MACHINE:arm64`. Bald's `--lto-library`, `--lto-adapter` and
+  `--lto-cache-dir` are not GNU options: an lld-link command line keeps
+  lld-link's rules with them (e.g. refusing a SAME_SIZE/ANY COMDAT mix).
 - ThinLTO compiles modules in parallel and honors `--threads=N`. Object
   caching: `--lto-cache-dir PATH` (PE), `-cache_path_lto PATH` (Mach-O).
   Changed modules and dependents recompile.
