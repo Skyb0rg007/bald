@@ -1480,6 +1480,83 @@ fn re_placed_objects_update_the_pdb() {
     );
 }
 
+/// A struct whose layout an edit changes resolves to its new layout after
+/// the re-placing patch, as in a fresh PDB: the superseded definition is
+/// left a forward reference, and its global S_UDT leaves the globals hash.
+#[test]
+fn re_placed_types_retire_their_superseded_definitions() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    let t = P::new();
+    let entry = cv(
+        &t,
+        "entry.c",
+        "int helper(void);static int (*volatile const p)(void)=helper;int entry(void){return p()+1;}",
+    );
+    let helper = |fields: &str| {
+        cv(
+            &t,
+            "helper.c",
+            &format!(
+                "typedef struct Shape {{ {fields} }} Shape;\nShape shape;\n\
+                 int helper(void){{ return 41 + (int)sizeof(shape) * 0 + shape.a; }}\n"
+            ),
+        )
+    };
+    let extra = [entry.to_str().unwrap()];
+    link_replacing(&t, &helper("int a;"), &extra);
+    // Each edit supersedes the definition the previous patch appended.
+    for (fields, size) in [("int a; double b; long long c;", 24), ("int a; char d;", 8)] {
+        let out = link_replacing(&t, &helper(fields), &extra);
+        assert_patched(&out, "changed struct layout");
+        assert_exit(&t, 42);
+        assert_pdb_matches(&t);
+        let pdb = t.path("app.pdb");
+        let types = pdbutil(&["dump", "-types"], &pdb);
+        // Each LF_STRUCTURE `Shape`: its index, and the line naming its options.
+        let lines: Vec<&str> = types.lines().collect();
+        let shapes: Vec<(&str, &str)> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.contains("LF_STRUCTURE") && line.ends_with("`Shape`"))
+            .map(|(i, line)| {
+                let options = lines[i..].iter().find(|l| l.contains("options:")).unwrap();
+                (line.trim().split(' ').next().unwrap(), options.trim())
+            })
+            .collect();
+        let definitions: Vec<_> = shapes
+            .iter()
+            .filter(|(_, options)| !options.contains("forward ref"))
+            .collect();
+        assert_eq!(definitions.len(), 1, "{types}");
+        let (current, options) = definitions[0];
+        assert!(options.ends_with(&format!("sizeof {size}")), "{types}");
+        // Every forward reference resolves to the current definition.
+        for (_, options) in shapes.iter().filter(|(_, o)| o.contains("forward ref")) {
+            assert!(
+                !options.contains("forward ref (") || options.contains(current),
+                "{options}\n{types}"
+            );
+        }
+        let globals = pdbutil(&["dump", "-globals"], &pdb);
+        assert_eq!(
+            globals.matches("S_UDT [size = 16] `Shape`").count(),
+            1,
+            "{globals}"
+        );
+        let udt = globals.split("`Shape`").nth(1).unwrap();
+        assert!(
+            udt.trim_start()
+                .starts_with(&format!("original type = {current}")),
+            "{globals}"
+        );
+        // The PDB's hashes stay consistent with its records.
+        let extras = pdbutil(&["dump", "-types", "-type-extras"], &pdb);
+        assert!(!extras.contains("our hash"), "{extras}");
+    }
+}
+
 /// A re-placing patch that removes the image's last base relocation drops
 /// `.reloc` and its directory, as a full link of the same inputs writes no
 /// `.reloc`; the patch that needs one again links in full.

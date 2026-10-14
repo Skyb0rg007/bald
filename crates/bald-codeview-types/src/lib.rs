@@ -718,6 +718,11 @@ fn type_hash(bytes: &[u8]) -> Result<u32> {
     Ok(record_crc(bytes))
 }
 
+/// A record's value in its type stream's hash stream.
+pub fn hash_value(bytes: &[u8]) -> Result<u32> {
+    Ok(type_hash(bytes)? % 0x3ffff)
+}
+
 pub fn stream(records: Records, hash_stream: u16) -> Result<(Vec<u8>, Vec<u8>)> {
     stream_after(records, hash_stream, 0, &[])
 }

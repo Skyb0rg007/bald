@@ -20,13 +20,15 @@ pub struct PagePatch {
     pub writes: Vec<(usize, Vec<u8>)>,
 }
 
-/// Per stream, a byte range its replacement is known to share with the
-/// stream as it was: pages wholly inside it are not compared.
-pub type Kept = std::collections::BTreeMap<usize, std::ops::Range<usize>>;
+/// Per stream, byte ranges its replacement is known to share with the
+/// stream as it was: pages wholly inside one are not compared.
+pub type Kept = std::collections::BTreeMap<usize, Vec<std::ops::Range<usize>>>;
 
 fn is_kept(kept: &Kept, stream: usize, page: usize, block_size: usize) -> bool {
-    kept.get(&stream).is_some_and(|range| {
-        range.start <= page * block_size && (page + 1) * block_size <= range.end
+    kept.get(&stream).is_some_and(|ranges| {
+        ranges
+            .iter()
+            .any(|range| range.start <= page * block_size && (page + 1) * block_size <= range.end)
     })
 }
 

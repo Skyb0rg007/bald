@@ -9,9 +9,9 @@ use crate::{
     types::{self, FIRST, Index, Map, Space, u16_at, u32_at},
 };
 use anyhow::{Context, Result, ensure};
-use bald_pdb_incremental_edits::edits::{same_types, type_digest};
+use bald_pdb_incremental_edits::edits::{retire_definitions, same_types, type_digest};
 use bald_pdb_incremental_state::state::{
-    History, State, names, position, rebuild_graph, serialize_state, state,
+    History, State, names, position, rebuild_graph, serialize_state, state, supersede,
 };
 use std::collections::BTreeMap;
 
@@ -139,6 +139,9 @@ fn prepare_checked(
             })
         })
         .collect::<Result<_>>()?;
+    // Per re-placed module, the type indices its old graph alone used.
+    let mut retired: rustc_hash::FxHashMap<usize, rustc_hash::FxHashSet<u32>> = Default::default();
+    let mut retired_ranges = Vec::new();
     if replacing && graphs.iter().any(Option::is_some) {
         // A re-placing patch need not match a full link's bytes: changed
         // graphs append what they no longer share with their old records,
@@ -152,15 +155,28 @@ fn prepare_checked(
             // new sources.
             state.names = std::borrow::Cow::Owned(names(&change.input));
             state.fresh = false;
+            let start = [types[0].len(), types[1].len()];
             let (map, next) = types::append_graph(change.input.types, types, &state.map)?;
             types = next;
-            state.owned = vec![false; map.records.len()];
+            let (owned, superseded) = supersede(state, &map, start);
+            if !superseded.is_empty() {
+                retired.insert(change.module, superseded);
+            }
+            state.owned = owned;
             state.map = map;
             state.total = [types[0].len(), types[1].len()];
             (state.before, state.after) = (state.total, state.total);
             state.history = None;
             let digest = type_digest(change.input.types);
             new_states.push((change.module, serialize_state(&digest, state)));
+        }
+        // Superseded definitions become forward references, so lookups by
+        // name find the appended ones.
+        if let Some(hashes) = old_hashes[0].as_mut() {
+            for superseded in retired.values() {
+                retired_ranges.extend(retire_definitions(&mut types[0], hashes, superseded)?);
+            }
+            retired_ranges.sort_unstable_by_key(|range: &std::ops::Range<usize>| range.start);
         }
         phase("pe-patch-type-append");
         changed_spaces = [true; 2];
@@ -389,6 +405,7 @@ fn prepare_checked(
                 bald_pdb_globals::globals::replace_global_references(
                     &built.globals,
                     &previous,
+                    retired.get(&change.module),
                     &mut global,
                     globals_hash.as_mut().unwrap(),
                 )?
@@ -491,7 +508,15 @@ fn prepare_checked(
                 .offsets
                 .get(before[space])
                 .map_or(records.bytes.len(), |&o| o as usize);
-            kept.insert(if space == 0 { 2 } else { 4 }, 56..end);
+            // Less, in TPI, the definitions retired in place.
+            let mut ranges = Vec::new();
+            let mut from = 56;
+            for range in retired_ranges.iter().filter(|_| space == 0) {
+                ranges.push(from..range.start);
+                from = range.end;
+            }
+            ranges.push(from..end);
+            kept.insert(if space == 0 { 2 } else { 4 }, ranges);
         }
         let index = if space == 0 { 2 } else { 4 };
         let hash = hash_streams[space];

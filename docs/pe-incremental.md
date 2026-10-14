@@ -166,7 +166,21 @@ reference keeps its address:
    changed global data records are retired and appended like procedure
    references. A changed type graph is appended to TPI/IPI, deduplicated
    only against the records its previous graph used, so no type index
-   moves and no other module's type proof changes. The type streams'
+   moves and no other module's type proof changes. The records its old
+   graph used that the new one does not are superseded; those the module
+   alone used (the full link records which module maps each record, and
+   an appended record is its module's alone) are retired, so a lookup by
+   name finds only the new layout, as in a fresh PDB: each full struct,
+   class, union, interface or enum definition among them becomes, in
+   place, a forward reference without fields, rehashed in the TPI hash
+   stream, and the module's old S_UDT and S_CONSTANT records naming them
+   leave the globals hash. The work is in proportion to the edited
+   modules' graphs. Records several modules used stay, and so do S_UDT
+   and S_CONSTANT records of simple types, which other modules may share:
+   a type nothing uses any more, or an old constant's value, can then
+   still be found by name until a full link, and a module the state
+   records no type map for (an object not recorded in detail, on its
+   first edit) retires nothing. The type streams'
    hash streams keep a block offset at every 8 KiB of records, which
    index the existing records in parallel. Streams that grow
    take new pages at the end of the MSF file, under a new directory,

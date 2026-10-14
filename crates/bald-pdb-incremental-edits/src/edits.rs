@@ -210,6 +210,50 @@ fn is_digest(stored: &[u8]) -> bool {
     stored.len() == 18 && stored.starts_with(DIGEST)
 }
 
+/// Leave each full struct, class, union, interface or enum definition among
+/// the TPI `superseded` (indices a re-placed module alone used, and uses no
+/// more) a forward reference with no fields, in place, and rehash it in
+/// `hashes`: a name lookup or forward reference then finds only the new
+/// definition, as in a fresh PDB. Returns the byte ranges it changed.
+pub fn retire_definitions(
+    records: &mut types::Records,
+    hashes: &mut [u8],
+    superseded: &FxHashSet<u32>,
+) -> Result<Vec<std::ops::Range<usize>>> {
+    let mut changed = Vec::new();
+    for &index in superseded {
+        let ordinal = (index - types::FIRST) as usize;
+        let record = records.get(ordinal).context("superseded type is missing")?;
+        let options = types::u16_at(record, 6)?;
+        // Each kind's field list, derivation list and vtable shape fields.
+        let fields: &[usize] = match types::u16_at(record, 2)? {
+            0x1504 | 0x1505 | 0x1519 => &[8, 12, 16],
+            0x1506 => &[8],
+            0x1507 => &[12],
+            _ => continue,
+        };
+        if options & 0x80 != 0 {
+            continue;
+        }
+        let start = records.offsets[ordinal] as usize;
+        let end = start + record.len();
+        let bytes = &mut records.bytes[start..end];
+        bytes[4..6].fill(0);
+        bytes[6..8].copy_from_slice(&(options | 0x80).to_le_bytes());
+        for &at in fields {
+            bytes[at..at + 4].fill(0);
+        }
+        let hash = types::hash_value(bytes)?;
+        hashes
+            .get_mut(ordinal * 4..ordinal * 4 + 4)
+            .context("type hash stream is short")?
+            .copy_from_slice(&hash.to_le_bytes());
+        changed.push(start..end);
+    }
+    changed.sort_unstable_by_key(|range| range.start);
+    Ok(changed)
+}
+
 /// Whether recorded type records (raw, or their digest) are `input`.
 pub fn same_types(stored: &[u8], input: &[u8]) -> bool {
     if is_digest(stored) {

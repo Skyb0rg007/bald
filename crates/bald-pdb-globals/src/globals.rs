@@ -270,9 +270,21 @@ pub fn replace_procedures(
 pub fn replace_global_references(
     records: &[u8],
     previous: &[u32],
+    retired: Option<&FxHashSet<u32>>,
     global: &mut Vec<u8>,
     hash: &mut GlobalsHash,
 ) -> Result<Vec<u8>> {
+    // Its old records naming types only it used (`retired`) leave the hash:
+    // no other module's record can be the same.
+    if let Some(retired) = retired {
+        let stale: FxHashSet<&[u8]> = previous
+            .iter()
+            .filter_map(|&offset| record_at(global, offset).ok())
+            .filter(|r| u32_at(r, 4).is_ok_and(|t| retired.contains(&t)))
+            .collect();
+        let names: Vec<&[u8]> = stale.iter().filter_map(|r| global_name(r).ok()).collect();
+        let _ = hash.remove_all(&names, global, |record| stale.contains(record));
+    }
     let wanted = scope_free_records(records)?;
     // Most records are as they were: their old references stand.
     let old: rustc_hash::FxHashMap<&[u8], u32> = previous
