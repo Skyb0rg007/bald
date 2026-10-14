@@ -106,6 +106,12 @@ pub struct Input<'x> {
 pub struct Order {
     pub parse: Vec<usize>,
     pub list: Vec<usize>,
+    /// Definitions that wasm-ld met first although their object is listed
+    /// after another definition of the name: the name and the defining
+    /// object, which was still being parsed when a member it extracted
+    /// defined the name again. Between equally strong definitions, wasm-ld
+    /// keeps the one it met first.
+    pub first_definitions: Vec<(usize, usize)>,
 }
 
 struct Replay<'x> {
@@ -119,6 +125,10 @@ struct Replay<'x> {
     placed: Vec<bool>,
     /// Open parses: a file (objects, then bitcode files) and its next symbol.
     stack: Vec<(usize, usize)>,
+    /// Objects with an open parse.
+    open: Vec<bool>,
+    /// The file that first defined each name, if any.
+    first_file: Vec<u32>,
     order: Order,
 }
 
@@ -126,6 +136,7 @@ impl Replay<'_> {
     fn begin(&mut self, object: usize) {
         if self.input.active[object] && !self.placed[object] {
             self.placed[object] = true;
+            self.open[object] = true;
             self.order.parse.push(object);
             self.stack.push((object, 0));
         }
@@ -146,13 +157,25 @@ impl Replay<'_> {
             let Some(&Symbol { id, definition, .. }) = symbols.get(*next) else {
                 if *file < objects {
                     self.order.list.push(*file);
+                    self.open[*file] = false;
                 }
                 self.stack.pop();
                 continue;
             };
             *next += 1;
+            let file = *file;
             if definition {
-                self.state[id as usize] = DEFINED;
+                let id = id as usize;
+                if self.state[id] != DEFINED {
+                    self.state[id] = DEFINED;
+                    self.first_file[id] = file as u32;
+                } else if let Some(&first) = self.open.get(self.first_file[id] as usize)
+                    && first
+                {
+                    self.order
+                        .first_definitions
+                        .push((id, self.first_file[id] as usize));
+                }
             } else {
                 self.reference(id as usize);
             }
@@ -212,9 +235,12 @@ pub fn order(input: &Input<'_>) -> Order {
         pending: vec![false; input.positions.len()],
         placed: vec![false; objects],
         stack: Vec::new(),
+        open: vec![false; objects],
+        first_file: vec![u32::MAX; input.names],
         order: Order {
             parse: Vec::with_capacity(objects),
             list: Vec::with_capacity(objects),
+            first_definitions: Vec::new(),
         },
     };
     let mut members = 0;

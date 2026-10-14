@@ -2360,6 +2360,30 @@ helper:
         b = self.obj('b', 'int value(void) { return 42; }')
         self.compare([a, b], ['--export=result'], 'e.result()', 42)
 
+    def test_equally_weak_definitions_keep_the_first_met(self):
+        # wasm-ld keeps the weak definition it meets first. The second member
+        # defines weak `value` before its reference to `other` extracts the
+        # first member, and weak `data` after it, so `value` comes from the
+        # member listed second and `data` from the one listed first.
+        first = self.obj('weak_met_first', '__attribute__((weak)) int value(void) { return 1; } '
+                         '__attribute__((weak)) int data = 2; int other(void) { return 3; }')
+        second = self.obj('weak_met_second', '__attribute__((weak)) int value(void) { return 10; } int other(void); '
+                          'int use(void) { return other(); } int entry(void) { return 4; } '
+                          '__attribute__((weak)) int data = 20;')
+        main = self.obj('weak_met_main', 'int entry(void); __attribute__((weak)) int value(void); '
+                        '__attribute__((weak)) extern int data; '
+                        'int result(void) { return entry() * 1000 + value() * 100 + data; }')
+        results = []
+        for members in ([first, second], [second, first]):
+            archive = self.dir/'weak_met.a'
+            archive.unlink(missing_ok=True)
+            run(AR, 'rcs', archive, *members)
+            for inputs in ([main, archive], [archive, main], [main, '--start-lib', *members, '--end-lib']):
+                expected = self.execute(self.link(inputs, '--export=result', linker=LLD), 'e.result()')
+                self.compare(inputs, ['--export=result'], 'e.result()', expected, linkers=[BINARY])
+                results.append(expected)
+        self.assertIn(5002, results)
+
     def test_constructor_dispatch(self):
         a = self.obj('a', 'volatile int x; __attribute__((constructor)) void init(void) { x+=42; } int result(void) { return x; }')
         self.compare([a], ['--export=result', '--export=__wasm_call_ctors'], '(e.__wasm_call_ctors(), e.result())', 42)
