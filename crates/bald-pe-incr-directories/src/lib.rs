@@ -1,7 +1,8 @@
 //! The image data directories a re-placing PE patch keeps true: the
 //! exception table, base relocations, imports it adds, and /GUARD:CF's
-//! tables in the load configuration.
+//! tables in the load configuration, and the CodeView GUID.
 pub mod guard;
+pub mod guid;
 pub mod imports;
 pub mod pdata;
 pub mod relocs;

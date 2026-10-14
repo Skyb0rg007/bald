@@ -456,6 +456,10 @@ fn link_output<'a>(
                     image_base: opts.image_base,
                     image: &file,
                     entry: &opts.entry,
+                    guid_imports: (prepared.debug_plan.as_ref())
+                        .is_some_and(|d| d.record_size != 0 && !d.unsigned_record)
+                        .then_some(imports)
+                        .filter(|_| opts.build_id_guid.is_none()),
                 });
                 (archives, state)
             })

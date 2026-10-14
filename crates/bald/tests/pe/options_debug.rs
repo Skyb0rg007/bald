@@ -1405,6 +1405,57 @@ fn gnu_build_id_guid_survives_incremental_pdb_relinks() {
     }
 }
 
+/// Without a PDB, a re-placing patch gives the image the build-ID GUID a
+/// fresh link of its inputs hashes, and keeps one `--build-id=0x<hex>` fixes.
+#[test]
+fn gnu_build_id_guid_after_replacing_patches_matches_a_fresh_link() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let a = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "a.c",
+        "int a(void){ return 1; }\n",
+        &[],
+    );
+    let guid = |image: &Path| {
+        let text = readobj(&["--coff-debug-directory"], image);
+        let line = text.lines().find(|line| line.contains("PDBGUID"));
+        line.expect("a CodeView record").trim().to_owned()
+    };
+    for style in ["--build-id", "--build-id=0x1234"] {
+        let _ = fs::remove_file(t.path("q.exe.bald-cache"));
+        for n in 1..=3 {
+            // Each edit adds a function, so the patch re-places the object.
+            let pads: String = (0..n)
+                .map(|i| format!("int p{i}(void){{ return {i}; }}\n"))
+                .collect();
+            let src = format!("int a(void);\n{pads}int start(void){{ return a() + {n}; }}\n");
+            let q = t.cc_flags("x86_64-w64-mingw32", "q.c", &src, &[]);
+            let link = |out: &str, incremental: bool| {
+                let mut command = bald("start", &t.path(out));
+                command
+                    .args(["-m", "i386pep", style, "--stats"])
+                    .args([&a, &q]);
+                if incremental {
+                    command.arg("--incremental").env_remove("BALD_CACHE");
+                }
+                link_log(&mut command)
+            };
+            let log = link("q.exe", true);
+            assert!(n == 1 || log.contains("patch-link"), "{style} {n}: {log}");
+            link("fresh.exe", false);
+            let patched = guid(&t.path("q.exe"));
+            assert_eq!(patched, guid(&t.path("fresh.exe")), "{style} {n}");
+            if style != "--build-id" {
+                assert!(patched.contains("(00 00 34 12 00 00"), "{patched}");
+            }
+        }
+    }
+}
+
 /// GNU ld's `-x` leaves the inputs' local symbols out of the COFF symbol
 /// table, `--retain-symbols-file` lists only the names it holds, and `-N`
 /// makes `.text` writable.

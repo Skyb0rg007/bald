@@ -5,7 +5,7 @@
 pub mod emit;
 pub mod pdb;
 
-use bald_pe_incr_directories::{guard, imports};
+use bald_pe_incr_directories::{guard, guid, imports};
 use bald_pe_incr_expand as expand;
 use bald_pe_incr_image::image;
 use bald_pe_incr_place::{cold, place};
@@ -445,6 +445,14 @@ fn finish(
             layout.detail.pdb_state = next;
         }
         state.objects[index].detail = Some(layout.detail);
+    }
+    // Without a PDB, a hashed CodeView GUID is the one a full link of these
+    // objects hashes.
+    if pdb.is_none()
+        && let Some(guid) = guid::hashed(&state)
+        && let Some(at) = guid::offset(image.base(), tables.headers)
+    {
+        image.write(at, &guid)?;
     }
     state.image_hash = image.digest(tables.chunks);
     let (writes, len) = image.into_writes();

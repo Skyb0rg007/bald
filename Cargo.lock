@@ -6707,6 +6707,7 @@ version = "0.1.0"
 dependencies = [
  "bald-cache-codec",
  "bald-coff",
+ "bald-coff-archive",
  "bald-coff-types",
  "bald-pdb-incremental",
  "bald-pdb-incremental-edits",

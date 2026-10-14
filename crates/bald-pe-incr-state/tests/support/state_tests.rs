@@ -1,0 +1,103 @@
+use super::*;
+
+#[test]
+fn state_round_trips() {
+    let state = State {
+        machine: 0x8664,
+        image_base: 0x1_4000_0000,
+        image_hash: [7; 16],
+        outputs: vec![OutputState {
+            name: b".text".to_vec(),
+            chars: 0x6000_0020,
+            rva: 0x1000,
+            file_off: 0x400,
+            size: 0x3000,
+            reserve: (0x2000, 0x3000),
+            cursor: 0x2010,
+        }],
+        names: vec![
+            (
+                1,
+                Resolved::Defined {
+                    rva: 0x1010,
+                    out: 0,
+                },
+            ),
+            (2, Resolved::Absolute(5)),
+            (3, Resolved::Address(0x5000)),
+        ],
+        archives: vec![("a.lib".into(), [1; 16])],
+        indexes: vec![("a.lib".into(), [4; 16], vec![(5, 6), (7, 8)])],
+        updated_indexes: Vec::new(),
+        importable: bald_pe_write_plan::Importable {
+            specs: vec![bald_pe_write_plan::ImportSpec {
+                dll: "k.dll".into(),
+                name: Some("F".into()),
+                hint: 3,
+            }],
+            names: vec![(9, 1)],
+        },
+        objects: vec![
+            ObjectState {
+                name: "a.lib(m.obj)".into(),
+                digest: [2; 16],
+                directives: 0x1234,
+                detail: Some(ObjectDetail {
+                    sections: vec![SectionState {
+                        key: b".text\0#0".to_vec(),
+                        out: 0,
+                        off: 0x10,
+                        len: 5,
+                        capacity: 64,
+                    }],
+                    pinned: vec![Pinned {
+                        key: name_key(b"f"),
+                        rva: 0x1010,
+                        thunk_room: 64,
+                    }],
+                    pdb_state: vec![9; 3],
+                }),
+                ranges: Vec::new(),
+            },
+            ObjectState {
+                name: "b.obj".into(),
+                digest: [3; 16],
+                directives: 0,
+                detail: None,
+                ranges: vec![(0, 0x100, 0x40), (1, 8, 16)],
+            },
+        ],
+        pdata: Some((0, 24)),
+        merges: vec![(b".CRT".to_vec(), 1)],
+        groups: vec![b".rdata$reg".to_vec()],
+        modules: 2,
+        spare_used: 8,
+        moved: Default::default(),
+        vacated: Vec::new(),
+        added: Vec::new(),
+        used: vec![0b10],
+        referenced: vec![(5, 1)],
+        referencers: vec![(1, 0)],
+        referencer_objects: vec![3],
+        in_patch: Default::default(),
+        rest_at: 0,
+        stand_ins: vec![(7, 1)],
+        kept_aliases: vec![(1, 9)],
+        guid_imports: Some(vec![b"dll".to_vec()]),
+        owners: Default::default(),
+    };
+    let encoded = state.encode();
+    let mut decoded = State::decode(&encoded).unwrap();
+    assert_eq!(decoded.encode(), encoded);
+    assert_eq!(decoded.resolve(b"missing"), None,);
+    // A patch's tail, spliced over the old one, decodes to its state.
+    decoded.add(name_key(b"new"), Resolved::Address(0x40));
+    decoded.outputs[0].cursor += 8;
+    let (at, tail) = decoded.tail();
+    let mut spliced = encoded[..at].to_vec();
+    spliced.extend_from_slice(&tail);
+    let again = State::decode(&spliced).unwrap();
+    assert_eq!(again.resolve(b"new"), Some(Resolved::Address(0x40)));
+    assert_eq!(again.outputs[0].cursor, decoded.outputs[0].cursor);
+    assert_eq!(again.encode(), decoded.encode());
+}

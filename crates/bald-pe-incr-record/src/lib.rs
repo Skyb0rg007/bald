@@ -90,6 +90,8 @@ pub struct Inputs<'r, 'a> {
     pub image: &'r [u8],
     /// The entry point's name.
     pub entry: &'r str,
+    /// The short imports a hashed CodeView GUID mixes, if it is one.
+    pub guid_imports: Option<&'r [bald_coff_archive::ShortImport]>,
 }
 
 pub fn record(inputs: &Inputs<'_, '_>) -> State {
@@ -276,6 +278,22 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         referencer_objects,
         in_patch: Default::default(),
         kept_aliases: kept_aliases(inputs),
+        // As `codeview_guid_and_digests` mixes them.
+        guid_imports: inputs.guid_imports.map(|imports| {
+            (imports.iter())
+                .flat_map(|i| {
+                    [
+                        i.machine.to_le_bytes().to_vec(),
+                        i.dll.as_bytes().to_vec(),
+                        i.name.as_bytes().to_vec(),
+                        i.import_name.as_bytes().to_vec(),
+                        i.import_type.to_le_bytes().to_vec(),
+                        i.name_type.to_le_bytes().to_vec(),
+                        i.ordinal_or_hint.to_le_bytes().to_vec(),
+                    ]
+                })
+                .collect()
+        }),
         owners: Default::default(),
         referenced: Vec::new(),
         archives: inputs.archives.to_vec(),
