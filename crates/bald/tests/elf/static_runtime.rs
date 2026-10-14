@@ -518,6 +518,66 @@ fn merge_constants_preserve_strictest_duplicate_alignment() {
 }
 
 #[test]
+fn merge_constants_keep_duplicate_alignment_when_gc_compacts_them() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    // Section GC re-places the surviving merge fragments. An align-8 owner
+    // that an align-16 copy shares must keep 16-byte alignment once the dead
+    // strings before it in its shard are gone and live odd-length strings
+    // stay. Constants and strings share the .rodata pool; fragment GC runs
+    // only for links of 8192 sections. `.L` names, like a compiler's, root
+    // nothing themselves.
+    const PIECES: usize = 64;
+    let mut loose = String::from(".section .rodata.str1.1,\"aMS\",@progbits,1\n");
+    for i in 0..300 {
+        loose += &format!(".Ldead{i}: .asciz \"{}_{i}\"\n", "d".repeat(1 + i * 7 % 29));
+    }
+    for i in 0..60 {
+        loose += &format!(".Llive{i}: .asciz \"{}_{i}\"\n", "l".repeat(1 + i * 5 % 23));
+    }
+    loose += ".section .text.dead,\"ax\",@progbits\n.globl dead\ndead:\n";
+    for i in 0..300 {
+        loose += &format!("lea .Ldead{i}(%rip), %rax\n");
+    }
+    loose += "ret\n.section .rodata.cst16,\"aM\",@progbits,16\n.p2align 3\n";
+    for i in 0..PIECES {
+        loose += &format!(".Lloose{i}: .quad {i}, 12\n");
+    }
+    loose += ".section .text.loose,\"ax\",@progbits\n.globl loose\nloose:\n";
+    for i in 0..60 {
+        loose += &format!("lea .Llive{i}(%rip), %rax\n");
+    }
+    for i in 0..PIECES {
+        loose += &format!("lea .Lloose{i}(%rip), %rax\n");
+    }
+    loose += "ret\n";
+    t.compile("loose.s", &loose, &[]);
+    let mut strict = String::from(".section .rodata.cst16,\"aM\",@progbits,16\n.p2align 4\n");
+    for i in 0..PIECES {
+        strict += &format!(".Lstrict{i}: .quad {i}, 12\n");
+    }
+    strict += ".text\n.globl _start\n_start:\ncall loose\n";
+    for i in 0..PIECES {
+        strict += &format!("movaps .Lstrict{i}(%rip), %xmm0\n");
+    }
+    strict += "xor %edi, %edi\nmov $60, %eax\nsyscall\n";
+    t.compile("strict.s", &strict, &[]);
+    let filler: String = (0..8200)
+        .map(|i| format!(".section .text.f{i},\"ax\",@progbits\n.globl f{i}\nf{i}: ret\n"))
+        .collect();
+    t.compile("filler.s", &filler, &[]);
+    let exe = t.link_ok(&["--gc-sections"]);
+    assert_eq!(
+        run(&exe).status.code(),
+        Some(0),
+        "GC compaction moved a shared align-16 merge constant to a misaligned address"
+    );
+}
+
+#[test]
 fn ifunc_irelative_static_protocol() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");

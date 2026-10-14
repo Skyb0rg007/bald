@@ -9,8 +9,9 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, SymbolId};
+use bald_layout_bin_merge_core::merge_index::MergeIndex;
 use bald_layout_bin_merge_core::{
-    LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, MergeInputId, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
+    LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
 };
 use bald_layout_bin_merge_dedup::{
     MergeNameId, PreDedup, PreDedupN, expand_ordered, expand_results, first_result,
@@ -185,53 +186,6 @@ impl FragLive {
 /// (the classifier deliberately sends those through the ordinary copy path),
 /// so their liveness graph has no outgoing edges: surviving relocation sites
 /// and symbols are the complete root set.
-/// Merge inputs by file, each file's sorted by section: a lookup is a short
-/// binary search instead of a slot for every input section of the link.
-struct MergeIndex {
-    starts: Vec<u32>,
-    sections: Vec<(u32, MergeInputId)>,
-}
-
-impl MergeIndex {
-    fn new(files: usize, merge_inputs: &[InputSectionId]) -> Self {
-        let mut keyed: Vec<(u32, u32, MergeInputId)> = (merge_inputs.iter().enumerate())
-            .map(|(si, section)| {
-                let (file, shndx) = (section.file().index(), section.section().index());
-                (
-                    file as u32,
-                    shndx as u32,
-                    MergeInputId::from_usize_unchecked(si),
-                )
-            })
-            .collect();
-        keyed.sort_unstable_by_key(|&(file, shndx, _)| (file, shndx));
-        let mut starts = vec![0u32; files + 1];
-        for &(file, _, _) in &keyed {
-            starts[file as usize + 1] += 1;
-        }
-        for file in 0..files {
-            starts[file + 1] += starts[file];
-        }
-        let sections = keyed
-            .into_iter()
-            .map(|(_, shndx, id)| (shndx, id))
-            .collect();
-        Self { starts, sections }
-    }
-
-    fn file(&self, file: usize) -> &[(u32, MergeInputId)] {
-        &self.sections[self.starts[file] as usize..self.starts[file + 1] as usize]
-    }
-
-    fn get(&self, file: usize, shndx: usize) -> Option<MergeInputId> {
-        let sections = self.file(file);
-        let at = sections
-            .binary_search_by_key(&(shndx as u32), |&(s, _)| s)
-            .ok()?;
-        Some(sections[at].1)
-    }
-}
-
 fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     pd: &mut PreDedupN<'link, OFFSETS>,
     files: &[FileRef<'link>],
@@ -242,7 +196,10 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Option<Vec<bool>>> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
-    let merge_index = MergeIndex::new(files.len(), merge_inputs);
+    let merge_index = MergeIndex::new(
+        files.len(),
+        (merge_inputs.iter()).map(|s| (s.file().index(), s.section().index())),
+    );
     // A canonical output name is wholly live only when every input section
     // contributing to it is retained as a unit. Such a group cannot lose a
     // deduplicated fragment, so it can stay out of the hash/remap passes
@@ -577,27 +534,55 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 .max(1)
         })
         .collect();
+    // Dedup let a stricter section share an owner only where the owner's
+    // first offset suited it. Re-placing the owner must keep that, so it takes
+    // the strictest alignment among its users. Owners are re-placed in their
+    // original offset order, so each name's sorted users need one cursor.
+    let mut shared = vec![vec![Vec::<(u32, u64)>::new(); wholly_live_names.len()]; SHARDS];
+    for si in (0..aligns.len()).filter(|&si| aligns[si] > 1) {
+        let name = pd_view.sec_ni[si].index();
+        for f in pd_view.fragments(si).iter().filter(|f| !f.owned) {
+            shared[usize::from(f.shard)][name].push((f.out_off, aligns[si]));
+        }
+    }
     let remaps: Vec<FxHashMap<(MergeNameId, u32), u32>> = new_sizes
         .par_iter_mut()
         .zip(&live_unique)
+        .zip(&mut shared)
         .enumerate()
-        .map(|(sh, (sizes, shard_live))| {
+        .map(|(sh, ((sizes, shard_live), shared))| {
             for (ni, size) in sizes.iter_mut().enumerate() {
                 if !wholly_live_names[ni] {
                     *size = 0;
                 }
             }
+            for users in shared.iter_mut() {
+                users.sort_unstable();
+            }
+            let mut cursor = vec![0usize; sizes.len()];
             let mut remap = FxHashMap::default();
             for (si, &(scan, offsets)) in pd_view.scanned.iter().enumerate() {
                 let name = pd_view.sec_ni[si];
                 if pd_view.representatives[si].index() != si || wholly_live_names[name.index()] {
                     continue;
                 }
-                let align = aligns[si];
                 let frags = pd_view.fragments(si);
+                let (users, next) = (&shared[name.index()], &mut cursor[name.index()]);
                 for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
                     let f = frags[e.fi.index()];
-                    if !f.owned || !shard_live.contains(name, f.out_off) {
+                    if !f.owned {
+                        continue;
+                    }
+                    let mut align = aligns[si];
+                    while let Some(&(off, user)) = users.get(*next)
+                        && off <= f.out_off
+                    {
+                        if off == f.out_off {
+                            align = align.max(user);
+                        }
+                        *next += 1;
+                    }
+                    if !shard_live.contains(name, f.out_off) {
                         continue;
                     }
                     let local = &mut sizes[name.index()];
