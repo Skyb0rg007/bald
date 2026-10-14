@@ -1,0 +1,10 @@
+[package]
+name = "bald-wasm-load-order"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+twox-hash = { workspace = true, features = ["xxhash3_64"] }
+
+[lints]
+workspace = true

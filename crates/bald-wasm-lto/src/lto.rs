@@ -195,6 +195,12 @@ impl<'a> Lto<'a> {
             })
         })
     }
+    /// Each LTO input's symbols in libLTO's order, with their flags.
+    pub fn input_symbols(&self) -> impl Iterator<Item = &[(Cow<'a, [u8]>, u32)]> {
+        self.inputs
+            .iter()
+            .map(|(_, metadata)| metadata.symbols.as_slice())
+    }
     pub fn input_count(&self) -> usize {
         self.inputs.len()
     }

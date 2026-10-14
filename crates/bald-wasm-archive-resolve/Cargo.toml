@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-archive-providers = { path = "../bald-archive-providers" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-archive-extract = { path = "../bald-archive-extract" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
@@ -17,7 +18,9 @@ bald-wasm-archive-lto = { path = "../bald-wasm-archive-lto" }
 bald-wasm-archive-prefetch = { path = "../bald-wasm-archive-prefetch" }
 bald-wasm-definitions = { path = "../bald-wasm-definitions" }
 bald-wasm-inputs = { path = "../bald-wasm-inputs" }
+bald-wasm-load-order = { path = "../bald-wasm-load-order" }
 bald-wasm-lto = { path = "../bald-wasm-lto" }
+bald-wasm-names = { path = "../bald-wasm-names" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 bald-wasm-parse = { path = "../bald-wasm-parse" }

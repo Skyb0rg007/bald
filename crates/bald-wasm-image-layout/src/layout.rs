@@ -196,15 +196,39 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         });
     let data_relocs_id = init_memory_id + u32::from(emit_memory_init);
     let global_relocs_id = data_relocs_id + u32::from(emit_data_relocs);
-    let chunks = functions
+    // As in wasm-ld, table slots and GOT entries follow the first reference,
+    // walking each object's functions and then its data segments.
+    let mut table_data: Vec<_> = data
         .iter()
-        .map(|&(oi, ci)| (oi, &objects[oi].code[ci]))
-        .chain(data.iter().map(|&(oi, di)| (oi, &objects[oi].data[di])))
-        .chain(
-            live_globals
-                .iter()
-                .map(|&(oi, gi)| (oi, &objects[oi].defined_globals[gi])),
-        );
+        .copied()
+        .filter(|&(oi, di)| objects[oi].data[di].needs_table_or_got())
+        .collect();
+    table_data.sort_unstable();
+    let mut table_code = functions
+        .iter()
+        .copied()
+        .filter(|&(oi, ci)| objects[oi].code[ci].needs_table_or_got())
+        .peekable();
+    let mut table_data = table_data.into_iter().peekable();
+    let chunks = std::iter::from_fn(|| {
+        let next_code = table_code.peek().map(|&(oi, _)| oi);
+        match (next_code, table_data.peek()) {
+            (Some(code), Some(&(data, _))) if data < code => table_data
+                .next()
+                .map(|(oi, di)| (oi, &objects[oi].data[di])),
+            (Some(_), _) => table_code
+                .next()
+                .map(|(oi, ci)| (oi, &objects[oi].code[ci])),
+            (None, _) => table_data
+                .next()
+                .map(|(oi, di)| (oi, &objects[oi].data[di])),
+        }
+    })
+    .chain(
+        live_globals
+            .iter()
+            .map(|&(oi, gi)| (oi, &objects[oi].defined_globals[gi])),
+    );
     let signature_stub_ids: HashSet<_> = signature_stubs
         .iter()
         .filter_map(|r| values.get(r).copied())
@@ -218,6 +242,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     let mut local_got_count = 0;
     // Both tables depend on the same live relocations. Preserve their input
     // order in one walk, without materializing a temporary list of chunks.
+    let mut tabled = HashSet::new();
     for (i, chunk) in chunks.filter(|(_, chunk)| chunk.needs_table_or_got()) {
         for r in objects[i].relocs(chunk) {
             let got_function = matches!(r.kind, 7 | 13) && objects[i].symbols[r.index()].kind == 0;
@@ -232,6 +257,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 if let Some(&value) = values.get(&target)
                     && !is_stub(value)
                     && !(served && dynamic_got.contains_key(&target))
+                    && tabled.insert(value)
                 {
                     table_functions.push(value);
                 }
@@ -255,12 +281,13 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         for reference in &objects[oi].global_refs[gi] {
             if reference.kind == 0 {
                 let si = objects[oi].initializer_symbol(reference)?;
-                table_functions.push(values[&resolve((oi, si))]);
+                let value = values[&resolve((oi, si))];
+                if tabled.insert(value) {
+                    table_functions.push(value);
+                }
             }
         }
     }
-    table_functions.sort_unstable();
-    table_functions.dedup();
     let table_size = opts
         .table_base
         .checked_add(table_functions.len().try_into()?)
