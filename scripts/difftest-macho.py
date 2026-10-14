@@ -39,8 +39,8 @@ are.
 
 Usage: difftest-macho.py [iterations] [--seed N] [--bald PATH] [--keep]
 
-Skips loudly without clang's arm64-apple target. The reference is the pinned
-toolchain's ld64.lld (scripts/reference_lld.py).
+Skips loudly without clang's arm64-apple target or an Apple SDK. The reference
+is the pinned toolchain's ld64.lld (scripts/reference_lld.py).
 """
 import os, random, re, shutil, struct, subprocess, sys, tempfile
 
@@ -231,8 +231,8 @@ def main():
     probe = subprocess.run(["clang", "-target", TARGET, "-c", "-x", "c", "-",
                             "-o", os.devnull], input=b"int f(void){return 0;}",
                            capture_output=True)
-    if probe.returncode != 0 or OBJDUMP is None:
-        print(f"skipping: needs clang -target {TARGET} and llvm-objdump")
+    if probe.returncode != 0 or OBJDUMP is None or shutil.which("xcrun") is None:
+        print(f"skipping: needs clang -target {TARGET}, llvm-objdump and an Apple SDK (xcrun)")
         print("skipping: this is a loud skip, not a pass: no Mach-O links were compared")
         return 0
 
