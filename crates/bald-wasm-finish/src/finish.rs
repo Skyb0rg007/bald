@@ -157,7 +157,8 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 }
             }
             for (index, (r, _)) in weak_functions.iter().enumerate() {
-                names[weak_start as usize + index] = Some(objects[r.0].symbols[r.1].name.into());
+                names[weak_start as usize + index] =
+                    Some(format!("undefined_weak:{}", objects[r.0].symbols[r.1].name).into());
             }
             if opts.shared_memory {
                 names[tls_id as usize] = Some("__wasm_init_tls".into());

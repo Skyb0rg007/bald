@@ -2919,6 +2919,13 @@ process.exitCode = wasi.start(instance);'''
         # wasm-ld defines the weak function as a hidden stub, so --export
         # finds it but exports nothing; undefined data is still an error.
         self.compare([a], ['--export=result', '--export=absent'], 'Object.keys(e).sort()', ['memory', 'result'])
+        # Trap stubs are named for what they stand in for, demangled behind
+        # their prefix, never as the missing function itself.
+        stubs = self.obj('stubs', '__attribute__((weak)) extern int absent(void) __asm__("_Z6absentv"); extern int value(void) __asm__("_Z5valuev"); int stubs(void) { return (absent ? absent() : 0) + value(); }')
+        definition = self.obj('stub_value', 'double value(double x) __asm__("_Z5valuev"); double value(double x) { return x; }')
+        names = {linker: sorted(self.function_names(self.link([stubs, definition], '--export=stubs', linker=linker)).values()) for linker in (BINARY, LLD)}
+        self.assertEqual(names[BINARY], names[LLD])
+        self.assertIn('undefined_weak:absent()', names[BINARY])
         for linker in (BINARY, LLD):
             p = run(linker, '--no-entry', '--export=data', a, '-o', self.dir/'weak-data.wasm', ok=False)
             self.assertNotEqual(p.returncode, 0, linker)

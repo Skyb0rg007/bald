@@ -65,22 +65,44 @@ pub fn display_name(symbol: &str, demangle: bool) -> Cow<'_, str> {
     if symbol == MAIN_ARGC_ARGV {
         return Cow::Borrowed("main");
     }
+    let (prefix, mangled_name) = if demangle {
+        stub_prefix(symbol)
+    } else {
+        ("", symbol)
+    };
     if demangle
-        && mangled(symbol)
-        && let Some(name) = cpp_demangle::Symbol::new(symbol)
+        && mangled(mangled_name)
+        && let Some(name) = cpp_demangle::Symbol::new(mangled_name)
             .ok()
             .and_then(|s| s.demangle().ok())
     {
-        return Cow::Owned(name);
+        return Cow::Owned(format!("{prefix}{name}"));
     }
     Cow::Borrowed(symbol)
 }
 
+/// wasm-ld names its trap stubs after the symbol they stand for, which it
+/// demangles behind the stub's prefix.
+fn stub_prefix(symbol: &str) -> (&str, &str) {
+    for prefix in ["undefined_weak:", "signature_mismatch:"] {
+        if symbol.starts_with(prefix) {
+            return symbol.split_at(prefix.len());
+        }
+    }
+    ("", symbol)
+}
+
 fn append_display_name(output: &mut Vec<u8>, symbol: &str, demangle: bool, scratch: &mut String) {
     scratch.clear();
+    let (prefix, mangled_name) = if demangle {
+        stub_prefix(symbol)
+    } else {
+        ("", symbol)
+    };
+    scratch.push_str(prefix);
     if demangle
-        && mangled(symbol)
-        && let Ok(parsed) = cpp_demangle::Symbol::new(symbol)
+        && mangled(mangled_name)
+        && let Ok(parsed) = cpp_demangle::Symbol::new(mangled_name)
         && parsed
             .structured_demangle(scratch, &Default::default())
             .is_ok()
