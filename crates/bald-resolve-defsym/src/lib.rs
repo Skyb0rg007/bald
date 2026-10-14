@@ -8,11 +8,13 @@ use bald_resolve_types::{
     start_stop_target,
 };
 
-/// The `--defsym alias=target` pairs, and whether the link is `-r`.
+/// The `--defsym alias=target` pairs, whether the link is `-r`, and
+/// whether it gives commons their slots (`-d` under `-r`).
 #[derive(Clone, Copy)]
 pub struct DefsymAliases<'a> {
     pub aliases: &'a [(String, String)],
     pub relocatable: bool,
+    pub allocate_common: bool,
 }
 
 /// Resolve --defsym alias chains to a fixed point after all direct values are
@@ -23,6 +25,7 @@ pub fn resolve_defsym_aliases<'link>(
     DefsymAliases {
         aliases,
         relocatable,
+        allocate_common,
     }: DefsymAliases<'_>,
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
@@ -54,8 +57,10 @@ pub fn resolve_defsym_aliases<'link>(
                 }
                 // A COMMON gets its one slot at layout: an alias of it is
                 // worth that address then, as an alias of a symbol the
-                // linker makes is, rather than a second COMMON.
-                let common = !relocatable && matches!(definition, Definition::Common { .. });
+                // linker makes is, rather than a second COMMON. Under `-r`
+                // that slot exists only with `-d`.
+                let common = (!relocatable || allocate_common)
+                    && matches!(definition, Definition::Common { .. });
                 let name = arena.aligned_copy(alias.as_bytes());
                 let index = intern_extra(shards, globals, name_hash_keys, name);
                 if made || common {

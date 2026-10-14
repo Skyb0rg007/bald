@@ -356,7 +356,7 @@ pub fn plan<'link>(
                 })?;
                 if sym.is_abs() {
                     (
-                        sym.st_info,
+                        g.defined_info(sym.st_info),
                         (sym.st_other & !0x3) | g.visibility(),
                         SecIdx::Reserved(SHN_ABS),
                         sym.st_value,
@@ -392,7 +392,7 @@ pub fn plan<'link>(
                     } else {
                         let output_index = p.out_sec.output_index();
                         (
-                            sym.st_info,
+                            g.defined_info(sym.st_info),
                             (sym.st_other & !0x3) | g.visibility(),
                             SecIdx::Real(*shndx_of.get(output_index).with_context(|| {
                                 format!("{}: missing output section {output_index}", obj.name)
@@ -520,6 +520,18 @@ pub fn plan<'link>(
                         0,
                     ),
                 }
+            }
+            // A `--defsym` alias of a COMMON `-d` placed shares its slot.
+            Definition::LinkerDefined
+                if let Some(section) = bin.common_sec
+                    && !resolution.linker_aliases.is_empty()
+                    && let Some(offset) = resolution
+                        .aliased_common(g.name)
+                        .and_then(|target| common_offsets.get(&target)) =>
+            {
+                let shndx = SecIdx::Real(shndx_of[section.index()]);
+                let info = (STB_GLOBAL << 4) | STT_OBJECT;
+                (info, g.visibility(), shndx, *offset, 0)
             }
             Definition::LinkerDefined | Definition::DeferredUndef => (
                 (STB_GLOBAL << 4) | g.unresolved_type(),

@@ -165,6 +165,7 @@ pub fn run<'link>(
                     dsos,
                     shared: resolve.shared,
                     relocatable: resolve.relocatable,
+                    allocate_common: resolve.allocate_common,
                     defsyms: resolve.defsyms,
                     defsym_aliases: resolve.defsym_aliases,
                     undefined,

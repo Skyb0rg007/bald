@@ -2502,3 +2502,53 @@ fn common_after_an_archive_in_the_same_group_takes_the_member_definition() {
     assert_eq!(link(&[archive, late]), Some(0));
     assert_eq!(link(&[start, archive, end, late]), Some(0));
 }
+
+/// The same in a shared library's .dynsym (an alias of a COMMON, and an
+/// alias of that alias, are OBJECTs) and under `-r`: with `-d` the alias
+/// shares the slot `-d` gives the COMMON, and an alias of a weak definition
+/// is GLOBAL, as in GNU ld and lld.
+#[test]
+fn defsym_alias_of_a_common_is_an_object_in_dynsym_and_shares_its_slot_under_r() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "lib.s",
+        ".data\n.quad q2\n.comm q0,4,4\n.weak f0\n.type f0,@function\n.text\nf0:\n ret\n",
+        &[],
+    );
+    let symbol = |listing: &str, name: &str| -> String {
+        let suffix = format!(" {name}");
+        let line = listing.lines().find(|line| line.ends_with(&suffix));
+        let line = line.unwrap_or_else(|| panic!("{name}: {listing}"));
+        line.split_whitespace()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let library = t.link_ok(&["-shared", "--defsym=q2=q0", "--defsym=q3=q2"]);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
+    for alias in ["q2", "q3"] {
+        assert!(
+            symbol(&dynsyms, alias).contains(" OBJECT GLOBAL "),
+            "{dynsyms}"
+        );
+    }
+    let object = t.link_ok(&["-r", "-d", "--defsym=q2=q0", "--defsym=f2=f0"]);
+    let symbols = readelf_stdout(&["-sW"], &object);
+    let (q0, q2) = (symbol(&symbols, "q0"), symbol(&symbols, "q2"));
+    // Same value and section, OBJECT, size 0 for the alias.
+    let fields = |s: &str| {
+        let f: Vec<String> = s.split_whitespace().map(str::to_owned).collect();
+        (f[0].clone(), f[2].clone(), f[5].clone())
+    };
+    assert_eq!(fields(&q0), fields(&q2), "{symbols}");
+    assert!(q2.contains(" 0 OBJECT GLOBAL "), "{symbols}");
+    assert!(
+        symbol(&symbols, "f2").contains(" FUNC GLOBAL "),
+        "{symbols}"
+    );
+    assert!(symbol(&symbols, "f0").contains(" FUNC WEAK "), "{symbols}");
+}

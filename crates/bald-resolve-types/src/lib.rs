@@ -428,6 +428,25 @@ impl<'link> Resolution<'link> {
     pub fn lookup_idx(&self, name: &[u8]) -> Option<GlobalId> {
         lookup_gidx(&self.shards, self.name_hash_keys, name)
     }
+
+    /// The COMMON a chain of `--defsym` aliases starting at `name` ends at.
+    pub fn aliased_common(&self, mut name: &'link [u8]) -> Option<GlobalId> {
+        for _ in 0..self.linker_aliases.len() {
+            let &(_, target) = self
+                .linker_aliases
+                .iter()
+                .find(|(alias, _)| *alias == name)?;
+            let index = self.lookup_idx(target)?;
+            match self.globals[index.index()].def {
+                Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
+                    return Some(index);
+                }
+                Definition::LinkerDefined => name = target,
+                _ => return None,
+            }
+        }
+        None
+    }
 }
 
 /// Look up a name's global index in the sharded table (post-resolution, when

@@ -30,6 +30,8 @@ pub struct ResolveInputs<'a, 'link> {
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub shared: bool,
     pub relocatable: bool,
+    /// Commons get their slots in this link (`-d` under `-r`).
+    pub allocate_common: bool,
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
     pub undefined: &'a [String],
@@ -760,6 +762,7 @@ pub fn resolve_finish<'link>(
         dsos,
         shared,
         relocatable,
+        allocate_common,
         defsyms,
         defsym_aliases,
         undefined: undefined_names,
@@ -858,6 +861,7 @@ pub fn resolve_finish<'link>(
         bald_resolve_defsym::DefsymAliases {
             aliases: defsym_aliases,
             relocatable,
+            allocate_common,
         },
         &mut shards,
         &mut globals,

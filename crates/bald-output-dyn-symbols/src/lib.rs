@@ -279,7 +279,15 @@ pub fn write_symbols<'link>(
                         )
                     })
                     << 4)
-                    | STT_NOTYPE,
+                    // A `--defsym` alias of a COMMON is an object, as in
+                    // .symtab, GNU ld and lld.
+                    | if !resolution.linker_aliases.is_empty()
+                        && resolution.aliased_common(g.name).is_some()
+                    {
+                        STT_OBJECT
+                    } else {
+                        STT_NOTYPE
+                    },
                 match bald_resolve_types::start_stop_suffix(g.name) {
                     Some(suffix) => {
                         let name = resolution.start_stop_section(suffix);
