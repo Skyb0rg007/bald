@@ -849,6 +849,58 @@ fn cortex_a8_erratum_branches_go_through_stubs_on_armv7a() {
 /// scan measures the same destination. Here the branch ends a page whose
 /// start holds the library's own `g`, so a direct branch would also be an
 /// erratum site the scan had missed.
+/// Under a linker script a Cortex-A8 stub group between two input sections
+/// keeps its room: replaying the script body put `.text.b` back on the
+/// stub, which overwrote `tail` and looped. The 20 MiB after them keeps the
+/// stub from waiting for the end of `.text`.
+#[test]
+fn cortex_a8_stubs_between_scripted_inputs_keep_their_room() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "a8s.s",
+        "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.section .text.a,\"ax\"\n\
+         \t.balign 4096\n\t.globl _start\n\t.type _start, %function\n\t.thumb_func\n\
+         _start:\n\tb.w 1f\n\t.org 0x800\n2:\tb.w tail\n\t.org 0xffa\n1:\tmov.w r1, #1\n\
+         \tb.w 2b\n\t.section .text.b,\"ax\"\n\t.globl tail\n\t.thumb_func\n\
+         tail:\tmovs r0, #42\n\tmovs r7, #1\n\tsvc #0\n\
+         \t.section .text.fill,\"ax\"\n\t.space 0x1400000\n",
+    );
+    t.write(
+        "a8s.ld",
+        "SECTIONS { . = 0x10000; .text : { *(.text.a) *(.text.b) *(.text.fill) } }\n",
+    );
+    t.tool("as", &["a8s.s", "-o", "a8s.o"]);
+    t.bald_ok(&[
+        "--no-fork",
+        "-static",
+        "-e",
+        "_start",
+        "-T",
+        "a8s.ld",
+        "-o",
+        "a8s",
+        "a8s.o",
+    ]);
+    let start = t.symbol("a8s", "_start").unwrap() & !1;
+    let code = t.view("objdump", &["-d"], "a8s");
+    let site = (code.lines())
+        .find(|line| {
+            line.trim_start()
+                .starts_with(&format!("{:x}:", start + 0xffe))
+        })
+        .unwrap();
+    assert!(!site.contains(&format!("{:x}", start + 0x800)), "{site}");
+    // `tail` keeps its own code: `movs r0, #42`.
+    let tail = t.symbol("a8s", "tail").unwrap() & !1;
+    let first = (code.lines())
+        .find(|line| line.trim_start().starts_with(&format!("{tail:x}:")))
+        .unwrap();
+    assert!(first.contains("202a"), "{first}");
+    assert_eq!(t.run("a8s", &[]).1, Some(42));
+}
+
 #[test]
 fn conditional_thumb_branches_to_preemptible_functions_use_the_plt() {
     let Some(t) = setup() else {

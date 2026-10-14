@@ -105,6 +105,9 @@ struct Group {
     sites: Vec<Site>,
     gap: u64,
     bytes: u64,
+    /// The group at the end of its output section, appended to it; any
+    /// other sits between two input sections.
+    end: bool,
 }
 
 /// Every site found so far and where its stub goes.
@@ -234,6 +237,7 @@ impl Patches {
                     sites: here.iter().map(|&(.., site)| site).collect(),
                     gap,
                     bytes: size,
+                    end: true,
                 });
                 continue;
             }
@@ -251,6 +255,7 @@ impl Patches {
                     sites: run.iter().map(|&(.., site)| site).collect(),
                     gap: 0,
                     bytes: bytes(run.len(), end),
+                    end: false,
                 });
             }
         }
@@ -265,7 +270,7 @@ impl Patches {
         }
         // (output, position, bytes), then per output its positions and the
         // shift after each.
-        let mut opened: Vec<(OutputSectionId, u64, u64)> = self
+        let mut opened: Vec<(OutputSectionId, u64, u64, bool)> = self
             .groups
             .iter()
             .map(|group| {
@@ -273,16 +278,23 @@ impl Patches {
                 let placement = bin.placements[file][section];
                 debug_assert_eq!(placement.out_sec.output_section(), Some(group.output));
                 let size = files[file].section_geometry(section).0;
-                (
-                    group.output,
-                    placement.offset + size + group.gap,
-                    group.bytes,
-                )
+                let position = placement.offset + size + group.gap;
+                // A script body makes room for a group between two input
+                // sections, or replaying it puts the second on the stubs.
+                let scripted =
+                    !group.end && bin.insert_in_script(group.output, position, group.bytes);
+                (group.output, position, group.bytes, scripted)
             })
             .collect();
-        opened.sort_unstable_by_key(|&(output, position, _)| (output.get(), position));
+        opened.sort_unstable_by_key(|&(output, position, ..)| (output.get(), position));
+        // The section's size, which the replay gives where it made room.
+        for &(output, _, bytes, scripted) in &opened {
+            if !scripted {
+                bin.outsecs.secs[output.index()].size += bytes;
+            }
+        }
         let mut sections: Vec<(OutputSectionId, Vec<u64>, Vec<u64>)> = Vec::new();
-        for (output, position, bytes) in opened {
+        for (output, position, bytes, _) in opened {
             if sections.last().is_none_or(|(last, ..)| *last != output) {
                 sections.push((output, Vec::new(), vec![0]));
             }
@@ -302,9 +314,6 @@ impl Patches {
                 placement.offset += shifts[positions.partition_point(|&p| p <= placement.offset)];
             }
         });
-        for (output, _, shifts) in &sections {
-            bin.outsecs.secs[output.index()].size += shifts.last().unwrap();
-        }
     }
 
     /// Final site and stub addresses, sorted by site.
