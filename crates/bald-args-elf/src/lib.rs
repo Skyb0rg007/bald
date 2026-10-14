@@ -957,4 +957,7 @@ pub struct ZFlags {
     /// `-z noreloc-overflow`: an x86-64 R_X86_64_32 a position-independent
     /// output cannot resolve becomes R_X86_64_RELATIVE, as GNU ld makes it.
     pub no_reloc_overflow: bool,
+    /// lld's `-z rela` (true) or `-z rel` (false): the dynamic relocation
+    /// format asked for, accepted where it is the target's own.
+    pub dynamic_rela: Option<bool>,
 }

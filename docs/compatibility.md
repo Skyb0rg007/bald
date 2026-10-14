@@ -855,8 +855,10 @@ their own sections below.
   abbreviations are not accepted. Otherwise, as
   getopt allows, short options take joined values (`-uSYM`, `-RPATH`,
   `-aarchive`). An unknown `-z` keyword warns and is ignored (lld's
-  `-z rel`, `-z nognustack` and
-  `-z dead-reloc-in-nonalloc=`, which change the output, are refused), and of
+  `-z nognustack` and `-z dead-reloc-in-nonalloc=`, which change the
+  output, are refused, and so are its `-z rel` and `-z rela` except where
+  they name the format bald writes: REL on i386 and ARM, RELA elsewhere;
+  ld.bfd ignores both with a warning), and of
   `-shared`, `-pie` and `-no-pie` the last given wins, both as in GNU ld
   (`-shared -no-pie` links a position-dependent executable). As there,
   `-shared` still makes unresolved symbols ignored when a later `-pie` or

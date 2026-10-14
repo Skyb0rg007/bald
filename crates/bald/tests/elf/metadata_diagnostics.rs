@@ -504,6 +504,19 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
         assert!(!out.status.success(), "-z {keyword}");
         assert_stderr_has(&out, "is not implemented");
     }
+    // ...except lld's dynamic relocation format where it is the one bald
+    // writes: -z rela on x86-64, -z rel on i386, as ld.lld writes them.
+    // The other is refused on i386 too, where ld.lld writes .rela.dyn.
+    let (_, out) = t2.link(&["-z", "rela", "--fatal-warnings"]);
+    assert_success(&out);
+    let mut t3 = TestDir::new();
+    t3.compile("r32.s", ".data\n.long foo\n", &["-m32"]);
+    let (lib, out) = t3.link(&["-m", "elf_i386", "-shared", "-z", "rel", "--fatal-warnings"]);
+    assert_success(&out);
+    assert!(readelf_stdout(&["-SW"], &lib).contains(".rel.dyn"));
+    let (_, out) = t3.link(&["-m", "elf_i386", "-shared", "-z", "rela"]);
+    assert!(!out.status.success());
+    assert_stderr_has(&out, "-z rela is not implemented for X86");
     // An executable, a PIE included, takes none of the flags that describe
     // a library being loaded, as GNU ld drops them.
     let flags = [

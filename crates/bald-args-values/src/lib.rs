@@ -457,10 +457,13 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         "execute-only" | "norelro-nonalloc" => {
             bail!("-z {kw} is not implemented")
         }
-        // lld's: REL rather than RELA dynamic relocations, no PT_GNU_STACK,
-        // and a chosen tombstone for dead debug references. Each changes the
-        // image.
-        "rel" | "nognustack" => bail!("-z {kw} is not implemented"),
+        // lld's dynamic relocation format: bald writes the target's own,
+        // which the link checks this against once the target is known.
+        "rel" => z.flags.dynamic_rela = Some(false),
+        "rela" => z.flags.dynamic_rela = Some(true),
+        // lld's: no PT_GNU_STACK, and a chosen tombstone for dead debug
+        // references. Each changes the image.
+        "nognustack" => bail!("-z {kw} is not implemented"),
         s if s.starts_with("dead-reloc-in-nonalloc=") => bail!("-z {s} is not implemented"),
         s if s.starts_with("common-page-size=") => {
             let v = parse_u64(&s["common-page-size=".len()..])
