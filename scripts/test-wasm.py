@@ -2113,7 +2113,7 @@ helper:
             pic = self.obj('memory_layout_pic', 'int value = 5; int result(void) { return value; }', *input_flags)
             for linker in (BINARY, LLD):
                 p = run(linker, mode, '--no-entry', '--initial-heap=1000', pic, '-o', self.dir/'layout.wasm', ok=False)
-                self.assertIn('initial heap must be 65536-byte aligned', p.stderr, (mode, linker))
+                self.assertIn('initial heap must be aligned to the page size (65536 bytes)', p.stderr, (mode, linker))
 
     def test_zero_global_base_is_the_default(self):
         # wasm-ld treats --global-base=0 as unset: data starts after the

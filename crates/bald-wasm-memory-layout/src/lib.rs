@@ -229,7 +229,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     let max_heap = max_bytes.saturating_sub(heap_base);
     ensure!(
         opts.initial_heap.is_multiple_of(page),
-        "initial heap must be {page}-byte aligned"
+        "initial heap must be aligned to the page size ({page} bytes)"
     );
     ensure!(
         opts.initial_heap <= max_heap,
@@ -241,7 +241,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     let initial = if let Some(bytes) = opts.initial_memory {
         ensure!(
             bytes.is_multiple_of(page),
-            "initial memory must be {page}-byte aligned"
+            "initial memory must be aligned to the page size ({page} bytes)"
         );
         ensure!(
             bytes >= memory_bytes,
@@ -271,7 +271,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
         let needed = initial.saturating_mul(page);
         ensure!(
             bytes.is_multiple_of(page),
-            "maximum memory must be {page}-byte aligned"
+            "maximum memory must be aligned to the page size ({page} bytes)"
         );
         ensure!(
             bytes >= needed,
