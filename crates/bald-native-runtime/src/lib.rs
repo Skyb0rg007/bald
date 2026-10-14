@@ -111,6 +111,12 @@ fn run(
         }
         Err(error) => return Err(error.into()),
     };
+    if invocation.program().is_some_and(names_ld_lld) {
+        parsed.elf.linking.ld_lld = true;
+        // The same arguments link differently under ld.lld: a cached link
+        // the other driver made is no match.
+        parsed.elf.dynamic.aux_hash ^= 0x6c64_2e6c_6c64;
+    }
     if !one_shot {
         // Only a one-shot process may fork or leave through a quick exit.
         parsed.common.fork = false;
@@ -132,7 +138,7 @@ fn run(
     }
     // GNU ld writes through an output's symbolic link; ld.lld and lld-link
     // replace the link.
-    let follow = !parsed.pe.lld_link && !invocation.program().is_some_and(names_ld_lld);
+    let follow = !parsed.pe.lld_link && !parsed.elf.linking.ld_lld;
     let redirect = bald_special_output::redirect(&mut parsed.common.output, follow)
         .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
     let worker_environment = bald_env::workers();

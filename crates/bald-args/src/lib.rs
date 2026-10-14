@@ -695,6 +695,7 @@ fn build_elf_args(
             z_flags: z.flags,
             just_symbols,
             allow_shlib_undefined,
+            ld_lld: false,
             retain_symbols,
             sysroot,
             export_dynamic,

@@ -315,7 +315,10 @@ their own sections below.
   `local:` one a library references). A library's reference to a
   definition `--exclude-libs` hides is an error unless
   `--allow-shlib-undefined` (as in lld; GNU ld refuses it either way); an
-  `--as-needed` library the link drops counts for neither.
+  `--as-needed` library the link drops counts for neither. Run as ld.lld,
+  bald exports what a dropped library defines or references too, as lld
+  does. For exports, a library on the line that a kept one names in
+  DT_NEEDED counts as kept, as in GNU ld.
 - Past 65,279 output sections, `-r` and final links alike use extended
   section numbering: a `.symtab` symbol in a higher section says
   SHN_XINDEX and `.symtab_shndx` holds its index; `.dynsym`, which has no

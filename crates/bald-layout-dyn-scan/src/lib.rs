@@ -19,6 +19,8 @@ use dispatch::scan_file;
 
 pub struct ScanPre {
     pub exports: Vec<GlobalId>,
+    /// Where `exports` turns to what only a shared library asked for.
+    pub library_exports: usize,
     pub export_node: bald_version_script::ExportNodes,
     pub explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
     pub preemptible: GlobalSet,
@@ -67,6 +69,9 @@ pub struct ScanPrepareOptions<'a> {
     /// `--allow-shlib-undefined`: an executable leaves what its shared
     /// libraries need to the loader.
     pub allow_shlib_undefined: bool,
+    /// Export what a dropped --as-needed library references too, as lld
+    /// does (see `drop_unneeded_exports`).
+    pub lld_exports: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -90,6 +95,7 @@ pub struct ScanOptions<'a> {
 /// flags to the live-section relocation walk once placements exist.
 pub struct ScanPrepare {
     exports: Vec<GlobalId>,
+    library_exports: usize,
     export_node: bald_version_script::ExportNodes,
     explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
     preemptible: GlobalSet,
@@ -197,6 +203,58 @@ pub fn check_excluded_references(
     Ok(())
 }
 
+/// The global an executable exports for `gidx`: a plain name `foo@@V`
+/// answers is only that definition's lookup alias, and the versioned global
+/// is the one to export.
+fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: GlobalId) -> GlobalId {
+    if let Definition::Section(r) = resolution.globals[gidx.index()].def
+        && files[r.file.index()].versioned_globals
+        && let Some(&canonical) = (r.sym.index())
+            .checked_sub(files[r.file.index()].first_global)
+            .and_then(|index| resolution.file_globals[r.file.index()].get(index))
+    {
+        return canonical;
+    }
+    gidx
+}
+
+/// GNU ld takes in an --as-needed library's symbols only once it knows the
+/// output depends on it, so an executable exports what the libraries it
+/// keeps (`kept_sonames`) define or reference, not what one it drops does;
+/// lld exports both. `exports[library_exports..]` are the exports only a
+/// library asked for.
+pub fn drop_unneeded_exports(
+    files: &[FileRef],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &Resolution,
+    opts: &ScanPrepareOptions<'_>,
+    used_dsos: &FxHashSet<DsoId>,
+    (exports, library_exports): (&mut Vec<GlobalId>, usize),
+    explicit_ver: &mut FxHashMap<GlobalId, (Vec<u8>, bool)>,
+) {
+    if opts.lld_exports || library_exports == exports.len() {
+        return;
+    }
+    let Some(kept) = bald_layout_dyn_common::kept_sonames(dsos, used_dsos) else {
+        return;
+    };
+    let wanted: FxHashSet<GlobalId> = (dsos.iter())
+        .filter(|dso| kept.contains(dso.soname.as_bytes()))
+        .flat_map(|dso| bald_dynamic::export_candidate_names(std::slice::from_ref(dso)))
+        .filter_map(|name| resolution.lookup_idx(name))
+        .map(|gidx| exported_spelling(files, resolution, gidx))
+        .collect();
+    let mut index = 0;
+    exports.retain(|gidx| {
+        index += 1;
+        let keep = index <= library_exports || wanted.contains(gidx);
+        if !keep {
+            explicit_ver.remove(gidx);
+        }
+        keep
+    });
+}
+
 pub fn scan_prepare(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -219,6 +277,7 @@ pub fn scan_prepare(
         script,
         gc_sections: _,
         allow_shlib_undefined: _,
+        lld_exports: _,
     } = opts;
     // A script's assignments define symbols as an object would, and ld
     // exports them alike: `g = 5;` in a shared library's script is in
@@ -453,6 +512,7 @@ pub fn scan_prepare(
         }
     }
 
+    let library_exports = exports.len();
     // Auto-exports for executables. A regular definition (section or
     // common) whose name a participating shared library also DEFINES or
     // REFERENCES must appear in the executable's dynsym even without
@@ -465,17 +525,8 @@ pub fn scan_prepare(
     // binding is unaffected — these names never enter `preemptible`.
     if !shared && !export_dynamic && !dsos.is_empty() {
         let mut seen: FxHashSet<GlobalId> = exports.iter().copied().collect();
-        let mut consider = |mut gidx: GlobalId| {
-            // A plain name `foo@@V` answers is only that definition's lookup
-            // alias: the versioned global is the one to export.
-            if let Definition::Section(r) = resolution.globals[gidx.index()].def
-                && files[r.file.index()].versioned_globals
-                && let Some(&canonical) = (r.sym.index())
-                    .checked_sub(files[r.file.index()].first_global)
-                    .and_then(|index| resolution.file_globals[r.file.index()].get(index))
-            {
-                gidx = canonical;
-            }
+        let mut consider = |gidx: GlobalId| {
+            let gidx = exported_spelling(files, resolution, gidx);
             if !seen.insert(gidx) {
                 return;
             }
@@ -651,6 +702,7 @@ pub fn scan_prepare(
     });
     Ok(ScanPrepare {
         exports,
+        library_exports,
         export_node,
         explicit_ver,
         preemptible,
@@ -673,6 +725,7 @@ pub fn scan_pre(
     let pic = opts.pie || opts.prepare.shared;
     let ScanPrepare {
         exports,
+        library_exports,
         export_node,
         explicit_ver,
         preemptible,
@@ -758,6 +811,7 @@ pub fn scan_pre(
 
     Ok(ScanPre {
         exports,
+        library_exports,
         export_node,
         explicit_ver,
         preemptible,

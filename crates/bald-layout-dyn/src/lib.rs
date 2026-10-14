@@ -227,9 +227,10 @@ pub fn build_dynamic_shape(
         relr_size_hint,
     );
     let DynamicInputs {
-        exports,
+        mut exports,
+        library_exports,
         export_node,
-        explicit_ver,
+        mut explicit_ver,
         preemptible,
         mut global_flags,
         got,
@@ -265,6 +266,15 @@ pub fn build_dynamic_shape(
             &opts.scan.prepare,
             &selection.used_dsos,
         )?;
+        bald_layout_dyn_scan::drop_unneeded_exports(
+            files,
+            dsos,
+            resolution,
+            &opts.scan.prepare,
+            &selection.used_dsos,
+            (&mut exports, library_exports),
+            &mut explicit_ver,
+        );
         let mut metadata =
             bald_layout_dyn_info::build_dyn_info(bald_layout_dyn_info::DynInfoRequest {
                 files,

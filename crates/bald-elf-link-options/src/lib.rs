@@ -476,6 +476,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         unresolved: args.elf.linking.unresolved,
         no_undefined: args.elf.linking.no_undefined,
         allow_shlib_undefined: args.elf.linking.allow_shlib_undefined,
+        lld_exports: args.elf.linking.ld_lld,
         soname: args.common.soname.as_deref(),
         export_dynamic: args.elf.linking.export_dynamic,
         rpath,

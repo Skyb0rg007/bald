@@ -11,6 +11,8 @@ use bald_resolve_types::Resolution;
 
 pub struct DynamicInputs {
     pub exports: Vec<GlobalId>,
+    /// Where `exports` turns to what only a shared library asked for.
+    pub library_exports: usize,
     pub export_node: bald_version_script::ExportNodes,
     pub explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
     pub preemptible: GlobalSet,
@@ -47,6 +49,7 @@ pub fn collect(
     };
     let ScanPre {
         exports,
+        library_exports,
         export_node,
         explicit_ver,
         preemptible,
@@ -107,6 +110,7 @@ pub fn collect(
 
     Ok(DynamicInputs {
         exports,
+        library_exports,
         export_node,
         explicit_ver,
         preemptible,
