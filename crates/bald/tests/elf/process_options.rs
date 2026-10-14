@@ -405,6 +405,43 @@ fn symbolic_link_outputs_are_written_through() {
     assert_eq!(std::fs::read(&target).unwrap(), expected);
 }
 
+/// Run as ld.lld, bald replaces an output's symbolic link with the output,
+/// as ld.lld 18 does, a loop included; the GNU drivers write through it.
+#[test]
+fn ld_lld_replaces_a_symbolic_link_output() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        "void _start(void) { __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }",
+        &["-ffreestanding", "-fno-pic"],
+    );
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(BALD, &lld).unwrap();
+    std::fs::write(t.path("target.bin"), b"previous output").unwrap();
+    std::os::unix::fs::symlink("target.bin", t.path("link")).unwrap();
+    std::os::unix::fs::symlink("lb", t.path("la")).unwrap();
+    std::os::unix::fs::symlink("la", t.path("lb")).unwrap();
+    for name in ["link", "la"] {
+        let output = Command::new(&lld)
+            .arg("-o")
+            .arg(t.path(name))
+            .args(&t.objects)
+            .output()
+            .unwrap();
+        assert_success(&output);
+        let metadata = std::fs::symlink_metadata(t.path(name)).unwrap();
+        assert!(metadata.is_file(), "{name} is still a link");
+    }
+    assert_eq!(
+        std::fs::read(t.path("target.bin")).unwrap(),
+        b"previous output"
+    );
+}
+
 /// Symbolic links that never end are an error, as GNU ld's open reports
 /// them; bald stopped following and replaced the first link with the
 /// output. And `/dev/fd/3` is a link in `/proc` though its own directory is

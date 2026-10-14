@@ -223,7 +223,8 @@ their own sections below.
   over it; so is a path whose symbolic links pass through `/proc`
   (`/dev/stdout`, `/dev/fd/3`). An output that is a symbolic link to a
   regular file replaces the file it names and keeps the link, as GNU ld
-  writes through it; links that loop are an error, as in GNU ld. The
+  writes through it; links that loop are an error, as in GNU ld. Run as
+  ld.lld or lld-link, bald replaces the link with the output, as they do. The
   output keeps the name the command line gave it: a `--dependency-file`
   rule's target, a PE DLL's own name, and the relink cache's location.
 - An input named by path (on the command line, in a linker script, or by

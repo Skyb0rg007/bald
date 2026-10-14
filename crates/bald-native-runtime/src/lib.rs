@@ -130,7 +130,10 @@ fn run(
             1,
         ));
     }
-    let redirect = bald_special_output::redirect(&mut parsed.common.output)
+    // GNU ld writes through an output's symbolic link; ld.lld and lld-link
+    // replace the link.
+    let follow = !parsed.pe.lld_link && !invocation.program().is_some_and(names_ld_lld);
+    let redirect = bald_special_output::redirect(&mut parsed.common.output, follow)
         .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
     let worker_environment = bald_env::workers();
     if worker_environment.invalid() {
