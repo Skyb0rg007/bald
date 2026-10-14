@@ -27,6 +27,7 @@ pub struct Input<'ctx, 'a> {
     pub synthetic_global_ids: &'ctx hashbrown::HashMap<String, u32>,
     pub emit_memory_init: bool,
     pub init_memory_id: u32,
+    pub init_flag: u64,
     pub emit_global_relocs: bool,
     pub global_relocs_id: u32,
     pub emit_data_relocs: bool,
@@ -64,6 +65,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         synthetic_global_ids,
         emit_memory_init,
         init_memory_id,
+        init_flag,
         emit_global_relocs,
         global_relocs_id,
         emit_data_relocs,
@@ -211,6 +213,20 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     if emit_global_relocs && opts.export_all {
         export_rows.push(("__wasm_apply_global_relocs".into(), 0, global_relocs_id));
     }
+    let start_id = global_relocs_id + 1;
+    if emit_memory_init && emit_global_relocs && opts.export_all {
+        export_rows.push(("__wasm_start".into(), 0, start_id));
+    }
+    if emit_memory_init && opts.export_all {
+        export_rows.push(("__wasm_init_memory".into(), 0, init_memory_id));
+        if opts.shared_memory {
+            let id = global_imports.len() as u32 + globals.len() as u32;
+            let mut init = Vec::new();
+            pointer(&mut init, init_flag, memory64);
+            globals.push((u32::from(pointer_type), init));
+            export_rows.push(("__wasm_init_memory_flag".into(), 3, id));
+        }
+    }
     // As in wasm-ld, output exports its constructors only when asked: as
     // the entry (a shared library's default), or by name. Code calling
     // __wasm_call_ctors (a reactor's _initialize) does not export it.
@@ -291,10 +307,11 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         uint(p, i);
     }
     section(output, 7, p);
-    let start = if emit_memory_init {
-        Some(init_memory_id)
-    } else {
-        emit_global_relocs.then_some(global_relocs_id)
+    let start = match (emit_memory_init, emit_global_relocs) {
+        (true, true) => Some(start_id),
+        (true, false) => Some(init_memory_id),
+        (false, true) => Some(global_relocs_id),
+        (false, false) => None,
     };
     if let Some(start) = start {
         p.clear();

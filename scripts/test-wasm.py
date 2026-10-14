@@ -953,6 +953,63 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             self.assertEqual(segments[0], segments[1], pic)
             self.assertEqual(len(segments[0]), len([name for name in names if not name.startswith('c_')]), pic)
 
+    def test_memory_initialization_functions_match_wasm_ld(self):
+        # wasm-ld creates __wasm_init_memory, and with shared memory
+        # __wasm_init_memory_flag, only when some segment needs passive
+        # initialization: any data, BSS or TLS in shared memory, BSS in
+        # imported memory. With __wasm_apply_global_relocs too, __wasm_start
+        # calls both. --export-all exports them.
+        def summary(path):
+            exports, start, imported = [], None, 0
+            for kind, payload in wasm_sections(path.read_bytes()):
+                count, pos = read_leb(payload, 0)
+                if kind == 2:
+                    for _ in range(count):
+                        import_kind, pos = skip_import(payload, pos)
+                        imported += import_kind == 0
+                elif kind == 7:
+                    for _ in range(count):
+                        length, pos = read_leb(payload, pos)
+                        name, export = payload[pos:pos + length].decode(), payload[pos + length]
+                        index, pos = read_leb(payload, pos + length + 1)
+                        exports.append((name, export, index))
+                elif kind == 8:
+                    start = count
+            # The start function, by its export name when it has one.
+            names = {index: name for name, kind, index in exports if kind == 0}
+            return sorted(name for name, _, _ in exports), names.get(start, start is not None)
+        sources = {'none': 'int get(void){return 42;}', 'data': 'int value=41; int get(void){return ++value;}',
+                   'bss': 'int zeros[4]; int get(void){return zeros[1]+42;}',
+                   'tls': '_Thread_local int t=42; int get(void){return t;}',
+                   'tbss': '_Thread_local int t; int get(void){return t+42;}',
+                   'got': 'int value=42; int *address(void){return &value;} int get(void){return *address();}',
+                   'nogot': 'extern int other; int *address(void){return &other;} int get(void){return 42;}'}
+        shared = ['--shared-memory', '--max-memory=1048576']
+        for key, source in sources.items():
+            pic = key in ('got', 'nogot')
+            obj = self.obj('init_' + key, source, '-matomics', '-mbulk-memory',
+                           *(['-fPIC', '-fvisibility=default'] if pic else []))
+            modes = [['--pie', '--export-all', '--export=get', *shared, *(['--allow-undefined'] if key == 'nogot' else [])]] \
+                if pic else [['--export-all', *shared], ['--export-all', '--import-memory', *shared],
+                             ['--export-all', '--import-memory'], ['--export=get', *shared]]
+            for mode in modes:
+                outs = [self.link([obj], *mode, linker=linker) for linker in (BINARY, LLD)]
+                self.assertEqual(summary(outs[0]), summary(outs[1]), (key, mode))
+                self.assertEqual(data_layout(outs[0])[0], data_layout(outs[1])[0], (key, mode))
+                if '--shared-memory' not in mode or '--import-memory' not in mode:
+                    continue
+                # A second instance sharing the memory, as another thread
+                # would, finds it initialized, and sets up its own TLS.
+                for out in outs:
+                    self.assertEqual(json.loads(run(NODE, '-e', f'''
+const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));
+const memory=new WebAssembly.Memory({{initial:16,maximum:16,shared:true}});
+const first=new WebAssembly.Instance(m,{{env:{{memory}}}}).exports;
+const second=new WebAssembly.Instance(m,{{env:{{memory}}}}).exports;
+second.__wasm_init_tls(900000);
+console.log(JSON.stringify([first.get(),second.get()]));''', out).stdout),
+                        [42, 43] if key == 'data' else [42, 42], (key, mode, out))
+
     def test_export_all_exports_what_wasm_ld_defines(self):
         # --export-all exports what current wasm-ld defines: __wasm_call_ctors,
         # __dso_handle, __wasm_first_page_end and an immutable __tls_base
@@ -2239,7 +2296,8 @@ helper:
                 ['--experimental-pic','-pie','--shared-memory','--initial-heap=17179869184'],
             ]),
         ]:
-            obj=self.obj('memory_limits_'+str(wide),'int result(void){return 42;}',
+            # Data makes a 16 GiB initial heap too large, as in wasm-ld.
+            obj=self.obj('memory_limits_'+str(wide),'int value=42; int result(void){return value;}',
                 '-matomics','-mbulk-memory',*(['--target=wasm64','-fPIC'] if wide else []))
             for flags in variants:
                 for imported in [False,True]:

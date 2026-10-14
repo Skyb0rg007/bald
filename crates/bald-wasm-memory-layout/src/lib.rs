@@ -195,7 +195,9 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
             .checked_add(*size)
             .context("common allocation overflow")?;
     }
-    let init_flag = if opts.shared_memory {
+    // As in wasm-ld, shared memory has an initialization flag only when some
+    // data needs initializing.
+    let init_flag = if opts.shared_memory && !(data.is_empty() && commons.is_empty()) {
         memory_end = align(memory_end, 2)?;
         let flag = memory_end;
         memory_end = memory_end

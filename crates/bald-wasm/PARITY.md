@@ -79,10 +79,6 @@ release or loader works.
   reader and runtime results.
 - **Discarded-function debug relocations.** Retained relocations omit the
   tombstoned debug records of discarded functions.
-- **Shared-memory synthetics under `--export-all`.** wasm-ld 23 also exports
-  `__wasm_init_memory` and `__wasm_init_memory_flag`, and allocates the flag
-  and that function only when some segment needs passive initialization;
-  Bald always provides them with shared memory and does not export them.
 - **Archive member order.** Data and functions follow Bald's object order:
   the command-line objects, then archive members in the order they are
   extracted. wasm-ld instead places a member where it is extracted, after the

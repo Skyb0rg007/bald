@@ -265,7 +265,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     for _ in 0..(u32::from(emit_memory_init) + u32::from(emit_data_relocs)) {
         uint(&mut p, void_type);
     }
-    if emit_global_relocs {
+    for _ in 0..u32::from(emit_global_relocs) * (1 + u32::from(emit_memory_init)) {
         uint(&mut p, void_type);
     }
     section(&mut output, 3, &p);

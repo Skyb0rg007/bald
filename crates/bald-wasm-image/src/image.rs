@@ -228,6 +228,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         synthetic_global_ids: &synthetic_global_ids,
         emit_memory_init,
         init_memory_id,
+        init_flag,
         emit_global_relocs,
         global_relocs_id,
         emit_data_relocs,
@@ -277,8 +278,11 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     // strings and common symbols are appended separately and still need sorting.
     let mut pending_segments =
         crate::segments::Pending::new(strings.pools.is_empty() && commons.is_empty());
-    let zero_fill =
-        !opts.emit_relocs && (emit_memory_init || (!opts.pic() && opts.import_memory.is_none()));
+    let zeroed = !opts.pic() && opts.import_memory.is_none();
+    let zero_fill = !opts.emit_relocs && (emit_memory_init || zeroed);
+    // As in wasm-ld, imported unshared memory receives TLS zeros from its
+    // active segment; only BSS is cleared at startup.
+    let zero_fill_tls = zero_fill && (opts.shared_memory || zeroed);
     for &(oi, di) in &data {
         if objects[oi].data_strings[di] && strings.pool((oi, di)).is_some() {
             continue;
@@ -295,7 +299,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 Cow::Owned(patcher.patch(oi, d, Some(di), None, &code_offsets)?)
             },
             d.tls,
-            (name.starts_with(".bss") || d.tls) && zero_fill,
+            (name.starts_with(".bss") && zero_fill) || (d.tls && zero_fill_tls),
         ));
     }
     for &(address, size) in commons.values() {
@@ -402,7 +406,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         for (_, body) in wrappers {
             blob(&mut tail, &body);
         }
-        if opts.shared_memory {
+        if opts.shared_memory && emit_memory_init {
             blob(
                 &mut tail,
                 &crate::runtime::init_memory(
@@ -411,19 +415,13 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     &tls,
                     memory64,
                     opts.pic().then_some(0),
-                    emit_global_relocs.then_some(global_relocs_id),
                 ),
             );
         }
         if initialize_imported_bss && !opts.shared_memory {
             blob(
                 &mut tail,
-                &crate::runtime::init_bss(
-                    &segments,
-                    memory64,
-                    opts.pic().then_some(0),
-                    emit_global_relocs.then_some(global_relocs_id),
-                ),
+                &crate::runtime::init_bss(&segments, memory64, opts.pic().then_some(0)),
             );
         }
         if opts.pic() {
@@ -461,6 +459,14 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     &mut tail,
                     &crate::shared::apply_relocations(&initializers, &[], Some(0), memory64),
                 );
+                // As in wasm-ld, __wasm_start applies the global relocations,
+                // then initializes memory.
+                if emit_memory_init {
+                    blob(
+                        &mut tail,
+                        &crate::runtime::start(&[global_relocs_id, init_memory_id]),
+                    );
+                }
             }
         } else if emit_data_relocs {
             // Dynamic imports in non-PIC output: like wasm-ld, store the

@@ -70,7 +70,6 @@ pub fn init_memory(
     tls: &Tls<'_>,
     memory64: bool,
     memory_base: Option<u32>,
-    global_relocs: Option<u32>,
 ) -> Vec<u8> {
     let address = |body: &mut Vec<u8>, offset| address(body, memory_base, offset, memory64);
     let mut body = vec![0]; // no locals
@@ -118,7 +117,14 @@ pub fn init_memory(
             uint(&mut body, index);
         }
     }
-    if let Some(function) = global_relocs {
+    body.push(0x0b);
+    body
+}
+
+/// A start function calling each of `functions` in turn.
+pub fn start(functions: &[u32]) -> Vec<u8> {
+    let mut body = vec![0];
+    for &function in functions {
         body.push(0x10);
         uint(&mut body, function);
     }
@@ -152,24 +158,13 @@ pub fn init_tls(segments: &[Segment], tls: &Tls<'_>, memory64: bool) -> Vec<u8> 
 
 /// Imported, unshared memory may already contain data. Clear only omitted BSS
 /// ranges on every instantiation, after the engine applies active segments.
-pub fn init_bss(
-    segments: &[Segment],
-    memory64: bool,
-    memory_base: Option<u32>,
-    global_relocs: Option<u32>,
-) -> Vec<u8> {
+pub fn init_bss(segments: &[Segment], memory64: bool, memory_base: Option<u32>) -> Vec<u8> {
     let mut body = vec![0];
     for segment in segments.iter().filter(|s| s.index.is_none()) {
         address(&mut body, memory_base, segment.address, memory64);
         i32(&mut body, 0);
         ptr(&mut body, segment.size.into(), memory64);
         body.extend([0xfc, 11, 0]);
-    }
-    // This function owns the start section, so also initialize local GOT globals
-    // before the loader can call exports (including its allocation callbacks).
-    if let Some(function) = global_relocs {
-        body.push(0x10);
-        uint(&mut body, function);
     }
     body.push(0x0b);
     body

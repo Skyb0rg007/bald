@@ -169,10 +169,12 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         && (!commons.is_empty()
             || data.iter().any(|&(oi, di)| {
                 let d = &objects[oi].data[di];
-                (d.tls || objects[oi].data_names[di].starts_with(".bss"))
-                    && d.bytes.iter().all(|&b| b == 0)
+                objects[oi].data_names[di].starts_with(".bss") && d.bytes.iter().all(|&b| b == 0)
             }));
-    let emit_memory_init = opts.shared_memory || initialize_imported_bss;
+    // As in wasm-ld, shared memory initializes its data once, when there is
+    // any; imported memory clears its BSS.
+    let emit_memory_init =
+        (opts.shared_memory && !(data.is_empty() && commons.is_empty())) || initialize_imported_bss;
     let init_memory_id = ctors_id + u32::from(emit_ctors) + wrappers.len() as u32;
     // As in current wasm-ld, __wasm_apply_data_relocs exists only when it
     // applies a relocation: to PIC data (but TLS data under shared memory,
@@ -312,7 +314,9 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     }
     let table_ids = crate::values::TableIndices::new(&table_functions, opts.table_base);
     let emit_global_relocs = opts.pic() && local_got_count != 0;
-    let function_count = u32::from(emit_global_relocs)
+    // __wasm_start, after __wasm_apply_global_relocs, calls it and
+    // __wasm_init_memory when there are both.
+    let function_count = u32::from(emit_global_relocs) * (1 + u32::from(emit_memory_init))
         + u32::from(emit_data_relocs)
         + functions.len() as u32
         + u32::from(opts.shared_memory)
