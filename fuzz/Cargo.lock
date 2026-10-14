@@ -692,8 +692,11 @@ dependencies = [
 name = "bald-input-cache-io"
 version = "0.1.0"
 dependencies = [
+ "bald-input-cache-format",
  "bald-input-name",
+ "bald-output-digest",
  "libc",
+ "memmap2",
 ]
 
 [[package]]
@@ -1222,6 +1225,14 @@ dependencies = [
 [[package]]
 name = "bald-output-bytes"
 version = "0.1.0"
+
+[[package]]
+name = "bald-output-digest"
+version = "0.1.0"
+dependencies = [
+ "bald-x86-features",
+ "rayon",
+]
 
 [[package]]
 name = "bald-output-io"
