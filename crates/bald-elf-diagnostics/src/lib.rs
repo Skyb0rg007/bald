@@ -5,7 +5,7 @@ use bald_elf_driver_inputs::check_shlib_undefined;
 use bald_elf_reports::{MapLayout, render_map, report_symbol_uses};
 use bald_input_load::InputContext;
 use bald_input_types::FileRef;
-use bald_layout_dyn_common::needed_closure;
+use bald_layout_dyn_common::needed::{NeededLibraries, closure};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::MemoryRegionUsage;
@@ -78,7 +78,7 @@ pub struct PostLayoutChecks<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [SharedObject<'link>],
     /// What GNU ld loads for the DT_NEEDED of `dsos`.
-    pub needed: &'a bald_elf_needed::NeededLibraries<'link>,
+    pub needed: &'a NeededLibraries<'link>,
     pub resolution: &'a Resolution<'link>,
 }
 
@@ -289,10 +289,7 @@ fn check_shared_objects<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &Diagnostics,
     options: SharedObjectOptions<'_>,
-    (dsos, needed): (
-        &[SharedObject<'link>],
-        &bald_elf_needed::NeededLibraries<'link>,
-    ),
+    (dsos, needed): (&[SharedObject<'link>], &NeededLibraries<'link>),
     resolution: &Resolution<'link>,
     dynamic: Option<&DynInfo>,
 ) -> Result<()> {
@@ -314,15 +311,20 @@ fn check_shared_objects<'link>(
         .collect();
     // GNU ld keeps those and, transitively, what it loaded for them; it
     // warns of an entry one of those needs that it could not find.
-    let (retained, needed) = if options.ld_lld {
-        (retained, None)
+    let kept: Vec<&SharedObject<'link>> = if options.ld_lld {
+        (dsos.iter())
+            .filter(|dso| retained.contains(dso.soname.as_bytes()))
+            .collect()
     } else {
-        let libraries = &needed.libraries;
-        let kept = needed_closure(retained.into_iter(), dsos, libraries);
-        for text in needed.missing_warnings(&kept) {
+        let kept = closure(
+            dsos,
+            |index| retained.contains(dsos[index].soname.as_bytes()),
+            needed,
+        );
+        for text in kept.missing_warnings() {
             diagnostics.warn(format_args!("{text}"));
         }
-        (kept, Some(&libraries[..]))
+        kept.libraries(dsos, needed)
     };
     check_shlib_undefined(
         input_context,
@@ -333,9 +335,8 @@ fn check_shared_objects<'link>(
             link: options.rpath_link,
             runtime: options.rpath,
         },
-        (dsos, needed),
+        (dsos, &kept, options.ld_lld),
         resolution,
-        &retained,
         options.gc_sections,
         options.warn,
     )

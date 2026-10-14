@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-needed = { path = "../bald-elf-needed" }
+bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-gc-pre = { path = "../bald-gc-pre" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }

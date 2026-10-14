@@ -9,6 +9,7 @@ rustc-hash.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }
 bald-dynamic = { path = "../bald-dynamic" }
+bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-control = { path = "../bald-layout-control" }
 bald-script-sections = { path = "../bald-script-sections" }

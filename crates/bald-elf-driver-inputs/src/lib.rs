@@ -109,23 +109,23 @@ pub struct DsoSearchPaths<'a> {
 /// set difference: glibc references the dynamic loader's private symbols,
 /// and one library commonly leans on another it names itself. Following the
 /// chain is what keeps the check from reporting things that are perfectly
-/// resolvable. GNU ld loaded that chain before the link (`needed`, with
-/// `retained` the sonames of every library it keeps): those libraries are
-/// checked too, and what none of them defines is reported, found or not.
-/// Run as ld.lld (`needed` is None), the chain is walked here only when the
-/// check runs, and an unavailable dependency excuses the rest. Under `warn`
-/// (`--warn-unresolved-symbols`) what is missing is reported as warnings.
-#[allow(clippy::too_many_arguments)]
+/// resolvable. GNU ld loaded that chain before the link: `kept` holds the
+/// libraries it keeps, on the line or loaded for DT_NEEDED, which are
+/// checked, and what none of them defines is reported, found or not. Run
+/// as ld.lld (`lld`), `kept` holds those on the line, the chain is walked
+/// here only when the check runs, and an unavailable dependency excuses
+/// the rest. Under `warn` (`--warn-unresolved-symbols`) what is missing is
+/// reported as warnings.
 pub fn check_shlib_undefined<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     paths: DsoSearchPaths<'_>,
-    (dsos, needed): (
+    (dsos, kept, lld): (
         &[bald_dynamic::SharedObject<'link>],
-        Option<&[bald_dynamic::SharedObject<'link>]>,
+        &[&bald_dynamic::SharedObject<'link>],
+        bool,
     ),
     resolution: &resolve::Resolution<'link>,
-    retained: &rustc_hash::FxHashSet<&[u8]>,
     gc_sections: bool,
     warn: bool,
 ) -> Result<()> {
@@ -139,14 +139,10 @@ pub fn check_shlib_undefined<'link>(
     let interpreter_soname = Path::new(dynamic_linker)
         .file_name()
         .map(|name| name.as_encoded_bytes());
-    // Provider eligibility is constant throughout this audit. Compute it once
-    // rather than hashing each SONAME again for every undefined symbol.
-    let providers: Vec<_> = (dsos.iter().chain(needed.unwrap_or_default()))
-        .filter(|dso| {
-            retained.contains(dso.soname.as_bytes())
-                || interpreter_soname == Some(dso.soname.as_bytes())
-        })
-        .collect();
+    let interpreter = (dsos.iter())
+        .filter(|dso| interpreter_soname == Some(dso.soname.as_bytes()))
+        .filter(|dso| !kept.iter().any(|kept| std::ptr::eq(*kept, *dso)));
+    let providers: Vec<_> = kept.iter().copied().chain(interpreter).collect();
 
     // What is still unaccounted for after the cheap answers: a name another
     // library on the line defines, or one this link defines itself. Almost
@@ -175,10 +171,7 @@ pub fn check_shlib_undefined<'link>(
         }) || providers.iter().any(|d| d.defs.contains_key(name))
     };
     let mut open: Vec<(&'link [u8], &str)> = Vec::new();
-    for dso in dsos.iter().chain(needed.unwrap_or_default()) {
-        if !retained.contains(dso.soname.as_bytes()) {
-            continue;
-        }
+    for dso in kept {
         for &name in &dso.strong_undefs {
             if naked_undefs.contains(name) {
                 continue;
@@ -188,7 +181,7 @@ pub fn check_shlib_undefined<'link>(
             }
         }
     }
-    if open.is_empty() || needed.is_some() {
+    if open.is_empty() || !lld {
         return report_shlib_undefined(diagnostics, open, warn);
     }
 
@@ -211,8 +204,9 @@ pub fn check_shlib_undefined<'link>(
             .iter()
             .map(|path| input_context.system_path(Path::new(path))),
     );
-    let mut seen: rustc_hash::FxHashSet<Vec<u8>> =
-        retained.iter().map(|name| name.to_vec()).collect();
+    let mut seen: rustc_hash::FxHashSet<Vec<u8>> = (kept.iter())
+        .map(|dso| dso.soname.as_bytes().to_vec())
+        .collect();
     if let Some(name) = interpreter_soname {
         seen.insert(name.to_vec());
     }
@@ -242,10 +236,8 @@ pub fn check_shlib_undefined<'link>(
             queue.push((name.to_vec(), search.clone(), from.to_string()));
         }
     };
-    for dso in dsos {
-        if retained.contains(dso.soname.as_bytes()) {
-            enqueue(&mut queue, dso, &dso.name);
-        }
+    for dso in kept {
+        enqueue(&mut queue, dso, &dso.name);
     }
     while let Some((name, search, from)) = queue.pop() {
         if open.is_empty() {

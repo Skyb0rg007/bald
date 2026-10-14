@@ -12,7 +12,6 @@ bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
-bald-elf-needed = { path = "../bald-elf-needed" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-input-types = { path = "../bald-input-types" }

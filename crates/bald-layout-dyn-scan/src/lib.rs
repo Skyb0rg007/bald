@@ -73,7 +73,7 @@ pub struct ScanPrepareOptions<'a> {
     /// does (see `drop_unneeded_exports`).
     pub lld_exports: bool,
     /// The libraries GNU ld loads for the DT_NEEDED of those on the line.
-    pub needed: &'a [bald_dynamic::SharedObject<'a>],
+    pub needed: &'a bald_layout_dyn_common::needed::NeededLibraries<'a>,
 }
 
 #[derive(Clone, Copy)]
@@ -169,7 +169,8 @@ pub fn check_excluded_references(
     for dso in kept {
         for reference in &dso.refs {
             if reference.kind != bald_dynamic::DsoRefKind::Strong
-                || (dsos.iter().chain(needed)).any(|other| other.defs.contains_key(reference.name))
+                || (dsos.iter().chain(&needed.libraries))
+                    .any(|other| other.defs.contains_key(reference.name))
             {
                 continue;
             }
@@ -222,7 +223,7 @@ fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: GlobalId)
 
 /// GNU ld takes in an --as-needed library's symbols only once it knows the
 /// output depends on it, so an executable exports what the libraries it
-/// keeps (`kept_sonames`, with those loaded for DT_NEEDED) define or
+/// keeps (`kept_by_selection`, with those loaded for DT_NEEDED) define or
 /// reference, not what one it drops does; lld exports both. `exports[library_exports..]` are the exports only a
 /// library asked for.
 pub fn drop_unneeded_exports(
@@ -237,11 +238,12 @@ pub fn drop_unneeded_exports(
     if opts.lld_exports || library_exports == exports.len() {
         return;
     }
-    let Some(kept) = bald_layout_dyn_common::kept_sonames(dsos, used_dsos, opts.needed) else {
+    let needed = opts.needed;
+    let Some(kept) = bald_layout_dyn_common::needed::kept_by_selection(dsos, used_dsos, needed)
+    else {
         return;
     };
-    let wanted: FxHashSet<GlobalId> = (dsos.iter().chain(opts.needed))
-        .filter(|dso| kept.contains(dso.soname.as_bytes()))
+    let wanted: FxHashSet<GlobalId> = (kept.libraries(dsos, needed).into_iter())
         .flat_map(|dso| bald_dynamic::export_candidate_names(std::slice::from_ref(dso), &[]))
         .filter_map(|name| resolution.lookup_idx(name))
         .map(|gidx| exported_spelling(files, resolution, gidx))
@@ -574,7 +576,7 @@ pub fn scan_prepare(
         // them all in parallel, then admit the hits serially in DSO order,
         // which is the export order.
         // `--gc-sections` may have probed the same list already.
-        let names = bald_dynamic::export_candidate_names(dsos, needed);
+        let names = bald_dynamic::export_candidate_names(dsos, &needed.libraries);
         let found: Vec<Option<GlobalId>> = if resolution.dso_name_globals.len() == names.len() {
             resolution.dso_name_globals.clone()
         } else {

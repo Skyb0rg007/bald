@@ -332,8 +332,13 @@ their own sections below.
   needing library's DT_RUNPATH (else DT_RPATH) with `$ORIGIN` and `$LIB`
   expanded, the directories `/etc/ld.so.conf` lists, then a Debian-style
   GNU ld's default directories under the sysroot; `-L` directories are not
-  searched. Like GNU ld it first passes over a library that needs no libc
-  or another version of a library on the line. Such a library never binds
+  searched. An entry with a `/` names the file: an absolute one is opened
+  as written, a relative one under each directory. Like GNU ld it first
+  passes over a library that needs no libc or another version of a
+  library on the line, and looks for an entry once, for the first library
+  the link keeps that needs it: what a dropped `--as-needed` library needs
+  is neither looked for nor loaded, and does not stop a kept library's
+  own search from finding another file. Such a library never binds
   the link's own references, extracts no archive member and gets no
   DT_NEEDED entry; an executable exports what it references, and
   `--no-allow-shlib-undefined` and `--exclude-libs` see its references

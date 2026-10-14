@@ -878,7 +878,6 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-driver-inputs",
- "bald-elf-needed",
  "bald-elf-reports",
  "bald-elf-types",
  "bald-input-load",
@@ -964,10 +963,10 @@ name = "bald-elf-driver-state"
 version = "0.1.0"
 dependencies = [
  "bald-dynamic",
- "bald-elf-needed",
  "bald-gc-pre",
  "bald-input-types",
  "bald-layout-bin-merge-scan",
+ "bald-layout-dyn-common",
  "bald-link-lto",
  "bald-lto",
  "bald-output-io",
@@ -1124,6 +1123,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
+ "bald-layout-dyn-common",
  "bald-layout-options",
  "bald-symbol-pattern",
  "rustc-hash",
@@ -1170,6 +1170,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-elf32",
  "bald-input-load",
+ "bald-layout-dyn-common",
  "rustc-hash",
 ]
 
@@ -3094,6 +3095,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-types",
  "bald-layout-control",
+ "bald-layout-dyn-common",
  "bald-script-sections",
  "bald-symbol-pattern",
  "bald-version-script",

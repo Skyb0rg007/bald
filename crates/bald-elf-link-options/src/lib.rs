@@ -18,7 +18,7 @@ pub struct LinkOptionsInputs<'a> {
     pub files: &'a [FileRef<'a>],
     pub dsos: &'a [SharedObject<'a>],
     /// The libraries loaded for the DT_NEEDED of `dsos` (GNU ld).
-    pub needed: &'a [SharedObject<'a>],
+    pub needed: &'a bald_layout_dyn_common::needed::NeededLibraries<'a>,
     pub file_indices: &'a [usize],
     pub dso_indices: &'a [usize],
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,

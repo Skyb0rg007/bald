@@ -16,33 +16,10 @@ use bald_args_elf::LinkArgs;
 use bald_dynamic::SharedObject;
 use bald_elf_types::Arch;
 use bald_input_load::{InputContext, mmap_input};
-use rustc_hash::{FxHashMap, FxHashSet};
+use bald_layout_dyn_common::needed::{Found, NeededLibraries};
+use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
 use std::path::Path;
-
-#[derive(Default)]
-pub struct NeededLibraries<'link> {
-    /// In the order GNU ld loads them. Each one's `soname` is the name it
-    /// was found under, as GNU ld records it.
-    pub libraries: Vec<SharedObject<'link>>,
-    /// DT_NEEDED entries found nowhere: the name, and the soname and path
-    /// of the library that needs it. GNU ld warns of one only when it keeps
-    /// that library, which is known once the output's dependencies are.
-    pub missing: Vec<(String, String, String)>,
-}
-
-impl NeededLibraries<'_> {
-    /// GNU ld's warning for each entry a library in `kept` needs and the
-    /// search did not find.
-    pub fn missing_warnings(&self, kept: &FxHashSet<&[u8]>) -> Vec<String> {
-        (self.missing.iter())
-            .filter(|(_, by_soname, _)| kept.contains(by_soname.as_bytes()))
-            .map(|(name, _, by)| {
-                format!("{name}, needed by {by}, not found (try using -rpath or -rpath-link)")
-            })
-            .collect()
-    }
-}
 
 /// Where a DT_NEEDED entry came from: a library on the line or one loaded.
 #[derive(Clone, Copy)]
@@ -57,6 +34,16 @@ enum Probe<'link> {
     Unusable,
     /// Usable, but passed over in the first pass (see `compatible`).
     Deferred(Box<SharedObject<'link>>),
+    /// Loaded as `libraries[index]`; `compatible` says whether the first
+    /// pass takes it.
+    Loaded(usize, bool),
+}
+
+/// A library the search found: a new one, or one loaded already, which
+/// GNU ld recognizes as the same file and does not load again.
+enum Hit<'link> {
+    New(Box<SharedObject<'link>>, bool),
+    Loaded(usize),
 }
 
 struct Search<'s, 'link> {
@@ -124,42 +111,79 @@ pub fn load<'link>(
         probes: FxHashMap::default(),
         dirs: FxHashMap::default(),
     };
-    let mut out = NeededLibraries::default();
+    // GNU ld looks for an entry once, for the first library it keeps that
+    // needs it. Which --as-needed library it keeps is known only later, so
+    // with one on the line each library needing an entry has it looked
+    // for, once per place the search depends on: the library's directory
+    // ($ORIGIN) and DT_RUNPATH. `closure` then walks only what GNU ld does.
+    let speculative = dsos.iter().any(|dso| dso.as_needed);
+    let mut out = NeededLibraries {
+        speculative,
+        ..NeededLibraries::default()
+    };
+    let mut line_found: Vec<Vec<Found>> = dsos
+        .iter()
+        .map(|dso| Vec::with_capacity(dso.needed.len()))
+        .collect();
     let mut queue: VecDeque<(&'link [u8], By)> = (dsos.iter().enumerate())
         .flat_map(|(index, dso)| dso.needed.iter().map(move |&name| (name, By::Line(index))))
         .collect();
-    let mut seen: FxHashSet<&[u8]> = FxHashSet::default();
+    let mut seen: FxHashMap<(&[u8], String), Found> = FxHashMap::default();
     while let Some((name, by)) = queue.pop_front() {
-        // An entry already handled, or one a library on the line answers
-        // to (by soname, or by the name it was given), is not looked for.
-        if !seen.insert(name)
-            || (dsos.iter()).any(|dso| dso.soname.as_bytes() == name || dso.name.as_bytes() == name)
-        {
-            continue;
-        }
-        let name = String::from_utf8_lossy(name).into_owned();
         let parent = match by {
             By::Line(index) => dsos[index],
             By::Loaded(index) => &out.libraries[index],
         };
-        if input_context.verbose() {
-            eprintln!("bald: {name} needed by {}", parent.name);
-        }
         let runpath: Vec<String> = (parent.runpath.iter())
             .map(|entry| String::from_utf8_lossy(entry).into_owned())
             .collect();
-        let (by_name, by_soname) = (parent.name.clone(), parent.soname.clone());
-        match search.find(&name, &by_name, &runpath.join(":"))? {
-            Some(library) => {
-                if input_context.verbose() {
-                    eprintln!("bald: found {name} at {}", library.name);
-                }
-                let index = out.libraries.len();
-                queue.extend(library.needed.iter().map(|&next| (next, By::Loaded(index))));
-                out.libraries.push(library);
+        let runpath = runpath.join(":");
+        let place = if speculative {
+            let dir = parent.name.rsplit_once('/').map_or("", |(dir, _)| dir);
+            format!("{dir}\0{runpath}")
+        } else {
+            String::new()
+        };
+        let found = match seen.get(&(name, place.clone())) {
+            Some(&found) => found,
+            // One a library on the line answers to (by soname, or by the
+            // name it was given) is not looked for.
+            None if (dsos.iter())
+                .any(|dso| dso.soname.as_bytes() == name || dso.name.as_bytes() == name) =>
+            {
+                Found::Line
             }
-            None => out.missing.push((name, by_soname, by_name)),
+            None => {
+                let text = String::from_utf8_lossy(name).into_owned();
+                if input_context.verbose() {
+                    eprintln!("bald: {text} needed by {}", parent.name);
+                }
+                match search.find(&text, &parent.name, &runpath)? {
+                    Some(Hit::Loaded(index)) => Found::Loaded(index),
+                    Some(Hit::New(library, compatible)) => {
+                        if input_context.verbose() {
+                            eprintln!("bald: found {text} at {}", library.name);
+                        }
+                        let index = out.libraries.len();
+                        (search.probes)
+                            .insert(library.name.clone(), Probe::Loaded(index, compatible));
+                        queue.extend(library.needed.iter().map(|&next| (next, By::Loaded(index))));
+                        out.loaded.push(Vec::with_capacity(library.needed.len()));
+                        out.libraries.push(*library);
+                        Found::Loaded(index)
+                    }
+                    None => Found::Missing,
+                }
+            }
+        };
+        seen.insert((name, place), found);
+        match by {
+            By::Line(index) => line_found[index].push(found),
+            By::Loaded(index) => out.loaded[index].push(found),
         }
+    }
+    for (dso, found) in dsos.iter().zip(line_found) {
+        out.line.insert(dso.name.clone(), found);
     }
     Ok(out)
 }
@@ -168,7 +192,7 @@ impl<'link> Search<'_, 'link> {
     /// GNU ld's search for one entry: twice, the first time passing over a
     /// library that looks built against other versions of the libraries on
     /// the line.
-    fn find(&mut self, name: &str, by: &str, runpath: &str) -> Result<Option<SharedObject<'link>>> {
+    fn find(&mut self, name: &str, by: &str, runpath: &str) -> Result<Option<Hit<'link>>> {
         for force in [false, true] {
             let mut lists = vec![self.rpath_link.clone(), self.rpath.clone()];
             lists.extend(self.environment.iter().cloned());
@@ -204,7 +228,7 @@ impl<'link> Search<'_, 'link> {
         name: &str,
         by: &str,
         force: bool,
-    ) -> Result<Option<SharedObject<'link>>> {
+    ) -> Result<Option<Hit<'link>>> {
         if name.starts_with('/') {
             return self.try_in("", name, force);
         }
@@ -238,19 +262,19 @@ impl<'link> Search<'_, 'link> {
 
     /// `ldelf_try_needed`: a shared library for the output's target, which
     /// the first pass takes only if `compatible`.
-    fn try_in(
-        &mut self,
-        dir: &str,
-        file: &str,
-        force: bool,
-    ) -> Result<Option<SharedObject<'link>>> {
+    fn try_in(&mut self, dir: &str, file: &str, force: bool) -> Result<Option<Hit<'link>>> {
         match self.probes.remove(file) {
             Some(Probe::Unusable) => {
                 self.probes.insert(file.to_string(), Probe::Unusable);
                 return Ok(None);
             }
+            Some(Probe::Loaded(index, compatible)) => {
+                self.probes
+                    .insert(file.to_string(), Probe::Loaded(index, compatible));
+                return Ok((force || compatible).then_some(Hit::Loaded(index)));
+            }
             Some(Probe::Deferred(library)) if force => {
-                return Ok(Some(self.accept(*library, file)));
+                return Ok(Some(Hit::New(self.accept(library, file), false)));
             }
             Some(deferred) => {
                 self.probes.insert(file.to_string(), deferred);
@@ -292,21 +316,29 @@ impl<'link> Search<'_, 'link> {
         if (library.e_machine, library.elf32, library.big_endian) != self.target {
             return Ok(self.unusable(file));
         }
-        if !force && !self.compatible(&library) {
+        let compatible = self.compatible(&library);
+        if !force && !compatible {
             self.probes
                 .insert(file.to_string(), Probe::Deferred(Box::new(library)));
             return Ok(None);
         }
-        Ok(Some(self.accept(library, file)))
+        Ok(Some(Hit::New(
+            self.accept(Box::new(library), file),
+            compatible,
+        )))
     }
 
-    fn unusable(&mut self, file: &str) -> Option<SharedObject<'link>> {
+    fn unusable(&mut self, file: &str) -> Option<Hit<'link>> {
         self.probes.insert(file.to_string(), Probe::Unusable);
         None
     }
 
     /// GNU ld names a library it loads for DT_NEEDED by the file it found.
-    fn accept(&self, mut library: SharedObject<'link>, file: &str) -> SharedObject<'link> {
+    fn accept(
+        &self,
+        mut library: Box<SharedObject<'link>>,
+        file: &str,
+    ) -> Box<SharedObject<'link>> {
         library.soname = file.rsplit('/').next().unwrap_or(file).to_string();
         library
     }

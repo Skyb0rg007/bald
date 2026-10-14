@@ -621,3 +621,101 @@ fn an_explicit_no_allow_shlib_undefined_checks_a_shared_output() {
         );
     }
 }
+
+/// A DT_NEEDED entry with a slash names the file itself: an absolute one
+/// is opened as it is, a relative one under each search directory. The
+/// library it finds (here without a SONAME) is the one the entry names,
+/// so its definitions answer liba.so's reference and the program exports
+/// the cb it calls.
+#[test]
+fn a_needed_entry_naming_a_path_is_kept() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    library(&t, "sub", "l", LIBL, &[]);
+    let absolute = t.path("sub/libl.so").display().to_string();
+    library(&t, "abs", "a", LIBA, &[absolute.as_str()]);
+    library(&t, "rel", "a", LIBA, &["sub/libl.so"]);
+    std::fs::write(t.path("main.c"), MAIN).unwrap();
+    for linker in gnu_linkers() {
+        let out = link(&t, linker, &["main.c", "-o", "out", "-Labs", "-la"], &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        assert!(exported(&t.path("out")).contains(&"cb".to_string()));
+        let ran = run_with_library_path(&t.path("out"), t.path("abs"));
+        assert_eq!(ran.status.code(), Some(42), "{linker:?}: {}", stderr(&ran));
+        let args = ["main.c", "-o", "out", "-Lrel", "-la", "-Wl,-rpath-link,."];
+        let out = link(&t, linker, &args, &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        assert!(exported(&t.path("out")).contains(&"cb".to_string()));
+    }
+}
+
+/// GNU ld looks for the entries of a library it keeps, not those of an
+/// --as-needed one it drops: libx.so, which nothing uses, needs libl.so
+/// too, but liba.so's DT_RUNPATH decides which libl.so is loaded, and
+/// whether libx.so's own DT_RUNPATH finds another one or none does not
+/// matter.
+#[test]
+fn a_dropped_librarys_entries_do_not_decide_a_kept_ones() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    for variant in ["a", "d"] {
+        let source = format!(
+            "extern int cb_{variant}(void);\nint lfun(void) {{ return cb_{variant}(); }}\n"
+        );
+        library(&t, &format!("var_{variant}"), "l", &source, &[]);
+    }
+    let xfun = "extern int lfun(void);\nint xfun(void) { return lfun(); }\n";
+    library(
+        &t,
+        "x",
+        "x",
+        xfun,
+        &["-Lvar_a", "-ll", "-Wl,-rpath,$ORIGIN/../var_a"],
+    );
+    library(&t, "y", "x", xfun, &["-Lvar_a", "-ll"]);
+    library(
+        &t,
+        "a",
+        "a",
+        LIBA,
+        &["-Lvar_a", "-ll", "-Wl,-rpath,$ORIGIN/../var_d"],
+    );
+    std::fs::write(
+        t.path("main.c"),
+        "extern int afun(void);\n\
+         int cb_a(void) { return 1; } int cb_d(void) { return 4; }\n\
+         int main(void) { return afun(); }\n",
+    )
+    .unwrap();
+    for linker in gnu_linkers() {
+        for dropped in ["-Lx", "-Ly"] {
+            let args = [
+                "main.c",
+                "-o",
+                "out",
+                "-Wl,--as-needed",
+                dropped,
+                "-lx",
+                "-La",
+                "-la",
+            ];
+            let out = link(&t, linker, &args, &[]);
+            assert!(
+                out.status.success(),
+                "{linker:?} {dropped}: {}",
+                stderr(&out)
+            );
+            let callbacks: Vec<String> = exported(&t.path("out"))
+                .into_iter()
+                .filter(|name| name.starts_with("cb_"))
+                .collect();
+            assert_eq!(callbacks, ["cb_d"], "{linker:?} {dropped}");
+            let ran = run_with_library_path(&t.path("out"), t.path("a"));
+            assert_eq!(ran.status.code(), Some(4), "{linker:?}: {}", stderr(&ran));
+        }
+    }
+}
