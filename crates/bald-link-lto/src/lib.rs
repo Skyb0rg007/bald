@@ -110,6 +110,9 @@ pub struct LibraryOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct RunOptions<'a> {
+    /// Refuses IR the plugin must not compile, given the inputs and which
+    /// lazy ones are extracted (`None`: none was selected).
+    pub check_targets: fn(&[RawInput<'_>], Option<&[bool]>) -> Result<()>,
     pub plugin: PluginOptions<'a>,
     pub symbols: SymbolOptions<'a>,
     pub libraries: LibraryOptions<'a>,
@@ -641,6 +644,7 @@ pub fn run<'link: 'options, 'options>(
         options.symbols.undefined,
         options.symbols.wrap,
     )?;
+    (options.check_targets)(&raw, archive_live.as_deref())?;
     // Expansion already classified LTO candidates (bitcode / .gnu.lto_*
     // objects), so detecting IR is a variant check, not a byte scan.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();

@@ -52,7 +52,6 @@ pub fn prepare_link_expanded<'link>(
             }),
         );
         lto_roots.extend(extract_only.iter().cloned());
-        check_bitcode_targets(&raw)?;
         let has_dsos = raw
             .iter()
             .any(|unit| matches!(unit, input_types::RawInput::Dso(_)));
@@ -60,6 +59,7 @@ pub fn prepare_link_expanded<'link>(
             input_context,
             raw,
             lto::RunOptions {
+                check_targets: check_bitcode_targets,
                 plugin: lto::PluginOptions {
                     path: args.elf.linking.plugin.as_deref(),
                     arguments: &args.elf.linking.plugin_opts,
@@ -183,7 +183,7 @@ pub fn prepare_link_expanded<'link>(
 /// targets, and code generated for another one only fails once parsed. The
 /// link's target is its first object's, else its first shared library's,
 /// else the first bitcode's.
-fn check_bitcode_targets(raw: &[input_types::RawInput<'_>]) -> Result<()> {
+fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]>) -> Result<()> {
     use input_types::RawInput;
     let mut target = raw.iter().find_map(|unit| match unit {
         RawInput::Object(object) => Some((
@@ -196,11 +196,14 @@ fn check_bitcode_targets(raw: &[input_types::RawInput<'_>]) -> Result<()> {
         )),
         _ => None,
     });
-    for unit in raw {
+    for (index, unit) in raw.iter().enumerate() {
         let RawInput::Lto(unit) = unit else {
             continue;
         };
-        let Some(triple) = (!unit.lazy)
+        // A lazy unit (an archive member, or --start-lib's) is compiled
+        // only once extracted, and only then checked, as ld.lld checks it.
+        let extracted = live.is_some_and(|live| live.get(index) == Some(&true));
+        let Some(triple) = (!unit.lazy || extracted)
             .then(|| bald_llvm_irsymtab::target_triple(unit.data))
             .flatten()
         else {

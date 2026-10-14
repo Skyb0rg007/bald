@@ -1076,7 +1076,8 @@ plugin to compile it is an error.
   (as clang passes) or when bald runs as `ld.lld`, as in ld.lld.
 - Bitcode for another target than the link's (its first object's or shared
   library's, else its first bitcode's) is refused before anything is
-  compiled, as ld.lld refuses it.
+  compiled, as ld.lld refuses it; an archive member's or `--start-lib`'s
+  once it is extracted (ld.lld refuses it unextracted too, ld.bfd never).
 
 **GCC compiler processes.** GCC's LTO runs its whole-program and LTRANS
 stages as compiler processes the plugin starts through `lto-wrapper`. Bald
