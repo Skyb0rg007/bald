@@ -33,6 +33,22 @@ class ReferenceLldTests(unittest.TestCase):
         result = subprocess.run([path, '--version'], cwd=elsewhere, capture_output=True, text=True)
         self.assertTrue(result.stdout.startswith('LLD 23'), result)
 
+    def test_a_relative_override_is_under_the_workspace_root(self):
+        # Deeper than the workspace root, so the path names nothing from here.
+        cwd = self.root.joinpath(*self.module.ROOT.parts[1:], 'cwd')
+        cwd.mkdir(parents=True)
+        os.chdir(cwd)
+        relative = os.path.relpath(self.lld, self.module.ROOT)
+        with mock.patch.dict(os.environ, {'BALD_REFERENCE_LLD': relative}):
+            self.assertEqual(self.module.rust_lld(), self.lld.resolve())
+
+    def test_a_missing_rustc_is_a_clear_error(self):
+        env = {'BALD_REFERENCE_LLD': '', 'RUSTC': str(self.root / 'no-rustc')}
+        with mock.patch.dict(os.environ, env):
+            with self.assertRaises(SystemExit) as raised:
+                self.module.rust_lld()
+        self.assertIn('BALD_REFERENCE_LLD', str(raised.exception))
+
 
 if __name__ == '__main__':
     unittest.main()
