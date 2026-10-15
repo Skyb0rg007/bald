@@ -229,6 +229,10 @@ pub struct State {
     /// to a weak external's default. A strong reference makes GNU ld pull
     /// an archive member that defines one, whose definition then wins.
     pub weak_defaults: Vec<u128>,
+    /// The entry point's name when the full link (of a DLL, whose entry is
+    /// optional) found it undefined: a patch that defines it links in
+    /// full, since the image's header would have to point at it.
+    pub missing_entry: Option<u128>,
     /// Sorted: (name key, object, bits) for the names whose own
     /// `/ALTERNATENAME` decides, as lld-link applies them, whether another
     /// alias to them applies, and the names of each archive member defining
@@ -589,6 +593,10 @@ impl State {
         for key in &self.weak_defaults {
             fixed.extend_from_slice(&key.to_le_bytes());
         }
+        put(&mut fixed, usize::from(self.missing_entry.is_some()));
+        if let Some(key) = self.missing_entry {
+            fixed.extend_from_slice(&key.to_le_bytes());
+        }
         put(&mut fixed, self.chain_names.len());
         for (key, object, bits) in &self.chain_names {
             fixed.extend_from_slice(&key.to_le_bytes());
@@ -750,6 +758,10 @@ impl State {
         let weak_defaults = (0..fixed.count(16)?)
             .map(|_| Some(u128::from_le_bytes(fixed.array::<16>()?)))
             .collect::<Option<_>>()?;
+        let missing_entry = match fixed.flag()? {
+            true => Some(u128::from_le_bytes(fixed.array::<16>()?)),
+            false => None,
+        };
         let mut chain_names = Vec::new();
         for _ in 0..fixed.count(21)? {
             let key = u128::from_le_bytes(fixed.array::<16>()?);
@@ -931,6 +943,7 @@ impl State {
             stand_ins,
             kept_aliases,
             weak_defaults,
+            missing_entry,
             chain_names,
             exporters,
             guid_imports,

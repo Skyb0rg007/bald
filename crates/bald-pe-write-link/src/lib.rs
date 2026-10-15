@@ -436,11 +436,13 @@ fn link_output<'a>(
     let image_writer = image_writer
         .filter(|(_, maximum)| file.len() <= *maximum)
         .map(|(writer, _)| writer);
-    // A patch that defines a missing entry would leave the entry point at
-    // its fallback: record no re-placing state, so the relink is in full.
+    // A patch that defines an executable's missing entry would leave the
+    // entry point at its fallback: record no re-placing state, so the
+    // relink is in full. A DLL's entry is optional (none under /NOENTRY);
+    // a patch that defines a missing one links in full (`missing_entry`).
     let record = opts.incremental
         && opts.incremental_record
-        && entry_definition.is_some()
+        && (entry_definition.is_some() || opts.dll)
         && !opts.icf.enabled()
         && !opts.fixed
         && !(opts.call_graph_profile_sort

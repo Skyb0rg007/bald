@@ -232,6 +232,18 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
             ));
         }
     }
+    if let Some(entry) = state.missing_entry
+        && (object.symbols.iter()).any(|s| {
+            s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                && s.section_number > 0
+                && key(object.symbol_name(s)) == entry
+        })
+    {
+        return Err(format!(
+            "{} defines the entry point the image lacks",
+            object.name
+        ));
+    }
     // A COMDAT kept by comparing contents might now select another copy.
     if roles.iter().any(|role| {
         matches!(role, Some(Comdat::Leader { selection, .. })

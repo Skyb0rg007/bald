@@ -636,3 +636,63 @@ fn gnu_style_strong_references_to_weak_defaults_link_in_full() {
     let app = fs::read(t.path("app.exe")).unwrap();
     assert!(app == fs::read(t.path("fresh.exe")).unwrap());
 }
+
+/// A DLL's entry point is optional: an edit of a DLL without one, under
+/// /NOENTRY or with its entry symbol undefined, is patched, and only an
+/// edit that defines the missing entry links in full, which points the
+/// header at it as GNU ld does.
+#[test]
+fn dlls_without_an_entry_point_are_patched() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let run = |args: &[&str], objects: &[PathBuf]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--stats"])
+            .args(args)
+            .args(objects)
+            .env_remove("BALD_CACHE")
+            .output()
+            .unwrap();
+        assert_ok(&out);
+        out
+    };
+    let out = t.path("noentry.dll");
+    let link = |a: &[PathBuf]| {
+        let out = format!("/out:{}", out.display());
+        let args = ["/dll", "/noentry", "/incremental", "/export:g"];
+        run(&[&args[..], &["/nodefaultlib", &out]].concat(), a)
+    };
+    let a = vec![cc(&t, "a.c", "int g(int x){return x+1;}")];
+    link(&a);
+    cc(&t, "a.c", "int g(int x){return x+2;}");
+    assert_patched(&link(&a), "/noentry");
+    let mingw = |src: &str| {
+        fs::write(t.path("m.c"), src).unwrap();
+        assert_ok(
+            &Command::new("clang")
+                .args(["--target=x86_64-w64-mingw32", "-O1", "-c", "-o"])
+                .arg(t.path("m.o"))
+                .arg(t.path("m.c"))
+                .output()
+                .unwrap(),
+        );
+        vec![t.path("m.o")]
+    };
+    let dll = t.path("gnu.dll");
+    let gnu = |m: &[PathBuf]| {
+        let dll = dll.to_str().unwrap();
+        let args = ["-m", "i386pep", "--shared", "--incremental", "-o", dll];
+        run(&[&args[..], &["-e", "DllMainCRTStartup"]].concat(), m)
+    };
+    gnu(&mingw("int g(int x){return x+1;}"));
+    assert_patched(&gnu(&mingw("int g(int x){return x+2;}")), "missing entry");
+    let m = mingw(
+        "int g(int x){return x+2;}\
+         int DllMainCRTStartup(void*a,unsigned b,void*c){return 1;}",
+    );
+    assert_full(&gnu(&m), "defined entry", "entry point the image lacks");
+    let headers = readobj(&["--file-headers"], &dll);
+    assert!(!headers.contains("AddressOfEntryPoint: 0x0\n"), "{headers}");
+}

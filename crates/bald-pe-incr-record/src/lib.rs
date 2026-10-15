@@ -305,6 +305,9 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         in_patch: Default::default(),
         kept_aliases: kept_aliases(inputs),
         weak_defaults,
+        missing_entry: (!inputs.entry.is_empty()
+            && !inputs.definitions.contains_key(inputs.entry.as_bytes()))
+        .then(|| name_key(inputs.entry.as_bytes())),
         chain_names: chain_names(inputs),
         exporters: exporters(inputs, &refs),
         // As `codeview_guid_and_digests` mixes them.
