@@ -2033,6 +2033,26 @@ fn gnu_style_duplicate_exports_merge_as_gnu_ld_merges_them() {
     );
 }
 
+/// GNU ld's export list also keys on the `== name` an export lists (none
+/// sorting first), and a name's entries merge into the first: `f1 == zz`
+/// beside a plain `f1` lists `f1`, and of `f2 == b` and `f2 == a` the table
+/// lists `a`. Bald kept the first written.
+#[test]
+fn gnu_style_duplicate_exports_keep_the_first_listed_name() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let definition = "EXPORTS\n f1 == zz\n f1\n f2 == b\n f2 == a\n";
+    let Some([bald, ld]) = definition_exports(&t, "gnu_listed_names", definition, true) else {
+        eprintln!("skipping: x86_64-w64-mingw32-ld unavailable");
+        return;
+    };
+    assert_eq!(ld.as_deref(), Some(&["f1@1", "a@2"].map(str::to_owned)[..]));
+    assert_eq!(bald, ld);
+}
+
 /// lld-link's `-lldmingw` (as lld's MinGW driver passes it) is no `-l`:
 /// it selects MinGW semantics, under which a DLL without exports exports
 /// every symbol and a reference to DLL data is auto-imported.
