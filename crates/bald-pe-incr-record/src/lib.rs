@@ -137,6 +137,9 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         (start as u32, count)
     };
     let used = |name: &[u8]| used_by(name, false);
+    // A local import's pointer (`State::local_imports`).
+    let local_import =
+        |name: &[u8], def: &Def| name.starts_with(b"__imp_") && def.source().is_none();
     let member = |def: &Def| {
         (def.source_object())
             .is_some_and(|o| inputs.objects.get(o).is_some_and(|o| o.name.ends_with(')')))
@@ -149,7 +152,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
             (
                 name_key(name),
                 Resolved::Defined { rva: def.rva, out },
-                used_by(name, member(def)),
+                used_by(name, member(def) || local_import(name, def)),
             )
         })
         .collect();

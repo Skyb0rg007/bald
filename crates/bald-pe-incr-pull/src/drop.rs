@@ -117,9 +117,15 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
         }
     };
     // An import nothing refers to any more: a full link would not import
-    // it (nor make its thunk).
+    // it (nor make its thunk, or a local import's pointer).
+    let local = |key: u128| {
+        (state.local_imports)
+            .binary_search(&(key, u32::MAX))
+            .is_ok()
+    };
     if keys.iter().any(|&key| {
-        matches!(state.resolve_key(key), Some(Resolved::Address(_))) && unreferenced(key)
+        (matches!(state.resolve_key(key), Some(Resolved::Address(_))) || local(key))
+            && unreferenced(key)
     }) {
         return Some("an import would no longer be referenced".into());
     }

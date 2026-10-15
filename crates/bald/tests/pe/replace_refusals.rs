@@ -876,3 +876,30 @@ fn relinks_print_the_full_links_warnings() {
     assert_eq!(warns(&out), 0, "dropped reference: {}", stderr(&out));
     assert_eq!(warns(&link(&t, &inputs)), 0, "null link after the drop");
 }
+
+/// lld-link makes a local import's pointer only while something imports
+/// the symbol: a patch that drops the last such reference links in full,
+/// rather than keep the pointer.
+#[test]
+fn local_imports_left_unreferenced_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(
+        &t,
+        "m.c",
+        "int val=42;int f(int);int entry(void){return f(1);}",
+    );
+    let a = cc(
+        &t,
+        "a.c",
+        "__declspec(dllimport) extern int val;int f(int x){return val+x;}",
+    );
+    let inputs: [&Path; 2] = [&main, &a];
+    link(&t, &inputs);
+    cc(&t, "a.c", "extern int val;int f(int x){return val+x+3;}");
+    assert_full(&link(&t, &inputs), "dropped", "import would no longer");
+    let app = fs::read(t.path("app.exe")).unwrap();
+    assert!(app == fs::read(scratch(&t, &inputs, &[])).unwrap());
+}
