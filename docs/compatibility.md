@@ -1012,11 +1012,14 @@ their own sections below.
 - **`--reproduce=FILE`** writes a tar of every file read (archives, shared
   libraries, scripts, `-l` results) with a `response.txt`; `bald @response.txt`
   in the unpacked directory reproduces the link byte for byte. Written for
-  failed links too.
+  failed links too. As in ld.lld 23, an ELF link's response file starts
+  with `--chroot .`, so absolute paths read during the link (a GROUP in
+  libc.so) find their copies in the tar, and `-o`, `-Map`, `--why-extract`
+  and `--print-archive-stats` keep only their file names.
 - **`--repro`** (mold) writes the same archive to `<output>.repro.tar` with
   members under `<output>.repro/`. The layout is lld's: response-file paths
-  point at the archived copies rather than using mold's `-C`/`--chroot`.
-  `--repro` and `--chroot` are omitted from the replayed command line.
+  point at the archived copies, and the link's own `--repro` and `--chroot`
+  are omitted from the replayed command line.
   `--reproduce=FILE` takes precedence.
 - **`--chroot DIR`** (`--chroot=DIR`, mold; not chroot(2)) resolves every
   absolute path the link opens under `DIR` after lexical cleaning (`..` stops

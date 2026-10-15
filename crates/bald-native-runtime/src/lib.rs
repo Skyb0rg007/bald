@@ -610,6 +610,7 @@ fn run(
                 timer.samples(),
                 done_fd,
                 redirect.as_ref(),
+                elf_input,
             );
             if let Err(error) = completion {
                 rollback_output_reporting(color, &output_transaction, redirect.as_ref());
@@ -685,6 +686,7 @@ fn run(
                 argv,
                 &dependencies,
                 timer.samples(),
+                elf_input,
             ) {
                 report_boundary_error(color, ErrorKind::Environment, side);
                 rollback_output_reporting(color, &report_transaction, None);
@@ -725,6 +727,7 @@ fn complete_link(
     phases: &[bald_timing::PhaseSample],
     done_fd: Option<i32>,
     redirect: Option<&bald_special_output::Redirect>,
+    elf: bool,
 ) -> bald_error::Result<()> {
     use bald_error::ResultExt as _;
 
@@ -737,6 +740,7 @@ fn complete_link(
         argv,
         dependencies,
         phases,
+        elf,
     )
     .with_kind(ErrorKind::Environment)?;
     // Written before the caller is released so the build sees it on completion.

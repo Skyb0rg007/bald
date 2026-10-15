@@ -82,7 +82,11 @@ fn stored_search_path(value: &str, base: &Base<'_>) -> String {
 
 /// Write a tar holding every file the link read and a response file that
 /// re-runs it. The layout matches lld because tooling and bug-report habits
-/// already assume that shape.
+/// already assume that shape. An `elf` link's response file is rewritten as
+/// ld.lld 23 rewrites it: it starts with `--chroot .`, so that absolute
+/// paths the link reads at run time (a GROUP in libc.so) find their copies
+/// in the tar, and the reports it writes (`-o`, `-Map`, `--why-extract`,
+/// `--print-archive-stats`) keep only their file names, written beside it.
 #[expect(
     clippy::too_many_arguments,
     reason = "the reproducer needs these independent inputs and streams dependencies without collecting them"
@@ -96,6 +100,7 @@ pub fn write(
     version: &str,
     output_transaction: &bald_output_io::OutputTransaction,
     chroot: Option<&Path>,
+    elf: bool,
     mut warn_unreadable: impl FnMut(&Path, &std::io::Error),
 ) -> Result<()> {
     let stem = path
@@ -130,6 +135,10 @@ pub fn write(
     // pointed at the copy in the tar. A `-L` directory is rewritten the same
     // way, so a `-l` still finds what the link found.
     let mut response = String::new();
+    if elf {
+        response.push_str("--chroot\n.\n");
+    }
+    let mut name_only = false;
     // The replay, `bald @response.txt`, reads the file with Windows quoting on
     // Windows or when it names an lld-link output, whatever --rsp-quoting the
     // original link chose.
@@ -146,7 +155,7 @@ pub fn write(
         }
         if skip_value {
             skip_value = false;
-            response.push_str(arg);
+            response.push_str(if name_only { file_name(arg) } else { arg });
             response.push('\n');
             continue;
         }
@@ -188,6 +197,7 @@ pub fn write(
         ];
         if KEEPS_ITS_VALUE.contains(arg) {
             skip_value = true;
+            name_only = elf && names_a_report(arg);
             response.push_str(arg);
             response.push('\n');
             continue;
@@ -215,7 +225,12 @@ pub fn write(
             skip_reproduce_value = true;
             continue;
         }
-        let out = if let Some((flag, value)) = arg.split_once('=')
+        let out = if elf
+            && let Some((flag, value)) = arg.split_once('=')
+            && names_a_report(flag)
+        {
+            format!("{flag}={}", file_name(value))
+        } else if let Some((flag, value)) = arg.split_once('=')
             && matches!(flag, "-rpath-link" | "--rpath-link")
         {
             format!("{flag}={}", stored_search_path(value, &base))
@@ -349,6 +364,27 @@ pub fn write(
     bald_output_io::write_artifact(path, &tar, output_transaction)
         .with_context(|| format!("cannot write --reproduce {}", path.display()))?;
     Ok(())
+}
+
+/// An option whose value is a file the link writes, which ld.lld's
+/// reproduction names without its directories: the replay's tar holds no
+/// empty directories to write into.
+fn names_a_report(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-o" | "--output"
+            | "-Map"
+            | "--Map"
+            | "--why-extract"
+            | "-why-extract"
+            | "--print-archive-stats"
+            | "-print-archive-stats"
+    )
+}
+
+/// `path` without its directories, as LLVM's `path::filename` gives it.
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// One ustar member. Names too long for the 100-byte field use the ustar

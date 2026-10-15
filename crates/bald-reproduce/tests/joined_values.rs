@@ -17,6 +17,7 @@ fn response(dir: &Path, read: &[&str], argv: &[&str]) -> Vec<String> {
         "test",
         &transaction,
         None,
+        false,
         |file, error| panic!("{}: {error}", file.display()),
     );
     std::env::set_current_dir(previous).unwrap();

@@ -139,7 +139,10 @@ fn repro_writes_a_reproducer_beside_the_output() {
         let replay = unpacked.join("prog.repro");
         let response = std::fs::read_to_string(replay.join("response.txt")).unwrap();
         assert!(!response.contains("repro\""), "{response}");
-        assert!(!response.contains("chroot"), "{response}");
+        // Only ld.lld's own `--chroot .`, at the start: the original root is
+        // not where the replay finds the files.
+        assert!(response.starts_with("\"--chroot\"\n\".\"\n"), "{response}");
+        assert!(!response.contains("--chroot="), "{response}");
         assert_success(&bald(&replay, &["@response.txt", "-o", "again"]));
         assert_eq!(
             std::fs::read(&output).unwrap(),
@@ -147,6 +150,84 @@ fn repro_writes_a_reproducer_beside_the_output() {
             "{args:?}: the replay is a different binary"
         );
     }
+}
+
+/// A reproduction replays from its tar alone, as ld.lld 23's does: its
+/// response file starts with `--chroot .`, so the absolute paths in a GROUP
+/// script (libc.so's) find their copies in the tar rather than the host's
+/// files, and `-Map` and `-o` keep only their file names. bald kept both
+/// absolute and left the GROUP's paths to the host.
+#[test]
+fn reproduce_replays_absolute_script_paths_from_the_tar() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let start = t.obj("start.s", START, &[]);
+    let bar = t.obj("bar.s", BAR, &[]);
+    let dir = std::fs::canonicalize(t.path("")).unwrap();
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::create_dir_all(dir.join("out")).unwrap();
+    output_ok(
+        Command::new("ar")
+            .arg("rcs")
+            .arg(dir.join("lib/libbar.a"))
+            .arg(&bar),
+        "ar",
+    );
+    let group = format!("GROUP({})\n", dir.join("lib/libbar.a").display());
+    std::fs::write(dir.join("libscript.so"), group).unwrap();
+    let map = format!("-Map={}", dir.join("out/prog.map").display());
+    let output = dir.join("out/prog");
+    let mut responses = Vec::new();
+    let reference = bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld);
+    for (name, linker) in [("bald", PathBuf::from(BALD)), ("lld", reference)] {
+        let tar = dir.join(format!("{name}.tar"));
+        let link = Command::new(linker)
+            .current_dir(&dir)
+            .arg(&start)
+            .args(["-L.", "-lscript", &map, "-o"])
+            .arg(&output)
+            .arg(format!("--reproduce={}", tar.display()))
+            .output()
+            .unwrap();
+        assert_success(&link);
+        std::fs::copy(&output, dir.join(format!("{name}.out"))).unwrap();
+        untar(&tar, &dir.join("unpacked"));
+        let text = std::fs::read_to_string(dir.join(format!("unpacked/{name}/response.txt")));
+        // One token per line, quoted by bald; lld writes an option and its
+        // value on one line.
+        let tokens: Vec<String> = (text.unwrap().split_whitespace())
+            .map(|token| {
+                token
+                    .trim_matches('"')
+                    .trim_start_matches("--Map")
+                    .to_owned()
+            })
+            .collect();
+        responses.push(tokens);
+    }
+    for tokens in &responses {
+        assert_eq!(tokens[..2], ["--chroot", "."], "{tokens:?}");
+        let o = tokens.iter().position(|token| token == "-o").unwrap();
+        assert_eq!(tokens[o + 1], "prog", "{tokens:?}");
+        assert!(
+            tokens
+                .iter()
+                .any(|token| token.trim_start_matches("-Map=") == "prog.map"),
+            "{tokens:?}"
+        );
+    }
+    // The replay reads the archive from the tar: the host's is gone.
+    std::fs::rename(dir.join("lib"), dir.join("moved")).unwrap();
+    let replay = dir.join("unpacked/bald");
+    assert_success(&bald(&replay, &["@response.txt"]));
+    assert_eq!(
+        std::fs::read(dir.join("bald.out")).unwrap(),
+        std::fs::read(replay.join("prog")).unwrap()
+    );
+    assert!(replay.join("prog.map").exists());
 }
 
 /// The replay `bald @response.txt` tokenizes in bald's default mode, so a

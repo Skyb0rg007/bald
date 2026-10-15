@@ -61,6 +61,7 @@ pub fn write_side_reports(
     argv: &[&str],
     dependencies: &[std::path::PathBuf],
     phases: &[bald_timing::PhaseSample],
+    elf: bool,
 ) -> AnyResult<()> {
     if let Some(path) = &args.common.time_trace {
         bald_timing::write_time_trace(
@@ -80,6 +81,7 @@ pub fn write_side_reports(
             env!("CARGO_PKG_VERSION"),
             output_transaction,
             args.common.chroot.as_deref(),
+            elf,
             |file, error| {
                 diagnostics.warn(format_args!(
                     "--reproduce: cannot read {}: {error}",
