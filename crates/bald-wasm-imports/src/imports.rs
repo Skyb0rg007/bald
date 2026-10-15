@@ -444,11 +444,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         || stubs.contains_key(s.name)
                         || s.flags & 0x40 != 0,
                 );
-                ensure!(
-                    !weak(s) || opts.pic(),
-                    "undefined weak function {} is unsupported",
-                    s.name
-                );
                 if opts.pic() && !called_directly().contains(r) {
                     address_only.insert(*r);
                     continue;
