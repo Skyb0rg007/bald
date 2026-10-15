@@ -217,6 +217,9 @@ fn run(
     } else {
         None
     };
+    if done_fd.is_some() {
+        bald_input_cache_io::output_digest::note_forked();
+    }
     let pre_fork_usage = done_fd.is_some().then_some(pre_fork_usage).flatten();
     let mut timer = Timer::new(
         parsed.common.stats,
