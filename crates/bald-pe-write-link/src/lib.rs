@@ -100,6 +100,7 @@ fn link_output<'a>(
     );
     let prepare_options = PrepareOptions {
         one_hop_alternates: opts.stdcall.msvc,
+        entry: &opts.entry,
         slotted: opts
             .incremental
             .then_some(opts.incremental_inputs.as_ref())

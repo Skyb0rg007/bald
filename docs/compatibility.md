@@ -1510,7 +1510,9 @@ ones, from COFF objects, import libraries and static archives.
   them in one pass in byte order of `from` (repeated only when a pass pulls
   an archive member), and only to a `to` that is by then defined, lazy, a
   COFF weak alias or an already applied alternate name: a chain `a=b`,
-  `b=c` leaves `a` undefined unless `b` is referenced and sorts first.
+  `b=c` leaves `a` undefined unless `b` is referenced (also as the entry
+  point or an export target) and sorts first. A name an import library
+  supplies counts as lazy, and no alternate name of it applies.
   GNU-style links, whose `--defsym` and stdcall fixups become such
   directives, follow chains (GNU ld itself ignores `-alternatename`). `/FAILIFMISMATCH:key=value` rejects
   ABI-incompatible live objects.

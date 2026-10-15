@@ -5,6 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
+use bald_coff_archive::ShortImport;
 use bald_coff_types::{
     IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_READ,
     IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED, SymbolId,
@@ -27,12 +28,24 @@ pub struct SymbolPlan<'a> {
     pub common_spans: Vec<(u64, u64)>,
 }
 
-/// `one_hop_alternates`: apply `/ALTERNATENAME` as lld-link does (see
+/// What lld-link's symbol table holds besides the objects' own symbols
+/// when it applies `/ALTERNATENAME` (see [`one_hop_alternate_names`]).
+#[derive(Clone, Copy)]
+pub struct OneHop<'r> {
+    /// Names lld-link adds as undefined references: the entry point and
+    /// the local export targets.
+    pub roots: &'r [&'r [u8]],
+    /// The selected import-library members, whose names an import library
+    /// holds as lazy symbols.
+    pub imports: &'r [ShortImport],
+}
+
+/// `one_hop`: apply `/ALTERNATENAME` as lld-link does (see
 /// [`one_hop_alternate_names`]) rather than following every chain.
 pub fn plan<'a>(
     objects: &'a [CoffObject<'a>],
     sections: &mut SectionPlan<'a>,
-    one_hop_alternates: bool,
+    one_hop: Option<OneHop<'_>>,
 ) -> Result<SymbolPlan<'a>> {
     let (mut defined, references_ctor_list, references_dtor_list) =
         collect_definitions(objects, &sections.placements);
@@ -63,12 +76,12 @@ pub fn plan<'a>(
         .flatten();
     let (common_place, common_out, common_spans) =
         allocate_commons(objects, sections, &mut defined)?;
-    if one_hop_alternates {
+    if let Some(one_hop) = one_hop {
         one_hop_alternate_names(
             objects,
             &mut directive_aliases,
-            &defined,
-            &coff_weak_by_source,
+            (&defined, &coff_weak_by_source),
+            one_hop,
         );
     }
     let alternate_by_source = directive_aliases.iter().copied().collect();
@@ -132,13 +145,32 @@ fn collect_definitions<'a>(
 /// `b=c` leaves `a` undefined unless `b` is referenced and sorts first, or
 /// applying `b=c` pulled `c` from an archive. Only a `to` that is itself an
 /// alias source tells this from following the chain; drop such pairs that
-/// lld-link would leave unapplied.
+/// lld-link would leave unapplied, and the pairs from a name an import
+/// library supplies.
 fn one_hop_alternate_names<'a>(
     objects: &'a [CoffObject<'a>],
     aliases: &mut Vec<(&'a [u8], &'a [u8])>,
-    defined: &NameMap<'a, ()>,
-    coff_weak: &FxHashMap<&'a [u8], &'a [u8]>,
+    (defined, coff_weak): (&NameMap<'a, ()>, &FxHashMap<&'a [u8], &'a [u8]>),
+    one_hop: OneHop<'_>,
 ) {
+    if aliases.is_empty() {
+        return;
+    }
+    // An import library's names are lazy symbols, like a member's: one
+    // that is referenced loads, and no alias of it applies.
+    // A data import defines only its `__imp_` name.
+    let imported: FxHashSet<Vec<u8>> = (one_hop.imports.iter())
+        .flat_map(|import| {
+            let name = import.name.as_bytes();
+            let code = import.import_type == bald_coff_archive::IMPORT_TYPE_CODE;
+            [
+                code.then(|| name.to_vec()),
+                Some([b"__imp_", name].concat()),
+            ]
+        })
+        .flatten()
+        .collect();
+    aliases.retain(|&(from, _)| !imported.contains(from));
     let sources: FxHashSet<&[u8]> = aliases.iter().map(|&(from, _)| from).collect();
     if !aliases.iter().any(|(_, to)| sources.contains(to)) {
         return;
@@ -162,7 +194,10 @@ fn one_hop_alternate_names<'a>(
         referenced.extend(object.directive_values(b"include"));
     }
     referenced.extend(coff_weak.values().copied());
-    let resolves = |name: &[u8]| defined.contains_key(name) || coff_weak.contains_key(name);
+    referenced.extend(one_hop.roots.iter().copied());
+    let resolves = |name: &[u8]| {
+        defined.contains_key(name) || coff_weak.contains_key(name) || imported.contains(name)
+    };
     let mut ordered = aliases.clone();
     ordered.sort_unstable();
     let mut applied: FxHashSet<&[u8]> = FxHashSet::default();

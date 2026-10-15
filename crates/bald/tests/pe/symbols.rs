@@ -443,6 +443,101 @@ int mainCRTStartup(void){ return chosen(); }
     }
 }
 
+/// An x64 COFF object assembled from `source`.
+fn assemble(t: &P, name: &str, source: &str) -> PathBuf {
+    let path = t.path(&format!("{name}.s"));
+    std::fs::write(&path, source).unwrap();
+    let object = t.path(&format!("{name}.obj"));
+    run(Command::new("llvm-mc")
+        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
+        .arg(&object)
+        .arg(&path));
+    object
+}
+
+/// Link `args` with Bald run as lld-link and with lld-link 23, and require
+/// the same outcome: both fail naming `error`, or both link the same
+/// `.text`.
+fn same_as_lld_link(t: &P, name: &str, args: &[std::ffi::OsString], error: Option<&str>) {
+    let mut texts = Vec::new();
+    for (tag, mut linker) in [
+        ("bald", bald_as_lld_link(t.dir.path())),
+        ("lld", reference_lld(Flavor::LldLink)),
+    ] {
+        let out = t.path(&format!("{name}_{tag}.dll"));
+        let linked = linker
+            .args(args)
+            .arg(format!("/out:{}", out.display()))
+            .output()
+            .unwrap();
+        match error {
+            Some(error) => assert!(
+                !linked.status.success() && stderr(&linked).contains(error),
+                "{name} {tag}: {}",
+                stderr(&linked)
+            ),
+            None => {
+                assert_ok(&linked);
+                texts.push(pe_section_bytes(&out, b".text"));
+            }
+        }
+    }
+    assert!(
+        texts.is_empty() || texts[0] == texts[1],
+        "{name}: .text differs"
+    );
+}
+
+/// lld-link 23 applies `/ALTERNATENAME:z=c` when `c` is by then more than a
+/// bare undefined name: an export or entry point already gave `c` its own
+/// alias `c=d`, or an import library holds `c` (whose own alias then never
+/// applies).
+#[test]
+fn alternatename_chains_through_exports_entries_and_import_libraries() {
+    if !tools() || !has("llvm-mc") || !has("llvm-dlltool") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let body = "  .text\n  .globl d\nd: ret\n  .globl f\nf: call z\n  ret\n";
+    let drectve = |extra: &str| {
+        format!(
+            "{body}  .section .drectve,\"yn\"\n  .ascii \" /alternatename:z=c /alternatename:c=d{extra}\"\n"
+        )
+    };
+    let exported = assemble(&t, "chain_export", &drectve(" /export:c"));
+    let plain = assemble(&t, "chain_plain", &drectve(""));
+    let direct = assemble(
+        &t,
+        "chain_direct",
+        "  .text\n  .globl d\nd: ret\n  .globl f\nf: call c\n  ret\n\
+         \x20 .section .drectve,\"yn\"\n  .ascii \" /alternatename:c=d\"\n",
+    );
+    let def = t.path("chain.def");
+    std::fs::write(&def, "LIBRARY foo.dll\nEXPORTS\n c\n").unwrap();
+    let library = t.path("chain_foo.lib");
+    run(Command::new("llvm-dlltool")
+        .args(["-m", "i386:x86-64", "-d"])
+        .arg(&def)
+        .arg("-l")
+        .arg(&library));
+    let dll = |inputs: &[&Path], extra: &[&str]| -> Vec<std::ffi::OsString> {
+        let flags = ["/dll", "/noentry", "/nodefaultlib", "/include:f"];
+        (flags.iter().chain(extra).map(Into::into))
+            .chain(inputs.iter().map(|path| path.as_os_str().to_owned()))
+            .collect()
+    };
+    same_as_lld_link(&t, "drectve_export", &dll(&[&exported], &[]), None);
+    same_as_lld_link(&t, "command_export", &dll(&[&plain], &["/export:c"]), None);
+    let mut entry = dll(&[&plain], &["/entry:c", "/subsystem:console"]);
+    entry.retain(|arg| arg != "/dll" && arg != "/noentry");
+    same_as_lld_link(&t, "entry", &entry, None);
+    let unreferenced = dll(&[&plain], &[]);
+    same_as_lld_link(&t, "unreferenced", &unreferenced, Some("undefined symbol"));
+    same_as_lld_link(&t, "import", &dll(&[&plain, &library], &[]), None);
+    same_as_lld_link(&t, "import_alias", &dll(&[&direct, &library], &[]), None);
+}
+
 /// Conflicting aliases are diagnosed while collecting directives, even when
 /// their source is unused.
 #[test]
