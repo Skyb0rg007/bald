@@ -720,6 +720,10 @@ pub const R_AARCH64_MOVW_UABS_G1_NC: u32 = 266;
 pub const R_AARCH64_MOVW_UABS_G2: u32 = 267;
 pub const R_AARCH64_MOVW_UABS_G2_NC: u32 = 268;
 pub const R_AARCH64_MOVW_UABS_G3: u32 = 269;
+// Signed absolute MOVW: a MOVZ for a non-negative value, a MOVN otherwise.
+pub const R_AARCH64_MOVW_SABS_G0: u32 = 270;
+pub const R_AARCH64_MOVW_SABS_G1: u32 = 271;
+pub const R_AARCH64_MOVW_SABS_G2: u32 = 272;
 /// `ldr` (literal): a 19-bit word offset from P, ±1 MB (`-mcmodel=tiny`).
 pub const R_AARCH64_LD_PREL_LO19: u32 = 273;
 pub const R_AARCH64_ADR_PREL_LO21: u32 = 274;
@@ -734,8 +738,18 @@ pub const R_AARCH64_CALL26: u32 = 283;
 pub const R_AARCH64_LDST16_ABS_LO12_NC: u32 = 284;
 pub const R_AARCH64_LDST32_ABS_LO12_NC: u32 = 285;
 pub const R_AARCH64_LDST64_ABS_LO12_NC: u32 = 286;
+// PC-relative MOVW (S + A - P), signed like MOVW_SABS.
+pub const R_AARCH64_MOVW_PREL_G0: u32 = 287;
+pub const R_AARCH64_MOVW_PREL_G0_NC: u32 = 288;
+pub const R_AARCH64_MOVW_PREL_G1: u32 = 289;
+pub const R_AARCH64_MOVW_PREL_G1_NC: u32 = 290;
+pub const R_AARCH64_MOVW_PREL_G2: u32 = 291;
+pub const R_AARCH64_MOVW_PREL_G2_NC: u32 = 292;
+pub const R_AARCH64_MOVW_PREL_G3: u32 = 293;
 pub const R_AARCH64_LDST128_ABS_LO12_NC: u32 = 299;
 // GOT-relative (position-independent code loads addresses from the GOT).
+/// `ldr` (literal) of a GOT slot (`-mcmodel=tiny -fpic`).
+pub const R_AARCH64_GOT_LD_PREL19: u32 = 309;
 pub const R_AARCH64_ADR_GOT_PAGE: u32 = 311;
 pub const R_AARCH64_LD64_GOT_LO12_NC: u32 = 312;
 /// GOT slot offset from the GOT's *page*, 15 bits, scaled by 8: the second
@@ -751,9 +765,39 @@ pub const R_AARCH64_TLSGD_ADR_PAGE21: u32 = 513;
 pub const R_AARCH64_TLSGD_ADD_LO12_NC: u32 = 514;
 pub const R_AARCH64_TLSGD_MOVW_G1: u32 = 515;
 pub const R_AARCH64_TLSGD_MOVW_G0_NC: u32 = 516;
-// TLS initial-exec: load the symbol's TP-relative offset from a GOT slot.
+// TLS local-dynamic: the module's tls_index pair (its offset 0) the same
+// ways, then each variable's offset in the block (DTPREL) in the forms
+// local-exec uses, numbered alike.
+pub const R_AARCH64_TLSLD_ADR_PREL21: u32 = 517;
+pub const R_AARCH64_TLSLD_ADR_PAGE21: u32 = 518;
+pub const R_AARCH64_TLSLD_ADD_LO12_NC: u32 = 519;
+pub const R_AARCH64_TLSLD_MOVW_G1: u32 = 520;
+pub const R_AARCH64_TLSLD_MOVW_G0_NC: u32 = 521;
+pub const R_AARCH64_TLSLD_MOVW_DTPREL_G2: u32 = 523;
+pub const R_AARCH64_TLSLD_MOVW_DTPREL_G1: u32 = 524;
+pub const R_AARCH64_TLSLD_MOVW_DTPREL_G1_NC: u32 = 525;
+pub const R_AARCH64_TLSLD_MOVW_DTPREL_G0: u32 = 526;
+pub const R_AARCH64_TLSLD_MOVW_DTPREL_G0_NC: u32 = 527;
+pub const R_AARCH64_TLSLD_ADD_DTPREL_HI12: u32 = 528;
+pub const R_AARCH64_TLSLD_ADD_DTPREL_LO12: u32 = 529;
+pub const R_AARCH64_TLSLD_ADD_DTPREL_LO12_NC: u32 = 530;
+pub const R_AARCH64_TLSLD_LDST8_DTPREL_LO12: u32 = 531;
+pub const R_AARCH64_TLSLD_LDST8_DTPREL_LO12_NC: u32 = 532;
+pub const R_AARCH64_TLSLD_LDST16_DTPREL_LO12: u32 = 533;
+pub const R_AARCH64_TLSLD_LDST16_DTPREL_LO12_NC: u32 = 534;
+pub const R_AARCH64_TLSLD_LDST32_DTPREL_LO12: u32 = 535;
+pub const R_AARCH64_TLSLD_LDST32_DTPREL_LO12_NC: u32 = 536;
+pub const R_AARCH64_TLSLD_LDST64_DTPREL_LO12: u32 = 537;
+pub const R_AARCH64_TLSLD_LDST64_DTPREL_LO12_NC: u32 = 538;
+pub const R_AARCH64_TLSLD_LDST128_DTPREL_LO12: u32 = 572;
+pub const R_AARCH64_TLSLD_LDST128_DTPREL_LO12_NC: u32 = 573;
+// TLS initial-exec: load the symbol's TP-relative offset from a GOT slot,
+// by adrp/ldr, by movz/movk off the GOT base, or by a literal `ldr`.
+pub const R_AARCH64_TLSIE_MOVW_GOTTPREL_G1: u32 = 539;
+pub const R_AARCH64_TLSIE_MOVW_GOTTPREL_G0_NC: u32 = 540;
 pub const R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21: u32 = 541;
 pub const R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC: u32 = 542;
+pub const R_AARCH64_TLSIE_LD_GOTTPREL_PREL19: u32 = 543;
 // TLS local-exec: the TP-relative offset is a link-time constant patched
 // directly into MOVZ/MOVK, ADD or load/store immediates.
 pub const R_AARCH64_TLSLE_MOVW_TPREL_G2: u32 = 544;

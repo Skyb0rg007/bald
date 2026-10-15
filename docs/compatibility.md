@@ -1891,7 +1891,7 @@ Static, `-fpic` and PIE executables; dynamic linking (PLT/GOT, JUMP_SLOT,
 GLOB_DAT, RELATIVE); shared objects; TLS variant 1 (LE, IE, and GD via
 TLSDESC or `-mtls-dialect=trad`'s `__tls_get_addr` call, kept in shared
 objects and relaxed to LE/IE in executables, where the rewritten call needs
-no `__tls_get_addr` definition, as in GNU ld); IFUNC
+no `__tls_get_addr` definition, as in GNU ld; LD likewise); IFUNC
 (`.iplt`, IRELATIVE); range-extension veneers for calls beyond ±128 MB in
 thunk islands distributed through `.text`, so `.text` size is unbounded.
 An island after a script's last input section goes before the section's
@@ -1899,6 +1899,20 @@ trailing commands (`. = ALIGN(8); _etext = .;`), as GNU ld places its
 stubs, so a trailing alignment absorbs it rather than the section growing
 past the script's end; the same holds for 32-bit ARM's thunks.
 
+- **Less common relocations**, as GNU ld carries them out: the literal
+  `ldr` of a GOT slot `-mcmodel=tiny` code uses (`GOT_LD_PREL19`, and
+  `TLSIE_LD_GOTTPREL_PREL19` for initial-exec), the large model's
+  initial-exec `movz`/`movk` of a slot's offset from
+  `_GLOBAL_OFFSET_TABLE_` (`TLSIE_MOVW_GOTTPREL_G1`/`_G0_NC`), all keeping
+  their slots in every output; signed and PC-relative MOVW
+  (`MOVW_SABS_G0`–`G2`, `MOVW_PREL_G0`–`G3`, MOVN for a negative value);
+  and local-dynamic TLS (`TLSLD_*`): the small and tiny sequences keep the
+  module's tls_index pair in a shared library and become `mrs x0,
+  tpidr_el0; add x0, x0, #16` in an executable, as in GNU ld, and the
+  DTPREL forms take a variable's offset in the TLS block. GNU as and ld
+  know no large-model local-dynamic form; `TLSLD_MOVW_G1`/`_G0_NC` and
+  `TLSLD_LD_PREL19` are refused. lld 23 has the MOVW and `GOT_LD_PREL19`
+  forms but none of the TLS ones.
 - **GOT relaxation** (as lld and mold): an `adrp`/`ldr` GOT load
   (`R_AARCH64_ADR_GOT_PAGE` then `R_AARCH64_LD64_GOT_LO12_NC` on the next
   instruction, same symbol, zero addends, same register) of a defined,

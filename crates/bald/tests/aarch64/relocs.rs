@@ -121,3 +121,252 @@ int main(void) {
     assert_eq!(zero_adds("wt-le-static"), 2);
     assert_eq!(zero_adds("wt-le-gnu"), 2);
 }
+
+/// `-mcmodel=tiny` code: an initial-exec access loads its TP offset with a
+/// literal `ldr` of the GOT slot (`TLSIE_LD_GOTTPREL_PREL19`), and `-fpic`
+/// code loads addresses the same way (`GOT_LD_PREL19`). Both keep their
+/// slots in every output, as in GNU ld.
+#[test]
+fn tiny_code_model_literal_got_loads_run() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "tls.c",
+        "#include <stdio.h>\nextern __thread int v;\n\
+         int main(void) { printf(\"%d\\n\", v); return 0; }\n",
+    );
+    t.write("tls_def.c", "__thread int v = 42;\n");
+    t.write(
+        "got.c",
+        "#include <stdio.h>\nextern int gv; extern int f(void); int lib_gv(void);\n\
+         int (*fp)(void) = f;\n\
+         int main(void) { printf(\"%d %d %d %d\\n\", gv, f(), fp(), lib_gv()); return 0; }\n",
+    );
+    t.write("got_def.c", "int gv = 7;\nint f(void) { return 3; }\n");
+    t.write(
+        "got_lib.c",
+        "extern int gv;\nint lib_gv(void) { return gv + 1; }\n",
+    );
+    t.cc(&["-O2", "-mcmodel=tiny", "-c", "tls.c", "tls_def.c"]);
+    t.cc(&[
+        "-O2",
+        "-mcmodel=tiny",
+        "-fPIC",
+        "-c",
+        "got.c",
+        "got_def.c",
+        "got_lib.c",
+    ]);
+    let relocations = t.readelf(&["-r"], "tls.o") + &t.readelf(&["-r"], "got.o");
+    assert!(relocations.contains("R_AARCH64_TLSIE_LD_GOTTPREL_PREL19"));
+    assert!(relocations.contains("R_AARCH64_GOT_LD_PREL19"));
+    for mode in ["-no-pie", "-pie", "-static", "-static-pie"] {
+        let (tls, got) = (format!("tls{mode}"), format!("got{mode}"));
+        t.cc(&[mode, "tls.o", "tls_def.o", "-o", &tls]);
+        t.expect(&tls, "42\n");
+        t.cc(&[mode, "got.o", "got_def.o", "got_lib.o", "-o", &got]);
+        t.expect(&got, "7 3 3 8\n");
+    }
+    // From a shared library: the program's thread-local through a
+    // TLS_TPREL64 slot, the library's data through GLOB_DAT ones.
+    t.cc(&[
+        "-O2",
+        "-mcmodel=tiny",
+        "-fPIC",
+        "-c",
+        "tls_def.c",
+        "-o",
+        "tls_pic.o",
+    ]);
+    t.cc(&["-shared", "tls_pic.o", "-o", "libtd.so"]);
+    t.cc(&["-shared", "got_def.o", "got_lib.o", "-o", "libgd.so"]);
+    t.cc(&["tls.o", "-L.", "-ltd", "-o", "tls-dyn"]);
+    t.expect("tls-dyn", "42\n");
+    t.cc(&["got.o", "-L.", "-lgd", "-o", "got-dyn"]);
+    t.expect("got-dyn", "7 3 3 8\n");
+    let dynamic = t.dynamic_relocations("libgd.so", "R_AARCH64_");
+    assert!(
+        dynamic.contains(&"R_AARCH64_GLOB_DAT gv".to_string()),
+        "{dynamic:?}"
+    );
+}
+
+/// Local-dynamic TLS and the MOVW forms of initial-exec: the small and
+/// tiny sequences and the variable's DTPREL offset in ADD and load forms,
+/// and the GOT slot's offset from `_GLOBAL_OFFSET_TABLE_` by movz/movk.
+const TLS_SEQUENCES: &str = r#"
+	.text
+	.globl	ld_small, ld_tiny, ie_large, tv
+	.hidden	tv
+	.type	ld_small, %function
+ld_small:
+	stp	x29, x30, [sp, #-16]!
+	adrp	x0, :tlsldm:tv
+	add	x0, x0, :tlsldm_lo12_nc:tv
+	bl	__tls_get_addr
+	add	x0, x0, :dtprel_hi12:tv
+	add	x0, x0, :dtprel_lo12_nc:tv
+	ldp	x29, x30, [sp], #16
+	ret
+	.type	ld_tiny, %function
+ld_tiny:
+	stp	x29, x30, [sp, #-16]!
+	adr	x0, :tlsldm:tv
+	bl	__tls_get_addr
+	ldr	x1, [x0, :dtprel_lo12:tv]
+	add	x0, x0, :dtprel_lo12:tv
+	ldp	x29, x30, [sp], #16
+	ret
+	.type	ie_large, %function
+ie_large:
+	adrp	x2, _GLOBAL_OFFSET_TABLE_
+	add	x2, x2, :lo12:_GLOBAL_OFFSET_TABLE_
+	movz	x0, #:gottprel_g1:itv
+	movk	x0, #:gottprel_g0_nc:itv
+	ldr	x0, [x2, x0]
+	mrs	x1, tpidr_el0
+	add	x0, x0, x1
+	ret
+	.section .tbss,"awT",%nobits
+	.p2align 3
+	.zero	24
+tv:	.zero	8
+"#;
+
+const TLS_MAIN: &str = r#"
+#include <stdio.h>
+extern __thread long itv;
+long *ld_small(void), *ld_tiny(void), *ie_large(void), *c_tv(void);
+int main(void) {
+    *ld_small() = 5;
+    printf("%d %d %ld %d\n", ld_small() == c_tv(), ld_tiny() == c_tv(), *ld_tiny(),
+           ie_large() == &itv);
+    return 0;
+}
+"#;
+
+#[test]
+fn local_dynamic_and_large_initial_exec_run() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("tls.s", TLS_SEQUENCES);
+    t.write("main.c", TLS_MAIN);
+    t.write(
+        "helper.c",
+        "extern __thread long tv __attribute__((visibility(\"hidden\")));\n\
+         long *c_tv(void) { return &tv; }\n__thread long itv = 3;\n",
+    );
+    t.cc(&["-O2", "-fPIC", "-c", "tls.s", "main.c", "helper.c"]);
+    let want = "1 1 5 1\n";
+    let objects = ["main.o", "tls.o", "helper.o"];
+    for mode in ["-no-pie", "-pie", "-static", "-static-pie"] {
+        let exe = format!("tls{mode}");
+        t.cc(&[&[mode][..], &objects, &["-o", &exe]].concat());
+        t.expect(&exe, want);
+    }
+    // A library keeps the sequences: the module's pair (DTPMOD64 against
+    // no symbol) and an imported TP offset.
+    t.cc(&["-shared", "tls.o", "helper.o", "-o", "libtls.so"]);
+    t.cc(&["main.o", "-L.", "-ltls", "-o", "tls-dyn"]);
+    t.expect("tls-dyn", want);
+    let dynamic = t.dynamic_relocations("libtls.so", "R_AARCH64_TLS");
+    assert!(
+        dynamic.contains(&"R_AARCH64_TLS_DTPMOD64 ".to_string()),
+        "{dynamic:?}"
+    );
+    assert!(
+        dynamic.contains(&"R_AARCH64_TLS_TPREL64 itv".to_string()),
+        "{dynamic:?}"
+    );
+    // An executable rewrites both local-dynamic sequences as GNU ld does:
+    // `mrs x0, tpidr_el0`, `add x0, x0, #0x10` and no call.
+    t.gnu(&["-static", "main.o", "tls.o", "helper.o", "-o", "tls-gnu"]);
+    for exe in ["tls-static", "tls-gnu"] {
+        for func in ["ld_small", "ld_tiny"] {
+            let dis = t.view("objdump", &["-d", &format!("--disassemble={func}")], exe);
+            assert!(
+                dis.contains("d53bd040") && dis.contains("91004000"),
+                "{exe}: {dis}"
+            );
+            assert!(!dis.contains("\tbl\t"), "{exe}: {dis}");
+        }
+    }
+}
+
+/// Signed MOVW forms: of S + A (`MOVW_SABS_G*`, MOVN for a negative value)
+/// and of S + A - P (`MOVW_PREL_G*`, forward and back).
+const MOVW_SEQUENCES: &str = r#"
+	.text
+	.globl	prel_fwd, prel_back, sabs_neg, sabs_small, sabs_gv
+	.type	prel_fwd, %function
+prel_fwd:
+1:	movz	x0, #:prel_g1:gv
+	movk	x0, #:prel_g0_nc:gv+4
+	adr	x1, 1b
+	add	x0, x0, x1
+	ret
+before:
+	nop
+	.type	prel_back, %function
+prel_back:
+1:	movz	x0, #:prel_g1:before
+	movk	x0, #:prel_g0_nc:before+4
+	adr	x1, 1b
+	add	x0, x0, x1
+	adr	x2, before
+	sub	x0, x0, x2
+	ret
+	.type	sabs_neg, %function
+sabs_neg:
+	movz	x0, #:abs_g1_s:neg
+	movk	x0, #:abs_g0_nc:neg
+	ret
+	.type	sabs_small, %function
+sabs_small:
+	movz	x0, #:abs_g0_s:small
+	ret
+	.type	sabs_gv, %function
+sabs_gv:
+	movz	x0, #:abs_g2_s:gv
+	movk	x0, #:abs_g1_nc:gv
+	movk	x0, #:abs_g0_nc:gv
+	ret
+"#;
+
+#[test]
+fn signed_and_pc_relative_movw_forms_run() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("movw.s", MOVW_SEQUENCES);
+    t.write(
+        "abs.s",
+        "\t.globl neg, small\n\t.set neg, -0x12345\n\t.set small, -5\n",
+    );
+    t.write(
+        "main.c",
+        r#"
+#include <stdio.h>
+long gv = 1;
+long *prel_fwd(void);
+long prel_back(void), sabs_neg(void), sabs_small(void), sabs_gv(void);
+int main(void) {
+    printf("%d %ld %ld %ld %d\n", prel_fwd() == &gv, prel_back(), sabs_neg(), sabs_small(),
+           sabs_gv() == (long)&gv);
+    return 0;
+}
+"#,
+    );
+    t.cc(&["-O2", "-c", "movw.s", "abs.s", "main.c"]);
+    for mode in ["-no-pie", "-static"] {
+        let exe = format!("movw{mode}");
+        t.cc(&[mode, "main.o", "movw.o", "abs.o", "-o", &exe]);
+        t.expect(&exe, "1 0 -74565 -5 1\n");
+    }
+    // An absolute address built in registers cannot move with a PIE, as GNU
+    // ld also refuses.
+    let err = t.fails(&["-pie", "main.o", "movw.o", "abs.o", "-o", "movw-pie"]);
+    assert!(err.contains("R_AARCH64_MOVW_SABS_G2"), "{err}");
+}

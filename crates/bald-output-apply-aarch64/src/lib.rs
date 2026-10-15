@@ -15,15 +15,20 @@ use bald_elf_byteorder::{put16, put32, put64};
 use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC,
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
-    R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_JUMP26,
-    R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15,
-    R_AARCH64_LDST8_ABS_LO12_NC, R_AARCH64_LDST16_ABS_LO12_NC, R_AARCH64_LDST32_ABS_LO12_NC,
-    R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_LDST128_ABS_LO12_NC, R_AARCH64_MOVW_UABS_G0,
-    R_AARCH64_MOVW_UABS_G0_NC, R_AARCH64_MOVW_UABS_G1, R_AARCH64_MOVW_UABS_G1_NC,
-    R_AARCH64_MOVW_UABS_G2, R_AARCH64_MOVW_UABS_G2_NC, R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE,
-    R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64, R_AARCH64_TLSDESC_ADD_LO12,
-    R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12,
-    R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
+    R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_GOT_LD_PREL19,
+    R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC,
+    R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_LDST8_ABS_LO12_NC, R_AARCH64_LDST16_ABS_LO12_NC,
+    R_AARCH64_LDST32_ABS_LO12_NC, R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_LDST128_ABS_LO12_NC,
+    R_AARCH64_MOVW_PREL_G0, R_AARCH64_MOVW_PREL_G0_NC, R_AARCH64_MOVW_PREL_G1,
+    R_AARCH64_MOVW_PREL_G1_NC, R_AARCH64_MOVW_PREL_G2, R_AARCH64_MOVW_PREL_G2_NC,
+    R_AARCH64_MOVW_PREL_G3, R_AARCH64_MOVW_SABS_G0, R_AARCH64_MOVW_SABS_G1, R_AARCH64_MOVW_SABS_G2,
+    R_AARCH64_MOVW_UABS_G0, R_AARCH64_MOVW_UABS_G0_NC, R_AARCH64_MOVW_UABS_G1,
+    R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2, R_AARCH64_MOVW_UABS_G2_NC,
+    R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE, R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64,
+    R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL,
+    R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
+    R_AARCH64_TLSIE_LD_GOTTPREL_PREL19, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
+    R_AARCH64_TLSIE_MOVW_GOTTPREL_G0_NC, R_AARCH64_TLSIE_MOVW_GOTTPREL_G1,
     R_AARCH64_TLSLE_ADD_TPREL_HI12, R_AARCH64_TLSLE_ADD_TPREL_LO12,
     R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TLSLE_LDST8_TPREL_LO12,
     R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC, R_AARCH64_TLSLE_LDST128_TPREL_LO12,
@@ -34,6 +39,7 @@ use bald_elf_types::{
 use bald_output_apply_util::{read32, write32};
 
 pub mod tlsgd;
+pub mod tlsld;
 
 #[cfg(test)]
 mod tests;
@@ -89,6 +95,30 @@ fn signed_movw(insn: u32, v: i64, shift: u32) -> u32 {
     } else {
         patch(insn | (1 << 30), 5, 16, (v >> shift) as u32)
     }
+}
+
+/// Write bits `shift..shift + 16` of `v` into the MOVZ, MOVN or MOVK at
+/// `off`. A checked form (`bits`) refuses a value outside ±2^`bits` and is
+/// signed (`signed_movw`; 64 checks nothing); an unchecked one takes the
+/// bits as they are.
+fn movw(dst: &mut [u8], off: usize, v: i64, shift: u32, bits: Option<u32>) -> Option<()> {
+    let insn = read32(dst, off);
+    let insn = match bits {
+        Some(bits) if bits < 64 && !(-(1i64 << bits)..(1i64 << bits)).contains(&v) => return None,
+        Some(_) => signed_movw(insn, v, shift),
+        None => patch(insn, 5, 16, (v >> shift) as u32),
+    };
+    write32(dst, off, insn);
+    Some(())
+}
+
+/// A literal `ldr` of the GOT slot at `slot`: its 19-bit word offset.
+fn load_literal(dst: &mut [u8], off: usize, v: i64, err: &dyn Fn(&str) -> Error) -> Result<()> {
+    if v & 3 != 0 || !(-(1 << 20)..(1 << 20)).contains(&v) {
+        return Err(err("GOT slot out of a literal load's ±1MB range"));
+    }
+    patch_at(dst, off, 5, 19, (v >> 2) as u32);
+    Ok(())
 }
 
 /// A B/BL to an undefined weak symbol that no PLT entry stands in for
@@ -252,19 +282,37 @@ pub fn apply<const BE: bool>(
             let slot = slot_or("has no GOT slot")?;
             patch_at(dst, off, 10, 12, ((slot & 0xfff) >> 3) as u32);
         }
+        // The same slot by a literal load (`-mcmodel=tiny`), or as an offset
+        // from the GOT base by MOVZ/MOVK (large model). GNU ld relaxes
+        // neither, and neither does this.
+        R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 | R_AARCH64_GOT_LD_PREL19 => {
+            load_literal(dst, off, slot_or("has no GOT slot")? as i64 - p, err)?;
+        }
+        R_AARCH64_TLSIE_MOVW_GOTTPREL_G1 | R_AARCH64_TLSIE_MOVW_GOTTPREL_G0_NC => {
+            let v = slot_or("has no GOT slot")?.wrapping_sub(got_addr) as i64;
+            let (shift, bits) = if rtype == R_AARCH64_TLSIE_MOVW_GOTTPREL_G1 {
+                (16, Some(32))
+            } else {
+                (0, None)
+            };
+            movw(dst, off, v, shift, bits)
+                .ok_or_else(|| err("GOT offset out of range for MOVW"))?;
+        }
         // TLS local-exec: TPREL(x) = x - TP is a link-time constant patched
         // into ADD immediates. HI12 carries bits 23:12, LO12(_NC) bits 11:0.
+        // Local-dynamic's DTPREL forms arrive as these, with TP the start
+        // of the TLS block.
         R_AARCH64_TLSLE_ADD_TPREL_HI12 => {
             let v = sa - tp;
             if !(0..(1i64 << 24)).contains(&v) {
-                return Err(err("TLS local-exec offset out of 24-bit range"));
+                return Err(err("TLS offset out of 24-bit range"));
             }
             patch_at(dst, off, 10, 12, ((v >> 12) & 0xfff) as u32);
         }
         R_AARCH64_TLSLE_ADD_TPREL_LO12 | R_AARCH64_TLSLE_ADD_TPREL_LO12_NC => {
             let v = sa - tp;
             if rtype == R_AARCH64_TLSLE_ADD_TPREL_LO12 && !(0..(1i64 << 12)).contains(&v) {
-                return Err(err("TLS local-exec offset out of 12-bit range"));
+                return Err(err("TLS offset out of 12-bit range"));
             }
             patch_at(dst, off, 10, 12, (v & 0xfff) as u32);
         }
@@ -272,7 +320,6 @@ pub fn apply<const BE: bool>(
         // As AAELF64 has it the checked forms are signed: a negative offset
         // turns a MOVZ into a MOVN of the inverted bits, as in lld.
         R_AARCH64_TLSLE_MOVW_TPREL_G2..=R_AARCH64_TLSLE_MOVW_TPREL_G0_NC => {
-            let v = sa - tp;
             let (shift, bits) = match rtype {
                 R_AARCH64_TLSLE_MOVW_TPREL_G2 => (32, Some(48)),
                 R_AARCH64_TLSLE_MOVW_TPREL_G1 => (16, Some(32)),
@@ -280,15 +327,8 @@ pub fn apply<const BE: bool>(
                 R_AARCH64_TLSLE_MOVW_TPREL_G0 => (0, Some(16)),
                 _ => (0, None),
             };
-            let insn = read32(dst, off);
-            let insn = match bits {
-                Some(bits) if !(-(1i64 << bits)..(1i64 << bits)).contains(&v) => {
-                    return Err(err("TLS local-exec offset out of range for MOVW"));
-                }
-                Some(_) => signed_movw(insn, v, shift),
-                None => patch(insn, 5, 16, (v >> shift) as u32),
-            };
-            write32(dst, off, insn);
+            movw(dst, off, sa - tp, shift, bits)
+                .ok_or_else(|| err("TLS offset out of range for MOVW"))?;
         }
         // And into a load/store's scaled 12-bit offset. The checked forms
         // (even numbers) also require 0 <= offset < 4096.
@@ -302,10 +342,10 @@ pub fn apply<const BE: bool>(
                 (rtype - R_AARCH64_TLSLE_LDST8_TPREL_LO12) / 2
             };
             if rtype & 1 == 0 && !(0..(1i64 << 12)).contains(&v) {
-                return Err(err("TLS local-exec offset out of 12-bit range"));
+                return Err(err("TLS offset out of 12-bit range"));
             }
             if v & ((1 << scale) - 1) != 0 {
-                return Err(err("TLS local-exec offset is not aligned for the access"));
+                return Err(err("TLS offset is not aligned for the access"));
             }
             patch_at(dst, off, 10, 12, ((v & 0xfff) >> scale) as u32);
         }
@@ -446,6 +486,25 @@ pub fn apply<const BE: bool>(
         }
         R_AARCH64_MOVW_UABS_G3 => {
             patch_at(dst, off, 5, 16, ((sa >> 48) & 0xffff) as u32);
+        }
+        // Signed MOVW slices, of S + A or of S + A - P: a checked form (and
+        // PREL_G3, whose top slice cannot overflow) writes MOVZ or MOVN by
+        // the sign, a _NC form a MOVK's bits.
+        R_AARCH64_MOVW_SABS_G0..=R_AARCH64_MOVW_SABS_G2
+        | R_AARCH64_MOVW_PREL_G0..=R_AARCH64_MOVW_PREL_G3 => {
+            let (v, (shift, bits)) = match rtype {
+                R_AARCH64_MOVW_SABS_G0 => (sa, (0, Some(16))),
+                R_AARCH64_MOVW_SABS_G1 => (sa, (16, Some(32))),
+                R_AARCH64_MOVW_SABS_G2 => (sa, (32, Some(48))),
+                R_AARCH64_MOVW_PREL_G0 => (sa - p, (0, Some(16))),
+                R_AARCH64_MOVW_PREL_G0_NC => (sa - p, (0, None)),
+                R_AARCH64_MOVW_PREL_G1 => (sa - p, (16, Some(32))),
+                R_AARCH64_MOVW_PREL_G1_NC => (sa - p, (16, None)),
+                R_AARCH64_MOVW_PREL_G2 => (sa - p, (32, Some(48))),
+                R_AARCH64_MOVW_PREL_G2_NC => (sa - p, (32, None)),
+                _ => (sa - p, (48, Some(64))),
+            };
+            movw(dst, off, v, shift, bits).ok_or_else(|| err("out of range for MOVW"))?;
         }
         other => {
             return Err(bald_error::unsupported(format!(

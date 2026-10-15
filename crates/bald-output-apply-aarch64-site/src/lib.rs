@@ -5,14 +5,17 @@
 use anyhow::{Error, Result};
 use bald_elf_types::{
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
-    R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19,
-    R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_PREL16, R_AARCH64_PREL64,
-    R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL,
-    R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21,
-    R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1,
-    R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
-    R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC, R_AARCH64_TLSLE_LDST128_TPREL_LO12,
-    R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC, R_AARCH64_TLSLE_MOVW_TPREL_G2,
+    R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_GOT_LD_PREL19, R_AARCH64_JUMP26,
+    R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15,
+    R_AARCH64_PREL16, R_AARCH64_PREL64, R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21,
+    R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC,
+    R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC,
+    R_AARCH64_TLSGD_MOVW_G1, R_AARCH64_TLSIE_LD_GOTTPREL_PREL19, R_AARCH64_TLSIE_MOVW_GOTTPREL_G1,
+    R_AARCH64_TLSLD_ADD_LO12_NC, R_AARCH64_TLSLD_ADR_PREL21, R_AARCH64_TLSLD_LDST64_DTPREL_LO12_NC,
+    R_AARCH64_TLSLD_LDST128_DTPREL_LO12, R_AARCH64_TLSLD_LDST128_DTPREL_LO12_NC,
+    R_AARCH64_TLSLD_MOVW_DTPREL_G2, R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC,
+    R_AARCH64_TLSLE_LDST128_TPREL_LO12, R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC,
+    R_AARCH64_TLSLE_MOVW_TPREL_G2,
 };
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_layout_types::GotEntry;
@@ -40,10 +43,10 @@ pub fn apply_site<const BE: bool>(
         mut symbol,
         addend,
     } = site;
-    let rtype = rela.rtype();
+    let mut rtype = rela.rtype();
     let off = rela.r_offset as usize;
     let place = (job.addr + rela.r_offset) as i64;
-    let thread_pointer = layout.tp_addr as i64;
+    let mut thread_pointer = layout.tp_addr as i64;
     let sym_idx = SymbolId::from_u32(rela.sym()).index();
     // An undefined weak thread-local nothing bound sits at TP offset 0
     // (S = TP), as GNU ld and lld resolve it: for local-exec, and for the
@@ -72,7 +75,10 @@ pub fn apply_site<const BE: bool>(
             let offset = layout.got.offsets.get(&GotEntry::Addr(target));
             offset.map(|offset| layout.got_addr + offset)
         }
-        R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
+        R_AARCH64_GOT_LD_PREL19 => {
+            Some(layout.got_slot(obj, resolution, target_id, GotEntry::Addr)?)
+        }
+        R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 => {
             Some(layout.got_slot(obj, resolution, target_id, GotEntry::TpOff)?)
         }
         R_AARCH64_TLSDESC_ADR_PAGE21
@@ -86,6 +92,21 @@ pub fn apply_site<const BE: bool>(
         | R_AARCH64_TLSGD_ADD_LO12_NC
         | R_AARCH64_TLSGD_MOVW_G1
         | R_AARCH64_TLSGD_MOVW_G0_NC => return general_dynamic(dst, &site, symbol, err),
+        R_AARCH64_TLSLD_ADR_PREL21..=R_AARCH64_TLSLD_ADD_LO12_NC => {
+            return local_dynamic(dst, &site, err);
+        }
+        // A local-dynamic variable's offset in the TLS block applies as the
+        // local-exec form numbered alike, from the block's start.
+        R_AARCH64_TLSLD_MOVW_DTPREL_G2..=R_AARCH64_TLSLD_LDST64_DTPREL_LO12_NC => {
+            rtype += R_AARCH64_TLSLE_MOVW_TPREL_G2 - R_AARCH64_TLSLD_MOVW_DTPREL_G2;
+            thread_pointer = layout.tls_vaddr as i64;
+            None
+        }
+        R_AARCH64_TLSLD_LDST128_DTPREL_LO12 | R_AARCH64_TLSLD_LDST128_DTPREL_LO12_NC => {
+            rtype -= R_AARCH64_TLSLD_LDST128_DTPREL_LO12 - R_AARCH64_TLSLE_LDST128_TPREL_LO12;
+            thread_pointer = layout.tls_vaddr as i64;
+            None
+        }
         _ => None,
     };
 
@@ -181,4 +202,31 @@ fn general_dynamic(
         got_addr: layout.got_addr,
     };
     aarch64::tlsgd::apply(dst, input, err)
+}
+
+/// Apply a local-dynamic TLS relocation (`aarch64::tlsld`): kept on the
+/// module's tls_index pair in a shared library, rewritten in an executable
+/// with S as the TLS block's start. Out of line, as `general_dynamic`.
+#[inline(never)]
+fn local_dynamic(dst: &mut [u8], site: &Site<'_, '_>, err: &dyn Fn(&str) -> Error) -> Result<bool> {
+    let &Site {
+        job, layout, rela, ..
+    } = site;
+    let got_slot = if layout.shared {
+        Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?)
+    } else {
+        None
+    };
+    let input = aarch64::ApplyInput {
+        offset: rela.r_offset as usize,
+        rtype: rela.rtype(),
+        symbol: layout.tls_vaddr as i64,
+        addend: 0,
+        place: (job.addr + rela.r_offset) as i64,
+        thread_pointer: layout.tp_addr as i64,
+        shared: layout.shared,
+        got_slot,
+        got_addr: layout.got_addr,
+    };
+    aarch64::tlsld::apply(dst, input, err)
 }

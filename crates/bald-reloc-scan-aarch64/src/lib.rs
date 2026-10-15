@@ -7,17 +7,21 @@ use bald_elf_abi::Rela;
 use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC,
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
-    R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_JUMP26,
-    R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15,
-    R_AARCH64_LDST8_ABS_LO12_NC, R_AARCH64_LDST16_ABS_LO12_NC, R_AARCH64_LDST32_ABS_LO12_NC,
-    R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_LDST128_ABS_LO12_NC, R_AARCH64_MOVW_UABS_G0,
-    R_AARCH64_MOVW_UABS_G0_NC, R_AARCH64_MOVW_UABS_G1, R_AARCH64_MOVW_UABS_G1_NC,
-    R_AARCH64_MOVW_UABS_G2, R_AARCH64_MOVW_UABS_G2_NC, R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE,
-    R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64, R_AARCH64_TLSDESC_ADD_LO12,
-    R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12,
-    R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21,
-    R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
-    R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC,
+    R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_GOT_LD_PREL19,
+    R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC,
+    R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_LDST8_ABS_LO12_NC, R_AARCH64_LDST16_ABS_LO12_NC,
+    R_AARCH64_LDST32_ABS_LO12_NC, R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_LDST128_ABS_LO12_NC,
+    R_AARCH64_MOVW_PREL_G0, R_AARCH64_MOVW_PREL_G3, R_AARCH64_MOVW_SABS_G0, R_AARCH64_MOVW_SABS_G2,
+    R_AARCH64_MOVW_UABS_G0, R_AARCH64_MOVW_UABS_G0_NC, R_AARCH64_MOVW_UABS_G1,
+    R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2, R_AARCH64_MOVW_UABS_G2_NC,
+    R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE, R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64,
+    R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL,
+    R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21,
+    R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1,
+    R_AARCH64_TLSIE_LD_GOTTPREL_PREL19, R_AARCH64_TLSIE_MOVW_GOTTPREL_G1,
+    R_AARCH64_TLSLD_ADD_LO12_NC, R_AARCH64_TLSLD_ADR_PREL21, R_AARCH64_TLSLD_LDST64_DTPREL_LO12_NC,
+    R_AARCH64_TLSLD_LDST128_DTPREL_LO12, R_AARCH64_TLSLD_LDST128_DTPREL_LO12_NC,
+    R_AARCH64_TLSLD_MOVW_DTPREL_G2, R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC,
     R_AARCH64_TLSLE_LDST128_TPREL_LO12, R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC,
     R_AARCH64_TLSLE_MOVW_TPREL_G2, R_AARCH64_TSTBR14, SHF_WRITE,
 };
@@ -184,7 +188,10 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_MOVW_UABS_G1_NC
             | R_AARCH64_MOVW_UABS_G2
             | R_AARCH64_MOVW_UABS_G2_NC
-            | R_AARCH64_MOVW_UABS_G3 => out.absolute_field(s, self.pic, rtype_name)?,
+            | R_AARCH64_MOVW_UABS_G3
+            | R_AARCH64_MOVW_SABS_G0..=R_AARCH64_MOVW_SABS_G2 => {
+                out.absolute_field(s, self.pic, rtype_name)?;
+            }
             // Relative words and adr/adrp reach their target PC-relatively:
             // a library cannot reach an interposable symbol that way, nor a
             // PIE an undefined one the loader may bind (GNU ld and lld refuse
@@ -197,6 +204,7 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_PREL64
             | R_AARCH64_PREL32
             | R_AARCH64_PREL16
+            | R_AARCH64_MOVW_PREL_G0..=R_AARCH64_MOVW_PREL_G3
                 if self.pic
                     && ((shared || dso.is_none()) && s.interposable().is_some()
                         || target_is_absolute(
@@ -223,6 +231,7 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_PREL64
             | R_AARCH64_PREL32
             | R_AARCH64_PREL16
+            | R_AARCH64_MOVW_PREL_G0..=R_AARCH64_MOVW_PREL_G3
             | R_AARCH64_ADD_ABS_LO12_NC
             | R_AARCH64_LDST8_ABS_LO12_NC
             | R_AARCH64_LDST16_ABS_LO12_NC
@@ -261,17 +270,32 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_LD_PREL_LO19
             | R_AARCH64_ADR_PREL_PG_HI21
             | R_AARCH64_ADR_PREL_PG_HI21_NC
+            | R_AARCH64_MOVW_PREL_G0..=R_AARCH64_MOVW_PREL_G3
             | R_AARCH64_ADD_ABS_LO12_NC
             | R_AARCH64_LDST8_ABS_LO12_NC
             | R_AARCH64_LDST16_ABS_LO12_NC
             | R_AARCH64_LDST32_ABS_LO12_NC
             | R_AARCH64_LDST64_ABS_LO12_NC
-            | R_AARCH64_LDST128_ABS_LO12_NC => {}
+            | R_AARCH64_LDST128_ABS_LO12_NC
+            // A local-dynamic variable's offset in its module's block: a
+            // link-time constant everywhere.
+            | R_AARCH64_TLSLD_MOVW_DTPREL_G2..=R_AARCH64_TLSLD_LDST64_DTPREL_LO12_NC
+            | R_AARCH64_TLSLD_LDST128_DTPREL_LO12
+            | R_AARCH64_TLSLD_LDST128_DTPREL_LO12_NC => {}
             // TLS initial-exec: a GOT slot holds the TP-relative offset.
             // For a module-local thread-local it is a link-time constant;
-            // an imported one needs a TLS_TPREL64 dynamic relocation.
-            R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
+            // an imported one needs a TLS_TPREL64 dynamic relocation. The
+            // MOVW (large model) and literal-load (tiny) forms keep the
+            // slot too, as in GNU ld.
+            R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 => {
                 out.slot(GotEntry::TpOff(s.got_target()), dso, ImportKind::Tls);
+            }
+            // TLS local-dynamic: the module's tls_index pair, kept in a
+            // shared library. An executable rewrites the sequence to
+            // local-exec as GNU ld does, taking over its call. (GNU ld has
+            // no large-model form either: TLSLD_MOVW_G1 and _G0_NC.)
+            R_AARCH64_TLSLD_ADR_PREL21..=R_AARCH64_TLSLD_ADD_LO12_NC => {
+                return local_dynamic(*s, out);
             }
             // TLS general-dynamic via TLSDESC (clang's default for -fpic).
             // A shared library keeps the 16-byte descriptor the loader
@@ -316,6 +340,9 @@ impl RelocScan for Aarch64<'_> {
             // DSO imports, or the vtable's GOT slot goes unrelocated.
             // `--no-relax`, or a target out of ADRP's reach from some
             // relaxed site in an earlier layout, keeps every slot.
+            // A literal load of the slot (`-mcmodel=tiny -fpic`): never
+            // relaxed, as in GNU ld and lld.
+            R_AARCH64_GOT_LD_PREL19 => out.got_address(s),
             R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
                 let target = s.got_target();
                 if !self.relax
@@ -398,13 +425,26 @@ fn general_dynamic(s: Site<'_>, out: &mut Demands) -> Result<usize> {
     tlsgd_relaxable(&s, s.rtype())
 }
 
-/// Check that an executable's general-dynamic sequence has the shape GNU ld
-/// rewrites, and return how many relocations after `s` its rewrite takes
-/// over: the `__tls_get_addr` call after the sequence's last relocation,
-/// which then needs no PLT entry. The rewrite writes at fixed distances
-/// from that relocation, so the call must sit there: right after it, but
-/// two instructions on in the large sequence (GNU ld asks the same, but
-/// for the small sequence's initial-exec form; compilers emit the call
+/// A local-dynamic relocation's demands, and how many relocations after it
+/// an executable's rewrite consumes (see `tlsgd_relaxable`). Out of line,
+/// as `general_dynamic`.
+#[cold]
+#[inline(never)]
+fn local_dynamic(s: Site<'_>, out: &mut Demands) -> Result<usize> {
+    if s.shared() {
+        out.got.push(GotEntry::TlsLdIndex);
+        return Ok(0);
+    }
+    tlsgd_relaxable(&s, s.rtype())
+}
+
+/// Check that an executable's general- or local-dynamic sequence has the
+/// shape GNU ld rewrites, and return how many relocations after `s` its
+/// rewrite takes over: the `__tls_get_addr` call after the sequence's last
+/// relocation, which then needs no PLT entry. The rewrite writes at fixed
+/// distances from that relocation, so the call must sit there: right after
+/// it, but two instructions on in the large sequence (GNU ld asks the same,
+/// but for the small sequence's initial-exec form; compilers emit the call
 /// right after).
 fn tlsgd_relaxable(s: &Site<'_>, rtype: u32) -> Result<usize> {
     let is = |at: usize, rtype: u32, distance: u64| {
@@ -417,7 +457,10 @@ fn tlsgd_relaxable(s: &Site<'_>, rtype: u32) -> Result<usize> {
         })
     };
     let (ok, consumed) = match rtype {
-        R_AARCH64_TLSGD_ADR_PREL21 | R_AARCH64_TLSGD_ADD_LO12_NC => (is(1, R_AARCH64_CALL26, 4), 1),
+        R_AARCH64_TLSGD_ADR_PREL21
+        | R_AARCH64_TLSGD_ADD_LO12_NC
+        | R_AARCH64_TLSLD_ADR_PREL21
+        | R_AARCH64_TLSLD_ADD_LO12_NC => (is(1, R_AARCH64_CALL26, 4), 1),
         R_AARCH64_TLSGD_MOVW_G1 => (
             is(1, R_AARCH64_TLSGD_MOVW_G0_NC, 4) && is(2, R_AARCH64_CALL26, 12),
             0,
@@ -427,9 +470,14 @@ fn tlsgd_relaxable(s: &Site<'_>, rtype: u32) -> Result<usize> {
     };
     if !ok {
         bail!(
-            "{}: unrecognized TLSGD code sequence for {} (cannot relax): {} is not followed by \
+            "{}: unrecognized {} code sequence for {} (cannot relax): {} is not followed by \
              a call to __tls_get_addr",
             s.cx.obj.name,
+            if rtype < R_AARCH64_TLSLD_ADR_PREL21 {
+                "TLSGD"
+            } else {
+                "TLSLD"
+            },
             symbol_name(s.cx.obj, s.si()),
             rtype_name(rtype)
         );
