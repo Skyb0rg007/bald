@@ -127,6 +127,14 @@ pub fn check<'link>(
             .collect(),
     };
     check_rwx_segments(&loads, post_layout.rwx_segments, diagnostics)?;
+    if let Some(phdrs) = layout.script_phdrs {
+        warn_unloaded_sections(
+            phdrs,
+            (layout.map.order, layout.map.outsecs),
+            post_layout.rwx_segments.output,
+            diagnostics,
+        );
+    }
     if post_layout.warn_textrel
         && layout
             .dynamic
@@ -257,6 +265,39 @@ fn check_rwx_segments(
         diagnostics.warn(format_args!("{what}"));
     }
     Ok(())
+}
+
+/// GNU ld's warning for an allocated section a script's `PHDRS` put in no
+/// LOAD (`:NONE`, or only a PT_NOTE): its bytes sit in the file past the
+/// loaded image, and nothing maps them. An empty or NOBITS section has no
+/// bytes to lose, and ld says nothing of it.
+fn warn_unloaded_sections(
+    phdrs: &[bald_elf_abi::Phdr],
+    (order, outsecs): (
+        &[bald_layout_merge_types::OutputSectionId],
+        &[OutputSection],
+    ),
+    output: &Path,
+    diagnostics: &Diagnostics,
+) {
+    for id in order {
+        let o = &outsecs[id.index()];
+        if o.flags & bald_elf_types::SHF_ALLOC == 0 || o.size == 0 || o.is_nobits() {
+            continue;
+        }
+        let loaded = phdrs.iter().any(|phdr| {
+            phdr.p_type == bald_elf_types::PT_LOAD
+                && phdr.p_offset <= o.offset
+                && o.offset + o.size <= phdr.p_offset + phdr.p_filesz
+        });
+        if !loaded {
+            diagnostics.warn(format_args!(
+                "{}: allocated section `{}' not in segment",
+                output.display(),
+                o.name.escape_ascii()
+            ));
+        }
+    }
 }
 
 fn report_link_warnings(

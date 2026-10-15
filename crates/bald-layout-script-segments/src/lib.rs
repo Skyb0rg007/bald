@@ -232,16 +232,24 @@ pub fn layout(
         }
         segments.push(segment);
     }
-    // Sections outside every segment — empty ones, and a lone trailing
-    // `.tbss` — sit at the end of the loaded file.
+    // Sections outside every segment — empty ones, a lone trailing `.tbss`,
+    // and those `PHDRS` put in no LOAD — sit at the end of the loaded file,
+    // the loaded ones each at the next offset congruent to its address, as
+    // ld places a section it found in no segment.
     let mut grouped = vec![false; outsecs.len()];
     for &(_, s) in groups.iter().flatten() {
         grouped[s] = true;
     }
     for index in order {
-        let s = index.index();
-        if outsecs[s].flags & SHF_ALLOC != 0 && !grouped[s] {
-            outsecs[s].offset = offset;
+        let o = &mut outsecs[index.index()];
+        if o.flags & SHF_ALLOC != 0 && !grouped[index.index()] {
+            if o.size != 0 && !o.is_nobits() {
+                offset = congruent(offset, o.addr, page);
+                o.offset = offset;
+                offset += o.size;
+            } else {
+                o.offset = offset;
+            }
         }
     }
     Ok((segments, offset, image_end))

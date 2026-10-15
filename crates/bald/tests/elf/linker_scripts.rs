@@ -1204,6 +1204,86 @@ fn a_phdrs_load_lays_its_sections_out_by_load_address() {
     }
 }
 
+/// An allocated section PHDRS puts in no LOAD (`:NONE`, or only a
+/// PT_NOTE) still gets bytes in the file: ld places it past the loaded
+/// image at an offset congruent to its address and warns "allocated
+/// section not in segment". bald gave it no file offset and failed with an
+/// internal error.
+#[test]
+fn a_section_phdrs_puts_in_no_load_goes_past_the_loaded_image() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 0x1122334455667788\n\
+         .section .note.x,\"a\",%note\n.long 4,4,1\n.asciz \"abc\"\n.long 7\n\
+         .data\n.long 9\n",
+        &[],
+    );
+    let head = "PHDRS { text PT_LOAD FILEHDR PHDRS; data PT_LOAD; note PT_NOTE; }\n\
+                SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } :text\n";
+    let tail = ".note : { *(.note.x) } :note\n.data 0x600000 : { *(.data) } :data }\n";
+    let layout = |exe: &Path| -> String {
+        let phdrs = readelf_stdout(&["-lW"], exe)
+            .lines()
+            .filter(|l| l.contains("LOAD") || l.contains("NOTE "))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let sections: Vec<String> = readelf_stdout(&["-SW"], exe)
+            .lines()
+            .filter(|l| {
+                [".text ", ".foo ", ".note ", ".data "]
+                    .iter()
+                    .any(|n| l.contains(n))
+            })
+            .map(|l| {
+                l.split_whitespace()
+                    .skip(1)
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        format!("{phdrs}\n{}", sections.join("\n"))
+    };
+    let unloaded = |stderr: &[u8]| -> Vec<String> {
+        String::from_utf8_lossy(stderr)
+            .lines()
+            .filter_map(|l| l.split_once("allocated section `"))
+            .map(|(_, rest)| rest.split('\'').next().unwrap_or("").to_string())
+            .collect()
+    };
+    for foo in [":NONE", ":text"] {
+        let script = write_file(
+            &t,
+            "p.ld",
+            format!("{head}.foo : {{ *(.foo) }} {foo}\n{tail}"),
+        );
+        let (ours, out) = t.link(&["-T", script.to_str().unwrap()]);
+        assert_success(&out);
+        let theirs = t.path("gnu.out");
+        let gnu = output_ok(
+            Command::new(ld)
+                .arg("-o")
+                .arg(&theirs)
+                .arg("-T")
+                .arg(&script)
+                .arg(&obj),
+            "GNU ld",
+        );
+        assert_eq!(layout(&ours), layout(&theirs), "{foo}");
+        assert_eq!(unloaded(&out.stderr), unloaded(&gnu.stderr), "{foo}");
+        assert!(unloaded(&out.stderr).contains(&".note".to_string()));
+    }
+}
+
 #[test]
 fn linker_script_top_level_commands_are_applied() {
     if !x86_64_host() {

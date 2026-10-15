@@ -655,7 +655,10 @@ their own sections below.
   declared LOAD lays its sections out in the file by load address
   (offset = p_offset + lma - p_paddr) whatever their addresses, so one may
   span a gap or hold `OVERLAY` members, and its memory size runs by load
-  address too; `BYTE`/`SHORT`/`LONG`/`QUAD`
+  address too. An allocated section in no LOAD (`:NONE`, or only a
+  PT_NOTE) goes in the file past the loaded image, at an offset congruent
+  to its address, with ld's "allocated section not in segment" warning;
+  `BYTE`/`SHORT`/`LONG`/`QUAD`
   and `=fill`; `DATA_SEGMENT_ALIGN`/`DATA_SEGMENT_RELRO_END`/`DATA_SEGMENT_END`.
 - `OVERLAY` with `__load_start_*`/`__load_stop_*`.
 - lld's `OVERWRITE_SECTIONS`: each description replaces the `SECTIONS`
