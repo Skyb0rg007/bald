@@ -36,7 +36,10 @@ their own sections below.
   take lld's choice instead, the first provider on the command line
   (`--warn-backrefs` reports these). Run as `ld.lld`, bald takes lld's
   choice throughout, as lld 23 does: the first provider on the command
-  line, with no GNU ld scan order; and, as lld does unless given
+  line, with no GNU ld scan order, settling references depth first as lld
+  reads them (an extracted member's references, in symbol order, before
+  the next reference; a name defined by then, by such a member or by an
+  input read since, extracts nothing); and, as lld does unless given
   `--fortran-common`, it upgrades no common symbol from an archive member
   (`--no-fortran-common` does the same under GNU ld's drivers). Once one reference to the symbol has
   extracted its provider, others that would take another archive's

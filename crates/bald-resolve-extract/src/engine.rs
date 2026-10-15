@@ -17,11 +17,14 @@ use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
 
 use bald_resolve_extract_chosen::Chosen;
-use bald_resolve_extract_drain::DrainState;
-use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry, REAL_DEF};
+use bald_resolve_extract_drain::{DrainState, ReadDefinition};
+use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 
 struct Worklist<'link, 'table> {
     lazy: &'table LazyTable,
+    /// Draining in lld's order, the definitions inputs make after their
+    /// name's first provider, by input.
+    read_definitions: Vec<ReadDefinition<'table>>,
     queue: Vec<QueueEntry<'table>>,
     causes: Vec<Cause<'link>>,
     live: Vec<bool>,
@@ -79,8 +82,21 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let mut why = why;
     let recorded = why.as_ref().map_or(0, |records| records.len());
     let mut chosen = Chosen::default();
+    chosen.lld_watch = ld_lld;
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
-    // lld extracts in its own order, whatever GNU ld's scan would.
+    // lld extracts in its own order, whatever GNU ld's scan would: depth
+    // first, as it reads the inputs. That differs from the breadth-first
+    // drain only where several members, or a later input, define a name the
+    // drain extracted a member for: drain again in lld's order then.
+    if ld_lld && chosen.lld_conflict() {
+        lazy.reset_states();
+        if let Some(records) = why.as_deref_mut() {
+            records.truncate(recorded);
+        }
+        let mut chosen = Chosen::default();
+        chosen.lld_order = true;
+        return extract(&link, &lazy, eager_inputs(files), &mut chosen, why);
+    }
     if ld_lld || !chosen.contested() {
         return Ok(selected);
     }
@@ -93,6 +109,26 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     let mut chosen = Chosen::in_scan_order(&lazy, files.len());
     extract(&link, &lazy, eager_inputs(files), &mut chosen, why)
+}
+
+/// The definitions each input makes after its name's first provider, in
+/// input order: shared libraries' (not --as-needed ones') raise the state
+/// shared libraries give, objects' the regular one.
+fn read_definitions<'table>(file_seeds: &[FileSeed<'_, 'table>]) -> Vec<ReadDefinition<'table>> {
+    let mut definitions = Vec::new();
+    for (input, seed) in file_seeds.iter().enumerate() {
+        for &entry in &seed.shadows {
+            definitions.push(if seed.dso {
+                (input, entry.shared_state(), REAL_DEF)
+            } else {
+                (input, entry.state(), WEAK_DEF)
+            });
+        }
+        for &entry in &seed.strong_shadows {
+            definitions.push((input, entry.state(), REAL_DEF));
+        }
+    }
+    definitions
 }
 
 /// Every input but the archive members, which start out not live.
@@ -143,9 +179,10 @@ where
     } = link;
     let name_hash_keys = storage.name_hash().keys();
     // Draining in scan order follows every reference's referrer.
-    let want_why = why.is_some() || chosen.in_order();
+    let want_why = why.is_some() || chosen.in_order() || chosen.lld_order;
     let mut worklist = Worklist {
         lazy,
+        read_definitions: Vec::new(),
         queue: Vec::new(),
         causes: Vec::new(),
         live,
@@ -171,6 +208,9 @@ where
     for (file, seed) in file_seeds.iter().enumerate() {
         for &entry in &seed.strong_shadows {
             chosen.note_strong_definer(entry, file);
+        }
+        if chosen.lld_watch {
+            (chosen.lld_shadowed).extend(seed.shadows.iter().map(|entry| entry.key()));
         }
     }
     let shadows = dso_shadows(
@@ -205,6 +245,9 @@ where
             shadows: &shadows,
         },
     );
+    if chosen.lld_order {
+        worklist.read_definitions = read_definitions(&file_seeds);
+    }
     let deferred_commons: Vec<_> = (file_seeds.iter())
         .flat_map(|file| file.deferred_commons.iter().copied())
         .collect();
@@ -795,6 +838,7 @@ where
             live: &mut worklist.live,
             chosen,
             own_pool,
+            read_definitions: &worklist.read_definitions,
         },
         |member, cause| {
             if let Some(records) = why.as_deref_mut()

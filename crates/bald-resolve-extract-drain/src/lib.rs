@@ -48,6 +48,8 @@ use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{LazyTable, MemberIndex, raise_definition_state};
 use bald_resolve_scan_order::{ScanOrder, Visit};
 
+mod lld_order;
+
 /// Segments shorter than this are drained serially. Godot release queues
 /// about 1,700 references at first and 20,000 in all: drained serially below
 /// 4,096 they made the drain, which a wide pool waits on, 3 ms longer.
@@ -65,7 +67,14 @@ pub struct DrainState<'s, 'link, 'table> {
     /// sets it when extractions start queueing work (member parsing) on the
     /// link pool. Until then a second pool only oversubscribes the cores.
     pub own_pool: &'s Cell<bool>,
+    /// Draining in lld's order, the definitions inputs make after their
+    /// name's first provider, by input: lld finds the name defined from
+    /// when it reads the input (`Chosen::lld_order`).
+    pub read_definitions: &'s [ReadDefinition<'table>],
 }
+
+/// A definition state an input raises when lld reads it.
+pub type ReadDefinition<'table> = (usize, &'table std::sync::atomic::AtomicU8, u8);
 
 /// Drain the queue. `members(index)` returns a lazy member's symbols (None
 /// for anything that is not a lazy summary); `on_extract(member, cause)`
@@ -119,9 +128,15 @@ where
         live,
         chosen,
         own_pool,
+        read_definitions,
     } = state;
 
-    let late = take_late_references(queue, causes, want_why, chosen.in_order());
+    // lld decides every reference when it reads it.
+    let late = if chosen.lld_order {
+        Vec::new()
+    } else {
+        take_late_references(queue, causes, want_why, chosen.in_order())
+    };
     chosen.start_drain(queue.len());
     let mut head = 0usize;
     settle(
@@ -133,7 +148,7 @@ where
         queue,
         causes,
         live,
-        own_pool,
+        (own_pool, read_definitions),
         &mut head,
         &mut on_extract,
         speculation_min,
@@ -160,7 +175,7 @@ where
             queue,
             causes,
             live,
-            own_pool,
+            (own_pool, read_definitions),
             &mut head,
             &mut on_extract,
             speculation_min,
@@ -215,7 +230,7 @@ fn settle<'a, 'link, 'table, M, R, E>(
     queue: &mut Vec<QueueEntry<'table>>,
     causes: &mut Vec<Cause<'link>>,
     live: &mut [bool],
-    own_pool: &Cell<bool>,
+    (own_pool, read_definitions): (&Cell<bool>, &[ReadDefinition<'table>]),
     head: &mut usize,
     on_extract: &mut E,
     speculation_min: usize,
@@ -230,6 +245,14 @@ where
     if chosen.visits.is_some() {
         return settle_in_scan_order(
             lazy, chosen, members, rename, queue, causes, live, head, on_extract,
+        );
+    }
+    if chosen.lld_order {
+        return lld_order::settle(
+            (lazy, chosen, members, rename),
+            (queue, causes, live, head),
+            read_definitions,
+            on_extract,
         );
     }
     while *head < queue.len() {
@@ -400,7 +423,7 @@ impl Waiting {
 
 /// Decide the reference at `position`, and return the member it extracts.
 #[expect(clippy::too_many_arguments)]
-fn serial_step<'a, 'link, 'table, M, R, E>(
+pub(crate) fn serial_step<'a, 'link, 'table, M, R, E>(
     lazy: &'table LazyTable,
     chosen: &mut Chosen,
     members: &M,
@@ -449,13 +472,20 @@ where
         return none;
     };
     let member = member.index();
-    if live[member] || !chosen.admits(lazy.order(), &entry, member) {
+    // Draining in lld's order, a name defined since settles the reference:
+    // no provider needs a claim.
+    let claims = !chosen.lld_order;
+    if live[member] || (claims && !chosen.admits(lazy.order(), &entry, member)) {
         return none;
     }
     live[member] = true;
+    chosen.note_lld_pick(&entry, member);
     on_extract(member, causes.get(position).copied());
     if let Some(symbols) = members(member) {
-        chosen.claim_names(lazy.order(), &entry, member, Chosen::multi_names(symbols));
+        chosen.note_lld_definitions(member, symbols);
+        if claims {
+            chosen.claim_names(lazy.order(), &entry, member, Chosen::multi_names(symbols));
+        }
         raise_definitions(symbols)?;
         let (entries, member_causes) =
             references(lazy, chosen, symbols, rename, want_why, member, live);
@@ -516,17 +546,19 @@ where
                 // A shared library's definition does not satisfy a hidden
                 // reference, which needs one in the output.
                 let unmet = state == NO_DEF || (entry.regular_state() == NO_DEF && local());
-                if entry.dup() && !chosen.in_order() {
+                // Only GNU ld's scan needs these noted.
+                let gnu = !chosen.lld_order;
+                if entry.dup() && gnu && !chosen.in_order() {
                     let reference = QueueEntry::picked(entry, lazy.pick(entry, member));
                     chosen.note_dup(lazy.order(), &reference, member, (!unmet, live));
                 }
                 if !unmet {
-                    if entry.multi() {
+                    if entry.multi() && gnu {
                         chosen.note_defined(lazy, entry, member);
                     }
                     continue;
                 }
-                if chosen.group_shadow(lazy.order(), entry, member, local) {
+                if gnu && chosen.group_shadow(lazy.order(), entry, member, local) {
                     continue;
                 }
                 let provider = lazy.pick(entry, member);
@@ -637,7 +669,12 @@ where
             .collect();
         let raised: Vec<Result<()>> = claimed
             .par_iter()
-            .map(|&(_, member)| members(member).map_or(Ok(()), raise_definitions))
+            .map(|&(_, member)| {
+                members(member).map_or(Ok(()), |symbols| {
+                    chosen.note_lld_definitions(member, symbols);
+                    raise_definitions(symbols)
+                })
+            })
             .collect();
         raised.into_iter().collect::<Result<()>>()?;
         let tables = (lazy, chosen, live);
@@ -715,6 +752,7 @@ where
                 chosen.note_redefined(order, member);
             }
             taken[slot] = true;
+            chosen.note_lld_pick(&segment[offset], member);
             chosen.claim_names(order, &segment[offset], member, names[slot].iter().copied());
             true
         })

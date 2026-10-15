@@ -3876,6 +3876,98 @@ fn ld_lld_extracts_the_first_provider_on_the_command_line() {
     assert_eq!(link(&bald_executable(), &inputs), Some(3));
 }
 
+/// lld settles each reference as it reads it, depth first: an extracted
+/// member's references, in symbol order, before the next one, and a name
+/// defined by then, by an input read since or by a member extracted for
+/// another reference, extracts nothing. bald run as ld.lld extracted
+/// breadth first and took both providers of such a name: two strong ones
+/// collided where LLD 23 links, and a weak one took the place of lld's.
+#[test]
+fn ld_lld_extracts_depth_first() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let def = |bind: &str, name: &str, value: u8| {
+        format!(".text\n{bind} {name}\n{name}:\n mov ${value}, %eax\n ret\n")
+    };
+    // c.o calls b, whose member also defines a: its own call to a then
+    // finds a defined.
+    t.obj("a.s", &def(".globl", "a", 1), &[]);
+    t.obj(
+        "b.s",
+        &(def(".globl", "b", 0) + &def(".globl", "a", 2)),
+        &[],
+    );
+    t.obj("c.s", ".text\n.globl c\nc:\n call b\n jmp a\n", &[]);
+    t.archive(
+        "abc.a",
+        &[&t.path("a.o"), &t.path("b.o"), &t.path("c.o")],
+        "rcs",
+    );
+    // Weakly: lld's x is the member's that y pulled in first.
+    t.obj("x.s", &def(".globl", "x", 3), &[]);
+    t.obj("y.s", &(def(".globl", "y", 0) + &def(".weak", "x", 4)), &[]);
+    t.obj("z.s", ".text\n.globl z\nz:\n call y\n jmp x\n", &[]);
+    t.archive(
+        "xyz.a",
+        &[&t.path("x.o"), &t.path("y.o"), &t.path("z.o")],
+        "rcs",
+    );
+    // An object after the members defines a; a member it pulls in calls a.
+    t.obj("bb.s", ".text\n.globl bb\nbb:\n jmp a\n", &[]);
+    t.archive("abb.a", &[&t.path("a.o"), &t.path("bb.o")], "rcs");
+    t.obj(
+        "late.s",
+        &(".text\n.globl l\nl:\n jmp bb\n".to_string() + &def(".globl", "a", 5)),
+        &[],
+    );
+    let main = |call: &str| {
+        format!(
+            ".text\n.globl _start\n_start:\n call {call}\n mov %eax, %edi\n mov $60, %eax\n syscall\n"
+        )
+    };
+    t.obj("mc.s", &main("c"), &[]);
+    t.obj("mz.s", &main("z"), &[]);
+    t.obj("ml.s", &main("l"), &[]);
+    let bald_lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    let link = |linker: &Path, args: &[&str]| {
+        let exe = t.path("out");
+        let _ = std::fs::remove_file(&exe);
+        let out = Command::new(linker)
+            .current_dir(t.path(""))
+            .args(["-static", "-o"])
+            .arg(&exe)
+            .args(args)
+            .output()
+            .unwrap();
+        out.status
+            .success()
+            .then(|| run(&exe).status.code())
+            .flatten()
+    };
+    let cases: [(&[&str], Option<i32>); 5] = [
+        (&["mc.o", "abc.a"], Some(2)),
+        (
+            &["mc.o", "--start-lib", "a.o", "b.o", "c.o", "--end-lib"],
+            Some(2),
+        ),
+        (&["mz.o", "xyz.a"], Some(4)),
+        (
+            &["ml.o", "--start-lib", "a.o", "bb.o", "--end-lib", "late.o"],
+            Some(5),
+        ),
+        (&["ml.o", "abb.a", "late.o"], Some(5)),
+    ];
+    for (args, code) in cases {
+        for linker in [reference_lld_path(Flavor::LdLld), bald_lld.clone()] {
+            assert_eq!(link(&linker, args), code, "{} {args:?}", linker.display());
+        }
+    }
+}
+
 /// A member's commons are upgraded in GNU ld's scan order: its own
 /// archive's member upgrading one is extracted before a later archive's
 /// member upgrading another, even where that later member also defines the

@@ -35,6 +35,17 @@ pub struct Chosen {
     /// Draining in GNU ld's scan order: when its scan reads each input
     /// or extracts each member.
     pub visits: Option<Vec<Visit>>,
+    /// Draining in lld's order instead (run as ld.lld): depth first.
+    pub lld_order: bool,
+    /// Run as ld.lld, draining breadth first: the member each name more
+    /// than one member provides was extracted for, and whether lld's order
+    /// may have found another member defining it first (`note_lld_pick`).
+    pub lld_watch: bool,
+    lld_picks: FxHashMap<usize, usize>,
+    lld_conflict: AtomicBool,
+    /// The names an input defines after their first provider, by table key:
+    /// lld finds one defined from when it reads that input.
+    pub lld_shadowed: FxHashSet<usize>,
     /// The names more than one member of an archive provides that one of
     /// its extracted members defines, with the archive, in scan order.
     pub walked: FxHashSet<(usize, usize)>,
@@ -240,6 +251,66 @@ impl Chosen {
         }
         self.contest();
         false
+    }
+
+    /// Note that `member` is extracted for `entry`, draining breadth first
+    /// as ld.lld. lld settles each reference depth first, so a name another
+    /// member defines may be defined when lld takes the reference up, and
+    /// then nothing is extracted for it: draining in lld's order decides
+    /// where the name is defined already, or was extracted for before.
+    #[inline]
+    pub fn note_lld_pick(&mut self, entry: &QueueEntry<'_>, member: usize) {
+        let name = entry.entry;
+        if !self.lld_watch || entry.upgrade_common {
+            return;
+        }
+        // An input defining the name after its first provider may have
+        // been read when lld takes up the reference.
+        if self.lld_shadowed.contains(&name.key()) {
+            *self.lld_conflict.get_mut() = true;
+        }
+        if !(name.multi() || name.dup()) {
+            return;
+        }
+        let pick = *self.lld_picks.entry(name.key()).or_insert(member);
+        if pick != member || name.state_and_members().0 != NO_DEF {
+            *self.lld_conflict.get_mut() = true;
+        }
+    }
+
+    /// Note that `member`, just extracted, defines what `symbols` define:
+    /// a name another member was extracted for (`note_lld_pick`) may have
+    /// been defined by this one first in lld's order.
+    #[inline]
+    pub fn note_lld_definitions(
+        &self,
+        member: usize,
+        (symbols, _, resolved): MemberSymbols<'_, '_, '_>,
+    ) {
+        if self.lld_picks.is_empty() {
+            return;
+        }
+        let conflict = symbols.iter().zip(resolved).any(|(symbol, entry)| {
+            matches!(
+                symbol,
+                LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_)
+            ) && entry.is_some_and(|entry| {
+                (entry.multi() || entry.dup())
+                    && self
+                        .lld_picks
+                        .get(&entry.key())
+                        .is_some_and(|&pick| pick != member)
+            })
+        });
+        if conflict {
+            self.lld_conflict.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether the breadth-first drain as ld.lld may have extracted other
+    /// members than lld's order does.
+    pub fn lld_conflict(&self) -> bool {
+        self.lld_conflict.load(Ordering::Relaxed)
     }
 
     /// Whether the drain follows GNU ld's scan order.
