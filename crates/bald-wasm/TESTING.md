@@ -62,7 +62,7 @@ BALD_WASM_TEST_MEMORY64=1 NODE=/path/to/node uv run --managed-python --script sc
 
 The fixtures shift type indices, share recursive types between objects,
 exercise direct, partial and compressed output, and check malformed-input
-diagnostics. LLVM 22 does not accept these objects, so the runtime assertions
+diagnostics. wasm-ld 23 does not accept these objects, so the runtime assertions
 define the extension's contract.
 
 ## Toolchains

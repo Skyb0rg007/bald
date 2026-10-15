@@ -258,6 +258,11 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   first wins: each file's symbols are processed in order (a bitcode module's
   functions before its variables), and a reference extracts its member at
   once, so a weak definition before that reference wins over the member's.
+  The exception is a weak function defined natively and in bitcode with
+  different signatures: Bald keeps the native definition wherever it comes,
+  and the bitcode module's calls reach a trap stub of their type. wasm-ld 23
+  keeps the bitcode one when it comes first, and then writes an invalid
+  module, whose native callers call it with their own signature.
   The same order decides which members are extracted: a strong reference to
   a name an archive member offers extracts it even when a later file defines
   the name weakly, while a definition met before the reference replaces the
@@ -428,7 +433,7 @@ Identical-code folding is not offered, since wasm-ld has no such option.
 
 ### GC and typed-reference objects
 
-Native GC objects go beyond the pinned LLVM 22 reference's input contract. The
+Native GC objects go beyond wasm-ld 23's input contract. The
 linker accepts function, struct and array types, explicit subtypes, recursive
 groups, and nullable and non-null references. Recursive groups are interned
 whole: internal references are group-relative and external ones resolve to

@@ -24,7 +24,7 @@ their behavior where it differs.
 | Shared memory and TLS | Once-only initialization, per-thread templates, TLS imports/exports and GOT fixups | Pthread workers, dependency libraries, both address widths |
 | LTO controls | Optimization/codegen levels, partitions, native/IR outputs, caching, distributed indexes/imports/path mapping | Matching LLVM helper; distributed backend round trip (see [LTO.md](LTO.md)) |
 | Reporting and replay | Link maps, trace/symbol trace, extraction/GC reports, limits/colors, reproduce archives, response quoting | Actual output offsets and extracted replay with removed original inputs |
-| GC and typed references | See the README's [object contract](README.md#gc-and-typed-reference-objects) | Extension beyond LLVM 22; direct/partial/compressed runtime fixtures, both widths |
+| GC and typed references | See the README's [object contract](README.md#gc-and-typed-reference-objects) | Extension beyond wasm-ld 23; direct/partial/compressed runtime fixtures, both widths |
 
 ## Validation
 
@@ -136,10 +136,17 @@ release or loader works.
   read-only objects from `-fdata-sections` inputs, where wasm-ld gives
   `__rodata_start` as the second object's address and Bald gives 0. With
   merged segments, or a single `.rodata` segment, both give 0.
+- **Weak functions with native and bitcode signatures.** When a weak
+  function's bitcode definition comes before a native one with another
+  signature, wasm-ld 23 keeps the bitcode definition and its output is
+  invalid: the native callers call it with their own signature. Bald keeps
+  the native definition and sends the bitcode module's calls to a typed trap
+  stub (see the README's static link features).
 - **Malformed input.** Some policies, such as rejecting overlapping
   relocations, are stricter than LLD; see [VALIDATION.md](VALIDATION.md).
-- **GC and typed-reference objects.** LLVM 22 rejects these objects before
-  classifying them, so there is no reference behavior to match.
+- **GC and typed-reference objects.** wasm-ld 23 rejects these objects
+  ("file has unmodeled reference or GC types"), so there is no reference
+  behavior to match.
 
 ## Not parity requirements
 

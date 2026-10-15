@@ -30,7 +30,7 @@ input.
 | Generated output | Layout, index maps, imports/exports, synthetic functions and relocation application, checked during construction and verified independently in tests. |
 | Atomic publication and diagnostics | Failed links, including those failed by `--fatal-warnings`, preserve existing output regardless of validation settings. |
 
-Recursive GC types and passive-segment transformations go beyond what LLVM 22
+Recursive GC types and passive-segment transformations go beyond what LLVM 23
 objects use. The selective operator scan in `bald-wasm-code-relocs` finds
 references whose indices or liveness change; that is linking work, not
 function validation.

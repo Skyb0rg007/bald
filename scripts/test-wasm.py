@@ -2244,6 +2244,19 @@ helper:
         self.assertIn(f'{caller}\t{archive}(why_foo.o)\tfoo',reports[0])
         self.assertIn(f'{archive}(why_foo.o)\t{archive}(why_bar.o)\tbar',reports[0])
 
+    def test_weak_native_definition_wins_over_mismatched_bitcode(self):
+        # wasm-ld 23 keeps a bitcode weak definition met first and then
+        # writes an invalid module when a native weak definition of the same
+        # function has another signature. Bald keeps the native definition in
+        # either order and traps the bitcode module's mismatched call.
+        if not LTO_HELPER.is_file():self.skipTest('requires LLVM resolution worker')
+        bitcode=self.obj('weak_sig_bitcode','__attribute__((weak)) int f(int x){return x+1;} int narrow(void){return f(1);}','-flto')
+        native=self.obj('weak_sig_native','__attribute__((weak)) long long f(long long x,int y){return x+y+100;} int wide(void){return (int)f(1,2);}')
+        expression='[(()=>{try{return e.narrow()}catch(_){return "trap"}})(),e.wide()]'
+        for order in [[bitcode,native],[native,bitcode]]:
+            out=self.link(order,'--export=narrow','--export=wide')
+            self.assertEqual(self.execute(out,expression),['trap',103],order)
+
     def test_archive_member_names_match_wasm_ld(self):
         # As in wasm-ld, reports and errors name an archive member
         # `archive(member)`: by its stored name for a thin archive, and with
