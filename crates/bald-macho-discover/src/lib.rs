@@ -141,6 +141,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
         // Compact-unwind records have their own function-level filter below.
         sec.sectname != "__compact_unwind"
             && !matches!(sec.segname.as_str(), "__LD" | "__LLVM" | "__DWARF")
+            && !sec.is_addrsig()
             && live.is_none_or(|sections| {
                 sections.get(AtomId::from_indices_unchecked(object, section)) == Some(true)
             })

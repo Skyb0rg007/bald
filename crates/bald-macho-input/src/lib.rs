@@ -152,6 +152,12 @@ impl MachoSection {
     pub fn is_code(&self) -> bool {
         self.flags & S_ATTR_PURE_INSTRUCTIONS != 0
     }
+    /// `__DATA,__llvm_addrsig`, clang's `-faddrsig` table of the symbols
+    /// whose addresses the program observes. It is for `--icf=safe`, not the
+    /// image: a final link reads it and drops it, as ld64.lld does.
+    pub fn is_addrsig(&self) -> bool {
+        self.sectname == "__llvm_addrsig" && self.segname == "__DATA"
+    }
 }
 
 pub struct MachoObject<'link> {

@@ -5,7 +5,7 @@ use bald_test_support_macho::image::{
 };
 use bald_test_support_macho::macho::{
     ARM64, Md, Sdk, can_execute_macho, exit_code, have_clangxx, have_tools, ld64, native_sdk, nm,
-    nm_with, run,
+    nm_with, objdump, run, sym_addr,
 };
 use std::collections::{HashMap, HashSet};
 use std::{path::Path, process::Command};
@@ -17,8 +17,6 @@ const FOLDABLE_BODY: &str =
 /// differ. Only handlers whose code and exception metadata match may fold.
 #[test]
 fn icf_distinguishes_exception_types_and_folds_matching_handlers() {
-    use bald_test_support_macho::macho::sym_addr;
-
     if !have_tools() || !have_clangxx() {
         return;
     }
@@ -354,32 +352,111 @@ fn icf_preserves_exception_handling() {
     );
 }
 
-/// `--icf=safe` folds nothing on Mach-O: objects carry no address-significance
-/// table, so the output matches an unfolded link byte for byte.
+/// `--icf=safe` folds what clang's `-faddrsig` tables leave out, as
+/// ld64.lld does: exported, hidden and local functions alike, but not one
+/// whose address some object takes, whether its own object (`_ta`) or
+/// another (`_xa`, named in the other object's table as an undefined). The
+/// table itself is not output. An object without a table folds what
+/// deduplication folds, never its exported functions.
 #[test]
-fn icf_safe_folds_nothing_on_macho() {
+fn icf_safe_folds_what_no_addrsig_table_observes() {
     if !have_tools() {
         eprintln!("skipping: arm64 cross toolchain unavailable");
         return;
     }
     let t = Md::new();
-    let a = t.cc("sa.c", &format!("int alpha{FOLDABLE_BODY}"));
-    let b = t.cc("sb.c", &format!("int beta{FOLDABLE_BODY}"));
-    let m = t.cc(
-        "sm.c",
-        "int alpha(int); int beta(int);\nint _start(void){ return alpha(1)+beta(2); }",
+    let body = |name: &str, k: u32| format!("{name}(int x){{ return x*{k}+3; }}\n");
+    let mut src = String::new();
+    for (pair, k, prefix) in [
+        ("g", 7, ""),
+        ("h", 9, "__attribute__((visibility(\"hidden\"))) "),
+        ("s", 11, "static "),
+        ("t", 13, "__attribute__((visibility(\"hidden\"))) "),
+        ("x", 15, ""),
+    ] {
+        for side in ["a", "b"] {
+            src.push_str(&format!(
+                "{prefix}int {}",
+                body(&format!("{pair}{side}"), k)
+            ));
+        }
+    }
+    src.push_str(
+        "int (*volatile pt)(int) = ta;\nint (*volatile pt2)(int) = tb;\n\
+         int use(int x){ return sa(x)+sb(x); }\n",
     );
-    let objs = [a.as_path(), b.as_path(), m.as_path()];
-    // Same basename: the code signature's identifier comes from the file name.
-    std::fs::create_dir_all(t.path("p")).unwrap();
-    std::fs::create_dir_all(t.path("s")).unwrap();
-    let plain = t.link_to_ok("p/x.out", &objs, &["-static"]);
-    let safe = t.link_to_ok("s/x.out", &objs, &["--icf=safe", "-static"]);
-    assert_eq!(
-        std::fs::read(&plain).unwrap(),
-        std::fs::read(&safe).unwrap(),
-        "--icf=safe changed the output; on Mach-O it has nothing to fold by"
+    let flags = ["-O1", "-fno-inline", "-faddrsig"];
+    let with = t.cc_with("safe.c", &src, &flags);
+    let taker = t.cc_with(
+        "taker.c",
+        "int xa(int);\nint (*volatile px)(int) = xa;\n",
+        &flags,
     );
+    let without = t.cc_with("plain.c", &src, &["-O1", "-fno-inline"]);
+    let base = [
+        "-arch",
+        "arm64",
+        "-platform_version",
+        "macos",
+        "11.0",
+        "11.0",
+        "-dylib",
+    ];
+    let link = |name: &str, objs: &[&Path], safe: bool| {
+        let mut flags = base.to_vec();
+        if safe {
+            flags.push("--icf=safe");
+        }
+        t.link_to_ok(name, objs, &flags)
+    };
+    let folded = |image: &Path, pair: &str| {
+        sym_addr(image, &format!("_{pair}a")) == sym_addr(image, &format!("_{pair}b"))
+    };
+    let safe = link("safe.dylib", &[&with, &taker], true);
+    let expected = [
+        ("g", true),
+        ("h", true),
+        ("s", true),
+        ("t", false),
+        ("x", false),
+    ];
+    for (pair, fold) in expected {
+        assert_eq!(folded(&safe, pair), fold, "--icf=safe, _{pair}a/_{pair}b");
+    }
+    assert!(
+        !objdump(&["-h"], &safe).contains("__llvm_addrsig"),
+        "the address-significance table must not be output"
+    );
+    let plain = link("plain.dylib", &[&with, &taker], false);
+    for (pair, _) in expected {
+        assert!(!folded(&plain, pair), "no folding without --icf: _{pair}");
+    }
+    // ld64.lld folds the same pairs.
+    let reference = t.path("reference.dylib");
+    let out = Command::new(ld64())
+        .args(base)
+        .args(["--icf=safe", "-o"])
+        .arg(&reference)
+        .args([&with, &taker])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (pair, fold) in expected {
+        assert_eq!(
+            folded(&reference, pair),
+            fold,
+            "ld64.lld --icf=safe, _{pair}"
+        );
+    }
+    // Without a table: what deduplication folds, and exported code stays.
+    let untabled = link("untabled.dylib", &[&without], true);
+    for (pair, fold) in [("g", false), ("h", true), ("s", true), ("x", false)] {
+        assert_eq!(folded(&untabled, pair), fold, "no table, _{pair}");
+    }
 }
 
 /// Every symbol ld64 defines, bald defines too — including the synthesized

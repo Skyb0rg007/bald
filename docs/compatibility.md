@@ -1437,9 +1437,11 @@ its address.
 - `--icf=all` splits eligible sections into function atoms and folds
   equivalent content and relocation graphs, keeping unwind records and
   aliases. It can merge functions whose addresses the program compares.
-  `--icf=safe` folds nothing: Mach-O inputs lack address-significance
-  metadata. Tests run arm64 and x86-64 outputs with and without folding,
-  including exceptions through folded functions.
+  `--icf=safe` folds, as ld64.lld does, functions whose names clang's
+  `-faddrsig` tables (`__llvm_addrsig`) leave out, whoever can see them; in
+  an object without a table it folds what deduplication folds. The tables
+  are not output. Tests run arm64 and x86-64 outputs with and without
+  folding, including exceptions through folded functions.
 - Weak definitions coalesce at load time as with ld64. A dylib's references to
   its own exported weak definitions (calls through a stub, GOT loads and data
   pointers) are weak-bound, so dyld points them at the copy every image

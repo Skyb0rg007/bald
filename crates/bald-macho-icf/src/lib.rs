@@ -11,14 +11,17 @@
 //! mutually referencing atoms make that a fixpoint, so classes are refined
 //! until they stop splitting.
 //!
-//! `safe` folds nothing: Mach-O objects carry no `SHT_LLVM_ADDRSIG`
-//! equivalent to prove address insignificance. `all` may change the result
-//! of comparing two function pointers, the flag's documented contract.
+//! `Deduplicate` is ld64's default unless `-O0` or `-no_deduplicate` turns
+//! it off. It folds only atoms no other image can see: local and hidden
+//! functions and auto-hidden weak definitions.
 //!
-//! `Deduplicate` is ld64's default at `-O1` and above. It folds only atoms
-//! whose every name is an auto-hidden weak definition, which the compiler
-//! marks as having no observable address, so pointer comparisons keep
-//! their meaning.
+//! `safe` folds, as ld64.lld does, any atom whose names clang's `-faddrsig`
+//! tables (`__DATA,__llvm_addrsig`) leave out: no object takes their
+//! addresses to compare them. An object without a table makes everything it
+//! defines or names significant elsewhere, and in it `safe` folds what
+//! deduplication folds, so it never folds less than the default. `all` may
+//! change the result of comparing two function pointers, the flag's
+//! documented contract.
 
 use bald_macho_atoms::{Folds, IcfMode};
 use bald_macho_input::MachoObject;
@@ -28,10 +31,7 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode, object_names: &ObjectName
     if !mode.folds_code() {
         return Folds::default();
     }
-    let only_unobservable = mode == IcfMode::Deduplicate;
-    let Some(candidates) =
-        bald_macho_icf_candidates::build(objects, object_names, only_unobservable)
-    else {
+    let Some(candidates) = bald_macho_icf_candidates::build(objects, object_names, mode) else {
         return Folds::default();
     };
     bald_macho_icf_refine::fold(objects, candidates)

@@ -14,16 +14,17 @@ pub enum IcfMode {
     None,
     Safe,
     All,
-    /// ld64's deduplication, on at `-O1` and above unless `-no_deduplicate`:
-    /// fold identical functions whose addresses no one can observe, the
-    /// auto-hidden weak definitions of C++ inline and template code.
+    /// ld64's deduplication, on unless `-O0` or `-no_deduplicate`:
+    /// fold identical functions no other image can see: local and hidden
+    /// ones, and the auto-hidden weak definitions of C++ inline and
+    /// template code.
     Deduplicate,
 }
 
 impl IcfMode {
     /// Whether this mode folds code atoms, and so needs them split.
     pub fn folds_code(self) -> bool {
-        matches!(self, Self::All | Self::Deduplicate)
+        self != Self::None
     }
 }
 

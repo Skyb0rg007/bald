@@ -43,7 +43,7 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
     if !opts.dead_strip
         && !opts.ordered
         && !opts.incremental
-        && opts.icf != IcfMode::All
+        && !matches!(opts.icf, IcfMode::All | IcfMode::Safe)
         && opts.deduplicate_strings != Some(true)
     {
         bald_macho_atoms::split_weak_functions(objects, opts.icf == IcfMode::Deduplicate);
@@ -53,7 +53,11 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
             unwind_edges: None,
         };
     }
-    if opts.icf == IcfMode::All && !opts.dead_strip && !opts.ordered && !opts.incremental {
+    if matches!(opts.icf, IcfMode::All | IcfMode::Safe)
+        && !opts.dead_strip
+        && !opts.ordered
+        && !opts.incremental
+    {
         bald_macho_atoms::split_icf_atoms(objects);
     } else {
         bald_macho_atoms::split_atoms(objects);

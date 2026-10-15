@@ -160,6 +160,7 @@ pub fn literal_index(
 pub fn skipped(section: &bald_macho_input::MachoSection) -> bool {
     matches!(section.segname.as_str(), "__LD" | "__DWARF" | "__LLVM")
         || section.sectname == "__compact_unwind"
+        || section.is_addrsig()
 }
 
 /// What [`claim_old_selves`] reads of one changed object.

@@ -156,6 +156,7 @@ fn should_skip(
         || section.sectname == "__compact_unwind"
         || section.segname == "__LLVM"
         || section.segname == "__DWARF"
+        || section.is_addrsig()
         || folds.contains_key(&atom)
         || live.is_some_and(|sections| sections.get(atom) != Some(true))
 }

@@ -1,4 +1,4 @@
-use bald_macho_atoms::splittable;
+use bald_macho_atoms::{IcfMode, splittable};
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
@@ -8,6 +8,7 @@ use rustc_hash::FxHashSet;
 
 use bald_macho_icf_types::{Candidates, RefinementTarget, hash, hash_bytes};
 
+mod addrsig;
 mod unwind;
 
 /// What `r` points at. An undefined external is identified by name, since
@@ -95,24 +96,34 @@ fn shape(obj: &MachoObject, sec: &MachoSection, targets: &[RefinementTarget]) ->
     h
 }
 
-/// `only_unobservable` limits folding to what ld64's deduplication folds:
-/// atoms no exported symbol names.
+/// Which code atoms `mode` may fold. `All` folds any. `Deduplicate` folds
+/// what ld64's deduplication folds: atoms no exported symbol names. `Safe`
+/// folds, in an object with a `-faddrsig` table, the atoms whose addresses
+/// no table marks significant, as ld64.lld does; in one without, what
+/// deduplication folds.
 pub fn build(
     objects: &[MachoObject],
     object_names: &ObjectNames,
-    only_unobservable: bool,
+    mode: IcfMode,
 ) -> Option<Candidates> {
+    let significant =
+        (mode == IcfMode::Safe).then(|| addrsig::significant_names(objects, object_names));
     // Candidates: code atoms out of objects that allowed splitting, each
     // object's found in parallel and concatenated in object order.
-    let per_object: Vec<Vec<usize>> = (objects.par_iter())
-        .map(|obj| {
+    let per_object: Vec<Vec<usize>> = (objects.par_iter().enumerate())
+        .map(|(oi, obj)| {
             if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
                 return Vec::new();
             }
-            let unobservable = only_unobservable.then(|| unobservable_atoms(obj));
+            let foldable = (mode != IcfMode::All).then(|| {
+                let oi = ObjectId::from_usize_unchecked(oi);
+                (significant.as_ref())
+                    .and_then(|names| addrsig::insignificant_atoms(obj, oi, object_names, names))
+                    .unwrap_or_else(|| unobservable_atoms(obj))
+            });
             (obj.sections.iter().enumerate())
                 .filter(|&(si, sec)| {
-                    splittable(sec) && unobservable.as_ref().is_none_or(|atoms| atoms[si])
+                    splittable(sec) && foldable.as_ref().is_none_or(|atoms| atoms[si])
                 })
                 .map(|(si, _)| si)
                 .collect()
