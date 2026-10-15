@@ -3,6 +3,15 @@ use std::path::{Path, PathBuf};
 /// The response file of a reproduction tar written for `argv`, whose reads
 /// were `read` (paths relative to `dir`, the working directory).
 fn response(dir: &Path, read: &[&str], argv: &[&str]) -> Vec<String> {
+    response_for(dir, read, argv, false)
+}
+
+fn response_for(dir: &Path, read: &[&str], argv: &[&str], elf: bool) -> Vec<String> {
+    // The working directory is the process's: one test at a time.
+    static CWD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _cwd = CWD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let tar = dir.join("r.tar");
     let transaction = bald_output_io::OutputTransaction::default();
     let reads: Vec<PathBuf> = read.iter().map(PathBuf::from).collect();
@@ -17,7 +26,7 @@ fn response(dir: &Path, read: &[&str], argv: &[&str]) -> Vec<String> {
         "test",
         &transaction,
         None,
-        false,
+        elf,
         |file, error| panic!("{}: {error}", file.display()),
     );
     std::env::set_current_dir(previous).unwrap();
@@ -69,5 +78,30 @@ fn joined_values_name_the_copies_in_the_tar() {
             "/entry:main",
         ]
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An ELF reproduction keeps only the file name of the output, joined to
+/// `-o` or not, as ld.lld 23 does: the replay must not write the original
+/// link's output.
+#[test]
+fn an_elf_reproduction_writes_its_output_beside_the_response_file() {
+    let dir = std::env::temp_dir().join(format!("bald-repro-output-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for argv in [
+        ["-o/abs/dir/out", "-Map=/abs/dir/out.map"],
+        ["--output=/abs/dir/out", "-Map=/abs/dir/out.map"],
+    ] {
+        let elf = response_for(&dir, &[], &argv, true);
+        let output = if argv[0].starts_with("-o") {
+            "-oout"
+        } else {
+            "--output=out"
+        };
+        assert_eq!(elf, ["--chroot", ".", output, "-Map=out.map"]);
+    }
+    let separate = response_for(&dir, &[], &["-o", "/abs/dir/out"], true);
+    assert_eq!(separate, ["--chroot", ".", "-o", "out"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }

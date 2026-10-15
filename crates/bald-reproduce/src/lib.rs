@@ -230,6 +230,13 @@ pub fn write(
             && names_a_report(flag)
         {
             format!("{flag}={}", file_name(value))
+        } else if elf
+            && let Some(value) = arg.strip_prefix("-o")
+            && !value.is_empty()
+            && !value.starts_with('-')
+        {
+            // A joined `-o/dir/out`, as the ELF parser reads it.
+            format!("-o{}", file_name(value))
         } else if let Some((flag, value)) = arg.split_once('=')
             && matches!(flag, "-rpath-link" | "--rpath-link")
         {
