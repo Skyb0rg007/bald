@@ -3635,3 +3635,71 @@ fn strong_object_keeps_a_member_common_from_upgrading() {
         ],
     );
 }
+
+/// lld upgrades no common symbol from an archive member unless given
+/// `--fortran-common`, and neither does bald run as ld.lld; GNU ld's
+/// drivers do unless given `--no-fortran-common`.
+#[test]
+fn ld_lld_upgrades_commons_only_with_fortran_common() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj(
+        "m.s",
+        ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 9\n",
+        &[],
+    );
+    t.archive("lib.a", &[&member], "rcs");
+    let common = t.obj(
+        "mc.s",
+        ".text\n.globl f\nf:\n mov x(%rip), %eax\n ret\n.comm x,4,4\n",
+        &[],
+    );
+    t.archive("libc.a", &[&common], "rcs");
+    const EXIT: &str = " mov $60, %eax\n syscall\n";
+    t.obj(
+        "late.s",
+        &format!(".text\n.globl _start\n_start:\n mov x(%rip), %edi\n{EXIT}.comm x,4,4\n"),
+        &[],
+    );
+    t.obj(
+        "main.s",
+        &format!(".text\n.globl _start\n_start:\n call f\n mov %eax, %edi\n{EXIT}"),
+        &[],
+    );
+    let bald_lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    let link = |linker: &Path, option: Option<&str>, args: &[&str]| {
+        let exe = t.path("out");
+        output_ok(
+            Command::new(linker)
+                .current_dir(t.path(""))
+                .args(option)
+                .args(["-static", "-o"])
+                .arg(&exe)
+                .args(args),
+            "link",
+        );
+        run(&exe).status.code()
+    };
+    let cases: [&[&str]; 3] = [
+        &["late.o", "lib.a"],
+        &["lib.a", "late.o", "lib.a"],
+        &["main.o", "libc.a", "lib.a"],
+    ];
+    for args in cases {
+        for linker in [reference_lld_path(Flavor::LdLld), bald_lld.clone()] {
+            let name = linker.display();
+            assert_eq!(link(&linker, None, args), Some(0), "{name} {args:?}");
+            let fortran = Some("--fortran-common");
+            assert_eq!(link(&linker, fortran, args), Some(9), "{name} {args:?}");
+            let plain = Some("--no-fortran-common");
+            assert_eq!(link(&linker, plain, args), Some(0), "{name} {args:?}");
+        }
+        let gnu = bald_executable();
+        assert_eq!(link(&gnu, None, args), Some(9), "{args:?}");
+        assert_eq!(link(&gnu, Some("--no-fortran-common"), args), Some(0));
+    }
+}

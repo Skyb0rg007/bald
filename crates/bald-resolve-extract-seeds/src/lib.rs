@@ -167,7 +167,14 @@ where
             seed
         })
         .collect();
-    if seeds.iter().any(|seed| !seed.late_commons.is_empty()) {
+    if !lazy.order().upgrades_commons() {
+        // Each late common shadows its provider like any later definition.
+        for seed in &mut seeds {
+            let late = std::mem::take(&mut seed.late_commons);
+            seed.shadows
+                .extend(late.into_iter().map(|(target, _)| target));
+        }
+    } else if seeds.iter().any(|seed| !seed.late_commons.is_empty()) {
         settle_late_commons(name_hash_keys, files, lazy, &mut seeds, want_why);
     }
     seeds

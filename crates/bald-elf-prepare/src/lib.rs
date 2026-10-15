@@ -133,6 +133,7 @@ pub fn prepare_link_expanded<'link>(
             undefined_glob: &args.elf.dynamic.undefined_glob,
             wrap: &args.elf.dynamic.wrap,
             ld_lld: args.elf.linking.ld_lld,
+            keep_commons: !(args.elf.linking.fortran_common).unwrap_or(!args.elf.linking.ld_lld),
             lto: bald_resolve_extract::LtoObjects {
                 start: lto_objects.start,
                 count: lto_objects.count,

@@ -377,6 +377,9 @@ where
     // raised since does not stop it from extracting its provider, unless
     // the reference was read after that provider's archive.
     let member = if entry.upgrade_common {
+        if !lazy.order().upgrades_commons() {
+            return none;
+        }
         if entry.entry.state_and_members().0 != COMMON_DEF {
             // A member another upgrade took defines the name: GNU ld's scan
             // may reach this one's archive first.

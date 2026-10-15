@@ -13,6 +13,9 @@ pub struct ScanOrder {
     /// none passed for good, as an archive's lazy symbols stay in lld's
     /// symbol table.
     lld: bool,
+    /// An archive member's real definition never upgrades a common symbol:
+    /// lld without `--fortran-common`.
+    keeps_commons: bool,
 }
 
 impl ScanOrder {
@@ -48,7 +51,19 @@ impl ScanOrder {
             rank,
             start,
             lld: false,
+            keeps_commons: false,
         }
+    }
+
+    /// No archive member upgrades a common symbol, as in lld by default.
+    pub fn keep_commons(&mut self) {
+        self.keeps_commons = true;
+    }
+
+    /// Whether an archive member's real definition may upgrade a common.
+    #[inline]
+    pub fn upgrades_commons(&self) -> bool {
+        !self.keeps_commons
     }
 
     /// Choose providers as lld does (the ld.lld driver): the first on the
@@ -188,6 +203,7 @@ mod tests {
             rank: vec![2, 4, 4, 4, 4],
             start: vec![0, 1, 1, 3, 3],
             lld: false,
+            keeps_commons: false,
         };
         let object = order.read(0);
         let first = order.next_visit(1, object);
@@ -207,6 +223,7 @@ mod tests {
             rank: vec![2, 4, 4, 4],
             start: vec![0, 1, 1, 1],
             lld: false,
+            keeps_commons: false,
         };
         let visit = order.next_visit(2, order.read(0));
         assert_eq!(order.next_sweep(3, (visit, 0), 2), (visit, 0));

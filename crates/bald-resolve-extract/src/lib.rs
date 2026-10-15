@@ -19,6 +19,9 @@ pub struct Roots<'a> {
     /// name as lld does, the first on the command line, rather than as GNU
     /// ld's scan does.
     pub ld_lld: bool,
+    /// No archive member upgrades a common symbol (lld's default, or
+    /// `--no-fortran-common`).
+    pub keep_commons: bool,
 }
 
 /// The objects an LTO plugin compiled, among the inputs.
@@ -51,6 +54,7 @@ pub fn select_live_raw<'link>(
         wrap,
         lto: LtoObjects::default(),
         ld_lld: false,
+        keep_commons: false,
     };
     Ok(Some(engine::select_live_inputs(
         storage, files, roots, None, None, None,
