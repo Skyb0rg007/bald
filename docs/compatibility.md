@@ -466,6 +466,11 @@ their own sections below.
   visibility as lld does; GNU ld resets it to default, and keeps hidden
   symbols global unless they would have been dynamic). `-r` output keeps
   them global for the next link.
+- In executables and shared libraries, `.symtab` leaves out undefined
+  globals (imports and the undefined references a shared library keeps),
+  which GNU ld, lld and Mold list as `SHN_UNDEF`: the loader, debuggers
+  and `nm -D` read them from `.dynsym`, which has them. Under
+  `--emit-relocs` they are written, as a kept relocation names them.
 - A copy relocation's slot holds the largest object the library defines at
   the copied address (an array and its first element share one), and the
   COPY record names that object, whichever name the executable referenced,
