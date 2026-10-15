@@ -654,6 +654,85 @@ fn a_relaxed_tls_call_keeps_its_import_under_gc_sections() {
     }
 }
 
+/// The linker defines `_end`, `__bss_start` and their kin at the image's
+/// bounds wherever anything names them, a shared library that defines them
+/// too (older binutils exported them) included, and exports its own: an
+/// executable then exports what such a library defines (through a version
+/// script's `global:` too), and a shared library what it references, as
+/// GNU ld and LLD 23 both do.
+#[test]
+fn standard_bounds_a_library_names_are_defined_and_exported() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::create_dir_all(t.path("dep")).unwrap();
+    std::fs::write(
+        t.path("old.s"),
+        ".data\n.globl _edata, _end, __bss_start, end, edata, etext\n\
+         _edata: _end: __bss_start: end: edata: etext: .long 0\n\
+         .text\n.globl libfn\nlibfn: ret\n.section .note.GNU-stack,\"\",@progbits\n",
+    )
+    .unwrap();
+    checked(Command::new("gcc").current_dir(t.dir.path()).args([
+        "-shared",
+        "old.s",
+        "-o",
+        "dep/libold.so",
+    ]));
+    std::fs::write(
+        t.path("main.c"),
+        "extern void libfn(void);\nint main(void) { libfn(); return 0; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("refs.c"),
+        "extern char _edata[], end[], etext[], __bss_start[];\n\
+         void *f(int i) { return i == 0 ? _edata : i == 1 ? end : i == 2 ? etext : __bss_start; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("v.map"),
+        "{ global: main; _edata; _end; __bss_start; local: *; };\n",
+    )
+    .unwrap();
+    let bounds =
+        |name: &str| ["_edata", "_end", "__bss_start", "end", "edata", "etext"].contains(&name);
+    let cases: [&[&str]; 4] = [
+        &["main.c", "-pie", "-Ldep", "-lold"],
+        &["main.c", "-no-pie", "-Ldep", "-lold"],
+        &[
+            "main.c",
+            "-pie",
+            "-Ldep",
+            "-lold",
+            "-Wl,--version-script=v.map",
+        ],
+        &["-shared", "-fPIC", "refs.c"],
+    ];
+    for flags in cases {
+        let mut args = flags.to_vec();
+        args.extend(["-o", "out"]);
+        let names = |linker: Linker| {
+            let out = link(&t, linker, &args, &[]);
+            assert!(
+                out.status.success(),
+                "{linker:?} {flags:?}: {}",
+                stderr(&out)
+            );
+            dynamic_names(&t.path("out"), bounds)
+        };
+        let lld = names(Linker::Lld);
+        assert!(!lld.is_empty(), "{flags:?}");
+        assert_eq!(names(Linker::BaldLld), lld, "{flags:?}");
+        let bald = names(Linker::Bald);
+        if installed("ld.bfd") {
+            assert_eq!(bald, names(Linker::Bfd), "{flags:?}");
+        }
+        assert_eq!(bald, lld, "{flags:?}");
+    }
+}
+
 /// A cross link searches -rpath-link, -rpath and DT_RUNPATH but not the
 /// host's LD_LIBRARY_PATH, as a cross GNU ld does; the program then binds
 /// its callback under qemu.

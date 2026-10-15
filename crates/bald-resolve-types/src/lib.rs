@@ -610,6 +610,20 @@ pub fn is_other_iplt_bound(name: &[u8], rela: bool) -> bool {
     }
 }
 
+/// The default-visibility names the linker defines at the image's standard
+/// bounds when anything names them, a shared library's definition
+/// included (LLD's `addReservedSymbols`; GNU ld's default script). An
+/// executable defines its own and exports it, as both linkers do.
+pub const STANDARD_LINKER_SYMBOLS: [&[u8]; 7] = [
+    b"__bss_start",
+    b"end",
+    b"_end",
+    b"etext",
+    b"_etext",
+    b"edata",
+    b"_edata",
+];
+
 pub fn is_linker_defined(name: &[u8]) -> bool {
     matches!(
         name,

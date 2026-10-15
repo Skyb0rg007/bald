@@ -320,9 +320,10 @@ pub fn scan_prepare(
                 }
                 // A `--defsym` alias of a symbol the linker makes is a
                 // definition the command line asked for, which GNU ld and
-                // lld export.
+                // lld export; so is a standard bound (`_end`, `__bss_start`).
                 Definition::LinkerDefined
                     if bald_resolve_types::start_stop_suffix(g.name).is_some()
+                        || bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
                         || script_defined.contains(g.name)
                         || (resolution.linker_aliases.iter())
                             .any(|&(alias, _)| alias == g.name) =>
@@ -332,9 +333,9 @@ pub fn scan_prepare(
                 // `--defsym name=value` (and `--just-symbols`) names a fixed
                 // address the library exports as SHN_ABS, as GNU ld does.
                 Definition::Absolute(_) => matches!(g.visibility(), 0 | 3),
-                // Linker-defined symbols (_GLOBAL_OFFSET_TABLE_, _end, …)
-                // are module-internal; real linkers keep them out of a
-                // shared library's exported dynsym.
+                // Other linker-defined symbols (_GLOBAL_OFFSET_TABLE_,
+                // __ehdr_start, …) are module-internal; real linkers keep
+                // them out of a shared library's exported dynsym.
                 _ => false,
             }
         };
@@ -487,6 +488,10 @@ pub fn scan_prepare(
                 }
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
                     matches!(g.visibility(), 0 | 3)
+                }
+                Definition::LinkerDefined => {
+                    g.visibility() == 0
+                        && bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
                 }
                 _ => false,
             };

@@ -338,6 +338,12 @@ their own sections below.
   without shared libraries (every `-static` one), which has no `.dynsym`:
   it roots nothing for `--gc-sections` and keeps no LTO definition. A
   static PIE honours it.
+- The linker defines `__bss_start`, `_edata`, `edata`, `_end`, `end`,
+  `_etext` and `etext` (without a SECTIONS script) wherever something names
+  them, a linked shared library's definition included, and exports them:
+  an executable those a library defines (a version script's `global:`
+  can name them), a shared library those it references, as GNU ld and LLD
+  23 do.
 - An executable exports a definition a linked shared library defines or
   references, through the version script as any export: the script's node
   versions it and `local:` keeps it out (GNU ld refuses a `local:` one a
