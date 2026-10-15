@@ -4,7 +4,9 @@
 //! exports and other directives, its static initializers and its TLS
 //! callbacks, so a patch must not keep one that has them.
 use bald_coff::CoffObject;
-use bald_pe_incr_state::state::{FIXED_RUN, Resolved, State, fixed_position, name_key, refers};
+use bald_pe_incr_state::state::{
+    FIXED_RUN, PATCHED, Resolved, State, fixed_position, name_key, refers,
+};
 use rustc_hash::FxHashSet;
 
 /// Why the patch must link in full: a name only the patch's objects
@@ -23,6 +25,9 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
             .get(object as usize / 64)
             .is_some_and(|word| word >> (object % 64) & 1 == 1)
     };
+    // What an object the patch or an earlier one laid out refers to is in
+    // `referenced` (`outside`), not the full link's record.
+    let gone = |object: u32| patched(object) || state.superseded(object);
     // The names patched objects referred to: those the full link recorded
     // few referrers for (one pass, as the patch's objects are few), and
     // those patches recorded since.
@@ -55,7 +60,7 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
         .collect();
     keys.extend(
         (state.referenced.iter())
-            .filter(|r| patched(r.1))
+            .filter(|r| patched(r.1) && r.0 != PATCHED)
             .map(|r| r.0),
     );
     let outside = |key: u128| {
@@ -69,7 +74,7 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
     for (object, names, users) in &state.exporters {
         let Some(users) = users else { continue };
         if users.iter().any(|&user| patched(user))
-            && users.iter().all(|&user| patched(user))
+            && users.iter().all(|&user| gone(user))
             && !names.iter().any(|&key| now.contains(&key) || outside(key))
         {
             return Some(format!(
@@ -105,7 +110,7 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
                     .map_or(state.referencer_objects.len(), |next| next.1 as usize);
                 state.referencer_objects[state.referencers[i].1 as usize..end]
                     .iter()
-                    .all(|&object| patched(object))
+                    .all(|&object| gone(object))
             }
             // Many users, or a root: still used.
             Err(_) => !used,

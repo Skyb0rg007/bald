@@ -2,11 +2,15 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCRE";
+const MAGIC: &[u8; 8] = b"BPEINCRF";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
 pub const FIXED_RUN: u32 = 1 << 31;
+
+/// `State::referenced`'s key for the entry that marks an object patches
+/// laid out.
+pub const PATCHED: u128 = 0;
 
 /// Whether an object's symbol refers to a name another object may define:
 /// an undefined one, or a COMDAT definition, which may select another
@@ -153,11 +157,14 @@ pub struct State {
     /// Bit `i` set when `names[i]` is used other than by its definer: an
     /// object refers to it, or it is an entry point, export or alias.
     pub used: Vec<u64>,
-    /// Sorted: names patched objects have referred to since the full link.
+    /// Sorted: the names each object patches laid out refers to now, and a
+    /// `PATCHED` entry for each such object. What these objects refer to
+    /// is here, not in `referencers` or `exporters`.
     pub referenced: Vec<(u128, u32)>,
-    /// For names (`names[i]`) up to four objects refer to: (i, the objects,
-    /// how many). Names more objects or the entry point, an export or an
-    /// alias use are not here.
+    /// For names (`names[i]`) up to sixteen objects, or any number for an
+    /// archive member's name, refer to: (i, where its objects start). Names
+    /// more objects or the entry point, an export or an alias use are not
+    /// here.
     pub referencers: Vec<(u32, u32)>,
     /// The objects of `referencers`: entry `i`'s run from its start to the
     /// next entry's.
@@ -214,8 +221,7 @@ pub struct State {
     /// links in full.
     pub chain_names: Vec<(u128, u32, u8)>,
     /// For each archive member with export directives: (object, the names
-    /// it defines, the other objects that refer to any of them, or None for
-    /// more than a few). A patch after which none refers to them links in
+    /// it defines, the other objects that refer to any of them). A patch after which none refers to them links in
     /// full, as a full link would no longer pull the member in, nor export
     /// what it exports. Exports make names roots, so `referencers` lacks
     /// these.
@@ -419,12 +425,21 @@ impl State {
         }
     }
 
-    /// Record names a patched object refers to.
-    pub fn refer(&mut self, object: usize, keys: impl IntoIterator<Item = u128>) {
-        self.referenced
-            .extend(keys.into_iter().map(|key| (key, object as u32)));
+    /// Record the names the patch's objects (`in_patch`) refer to, in
+    /// place of what they referred to before.
+    pub fn refer(&mut self, refs: impl IntoIterator<Item = (u128, u32)>) {
+        let objects = &self.in_patch;
+        (self.referenced).retain(|r| !objects.contains(&(r.1 as usize)));
+        (self.referenced).extend(objects.iter().map(|&o| (PATCHED, o as u32)));
+        self.referenced.extend(refs);
         self.referenced.sort_unstable();
         self.referenced.dedup();
+    }
+
+    /// Whether a patch laid the object out since the full link: what it
+    /// refers to now is in `referenced`, whatever the full link recorded.
+    pub fn superseded(&self, object: u32) -> bool {
+        self.referenced.binary_search(&(PATCHED, object)).is_ok()
     }
 
     /// Whether every object that refers to the name is one the patch under
@@ -534,7 +549,7 @@ impl State {
                 .get(i + 1)
                 .map_or(self.referencer_objects.len(), |next| next.1 as usize);
             fixed.extend_from_slice(&at.to_le_bytes());
-            fixed.push((end - *start as usize) as u8);
+            put(&mut fixed, end - *start as usize);
             for object in &self.referencer_objects[*start as usize..end] {
                 fixed.extend_from_slice(&object.to_le_bytes());
             }
@@ -689,9 +704,9 @@ impl State {
         }
         let mut referencers = Vec::new();
         let mut referencer_objects = Vec::new();
-        for _ in 0..fixed.count(9)? {
+        for _ in 0..fixed.count(5)? {
             let at = u32::from_le_bytes(fixed.array::<4>()?);
-            let count = fixed.array::<1>()?[0];
+            let count = fixed.count(4)?;
             referencers.push((at, u32::try_from(referencer_objects.len()).ok()?));
             for _ in 0..count {
                 referencer_objects.push(u32::from_le_bytes(fixed.array::<4>()?));

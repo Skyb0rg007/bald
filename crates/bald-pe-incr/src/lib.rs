@@ -314,20 +314,16 @@ fn finish(
     // What the changed objects refer to is used from now on, by them. A
     // definition only objects of this patch refer to may move freely.
     state.in_patch = objects.iter().map(|(index, _)| *index).collect();
-    for (index, object) in &objects {
-        state.refer(
-            *index,
-            object
-                .symbols
-                .iter()
-                .filter(|s| {
-                    (s.section_number == 0
-                        && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC)
-                        || bald_pe_incr_state::state::refers(object, s)
-                })
-                .map(|s| name_key(object.symbol_name(s))),
-        );
-    }
+    let refs = objects.iter().flat_map(|(index, object)| {
+        (object.symbols.iter())
+            .filter(|s| {
+                (s.section_number == 0
+                    && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC)
+                    || bald_pe_incr_state::state::refers(object, s)
+            })
+            .map(|s| (name_key(object.symbol_name(s)), *index as u32))
+    });
+    state.refer(refs.collect::<Vec<_>>());
     // Lay every changed object out first, so each may refer to the others'
     // new definitions.
     let mut layouts = Vec::with_capacity(objects.len());

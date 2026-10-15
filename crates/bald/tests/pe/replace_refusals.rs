@@ -258,6 +258,65 @@ fn members_no_longer_needed_link_in_full() {
     }
 }
 
+/// A member's last references may go in separate patches, or there may be
+/// more of them than a few: the patch that leaves it unreferenced still
+/// links in full.
+#[test]
+fn members_left_unneeded_by_several_patches_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let cases = [
+        ("export", "__declspec(dllexport) int g(int x){return x+2;}"),
+        (
+            "initializer",
+            "extern int counter;static void init(void){counter+=100;}\n\
+             #pragma section(\".CRT$XCU\", read)\n\
+             __declspec(allocate(\".CRT$XCU\")) void (*init_ptr)(void)=init;\n\
+             int g(int x){return x+2;}",
+        ),
+    ];
+    for (case, provider) in cases {
+        for callers in [2, 17] {
+            let context = format!("{case}, {callers} callers");
+            let t = P::new();
+            let calls: String = (0..callers).map(|i| format!("+f{i}(3)")).collect();
+            let decls: String = (0..callers).map(|i| format!("int f{i}(int);")).collect();
+            let main = cc(
+                &t,
+                "m.c",
+                &format!("{decls}int counter;int entry(void){{return counter{calls};}}"),
+            );
+            let caller = |i: usize, body: &str| {
+                cc(
+                    &t,
+                    &format!("a{i}.c"),
+                    &format!("int g(int);int f{i}(int x){{{body}}}"),
+                )
+            };
+            let mut inputs: Vec<PathBuf> = vec![main];
+            inputs.extend((0..callers).map(|i| caller(i, "return g(x)+1;")));
+            inputs.push(t.llvm_ar("lib.a", &[&cc(&t, "b.c", provider)]));
+            let inputs: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
+            link(&t, &inputs);
+            // Two callers drop theirs one patch at a time; many, all at once.
+            if callers == 2 {
+                caller(0, "return x+7;");
+                assert_patched(&link(&t, &inputs), &context);
+                caller(1, "return x+7;");
+            } else {
+                (0..callers).for_each(|i| drop(caller(i, "return x+7;")));
+            }
+            assert_full(&link(&t, &inputs), &context, "no longer");
+            let app = fs::read(t.path("app.exe")).unwrap();
+            let fresh = fs::read(scratch(&t, &inputs, &[])).unwrap();
+            assert_eq!(app.len(), fresh.len(), "{context}");
+            let exports = readobj(&["--coff-exports"], &t.path("app.exe"));
+            assert!(!exports.contains("Name: g"), "{context}: {exports}");
+        }
+    }
+}
+
 /// An entry of a table between `$a` and `$z` markers that outgrows its
 /// place cannot move to the reserve, past the end marker.
 #[test]

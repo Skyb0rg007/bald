@@ -26,7 +26,8 @@ reference keeps its address:
   object of the same patch and fits the slot the object that gave it up
   left, where it keeps its address. A definition nothing else uses, or
   only objects the same patch lays out again (the full link records which
-  objects refer to each name, up to sixteen; a COMDAT definition counts,
+  objects refer to each name, up to sixteen or all of an archive
+  member's; a COMDAT definition counts,
   since its object may use another's copy), may move like a static one,
   or go away. A name a patch added has only patched objects using it,
   which each patch records.
@@ -51,6 +52,8 @@ reference keeps its address:
   in full when any member has such contents, and so does one after which
   nothing refers to a member that exports what it defines (the full link
   records such members' other users, since exports make names roots).
+  An object a patch laid out counts by what it refers to now, so the
+  member's last references may go in separate patches.
 * Sections whose place in their output section is their meaning
   (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`, and any data section
   of a `$` group the full link placed under two or more names, such as a

@@ -120,21 +120,26 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         })
         .collect();
     // Each name with what uses it other than its definer: the objects that
-    // refer to it, up to sixteen, or many (roots count as many), as a range
-    // of `refs`.
+    // refer to it, up to sixteen (all of them for an archive member's
+    // name), or many (roots count as many), as a range of `refs`.
     let refs = referenced(inputs);
-    let used = |name: &[u8]| -> Users {
+    let used_by = |name: &[u8], member: bool| -> Users {
         let hash = fx(name);
         let start = refs.partition_point(|r| r.0 < hash);
         let users = refs[start..].iter().take_while(|r| r.0 == hash);
-        let mut count = 0u8;
+        let mut count = 0;
         for &(_, object) in users {
-            if object == u32::MAX || count == FEW {
+            if object == u32::MAX || (count == FEW && !member) {
                 return (start as u32, MANY);
             }
             count += 1;
         }
         (start as u32, count)
+    };
+    let used = |name: &[u8]| used_by(name, false);
+    let member = |def: &Def| {
+        (def.source_object())
+            .is_some_and(|o| inputs.objects.get(o).is_some_and(|o| o.name.ends_with(')')))
     };
     let mut names: Vec<(u128, Resolved, Users)> = inputs
         .definitions
@@ -144,7 +149,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
             (
                 name_key(name),
                 Resolved::Defined { rva: def.rva, out },
-                used(name),
+                used_by(name, member(def)),
             )
         })
         .collect();
@@ -224,10 +229,10 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         if count != 0 {
             used[at / 64] |= 1 << (at % 64);
         }
-        if (1..=FEW).contains(&count) {
+        if count != 0 && count != MANY {
             referencers.push((at as u32, referencer_objects.len() as u32));
             let start = start as usize;
-            referencer_objects.extend(refs[start..start + usize::from(count)].iter().map(|r| r.1));
+            referencer_objects.extend(refs[start..start + count as usize].iter().map(|r| r.1));
         }
     }
     let names: Vec<(u128, Resolved)> = names
@@ -323,13 +328,13 @@ fn fx(name: &[u8]) -> u64 {
     rustc_hash::FxBuildHasher.hash_one(name)
 }
 
-/// What uses a name besides its definer: how many objects refer to it (or
-/// `MANY`), and the first four.
 /// Where a name's users are in `referenced`'s list, and how many (or
 /// `MANY`).
-type Users = (u32, u8);
-const FEW: u8 = 16;
-const MANY: u8 = u8::MAX;
+type Users = (u32, u32);
+/// The most referrers recorded for a name, except an archive member's:
+/// a patch that leaves those unreferenced must know it (`State::referencers`).
+const FEW: u32 = 16;
+const MANY: u32 = u32::MAX;
 
 /// (hash (`fx`) of a name something refers to, referring object), sorted;
 /// roots (entry point, exports, forced symbols, aliases) refer as object
@@ -485,11 +490,7 @@ fn exporters(
             users.sort_unstable();
             users.dedup();
             let keys = names.into_iter().map(name_key).collect();
-            (
-                oi as u32,
-                keys,
-                (users.len() <= usize::from(FEW)).then_some(users),
-            )
+            (oi as u32, keys, Some(users))
         })
         .collect()
 }
