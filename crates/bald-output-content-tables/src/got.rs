@@ -158,11 +158,18 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             GotEntry::Addr(target) => put(output, output_offset(), target_value(target)),
             GotEntry::TpOff(target) => {
                 if !(layout.shared || dynamic_target(target)) {
-                    put(
-                        output,
-                        output_offset(),
-                        target_value(target).wrapping_sub(layout.tp_addr),
-                    );
+                    // An undefined weak AArch64 thread-local nothing bound
+                    // sits at TP offset 0, as GNU ld and lld load it (and as
+                    // its local-exec accesses have it).
+                    let weak_undefined = matches!(layout.arch, Arch::Aarch64 | Arch::Aarch64Be)
+                        && matches!(target, GotTarget::Global(index)
+                            if matches!(resolution.globals[index.index()].def, Definition::WeakUndef));
+                    let value = if weak_undefined {
+                        0
+                    } else {
+                        target_value(target).wrapping_sub(layout.tp_addr)
+                    };
+                    put(output, output_offset(), value);
                 }
             }
             GotEntry::NegTpOff(target) => {

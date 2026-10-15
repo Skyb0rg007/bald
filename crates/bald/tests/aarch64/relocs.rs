@@ -69,8 +69,10 @@ int main(void) {
 
 /// An undefined weak thread-local in a static image sits at TP offset 0, as
 /// GNU ld and lld resolve it, through local-exec and through the TLSDESC and
-/// traditional general-dynamic sequences relaxed to it: its address is the
-/// thread pointer, not an offset out of range.
+/// traditional general-dynamic sequences relaxed to it, and through an
+/// initial-exec GOT slot, in a dynamic PIE too: its address is the thread
+/// pointer, not an offset out of range (nor, in a PIE, the link-time thread
+/// pointer's distance from address 0).
 #[test]
 fn undefined_weak_thread_local_is_at_the_thread_pointer() {
     let Some(t) = setup() else {
@@ -93,11 +95,14 @@ int main(void) {
         ("desc", &["-fPIC"][..]),
         ("trad", &["-fPIC", "-mtls-dialect=trad"]),
         ("le", &["-ftls-model=local-exec"]),
+        ("ie", &["-fPIC", "-ftls-model=initial-exec"]),
     ] {
         let obj = format!("wt-{model}.o");
         t.cc(&[flags, &["-O2", "-c", "wt.c", "-o", &obj]].concat());
-        for mode in ["-static", "-static-pie"] {
-            if model == "le" && mode == "-static-pie" {
+        // A dynamic PIE too: its GOT slot holds offset 0 for the loader-less
+        // weak symbol, as GNU ld's and lld's relocation resolves it.
+        for mode in ["-static", "-static-pie", "-pie"] {
+            if model == "le" && mode != "-static" {
                 continue;
             }
             let exe = format!("wt-{model}{mode}");
