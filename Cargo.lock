@@ -6900,6 +6900,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr-reserve"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-incr-state"
 version = "0.1.0"
 dependencies = [
@@ -6907,7 +6917,6 @@ dependencies = [
  "bald-coff",
  "bald-coff-types",
  "bald-pe-write-plan",
- "bald-pe-write-prepare",
  "rustc-hash",
  "twox-hash",
 ]
@@ -7237,7 +7246,7 @@ dependencies = [
  "bald-pe-image-relocations",
  "bald-pe-import",
  "bald-pe-incr-record",
- "bald-pe-incr-state",
+ "bald-pe-incr-reserve",
  "bald-pe-incremental",
  "bald-pe-local-imports",
  "bald-pe-map",

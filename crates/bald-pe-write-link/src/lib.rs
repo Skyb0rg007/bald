@@ -203,7 +203,7 @@ fn link_output<'a>(
     if opts.incremental
         && let Some(slotted) = &opts.incremental_inputs
     {
-        bald_pe_incr_state::reserve::reserve(
+        bald_pe_incr_reserve::reserve(
             objects,
             &mut prepared,
             slotted,
