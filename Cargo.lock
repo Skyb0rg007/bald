@@ -6504,6 +6504,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-name",

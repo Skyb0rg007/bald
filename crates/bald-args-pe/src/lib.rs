@@ -141,6 +141,8 @@ pub struct PeArgs {
     /// GNU ld's `--disable-long-section-names`: section headers keep the
     /// first 8 bytes of each name, and the string table none.
     pub short_section_names: bool,
+    /// GNU ld's `--[no-]leading-underscore`, the last given.
+    pub leading_underscore: Option<bool>,
     /// None: the target's default (on for 64-bit images, off for i386).
     pub large_address_aware: Option<bool>,
     /// `-nostdlib`: suppress libraries requested by COFF `/DEFAULTLIB:`
@@ -244,6 +246,7 @@ impl Default for PeArgs {
             gnu_pe_option: None,
             mingw_guard: (None, None),
             short_section_names: false,
+            leading_underscore: None,
             lto_library: None,
             lto_adapter: None,
             lto_cache: None,

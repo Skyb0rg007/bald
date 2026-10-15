@@ -672,3 +672,63 @@ fn gnu_long_section_names_and_duplicate_export_warnings() {
         }
     }
 }
+
+/// GNU ld's `--leading-underscore` on i386 and `--no-leading-underscore`
+/// elsewhere name its default and change nothing; the other naming is
+/// refused rather than ignored.
+#[test]
+fn leading_underscore_options_match_the_default_or_are_refused() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    if !has(gcc) || !has("i686-w64-mingw32-gcc") {
+        eprintln!("skipping: MinGW gcc unavailable");
+        return;
+    }
+    let t = P::new();
+    let source = "int mainCRTStartup(void){ return 42; }\n";
+    compile(&t, gcc, "x.c", source, &["-o", "x.o"]);
+    compile(&t, "i686-w64-mingw32-gcc", "i.c", source, &["-o", "i.o"]);
+    for (emulation, object, entry, same, other) in [
+        (
+            "i386pep",
+            "x.o",
+            "mainCRTStartup",
+            "--no-leading-underscore",
+            "--leading-underscore",
+        ),
+        (
+            "i386pe",
+            "i.o",
+            "_mainCRTStartup",
+            "--leading-underscore",
+            "--no-leading-underscore",
+        ),
+    ] {
+        let link = |image: &str, option: &[&str]| {
+            Command::new(bald_executable())
+                .current_dir(t.dir.path())
+                .args([
+                    "--no-fork",
+                    "-m",
+                    emulation,
+                    "-e",
+                    entry,
+                    "-o",
+                    image,
+                    object,
+                ])
+                .args(option)
+                .output()
+                .unwrap()
+        };
+        assert!(link("a.exe", &[]).status.success());
+        assert!(link("b.exe", &[same]).status.success());
+        assert_eq!(
+            std::fs::read(t.path("a.exe")).unwrap(),
+            std::fs::read(t.path("b.exe")).unwrap(),
+            "{emulation} {same}"
+        );
+        let refused = link("c.exe", &[other]);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("is not supported"));
+    }
+}

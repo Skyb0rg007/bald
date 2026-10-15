@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-error = { path = "../bald-error" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-pe = { path = "../bald-args-pe" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

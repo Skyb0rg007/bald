@@ -182,6 +182,8 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         "--export-all-symbols" => pe.export_all_symbols = true,
         "--kill-at" => pe.stdcall.kill_at = true,
         "--warn-duplicate-exports" => pe.stdcall.warn_duplicates = true,
+        "--leading-underscore" => pe.leading_underscore = Some(true),
+        "--no-leading-underscore" => pe.leading_underscore = Some(false),
         // GNU ld writes long section names into PE images by default.
         "--enable-long-section-names" | "--disable-long-section-names" => {
             pe.short_section_names = arg == "--disable-long-section-names";

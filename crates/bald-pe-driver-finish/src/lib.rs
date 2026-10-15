@@ -134,6 +134,18 @@ pub fn finish<'link>(
         .or(pe_args.machine)
         .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
     let i386 = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    // GNU ld's own naming, where these change nothing, is all Bald has:
+    // i386 C names with a leading underscore, other machines' without.
+    if let Some(underscore) = pe_args.leading_underscore
+        && underscore != i386
+    {
+        return Err(bald_error::unsupported(format!(
+            "--{}leading-underscore is not supported: Bald names {} C symbols {} a leading underscore",
+            if underscore { "" } else { "no-" },
+            if i386 { "i386" } else { "this machine's" },
+            if i386 { "with" } else { "without" },
+        )));
+    }
     if let Some(expected) = pe_args.machine {
         ensure!(
             machine == expected,

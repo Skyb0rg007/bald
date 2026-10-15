@@ -1619,7 +1619,9 @@ ones, from COFF objects, import libraries and static archives.
   bytes of its name and writes no long name, debug sections' included, as
   GNU ld does. `--warn-duplicate-exports` warns of each export merged with
   another of its name, and fails the link when both have explicit
-  ordinals that differ, as GNU ld does.
+  ordinals that differ, as GNU ld does. `--leading-underscore` on i386 and
+  `--no-leading-underscore` on x86-64 and ARM64 name GNU ld's default and
+  change nothing; the other naming is refused.
 - ld.lld's MinGW driver options work in GNU-style links as that driver
   passes them to lld-link: `--guard-cf`/`--no-guard-cf` (clang's
   `-mguard=cf`) with `--[no-]guard-longjmp` (on by default with
