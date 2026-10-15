@@ -2162,7 +2162,10 @@ including for `-r` and `--emit-relocs`.
   `movw`/`movt`/`bx ip` for ARMv7-M and ARMv8-M, and the `push`/`ldr`/`pop
   {r0, pc}` sequence for ARMv6-M (PC-relative forms in PIC output). An
   output section holding thunks is 8-aligned, as GNU ld aligns its stub
-  sections, so they sit on a word even in 2-aligned Thumb code. Calls to
+  sections, so they sit on a word even in 2-aligned Thumb code; a group at
+  an input boundary off a word starts after two bytes of padding (and two
+  more after it keep what follows aligned), so a link whose every boundary
+  in reach is off a word still gets its thunks, as in GNU ld and lld. Calls to
   undefined weak symbols become NOPs. A conditional Thumb B.W (`THM_JUMP19`) to an import or
   a preemptible export goes to the PLT entry's Thumb stub, as in GNU ld and
   lld (it has no thunk, so the stub must be within ±1 MiB).

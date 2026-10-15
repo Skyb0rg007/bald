@@ -28,7 +28,9 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_records::Veneer;
 use bald_reloc_scan_ppc64::calls::{thunk_slots, thunk_slots_bound};
 use bald_veneer_bins::{Call, Origin, call_chunks};
-use bald_veneer_calls::{VeneerLayout, aarch64_target, file_calls, in_range, shares_addresses};
+use bald_veneer_calls::{
+    VeneerLayout, aarch64_target, file_calls, group_bytes, in_range, shares_addresses,
+};
 use bald_veneer_pads::{PAD_SIZE, PAD_TAG, Pads};
 use bald_veneer_routes::{VeneerRoutes, first_use_targets, merge_keys};
 use rayon::prelude::*;
@@ -75,6 +77,14 @@ struct IslandSection {
     output: OutputSectionId,
     positions: Vec<u64>,
     counts: Vec<usize>,
+}
+
+impl IslandSection {
+    /// Each group's position and the bytes it takes (see `group_bytes`).
+    fn spans(&self, stride: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let groups = self.positions.iter().zip(&self.counts);
+        groups.map(move |(&at, &count)| (at, group_bytes(at, count, stride)))
+    }
 }
 
 /// The injectable thunk groups for one layout pass.
@@ -147,8 +157,8 @@ impl Islands {
                 .iter()
                 .find(|section| section.output == output);
             let mut prefix = vec![0u64];
-            for &count in thunks.map_or(&[][..], |section| &section.counts) {
-                prefix.push(prefix.last().copied().unwrap() + count as u64 * self.stride);
+            for (_, bytes) in thunks.iter().flat_map(|s| s.spans(self.stride)) {
+                prefix.push(prefix.last().copied().unwrap() + bytes);
             }
             let pads = self.pads.section(output);
             let total = prefix.last().copied().unwrap() + pads.map_or(0, |pads| pads.total());
@@ -163,10 +173,7 @@ impl Islands {
             // for both where they sit, or it puts an input section back on
             // top of them. Replaying it then sizes the section, which a
             // trailing `. = ALIGN(n)` may not grow.
-            let groups = (thunks
-                .iter()
-                .flat_map(|s| s.positions.iter().zip(&s.counts)))
-            .map(|(&position, &count)| (position, count as u64 * self.stride));
+            let groups = thunks.iter().flat_map(|s| s.spans(self.stride));
             let mut scripted = true;
             for (position, bytes) in groups.chain(pads.iter().flat_map(|pads| pads.groups())) {
                 scripted &= bytes == 0 || bin.insert_in_script(output, position, bytes);
@@ -233,12 +240,14 @@ impl Islands {
             .positions
             .get(island.group)
             .ok_or_else(|| bald_error::internal("aarch64 thunk route names a missing group"))?;
-        let shift = section.counts[..island.group]
-            .iter()
-            .map(|&count| count as u64 * self.stride)
-            .sum::<u64>();
+        let shift: u64 = section
+            .spans(self.stride)
+            .take(island.group)
+            .map(|(_, b)| b)
+            .sum();
         let pads = self.pads.shift(section.output, position, false);
-        Ok(outsecs[section.output.index()].addr + position + shift + pads)
+        let start = position.next_multiple_of(4);
+        Ok(outsecs[section.output.index()].addr + start + shift + pads)
     }
 
     /// Whether the entries the exact route leaves unused are too few to
@@ -319,13 +328,10 @@ impl Plan {
 }
 
 fn preceding_shift(groups: &IslandSection, offset: u64, stride: u64) -> u64 {
-    groups
-        .positions
-        .iter()
-        .zip(&groups.counts)
-        .take_while(|(position, _)| **position <= offset)
-        .map(|(_, &count)| count as u64 * stride)
-        .sum()
+    let spans = groups
+        .spans(stride)
+        .take_while(|&(position, _)| position <= offset);
+    spans.map(|(_, bytes)| bytes).sum()
 }
 
 /// One file's branches as planning walks them.
@@ -449,6 +455,7 @@ pub fn plan(
     let allocated = bald_veneer_ranges::AllocatedRanges::new(layout.outsecs);
     outputs.sort_unstable_by_key(|output| output.get());
 
+    let arch = layout.arch_name();
     let range = range as u64;
     let margin = REAL_THUNK_MARGIN.min(range / 2);
     let leading_reach = range - margin;
@@ -492,7 +499,7 @@ pub fn plan(
                 .filter(|&position| position > first_offset)
                 .ok_or_else(|| {
                     anyhow::anyhow!(
-                        "aarch64 branch at {:#x} to {:#x} is out of range and no thunk \
+                        "{arch} branch at {:#x} to {:#x} is out of range and no thunk \
                          boundary is reachable — an input section exceeds the {range}-byte \
                          branch range",
                         first.site,
@@ -564,7 +571,7 @@ pub fn plan(
                 let pads_between = pads
                     .shift(output, group_position, false)
                     .saturating_sub(pads.shift(output, first_offset, true));
-                let bytes = count as u64 * stride + pads_between;
+                let bytes = group_bytes(group_position, count, stride) + pads_between;
                 if bytes <= margin {
                     break (needed_calls, count);
                 }
@@ -577,7 +584,7 @@ pub fn plan(
                     .filter(|&p| p > first_offset)
                 else {
                     return Err(anyhow::anyhow!(
-                        "aarch64 thunk group at {:#x} needs {bytes} bytes, exceeding its \
+                        "{arch} thunk group at {:#x} needs {bytes} bytes, exceeding its \
                          {margin}-byte reserved margin with no earlier input boundary",
                         osec.addr + group_position,
                     ));
@@ -720,7 +727,7 @@ fn far_bases(
         }
         let mut grown = vec![0u64; layout.outsecs.len()];
         for section in &islands.sections {
-            let bytes = section.counts.iter().sum::<usize>() as u64 * islands.stride;
+            let bytes: u64 = section.spans(islands.stride).map(|(_, bytes)| bytes).sum();
             grown[section.output.index()] += bytes;
         }
         for pads in islands.pads.sections() {

@@ -47,10 +47,21 @@ impl VeneerLayout<'_, '_> {
             .unwrap_or(self.outsecs[output.index()].size)
     }
 
+    /// The architecture, as a diagnostic names it.
+    pub fn arch_name(&self) -> &'static str {
+        match (self.arm, &self.ppc32, &self.ppc64) {
+            (Some(_), ..) => "ARM",
+            (_, Some(_), _) => "ppc32",
+            (.., Some(_)) => "ppc64",
+            _ => "aarch64",
+        }
+    }
+
     /// The last input-section boundary of `output` (or the end of its inputs,
     /// `end`) strictly below `limit`. Planning asks this a few times per group,
     /// so a parallel scan beats collecting and sorting every boundary of a
-    /// large section.
+    /// large section. A boundary off a word (after a Thumb section ending on
+    /// a halfword) takes a padded group (see [`group_bytes`]).
     pub fn boundary_below(&self, output: OutputSectionId, limit: u64, end: u64) -> Option<u64> {
         self.placements
             .par_iter()
@@ -59,16 +70,29 @@ impl VeneerLayout<'_, '_> {
                     .iter()
                     .filter(|placement| placement.out_sec.output_section() == Some(output))
                     .map(|placement| placement.offset)
-                    // ARM thunks start with ARM code, and an ARM link's
-                    // Thumb sections may be only 2-byte aligned. (A section
-                    // holding them is 8-aligned, as in GNU ld.)
-                    .filter(|&offset| offset < limit && offset.is_multiple_of(4))
+                    .filter(|&offset| offset < limit)
                     .max()
             })
             .max()
             // After the last section, a Thumb one ending mid-word included: the
             // group starts at the next word, past two bytes of padding.
             .max(Some(end.next_multiple_of(4)).filter(|&end| end < limit))
+    }
+}
+
+/// The bytes a thunk group of `count` slots of `stride` bytes takes at
+/// island-free `position`. ARM thunks start with ARM code, at a word (a
+/// section holding them is 8-aligned, as in GNU ld), but an ARM link's
+/// Thumb sections may be only 2-byte aligned: a group at a boundary off a
+/// word starts at the next one, and 4 bytes in all keep what follows it as
+/// aligned as before, where GNU ld's word-aligned stub sections pad.
+#[must_use]
+pub fn group_bytes(position: u64, count: usize, stride: u64) -> u64 {
+    let slots = count as u64 * stride;
+    if slots == 0 || position.is_multiple_of(4) {
+        slots
+    } else {
+        slots + 4
     }
 }
 

@@ -2126,3 +2126,52 @@ fn a_thunk_after_undescribed_code_takes_no_unwind_room() {
         exidx_entries(&image, ".ARM")
     );
 }
+
+/// Thumb sections are only 2-byte aligned, so every input boundary in
+/// reach may sit off a word: the thunk group then starts at the next word
+/// after two bytes of padding, as GNU ld's and lld's stubs do, where bald
+/// refused the link. A branch out of every boundary's reach is still an
+/// error, which names the architecture.
+#[test]
+fn thunks_open_at_boundaries_off_a_word() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "th.s",
+        ".syntax unified\n.thumb\n\
+         .section .text.a,\"ax\"\n.globl _start\n.type _start,%function\n.thumb_func\n\
+         _start:\n bl b1\n bl b2\n mov r0, r4\n movs r7, #1\n svc 0\n\
+         .section .text.big1,\"ax\"\n.space 0x900000\n\
+         .section .text.mid,\"ax\"\n.type mid,%function\n.thumb_func\n\
+         mid:\n movs r4, #0\n bx lr\n\
+         .section .text.big2,\"ax\"\n.space 0x900000\n\
+         .section .text.b,\"ax\"\n.globl b1\n.type b1,%function\n.thumb_func\n\
+         b1:\n push {lr}\n bl mid\n adds r4, #40\n pop {pc}\n\
+         .globl b2\n.type b2,%function\n.thumb_func\nb2:\n adds r4, #2\n bx lr\n",
+    );
+    t.tool("as", &["th.s", "-o", "th.o"]);
+    t.write(
+        "th.ld",
+        "MEMORY { ROM (rx) : ORIGIN = 0x10000, LENGTH = 64M }\n\
+         SECTIONS {\n  .text : { *(.text.a) *(.text.big1) *(.text.mid) *(.text.big2) \
+         *(.text.b) . = ALIGN(0x1000); _etext = .; } > ROM\n  .rodata : { LONG(7) } > ROM\n}\n",
+    );
+    for (exe, args) in [("plain", &[][..]), ("scripted", &["-T", "th.ld"][..])] {
+        let args = [&["--no-fork", "-o", exe, "th.o"][..], args].concat();
+        t.bald_ok(&args);
+        assert_eq!(t.run(exe, &[]).1, Some(42), "{exe}");
+    }
+    t.write(
+        "far.s",
+        ".syntax unified\n.thumb\n.text\n.globl _start\n.thumb_func\n\
+         _start:\n bl far\n .space 17 << 20\n.globl far\n.thumb_func\nfar:\n bx lr\n",
+    );
+    t.tool("as", &["far.s", "-o", "far.o"]);
+    let out = t.bald(&["--no-fork", "-o", "far", "far.o"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("ARM branch at"),
+        "{err}"
+    );
+}
