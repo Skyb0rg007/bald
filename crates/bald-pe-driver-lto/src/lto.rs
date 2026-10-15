@@ -333,10 +333,12 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             backend: &self.backend,
         };
         let mut compilation = session.native_link(&modules, options);
-        let worker =
-            compilation.adapter(self.worker.as_deref(), self.library.is_none(), |path| {
-                bald_input_load::record_file_probe(self.context, path)
-            })?;
+        let worker = compilation.adapter(
+            self.worker.as_deref(),
+            self.library.is_none(),
+            self.context.verbose(),
+            |path| bald_input_load::record_file_probe(self.context, path),
+        )?;
         let generated = {
             let mut native = std::collections::BTreeSet::new();
             for object in objects {

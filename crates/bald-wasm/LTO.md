@@ -46,12 +46,17 @@ Native LTO uses the same helper with different fallbacks; see
 Without an explicit helper, discovery checks libLTO itself (source-built static
 SDKs can embed the helper), then libLTO's directory and its sibling `bin`, the
 linker's directory and its `../lib/bald/wasm-lto`, and `PATH`. It accepts the
-versioned and unversioned names and skips helpers built for another LLVM
-version; a helper that fails to load is an error. If no external helper matches,
-the helper compiled and embedded by Cargo is extracted into a private cache
-(`$XDG_CACHE_HOME/bald/lto`, `~/.cache/bald/lto`, or `%LOCALAPPDATA%/bald/lto`).
-Its content hash isolates builds, and its runtime identity is checked against
-libLTO. Explicit helper paths are strict. `--verbose` reports the selected manifest.
+versioned and unversioned names and skips a helper that does not load with
+libLTO: one built for another LLVM version, or for another build of the same
+release, so that libLLVM lacks a symbol it needs. `--verbose` reports each
+helper skipped, and the error when no helper serves names them and why. If no
+external helper matches, the helper compiled and embedded by Cargo is extracted
+into a private cache (`$XDG_CACHE_HOME/bald/lto`, `~/.cache/bald/lto`, or
+`%LOCALAPPDATA%/bald/lto`). Its content hash isolates builds, and its runtime
+identity is checked against libLTO. Explicit helper paths (`--lto-adapter`,
+`BALD_LTO_ADAPTER`) and a packaged backend's helper are strict: one that fails
+to load, or whose recorded SHA-256 differs, is an error. `--verbose` reports
+the selected manifest.
 
 A libLTO that bald found rather than was given (the one beside Clang, or a
 newer LLVM's for newer bitcode) usually has no helper. When that LLVM's

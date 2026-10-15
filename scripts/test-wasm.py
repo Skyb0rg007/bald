@@ -4192,6 +4192,18 @@ counter:
         result=run(*command,env=env,ok=False)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(self.execute(out,'e.result()'),42)
+        # A discovered helper that cannot load is skipped, and --verbose
+        # says why; with no other helper the embedded one serves.
+        result=run(*command,'--verbose',env=env,ok=False)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn(f'skipping LTO helper {wrong}: ',result.stderr)
+        self.assertIn(f'using LTO helper {installed}',result.stderr)
+        embedded=dict(env,PATH=os.environ['PATH'],XDG_CACHE_HOME=str(self.dir/'xdg'))
+        result=run(*command,'--verbose',env=embedded,ok=False)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn(f'skipping LTO helper {wrong}: ',result.stderr)
+        self.assertIn(f'using LTO helper {self.dir/"xdg"}',result.stderr)
+        self.assertEqual(self.execute(out,'e.result()'),42)
         previous=out.read_bytes()
         result=run(*command,'--lto-adapter='+str(wrong),env=env,ok=False)
         self.assertNotEqual(result.returncode,0)

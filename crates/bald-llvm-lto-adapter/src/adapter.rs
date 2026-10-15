@@ -2,7 +2,7 @@
 //! The caller supplies selected modules and per-symbol resolutions.
 use anyhow::{ensure, Context, Result};
 use bald_llvm_lto_bridge::{Compiler, Select};
-use bald_llvm_lto_core::runtime::{HelperMismatch, Runtime};
+use bald_llvm_lto_core::runtime::Runtime;
 use bald_llvm_lto_types::{Module, NativeSymbols};
 use bald_lto_request::{self as request_data, Module as ModulePayload};
 use std::{
@@ -112,6 +112,8 @@ pub struct Options {
     /// libLTO was found rather than named: when no helper matches it, build
     /// one with its LLVM's development files (see `build`).
     pub build_missing: bool,
+    /// Report each discovered helper that is skipped, and why.
+    pub verbose: bool,
     /// Only for a one-shot process: let exit reclaim a completed compiler graph.
     pub process_lifetime: bool,
     pub codegen_level: Option<u8>,
@@ -128,7 +130,8 @@ pub struct Options {
 }
 impl Options {
     /// Explicit paths are strict. Automatic discovery keeps searching past an
-    /// incompatible adapter so multiple LLVM installations can coexist.
+    /// adapter that does not load with this libLTO, so multiple LLVM
+    /// installations (and builds of one release) can coexist.
     pub fn helper(&self, library: &Path, runtime: &Runtime) -> Result<PathBuf> {
         self.discover(library, runtime, |_| Ok(()))
     }
@@ -179,8 +182,17 @@ impl Options {
             &std::env::var_os("PATH").unwrap_or_default(),
         ));
         let mut checked = std::collections::HashSet::new();
-        let mut rejected = Vec::new();
-        let mut broken = false;
+        // A discovered helper that does not load with this libLTO (built for
+        // another LLVM, or for another build of the same release, so that
+        // libLLVM lacks a symbol it needs) does not match it: skip it, as
+        // its name was only a guess, and say why if nothing else serves.
+        let mut skipped = Vec::new();
+        let mut skip = |path: &Path, error: anyhow::Error| {
+            if self.verbose {
+                eprintln!("bald: skipping LTO helper {}: {error:#}", path.display());
+            }
+            skipped.push(format!("{}: {error:#}", path.display()));
+        };
         for dir in dirs {
             for name in &names {
                 let path = dir.join(name);
@@ -193,32 +205,18 @@ impl Options {
                 }
                 match Compiler::open(&path, runtime) {
                     Ok(_) => return Ok(path),
-                    Err(error) => {
-                        broken |= !error.is::<HelperMismatch>();
-                        rejected.push(format!("{}: {error:#}", path.display()));
-                    }
+                    Err(error) => skip(&path, error),
                 }
             }
-        }
-        // A helper that fails to load is a broken installation, not a missing
-        // one: report it rather than mask it with the embedded helper.
-        if broken {
-            anyhow::bail!(helper_message(version, library, &rejected));
         }
         if let Some(path) = bald_lto_built::builtin::helper(version)? {
             probe(&path)?;
             match Compiler::open(&path, runtime) {
                 Ok(_) => return Ok(path),
-                Err(error) => {
-                    broken |= !error.is::<HelperMismatch>();
-                    rejected.push(format!("{}: {error:#}", path.display()));
-                }
+                Err(error) => skip(&path, error),
             }
         }
-        let mut message = helper_message(version, library, &rejected);
-        if broken {
-            anyhow::bail!(message);
-        }
+        let mut message = helper_message(version, library, &skipped);
         if self.build_missing {
             match crate::build::helper(library, runtime)? {
                 Ok(path) => {
@@ -233,7 +231,7 @@ impl Options {
 }
 /// What to run to give `library` a helper: build one with its LLVM's
 /// llvm-config into the directory discovery searches beside it.
-fn helper_message(version: &str, library: &Path, rejected: &[String]) -> String {
+fn helper_message(version: &str, library: &Path, skipped: &[String]) -> String {
     let library = library
         .canonicalize()
         .unwrap_or_else(|_| library.to_owned());
@@ -256,16 +254,16 @@ fn helper_message(version: &str, library: &Path, rejected: &[String]) -> String 
         library.display(),
         config.display(),
         directory.display(),
-        if rejected.is_empty() {
+        if skipped.is_empty() {
             String::new()
         } else {
-            format!("; rejected: {}", rejected.join(", "))
+            format!("; skipped: {}", skipped.join(", "))
         }
     )
 }
 
-/// No helper, or only helpers built for another LLVM: a driver with another
-/// way to compile may use it.
+/// No helper, or only discovered helpers that do not load with this libLTO:
+/// a driver with another way to compile may use it.
 #[derive(Debug)]
 pub struct NoMatchingHelper(String);
 

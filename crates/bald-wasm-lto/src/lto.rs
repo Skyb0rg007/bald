@@ -140,6 +140,7 @@ impl<'a> Lto<'a> {
             } else {
                 let helper = bald_llvm_lto_adapter::adapter::Options {
                     build_missing: found,
+                    verbose: opts.verbose,
                     ..opts.lto_adapter.clone()
                 }
                 .helper(&path, runtime)?;

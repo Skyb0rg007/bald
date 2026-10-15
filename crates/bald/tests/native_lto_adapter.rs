@@ -337,12 +337,27 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         );
         #[cfg(unix)]
         {
-            // The worker is a cache dependency, not just a command-line path.
+            // A discovered helper that cannot load (one built for another
+            // build of this LLVM, say) is skipped for the embedded helper,
+            // and --verbose says why. The worker is a cache dependency, not
+            // just a command-line path, so the link is not reused.
             std::fs::write(&installed_worker, b"invalid shared library").unwrap();
-            let original = std::fs::read(&modern).unwrap();
-            let failed = command(&inputs, &modern, true).output().unwrap();
-            assert!(!failed.status.success());
-            assert_eq!(std::fs::read(&modern).unwrap(), original);
+            let skipped = command(&inputs, &modern, true)
+                .arg("--verbose")
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&skipped.stderr);
+            assert!(
+                skipped.status.success()
+                    && !stderr.contains("null-link")
+                    && stderr.contains(&format!(
+                        "skipping LTO helper {}: ",
+                        installed_worker.display()
+                    )),
+                "{target}: {skipped:?}"
+            );
+            execute(&modern, 42);
+            assert_eq!(calls(&disassemble(&modern)), calls(&new));
             let failed = command(&inputs, &modern, true)
                 .arg("--lto-adapter")
                 .arg(&installed_worker)

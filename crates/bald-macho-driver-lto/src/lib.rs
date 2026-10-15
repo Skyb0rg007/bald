@@ -77,7 +77,7 @@ pub fn run_lto<'link>(
         let mut compilation = lto.native_link(&bitcode, options);
         let explicit = request.options.lto_adapter.as_deref();
         let found = request.options.lto_library.is_none();
-        let worker = match compilation.adapter(explicit, found, |path| {
+        let worker = match compilation.adapter(explicit, found, input_context.verbose(), |path| {
             bald_input_load::record_file_probe(input_context, path)
         }) {
             Ok(worker) => Some(worker),

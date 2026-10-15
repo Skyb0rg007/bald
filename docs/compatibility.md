@@ -2096,14 +2096,19 @@ and data exports, rebasing).
   cache; `--lto-adapter PATH` overrides. For a libLTO bald found itself (such
   as a newer LLVM's for newer bitcode) with none of these, bald builds the
   helper once into that cache when the LLVM's development files and
-  `clang++` are installed, and otherwise says how to build it. On PE a missing or incompatible
+  `clang++` are installed, and otherwise says how to build it. A discovered
+  helper that does not load with libLTO (built for another LLVM, or for
+  another build of the same release so that libLLVM lacks a symbol it
+  needs) is skipped; `--verbose` reports each one, and the error when
+  nothing serves names them and why. On PE a missing or incompatible
   helper is an error. On Mach-O without a matching helper (always the case
   for Xcode's libLTO, which ships without the headers a helper needs), bald
   uses libLTO's C API as Apple's linker does: roots and names also defined
   natively are preserved, the rest internalized; ThinLTO and full-LTO inputs
   sharing a name compile together as full LTO; libLTO parses the optimization
-  level once per process. A helper that fails to load, or one named with
-  `--lto-adapter`, is still an error.
+  level once per process. A helper named with `--lto-adapter` or
+  `BALD_LTO_ADAPTER`, or recorded in a packaged backend, that fails to load
+  is still an error.
 - The helper runs in process and shares the LLVM runtime with libLTO. Wasm
   uses the same helper. Native and Wasm ThinLTO caches fingerprint the helper,
   the loaded LLVM runtime (by address, not version string), backend arguments
