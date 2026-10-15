@@ -2,6 +2,7 @@
 //! drain chooses them, and where GNU ld's scan may have chosen another.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bald_input_types::{GsymMeta, LazySym};
@@ -37,33 +38,49 @@ pub struct Chosen {
     /// The names more than one member of an archive provides that one of
     /// its extracted members defines, with the archive, in scan order.
     pub walked: FxHashSet<(usize, usize)>,
-    /// A member queued a reference that `walks_ahead`: whether the name is
-    /// still undefined once the member's speculative segment settles
-    /// decides whether it contests.
-    walk_ahead: AtomicBool,
     /// How many drains have started, and the first one's queue length: the
     /// references the eager inputs and the command line make.
     drains: u32,
     seeds: usize,
-    /// Members extracted for a name another member of their archive, which
-    /// GNU ld's scan visits once, had defined: see `settle_redefined`.
+    /// Members the drain's choice stands on GNU ld's scan extracting all
+    /// the same, which `settle_unproved` checks once the drain is done:
+    /// extracted for a name another member of their archive had defined
+    /// (`note_redefined`), or picked for a member's reference to a name
+    /// several members of its own archive provide (`note_dup`), unless no
+    /// member after the referrer in its archive provides the name, with
+    /// the name's table key and the referrer.
     redefined: Vec<usize>,
+    unproved: Mutex<Vec<Unproved>>,
+    /// Each archive's first sweep, as far as the queue has shown it.
+    sweeps: FxHashMap<usize, FirstSweep>,
+    /// The first input inside a group that defines a name after its first
+    /// provider, and the first object, by entry key (`usize::MAX` for
+    /// none): see `group_shadow`.
+    group_shadows: FxHashMap<usize, [usize; 2]>,
+    /// Draining in scan order, the visit that extracts the member whose
+    /// references are being looked at.
+    pub visit: Visit,
     /// The first regular input that defines each such name, or any name an
     /// archive provides, strongly after its first provider, by entry key.
     strong_definers: FxHashMap<usize, usize>,
 }
 
+/// A member GNU ld's scan must extract for the drain's choice to stand,
+/// and the name and referrer for which it need not where no member after
+/// the referrer in its archive provides the name.
+type Unproved = (usize, Option<(usize, usize)>);
+
 /// Members of one archive that `settle_in_scan_order` extracts in the first
 /// sweep of the archive's only visit, as far as the queue shows. A member
 /// is when an input read before the archive refers to a name that it
 /// provides first in the archive, as no other archive does, or a member
-/// before it in the sweep does to such a name that was still undefined
-/// after the drain started (a reference queued since shows it, and what is
-/// defined before the drain is the same in either order). The sweep then
-/// reaches it with the name undefined: only later members provide it.
-pub struct FirstSweep {
-    /// The archive's first input and the queue length it was found at.
-    found_at: (usize, usize),
+/// before it in the sweep does to such a name that no input before the
+/// archive defines (a reference to it queued at any time shows that). The
+/// sweep then reaches it with the name undefined: only later members
+/// provide it. What the queue shows only grows, and so does the sweep.
+struct FirstSweep {
+    /// The queue length it was found at.
+    found_at: usize,
     archive: usize,
     first: Vec<bool>,
 }
@@ -89,18 +106,21 @@ impl FirstSweep {
         let within = |member: usize| (archive..end).contains(&member);
         let first_in = |entry: EntryRef<'_>, target: usize| leads(entry, target) && within(target);
         let mut first = vec![false; end - archive];
-        // A seed not read after its provider extracts it whatever is
-        // defined since, unless a member the visit extracted before
-        // defines the name.
+        // A seed not read after its provider finds its name undefined when
+        // the visit starts, and no member before its provider defines it.
         for seed in &queue[..seeds] {
             let target = seed.target();
-            if !seed.after_provider && !seed.upgrade_common && first_in(seed.entry, target) {
+            if !seed.after_provider
+                && !seed.upgrade_common
+                && !seed.local
+                && first_in(seed.entry, target)
+            {
                 first[target - archive] = true;
             }
         }
-        let undefined: FxHashSet<usize> = queue[seeds..]
+        let undefined: FxHashSet<usize> = queue
             .iter()
-            .filter(|queued| !queued.upgrade_common && within(queued.target()))
+            .filter(|queued| !queued.upgrade_common && !queued.local && within(queued.target()))
             .map(|queued| queued.entry.key())
             .collect();
         for member in archive..end {
@@ -112,7 +132,6 @@ impl FirstSweep {
             };
             for (symbol, slot) in symbols.iter().zip(resolved) {
                 if let (LazySym::StrongUndef(_), Some(entry)) = (symbol, slot)
-                    && entry.shared_state().load(Ordering::Relaxed) == NO_DEF
                     && undefined.contains(&entry.key())
                 {
                     let provider = lazy.pick(*entry, member).index();
@@ -123,7 +142,7 @@ impl FirstSweep {
             }
         }
         Self {
-            found_at: (archive, queue.len()),
+            found_at: queue.len(),
             archive,
             first,
         }
@@ -169,6 +188,59 @@ impl Chosen {
             })
     }
 
+    /// Note that `input`, inside a group, defines the name with table key
+    /// `key` after its first provider (as an object, if `regular`).
+    pub fn note_group_shadow(&mut self, key: usize, input: usize, regular: bool) {
+        let first = self.group_shadows.entry(key).or_insert([usize::MAX; 2]);
+        let first = &mut first[usize::from(regular)];
+        *first = (*first).min(input);
+    }
+
+    /// Whether a reference from `member` to `entry`'s name, which `member`'s
+    /// pick precedes in the scan, binds to a later input of `member`'s
+    /// group instead: GNU ld reads that input in the group's first pass,
+    /// and extracts `member` before or after it. Draining in scan order,
+    /// `visit` tells; otherwise, as rarely needed, the drain contests.
+    #[inline]
+    pub fn group_shadow(
+        &self,
+        order: &ScanOrder,
+        entry: EntryRef<'_>,
+        member: usize,
+        local: impl FnOnce() -> bool,
+    ) -> bool {
+        if self.group_shadows.is_empty() {
+            return false;
+        }
+        self.group_shadowed(order, entry, member, local())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn group_shadowed(
+        &self,
+        order: &ScanOrder,
+        entry: EntryRef<'_>,
+        member: usize,
+        local: bool,
+    ) -> bool {
+        let Some(&definer) = self
+            .group_shadows
+            .get(&entry.key())
+            .map(|first| &first[usize::from(local)])
+        else {
+            return false;
+        };
+        if definer == usize::MAX || definer < member || order.key(definer, member).0 != 0 {
+            return false;
+        }
+        if self.in_order() {
+            return order.read(definer) < self.visit;
+        }
+        self.contest();
+        false
+    }
+
     /// Whether the drain follows GNU ld's scan order.
     pub fn in_order(&self) -> bool {
         self.visits.is_some()
@@ -189,49 +261,35 @@ impl Chosen {
     /// Note a plain reference member `referrer` makes to a name more than
     /// one member of an archive provides, `defined` already or not. Where
     /// another member than its pick defined it, GNU ld's walk may have met
-    /// the pick first. Where it is undefined, see `walks_ahead`.
+    /// the pick first. Where the pick is a member of `referrer`'s own
+    /// archive, which provides the name first there, GNU ld's walk takes
+    /// it, or the next provider after `referrer`, or none, as the name is
+    /// undefined or not when the walk extracts `referrer`: the order the
+    /// drain met the members in does not tell. All lead to the same members
+    /// where the walk extracts the pick all the same, which
+    /// `settle_unproved` checks: then it defines the name before reaching
+    /// `referrer`, or is the next provider after it. So they do where the
+    /// pick is extracted already and no provider follows `referrer`.
     #[cold]
     #[inline(never)]
-    pub fn note_dup<'a, 'link, 'table, M>(
+    pub fn note_dup(
         &self,
-        (order, members): (&ScanOrder, &M),
+        order: &ScanOrder,
         entry: &QueueEntry<'_>,
         referrer: usize,
         (defined, live): (bool, &[bool]),
-    ) where
-        'link: 'a,
-        'table: 'a,
-        M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
-    {
-        if defined && !live[entry.target()] {
-            self.contest();
-        } else if !defined && Self::walks_ahead((order, members), entry, referrer, live) {
-            self.walk_ahead.store(true, Ordering::Relaxed);
-        }
-    }
-
-    /// Whether GNU ld's walk of the archive map, having extracted member
-    /// `referrer` for which `entry` is undefined, goes on to a later member
-    /// providing the name rather than round to the pick, which comes before
-    /// `referrer` in `referrer`'s own archive. Not where the pick is `live`
-    /// already: what extracted it reached it before `referrer`.
-    pub fn walks_ahead<'a, 'link, 'table, M>(
-        (order, members): (&ScanOrder, &M),
-        entry: &QueueEntry<'_>,
-        referrer: usize,
-        live: &[bool],
-    ) -> bool
-    where
-        'link: 'a,
-        'table: 'a,
-        M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
-    {
+    ) {
         let pick = entry.target();
-        entry.entry.dup()
-            && pick < referrer
-            && !live[pick]
-            && order.archive_start(pick) == order.archive_start(referrer)
-            && later_provider(members, order, entry, referrer).is_some()
+        if defined && !live[pick] {
+            self.contest();
+        } else if order.archive_start(pick) == order.archive_start(referrer) {
+            let unless = live[pick].then(|| (entry.entry.key(), referrer));
+            if let Ok(mut unproved) = self.unproved.lock() {
+                unproved.push((pick, unless));
+            } else {
+                self.contest();
+            }
+        }
     }
 
     /// Note that `member` was extracted for a name another member of its
@@ -249,11 +307,12 @@ impl Chosen {
         }
     }
 
-    /// Contest each member `note_redefined` noted since last asked unless
-    /// GNU ld's scan extracts it all the same, in the first sweep of its
-    /// archive's visit (see `FirstSweep`).
+    /// Contest unless GNU ld's scan extracts every member `note_redefined`
+    /// and `note_dup` noted all the same, in the first sweep of its
+    /// archive's visit (see `FirstSweep`), as `queue` shows once the drain
+    /// is done.
     #[inline]
-    pub fn settle_redefined<'a, 'link, 'table, M>(
+    pub fn settle_unproved<'a, 'link, 'table, M>(
         &mut self,
         (lazy, members): (&LazyTable, &M),
         queue: &[QueueEntry<'_>],
@@ -262,25 +321,40 @@ impl Chosen {
         'table: 'a,
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     {
-        if !self.redefined.is_empty() {
-            self.settle_noted_redefinitions((lazy, members), queue);
+        let mut noted: Vec<Unproved> = std::mem::take(&mut self.redefined)
+            .into_iter()
+            .map(|member| (member, None))
+            .collect();
+        match self.unproved.get_mut() {
+            Ok(unproved) => noted.append(unproved),
+            Err(_) => self.contest(),
+        }
+        if !noted.is_empty() {
+            self.settle_noted((lazy, members), queue, noted);
         }
     }
 
     #[cold]
     #[inline(never)]
-    fn settle_noted_redefinitions<'a, 'link, 'table, M>(
+    fn settle_noted<'a, 'link, 'table, M>(
         &mut self,
         (lazy, members): (&LazyTable, &M),
         queue: &[QueueEntry<'_>],
+        mut noted: Vec<Unproved>,
     ) where
         'link: 'a,
         'table: 'a,
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     {
-        let mut cache = None;
-        for member in std::mem::take(&mut self.redefined) {
-            if !self.first_swept((lazy, members), (queue, &mut cache), member) {
+        noted.sort_unstable();
+        noted.dedup();
+        let order = lazy.order();
+        for (member, unless) in noted {
+            if self.contested() {
+                return;
+            }
+            let followed = |(key, referrer)| followed(members, order, key, referrer);
+            if !self.first_swept((lazy, members), queue, member) && unless.is_none_or(followed) {
                 self.contest();
             }
         }
@@ -294,99 +368,35 @@ impl Chosen {
         self.drains += 1;
     }
 
-    /// Whether, where `entry` `walks_ahead` from `referrer`, GNU ld's scan
-    /// defines the name before it extracts `referrer` all the same, as
-    /// `settle_in_scan_order` models it, so the walk takes the pick after
-    /// all. So it does where the pick is the archive's first provider of
-    /// the name and a member before it in the first sweep of the archive's
-    /// only visit (see `FirstSweep`) refers to the name, or is the pick:
-    /// the sweep reaches the pick before `referrer` and extracts it, unless
-    /// the name is defined by then.
-    pub fn defined_before<'a, 'link, 'table, M>(
-        &self,
-        (lazy, members): (&LazyTable, &M),
-        (queue, cache): (&[QueueEntry<'_>], &mut Option<FirstSweep>),
-        entry: &QueueEntry<'_>,
-        referrer: usize,
-    ) -> bool
-    where
-        'link: 'a,
-        'table: 'a,
-        M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
-    {
-        let pick = entry.target();
-        if entry.upgrade_common
-            || entry.entry.multi()
-            || entry.entry.shared_state().load(Ordering::Relaxed) != NO_DEF
-            || lazy.order().archive_start(referrer) != lazy.order().archive_start(pick)
-        {
-            return false;
-        }
-        let key = entry.entry.key();
-        let Some(sweep) = self.first_sweep((lazy, members), (queue, cache), pick) else {
-            return false;
-        };
-        leads(entry.entry, pick)
-            && (sweep.archive..=pick).any(|member| {
-                sweep.first[member - sweep.archive]
-                    && (member == pick || refers(members, member, key))
-            })
-    }
-
     /// Whether `member` is in the first sweep of its archive's only visit,
-    /// as far as `queue` shows: then GNU ld's scan extracts it.
+    /// as far as `queue` shows: then GNU ld's scan extracts it. Not where
+    /// the archive is visited more than once, or after the first drain.
     fn first_swept<'a, 'link, 'table, M>(
-        &self,
+        &mut self,
         (lazy, members): (&LazyTable, &M),
-        (queue, cache): (&[QueueEntry<'_>], &mut Option<FirstSweep>),
+        queue: &[QueueEntry<'_>],
         member: usize,
     ) -> bool
-    where
-        'link: 'a,
-        'table: 'a,
-        M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
-    {
-        self.first_sweep((lazy, members), (queue, cache), member)
-            .is_some_and(|sweep| sweep.first[member - sweep.archive])
-    }
-
-    /// The first sweep of the visit of `member`'s archive, found anew
-    /// unless `cache` holds it for this archive and queue length. None
-    /// where the archive is visited more than once, or after the first
-    /// drain.
-    fn first_sweep<'s, 'a, 'link, 'table, M>(
-        &self,
-        (lazy, members): (&LazyTable, &M),
-        (queue, cache): (&[QueueEntry<'_>], &'s mut Option<FirstSweep>),
-        member: usize,
-    ) -> Option<&'s FirstSweep>
     where
         'link: 'a,
         'table: 'a,
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     {
         let order = lazy.order();
-        let archive = order.archive_start(member);
         if self.drains != 1 || self.seeds > queue.len() || order.grouped(member) {
-            return None;
+            return false;
         }
-        if cache
-            .as_ref()
-            .is_none_or(|sweep| sweep.found_at != (archive, queue.len()))
-        {
-            *cache = Some(FirstSweep::find(
-                (lazy, members),
-                queue,
-                self.seeds,
-                archive,
-            ));
+        let archive = order.archive_start(member);
+        let swept = |sweep: &FirstSweep| sweep.first[member - sweep.archive];
+        match self.sweeps.get(&archive) {
+            Some(sweep) if swept(sweep) || sweep.found_at == queue.len() => swept(sweep),
+            _ => {
+                let sweep = FirstSweep::find((lazy, members), queue, self.seeds, archive);
+                let first = swept(&sweep);
+                self.sweeps.insert(archive, sweep);
+                first
+            }
         }
-        cache.as_ref()
-    }
-
-    /// Whether a reference that `walks_ahead` was queued since last asked.
-    pub fn take_walk_ahead(&self) -> bool {
-        self.walk_ahead.swap(false, Ordering::Relaxed)
     }
 
     /// Note a reference from `referrer` to a name more than one archive
@@ -541,20 +551,24 @@ fn leads(entry: EntryRef<'_>, member: usize) -> bool {
     !entry.multi() && entry.as_match().member.index() == member
 }
 
-/// Whether `member` makes a strong reference to the name with table key
-/// `key`.
-fn refers<'a, 'link, 'table, M>(members: &M, member: usize, key: usize) -> bool
+/// Whether a member after `referrer` in its archive provides the name with
+/// table key `key`.
+#[cold]
+fn followed<'a, 'link, 'table, M>(
+    members: &M,
+    order: &ScanOrder,
+    key: usize,
+    referrer: usize,
+) -> bool
 where
     'link: 'a,
     'table: 'a,
     M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
 {
-    members(member).is_some_and(|(symbols, _, resolved)| {
-        let mut slots = symbols.iter().zip(resolved);
-        slots.any(|(symbol, slot)| {
-            matches!(symbol, LazySym::StrongUndef(_)) && slot.is_some_and(|e| e.key() == key)
-        })
-    })
+    let archive = order.archive_start(referrer);
+    (referrer + 1..order.inputs())
+        .take_while(|&member| order.archive_start(member) == archive)
+        .any(|member| defines(members, member, key, false))
 }
 
 /// Whether `member` defines the name `entry` refers to (with a real
@@ -565,10 +579,20 @@ where
     'table: 'a,
     M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
 {
-    let key = entry.entry.key();
+    defines(members, member, entry.entry.key(), entry.upgrade_common)
+}
+
+/// Whether `member` defines the name with table key `key` (with a real
+/// definition, if `real`).
+fn defines<'a, 'link, 'table, M>(members: &M, member: usize, key: usize, real: bool) -> bool
+where
+    'link: 'a,
+    'table: 'a,
+    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
+{
     let defines = |symbol: &LazySym<'_>| match symbol {
         LazySym::StrongDef(_) => true,
-        LazySym::Def(_) | LazySym::Common(_) => !entry.upgrade_common,
+        LazySym::Def(_) | LazySym::Common(_) => !real,
         LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => false,
     };
     members(member).is_some_and(|(symbols, _, resolved)| {

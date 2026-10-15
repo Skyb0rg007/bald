@@ -63,7 +63,8 @@ their own sections below.
   the first whose map entry it reaches while the name is undefined (the
   next after the member whose extraction made it undefined, where there is
   one) and none once a member of the archive defines it, so two strong
-  definitions collide only where each was reached undefined. Where both
+  definitions collide only where each was reached undefined, whichever
+  order bald's own extraction met the members in. Where both
   references take lld's first provider but GNU ld's scan may meet the name
   defined, bald drains in scan order too. A reference extracts its
   member even when a member another reference pulled in later defines the
@@ -100,7 +101,9 @@ their own sections below.
   replace the lazy one. A reference read before it, an `--as-needed`
   library's included, binds to it where GNU ld's scan reaches it before any
   provider, the library then being needed; it still extracts the member if
-  GNU ld's scan reaches that first, and the member's definition
+  GNU ld's scan reaches that first (not for an archive member extracted on
+  a later pass over a group the definition is read in, which GNU ld reads
+  first), and the member's definition
   then beats a later object's weak one (the first of two weak definitions or
   COMDAT copies wins) or collides with a strong one, as in GNU ld and lld. An object's or archive member's hidden,
   internal or protected reference binds to no shared library's definition,

@@ -73,6 +73,18 @@ impl DsoShadows {
                 }))
     }
 
+    /// The inputs inside a group that define a name after its first
+    /// provider, by entry key, and whether each is an object (a hidden
+    /// reference binds to no shared library's definition): a member of an
+    /// archive before such an input in its group, extracted on a later pass
+    /// over the group, finds the name defined.
+    pub fn grouped(&self, order: &ScanOrder) -> impl Iterator<Item = (usize, usize, bool)> {
+        let any = self.first.iter().map(|(&key, &input)| (key, input, false));
+        let regular = self.regular.iter().map(|(&key, &input)| (key, input, true));
+        any.chain(regular)
+            .filter(|&(_, input, _)| order.grouped(input))
+    }
+
     /// Whether a non-default-visibility reference from input `file` binds to
     /// a later object.
     fn hides_regular(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder) -> bool {

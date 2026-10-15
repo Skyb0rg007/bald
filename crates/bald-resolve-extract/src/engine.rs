@@ -180,6 +180,9 @@ where
         (lto.start..lto.start + lto.count, lto.references),
         rename,
     );
+    for (key, input, regular) in shadows.grouped(lazy.order()) {
+        chosen.note_group_shadow(key, input, regular);
+    }
     apply_definitions(&file_seeds);
     let mut held = hold_unneeded_libraries(
         name_hash_keys,

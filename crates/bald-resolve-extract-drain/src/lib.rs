@@ -42,7 +42,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use bald_input_types::{FileId, GsymMeta, LazySym};
-use bald_resolve_extract_chosen::{Chosen, FirstSweep, MemberSymbols, later_provider, provides};
+use bald_resolve_extract_chosen::{Chosen, MemberSymbols, later_provider, provides};
 use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{LazyTable, MemberIndex, raise_definition_state};
@@ -166,6 +166,7 @@ where
             speculation_min,
         )?;
     }
+    chosen.settle_unproved((lazy, members), queue);
     Ok(())
 }
 
@@ -327,6 +328,7 @@ where
         {
             continue;
         }
+        chosen.visit = visit;
         let extracted = serial_step(
             lazy, chosen, members, rename, true, queue, causes, live, position, on_extract,
         )?;
@@ -447,9 +449,7 @@ where
         return none;
     };
     let member = member.index();
-    let admitted = !live[member] && chosen.admits(lazy.order(), &entry, member);
-    chosen.settle_redefined((lazy, members), queue);
-    if !admitted {
+    if live[member] || !chosen.admits(lazy.order(), &entry, member) {
         return none;
     }
     live[member] = true;
@@ -457,54 +457,12 @@ where
     if let Some(symbols) = members(member) {
         chosen.claim_names(lazy.order(), &entry, member, Chosen::multi_names(symbols));
         raise_definitions(symbols)?;
-        let (entries, member_causes) = references(
-            (lazy, chosen, members),
-            symbols,
-            rename,
-            want_why,
-            member,
-            live,
-        );
-        // Definitions are raised as the queue goes: still undefined.
-        if chosen.take_walk_ahead() {
-            let (mut sweep, live) = (None, &*live);
-            let mut walks = |entry| {
-                walks_past(
-                    chosen,
-                    (lazy, members),
-                    (queue, &mut sweep),
-                    entry,
-                    member,
-                    live,
-                )
-            };
-            if entries.iter().any(&mut walks) {
-                chosen.contest();
-            }
-        }
+        let (entries, member_causes) =
+            references(lazy, chosen, symbols, rename, want_why, member, live);
         queue.extend(entries);
         causes.extend(member_causes);
     }
     Ok(Some(member))
-}
-
-/// Whether GNU ld's walk of the archive map may take a later member than
-/// the pick for `entry`, a reference `member` made that `walks_ahead`.
-fn walks_past<'a, 'link, 'table, M>(
-    chosen: &Chosen,
-    (lazy, members): (&LazyTable, &M),
-    (seen, sweep): (&[QueueEntry<'_>], &mut Option<FirstSweep>),
-    entry: &QueueEntry<'_>,
-    member: usize,
-    live: &[bool],
-) -> bool
-where
-    'link: 'a,
-    'table: 'a,
-    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
-{
-    Chosen::walks_ahead((lazy.order(), members), entry, member, live)
-        && !chosen.defined_before((lazy, members), (seen, sweep), entry, member)
 }
 
 /// Raise every definition state a member contributes.
@@ -528,8 +486,9 @@ fn raise_definitions((symbols, _, resolved): MemberSymbols<'_, '_, '_>) -> Resul
 /// A member's queued references, in symbol order, after its definitions
 /// were raised. Definition states only rise and members only become live,
 /// so an entry the drain would already skip is never queued.
-fn references<'a, 'link, 'table, M, R>(
-    (lazy, chosen, members): (&LazyTable, &Chosen, &M),
+fn references<'link, 'table, R>(
+    lazy: &LazyTable,
+    chosen: &Chosen,
     (symbols, metadata, resolved): MemberSymbols<'_, 'link, 'table>,
     rename: &R,
     want_why: bool,
@@ -537,9 +496,6 @@ fn references<'a, 'link, 'table, M, R>(
     live: &[bool],
 ) -> (Vec<QueueEntry<'table>>, Vec<Cause<'link>>)
 where
-    'link: 'a,
-    'table: 'a,
-    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     R: Fn(&[u8]) -> Option<&'link [u8]>,
 {
     let referrer = WhyReferrer::File(FileId::from_usize_unchecked(member));
@@ -552,22 +508,25 @@ where
                     continue;
                 };
                 let state = entry.state_and_members().0;
+                let local = || {
+                    metadata
+                        .get(index)
+                        .is_some_and(|meta| meta.flags & GsymMeta::LOCAL_REFERENCE != 0)
+                };
                 // A shared library's definition does not satisfy a hidden
                 // reference, which needs one in the output.
-                let unmet = state == NO_DEF
-                    || (entry.regular_state() == NO_DEF
-                        && metadata
-                            .get(index)
-                            .is_some_and(|meta| meta.flags & GsymMeta::LOCAL_REFERENCE != 0));
+                let unmet = state == NO_DEF || (entry.regular_state() == NO_DEF && local());
                 if entry.dup() && !chosen.in_order() {
                     let reference = QueueEntry::picked(entry, lazy.pick(entry, member));
-                    let order = (lazy.order(), members);
-                    chosen.note_dup(order, &reference, member, (!unmet, live));
+                    chosen.note_dup(lazy.order(), &reference, member, (!unmet, live));
                 }
                 if !unmet {
                     if entry.multi() {
                         chosen.note_defined(lazy, entry, member);
                     }
+                    continue;
+                }
+                if chosen.group_shadow(lazy.order(), entry, member, local) {
                     continue;
                 }
                 let provider = lazy.pick(entry, member);
@@ -652,14 +611,13 @@ where
 {
     let head = range.start;
     let end = range.end;
-    let (seen, segment) = (&queue[..], &queue[range]);
+    let segment = &queue[range];
     let claimed = {
         let live: &[bool] = live;
         on_drain_pool(pool, || {
             claim_segment(segment, live, (chosen, lazy.order()), members)
         })
     };
-    chosen.settle_redefined((lazy, members), seen);
     for &(offset, member) in &claimed {
         live[member] = true;
         on_extract(member, causes.get(head + offset).copied());
@@ -673,14 +631,7 @@ where
             .par_iter()
             .map(|&(_, member)| {
                 members(member).map_or_else(Default::default, |symbols| {
-                    references(
-                        (lazy, chosen, members),
-                        symbols,
-                        rename,
-                        want_why,
-                        member,
-                        live,
-                    )
+                    references(lazy, chosen, symbols, rename, want_why, member, live)
                 })
             })
             .collect();
@@ -691,25 +642,6 @@ where
         raised.into_iter().collect::<Result<()>>()?;
         let tables = (lazy, chosen, live);
         drop_defined_earlier(members, tables, &claimed, &mut found, want_why);
-        // What the segment's earlier members define is dropped by now.
-        if chosen.take_walk_ahead() {
-            let mut sweep = None;
-            let walks = |((entries, _), &(_, member)): (&(Vec<QueueEntry<'_>>, _), _)| {
-                entries.iter().any(|entry| {
-                    walks_past(
-                        chosen,
-                        (lazy, members),
-                        (seen, &mut sweep),
-                        entry,
-                        member,
-                        live,
-                    )
-                })
-            };
-            if found.iter().zip(&claimed).any(walks) {
-                chosen.contest();
-            }
-        }
         Ok(found)
     })?;
     bald_parallel_write::append_runs(

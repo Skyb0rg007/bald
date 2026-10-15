@@ -2494,6 +2494,79 @@ fn a_member_extracted_mid_sweep_takes_the_next_provider_in_the_map() {
     }
 }
 
+/// As above, with `main` calling `c` first: bald extracts `c`'s member,
+/// which needs `x`, before `b`'s, and found `x` undefined, while GNU ld's
+/// walk reaches `b`'s member, which defines `x`, before `c`'s. GNU ld
+/// extracts nothing for `c`'s `x`, so the first member stays out.
+#[test]
+fn a_name_defined_earlier_in_the_sweep_extracts_nothing() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let main = " call c\n call a\n";
+    let a = ".text\n.globl a\na:\n jmp b\n";
+    let c = ".text\n.globl c\nc:\n jmp x\n";
+    let x = |bind: &str, value: u8| format!(".text\n{bind} x\nx:\n mov ${value}, %eax\n ret\n");
+    for bind in [".weak", ".globl"] {
+        let first = x(bind, 1);
+        let b = format!(".text\n.globl b\nb:\n ret\n{}", x(bind, 2));
+        let archives: [(&str, &[&str]); 1] = [("lib0.a", &[&first, a, &b, c])];
+        for count in [0, 300] {
+            let codes = gnu_and_bald_exit_codes(main, &archives, false, count);
+            assert_eq!(codes, (Some(2), Some(2)), "{bind} {count} references");
+        }
+    }
+}
+
+/// The first member to define `x` is pulled in by `u`, which a member
+/// after it needs, so GNU ld's walk extracts it only on its second sweep.
+/// By then the walk has extracted `r`, which needs `x`, and gone on to the
+/// later member defining `x`. bald extracted the first member before it
+/// looked at `r`'s references, found `x` defined, and left the later
+/// member out: the program saw the weak `x`, and two strong ones did not
+/// collide.
+#[test]
+fn a_provider_the_walk_reaches_on_a_later_sweep_does_not_settle_the_name() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let s = ".text\n.globl s\ns:\n jmp r\n";
+    let r = ".text\n.globl r\nr:\n jmp x\n";
+    let late = ".text\n.globl x\nx:\n mov $2, %eax\n ret\n";
+    let m = ".text\n.globl m\nm:\n jmp u\n";
+    for (bind, want) in [(".weak", Some(2)), (".globl", None)] {
+        let first = format!(".text\n.globl u\nu:\n ret\n{bind} x\nx:\n mov $1, %eax\n ret\n");
+        let line: [(&str, &[&str]); 2] = [("liba.a", &[s]), ("libb.a", &[&first, r, late, m])];
+        for count in [0, 300] {
+            let codes = gnu_and_bald_line_exit_codes(" call m\n call s\n", &line, count);
+            assert_eq!(codes, (want, want), "{bind} {count} references");
+        }
+    }
+}
+
+/// An object inside a group defines `x` and needs `b`, from an archive
+/// before it in the group. GNU ld extracts `b`'s member on the group's
+/// second pass, after reading the object, so the member's `x` is defined
+/// and the archive's member defining `x` stays out. bald extracted it, as
+/// it would on the first pass, and reported a duplicate `x`.
+#[test]
+fn a_member_on_a_later_group_pass_finds_names_the_group_defined() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let b = ".text\n.globl b\nb:\n jmp x\n";
+    let x = ".text\n.globl x\nx:\n mov $1, %eax\n ret\n";
+    let o = ".text\n.globl o\no:\n jmp b\n.globl x\nx:\n mov $2, %eax\n ret\n";
+    let line: [(&str, &[&str]); 4] = [("(", &[]), ("liba.a", &[b, x]), ("o.o", &[o]), (")", &[])];
+    for count in [0, 300] {
+        let codes = gnu_and_bald_line_exit_codes(" call o\n", &line, count);
+        assert_eq!(codes, (Some(2), Some(2)), "{count} references");
+    }
+}
+
 /// An object inside a group refers to a name an archive before it in the
 /// group provides, and so does one after the group: GNU ld's second pass
 /// over the group extracts the group's member before it reads the later
