@@ -311,6 +311,14 @@ pub fn open_stable_patch_candidate(
     (before == after).then_some((file, time))
 }
 
+/// Whether an input is gone since the link read it. What the link mapped or
+/// read still holds the bytes it linked: deleting a file does not change
+/// them, and rustc deletes its objects as soon as the link returns, often
+/// before the lingering child has recorded them.
+pub fn vanished(path: impl AsRef<std::path::Path>) -> bool {
+    std::fs::metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 #[cfg(test)]
 mod stable_read_tests {
     use super::{

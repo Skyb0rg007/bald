@@ -20,12 +20,16 @@ pub fn record_after_link<'link>(
     let state_path = bald_macho_incr_state::path_beside(cache);
     context.defer_before_cache(move |context| {
         let notes = context.cache_read().recorded_inputs();
+        // An input rewritten since the link would put its new bytes beside
+        // the old times; one deleted (as rustc deletes its objects) still
+        // holds the bytes the link read.
         let unchanged = || {
             notes.iter().all(|note| {
-                std::fs::metadata(context.resolve(Path::new(&note.path))).is_ok_and(|metadata| {
+                let path = context.resolve(Path::new(&note.path));
+                std::fs::metadata(&path).is_ok_and(|metadata| {
                     metadata.len() == note.size
                         && bald_input_name::note_time(&metadata) == note.time
-                })
+                }) || bald_input_cache_io::vanished(&path)
             })
         };
         // The parent may already have returned. Never record a later input

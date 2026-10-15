@@ -501,6 +501,84 @@ fn link_incremental_with(
     (out, String::from_utf8_lossy(&result.stderr).into_owned())
 }
 
+/// rustc deletes its objects as soon as the link returns, before the
+/// lingering child that records the incremental state has checked them.
+/// A deleted input still holds the bytes the link read, so the state is
+/// recorded, and the next build's renamed objects, one of them edited,
+/// patch.
+#[test]
+fn incremental_state_survives_inputs_deleted_after_the_link() {
+    let Some(p) = Project::new() else { return };
+    let units = p.t.path("units");
+    std::fs::create_dir_all(&units).unwrap();
+    let unit = |source: &Path, name: &str, generation: &str| {
+        let path = units.join(format!("a-1234abcd.{name}.{generation}.rcgu.o"));
+        std::fs::copy(source, &path).unwrap();
+        path
+    };
+    let main_o = p.object("main.c", MAIN);
+    let offset_o = p.object("offset.c", &offset(2));
+    let scale_o = p.object("scale.c", &scale(1));
+    // Data enough that the child is still at work when the objects go.
+    let data_o = p.t.cc(
+        "data.s",
+        ".section __DATA,__data\n.globl _bulk\n_bulk: .fill 33554432,1,7\n",
+    );
+    let link = |inputs: &[&Path], fork: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        command.args(["--incremental", "--stats", "-arch", "arm64"]);
+        if !fork {
+            command.arg("--no-fork");
+        }
+        let result = command
+            .arg("-syslibroot")
+            .arg(&p.sdk.path)
+            .args(["-lSystem", "-o"])
+            .arg(p.t.path("app"))
+            .args(inputs)
+            .env("BALD_CACHE", p.t.path("app-cache"))
+            .output()
+            .unwrap();
+        assert_success(&result, "bald --incremental");
+        String::from_utf8_lossy(&result.stderr).into_owned()
+    };
+    let first = [
+        unit(&main_o, "main", "0aaaaaa"),
+        unit(&offset_o, "offset", "0aaaaaa"),
+        unit(&scale_o, "scale", "0aaaaaa"),
+        unit(&data_o, "data", "0aaaaaa"),
+    ];
+    link(&first.each_ref().map(PathBuf::as_path), true);
+    for object in &first {
+        std::fs::remove_file(object).unwrap();
+    }
+    // The child records the state, then the cache, once the link is
+    // written.
+    let state = p.t.path("app-cache.macho-incremental");
+    let cache = p.t.path("app-cache");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !(state.exists() && cache.exists()) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(state.exists(), "no incremental state was recorded");
+    p.settle();
+    let scale_o = p.object("scale.c", &scale(5));
+    let second = [
+        unit(&main_o, "main", "0bbbbbb"),
+        unit(&offset_o, "offset", "0bbbbbb"),
+        unit(&scale_o, "scale", "0bbbbbb"),
+        unit(&data_o, "data", "0bbbbbb"),
+    ];
+    let stats = link(&second.each_ref().map(PathBuf::as_path), false);
+    assert!(patched(&stats), "{stats}");
+    if can_execute_macho() {
+        assert_eq!(
+            String::from_utf8_lossy(&run(&p.t.path("app")).stdout),
+            "126\n"
+        );
+    }
+}
+
 fn incremental_edits_patch(chained: bool) {
     let Some(p) = Project::new() else { return };
     let main = p.object(

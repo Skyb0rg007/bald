@@ -549,7 +549,7 @@ fn try_persist(
             // link's.)
             let unmoved = time_now(r.path, r.size).is_some_and(|now| {
                 now.mtime_ns == r.mtime_ns && (now.stamp == r.stamp || now.stamp == !r.stamp)
-            });
+            }) || bald_input_cache_io::vanished(r.path);
             Ok(unmoved.then_some(blob))
         },
     )
@@ -568,7 +568,9 @@ fn try_persist(
                     return UNKNOWN_CONTENT_HASH;
                 }
                 let hash = probe_hash(note.data);
-                if time_now(&note.path, note.size) == Some(note.time) {
+                if time_now(&note.path, note.size) == Some(note.time)
+                    || bald_input_cache_io::vanished(&note.path)
+                {
                     hash
                 } else {
                     UNKNOWN_CONTENT_HASH
