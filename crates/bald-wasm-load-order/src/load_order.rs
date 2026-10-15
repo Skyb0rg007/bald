@@ -330,13 +330,7 @@ pub fn order(input: &Input<'_>) -> Order {
         replay.begin(object, false);
         replay.drain();
     }
-    replay.order.unreached = (0..input.positions.len())
-        .filter(|&member| {
-            !replay.extracted[member]
-                && (input.members[member].is_some() || input.bitcode_members[member].is_some())
-                && (input.selected_for[member]).is_some_and(|id| replay.state[id] == DEFINED)
-        })
-        .collect();
+    replay.order.unreached = unreached(input, &replay.extracted, &replay.state);
     // Objects the replay did not reach keep their relative order.
     for object in 0..objects {
         if !replay.placed[object] {
@@ -345,6 +339,78 @@ pub fn order(input: &Input<'_>) -> Order {
         }
     }
     replay.order
+}
+
+/// Selected members wasm-ld does not extract: those selected for a name
+/// another file defines, and then those selected for a name only such
+/// members refer to, as the members they extract in turn.
+fn unreached(input: &Input<'_>, extracted: &[bool], state: &[u8]) -> Vec<usize> {
+    use std::collections::HashMap;
+    let objects = input.active.len();
+    // Each loaded member's file: an object, or a bitcode file after them.
+    let file = |member: usize| {
+        (input.members[member]).or_else(|| input.bitcode_members[member].map(|f| objects + f))
+    };
+    let loaded = |member: usize| !extracted[member] && file(member).is_some();
+    let mut unreached: Vec<bool> = (0..input.positions.len())
+        .map(|m| loaded(m) && input.selected_for[m].is_some_and(|id| state[id] == DEFINED))
+        .collect();
+    // Members selected for a name no replayed file refers to; usually none.
+    let mut waiting: HashMap<usize, Vec<usize>> = HashMap::new();
+    for member in (0..unreached.len()).filter(|&m| loaded(m) && !unreached[m]) {
+        if let Some(id) = input.selected_for[member].filter(|&id| state[id] == ABSENT) {
+            waiting.entry(id).or_default().push(member);
+        }
+    }
+    if !waiting.is_empty() {
+        // How many files that refer to each waiting name are not yet
+        // unreached members, and the names each such file refers to. A
+        // file that is not a member keeps its names' members.
+        let mut members = vec![usize::MAX; objects + input.bitcode_members.len()];
+        for member in 0..unreached.len() {
+            if let Some(file) = file(member).filter(|&file| file < members.len()) {
+                members[file] = member;
+            }
+        }
+        let mut live: HashMap<usize, usize> = HashMap::new();
+        let mut pinned = std::collections::HashSet::new();
+        let mut refers: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (file, &member) in members.iter().enumerate() {
+            let symbols = match file.checked_sub(objects) {
+                None => input.symbols.get(file),
+                Some(bitcode) => input.bitcode.get(bitcode),
+            };
+            for symbol in symbols.iter().filter(|s| !s.definition) {
+                let id = symbol.id as usize;
+                if !waiting.contains_key(&id) {
+                } else if member == usize::MAX {
+                    pinned.insert(id);
+                } else {
+                    *live.entry(id).or_default() += 1;
+                    refers.entry(file).or_default().push(id);
+                }
+            }
+        }
+        let mut gone: Vec<usize> = (0..unreached.len()).filter(|&m| unreached[m]).collect();
+        while let Some(member) = gone.pop() {
+            for &id in file(member)
+                .and_then(|file| refers.get(&file))
+                .into_iter()
+                .flatten()
+            {
+                let count = live.get_mut(&id).expect("counted referrer");
+                *count -= 1;
+                if *count == 0 && !pinned.contains(&id) {
+                    for &waiting in &waiting[&id] {
+                        if !std::mem::replace(&mut unreached[waiting], true) {
+                            gone.push(waiting);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (0..unreached.len()).filter(|&m| unreached[m]).collect()
 }
 
 /// The iteration order of an LLVM `StringSet` built by inserting `keys` in
@@ -488,6 +554,41 @@ mod tests {
         let order = order(&input);
         assert_eq!(order.unreached, [0]);
         assert_eq!(order.list, [2, 0, 1]);
+    }
+
+    #[test]
+    fn members_only_unreached_members_need_are_unreached() {
+        // Names: 0 f, 1 g, 2 h, 3 x. Object 0 needs f; -u g follows. The
+        // link selected member 0 (object 1) for g, member 1 (object 2) for
+        // the h it needs and member 2 (object 3) for f, which defines g
+        // too. wasm-ld extracts only member 2; member 3 (object 4), selected
+        // for a name nothing refers to, such as an LTO runtime call, stays.
+        let symbols = table(&[
+            &[(0, false)],
+            &[(1, true), (2, false)],
+            &[(2, true), (3, true)],
+            &[(0, true), (1, true), (3, true)],
+            &[(4, true)],
+        ]);
+        let definitions: [&[usize]; 4] = [&[1], &[2, 3], &[0, 1, 3], &[4]];
+        let input = Input {
+            eager: 1,
+            positions: &[1, 1, 1, 1],
+            definitions: &definitions,
+            provider: &|id| [Some(2), Some(0), Some(1), Some(1), Some(3)][id],
+            members: &[Some(1), Some(2), Some(3), Some(4)],
+            symbols: &symbols,
+            bitcode: &Symbols::default(),
+            bitcode_positions: &[],
+            bitcode_members: &[None; 4],
+            selected_for: &[Some(1), Some(2), Some(0), Some(4)],
+            roots: &[1],
+            generated: &[],
+            active: &[true; 5],
+            names: 5,
+            libraries: &[],
+        };
+        assert_eq!(order(&input).unreached, [0, 1]);
     }
 
     #[test]

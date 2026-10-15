@@ -3082,6 +3082,25 @@ helper:
                     self.compare([partial,late],['--export=result','--export=indirect','--export=later'],
                         '[e.result(),e.indirect(),e.later()]',[42,42,2])
 
+    def test_members_only_unextracted_members_need_stay_out(self):
+        # -u g comes after the inputs in wasm-ld, by when the member
+        # extracted for f defines g, so the archive's first provider of g is
+        # not extracted, nor the member defining the h it needs (which
+        # duplicates x). Bald selected both and reported x as a duplicate.
+        main = self.obj('unreached_main', 'int f(void); int result(void){return f();}')
+        first = self.obj('unreached_first', 'int h(void); __attribute__((weak)) int g(void){return 5+h();}')
+        for flags in ([], ['-flto']):
+            needed = self.obj('unreached_needed', 'int h(void){return 1;} int x(void){return 2;}', *flags)
+            later = self.obj('unreached_later', 'int f(void){return 3;} __attribute__((weak)) int g(void){return 4;} int x(void){return 9;}', *flags)
+            archive = self.dir/'unreached.a'
+            archive.unlink(missing_ok=True)
+            run(AR, 'rcs', archive, first, needed, later)
+            for linker in (BINARY, LLD):
+                why = self.dir/'unreached.tsv'
+                out = self.link([main, archive], '--export=result', '--undefined=g', f'--why-extract={why}', linker=linker)
+                self.assertEqual(self.execute(out, 'e.result()'), 3, (flags, linker))
+                self.assertEqual(why.read_text().splitlines()[1:], [f'{main}\t{archive}(unreached_later.o)\tf'], (flags, linker))
+
     def test_wrapper_defined_in_selected_bitcode_extracts_no_other_member(self):
         # Once a bitcode member defines the wrapper, a second member that
         # also defines it is not selected (Bald used to select it, find
