@@ -11,7 +11,7 @@ pub(super) fn effective_dynamic(
     resolution: &Resolution,
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
-    retained_dsos: &[DsoId],
+    (retained_dsos, lld): (&[DsoId], bool),
 ) -> FxHashMap<GlobalId, EffectiveDynamic> {
     let mut effective = FxHashMap::default();
     for &global_index in import_order.iter().chain(naked_dynamic_imports) {
@@ -26,7 +26,7 @@ pub(super) fn effective_dynamic(
             continue;
         }
         let original = original_metadata(global);
-        let selected = selected_metadata(dsos, global, retained_dsos);
+        let selected = selected_metadata(dsos, global, retained_dsos, lld);
         if selected != original {
             effective.insert(global_index, selected);
         }
@@ -59,6 +59,7 @@ fn selected_metadata(
     dsos: &[bald_dynamic::SharedObject],
     global: &Global,
     retained_dsos: &[DsoId],
+    lld: bool,
 ) -> EffectiveDynamic {
     let definition = retained_dsos.iter().find_map(|&index| {
         dsos[index.index()]
@@ -73,8 +74,10 @@ fn selected_metadata(
             size: symbol.size,
         };
     }
-    let sym_type = retained_dsos
-        .iter()
+    // Nothing defines it: GNU ld types the import as a kept library's own
+    // reference does, LLD as the link's objects do.
+    let sym_type = (retained_dsos.iter())
+        .filter(|_| !lld)
         .find_map(|&index| {
             dsos[index.index()].refs.iter().find_map(|reference| {
                 (reference.kind != bald_dynamic::DsoRefKind::Needed

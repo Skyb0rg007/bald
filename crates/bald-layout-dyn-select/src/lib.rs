@@ -177,7 +177,7 @@ pub fn select_dynamic_inputs<'link>(
         resolution,
         import_order,
         naked_dynamic_imports,
-        &loader_scope.retained_dsos,
+        (&loader_scope.retained_dsos, options.lld),
     );
     Ok(DynamicSelection {
         used_dsos,

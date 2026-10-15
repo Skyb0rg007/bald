@@ -733,6 +733,51 @@ fn standard_bounds_a_library_names_are_defined_and_exported() {
     }
 }
 
+/// A weak import nothing defines takes its `.dynsym` type from a kept
+/// library's own reference in GNU ld (libur.so's STT_FUNC `nosuch`), and
+/// from the link's objects in LLD 23 (STT_NOTYPE). So does bald, as each.
+#[test]
+fn an_unresolved_weak_imports_type_follows_the_linker() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::create_dir_all(t.path("dep")).unwrap();
+    std::fs::write(
+        t.path("ur.s"),
+        ".text\n.globl useit\n.type useit,@function\nuseit:\n movl $1, %eax\n ret\n\
+         .weak nosuch\n.type nosuch,@function\n.data\n.quad nosuch\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+    )
+    .unwrap();
+    checked(Command::new("gcc").current_dir(t.dir.path()).args([
+        "-shared",
+        "ur.s",
+        "-o",
+        "dep/libur.so",
+    ]));
+    std::fs::write(
+        t.path("main.c"),
+        "extern int nosuch(void) __attribute__((weak));\nextern int useit(void);\n\
+         int main(void) { return (nosuch ? nosuch() : 0) + useit() - 1; }\n",
+    )
+    .unwrap();
+    let args = ["main.c", "-pie", "-Ldep", "-lur", "-o", "out"];
+    let kind = |linker: Linker| {
+        let out = link(&t, linker, &args, &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out"));
+        let line = symbols.lines().find(|line| line.ends_with(" nosuch"));
+        line.and_then(|line| line.split_whitespace().nth(3).map(str::to_string))
+    };
+    assert_eq!(kind(Linker::Lld).as_deref(), Some("NOTYPE"));
+    assert_eq!(kind(Linker::BaldLld).as_deref(), Some("NOTYPE"));
+    assert_eq!(kind(Linker::Bald).as_deref(), Some("FUNC"));
+    if installed("ld.bfd") {
+        assert_eq!(kind(Linker::Bfd).as_deref(), Some("FUNC"));
+    }
+}
+
 /// A cross link searches -rpath-link, -rpath and DT_RUNPATH but not the
 /// host's LD_LIBRARY_PATH, as a cross GNU ld does; the program then binds
 /// its callback under qemu.
