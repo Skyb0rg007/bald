@@ -2,6 +2,7 @@
 //! loads beside libLTO, built on demand into the target directory.
 
 pub mod helper;
+pub mod newer;
 
 use std::{
     collections::BTreeMap,

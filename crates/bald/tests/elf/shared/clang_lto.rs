@@ -708,3 +708,93 @@ fn foreign_target_bitcode_is_refused_once_extracted() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn bitcode_from_a_newer_llvm_links_with_that_llvms_plugin() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let Some(llvm) = bald_test_support_lto::newer::NewerLlvm::find() else {
+        return;
+    };
+    // LLVM reads bitcode from its own release or an older one. As GNU ld,
+    // clang hands bald its own LLVMgold; as ld.lld it hands none, and bald
+    // used to pick the system clang's, which refused the newer bitcode. Now
+    // the producer's release is found through clang-<major> on PATH.
+    let t = TestDir::new();
+    let gnu = bald_as_ld(&t);
+    let lld = t.path("lld-bin");
+    std::fs::create_dir_all(&lld).unwrap();
+    std::os::unix::fs::symlink(bald_executable(), lld.join("ld.lld")).unwrap();
+    let path = llvm.path_with_versioned_clang(&t.path("versioned"));
+    std::fs::write(
+        t.path("m.c"),
+        "#include <stdio.h>\nint lib(int);\nint main(void){ printf(\"%d\\n\", lib(40)); return 0; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("l.c"),
+        "__attribute__((noinline)) int helper(int x){ return x + 2; }\nint lib(int x){ return helper(x); }\n",
+    )
+    .unwrap();
+    for mode in ["-flto=full", "-flto=thin"] {
+        let objects: Vec<_> = ["m", "l"]
+            .iter()
+            .map(|name| {
+                let object = t.path(&format!("{name}{mode}.o"));
+                output_ok(
+                    Command::new(llvm.tool("clang"))
+                        .args(["-O2", mode, "-c"])
+                        .arg(t.path(&format!("{name}.c")))
+                        .arg("-o")
+                        .arg(&object),
+                    "newer clang -flto -c",
+                );
+                object
+            })
+            .collect();
+        let link = |driver: &str, dir: &Path, path: &std::ffi::OsStr, verbose: bool| {
+            let exe = t.path(&format!("{driver}{mode}.out"));
+            let mut command = Command::new(llvm.tool("clang"));
+            command
+                .env("PATH", path)
+                .arg(format!("-fuse-ld={driver}"))
+                .arg(format!("-B{}", dir.display()))
+                .arg(mode)
+                .args(&objects)
+                .arg("-o")
+                .arg(&exe);
+            if verbose {
+                command.arg("-Wl,--verbose");
+            }
+            (command.output().unwrap(), exe)
+        };
+        for (driver, dir) in [("bfd", &gnu), ("lld", &lld)] {
+            let (output, exe) = link(driver, dir, &path, driver == "lld");
+            assert_success(&output);
+            assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "42\n");
+            if driver == "lld" {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    stderr.contains(&format!("LLVM {} bitcode: using", llvm.major)),
+                    "{stderr}"
+                );
+            }
+        }
+        // Where no LLVM that new is installed, the error says what to do.
+        if !llvm.installed_where_bald_looks() {
+            let inherited = std::env::var_os("PATH").unwrap_or_default();
+            let (output, _) = link("lld", &lld, &inherited, false);
+            assert!(!output.status.success());
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                stderr.contains(&format!(
+                    "LLVM {0} wrote this bitcode, which needs LLVMgold.so from LLVM {0} or newer",
+                    llvm.major
+                )) && stderr.contains("-plugin <LLVMgold.so>"),
+                "{stderr}"
+            );
+        }
+    }
+}

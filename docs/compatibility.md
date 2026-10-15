@@ -917,7 +917,8 @@ their own sections below.
   `--lto-partitions`, `--lto-whole-program-visibility`, the
   `--opt-remarks-*` family and the rest LLVMgold can express) become the
   LLVM gold plugin's options, and LLVM bitcode with no `-plugin` (clang
-  `-fuse-ld=lld`) loads LLVMgold itself. `--lto-CGO`, `--lto-newpm-passes`,
+  `-fuse-ld=lld`) loads LLVMgold itself, from an LLVM at least as new as
+  the bitcode's (see [LTO](#lto)). `--lto-CGO`, `--lto-newpm-passes`,
   `--lto-aa-pipeline`, the vtable checks, `--thinlto-single-module`,
   `--load-pass-plugin` and `--lto=` have no plugin counterpart and are
   refused. `--lto-partitions` is read as ld.lld and wasm-ld 23 read it, a
@@ -1220,6 +1221,19 @@ GNU ld, so `gcc -fno-lto` and `-r` without `-flto` neither compile their IR
 nor turn them slim. If the plugin found declines to load (GCC's does under
 `-fno-use-linker-plugin`), the link goes on the same way. Slim IR without a
 plugin to compile it is an error.
+
+LLVM reads bitcode only from its own release or an older one, so for LLVM
+bitcode bald reads the release that wrote each file (from the block that
+starts it) and checks the plugin it found against the newest. If that
+plugin's LLVM is older, bald takes LLVMgold.so from the nearest installed
+LLVM at least as new: `clang` and `clang-<major>` on `PATH` (through their
+symlinks, to `../lib`), `/usr/lib/llvm-<major>` (Debian, Ubuntu,
+apt.llvm.org), `/usr/lib64/llvm<major>` (Fedora), and Homebrew's `llvm` and
+`llvm@<major>`. With none, the link fails naming the release to install
+(on Debian and Ubuntu, `llvm-<major>-linker-tools`). `-plugin` always wins,
+and `--verbose` reports the choice. So `clang-23 -flto -fuse-ld=lld` links
+with LLVM 23's plugin even where the system `clang` is LLVM 18; GNU-style
+drivers pass their own plugin anyway.
 
 - IR and native definitions compete as in GNU ld and lld: strong beats
   common beats weak, so a native weak or common definition no longer

@@ -1514,6 +1514,11 @@ dependencies = [
 [[package]]
 name = "bald-gcc-lto-discovery"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-llvm-irsymtab",
+ "bald-llvm-locate",
+]
 
 [[package]]
 name = "bald-gcc-lto-policy"
