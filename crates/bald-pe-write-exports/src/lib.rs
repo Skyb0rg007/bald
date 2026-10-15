@@ -472,24 +472,24 @@ fn decorate_targets(
         .collect();
     let exact: rustc_hash::FxHashSet<&[u8]> = defined.iter().copied().collect();
     for request in requests {
-        if request.forwarder || exact.contains(request.target.as_bytes()) {
-            // lld-link finds no `x` for `_x`; Bald names its import as
-            // lld-link names a directive's.
-            if i386
-                && stdcall.msvc
-                && !request.forwarder
-                && !request.target.starts_with('_')
-                && !msvc_decorated(request.target.as_bytes())
-            {
-                request.renames.get_or_insert_default().unprefixed = true;
-            }
+        // On i386 only a decorated name names its symbol as written:
+        // lld-link's (an `@` or a leading `?`), or GNU ld's fastcall
+        // `@name@N`. Any other gets the C `_`, even where a symbol of its
+        // own spelling is defined (`_foo` is `__foo`).
+        let as_written = !i386
+            || if stdcall.msvc {
+                msvc_decorated(request.target.as_bytes())
+            } else {
+                request.target.starts_with('@')
+            };
+        if request.forwarder || (as_written && exact.contains(request.target.as_bytes())) {
             continue;
         }
         // lld-link looks a decorated name up as it is, and finds no other.
-        if i386 && stdcall.msvc && msvc_decorated(request.target.as_bytes()) {
+        if i386 && stdcall.msvc && as_written {
             continue;
         }
-        let symbol = if i386 {
+        let symbol = if i386 && !as_written {
             format!("_{}", request.target)
         } else {
             request.target.clone()
@@ -498,14 +498,17 @@ fn decorate_targets(
             request.target = symbol;
             continue;
         }
-        if !stdcall.msvc && !stdcall.fixup {
-            continue;
-        }
-        if let Some(mangled) = find_mangle(&symbol, i386, !stdcall.msvc, defined.iter().copied()) {
+        let mangled = (stdcall.msvc || stdcall.fixup)
+            .then(|| find_mangle(&symbol, i386, !stdcall.msvc, defined.iter().copied()))
+            .flatten();
+        if let Some(mangled) = mangled {
             request.target = String::from_utf8_lossy(mangled).into_owned();
             if stdcall.msvc {
                 request.renames.get_or_insert_default().mangled_from = Some(symbol);
             }
+        } else if i386 {
+            // Undefined, or a symbol only the image defines (`___ImageBase`).
+            request.target = symbol;
         }
     }
     Ok(())

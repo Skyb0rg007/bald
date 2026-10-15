@@ -1096,6 +1096,71 @@ fn i386_lld_link_exports_with_an_at_name_symbols_as_spelled() {
     assert!(readobj(&["--coff-exports"], &dll).contains("Name: _mul@8"));
 }
 
+/// An i386 export of an undecorated name names its C symbol, `_` added,
+/// under lld-link and GNU ld alike: `_bar` is `__bar` and `foo` is
+/// `_foo`, so both are undefined though symbols spelled `_bar` and `foo`
+/// exist. Bald took those spellings as they were and exported them.
+#[test]
+fn i386_exports_name_c_symbols_even_beside_their_own_spelling() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let source = t.path("spelled.s");
+    fs::write(
+        &source,
+        "  .text\n  .globl foo, _bar, _baz\nfoo: ret\n_bar: ret\n_baz: ret\n",
+    )
+    .unwrap();
+    let object = t.path("spelled.obj");
+    run(Command::new("llvm-mc")
+        .args(["-triple", "i686-pc-windows-msvc", "-filetype=obj", "-o"])
+        .arg(&object)
+        .arg(&source));
+    let gnu_ld = has("i686-w64-mingw32-ld");
+    for (index, name) in ["_bar", "foo", "baz"].into_iter().enumerate() {
+        let def = t.path(&format!("spelled{index}.def"));
+        fs::write(&def, format!("LIBRARY spelled\nEXPORTS\n  {name}\n")).unwrap();
+        let lld_link = |mut command: Command, tag: &str| {
+            command
+                .args(["/dll", "/noentry", "/nodefaultlib", "/machine:x86"])
+                .args(["/safeseh:no", &format!("/def:{}", def.display())])
+                .arg(format!(
+                    "/out:{}",
+                    t.path(&format!("{tag}{index}.dll")).display()
+                ))
+                .arg(&object)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        let gnu = |mut command: Command, tag: &str| {
+            command
+                .args(["-m", "i386pe", "--shared", "-o"])
+                .arg(t.path(&format!("{tag}{index}.dll")))
+                .args([&object, &def])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        let defined = name == "baz";
+        let mut bald = Command::new(bald_executable());
+        bald.arg("--no-fork");
+        assert_eq!(gnu(bald, "gnu_bald"), defined, "{name} GNU-style");
+        if gnu_ld {
+            let ld = Command::new("i686-w64-mingw32-ld");
+            assert_eq!(gnu(ld, "gnu_ld"), defined, "{name} GNU ld");
+        }
+        let bald = bald_as_lld_link(t.dir.path());
+        assert_eq!(lld_link(bald, "bald"), defined, "{name} lld-link style");
+        let lld = reference_lld(Flavor::LldLink);
+        assert_eq!(lld_link(lld, "lld"), defined, "{name} lld-link");
+    }
+}
+
 #[test]
 fn i386_exports_resolve_weak_and_alternate_names_before_gc() {
     if !tools() {
