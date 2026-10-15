@@ -582,3 +582,57 @@ fn gnu_style_members_with_constructors_link_in_full_when_unneeded() {
     let ctors = sections.split("Name: .ctors").nth(1).unwrap_or_default();
     assert!(ctors.contains("VirtualSize: 0x8\n"), "{sections}");
 }
+
+/// In a GNU-style link a strong reference pulls an archive member past a
+/// weak external's default, and the member's definition wins for every
+/// reference (GNU ld): a patch that adds the first strong reference
+/// links in full rather than binding it to the default.
+#[test]
+fn gnu_style_strong_references_to_weak_defaults_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let link = |out: &str, cache: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        command
+            .args(["--no-fork", "--stats", "-m", "i386pep", "--incremental"])
+            .args(["-e", "entry", "-o"])
+            .arg(t.path(out))
+            .args(["m.o", "wdef.o", "lib.a"].map(|name| t.path(name)));
+        match cache {
+            Some(cache) => command.env("BALD_CACHE", cache),
+            None => command.env_remove("BALD_CACHE"),
+        };
+        let out = command.output().unwrap();
+        assert_ok(&out);
+        out
+    };
+    let compile = |name: &str, src: &str| {
+        fs::write(t.path(&format!("{name}.c")), src).unwrap();
+        assert_ok(
+            &Command::new("clang")
+                .args(["--target=x86_64-w64-mingw32", "-O1", "-c", "-o"])
+                .arg(t.path(&format!("{name}.o")))
+                .arg(t.path(&format!("{name}.c")))
+                .output()
+                .unwrap(),
+        );
+    };
+    compile("mem", "int chosen(void) { return 7; }");
+    compile(
+        "wdef",
+        "__attribute__((weak)) int chosen(void) { return 1; } int w(void) { return chosen(); }",
+    );
+    t.llvm_ar("lib.a", &[&t.path("mem.o")]);
+    compile("m", "int w(void); int entry(void) { return w()*3; }");
+    link("app.exe", None);
+    compile(
+        "m",
+        "int w(void); int chosen(void); int entry(void) { return w()*3 + chosen(); }",
+    );
+    assert_full(&link("app.exe", None), "strong reference", "weak external");
+    link("fresh.exe", Some("0"));
+    let app = fs::read(t.path("app.exe")).unwrap();
+    assert!(app == fs::read(t.path("fresh.exe")).unwrap());
+}

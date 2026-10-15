@@ -112,6 +112,10 @@ reference keeps its address:
     (pulled in for another name). A changed object's other weak alias of
     a member's name links in full, since a full link pulls no member for
     an aliased name;
+  * in GNU-style links, the names the full link resolved to a weak
+    external's default. A patch that strongly references one links in
+    full when an archive member defines it, as GNU ld pulls that member
+    and binds every reference to its definition;
   * the `$` groups placed under two or more names (above);
   * per archive, its selection digest, its symbol index as (name, member)
     pairs and a digest of its import records and bitcode;

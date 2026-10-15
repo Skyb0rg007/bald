@@ -218,6 +218,27 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
             }
         }
     }
+    // GNU ld pulls a member for a strong reference to a name only a weak
+    // external's default defines; lld-link does not.
+    let mut weak_defaults: Vec<u128> = if p.one_hop_alternates {
+        Vec::new()
+    } else {
+        (p.coff_weak_by_source.keys())
+            .filter(|&&from| {
+                // Defined as the alias's default, not by a symbol of its own.
+                inputs.definitions.get(from).is_none_or(|def| {
+                    def.source().is_none_or(|(o, s)| {
+                        (inputs.objects.get(o)).is_none_or(|object| {
+                            (object.symbols.get(s))
+                                .is_none_or(|sym| object.symbol_name(sym) != from)
+                        })
+                    })
+                })
+            })
+            .map(|from| name_key(from))
+            .collect()
+    };
+    weak_defaults.sort_unstable();
     // The first resolution of a name wins, in the full link's order.
     names.par_sort_by_key(|entry| entry.0);
     names.dedup_by_key(|entry| entry.0);
@@ -283,6 +304,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         referencer_objects,
         in_patch: Default::default(),
         kept_aliases: kept_aliases(inputs),
+        weak_defaults,
         chain_names: chain_names(inputs),
         exporters: exporters(inputs, &refs),
         // As `codeview_guid_and_digests` mixes them.

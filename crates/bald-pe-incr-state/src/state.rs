@@ -225,6 +225,10 @@ pub struct State {
     /// name the full link still resolved to another object, an archive
     /// member. A patch may keep these as they are.
     pub kept_aliases: Vec<(u32, u128)>,
+    /// Sorted, in GNU-style links only: the names the full link resolved
+    /// to a weak external's default. A strong reference makes GNU ld pull
+    /// an archive member that defines one, whose definition then wins.
+    pub weak_defaults: Vec<u128>,
     /// Sorted: (name key, object, bits) for the names whose own
     /// `/ALTERNATENAME` decides, as lld-link applies them, whether another
     /// alias to them applies, and the names of each archive member defining
@@ -449,6 +453,13 @@ impl State {
         self.referenced.dedup();
     }
 
+    /// Whether the full link resolved the name to a weak external's
+    /// default, which a member GNU ld pulls would override.
+    pub fn weak_default(&self, key: u128) -> bool {
+        self.weak_defaults.binary_search(&key).is_ok()
+            && (self.added.binary_search_by_key(&key, |entry| entry.0)).is_err()
+    }
+
     /// Whether a patch laid the object out since the full link: what it
     /// refers to now is in `referenced`, whatever the full link recorded.
     pub fn superseded(&self, object: u32) -> bool {
@@ -572,6 +583,10 @@ impl State {
         put(&mut fixed, self.kept_aliases.len());
         for (object, key) in &self.kept_aliases {
             fixed.extend_from_slice(&object.to_le_bytes());
+            fixed.extend_from_slice(&key.to_le_bytes());
+        }
+        put(&mut fixed, self.weak_defaults.len());
+        for key in &self.weak_defaults {
             fixed.extend_from_slice(&key.to_le_bytes());
         }
         put(&mut fixed, self.chain_names.len());
@@ -732,6 +747,9 @@ impl State {
             let object = u32::from_le_bytes(fixed.array::<4>()?);
             kept_aliases.push((object, u128::from_le_bytes(fixed.array::<16>()?)));
         }
+        let weak_defaults = (0..fixed.count(16)?)
+            .map(|_| Some(u128::from_le_bytes(fixed.array::<16>()?)))
+            .collect::<Option<_>>()?;
         let mut chain_names = Vec::new();
         for _ in 0..fixed.count(21)? {
             let key = u128::from_le_bytes(fixed.array::<16>()?);
@@ -912,6 +930,7 @@ impl State {
             rest_at,
             stand_ins,
             kept_aliases,
+            weak_defaults,
             chain_names,
             exporters,
             guid_imports,
