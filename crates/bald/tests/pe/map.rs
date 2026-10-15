@@ -1,5 +1,6 @@
 //! `/LLDMAP`, `/MAP` and GNU `-Map` link maps for PE links.
 
+use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, assert_ok, bald, has, hex, read_at_rva, read_u32, tools};
 use std::{fs, path::Path, process::Command};
 
@@ -116,7 +117,7 @@ fn lldmap_lists_contributions_where_the_image_holds_them() {
     let entry = read_u32(&image, read_u32(&image, 0x3c) as usize + 24 + 16);
     assert_eq!(seen_main, Some(u64::from(entry)), "{text}");
 
-    // `/MAP` is accepted (written in the same format), as is GNU `-Map`.
+    // GNU `-Map` writes the same map; `/MAP` link.exe's format.
     let slash_map = t.path("slash.map");
     let mut link = bald("main", &t.path("slash.exe"));
     link.args([&a, &b, &lib])
@@ -127,13 +128,15 @@ fn lldmap_lists_contributions_where_the_image_holds_them() {
     link.args([&a, &b, &lib])
         .arg(format!("-Map={}", gnu_map.display()));
     assert_ok(&link.output().unwrap());
-    for other in [&slash_map, &gnu_map] {
-        assert_eq!(fs::read_to_string(other).unwrap(), text);
-    }
+    assert_eq!(fs::read_to_string(&gnu_map).unwrap(), text);
+    let slash = fs::read_to_string(&slash_map).unwrap();
+    assert!(slash.starts_with(" slash\n\n Timestamp is "), "{slash}");
+    assert!(slash.contains("Publics by Value"), "{slash}");
 }
 
 /// Invoked as `lld-link`, a bare `/map` or `/lldmap` writes beside the
-/// output with its extension replaced by `.map`.
+/// output with its extension replaced by `.map`: `/map` in link.exe's
+/// format, `/lldmap` in lld's.
 #[test]
 fn lld_link_map_defaults_beside_the_output() {
     if !tools() {
@@ -158,8 +161,13 @@ fn lld_link_map_defaults_beside_the_output() {
             .unwrap();
         assert_ok(&status);
         let map = fs::read_to_string(output.with_extension("map")).unwrap();
-        assert!(map.contains(" .text\n"), "{map}");
-        assert!(map.lines().any(|line| line.ends_with(" main")), "{map}");
+        if option == "/map" {
+            assert!(map.contains(" .text                   CODE\n"), "{map}");
+            assert!(map.contains("       main      "), "{map}");
+        } else {
+            assert!(map.contains(" .text\n"), "{map}");
+            assert!(map.lines().any(|line| line.ends_with(" main")), "{map}");
+        }
     }
 }
 
@@ -375,4 +383,125 @@ fn gnu_style_sections_without_an_alignment_take_bfds_default() {
         );
         assert_eq!(blob(&ours), blob(&gnu), "{arch}");
     }
+}
+
+/// `/MAP` writes link.exe's map format as lld-link 23 does: the header,
+/// each output section's runs of input sections, the publics (globals,
+/// import pointers, absolute and linker-defined symbols) with their
+/// `library:object`, the entry point, the static symbols and, with
+/// `/MAPINFO:EXPORTS`, the exports. Bald wrote `/LLDMAP`'s format for it.
+/// Bald lays sections out differently, so addresses are left out of the
+/// comparison.
+#[test]
+fn map_writes_link_exe_format_as_lld_link() {
+    if !tools() || !has("llvm-dlltool") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "app.c",
+        "static int scaled(int x) { return x * 3; }\n\
+         int counter = 5; const int limit = 7; static int buffer[100];\n\
+         __declspec(dllimport) int __stdcall GetLastError(void);\n\
+         int *storage(void) { return buffer; }\n\
+         __declspec(dllexport) int entry(void) {\n\
+           return scaled(counter) + limit + GetLastError();\n\
+         }\n",
+    );
+    let def = t.path("k.def");
+    fs::write(&def, "LIBRARY kernel32.dll\nEXPORTS\n GetLastError\n").unwrap();
+    let library = t.path("k.lib");
+    let mut dlltool = Command::new("llvm-dlltool");
+    dlltool
+        .args(["-m", "i386:x86-64", "-d"])
+        .arg(&def)
+        .arg("-l")
+        .arg(&library);
+    assert_ok(&dlltool.output().unwrap());
+    let mut maps = Vec::new();
+    for tag in ["bald", "lld"] {
+        let mut command = if tag == "bald" {
+            let mut command = Command::new(bald_test_support_base::bald_executable());
+            command.arg("--no-fork");
+            command
+        } else {
+            reference_lld(Flavor::LldLink)
+        };
+        let map = t.path(&format!("{tag}.map"));
+        command
+            .args(["/entry:entry", "/subsystem:console", "/mapinfo:exports"])
+            .arg(format!("/out:{}", t.path("app.exe").display()))
+            .arg(format!("/map:{}", map.display()))
+            .args([&object, &library]);
+        assert_ok(&command.output().unwrap());
+        maps.push(fs::read_to_string(map).unwrap());
+    }
+    // Each line with its addresses left out: `section:offset` and
+    // `Rva+Base` columns, and the timestamp.
+    let normal = |map: &str| -> Vec<String> {
+        let mut lines: Vec<String> = map
+            .lines()
+            .map(|line| {
+                let mut words: Vec<&str> = line.split_whitespace().collect();
+                if words
+                    .first()
+                    .is_some_and(|word| word.len() == 13 && word.as_bytes()[4] == b':')
+                {
+                    words.remove(0);
+                    // The section table's length; a symbol's address.
+                    let at = if words.last() == Some(&"CODE") || words.last() == Some(&"DATA") {
+                        0
+                    } else {
+                        1
+                    };
+                    if words.len() > at {
+                        words.remove(at);
+                    }
+                }
+                if line.starts_with(" Timestamp is ") || line.starts_with(" entry point at") {
+                    words.truncate(2);
+                }
+                words.join(" ")
+            })
+            .collect();
+        // The section table follows the layout, which differs.
+        let start = lines
+            .iter()
+            .position(|l| l.starts_with("Start Length"))
+            .unwrap();
+        let end = lines
+            .iter()
+            .position(|l| l.starts_with("Address Publics"))
+            .unwrap();
+        lines.drain(start + 1..end);
+        lines.sort();
+        lines
+    };
+    assert_eq!(
+        normal(&maps[0]),
+        normal(&maps[1]),
+        "{}\n{}",
+        maps[0],
+        maps[1]
+    );
+    for line in [
+        " Preferred load address is 0000000140000000\n",
+        " Start         Length     Name                   Class\n",
+        "\n  Address         Publics by Value              Rva+Base               Lib:Object\n\n",
+        "\n Static symbols\n\n",
+        "\n Exports\n\n  ordinal    name\n\n        1    entry\n",
+    ] {
+        assert!(maps[0].contains(line), "{line}: {}", maps[0]);
+    }
+    let symbol = maps[0]
+        .lines()
+        .find(|line| line.contains(" __imp_GetLastError "))
+        .unwrap();
+    assert!(symbol.ends_with("     k:kernel32.dll"), "{symbol}");
+    assert!(
+        maps[0].contains(" .text                   CODE\n"),
+        "{}",
+        maps[0]
+    );
 }

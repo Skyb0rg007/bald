@@ -58,8 +58,8 @@ pub fn handle(
             );
         }
         // GNU `-Map FILE` and ld64 `-map FILE` are not `/MAP` (see
-        // SHARED_NAMES). `/MAP` writes the `/LLDMAP` format: link.exe's /MAP format (which
-        // lld-link writes for it) is not implemented.
+        // SHARED_NAMES).
+        "mapinfo" if required()?.eq_ignore_ascii_case("exports") => state.pe.map_exports = true,
         "lldmap" | "map" => {
             let path = value.map_or_else(std::path::PathBuf::new, Into::into);
             if key.eq_ignore_ascii_case("map") {

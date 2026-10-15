@@ -39,7 +39,12 @@ pub fn finish<'link>(
     loaded: LoadedInputs<'link>,
     timer: &mut bald_timing::Timer,
 ) -> Result<()> {
+    // `/MAP` is link.exe's format; `/LLDMAP` and GNU `-Map` are lld's.
     let map_files = request.map_files();
+    let msvc_map_file = request.options.map.as_deref();
+    let (msvc_map_files, lld_map_files): (Vec<&std::path::Path>, Vec<_>) = map_files
+        .iter()
+        .partition(|path| Some(**path) == msvc_map_file);
     let LinkRequest {
         output,
         output_name: name,
@@ -368,6 +373,9 @@ pub fn finish<'link>(
             bald_pe_map::pdb_names(&objects, &paths, base.as_deref())
         }),
         map_demangle: pe_args.demangle,
+        lld_map: !lld_map_files.is_empty(),
+        msvc_map: !msvc_map_files.is_empty(),
+        map_exports: pe_args.map_exports,
         ..Default::default()
     };
     if let Some(image_base) = image_base {
@@ -491,9 +499,12 @@ pub fn finish<'link>(
         bald_output_io::write_artifact(&path, manifest.as_bytes(), output_transaction)
             .with_context(|| format!("cannot create manifest {}", path.display()))?;
     }
-    if let Some(map) = &linked.map {
-        for path in &map_files {
-            bald_output_io::write_artifact(path, map, output_transaction)
+    for (map, paths) in [
+        (&linked.map, lld_map_files),
+        (&linked.msvc_map, msvc_map_files),
+    ] {
+        for path in paths.iter().filter(|_| map.is_some()) {
+            bald_output_io::write_artifact(path, map.as_deref().unwrap(), output_transaction)
                 .with_context(|| format!("cannot create map file {}", path.display()))?;
         }
     }

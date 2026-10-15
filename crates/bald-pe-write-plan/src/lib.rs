@@ -334,8 +334,14 @@ pub struct PeOptions {
     /// an optional (possibly empty) entry point.
     pub dll: bool,
     pub dll_name: String,
-    /// Each object's name as the link map shows it; `Some` requests the map.
+    /// Each object's name as the link map shows it; `Some` requests a map:
+    /// lld-link's `/LLDMAP` (`lld_map`), its link.exe-style `/MAP`
+    /// (`msvc_map`), or both.
     pub map_names: Option<Vec<String>>,
+    pub lld_map: bool,
+    pub msvc_map: bool,
+    /// `/MAPINFO:EXPORTS`: `/MAP` lists the exports.
+    pub map_exports: bool,
     /// Each object's PDB module and object file names, as lld-link's: the
     /// absolute object path, or an archive member and the absolute archive.
     pub pdb_names: Option<Vec<(String, String)>>,
@@ -426,6 +432,9 @@ impl Default for PeOptions {
             dll: false,
             dll_name: "a.dll".into(),
             map_names: None,
+            lld_map: false,
+            msvc_map: false,
+            map_exports: false,
             pdb_names: None,
             map_demangle: true,
         }
@@ -755,8 +764,10 @@ pub struct LinkOutput {
     pub image: Vec<u8>,
     pub pdb: Option<Vec<u8>>,
     pub exports: Vec<ExportSymbol>,
-    /// The `/LLDMAP` text, when `PeOptions::map_names` asked for it.
+    /// The `/LLDMAP` text, when `PeOptions::lld_map` asked for it.
     pub map: Option<Vec<u8>>,
+    /// The `/MAP` text, when `PeOptions::msvc_map` asked for it.
+    pub msvc_map: Option<Vec<u8>>,
     /// The base relocations' RVAs, in order, when `PeOptions::base_file`.
     pub base_relocations: Option<Vec<u64>>,
     /// Diagnostics the link survived (`/FORCE`), for the driver to report.

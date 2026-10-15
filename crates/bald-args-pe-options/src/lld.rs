@@ -329,7 +329,6 @@ const UNSUPPORTED: &[&str] = &[
     "thinlto-remote-compiler-prepend-arg",
     "vfsoverlay",
     "print-symbol-order",
-    "mapinfo",
     "sectionlayout",
     "stub",
     "pdbstream",

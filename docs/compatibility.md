@@ -1907,6 +1907,12 @@ ones, from COFF objects, import libraries and static archives.
   load-configuration directory; `/GUARD:EHCONT` adds exception-continuation
   targets (x64 and ARM64). Modes combine; `NOEHCONT`, `NOLONGJMP` and `NO`
   disable them.
+- `/LLDMAP` (and GNU `-Map`) writes lld's link map. `/MAP` writes
+  link.exe's format, as lld-link 23 does: each output section's runs of
+  input sections, the publics by value with their `library:object`, the
+  entry point, the static symbols and, with `/MAPINFO:EXPORTS`, the
+  exports. Its addresses are bald's, whose layout is not lld-link's (bald
+  keeps `.idata`, `.edata` and `.bss` in sections of their own).
 - Call-graph profile ordering uses ELF's C³ clustering, honoring live
   sections, ICF representatives and `$` section ordering.
   `/CALL-GRAPH-PROFILE-SORT:NO` disables it;

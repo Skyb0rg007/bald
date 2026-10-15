@@ -109,9 +109,11 @@ pub struct PeArgs {
     /// `/LLDMAP[:FILE]`: write lld-link's text link map. An empty path,
     /// until the command line is finished, stands for the output's `.map`.
     pub lld_map: Option<PathBuf>,
-    /// `/MAP[:FILE]`, resolved as `lld_map` is. Bald writes it in the
-    /// `/LLDMAP` format, not link.exe's.
+    /// `/MAP[:FILE]`, resolved as `lld_map` is: lld-link's link.exe-style
+    /// map.
     pub map: Option<PathBuf>,
+    /// `/MAPINFO:EXPORTS`: `/MAP` lists the exports.
+    pub map_exports: bool,
     /// MinGW DLL side outputs and automatic export selection.
     pub out_implib: Option<PathBuf>,
     pub output_def: Option<PathBuf>,
@@ -290,6 +292,7 @@ impl Default for PeArgs {
             map: None,
             out_implib: None,
             output_def: None,
+            map_exports: false,
             lld_output_def: false,
             export_all_symbols: false,
             exclude_all_symbols: false,

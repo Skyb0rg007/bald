@@ -86,6 +86,37 @@ fn member_name<'n>(name: &'n str, inputs: &FxHashSet<String>) -> Option<&'n str>
         .map(|at| &inner[at + 1..])
 }
 
+pub mod msvc;
+
+/// The `/LLDMAP` (and `-Map`) text and the `/MAP` text, as `opts` asks.
+pub fn maps(
+    objects: &[CoffObject<'_>],
+    imports: &[bald_coff_archive::ShortImport],
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+    import_addresses: &bald_pe_image_layout::symbols::ImportAddresses,
+    opts: &bald_pe_write_plan::PeOptions,
+) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let Some(names) = &opts.map_names else {
+        return (None, None);
+    };
+    let lld = (opts.lld_map).then(|| {
+        write(
+            objects,
+            names,
+            prepared,
+            symbols,
+            opts.guard_cf,
+            opts.map_demangle,
+        )
+    });
+    let msvc = (opts.msvc_map).then(|| {
+        let symbols = (symbols, import_addresses);
+        msvc::write(objects, imports, names, prepared, symbols, opts)
+    });
+    (lld, msvc)
+}
+
 /// One input section's contribution.
 struct Row {
     position: usize,
