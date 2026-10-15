@@ -253,6 +253,13 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   first wins: each file's symbols are processed in order (a bitcode module's
   functions before its variables), and a reference extracts its member at
   once, so a weak definition before that reference wins over the member's.
+  The same order decides which members are extracted: a strong reference to
+  a name an archive member offers extracts it even when a later file defines
+  the name weakly, while a definition met before the reference replaces the
+  lazy name and extracts nothing, and a member that wasm-ld never reaches,
+  because a member it extracted first defines the name, stays out. Weak
+  references extract nothing. This holds for `--start-lib` files, bitcode
+  members and `-r` output alike.
 - COMDAT selection for functions, data, globals and tags; garbage collection;
   retained sections; ordered constructors; command export wrappers and
   destructors.

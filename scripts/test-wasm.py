@@ -2433,6 +2433,65 @@ helper:
                     results.append(expected)
         self.assertIn(5002, results)
 
+    def lazy_variants(self, prefix, sources, members, orders, expression='e.result()'):
+        # Link each input order with every object native, then each in
+        # bitcode in turn, then all in bitcode, against wasm-ld 23, and
+        # relink both linkers' -r output with wasm-ld. Returns the results.
+        results = set()
+        for bitcode in [(), *((name,) for name in sources), tuple(sources)]:
+            objects = {name: self.obj(f'{prefix}_{name}' + ('_lto' if name in bitcode else ''), source,
+                                      *(['-flto'] if name in bitcode else []))
+                       for name, source in sources.items()}
+            archive = self.dir/f'{prefix}.a'
+            archive.unlink(missing_ok=True)
+            run(AR, 'rcs', archive, *(objects[name] for name in members))
+            for order in orders:
+                inputs = [archive if name == 'lib' else objects.get(name, name) for name in order]
+                if 'lib' not in order:
+                    inputs = [x for name in order for x in
+                              (['--start-lib', *(objects[m] for m in members), '--end-lib']
+                               if name == 'start-lib' else [objects[name]])]
+                expected = self.execute(self.link(inputs, '--export=result', linker=LLD), expression)
+                self.compare(inputs, ['--export=result'], expression, expected, linkers=[BINARY])
+                for linker in (BINARY, LLD):
+                    partial = self.partial(inputs, linker=linker)
+                    relinked = self.link([partial], '--export=result', linker=LLD)
+                    self.assertEqual(self.execute(relinked, expression), expected, (linker, order, bitcode))
+                results.add(expected)
+        return results
+
+    def test_reference_extracts_before_a_later_weak_definition(self):
+        # wasm-ld meets the inputs in order: a strong reference to a name an
+        # archive member offers extracts the member at once, so a weak
+        # definition met later loses to it, while a weak definition met
+        # before the reference replaces the lazy name and extracts nothing.
+        # A weak reference does not extract.
+        sources = {
+            'member': 'int value(void) { return 1; } int data = 2;',
+            'main': 'int value(void); extern int data; int result(void) { return value() * 10 + data; }',
+            'later': '__attribute__((weak)) int value(void) { return 3; } __attribute__((weak)) int data = 4;',
+            'weakref': '__attribute__((weak)) int value(void); int maybe(void) { return value ? value() : 5; }',
+        }
+        orders = [['lib', 'main', 'later'], ['main', 'lib', 'later'], ['lib', 'later', 'main'],
+                  ['later', 'lib', 'main'], ['lib', 'weakref', 'later', 'main'],
+                  ['weakref', 'lib', 'main', 'later'], ['start-lib', 'main', 'later']]
+        results = self.lazy_variants('lazy_weak', sources, ['member'], orders)
+        self.assertEqual(results, {12, 34})
+
+    def test_member_extracted_first_leaves_other_providers_lazy(self):
+        # `result` references `y`, then `x`. The second member, extracted for
+        # `y`, defines `x` too, so wasm-ld never extracts the first member,
+        # which also defines `x`, whether or not a weak `y` comes later.
+        sources = {
+            'p': 'int x(void) { return 10; }',
+            'n': 'int y(void) { return 1; } int x(void) { return 20; }',
+            'main': 'int y(void); int x(void); int result(void) { int a = y(); return a * 100 + x(); }',
+            'later': '__attribute__((weak)) int y(void) { return 3; }',
+        }
+        orders = [['lib', 'main'], ['lib', 'main', 'later'], ['start-lib', 'main', 'later']]
+        results = self.lazy_variants('lazy_first', sources, ['p', 'n'], orders)
+        self.assertEqual(results, {120})
+
     def test_constructor_dispatch(self):
         a = self.obj('a', 'volatile int x; __attribute__((constructor)) void init(void) { x+=42; } int result(void) { return x; }')
         self.compare([a], ['--export=result', '--export=__wasm_call_ctors'], '(e.__wasm_call_ctors(), e.result())', 42)

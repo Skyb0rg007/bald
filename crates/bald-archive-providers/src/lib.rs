@@ -248,6 +248,16 @@ impl IdMemberOrder {
         Some(index)
     }
 
+    /// Select a member the caller chose itself, unless it is already selected.
+    pub fn select_member(&mut self, index: usize) -> bool {
+        !std::mem::replace(&mut self.selected[index], true)
+    }
+
+    /// Make a selected member available again.
+    pub fn deselect(&mut self, index: usize) {
+        self.selected[index] = false;
+    }
+
     pub fn first_unselected_provider(&self, id: &usize) -> Option<usize> {
         match &self.providers {
             IdProviders::Single(providers) => {

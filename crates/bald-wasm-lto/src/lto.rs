@@ -187,6 +187,15 @@ impl<'a> Lto<'a> {
         self.dirty = true;
         Ok(())
     }
+    /// Take back an input added with `add_metadata`.
+    pub fn remove(&mut self, index: usize) -> Metadata<'a> {
+        self.names.remove(index);
+        if index < self.extraction_processed {
+            self.extraction_processed -= 1;
+        }
+        self.dirty = true;
+        self.inputs.remove(index).1
+    }
     pub fn has_symbol(&self, name: &str) -> bool {
         self.inputs
             .iter()

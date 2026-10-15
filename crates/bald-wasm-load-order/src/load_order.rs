@@ -1,5 +1,5 @@
 //! Replay current wasm-ld's one-pass symbol processing to find the order in
-//! which it parses and lists objects.
+//! which it parses and lists objects, and which lazy members it extracts.
 //!
 //! wasm-ld adds the inputs in command-line order. A file's symbols are
 //! processed in symbol order: a definition defines its name, and a strong
@@ -93,6 +93,8 @@ pub struct Input<'x> {
     pub bitcode_positions: &'x [(usize, usize)],
     /// The bitcode file each loaded lazy member became.
     pub bitcode_members: &'x [Option<usize>],
+    /// The name each selected lazy member was selected for.
+    pub selected_for: &'x [Option<usize>],
     /// Name IDs referenced after the inputs, in wasm-ld's order.
     pub roots: &'x [usize],
     /// LTO objects, parsed after the roots.
@@ -116,6 +118,16 @@ pub struct Order {
     /// bitcode file after another definition: the name and the file that
     /// defined it first (an object, or the bitcode file after the objects).
     pub contested: Vec<(usize, usize)>,
+    /// Lazy members wasm-ld extracts that the link has not selected, in the
+    /// order it extracts them, each with the name that extracts it. A link
+    /// selects members once nothing defines a referenced name, so it misses
+    /// one whose name another file defines only after the reference.
+    pub unselected: Vec<(usize, usize)>,
+    /// Selected members that wasm-ld does not extract although another file
+    /// defines the name they were selected for: a member it extracts earlier,
+    /// which the link had missed, defines it. A member selected for a name
+    /// nothing replayed defines, such as a runtime call of LTO code, stays.
+    pub unreached: Vec<usize>,
 }
 
 struct Replay<'x> {
@@ -139,8 +151,9 @@ struct Replay<'x> {
 }
 
 impl Replay<'_> {
-    fn begin(&mut self, object: usize) {
-        if self.input.active[object] && !self.placed[object] {
+    /// Parse an object; a selected member's even when it is not active.
+    fn begin(&mut self, object: usize, member: bool) {
+        if (member || self.input.active[object]) && !self.placed[object] {
             self.placed[object] = true;
             self.open[object] = true;
             self.order.parse.push(object);
@@ -201,23 +214,24 @@ impl Replay<'_> {
             && !self.extracted[member]
         {
             if member < self.offered {
-                self.extract(member);
+                self.extract(member, id);
             } else {
                 self.pending[member] = true;
             }
         }
     }
 
-    fn extract(&mut self, member: usize) {
+    fn extract(&mut self, member: usize, id: usize) {
         if std::mem::replace(&mut self.extracted[member], true) {
             return;
         }
         if let Some(object) = self.input.members[member] {
-            self.begin(object);
+            self.begin(object, true);
         } else if let Some(file) = self.input.bitcode_members[member] {
             self.begin_bitcode(file);
         } else {
             // A member this link does not select still defines its names.
+            self.order.unselected.push((member, id));
             for &id in self.input.definitions[member] {
                 self.state[id] = DEFINED;
             }
@@ -227,9 +241,10 @@ impl Replay<'_> {
     fn offer(&mut self, member: usize) {
         self.offered = member + 1;
         if self.pending[member]
-            && (self.input.definitions[member].iter()).any(|&id| self.state[id] == UNDEFINED)
+            && let Some(&id) =
+                (self.input.definitions[member].iter()).find(|&&id| self.state[id] == UNDEFINED)
         {
-            self.extract(member);
+            self.extract(member, id);
             self.drain();
         }
     }
@@ -253,6 +268,8 @@ pub fn order(input: &Input<'_>) -> Order {
             list: Vec::with_capacity(objects),
             first_definitions: Vec::new(),
             contested: Vec::new(),
+            unselected: Vec::new(),
+            unreached: Vec::new(),
         },
     };
     let mut members = 0;
@@ -281,7 +298,7 @@ pub fn order(input: &Input<'_>) -> Order {
             bitcode += 1;
         }
         if object < input.eager {
-            replay.begin(object);
+            replay.begin(object, false);
             replay.drain();
         }
     }
@@ -289,14 +306,21 @@ pub fn order(input: &Input<'_>) -> Order {
         if replay.state[id] != DEFINED
             && let Some(member) = (input.provider)(id)
         {
-            replay.extract(member);
+            replay.extract(member, id);
             replay.drain();
         }
     }
     for &object in input.generated {
-        replay.begin(object);
+        replay.begin(object, false);
         replay.drain();
     }
+    replay.order.unreached = (0..input.positions.len())
+        .filter(|&member| {
+            !replay.extracted[member]
+                && (input.members[member].is_some() || input.bitcode_members[member].is_some())
+                && (input.selected_for[member]).is_some_and(|id| replay.state[id] == DEFINED)
+        })
+        .collect();
     // Objects the replay did not reach keep their relative order.
     for object in 0..objects {
         if !replay.placed[object] {
@@ -380,6 +404,7 @@ mod tests {
             bitcode: &Symbols::default(),
             bitcode_positions: &[],
             bitcode_members: &[None, None],
+            selected_for: &[Some(2), Some(1)],
             roots: &[],
             generated: &[],
             active: &[true; 4],
@@ -388,6 +413,62 @@ mod tests {
         let order = order(&input);
         assert_eq!(order.parse, [0, 3, 2, 1]);
         assert_eq!(order.list, [0, 2, 3, 1]);
+    }
+
+    #[test]
+    fn a_reference_extracts_before_a_later_definition() {
+        // The archive's member 0, not selected, defines name 0; object 0
+        // needs it and object 1 defines it after.
+        let symbols = table(&[&[(0, false)], &[(0, true)]]);
+        let definitions: [&[usize]; 1] = [&[0]];
+        let input = Input {
+            eager: 2,
+            positions: &[0],
+            definitions: &definitions,
+            provider: &|_| Some(0),
+            members: &[None],
+            symbols: &symbols,
+            bitcode: &Symbols::default(),
+            bitcode_positions: &[],
+            bitcode_members: &[None],
+            selected_for: &[None],
+            roots: &[],
+            generated: &[],
+            active: &[true; 2],
+            names: 1,
+        };
+        assert_eq!(order(&input).unselected, [(0, 0)]);
+    }
+
+    #[test]
+    fn members_another_member_supersedes_are_unreached() {
+        // Names: 0 x, 1 y. Object 0 needs y, then x. Member 0 (object 1),
+        // selected for x, defines x; member 1 (object 2) defines y and x.
+        let symbols = table(&[
+            &[(1, false), (0, false)],
+            &[(0, true)],
+            &[(1, true), (0, true)],
+        ]);
+        let definitions: [&[usize]; 2] = [&[0], &[1, 0]];
+        let input = Input {
+            eager: 1,
+            positions: &[0, 0],
+            definitions: &definitions,
+            provider: &|id| Some(id),
+            members: &[Some(1), Some(2)],
+            symbols: &symbols,
+            bitcode: &Symbols::default(),
+            bitcode_positions: &[],
+            bitcode_members: &[None, None],
+            selected_for: &[Some(0), Some(1)],
+            roots: &[],
+            generated: &[],
+            active: &[true; 3],
+            names: 2,
+        };
+        let order = order(&input);
+        assert_eq!(order.unreached, [0]);
+        assert_eq!(order.list, [2, 0, 1]);
     }
 
     #[test]
@@ -406,6 +487,7 @@ mod tests {
             bitcode: &table(&[&[(0, false)]]),
             bitcode_positions: &[(0, 0)],
             bitcode_members: &[None],
+            selected_for: &[Some(0)],
             roots: &[],
             generated: &[],
             active: &[true; 2],

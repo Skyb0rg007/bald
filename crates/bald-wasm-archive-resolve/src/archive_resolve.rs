@@ -62,6 +62,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         mut stubs,
         timer,
     } = input;
+    // --why-extract rows, each with its member.
     let mut extraction_rows = Vec::new();
     let mut active = vec![true; objects.len()];
     // What wasm-ld's load order replays: each object's global symbols, and
@@ -168,6 +169,11 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let mut parsed_members =
         Pending::new(parse_pool.map_or(0, |pool| pool.current_num_threads().saturating_mul(2)));
     let mut frontier_seen = Vec::new();
+    // Members wasm-ld extracts that selection missed, last first, each with
+    // the name that extracts it; they are selected before any other.
+    let mut unselected: Vec<(usize, usize)> = Vec::new();
+    // The name each selected member was selected for.
+    let mut selected_for = vec![None; lazy.len()];
 
     let resolved = scoped(parse_pool.map(|pool| &**pool), |scope| {
         // Keep resolution on the caller while scoped jobs fill ordered slots.
@@ -295,7 +301,18 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
             // A speculative member can stop being needed after an earlier member
             // supplies its symbols. Refill for the next selected member instead of
             // letting that unused cached result disable all later parallel parses.
-            let selected_member = extraction.select(&needed);
+            let forced = std::iter::from_fn(|| unselected.pop())
+                .find(|&(member, _)| extraction.select_member(member));
+            let selected_member = match forced {
+                Some((member, id)) => {
+                    selected_for[member] = Some(id);
+                    Some(member)
+                }
+                None => extraction.select(&needed).inspect(|&member| {
+                    selected_for[member] =
+                        (member_definitions[member].iter().copied()).find(|id| needed.contains(id));
+                }),
+            };
             bald_wasm_archive_prefetch::prefetch(bald_wasm_archive_prefetch::Prefetch {
                 pool: parse_pool.map(|pool| &**pool),
                 scope,
@@ -310,11 +327,14 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
             if let Some(index) = selected_member {
                 let member = &mut lazy[index];
                 if opts.why_extract.is_some() {
-                    let symbol = member
-                        .definitions()
-                        .find(|n| needed.contains(&names.intern(n)))
-                        .unwrap()
-                        .to_owned();
+                    let symbol = match forced {
+                        Some((_, id)) => names.get(id),
+                        None => member
+                            .definitions()
+                            .find(|n| needed.contains(&names.intern(n)))
+                            .unwrap(),
+                    }
+                    .to_owned();
                     let reference = objects
                         .iter()
                         .enumerate()
@@ -322,7 +342,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         .find(|(_, o)| o.symbols.iter().any(|s| s.undefined() && s.name == symbol))
                         .map(|(_, o)| o.name.clone())
                         .unwrap_or_else(|| "<internal>".into());
-                    extraction_rows.push((reference, member.name.to_owned(), symbol));
+                    extraction_rows.push((index, (reference, member.name.to_owned(), symbol)));
                 }
                 if bald_llvm_lto::is_bitcode(member.bytes) {
                     member_bitcode[index] = Some(lto.input_count());
@@ -376,7 +396,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 }
             } else if lto.dirty {
                 use bald_wasm_archive_lto::{Action, Round};
-                let first_met = first_met(Sources {
+                let (first_met, order) = first_met(Sources {
                     opts,
                     active: &active,
                     names: &names,
@@ -388,8 +408,41 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     symbols: &symbol_ids,
                     bitcode_positions: &bitcode_positions,
                     bitcode_members: &member_bitcode,
+                    selected_for: &selected_for,
                     lto: &lto,
+                    shared: &shared_definitions,
                 });
+                if !order.unselected.is_empty() {
+                    unselected.extend(order.unselected.into_iter().rev());
+                    continue;
+                }
+                let unreached = order.unreached;
+                extract_as_wasm_ld(&mut active, &member_objects, &unreached);
+                extraction_rows.retain(|(member, _)| !unreached.contains(member));
+                // Return unreached bitcode members to their archives, last
+                // input first, and replay without them.
+                let mut returned = (unreached.iter())
+                    .filter_map(|&member| Some((member_bitcode[member]?, member)))
+                    .collect::<Vec<_>>();
+                returned.sort_unstable_by(|a, b| b.cmp(a));
+                for &(input, member) in &returned {
+                    lazy[member].bitcode_metadata = Some(lto.remove(input));
+                    member_bitcode[member] = None;
+                    for later in member_bitcode.iter_mut().flatten() {
+                        *later -= usize::from(*later > input);
+                    }
+                    extraction.deselect(member);
+                }
+                if !returned.is_empty() {
+                    if lto.input_count() == 0 {
+                        // Nothing is left to compile.
+                        for object in lto.generated.drain(..) {
+                            active[object] = false;
+                        }
+                        lto.dirty = false;
+                    }
+                    continue;
+                }
                 match bald_wasm_archive_lto::compile(Round {
                     opts,
                     environment,
@@ -419,7 +472,18 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 }
             } else {
                 let mut first_definitions = Vec::new();
-                if member_objects.iter().any(Option::is_some)
+                let mut unreached = Vec::new();
+                // wasm-ld extracts a member for a reference it meets before
+                // another file defines the name, which selection skips: replay
+                // when a referenced name defined here is also lazy.
+                let contested = || {
+                    lto.input_count() > 0
+                        || (referenced.iter()).any(|&id| {
+                            native.is_defined(id)
+                                && extraction.first_unselected_provider(&id).is_some()
+                        })
+                };
+                if (member_objects.iter().any(Option::is_some) || contested())
                     && let Some(order) = wasm_ld_order(Reorder {
                         opts,
                         objects: &mut objects,
@@ -433,8 +497,12 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         symbols: &symbol_ids,
                         bitcode_positions: &bitcode_positions,
                         bitcode_members: &member_bitcode,
+                        selected_for: &selected_for,
                         lto: &mut lto,
+                        shared: &shared_definitions,
                         first_definitions: &mut first_definitions,
+                        unselected: &mut unselected,
+                        unreached: &mut unreached,
                     })
                     && let Some(slots) = &mut retained_definitions
                     && replay_definitions(
@@ -449,6 +517,14 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     )
                     .is_none()
                 {
+                    retained_definitions = None;
+                }
+                if !unselected.is_empty() {
+                    unselected.reverse();
+                    continue;
+                }
+                if !unreached.is_empty() {
+                    extraction_rows.retain(|(member, _)| !unreached.contains(member));
                     retained_definitions = None;
                 }
                 let mut duplicate_warnings = Vec::new();
@@ -480,7 +556,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         archive_pool,
         defs,
         duplicate_warnings,
-        extraction_rows,
+        extraction_rows: extraction_rows.into_iter().map(|(_, row)| row).collect(),
         lazy,
         objects,
         roots,
@@ -502,10 +578,17 @@ struct Reorder<'x, 'a> {
     symbols: &'x load_order::Symbols,
     bitcode_positions: &'x [(usize, usize)],
     bitcode_members: &'x [Option<usize>],
+    selected_for: &'x [Option<usize>],
     lto: &'x mut bald_wasm_lto::lto::Lto<'a>,
+    shared: &'x HashMap<String, usize>,
     /// Set to the definitions wasm-ld met first although another definition
     /// of their name is listed before them, at the new object indices.
     first_definitions: &'x mut Vec<(usize, usize)>,
+    /// Set to Order::unselected, leaving the objects unchanged, when wasm-ld
+    /// extracts members the link has not selected.
+    unselected: &'x mut Vec<(usize, usize)>,
+    /// Set to Order::unreached, whose objects are deactivated.
+    unreached: &'x mut Vec<usize>,
 }
 
 /// What wasm-ld's load order replays, as archive resolution has it.
@@ -521,7 +604,10 @@ struct Sources<'x, 'a> {
     symbols: &'x load_order::Symbols,
     bitcode_positions: &'x [(usize, usize)],
     bitcode_members: &'x [Option<usize>],
+    selected_for: &'x [Option<usize>],
     lto: &'x bald_wasm_lto::lto::Lto<'a>,
+    /// Names shared libraries define, which the replay does not place.
+    shared: &'x HashMap<String, usize>,
 }
 
 /// Replay wasm-ld's load order, with `generated` LTO objects last.
@@ -542,7 +628,9 @@ fn replay(
         symbols,
         bitcode_positions,
         bitcode_members,
+        selected_for,
         lto,
+        shared,
     } = sources;
     // wasm-ld's references after the inputs: -u, --export-if-defined and
     // --export through a string set, the entry, the destructor dispatcher
@@ -607,7 +695,7 @@ fn replay(
             bitcode.push(file, load_order::Symbol::new(id, 0, definition));
         }
     }
-    load_order::order(&load_order::Input {
+    let mut order = load_order::order(&load_order::Input {
         eager,
         positions,
         definitions,
@@ -625,23 +713,29 @@ fn replay(
         bitcode: &bitcode,
         bitcode_positions,
         bitcode_members,
+        selected_for,
         roots: &roots,
         generated,
         active,
         names: names.symbol_count() + spelled.map_or(0, |spelled| spelled.len()),
-    })
+    });
+    // Selection never extracts a member for a name a shared library defines.
+    if !shared.is_empty() {
+        (order.unselected).retain(|&(_, id)| !shared.contains_key(names.get(id)));
+    }
+    order
 }
 
 /// For each name that wasm-ld meets defined more than once, a bitcode file
 /// taking part, the file defining it first: an LTO input, or None for an
 /// object. Between equally weak definitions LTO keeps that one, as wasm-ld
-/// does.
-fn first_met(sources: Sources<'_, '_>) -> HashMap<String, Option<usize>> {
+/// does. Also the replayed order, for its unselected and unreached members.
+fn first_met(sources: Sources<'_, '_>) -> (HashMap<String, Option<usize>>, load_order::Order) {
     let mut spelled = Vec::new();
-    let order = replay(&sources, &[], Some(&mut spelled));
+    let mut order = replay(&sources, &[], Some(&mut spelled));
     let objects = sources.active.len();
     let interned = sources.names.symbol_count();
-    (order.contested.into_iter())
+    let first = (std::mem::take(&mut order.contested).into_iter())
         .filter(|&(_, first)| first < objects + sources.lto.input_count())
         .map(|(id, first)| {
             let name = match id.checked_sub(interned) {
@@ -650,7 +744,21 @@ fn first_met(sources: Sources<'_, '_>) -> HashMap<String, Option<usize>> {
             };
             (name, first.checked_sub(objects))
         })
-        .collect()
+        .collect();
+    (first, order)
+}
+
+/// Activate the selected members' objects wasm-ld extracts and deactivate
+/// the others.
+fn extract_as_wasm_ld(active: &mut [bool], members: &[Option<usize>], unreached: &[usize]) {
+    for &object in members.iter().flatten() {
+        active[object] = true;
+    }
+    for &member in unreached {
+        if let Some(object) = members[member] {
+            active[object] = false;
+        }
+    }
 }
 
 /// Put the objects in the order wasm-ld lists them, with COMDATs selected in
@@ -670,8 +778,12 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         symbols,
         bitcode_positions,
         bitcode_members,
+        selected_for,
         lto,
+        shared,
         first_definitions,
+        unselected,
+        unreached,
     } = input;
     let order = replay(
         &Sources {
@@ -686,11 +798,22 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
             symbols,
             bitcode_positions,
             bitcode_members,
+            selected_for,
             lto,
+            shared,
         },
         &lto.generated,
         None,
     );
+    if !order.unselected.is_empty() {
+        *unselected = order.unselected;
+        return None;
+    }
+    // Bitcode is compiled by now, its generated objects defining its names.
+    *unreached = (order.unreached.into_iter())
+        .filter(|&member| members[member].is_some())
+        .collect();
+    extract_as_wasm_ld(active, members, unreached);
     let first = |position: &dyn Fn(usize) -> usize| {
         (order.first_definitions.iter())
             .filter_map(|&(id, object)| {
