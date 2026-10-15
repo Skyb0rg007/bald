@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import bench_stats
+from reference_lld import reference_lld
 
 
 CREATE_NO_WINDOW = 0x08000000
@@ -61,6 +62,11 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--bald-only", action="store_true")
     p.add_argument("--skip-rad", action="store_true")
     p.add_argument("--skip-lld", action="store_true")
+    p.add_argument(
+        "--lld-link",
+        type=Path,
+        help="lld-link to compare with (default: scripts/reference_lld.py)",
+    )
     p.add_argument("--skip-msvc", action="store_true")
     return p
 
@@ -79,6 +85,18 @@ def resolve_tool(name: str) -> Path:
             f"{name} is unavailable; dot-source scripts\\windows-env.ps1 first"
         )
     return Path(found).resolve()
+
+
+def lld_link(explicit: Path | None) -> Path:
+    """The lld-link arm: the one given, else the reference LLD's (the pinned
+    toolchain's rust-lld, scripts/reference_lld.py), never PATH's."""
+    if explicit is not None:
+        # Not resolved: a link to rust-lld picks its flavor by its own name.
+        path = explicit.expanduser().absolute()
+        if not path.is_file():
+            raise RuntimeError(f"lld-link not found at {path}")
+        return path
+    return Path(reference_lld("lld-link"))
 
 
 def find_kernel32(explicit: Path | None) -> Path:
@@ -602,7 +620,7 @@ def main() -> int:
         if not args.skip_rad:
             arms.append(Arm("rad-link", resolve_tool("radlink.exe"), "rad"))
         if not args.skip_lld:
-            arms.append(Arm("lld-link", resolve_tool("lld-link.exe"), "lld"))
+            arms.append(Arm("lld-link", lld_link(args.lld_link), "lld"))
         if not args.skip_msvc:
             arms.append(Arm("ms-link", resolve_tool("link.exe"), "msvc"))
     if len(arms) < 2:

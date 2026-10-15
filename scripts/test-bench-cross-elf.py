@@ -7,6 +7,7 @@ from script_support import load_script
 
 GEN = load_script('generate-cross-elf-corpus.py', 'cross_corpus')
 BENCH = load_script('bench-cross-elf.py', 'cross_bench')
+LINUX_CROSS = load_script('bench-linux-cross.py', 'linux_cross_bench')
 
 
 class GeneratorTests(unittest.TestCase):
@@ -57,6 +58,21 @@ class GeneratorTests(unittest.TestCase):
 
 
 class HarnessTests(unittest.TestCase):
+    def test_linux_cross_compares_with_the_reference_lld_unless_told(self):
+        calls = []
+        original = LINUX_CROSS.reference_lld
+        LINUX_CROSS.reference_lld = lambda flavor: calls.append(flavor) or f'/ref/{flavor}'
+        try:
+            base = ['--result', 'r.json']
+            args = LINUX_CROSS.parser().parse_args(base)
+            self.assertEqual(LINUX_CROSS.lld_tools(args), ('/ref/ld64.lld', '/ref/lld-link'))
+            args = LINUX_CROSS.parser().parse_args(
+                base + ['--ld64-lld', '/x/ld64.lld', '--lld-link', '/x/lld-link'])
+            self.assertEqual(LINUX_CROSS.lld_tools(args), ('/x/ld64.lld', '/x/lld-link'))
+            self.assertEqual(calls, ['ld64.lld', 'lld-link'])
+        finally:
+            LINUX_CROSS.reference_lld = original
+
     def test_a_crash_is_never_a_plausible_run(self):
         self.assertTrue(BENCH.plausible((0, '123\n')))
         self.assertTrue(BENCH.plausible((1, '124\n')))
