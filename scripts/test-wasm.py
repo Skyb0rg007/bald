@@ -3009,6 +3009,28 @@ helper:
             out=self.link([original],'--wrap=absent','--export=value',linker=linker)
             self.assertEqual(self.execute(out,'e.value(41)'),42)
 
+    def test_missing_wrapper_blames_its_callers(self):
+        # wasm-ld names each object that calls a wrapped function whose
+        # __wrap_ symbol nothing defines, not a linker-made stand-in.
+        original=self.obj('blame_original','void value(void){}')
+        first=self.obj('blame_first','void value(void); void first(void){value();}')
+        pointer=self.obj('blame_pointer','void value(void); void (*pointer)(void)=value;')
+        late=self.obj('blame_late','void value(void); void late(void){value();}')
+        archive=self.dir/'blame.a';run(AR,'rcs',archive,late)
+        def report(linker,*flags):
+            result=run(linker,'--wrap=value','--export=first','--export=pointer',*flags,
+                pointer,first,original,archive,'-u','late','--export=late','-o',self.dir/'blame.wasm',ok=False)
+            lines=[re.sub(r'^.*?((?:\S+: )?undefined symbol:)',r'\1',line)
+                for line in result.stderr.splitlines() if 'undefined symbol:' in line]
+            return result.returncode!=0,list(dict.fromkeys(lines)),'warning' in result.stderr
+        for flags in [['--no-entry'],['--no-entry','--unresolved-symbols=report-all'],
+                ['--no-entry','--warn-unresolved-symbols'],['--no-entry','--unresolved-symbols=ignore-all']]:
+            expected=report(LLD,*flags)
+            self.assertEqual(report(BINARY,*flags),expected,flags)
+            if flags[-1]!='--unresolved-symbols=ignore-all':
+                self.assertEqual(expected[1],[f'{n}: undefined symbol: __wrap_value'
+                    for n in [pointer,first,f'{archive}(blame_late.o)']],flags)
+
     def test_wraps_map_the_symbols_before_any_wrapping(self):
         # wasm-ld maps every --wrap from the unwrapped symbols at once: with
         # --wrap=foo --wrap=__wrap_foo, foo reaches the __wrap_foo body and
