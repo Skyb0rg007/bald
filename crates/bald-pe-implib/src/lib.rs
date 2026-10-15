@@ -11,7 +11,7 @@ use bald_coff_archive::{
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
 };
-use bald_pe_write_types::{ExportSymbol, kill_at};
+use bald_pe_write_types::{ExportSymbol, kill_at, msvc_decorated};
 use std::collections::{HashMap, HashSet};
 mod descriptor;
 mod renames;
@@ -43,33 +43,14 @@ pub fn definition_file(dll_name: Option<&str>, exports: &[ExportSymbol]) -> Vec<
     out.into_bytes()
 }
 
-/// The symbol an import library offers for `export`: on i386 the C name
-/// with its leading underscore, which the member's NOPREFIX name type takes
-/// off again for the loader (`_add` imports `add`, `_mul@8` imports
+/// The symbol GNU ld's import library offers for `export`: on i386 the C
+/// name with its leading underscore, which the member's NOPREFIX name type
+/// takes off again for the loader (`_add` imports `add`, `_mul@8` imports
 /// `mul@8`). C++ (`?`), fastcall (`@`) and vectorcall (`x@@N`) names are
-/// decorated already, as are lld-link's MSVC stdcall exports (`_mul@8`
-/// imports `_mul@8`).
-fn import_symbol(
-    machine: u16,
-    export: &ExportSymbol,
-    names: &HashSet<&str>,
-    msvc: bool,
-) -> (String, u16) {
+/// decorated already.
+fn import_symbol(machine: u16, export: &ExportSymbol, names: &HashSet<&str>) -> (String, u16) {
     let name = &export.name;
-    let i386 = machine == IMAGE_FILE_MACHINE_I386;
-    // lld-link's getNameType(): an export of a decorated symbol it found
-    // by findMangle(), or renamed, offers that symbol with the export's
-    // name in place of the C name (`/EXPORT:ren=nodecl` of `_nodecl@4`
-    // offers `_ren@4`), and the loader undecorates it.
-    if msvc
-        && let Some(symbol) = &export.symbol
-        && symbol != name
-        && let Some((start, end)) = decorated_base(symbol, i386)
-    {
-        let offered = format!("{}{name}{}", &symbol[..start], &symbol[end..]);
-        return (offered, IMPORT_NAME_UNDECORATE);
-    }
-    if !i386
+    if machine != IMAGE_FILE_MACHINE_I386
         || name.starts_with(['?', '@'])
         || name.contains("@@")
         || (name.starts_with('_') && name.contains('@') && export.symbol.as_ref() == Some(name))
@@ -88,22 +69,46 @@ fn import_symbol(
     (format!("_{name}"), IMPORT_NAME_NOPREFIX)
 }
 
-/// Where the C name sits in a decorated symbol: C++ `?x@@...` anywhere,
-/// and on i386 stdcall `_x@N`, fastcall `@x@N` and vectorcall `x@@N`.
-fn decorated_base(symbol: &str, i386: bool) -> Option<(usize, usize)> {
-    let digits = |size: &str| !size.is_empty() && size.bytes().all(|b| b.is_ascii_digit());
-    if let Some(rest) = symbol.strip_prefix('?') {
-        return rest.find("@@").map(|end| (1, end + 1));
+/// The symbol lld-link's import library offers for `export`, and its name
+/// type: llvm's writeImportLibrary() and getNameType() given lld-link's
+/// export `Name` (the target, as a symbol), `ExtName` (the export's name,
+/// as one) and `SymbolName` (what findMangle() found for `Name`). The
+/// member is named for `ExtName` (`/EXPORT:baz=_std@4` offers `_baz`)
+/// unless findMangle() found the symbol, when it is the symbol with
+/// `ExtName` in place of `Name` (`/EXPORT:ren=std` of `_std@4` offers
+/// `_ren@4`) and the loader undecorates it. Otherwise a symbol `_x@N` is
+/// imported as it is, any other `_x` without its `_`, and the rest as they
+/// are, so a renamed i386 export of a decorated symbol imports `_baz`
+/// where the export table lists `baz`, as lld-link 23's does.
+fn lld_link_import_symbol(machine: u16, export: &ExportSymbol) -> (String, u16) {
+    let name = &export.name;
+    let i386 = machine == IMAGE_FILE_MACHINE_I386;
+    let external = if i386 && !export.unprefixed() && !msvc_decorated(name.as_bytes()) {
+        format!("_{name}")
+    } else {
+        name.clone()
+    };
+    let symbol = export.symbol.as_deref().unwrap_or(&external);
+    if let Some(from) = export.mangled_from() {
+        let offered = replace(symbol, from, &external).unwrap_or_else(|| symbol.to_owned());
+        return (offered, IMPORT_NAME_UNDECORATE);
     }
-    if !i386 {
-        return None;
-    }
-    if let Some((base, size)) = symbol.split_once("@@") {
-        return digits(size).then_some((0, base.len()));
-    }
-    let rest = symbol.strip_prefix(['@', '_'])?;
-    let (base, size) = rest.rsplit_once('@')?;
-    (!base.is_empty() && digits(size)).then_some((1, 1 + base.len()))
+    let name_type = if i386 && symbol.starts_with('_') && !symbol.contains('@') {
+        IMPORT_NAME_NOPREFIX
+    } else {
+        IMPORT_NAME_NAME
+    };
+    (external, name_type)
+}
+
+/// `symbol` with its first `from` replaced by `to`, or, if it has none and
+/// both start with `_`, `from`'s rest by `to`'s (llvm's replace()).
+fn replace(symbol: &str, from: &str, to: &str) -> Option<String> {
+    let found = |from: &str, to: &str| {
+        let at = symbol.find(from)?;
+        Some(format!("{}{to}{}", &symbol[..at], &symbol[at + from.len()..]))
+    };
+    found(from, to).or_else(|| found(from.strip_prefix('_')?, to.strip_prefix('_')?))
 }
 
 /// Whose rules name an import library's symbols.
@@ -170,7 +175,8 @@ fn write_import_library(
                 (format!("_{}", symbol.name), IMPORT_NAME_NOPREFIX)
             }
             Naming::Dll => (symbol.name.clone(), IMPORT_NAME_NAME),
-            _ => import_symbol(machine, symbol, &exported, naming == Naming::Msvc),
+            Naming::Msvc => lld_link_import_symbol(machine, symbol),
+            Naming::Gnu => import_symbol(machine, symbol, &exported),
         })
         .collect();
     // The descriptor members first, as lld-link /implib and llvm-dlltool

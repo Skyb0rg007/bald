@@ -1658,6 +1658,20 @@ ones, from COFF objects, import libraries and static archives.
   import library is laid out
   like `llvm-lib`'s: both linker members, a `//` long-name table for DLL
   names past 15 bytes, and no bare-name index entry for `DATA` imports.
+- Under lld-link an import member's symbol and name type follow lld-link
+  23. The member is named for the export's name, with i386's `_` added
+  unless the name is decorated (has an `@` or starts with `?`) or comes
+  from `.drectve`, which keeps it as written. Only when lld-link's
+  findMangle() found a decorated symbol for an undecorated target
+  (`ren=std` of `_std@4`, `ren=cpp` of `?cpp@@YAXXZ`) is the member that
+  symbol with the name in its place (`_ren@4`), imported UNDECORATE.
+  Otherwise the target decides the name type: a `_x@N` symbol imports the
+  member's name as it is, any other i386 `_x` imports it without its
+  `_`, and the rest import it as it is. So, as in lld-link 23, an i386
+  rename of a symbol written decorated, `baz=_std@4` (or `@fast@8`, `vec@@8`, a C++
+  name, or `/EXPORT:_baz=_std@4` in `.drectve`), imports `_baz` where the
+  export table lists `baz`, and binds no export; `/EXPORT:baz=_std@4` in
+  `.drectve`, or a `.def` `_baz@4=_std@4`, imports a name the table lists.
 - A name exported more than once resolves as in lld-link 23 under the
   lld-link driver. A later request for another target, or an identical
   one, is ignored; a command-line or `.def` request of the same target

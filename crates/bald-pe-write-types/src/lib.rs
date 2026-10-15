@@ -220,6 +220,14 @@ impl ExportSymbol {
     pub fn import_name(&self) -> Option<&str> {
         self.renames.as_ref()?.import_name.as_deref()
     }
+
+    pub fn mangled_from(&self) -> Option<&str> {
+        self.renames.as_ref()?.mangled_from.as_deref()
+    }
+
+    pub fn unprefixed(&self) -> bool {
+        self.renames.as_ref().is_some_and(|renames| renames.unprefixed)
+    }
 }
 
 /// The names an export goes by besides its own. Few exports have any, so
@@ -233,6 +241,14 @@ pub struct ExportRenames {
     /// lld-link's `.def` `name == other`: the name import libraries
     /// import, where the export table lists the export's own.
     pub import_name: Option<String>,
+    /// lld-link: the symbol the export's target named (on i386 with the
+    /// C name's `_`), where findMangle() found a decorated one for it
+    /// instead (`std` names `_std`, found as `_std@4`).
+    pub mangled_from: Option<String>,
+    /// lld-link on i386: the export's name, as its import library takes
+    /// it, has no `_` added: a `.drectve` export, named as written, or one
+    /// whose target is a symbol without the `_`.
+    pub unprefixed: bool,
 }
 
 /// How many of the objects `names` lists, from the first, are the ones Bald

@@ -149,6 +149,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
             Box::new(ExportRenames {
                 export_as,
                 import_name,
+                ..ExportRenames::default()
             })
         }),
     })

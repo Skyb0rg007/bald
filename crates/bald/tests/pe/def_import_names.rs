@@ -57,7 +57,8 @@ fn assemble(t: &P, arch: Arch, name: &str, source: &str) -> PathBuf {
 }
 
 /// The DLL's object: [`FUNCTIONS`] returning 1 through 6, `var` holding
-/// 42, and on i386 also `std@4` and `@fast@8` returning 7 and 8.
+/// 42, C++ `?cpp@@YAXXZ` returning 9, and on i386 also `std@4`, `@fast@8`
+/// and `vec@@8` returning 7, 8 and 10.
 fn library_object(t: &P, arch: Arch, directives: &str) -> PathBuf {
     let p = arch.prefix;
     let mut source = String::from("  .text\n");
@@ -69,10 +70,15 @@ fn library_object(t: &P, arch: Arch, directives: &str) -> PathBuf {
         };
         source.push_str(&format!("  .globl {p}{name}\n{p}{name}:\n  {body}\n"));
     }
+    source.push_str(&if arch.tag == "arm64" {
+        "  .globl \"?cpp@@YAXXZ\"\n\"?cpp@@YAXXZ\":\n  mov w0, #9\n  ret\n".to_owned()
+    } else {
+        "  .globl \"?cpp@@YAXXZ\"\n\"?cpp@@YAXXZ\":\n  mov $9, %eax\n  ret\n".to_owned()
+    });
     if arch.tag == "x86" {
         source.push_str(
-            "  .globl _std@4, @fast@8\n_std@4:\n  mov $7, %eax\n  ret $4\n\
-             @fast@8:\n  mov $8, %eax\n  ret\n",
+            "  .globl _std@4, @fast@8, \"vec@@8\"\n_std@4:\n  mov $7, %eax\n  ret $4\n\
+             @fast@8:\n  mov $8, %eax\n  ret\n\"vec@@8\":\n  mov $10, %eax\n  ret\n",
         );
     }
     source.push_str(&format!("  .data\n  .globl {p}var\n{p}var:\n  .long 42\n"));
@@ -101,6 +107,8 @@ fn label(image: &Path, rva: u64, arch: Arch) -> String {
     match number {
         7 => "std".to_owned(),
         8 => "fast".to_owned(),
+        9 => "cpp".to_owned(),
+        10 => "vec".to_owned(),
         n => FUNCTIONS[n as usize - 1].to_owned(),
     }
 }
@@ -437,6 +445,130 @@ fn lld_link_exportas_matches_lld_link() {
             "{}",
             arch.tag
         );
+    }
+}
+
+/// lld-link 23 names an import member for the export's name as a symbol
+/// (`ExtName`): a `.def` or `/EXPORT` rename gets the i386 `_`, a
+/// `.drectve` one keeps the name as written. Only a symbol findMangle()
+/// found from an undecorated target (`b2=std` of `_std@4`) has the name
+/// put in its place instead (`_b2@4`, UNDECORATE). The name type follows
+/// the target symbol: a `_x@N` imports the member's symbol as it is, any
+/// other `_x` (on i386) without its `_`. So a rename of a decorated
+/// symbol, `baz=_std@4`, imports `_baz` where the export table lists
+/// `baz`, through lld-link's own import library too; Bald's does the same.
+#[test]
+fn lld_link_renames_of_decorated_symbols_match_lld_link() {
+    if !lld_tools() {
+        return;
+    }
+    let t = P::new();
+    let cases: [(Arch, &str, &str, &[&str]); 2] = [
+        (
+            X86,
+            "LIBRARY t\nEXPORTS\n  baz=_std@4\n  b2=std\n  b3=@fast@8\n  b4=fast\n  b5=vec@@8\n  \
+             b6=vec\n  b7=foo\n  b8=?cpp@@YAXXZ\n  b9=cpp\n  _b10@4=_std@4\n  @b11@8=@fast@8\n  \
+             _std@4\n  vec@@8\n  bar\n  b12=_std@4 DATA\n  b13=_std@4 @20\n  \
+             b14=_std@4 @21 NONAME\n  b15=_std@4 PRIVATE\n  b16=_std@4 == zz\n  \
+             b17=_std@4 == bar\n  b18=_std@4 EXPORTAS e18\n  b19=std == b19\n",
+            "/EXPORT:d1=_std@4 /EXPORT:_d2=_std@4 /EXPORT:d3=_foo /EXPORT:_d4=_foo \
+             /EXPORT:d5=@fast@8 /EXPORT:d6=?cpp@@YAXXZ /EXPORT:d7=vec@@8 /EXPORT:d8=_var,DATA \
+             /EXPORT:d9=_std@4,@40,NONAME /EXPORT:d10=_std@4,EXPORTAS,e10 /EXPORT:_qux",
+            &[
+                "/export:c1=_std@4",
+                "/export:c2=std",
+                "/export:_c3@4=_std@4",
+                "/export:c4=_std@4,DATA",
+                "/export:c5=@fast@8,EXPORTAS,e5",
+            ],
+        ),
+        (
+            X64,
+            "LIBRARY t\nEXPORTS\n  baz=?cpp@@YAXXZ\n  b2=cpp\n  b3=foo\n  b4=?cpp@@YAXXZ == bar\n  bar\n",
+            "/EXPORT:d1=?cpp@@YAXXZ /EXPORT:d2=qux",
+            &["/export:c1=?cpp@@YAXXZ", "/export:c2=cpp"],
+        ),
+    ];
+    for (arch, definition, directives, extra) in cases {
+        let object = library_object(&t, arch, directives);
+        let [(bald_dll, bald_lib), (lld_dll, lld_lib)] = [true, false]
+            .map(|bald| lld_link_dll(&t, arch, "decorated", &object, definition, extra, bald));
+        let table = exports(&bald_dll, arch);
+        assert_eq!(table, exports(&lld_dll, arch), "{}", arch.tag);
+        let members = implib(&bald_lib);
+        assert_eq!(members, implib(&lld_lib), "{}", arch.tag);
+        let (expected, calls, slots): (&[&str], &[&str], &[&str]) = if arch.tag == "x86" {
+            assert!(has_export(&table, "baz", "std"), "{table:?}");
+            for member in [
+                "code name `_baz` __imp__baz _baz",
+                "code undecorate `b2` __imp__b2@4 _b2@4",
+                "code name `_b3` __imp__b3 _b3",
+                "code undecorate `b4` __imp_@b4@8 @b4@8",
+                "code noprefix `b7` __imp__b7 _b7",
+                "code name `_b10@4` __imp__b10@4 _b10@4",
+                "code name `d1` __imp_d1 d1",
+                "code noprefix `d3` __imp_d3 d3",
+                "data noprefix `d8` __imp_d8",
+            ] {
+                assert!(members.iter().any(|m| m == member), "{member}: {members:?}");
+            }
+            (
+                &[
+                    "@21 -> std",
+                    "@b11@8 -> fast",
+                    "_b10@4 -> std",
+                    "_baz -> unbound",
+                    "_d2 -> unbound",
+                    "_std@4 -> std",
+                    "b2 -> std",
+                    "b7 -> foo",
+                    "b9 -> cpp",
+                    "d1 -> std",
+                    "d3 -> foo",
+                    "d8 -> var",
+                    "e10 -> std",
+                ],
+                &[
+                    "_baz", "_b2@4", "_b7", "_b10@4", "@b11@8", "_std@4", "?b9@@YAXXZ", "_b14",
+                    "d1", "_d2", "d3", "d10",
+                ],
+                &["d8"],
+            )
+        } else {
+            assert!(
+                members.iter().any(|m| m == "code name `baz` __imp_baz baz"),
+                "{members:?}"
+            );
+            (
+                &["b2 -> cpp", "baz -> cpp", "c1 -> cpp", "d1 -> cpp"],
+                &["baz", "?b2@@YAXXZ", "d1", "c1"],
+                &[],
+            )
+        };
+        // Symbols called as written: `start` calls each thunk, then each
+        // `__imp_` slot.
+        let start = c(arch, "start");
+        let mut source = format!("  .text\n  .globl {start}\n{start}:\n");
+        for call in calls {
+            source.push_str(&format!("  call \"{call}\"\n"));
+        }
+        for slot in slots {
+            source.push_str(&match arch.tag {
+                "x86" => format!("  call *__imp_{slot}\n"),
+                _ => format!("  call *__imp_{slot}(%rip)\n"),
+            });
+        }
+        source.push_str("  ret\n");
+        let user = assemble(&t, arch, "decorated_user", &source);
+        for library in [&bald_lib, &lld_lib] {
+            assert_eq!(
+                bindings(&t, arch, &user, library, &bald_dll),
+                expected,
+                "{} {}",
+                arch.tag,
+                library.display()
+            );
+        }
     }
 }
 

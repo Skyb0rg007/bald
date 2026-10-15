@@ -61,6 +61,10 @@ pub fn collect(
         let directives = requests.len() - opts.requests.len();
         let msvc = if opts.stdcall.msvc { directives } else { 0 };
         for request in &mut requests[..msvc] {
+            // Its import library names the member for the name as written.
+            if !request.name.starts_with('_') && !msvc_decorated(request.name.as_bytes()) {
+                request.renames.get_or_insert_default().unprefixed = true;
+            }
             request.name = undecorate_export(&request.name).to_owned();
         }
         decorate_targets(&mut requests[msvc..], objects, imports, true, opts.stdcall)?;
@@ -469,6 +473,16 @@ fn decorate_targets(
     let exact: rustc_hash::FxHashSet<&[u8]> = defined.iter().copied().collect();
     for request in requests {
         if request.forwarder || exact.contains(request.target.as_bytes()) {
+            // lld-link finds no `x` for `_x`; Bald names its import as
+            // lld-link names a directive's.
+            if i386
+                && stdcall.msvc
+                && !request.forwarder
+                && !request.target.starts_with('_')
+                && !msvc_decorated(request.target.as_bytes())
+            {
+                request.renames.get_or_insert_default().unprefixed = true;
+            }
             continue;
         }
         // lld-link looks a decorated name up as it is, and finds no other.
@@ -489,6 +503,9 @@ fn decorate_targets(
         }
         if let Some(mangled) = find_mangle(&symbol, i386, !stdcall.msvc, defined.iter().copied()) {
             request.target = String::from_utf8_lossy(mangled).into_owned();
+            if stdcall.msvc {
+                request.renames.get_or_insert_default().mangled_from = Some(symbol);
+            }
         }
     }
     Ok(())
