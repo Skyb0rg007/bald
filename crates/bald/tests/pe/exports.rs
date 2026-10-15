@@ -762,6 +762,45 @@ fn extensionless_library_names_take_dll() {
     assert!(contains_bytes(&library, b"answer\0mylib.dll\0"));
 }
 
+/// A `.def` file's image base and sizes read with C's base prefixes under
+/// lld-link 23 and GNU ld alike: a leading `0` is octal, so `BASE=010000000`
+/// is 0x200000 and `STACKSIZE 0200000,010` reserves 64 KiB. Bald read
+/// such a number as decimal.
+#[test]
+fn definition_numbers_with_a_leading_zero_are_octal() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("octal.c", "int answer(void){ return 42; }\n");
+    let definition = t.path("octal.def");
+    fs::write(
+        &definition,
+        "LIBRARY octal BASE=010000000\nSTACKSIZE 0200000,010\nEXPORTS answer\n",
+    )
+    .unwrap();
+    let fields = |image: &Path| {
+        ["ImageBase", "SizeOfStackReserve", "SizeOfStackCommit"].map(|key| header_field(image, key))
+    };
+    let expected = ["0x200000", "65536", "8"].map(str::to_owned);
+    for (tag, mut linker) in [
+        ("bald", bald_as_lld_link(t.dir.path())),
+        ("lld", reference_lld(Flavor::LldLink)),
+    ] {
+        let dll = t.path(&format!("octal_{tag}.dll"));
+        run(linker
+            .args(["/dll", "/noentry", "/nodefaultlib"])
+            .arg(format!("/def:{}", definition.display()))
+            .arg(format!("/out:{}", dll.display()))
+            .arg(&object));
+        assert_eq!(fields(&dll), expected, "{tag}");
+    }
+    let gnu = t.path("octal_gnu.dll");
+    run(bald_dll(&gnu).arg(&definition).arg(&object));
+    assert_eq!(fields(&gnu), expected, "GNU-style");
+}
+
 /// lld-link's import library names a `LIBRARY`'s DLL without its directory
 /// (the host's: `/` everywhere), whatever dots the directory has.
 #[test]
