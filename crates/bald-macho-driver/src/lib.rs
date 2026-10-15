@@ -689,6 +689,7 @@ fn link_inner(
     let patch = linked.patch.take();
     #[cfg(unix)]
     let digests = bald_input_cache_state::output_digests(input_context.cache_read());
+    #[cfg(unix)]
     let uuid = write_signed(output, &output_file, linked, digests)?;
     #[cfg(not(unix))]
     let uuid = write_signed(output, linked, output_transaction)?;

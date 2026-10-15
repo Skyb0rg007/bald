@@ -207,7 +207,7 @@ fn a_patched_digest_rereads_only_the_patched_chunks() {
     let patch = |bytes: &mut Vec<u8>, at: usize, len: usize| {
         bytes[at..at + len].iter_mut().for_each(|b| *b ^= 0x5a);
         let file = std::fs::File::options().write(true).open(&path).unwrap();
-        std::os::unix::fs::FileExt::write_all_at(&file, &bytes[at..at + len], at as u64).unwrap();
+        bald_input_cache_io::write_all_at(&file, &bytes[at..at + len], at as u64).unwrap();
     };
     patch(&mut bytes, chunk + 10, 30);
     patch(&mut bytes, 3 * chunk - 2, 4);
