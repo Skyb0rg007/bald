@@ -448,7 +448,7 @@ fn compute_inner<'link>(
     let view = ErrataLayout::of(&layout, resolution);
     layout.relocations.erratum_patches = patches.resolve(files, view, errata.a53_843419_adr)?;
     let discard = plan.build_options.assign.discard_locals;
-    bald_layout_errata::map_stubs(&mut layout, plan.build_inputs.storage, discard);
+    bald_arm_mapping::map_stubs(&mut layout, plan.build_inputs.storage, discard);
     Ok(layout)
 }
 

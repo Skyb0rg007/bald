@@ -316,6 +316,33 @@ fn range_extension_thunks_bridge_forty_megabytes() {
         t.cc(&["-O2", flag, "-o", exe, "near.c", "far.s"]);
         t.expect(exe, "far 2 3 5 4 1001\n");
     }
+    // Mapping symbols mark the thunks' and the PLT's Thumb entries, ARM
+    // code and literals, as GNU ld marks its own, so a disassembler reads
+    // each in its state.
+    let code = t.view("objdump", &["-d"], "pie");
+    assert!(!code.contains("UNDEFINED"), "{code}");
+    assert!(
+        code.contains("bx\tpc") && code.contains("add\tpc, ip, pc") && code.contains(".word"),
+        "{code}"
+    );
+    let plt = t
+        .readelf(&["-SW"], "pie")
+        .lines()
+        .find_map(|line| {
+            let line = line.split_once(']')?.1;
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.first() == Some(&".plt")).then(|| u64::from_str_radix(fields[2], 16).ok())?
+        })
+        .unwrap();
+    for (offset, name) in [(0, "$a"), (16, "$d"), (20, "$t"), (24, "$a")] {
+        let at = format!("{:08x}", plt + offset);
+        assert!(
+            t.readelf(&["-sW"], "pie")
+                .lines()
+                .any(|line| line.contains(&at) && line.ends_with(&format!(" {name}"))),
+            "no {name} at {at}"
+        );
+    }
 }
 
 /// A shared library calls its own exports through their PLT entries, so

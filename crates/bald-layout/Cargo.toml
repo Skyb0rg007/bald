@@ -41,6 +41,7 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-veneer = { path = "../bald-layout-veneer" }
 bald-layout-veneer-view = { path = "../bald-layout-veneer-view" }
 bald-layout-errata = { path = "../bald-layout-errata" }
+bald-arm-mapping = { path = "../bald-arm-mapping" }
 bald-layout-build-options = { path = "../bald-layout-build-options" }
 bald-branch-chain = { path = "../bald-branch-chain" }
 bald-bb-jumps = { path = "../bald-bb-jumps" }

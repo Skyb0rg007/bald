@@ -176,6 +176,21 @@ pub fn thunk_len(target: u64, style: ThunkStyle) -> u64 {
     }
 }
 
+/// The mapping symbols of the thunk `thunk_code` writes for `target`:
+/// `(offset, name)` for each run of ARM code, Thumb code and literal data.
+pub fn thunk_mapping(target: u64, style: ThunkStyle) -> &'static [(u64, &'static [u8])] {
+    if target == TLSDESC_TRAMPOLINE {
+        return &[(0, b"$a")];
+    }
+    match style {
+        ThunkStyle::ThumbMovw { .. } => &[(0, b"$t")],
+        ThunkStyle::ThumbV6m { pic: false } => &[(0, b"$t"), (8, b"$d")],
+        ThunkStyle::ThumbV6m { pic: true } => &[(0, b"$t"), (12, b"$d")],
+        ThunkStyle::PreV7 => &[(0, b"$t"), (4, b"$a"), (16, b"$d")],
+        ThunkStyle::Interworking => &[(0, b"$t"), (4, b"$a"), (12, b"$d")],
+    }
+}
+
 /// lld's Thumb-only thunks at `at` to `target`, which they enter in Thumb
 /// state: there is no other.
 fn thumb_thunk_code(at: u64, target: u64, big_endian: bool, style: ThunkStyle) -> Vec<u8> {

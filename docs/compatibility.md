@@ -2461,9 +2461,11 @@ including for `-r` and `--emit-relocs`.
 - **Mapping symbols.** Input mapping symbols are kept. Erratum stubs get
   their own, as GNU ld's veneers do: `$a` for VFP11 veneers and
   `--fix-v4bx-interworking` glue, `$t` for STM32L4xx veneers and Cortex-A8
-  stubs (not under `-s` or `--discard-all`). **Not done:** mapping
-  symbols for the PLT and range-extension thunks, which disassemblers then
-  decode in the state of the code before them.
+  stubs. So do the PLT (`$a` and `$d` for PLT0, `$t` and `$a` for each
+  entry's Thumb stub and ARM code, as GNU ld marks them), the IFUNC stubs
+  and the range-extension thunks (each run of Thumb code, ARM code and
+  literal), so disassemblers and debuggers decode them in their own state.
+  None are added under `-s` or `--discard-all`.
 
 Tests (`crates/bald/tests/arm.rs`) run armhf glibc C and C++ programs under
 `qemu-arm`: all image kinds, lazy binding, ARM/Thumb calls and tail calls

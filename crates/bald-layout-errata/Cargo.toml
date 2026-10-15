@@ -15,9 +15,6 @@ bald-veneer-calls = { path = "../bald-veneer-calls" }
 bald-error = { path = "../bald-error" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-arm = { path = "../bald-elf-arm" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-layout-segments = { path = "../bald-layout-segments" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

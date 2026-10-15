@@ -439,6 +439,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-arm-mapping"
+version = "0.1.0"
+dependencies = [
+ "bald-aarch64-errata-types",
+ "bald-elf-abi",
+ "bald-elf-arm",
+ "bald-elf-types",
+ "bald-input-storage",
+ "bald-layout-placement",
+ "bald-layout-segments",
+ "bald-layout-types",
+]
+
+[[package]]
 name = "bald-balanced-order"
 version = "0.1.0"
 dependencies = [
@@ -2186,6 +2200,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-arm-a8",
  "bald-arm-exidx",
+ "bald-arm-mapping",
  "bald-bb-jumps",
  "bald-branch-chain",
  "bald-dynamic",
@@ -3112,17 +3127,14 @@ dependencies = [
  "bald-arithmetic",
  "bald-arm-a8",
  "bald-arm-errata",
- "bald-elf-abi",
  "bald-elf-arm",
  "bald-elf-types",
  "bald-error",
  "bald-folded-sections",
- "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
- "bald-layout-segments",
  "bald-layout-types",
  "bald-resolve-types",
  "bald-veneer-calls",
