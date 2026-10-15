@@ -59,6 +59,7 @@ pub fn analyze(
     active: &[bool],
     opts: &crate::Options,
     warnings: &mut Vec<String>,
+    first: &[Ref],
 ) -> Result<BTreeMap<String, Resolution>> {
     let mut first_definitions = HashMap::new();
     let mut candidates = hashbrown::HashSet::new();
@@ -82,6 +83,18 @@ pub fn analyze(
             if s.kind == 0 && !s.local() && !o.discarded(s) && candidates.contains(s.name) {
                 groups.entry(s.name).or_default().push((oi, si));
             }
+        }
+    }
+    // wasm-ld meets a definition in an object before those in the members
+    // that object goes on to extract, though they are listed first.
+    for &r in first {
+        if let Some(refs) = groups.get_mut(objects[r.0].symbols[r.1].name)
+            && let Some(at) = refs.iter().position(|&d| d == r)
+            && let Some(to) = (refs.iter()).position(|d| !objects[d.0].symbols[d.1].undefined())
+            && to < at
+        {
+            refs.remove(at);
+            refs.insert(to, r);
         }
     }
     for (name, refs) in groups {

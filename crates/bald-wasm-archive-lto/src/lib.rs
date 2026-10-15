@@ -162,6 +162,7 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         &mut Vec::new(),
         lto,
         archive_pool.as_deref(),
+        &[],
     )?;
     let native = native_defs
         .iter()

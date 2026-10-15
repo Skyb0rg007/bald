@@ -197,6 +197,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     &mut duplicate_warnings,
                     &lto,
                     archive_pool.as_deref(),
+                    &[],
                 )?;
                 break (defs, variants, duplicate_warnings);
             }
@@ -564,6 +565,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     &mut duplicate_warnings,
                     &lto,
                     archive_pool.as_deref(),
+                    &first_definitions,
                 )?;
                 keep_first_definitions(&objects, &lto, &mut defs, &first_definitions);
                 break (defs, variants, duplicate_warnings);

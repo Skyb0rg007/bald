@@ -2991,6 +2991,18 @@ helper:
                             '[... ["good","bad","caller"].filter(n=>e[n]).map(n=>{try{return e[n]()}catch(x){return x instanceof WebAssembly.RuntimeError?"trap":"other"}}),typeof e.value]'))
                     self.assertEqual(results[0],results[1],(weak,objects,partial,results))
 
+    def test_weak_signature_variants_keep_the_definition_met_first(self):
+        # wasm-ld meets an object's weak definition before those of the
+        # members its later references extract, and keeps it although the
+        # members are listed first; only the other signature becomes a stub.
+        bar=self.obj('first_met_bar','__attribute__((weak)) int foo(void){return 2;} int baz(void); int bar(void){return baz();}','-O0')
+        baz=self.obj('first_met_baz','__attribute__((weak)) long long foo(long long x){return x+5;} int baz(void){return 0;}','-O0')
+        main=self.obj('first_met_main','__attribute__((weak)) int foo(void){return 1;} int bar(void); int use(void){return bar()+foo();}','-O0')
+        archive=self.dir/'first_met.a'
+        run(AR,'rcs',archive,bar,baz)
+        for inputs in [[archive,main],[main,archive]]:
+            self.compare(inputs,['--export=use'],'e.use()',1)
+
     def test_competing_signature_pointers_and_three_variants(self):
         import itertools
         for bindings in [(False,False,False),(True,False,True),(True,True,True)]:
