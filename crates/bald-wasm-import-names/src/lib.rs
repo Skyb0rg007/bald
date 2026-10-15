@@ -1,0 +1,103 @@
+#![forbid(unsafe_code)]
+//! Checks on the undefined functions a final Wasm link imports: the one
+//! import module and name each takes, and conflicting call signatures.
+use anyhow::{Result, ensure};
+use bald_input_archive::display_name as member;
+use bald_wasm_definitions::definitions::Definitions;
+use bald_wasm_object::object::Object;
+use bald_wasm_resolution::link::{same_function_type, signature_mismatch};
+use hashbrown::{HashMap, HashSet};
+
+/// The import module and explicit import name of each undefined function,
+/// with the input of its first reference.
+pub type FunctionImportNames<'a> = HashMap<&'a str, (&'a str, Option<&'a str>, usize)>;
+
+/// Like wasm-ld, every reference to a function shares its one import: an
+/// explicit import name or module must agree with the references before it,
+/// and a reference without an explicit name takes the one given elsewhere.
+pub fn function_import_names<'a>(
+    objects: &[Object<'a>],
+    active: &[bool],
+    defs: &Definitions<'a>,
+) -> Result<FunctionImportNames<'a>> {
+    let mut names = FunctionImportNames::new();
+    for (oi, o) in objects.iter().enumerate().filter(|&(oi, _)| active[oi]) {
+        for s in &o.symbols {
+            if s.kind != 0 || !s.undefined() || s.local() || defs.contains_key(s.name) {
+                continue;
+            }
+            let import = &o.imports[s.index as usize];
+            let name = (s.flags & 0x40 != 0).then_some(import.name);
+            let (module, first_name, first) =
+                names.entry(s.name).or_insert((import.module, name, oi));
+            if let Some(name) = name {
+                let existing = *first_name.get_or_insert(name);
+                ensure!(
+                    existing == name,
+                    "import name mismatch for symbol: {}\n>>> defined as {existing} in {}\n\
+                     >>> defined as {name} in {}",
+                    s.name,
+                    member(&objects[*first].name),
+                    member(&o.name)
+                );
+            }
+            ensure!(
+                *module == import.module,
+                "import module mismatch for symbol: {}\n>>> defined as {module} in {}\n\
+                 >>> defined as {} in {}",
+                s.name,
+                member(&objects[*first].name),
+                import.module,
+                member(&o.name)
+            );
+        }
+    }
+    Ok(names)
+}
+
+/// As in current wasm-ld, nothing can stand in for a function that code
+/// calls with two signatures and nothing defines, weak or not. wasm-ld
+/// keeps a variant per signature an object calls it with, live or not, and
+/// names the first two.
+pub fn signature_conflicts(
+    objects: &[Object<'_>],
+    active: &[bool],
+    resolve: impl Fn((usize, usize)) -> (usize, usize),
+) -> Result<()> {
+    let unresolved = || {
+        (objects.iter().enumerate())
+            .filter(|&(oi, _)| active[oi])
+            .flat_map(|(oi, o)| {
+                (o.symbols.iter().enumerate())
+                    .filter(|(_, s)| s.kind == 0 && s.undefined() && !s.local())
+                    .map(move |(si, s)| (s.name, (oi, si)))
+            })
+            .filter(|&(_, r)| resolve(r) == r)
+    };
+    // Signatures rarely disagree, so look for direct calls only then.
+    let mut first = HashMap::new();
+    let mut mixed = HashSet::new();
+    for (name, r) in unresolved() {
+        let &mut other = first.entry(name).or_insert(r);
+        if !same_function_type(objects, other, r)? {
+            mixed.insert(name);
+        }
+    }
+    if mixed.is_empty() {
+        return Ok(());
+    }
+    let mut called = HashMap::new();
+    let mut reported = HashSet::new();
+    let mut errors = Vec::new();
+    for (name, r) in unresolved().filter(|(name, _)| mixed.contains(name)) {
+        if !objects[r.0].is_called_directly(r.1) {
+            continue;
+        }
+        let &mut other = called.entry(name).or_insert(r);
+        if !same_function_type(objects, other, r)? && reported.insert(name) {
+            errors.push(signature_mismatch(objects, name, other, r)?);
+        }
+    }
+    ensure!(errors.is_empty(), "{}", errors.join("\n"));
+    Ok(())
+}

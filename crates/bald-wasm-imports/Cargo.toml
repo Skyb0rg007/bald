@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-input-archive = { path = "../bald-input-archive" }
 bald-wasm-value-types = { path = "../bald-wasm-value-types" }
+bald-wasm-import-names = { path = "../bald-wasm-import-names" }
 bald-wasm-select = { path = "../bald-wasm-select" }
 bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 bald-wasm-wrap = { path = "../bald-wasm-wrap" }

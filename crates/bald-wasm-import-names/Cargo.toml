@@ -1,0 +1,15 @@
+[package]
+name = "bald-wasm-import-names"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-input-archive = { path = "../bald-input-archive" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+hashbrown.workspace = true
+
+[lints]
+workspace = true
