@@ -746,6 +746,19 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         synthetic_global_ids.insert("__stack_pointer".into(), synthetic_globals.len() as u32);
         synthetic_globals.push(("__stack_pointer".into(), true));
     }
+    // wasm-ld 23's non-PIC __memory_base and __table_base, which it defines
+    // after its stack pointer for --export-all or an export naming them.
+    for base in ["__memory_base", "__table_base"] {
+        if !opts.pic()
+            && !opts.relocatable
+            && (opts.export_all || named(base))
+            && !defs.contains_key(base)
+            && !synthetic_global_ids.contains_key(base)
+        {
+            synthetic_global_ids.insert(base.into(), synthetic_globals.len() as u32);
+            synthetic_globals.push((base.into(), false));
+        }
+    }
     if (opts.export_all || named("__tls_base"))
         && !opts.relocatable
         && !opts.shared_memory

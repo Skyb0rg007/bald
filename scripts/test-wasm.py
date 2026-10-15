@@ -1132,6 +1132,28 @@ console.log(JSON.stringify([first.get(),second.get()]));''', out).stdout),
             for name in absent:self.assertNotIn(name,names[BINARY],flags)
             self.assertEqual(names[BINARY],names[LLD],flags)
 
+    def test_non_pic_base_globals_are_globals_wasm_ld_names(self):
+        # wasm-ld 23 defines a non-PIC __memory_base and __table_base, for
+        # --export-all or an export naming them, as immutable globals after
+        # its stack pointer, which its name section names, holding 0 and
+        # the table base.
+        obj=self.obj('base_globals','int counter=3; int get(void){return counter;}')
+        js=('const i=new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync(process.argv[1])),{});'
+            'console.log(JSON.stringify(["__memory_base","__table_base"].map(n=>i.exports[n]&&i.exports[n].value)))')
+        def globals(path):
+            yaml=run('obj2yaml',path).stdout
+            names=yaml.split('GlobalNames:')[1].split('DataSegmentNames:')[0] if 'GlobalNames:' in yaml else ''
+            return re.findall(r'Name:\s+(\S+)',names)
+        for flags in [['--export-all'],['--export-all','--table-base=7'],['--export=__memory_base'],
+                      ['--export-if-defined=__table_base'],['--export=__table_base','--export=__memory_base']]:
+            results=[]
+            for linker in [BINARY,LLD]:
+                out=self.link([obj],'--export=get',*flags,linker=linker)
+                results.append((globals(out),run(NODE,'-e',js,out).stdout))
+            self.assertEqual(results[0],results[1],flags)
+            self.assertIn('__memory_base' if flags!=['--export-if-defined=__table_base'] else '__table_base',
+                          results[0][0],flags)
+
     def test_shared_table_leaves_out_functions_the_loader_serves(self):
         # A called function whose address comes from a GOT.func import needs
         # no slot in the module's own table, nor in dylink.0's table size.

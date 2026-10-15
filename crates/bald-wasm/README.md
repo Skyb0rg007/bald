@@ -282,7 +282,10 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   `__wasm_init_memory`. `--export-all` exports these functions and the flag.
 - Imported or exported memory; imported, exported or growable table32/table64
   function tables; table base; stack-first layout; explicit stack, data and heap
-  bounds; linker-defined layout and section boundary symbols.
+  bounds; linker-defined layout and section boundary symbols. As in wasm-ld
+  23, a non-PIC `__memory_base` (0) and `__table_base` are immutable globals
+  that `--export-all`, an export naming them or a reference defines, after
+  the stack pointer.
 - Explicit, conditional and dynamic exports; forced archive references (`-u`
   extracts a member but, as in wasm-ld, does not keep the symbol alive);
   Emscripten JS stub dependencies and `EM_JS`; Rust `.rlib` metadata; Clang

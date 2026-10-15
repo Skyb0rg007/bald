@@ -92,22 +92,6 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             linker_names.insert(name.to_owned());
         }
     }
-    // wasm-ld defines a non-PIC __memory_base and __table_base, as data
-    // symbols, only for --export-all or an export naming them; a reference
-    // to them as globals is synthesized instead (see bald-wasm-imports).
-    if !opts.pic() {
-        for base in ["__memory_base", "__table_base"] {
-            let named = (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == base);
-            let global = || {
-                (objects.iter().zip(&active))
-                    .filter(|(_, active)| **active)
-                    .any(|(o, _)| o.symbols.iter().any(|s| s.kind != 1 && s.name == base))
-            };
-            if (opts.export_all || named) && !global() {
-                linker_names.insert(base.to_owned());
-            }
-        }
-    }
     let mut section_bounds = HashMap::new();
     for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for section in &object.data_names {
@@ -265,8 +249,13 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             // wasm-ld defines __tls_base without shared memory too.
             || (name == "__tls_base" && !opts.relocatable)
             // wasm-ld always defines a non-PIC stack pointer, and the
-            // indirect function table whenever the module has one.
-            || (!opts.pic() && matches!(name, "__stack_pointer" | INDIRECT))
+            // indirect function table whenever the module has one; its
+            // non-PIC __memory_base and __table_base are globals too.
+            || (!opts.pic()
+                && matches!(
+                    name,
+                    "__stack_pointer" | INDIRECT | "__memory_base" | "__table_base"
+                ))
         {
             runtime_exports.insert(name.to_owned());
             true
@@ -365,6 +354,16 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     // start of the TLS block, when it is used or --export-all asks for it.
     if opts.export_all && !opts.relocatable && !defs.contains_key("__tls_base") {
         runtime_exports.insert("__tls_base".to_owned());
+    }
+    // wasm-ld 23 defines a non-PIC __memory_base and __table_base, as
+    // immutable globals, for --export-all, for an export naming them (above),
+    // or for a reference to them (see bald-wasm-imports).
+    if !opts.pic() && !opts.relocatable && opts.export_all {
+        for base in ["__memory_base", "__table_base"] {
+            if !defs.contains_key(base) {
+                runtime_exports.insert(base.to_owned());
+            }
+        }
     }
     // Current wasm-ld's non-PIC __stack_pointer has default visibility, so
     // --export-dynamic exports it as --export-all does (when the inputs allow
