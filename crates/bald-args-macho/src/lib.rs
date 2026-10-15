@@ -36,6 +36,11 @@ pub struct MachoArgs {
     pub syslibroot: Option<PathBuf>,
     /// `(platform id, minimum OS, SDK)` in `LC_BUILD_VERSION` encoding.
     pub platform_version: (u32, u32, u32),
+    /// `-sdk_version`: the SDK a `-<platform>_version_min` records, which
+    /// otherwise records its minimum as the SDK too.
+    pub sdk_version: Option<u32>,
+    /// `-platform_version` was given; ld64 then ignores `-sdk_version`.
+    pub explicit_platform_version: bool,
     /// `-fixup_chains` / `-no_fixup_chains`, when given; otherwise the
     /// deployment target decides.
     pub fixup_chains: Option<bool>,
@@ -175,6 +180,8 @@ impl Default for MachoArgs {
             headerpad_max: false,
             syslibroot: None,
             platform_version: (1, 11 << 16, 11 << 16),
+            sdk_version: None,
+            explicit_platform_version: false,
             fixup_chains: None,
             optimize: 0,
             deduplicate: None,

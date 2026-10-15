@@ -1419,6 +1419,13 @@ its address.
   private; losing copies of duplicate weak definitions are left out (DWARF
   naming one no longer keeps it); `-x` renames locals to auto-stripped
   `l<N>` labels.
+- The deployment target comes from `-platform_version` or ld64's older
+  `-<platform>_version_min` options (`-macos_version_min`,
+  `-ios_version_min`/`-iphoneos_version_min`, `-tvos_version_min`,
+  `-watchos_version_min`, `-maccatalyst_version_min`, their `_simulator_`
+  forms, ...), which clang's Darwin driver passes on non-Apple hosts.
+  `-sdk_version` sets the SDK version those record (otherwise the minimum);
+  as in ld64 it is ignored beside `-platform_version`.
 - `-warn_duplicate_libraries` reports repeated archives and dylib install
   names; `-warn_unused_dylibs` reports explicit dylibs supplying no live
   symbols. `-no_warn_*` disables them. Unchanged links repeat requested

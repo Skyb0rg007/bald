@@ -53,6 +53,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let minos = parse_dylib_version(next(arg)?)?;
             let sdk = parse_dylib_version(next(arg)?)?;
             state.macho.platform_version = (platform, minos, sdk);
+            state.macho.explicit_platform_version = true;
         }
         "-soname" | "-h" | "--soname" => state.common.soname = Some(next(arg)?.to_string()),
         "-E" | "--export-dynamic" | "-export-dynamic" => state.elf_link.export_dynamic = true,
@@ -235,13 +236,25 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-unexported_symbol" => {
             (state.macho.unexported_symbols.get_or_insert_default()).push(next(arg)?.to_string())
         }
-        // The pre-LC_BUILD_VERSION spelling of the deployment target, which
-        // older drivers and hand-written links still pass. With no SDK
-        // version given, ld64 records the minimum as the SDK too.
-        "-macos_version_min" | "-macosx_version_min" => {
+        // The pre-LC_BUILD_VERSION spellings of the deployment target,
+        // which clang's Darwin driver passes when it does not know the
+        // linker takes -platform_version, as on non-Apple hosts. With no
+        // -sdk_version given, ld64 records the minimum as the SDK too.
+        s if version_min_platform(s).is_some() => {
             state.macho.ld64_syntax = true;
+            let platform = version_min_platform(s).unwrap_or(1);
             let minos = parse_dylib_version(next(arg)?)?;
-            state.macho.platform_version = (parse_macho_platform("macos")?, minos, minos);
+            let sdk = state.macho.sdk_version.unwrap_or(minos);
+            state.macho.platform_version = (platform, minos, sdk);
+        }
+        // ld64 ignores -sdk_version beside -platform_version, which names
+        // the SDK itself.
+        "-sdk_version" => {
+            let sdk = parse_dylib_version(next(arg)?)?;
+            state.macho.sdk_version = Some(sdk);
+            if !state.macho.explicit_platform_version {
+                state.macho.platform_version.2 = sdk;
+            }
         }
         // Only version 2 exists on 64-bit targets; nothing to choose.
         "-objc_abi_version" => {
@@ -314,6 +327,24 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
     }
     Ok(true)
+}
+
+/// The `LC_BUILD_VERSION` platform a `-<platform>_version_min` option
+/// names, with ld64's older aliases.
+fn version_min_platform(option: &str) -> Option<u32> {
+    Some(match option {
+        "-macos_version_min" | "-macosx_version_min" => 1,
+        "-ios_version_min" | "-iphoneos_version_min" => 2,
+        "-tvos_version_min" => 3,
+        "-watchos_version_min" => 4,
+        "-bridgeos_version_min" => 5,
+        "-maccatalyst_version_min" | "-iosmac_version_min" | "-uikitformac_version_min" => 6,
+        "-ios_simulator_version_min" => 7,
+        "-tvos_simulator_version_min" => 8,
+        "-watchos_simulator_version_min" => 9,
+        "-driverkit_version_min" => 10,
+        _ => return None,
+    })
 }
 
 /// ld64 reads sizes as hexadecimal, with or without an 0x prefix.

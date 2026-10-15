@@ -151,6 +151,71 @@ fn macos_version_min_sets_the_deployment_target() {
     );
 }
 
+/// The other platforms' `-<platform>_version_min` options, which clang's
+/// Darwin driver passes on non-Apple hosts, set LC_BUILD_VERSION's platform
+/// (simulators included) as ld64 does; `-sdk_version` sets the SDK in
+/// either order, and is ignored beside `-platform_version`.
+#[test]
+fn other_platform_version_min_options_set_the_platform() {
+    let cases: &[(&[&str], &str)] = &[
+        (
+            &["-iphoneos_version_min", "14.0"],
+            "platform ios sdk 14.0 minos 14.0",
+        ),
+        (
+            &["-ios_version_min", "14.0"],
+            "platform ios sdk 14.0 minos 14.0",
+        ),
+        (
+            &["-ios_simulator_version_min", "14.0"],
+            "platform iossimulator sdk 14.0 minos 14.0",
+        ),
+        (
+            &["-tvos_version_min", "14.0", "-sdk_version", "15.1"],
+            "platform tvos sdk 15.1 minos 14.0",
+        ),
+        (
+            &["-tvos_simulator_version_min", "14.0"],
+            "platform tvossimulator sdk 14.0 minos 14.0",
+        ),
+        (
+            &["-sdk_version", "9.1", "-watchos_version_min", "7.0"],
+            "platform watchos sdk 9.1 minos 7.0",
+        ),
+        (
+            &["-watchos_simulator_version_min", "7.0"],
+            "platform watchossimulator sdk 7.0 minos 7.0",
+        ),
+        (
+            &["-maccatalyst_version_min", "14.0"],
+            "platform macCatalyst sdk 14.0 minos 14.0",
+        ),
+        (
+            &[
+                "-platform_version",
+                "ios",
+                "14.0",
+                "16.0",
+                "-sdk_version",
+                "15.1",
+            ],
+            "platform ios sdk 16.0 minos 14.0",
+        ),
+    ];
+    for (flags, expected) in cases {
+        let Some((_t, exe)) = link(false, flags) else {
+            return;
+        };
+        let headers = private_headers(&exe);
+        let build = (headers.split("cmd LC_BUILD_VERSION").nth(1))
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(build.contains(expected), "{flags:?}: {build}");
+    }
+}
+
 /// One name at a time, as the list files do; a hidden external stays a
 /// private extern, as Apple `ld` leaves it.
 #[test]
