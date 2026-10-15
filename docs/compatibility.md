@@ -865,7 +865,10 @@ their own sections below.
   `-fuse-ld=lld`) loads LLVMgold itself. `--lto-CGO`, `--lto-newpm-passes`,
   `--lto-aa-pipeline`, the vtable checks, `--thinlto-single-module`,
   `--load-pass-plugin` and `--lto=` have no plugin counterpart and are
-  refused.
+  refused. `--lto-partitions` is read as ld.lld and wasm-ld 23 read it, a
+  signed decimal kept in 32 bits (`4294967296` is 0 and refused, `-1` is
+  4294967295), but at most 1024 partitions are asked of LLVM, where LLD
+  allocates per partition and runs out of memory.
 
 ### Output content (mold options)
 

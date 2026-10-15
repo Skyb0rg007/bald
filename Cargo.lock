@@ -8459,6 +8459,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-lld-lto-options",
  "bald-wasm-binary",
  "bald-wasm-options",
  "sha1",

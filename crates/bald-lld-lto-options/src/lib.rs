@@ -164,11 +164,7 @@ fn check_value(lld: &str, value: String) -> Result<Option<String>> {
     match lld {
         // lld reads both counts in radix 10 (`getAsInteger(10, ...)`): no
         // `0x`, and a leading zero is not octal.
-        "--lto-partitions" => match decimal(&value) {
-            None => bail!("{lld}={value}: number expected, but got '{value}'"),
-            Some(0) => bail!("{lld}: number of threads must be > 0"),
-            Some(count) => return Ok(Some(count.to_string())),
-        },
+        "--lto-partitions" => return lto_partitions(&value).map(|count| Some(count.to_string())),
         // An empty count is lld's default; a job count is 32 bits.
         "--thinlto-jobs" if value.is_empty() => return Ok(None),
         "--thinlto-jobs" if value != "all" => {
@@ -182,6 +178,32 @@ fn check_value(lld: &str, value: String) -> Result<Option<String>> {
         _ => {}
     }
     Ok(Some(value))
+}
+
+/// The most code-generation partitions bald asks LLVM for. LLVM's LTO
+/// keeps a slot per partition and splits the module that many ways, so
+/// ld.lld 23 given `--lto-partitions=4294967295` (or `-1`) tries to
+/// allocate hundreds of GB; past a module's global count more partitions
+/// are empty, so bald passes this many instead.
+pub const MAX_LTO_PARTITIONS: u32 = 1024;
+
+/// `--lto-partitions`, read as ld.lld and wasm-ld 23 read it: a signed
+/// 64-bit decimal (`args::getInteger`) kept in 32 bits, so `4294967296` is
+/// 0 and refused, and `-1` is 4294967295. The count to pass on is at most
+/// [`MAX_LTO_PARTITIONS`].
+pub fn lto_partitions(value: &str) -> Result<u32> {
+    const NAME: &str = "--lto-partitions";
+    let count = (!value.starts_with('+'))
+        .then(|| value.parse::<i64>().ok())
+        .flatten();
+    let Some(count) = count else {
+        bail!("{NAME}={value}: number expected, but got '{value}'");
+    };
+    // Truncated to 32 bits, as lld's `unsigned` field keeps it.
+    match count as u32 {
+        0 => bail!("{NAME}: number of threads must be > 0"),
+        count => Ok(count.min(MAX_LTO_PARTITIONS)),
+    }
 }
 
 /// An unsigned decimal integer, as LLVM's `getAsInteger(10, ...)` reads one.
@@ -289,6 +311,11 @@ mod tests {
             "--thinlto-jobs=0x10",
             "--thinlto-jobs=4294967296",
             "--lto-partitions=0x10",
+            "--lto-partitions=4294967296",
+            "--lto-partitions=-0",
+            "--lto-partitions=+5",
+            "--lto-partitions=9223372036854775808",
+            "--lto-partitions=-9223372036854775808",
         ] {
             assert!(map(&[bad]).is_err(), "{bad}");
         }
@@ -323,6 +350,19 @@ mod tests {
             ["lto-partitions=10"]
         );
         assert_eq!(map(&["--thinlto-jobs=08"]).unwrap().unwrap(), ["jobs=8"]);
+        // Kept in 32 bits as lld keeps it, and capped.
+        for (count, passed) in [
+            ("4294967297", "1"),
+            ("-4294967295", "1"),
+            ("1024", "1024"),
+            ("1025", "1024"),
+            ("-1", "1024"),
+            ("9223372036854775807", "1024"),
+        ] {
+            let option = format!("--lto-partitions={count}");
+            let expected = format!("lto-partitions={passed}");
+            assert_eq!(map(&[&option]).unwrap().unwrap(), [expected]);
+        }
         assert!(map(&["--thinlto-jobs="]).unwrap().unwrap().is_empty());
         assert_eq!(
             map(&["--lto-whole-program-visibility"]).unwrap().unwrap(),

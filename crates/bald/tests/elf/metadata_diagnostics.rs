@@ -973,6 +973,12 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
         // ld.lld reads both counts in radix 10.
         ("--thinlto-jobs=0x10", "invalid job count: 0x10"),
         ("--lto-partitions=0x10", "number expected, but got '0x10'"),
+        // ld.lld 23 keeps the count in 32 bits, where this is 0.
+        (
+            "--lto-partitions=4294967296",
+            "number of threads must be > 0",
+        ),
+        ("--thinlto-jobs=4294967296", "invalid job count: 4294967296"),
         ("--thinlto-cache-policy=x", "Unknown key: 'x'"),
         ("--mllvm=x", "Unknown command line argument 'x'"),
     ] {
@@ -989,6 +995,9 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
     for option in [
         "--thinlto-jobs=08",
         "--lto-partitions=08",
+        "--lto-partitions=4294967297",
+        "--lto-partitions=-1",
+        "--thinlto-jobs=4294967295",
         "--thinlto-jobs=",
     ] {
         let (_, out) = t.link(&[option]);
