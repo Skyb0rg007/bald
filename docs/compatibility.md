@@ -2226,8 +2226,8 @@ none is written over another.
   last one, moving past them, as GNU ld's stub sections and lld's patch
   sections sit among the inputs; the same holds for 32-bit ARM's erratum
   stubs). Layout repeats until no new sites
-  appear; patched sites stay patched. ADRP-to-ADR rewriting is not used; stubs
-  have no `$x` or `__CortexA53843419_*` symbols.
+  appear; patched sites stay patched. Stubs have no `$x` or
+  `__CortexA53843419_*` symbols.
 - **`--fix-cortex-a53-835769`** works as in GNU ld (lld lacks it): a 64-bit
   multiply-accumulate directly after an independent memory operation moves to
   a stub.
@@ -2272,7 +2272,8 @@ BRANCH/JAL and compressed forms, RELATIVE, ADD/SUB/SET; TLS LE, IE, GD
   undefined weak symbol's 0, from code linked above 2 GiB) becomes `lui`,
   and a call to an undefined weak function becomes `jalr ra, 0(zero)`.
 
-- **Relaxation** matches GNU ld's coverage: `auipc+jalr` to `jal` (with
+- **Relaxation** covers GNU ld's rewrites but those to compressed
+  instructions (see "Not done" below): `auipc+jalr` to `jal` (with
   R_RISCV_ALIGN fix-up), `tp`-relative access within 2 KB drops
   `lui`/`add tp`, and `gp`-relative access within 2 KB of
   `__global_pointer$` drops `lui`/`auipc` (only when the link defines
@@ -2330,8 +2331,10 @@ relocations, canonical PLTs), with mold's RV32 differences:
 - Inputs must agree on float ABI and RVE, may not claim RV64ILP32, and a
   `.riscv.attributes` arch string must be `rv32…`.
 - Non-PIE base 0x10000, 4 KiB pages (GNU ld's).
-- Not done: RV32 `c.jal` call relaxation (calls are not relaxed to
-  compressed jumps on riscv64 either).
+- Not done: GNU ld's relaxation of calls to `c.jal` (RV32) and of tail
+  calls to `c.j`, and of `lui` to `c.lui`, on riscv64 and riscv32. Only size
+  is at stake: on riscv64 sqlite, GNU ld makes 215 more `c.j`, yet bald's
+  `.text` is 1.6 KB smaller.
 
 **Tests.** `scripts/test-riscv-relink.py` checks seeded relinks (null, patch,
 `--incremental`) of relaxed code against scratch links. riscv64 tests link and
