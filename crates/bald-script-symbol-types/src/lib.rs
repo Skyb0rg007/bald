@@ -9,7 +9,7 @@
 //! the symbol it adds to (`f + 1`, `16 + f`), absolute for a difference of
 //! two such symbols or a number.
 
-use bald_elf_types::STT_NOTYPE;
+use bald_elf_types::{STT_NOTYPE, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution, ScriptSection, ScriptSymbol};
 use bald_script_expr::{BinOp, Expr};
@@ -55,6 +55,8 @@ pub fn script_symbols(
                     Some(files[r.file.index()].symbols[r.sym.index()].sym_type())
                 }
                 Definition::Dynamic { sym_type, .. } => Some(sym_type),
+                // A COMMON is an object, in both linkers.
+                Definition::Common { .. } => Some(STT_OBJECT),
                 Definition::LinkerDefined => Some(types.get(name).copied().unwrap_or(STT_NOTYPE)),
                 Definition::Absolute(_) => Some(STT_NOTYPE),
                 _ => None,

@@ -799,6 +799,11 @@ pub fn script_symbol_records(
             continue;
         };
         record.st_info = (record.st_info & 0xf0) | symbol.sym_type;
+        // A thread-local's value is its offset in the TLS segment, as for
+        // the thread-local it names.
+        if symbol.sym_type == STT_TLS {
+            record.st_value = record.st_value.wrapping_sub(context.prep.tls_vaddr);
+        }
         match symbol.section {
             ScriptSection::Evaluated => {}
             // `st_name` carries the extended section index until the

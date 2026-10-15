@@ -4068,3 +4068,65 @@ fn equal_absolute_redefinitions_are_not_duplicates() {
         }
     }
 }
+
+/// A script assignment of a thread-local (`st = tv;`) is a thread-local
+/// itself, whose value in .symtab and .dynsym is its offset in the TLS
+/// segment, and one of a COMMON (`sc = c;`) an object, as in ld.bfd and
+/// ld.lld. bald wrote the thread-local's address, which a loader takes as
+/// the offset (a program reading `st` from the library crashed), and gave
+/// the COMMON's alias no type.
+#[test]
+fn script_assignments_of_thread_locals_and_commons_are_typed_as_them() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "tls.s",
+        ".globl tv\n.type tv,@object\n.section .tdata,\"awT\",@progbits\n\
+         .quad 1\ntv: .long 2\n.size tv, 4\n.comm c, 8, 8\n",
+        &[],
+    );
+    std::fs::write(t.path("assign.ld"), "st = tv;\nsc = c;\n").unwrap();
+    let script = t.path("assign.ld");
+    // Each assigned symbol's value and type, in both tables.
+    let symbols = |output: &Path| -> Vec<String> {
+        let mut symbols: Vec<String> = readelf_stdout(&["-sW", "--dyn-syms"], output)
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                (fields.len() == 8 && ["st", "sc"].contains(&fields[7])).then(|| {
+                    let value = if fields[7] == "st" { fields[1] } else { "-" };
+                    format!("{} {value} {}", fields[7], fields[3])
+                })
+            })
+            .collect();
+        symbols.sort();
+        symbols
+    };
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    let reference = bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld);
+    for (bald, other) in [
+        (bald_executable(), PathBuf::from("ld.bfd")),
+        (lld, reference),
+    ] {
+        let mut outputs = Vec::new();
+        for (name, linker) in [("bald", &bald), ("reference", &other)] {
+            let output = t.path(&format!("tls-{name}.so"));
+            output_ok(
+                Command::new(linker)
+                    .arg("-shared")
+                    .arg(&object)
+                    .arg(&script)
+                    .arg("-o")
+                    .arg(&output),
+                name,
+            );
+            outputs.push(symbols(&output));
+        }
+        assert_eq!(outputs[0].len(), 4, "{:?}", outputs[0]);
+        assert_eq!(outputs[0], outputs[1], "{other:?}");
+    }
+}

@@ -343,7 +343,13 @@ pub fn write_symbols<'link>(
                         .unwrap_or(SHN_ABS),
                 },
                 0,
-                g.value.resolved_value(),
+                // A thread-local's value is its offset in the TLS segment.
+                match resolution.script_symbol(gidx) {
+                    Some(script) if script.sym_type == STT_TLS => {
+                        g.value.resolved_value().wrapping_sub(layout.tls_vaddr)
+                    }
+                    _ => g.value.resolved_value(),
+                },
             ),
             Definition::DiscardedCommon { size } => {
                 ((STB_GLOBAL << 4) | STT_OBJECT, SHN_ABS, size, 0)
