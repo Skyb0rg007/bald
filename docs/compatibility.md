@@ -2472,7 +2472,8 @@ shared libraries, `-r`, `--emit-relocs`, `--gc-sections`, `--icf`.
 - **Relocations** (mold's set): B16/B21/B26, ABS_HI20/LO12/64_LO20/64_HI12,
   PCALA_HI20/LO12/64_LO20/64_HI12 (including PCALA_LO12 on `jirl`),
   GOT_PC_* and GOT_* in every code model, TLS_LE/IE (absolute and
-  PC-relative, 32/64-bit), TLS_GD/LD, TLS descriptors, CALL36,
+  PC-relative, 32/64-bit), TLS_GD/LD, TLS descriptors (with the extreme code
+  model's `TLS_DESC64_PC_LO20`/`HI12`, which mold lacks), CALL36,
   32_PCREL/64_PCREL, ADD/SUB 6/8/16/32/64 and ULEB128, PCREL20_S2 (and TLS
   GD/LD forms), ALIGN, RELAX, MARK_LA, MARK_PCREL. Refused by name: pre-2.40
   `R_LARCH_SOP_*`, absolute TLS descriptor forms, 24-bit ADD/SUB.
@@ -2521,8 +2522,10 @@ while CALL36, LE and descriptor sequences shrink and ALIGN padding is trimmed.
 Tests: LA64 runs glibc C programs (and clang-compiled C++) under
 `qemu-loongarch64-static` — all image kinds, shared libraries against GNU ld
 both ways, every TLS model and dialect in normal, medium and extreme code
-models, IFUNC, C++ exceptions across a DSO; dynamic relocations are compared
-with GNU ld and relaxed code with mold. LA32 has no qemu or libc here:
+models in executables, IFUNC, C++ exceptions across a DSO; dynamic relocations
+are compared with GNU ld and relaxed code with mold. The emulator's glibc
+predates descriptors, so a library's extreme-model descriptor sequences are
+decoded and checked against their slots instead. LA32 has no qemu or libc here:
 freestanding programs (static, relaxed and not, `--gc-sections`/`--icf`,
 static PIE, relinked `-r`) run on `qemu-loongarch64` from an ELF64 wrapper;
 relaxed code is compared with mold and shared libraries and a dynamic

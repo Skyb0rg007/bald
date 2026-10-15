@@ -414,6 +414,29 @@ fn thread_locals_in_every_model_and_dialect() {
             &["-O2", "-fPIC", "-pie", "-mcmodel=extreme", "-pthread"],
         ),
         ("medium", &["-O2", "-mcmodel=medium", "-static", "-pthread"]),
+        // The extreme code model's descriptors, relaxed to IE and LE.
+        (
+            "extreme_desc",
+            &[
+                "-O2",
+                "-fPIC",
+                "-pie",
+                "-mcmodel=extreme",
+                "-mtls-dialect=desc",
+                "-pthread",
+            ],
+        ),
+        (
+            "extreme_desc_static",
+            &[
+                "-O2",
+                "-fPIC",
+                "-static",
+                "-mcmodel=extreme",
+                "-mtls-dialect=desc",
+                "-pthread",
+            ],
+        ),
         ("debug", &["-O2", "-g", "-pthread", "-Wl,--gc-sections"]),
     ] {
         let exe = la.gcc("bald", name, flags, &[&src]);
@@ -466,6 +489,95 @@ fn shared_library_dynamic_relocations_match_gnu_ld() {
             );
         }
     }
+}
+
+/// The extreme code model's descriptor sequence in a shared library
+/// (`pcalau12i`, `li.d`, `lu32i.d`, `lu52i.d`, `add.d`) addresses its
+/// `R_LARCH_TLS_DESC64` slot across 12 GiB, as GNU ld's does. (The
+/// emulator's glibc predates LoongArch descriptors, so nothing runs it.)
+#[test]
+fn extreme_model_descriptors_reach_their_slots() {
+    if !tools() || !available(OBJDUMP) {
+        return;
+    }
+    let la = La::new();
+    let src = la.write("lib.c", LIB_C);
+    let obj = la.path("lib.o");
+    la.object(
+        &src,
+        &obj,
+        &["-O2", "-fPIC", "-mcmodel=extreme", "-mtls-dialect=desc"],
+    );
+    let out = la.path("far.so");
+    let link = Command::new(la.bald.join("ld"))
+        .args(["-shared", "--section-start=.got=0x300000000", "-o"])
+        .arg(&out)
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        link.status.success(),
+        "{}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+    let mut slots: Vec<u64> = readelf(&["-rW"], &out)
+        .lines()
+        .filter(|line| line.contains("R_LARCH_TLS_DESC64"))
+        .map(|line| u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap())
+        .collect();
+    slots.sort();
+    assert!(!slots.is_empty());
+    // Decode every sequence: the page of the `pcalau12i` plus its high
+    // part, plus the 64-bit offset the other four build.
+    let dump = String::from_utf8(
+        Command::new(OBJDUMP)
+            .arg("-d")
+            .arg(&out)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let words: Vec<(u64, u32)> = dump
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            let at = u64::from_str_radix(fields.next()?.trim().strip_suffix(':')?, 16).ok()?;
+            let word = u32::from_str_radix(fields.next()?.trim(), 16).ok()?;
+            Some((at, word))
+        })
+        .collect();
+    let sext = |value: u64, bits: u32| ((value << (64 - bits)) as i64 >> (64 - bits)) as u64;
+    let mut reached = Vec::new();
+    for window in words.windows(6) {
+        let [
+            (at, pcalau12i),
+            (_, li),
+            (_, lu32i),
+            (_, lu52i),
+            _,
+            (_, load),
+        ] = window
+        else {
+            unreachable!()
+        };
+        // `ld.d $ra, $a0, 0` loads the descriptor's resolver.
+        if pcalau12i >> 25 != 0x0d
+            || lu32i >> 25 != 0x0b
+            || lu52i >> 22 != 0x0c
+            || *load != 0x28c0_0081
+        {
+            continue;
+        }
+        let page = (at & !0xfff).wrapping_add(sext(u64::from(pcalau12i >> 5 & 0xfffff), 20) << 12);
+        let low = sext(u64::from(li >> 10 & 0xfff), 12) & 0xffff_ffff;
+        let mid = sext(u64::from(lu32i >> 5 & 0xfffff), 20) << 32 & 0x000f_ffff_0000_0000;
+        let offset = low | mid | u64::from(lu52i >> 10 & 0xfff) << 52;
+        reached.push(page.wrapping_add(offset));
+    }
+    reached.sort();
+    reached.dedup();
+    assert_eq!(reached, slots, "{dump}");
 }
 
 /// IFUNCs: IRELATIVE in `.rela.dyn` (glibc's LoongArch loader refuses them

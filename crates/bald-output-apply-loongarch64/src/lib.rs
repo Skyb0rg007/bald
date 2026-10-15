@@ -21,7 +21,8 @@ use bald_elf_loongarch::{
     R_LARCH_MARK_PCREL, R_LARCH_NONE, R_LARCH_PCALA_HI20, R_LARCH_PCALA_LO12, R_LARCH_PCALA64_HI12,
     R_LARCH_PCALA64_LO20, R_LARCH_PCREL20_S2, R_LARCH_RELAX, R_LARCH_SUB_ULEB128, R_LARCH_SUB6,
     R_LARCH_SUB8, R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64, R_LARCH_TLS_DESC_CALL,
-    R_LARCH_TLS_DESC_LD, R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_DTPREL32,
+    R_LARCH_TLS_DESC_LD, R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12,
+    R_LARCH_TLS_DESC64_PC_HI12, R_LARCH_TLS_DESC64_PC_LO20, R_LARCH_TLS_DTPREL32,
     R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20, R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCREL20_S2,
     R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12, R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12,
     R_LARCH_TLS_IE64_HI12, R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12,
@@ -133,6 +134,18 @@ fn extended(relas: &[Rela], next: usize, kind: u32, sym: u32) -> bool {
     rest.iter()
         .take_while(|r| r.r_offset <= at)
         .any(|r| r.r_offset == at && ours(r))
+}
+
+/// Whether the instruction after `relas[next - 1]`'s carries a `kind`
+/// relocation against the same symbol.
+#[cold]
+fn followed_by(relas: &[Rela], next: usize, kind: u32) -> bool {
+    let low = &relas[next - 1];
+    let at = low.r_offset + 4;
+    let rest = relas.get(next..).unwrap_or_default();
+    rest.iter()
+        .take_while(|r| r.r_offset <= at)
+        .any(|r| r.r_offset == at && r.rtype() == kind && r.sym() == low.sym())
 }
 
 /// Whether a `pcalau12i` pair at `p` (its relocation just before
@@ -608,7 +621,11 @@ pub fn apply_section<'link>(
                 if desc() == TlsDescForm::Descriptor && !removed {
                     let g = slot(sym, GotEntry::TlsDesc)?.wrapping_add_signed(a);
                     let d = g.wrapping_sub(p) as i64;
-                    if fits(d, 22) {
+                    if followed_by(relas, i, R_LARCH_TLS_DESC64_PC_LO20) {
+                        // The extreme code model's `li.d` of the low part,
+                        // which `lu32i.d`/`lu52i.d` extend: no `pcaddi`.
+                        patch32(dst, off, |w| k12(w, g));
+                    } else if fits(d, 22) {
                         let r = rd(read32(dst, off));
                         write32(dst, off, j20(PCADDI | r, (d >> 2) as u64));
                     } else if dels.is_some_and(|d| d.deleted_at(rela.r_offset.wrapping_sub(4))) {
@@ -617,6 +634,19 @@ pub fn apply_section<'link>(
                     } else {
                         patch32(dst, off, |w| k12(w, g));
                     }
+                }
+            }
+            // The extreme code model's upper halves of the descriptor's
+            // offset. A relaxed sequence leaves them, and the `li.d` before
+            // them, building 0: the `add.d` after them keeps `$a0`, which
+            // the rewritten load and call slots then set.
+            R_LARCH_TLS_DESC64_PC_LO20 | R_LARCH_TLS_DESC64_PC_HI12 => {
+                if desc() == TlsDescForm::Descriptor {
+                    let g = slot(sym, GotEntry::TlsDesc)?.wrapping_add_signed(a);
+                    patch32(dst, off, |w| match rtype {
+                        R_LARCH_TLS_DESC64_PC_LO20 => j20(w, higher20(g, p.wrapping_sub(8)) as u64),
+                        _ => k12(w, highest12(g, p.wrapping_sub(12)) as u64),
+                    });
                 }
             }
             R_LARCH_TLS_DESC_LD => match desc() {
