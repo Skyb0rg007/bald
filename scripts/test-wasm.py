@@ -1191,6 +1191,30 @@ console.log(JSON.stringify([first.get(),second.get()]));''', out).stdout),
                 sizes.append(read_leb(body,pos)[0])
             self.assertEqual(sizes,[1,1],wide)
 
+    def test_archive_members_before_a_library_are_extracted(self):
+        # As in wasm-ld, a library defines its names where it is among the
+        # inputs: a reference met before it extracts an archive member that
+        # comes before it too, and the member's own references extract
+        # theirs; after the library, the name binds to it.
+        def obj(name, source):
+            return self.obj(name, source, '-fPIC', '-fvisibility=default')
+        library = self.dir/'libprovides.so'
+        run(LLD, '--shared', obj('provides', 'int foo(int x){return x+1;} int bar(int x){return x+5;}'), '-o', library)
+        archive = self.dir/'provides.a'
+        run(AR, 'rcs', archive, obj('provides_foo', 'int bar(int); int foo(int x){return bar(x)+2;}'),
+            obj('provides_bar', 'int bar(int x){return x*3;}'))
+        use = obj('provides_use', 'int foo(int); int run(int x){return foo(x);}')
+        js = 'console.log(JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))).map(i=>i.module+"."+i.name).sort()))'
+        for order in [[use, archive, library], [archive, use, library], [use, library, archive],
+                      [library, use, archive], [library, archive, use]]:
+            results = []
+            for linker in [BINARY, LLD]:
+                why = self.dir/'provides.tsv'
+                out = self.link(order, '--shared', '--export=run', f'--why-extract={why}', linker=linker)
+                results.append((sorted(why.read_text().splitlines()), run(NODE, '-e', js, out).stdout))
+            self.assertEqual(results[0], results[1], order)
+            self.assertEqual(len(results[0][0]), 3 if order.index(library) == 2 else 1, order)
+
     def test_shared_library_lto(self):
         for mode in ['-flto','-flto=thin']:
             obj=self.obj('lto_side','int value=42; int *p=&value; int result(void){return *p;}',

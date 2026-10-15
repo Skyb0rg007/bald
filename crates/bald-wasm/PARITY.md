@@ -118,10 +118,6 @@ release or loader works.
   refers to its members, wasm-ld lists a member a nested extraction pulled in
   before the extraction that caused it; Bald lists them in the order they
   were caused. The rows themselves are the same.
-- **Archive members against shared libraries.** A name a shared-library
-  input defines never extracts an archive member (see the README's library
-  inputs). wasm-ld meets the inputs in order, so a reference that reaches the
-  archive before the library extracts the member there.
 - **`__rodata_start` at address 0.** wasm-ld 23 (LLD 23.1.1) takes a
   `.rodata` segment that starts at address 0 as no start yet, so when the
   output has more than one `.rodata` segment it sets `__rodata_start` to the

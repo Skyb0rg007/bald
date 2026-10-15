@@ -23,6 +23,7 @@ pub struct ResolvedInputs<'ctx, 'a> {
     pub lazy: Vec<Lazy<'a>>,
     pub lazy_positions: Vec<usize>,
     pub bitcode_positions: Vec<(usize, usize)>,
+    pub library_positions: Vec<(usize, usize, usize)>,
     pub lto: bald_wasm_lto::lto::Lto<'a>,
     pub objects: Vec<Object<'a>>,
     pub opts: &'ctx Options,
@@ -56,6 +57,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         mut lazy,
         lazy_positions,
         bitcode_positions,
+        library_positions,
         mut lto,
         mut objects,
         opts,
@@ -439,7 +441,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     bitcode_members: &member_bitcode,
                     selected_for: &selected_for,
                     lto: &lto,
-                    shared: &shared_definitions,
+                    shared: (&shared_definitions, &library_positions),
                     wrapped: &wraps.wrapped,
                 });
                 if !order.unselected.is_empty() {
@@ -510,7 +512,8 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 let contested = || {
                     lto.input_count() > 0
                         || (referenced.iter()).any(|&id| {
-                            native.is_defined(id)
+                            (native.is_defined(id)
+                                || shared_definitions.contains_key(names.get(id)))
                                 && extraction.first_unselected_provider(&id).is_some()
                         })
                 };
@@ -530,7 +533,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         bitcode_members: &member_bitcode,
                         selected_for: &selected_for,
                         lto: &mut lto,
-                        shared: &shared_definitions,
+                        shared: (&shared_definitions, &library_positions),
                         first_definitions: &mut first_definitions,
                         unselected: &mut unselected,
                         unreached: &mut unreached,
@@ -614,7 +617,7 @@ struct Reorder<'x, 'a> {
     bitcode_members: &'x [Option<usize>],
     selected_for: &'x [Option<usize>],
     lto: &'x mut bald_wasm_lto::lto::Lto<'a>,
-    shared: &'x HashMap<String, usize>,
+    shared: Shared<'x>,
     /// Set to the definitions wasm-ld met first although another definition
     /// of their name is listed before them, at the new object indices.
     first_definitions: &'x mut Vec<(usize, usize)>,
@@ -625,6 +628,10 @@ struct Reorder<'x, 'a> {
     unreached: &'x mut Vec<usize>,
     wrapped: &'x [String],
 }
+
+/// Names shared libraries define, each with the first library to define it,
+/// and where each library is among the inputs.
+type Shared<'x> = (&'x HashMap<String, usize>, &'x [(usize, usize, usize)]);
 
 /// What wasm-ld's load order replays, as archive resolution has it.
 struct Sources<'x, 'a> {
@@ -641,8 +648,7 @@ struct Sources<'x, 'a> {
     bitcode_members: &'x [Option<usize>],
     selected_for: &'x [Option<usize>],
     lto: &'x bald_wasm_lto::lto::Lto<'a>,
-    /// Names shared libraries define, which the replay does not place.
-    shared: &'x HashMap<String, usize>,
+    shared: Shared<'x>,
     wrapped: &'x [String],
 }
 
@@ -730,7 +736,12 @@ fn replay(
             bitcode.push(file, load_order::Symbol::new(id, 0, definition));
         }
     }
-    let mut order = load_order::order(&load_order::Input {
+    // A library defines, at its position, the names no earlier one does.
+    let mut libraries: Vec<_> = (shared.1.iter()).map(|&at| (at, Vec::new())).collect();
+    for (name, &library) in shared.0 {
+        libraries[library].1.extend(names.find(name));
+    }
+    load_order::order(&load_order::Input {
         eager,
         positions,
         definitions,
@@ -753,12 +764,8 @@ fn replay(
         generated,
         active,
         names: names.symbol_count() + spelled.map_or(0, |spelled| spelled.len()),
-    });
-    // Selection never extracts a member for a name a shared library defines.
-    if !shared.is_empty() {
-        (order.unselected).retain(|&(_, id)| !shared.contains_key(names.get(id)));
-    }
-    order
+        libraries: &libraries,
+    })
 }
 
 /// For each name that wasm-ld meets defined more than once, a bitcode file

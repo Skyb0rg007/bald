@@ -101,7 +101,14 @@ pub struct Input<'x> {
     pub generated: &'x [usize],
     pub active: &'x [bool],
     pub names: usize,
+    /// Each shared library, in input order.
+    pub libraries: &'x [Library],
 }
+
+/// How many command-line objects, lazy members and command-line bitcode
+/// files precede a shared library, and the names it defines there. A strong
+/// reference after it extracts nothing for them.
+pub type Library = ((usize, usize, usize), Vec<usize>);
 
 /// Object indices in wasm-ld's parse order, which selects COMDATs, and in its
 /// object list order, which lays out the output.
@@ -274,9 +281,18 @@ pub fn order(input: &Input<'_>) -> Order {
     };
     let mut members = 0;
     let mut bitcode = 0;
+    let mut libraries = input.libraries.iter().peekable();
     for object in 0..=input.eager {
-        // Lazy members and bitcode files before this object, in their order.
+        // Lazy members, bitcode files and libraries before this object, in
+        // their order.
         loop {
+            while let Some((_, names)) = libraries.next_if(|((objects, lazy, files), _)| {
+                *objects <= object && *lazy <= members && *files <= bitcode
+            }) {
+                for &id in names {
+                    replay.state[id] = DEFINED;
+                }
+            }
             let member = (members < input.positions.len() && input.positions[members] <= object)
                 .then_some(members);
             let file = input
@@ -409,6 +425,7 @@ mod tests {
             generated: &[],
             active: &[true; 4],
             names: 4,
+            libraries: &[],
         };
         let order = order(&input);
         assert_eq!(order.parse, [0, 3, 2, 1]);
@@ -436,6 +453,7 @@ mod tests {
             generated: &[],
             active: &[true; 2],
             names: 1,
+            libraries: &[],
         };
         assert_eq!(order(&input).unselected, [(0, 0)]);
     }
@@ -465,6 +483,7 @@ mod tests {
             generated: &[],
             active: &[true; 3],
             names: 2,
+            libraries: &[],
         };
         let order = order(&input);
         assert_eq!(order.unreached, [0]);
@@ -492,8 +511,45 @@ mod tests {
             generated: &[],
             active: &[true; 2],
             names: 2,
+            libraries: &[],
         };
         assert_eq!(order(&input).list, [1, 0]);
+    }
+
+    #[test]
+    fn a_library_defines_its_names_where_it_is() {
+        // Object 0 needs name 0, which member 0 (not selected) and a shared
+        // library define. A reference before the library extracts the
+        // member, with the archive before or after the reference; one after
+        // it does not.
+        let symbols = table(&[&[(0, false)]]);
+        let definitions: [&[usize]; 1] = [&[0]];
+        let unselected = |position: usize, library: (usize, usize, usize)| {
+            order(&Input {
+                eager: 1,
+                positions: &[position],
+                definitions: &definitions,
+                provider: &|id| (id == 0).then_some(0),
+                members: &[None],
+                symbols: &symbols,
+                bitcode: &Symbols::default(),
+                bitcode_positions: &[],
+                bitcode_members: &[None],
+                selected_for: &[None],
+                roots: &[],
+                generated: &[],
+                active: &[true],
+                names: 1,
+                libraries: &[(library, vec![0])],
+            })
+            .unselected
+        };
+        // object, archive, library; archive, object, library.
+        assert_eq!(unselected(1, (1, 1, 0)), [(0, 0)]);
+        assert_eq!(unselected(0, (1, 1, 0)), [(0, 0)]);
+        // object, library, archive; library, object, archive.
+        assert_eq!(unselected(1, (1, 0, 0)), []);
+        assert_eq!(unselected(1, (0, 0, 0)), []);
     }
 
     #[test]

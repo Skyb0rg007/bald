@@ -224,8 +224,10 @@ separately loaded module. Library inputs require `--shared` or `--pie`.
   library named by an exact `-l:` name or a path in a static mode is an
   error ("attempted static link of dynamic object"); links without `--shared`
   or `--pie` start in that mode.
-- Explicit native definitions override shared providers; shared providers
-  satisfy references before lazy archive extraction.
+- Explicit native definitions override shared providers. As in wasm-ld, a
+  library defines its names at its place among the inputs: a strong reference
+  met before it extracts an archive member that also comes before it, and
+  later references bind to the library rather than extract one.
 - Dependencies are recorded by basename in input order. Repeats of one library
   are deduplicated; different files with the same basename are rejected.
 - `--as-needed` is not supported (nor by the tested wasm-ld versions).

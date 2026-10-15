@@ -23,6 +23,9 @@ pub struct Loaded<'ctx, 'a> {
     /// in LTO input order.
     pub bitcode_positions: Vec<(usize, usize)>,
     pub libraries: Vec<bald_wasm_dso::dso::Library>,
+    /// How many eager objects, lazy members and bitcode inputs precede each
+    /// library.
+    pub library_positions: Vec<(usize, usize, usize)>,
     pub lto: bald_wasm_lto::lto::Lto<'a>,
     pub objects: Vec<bald_wasm_object::object::Object<'a>>,
     pub shared_definitions: hashbrown::HashMap<String, usize>,
@@ -44,6 +47,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     let mut lto = crate::lto::Lto::new();
     let mut libraries = Vec::<crate::dso::Library>::new();
     let mut library_paths = Vec::new();
+    let mut library_positions = Vec::new();
     // Lookup-only maps: input/library order decides winners, not iteration.
     let mut shared_definitions = HashMap::new();
     let mut stubs = HashMap::<String, Vec<String>>::new();
@@ -137,6 +141,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                     .or_insert(libraries.len());
             }
             libraries.push(library);
+            library_positions.push((objects.len(), lazy.len(), bitcode_positions.len()));
             continue;
         }
         let thin = bytes.starts_with(bald_ar::THIN_MAGIC);
@@ -293,6 +298,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         lazy_positions,
         bitcode_positions,
         libraries,
+        library_positions,
         lto,
         objects,
         shared_definitions,
