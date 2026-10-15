@@ -27,11 +27,11 @@ Run on an otherwise idle Linux host with permission to read user and kernel
 hardware counters and to set CPU frequency governors:
 
 ```sh
-python3 scripts/bench-many-core.py --backend wasm \
+uv run --script scripts/bench-many-core.py --backend wasm \
   --manifest /path/to/wasm-manifest.json --readobj /usr/bin/llvm-readobj-18 \
   --directory /path/to/new-wasm-campaign
 
-python3 scripts/bench-many-core.py --backend riscv \
+uv run --script scripts/bench-many-core.py --backend riscv \
   --manifest /path/to/riscv-inputs/manifest.json --arms /path/to/riscv-arms.json \
   --directory /path/to/new-riscv-campaign
 ```
@@ -82,8 +82,9 @@ Scope limits:
 
 ## Measurement
 
-- Each cell takes 12 primary and 24 independent confirmation samples, three
-  RSS samples per arm per pass, and 4,000 paired bootstrap resamples.
+- Each cell takes 12 primary and 24 confirmation samples, three RSS samples
+  per arm per pass, Student-t intervals per case and 4,000 bootstrap resamples
+  for aggregates.
 - Every output goes to a fresh path with Bald's cache disabled. Inputs stay
   warm in the page cache. Linker order is balanced.
 - Elapsed time, instructions, and RSS are collected in separate runs. Input
@@ -93,9 +94,9 @@ Scope limits:
 - All observations are retained. Losses and inconclusive comparisons are
   reported and never trigger extra samples.
 
-A confirmed win requires the upper 95% Bald/competitor ratio bound below one
-in both passes. Unsupported or invalid comparator outputs are reported as
-unavailable, never as wins. Full LTO, ThinLTO, and non-LTO results stay
+A confirmed win requires the upper 95% Bald/competitor bound below one in both
+passes, with no practical margin or suite-wide adjustment. Unsupported or
+invalid outputs are unavailable, never wins. Full LTO, ThinLTO, and non-LTO stay
 separate, as do physical, SMT, and automatic configurations. There is no
 aggregate across widths.
 

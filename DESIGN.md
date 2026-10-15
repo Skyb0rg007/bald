@@ -85,14 +85,12 @@ process-lifetime retention rather than leaked references.
 - `crates/bald/tests` contains end-to-end linker tests; individual crates
   test their own algorithms and format contracts.
 
-First-party crates are limited to 1,000 lines under `src/`. Import public
-items from their defining modules; workspace lints forbid `pub use`.
-
 ## Output reuse and process lifetime
 
-Existing output storage can be reused, with rollback on failure. Null links
-and patch links must produce the same bytes as a full link with the same
-options. On supported Unix paths Bald forks before creating workers: the
+Output reuse rolls back on failure. Incremental guarantees are described in
+the [Mach-O](docs/macho-incremental.md) and [PE](docs/pe-incremental.md) guides;
+some patches preserve behavior rather than bytes. On supported Unix paths
+Bald forks before creating workers: the
 parent returns after the output is committed and the child finishes teardown
 (`--no-fork` disables this).
 

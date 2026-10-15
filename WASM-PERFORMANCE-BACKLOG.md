@@ -2,8 +2,6 @@
 
 ## Open
 
-- Add representative application and mostly-dead-input workloads. Measure
-  instructions, output size and repeated peak RSS alongside elapsed time.
 - Extend differential, malformed-input and fuzz coverage for aliases, unordered
   relocations, segment boundaries and retired LTO objects.
 - Profile new workloads before proposing more indexing or concurrency. Keep

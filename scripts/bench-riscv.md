@@ -9,7 +9,7 @@ requested threads. For full host-width scaling, use the
 Prepare inputs separately from timing:
 
 ```sh
-python3 scripts/prepare-riscv-benchmarks.py --directory /tmp/riscv-inputs
+uv run --script scripts/prepare-riscv-benchmarks.py --directory /tmp/riscv-inputs
 ```
 
 The workloads cover GP relaxation at 512 and 16,384 pairs, disabled-relaxation
@@ -44,7 +44,7 @@ is the previous Bald build for regression checks:
 Validate the configuration first:
 
 ```sh
-python3 scripts/bench-riscv.py --manifest /tmp/riscv-inputs/manifest.json \
+uv run --script scripts/bench-riscv.py --manifest /tmp/riscv-inputs/manifest.json \
   --arms arms.json --directory /tmp/riscv-preflight --preflight-only
 ```
 
@@ -55,7 +55,7 @@ cores and the original governor elsewhere):
 ```sh
 cpupower -c 24-39 frequency-set -g performance
 trap 'cpupower -c 24-39 frequency-set -g schedutil' EXIT
-taskset -c 24-39 python3 scripts/bench-riscv.py \
+taskset -c 24-39 uv run --script scripts/bench-riscv.py \
   --manifest /tmp/riscv-inputs/manifest.json --arms arms.json \
   --directory /tmp/riscv-scorecard
 ```
@@ -76,8 +76,9 @@ on the host and QEMU validates the RISC-V outputs outside timing, so results
 say nothing about linking on RISC-V hardware. The scorecard measures no-fork
 mode, not forked caller latency.
 
-A win requires the upper 95% paired-bootstrap ratio bound below one in both
-passes. Unavailable or invalid comparator outputs stay in the report and never
+Per-case paired geometric means use 95% Student-t intervals; wins require the
+upper bound below one in both passes, with no practical margin or suite-wide
+adjustment. Unavailable or invalid comparator outputs stay in the report and never
 count as wins. Bald must pass every runtime check, match the `before` output
 bytes, and stay within 3% instruction growth in both passes.
 

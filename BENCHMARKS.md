@@ -1,8 +1,8 @@
 # Benchmarks
 
 This document defines how Bald is measured and summarizes the current
-results. Each result links to its record under `scripts/results/`, which keeps
-the raw data, provenance and every loss. Older rounds are in Git history
+results. Records under `scripts/results/` summarize provenance and losses;
+raw benchmark evidence stays outside Git. Older rounds are in Git history
 (`git show fea4df2e:BENCHMARKS.md` for rounds 1-375,
 `git show 25de46c9:BENCHMARKS.md` for the macOS campaign).
 
@@ -23,6 +23,9 @@ on Wild, so it mostly repeated Wild's result. Results recorded below that
 include a Reld column are history.
 
 ## Measurement contract
+
+This contract covers ELF qualification. Other runners' methods are described
+in their runbooks under [scripts/](scripts/README.md).
 
 - Invoke each linker directly. Compiler-driver discovery and setup are outside
   the timed interval; linker-controlled LTO plugin and backend work is inside.
@@ -62,28 +65,15 @@ include a Reld column are history.
 - Report the geometric mean of the paired ratios, `exp(mean(log(B/A)))`, over
   order-balanced rounds, with a Student-t interval on the log ratios
   (`scripts/bench_stats.py`). Multi-arm rounds use cyclic and reverse orders.
-  Intervals describe run noise for the fixed workload set, not uncertainty
-  over all programs. The interval this replaced, a bootstrap of the median
-  log ratio, held the true ratio only 52% of the time at two rounds and 88%
-  at four, against a nominal 95%; the t interval holds 93-97% from four
-  rounds on (`scripts/test-bench-stats.py`).
 - A verdict needs the interval to clear a 1% practical margin: a win lies
   wholly above 1.01, a loss wholly below 0.99, parity wholly inside, and
-  anything else is inconclusive. Binary layout alone moves results
-  0.15-0.4%, so a smaller difference is not the linker's. An inconclusive
-  interval is not a win.
-- A harness that stops a case early spends its 5% error budget across the
-  looks: the large-C++ runner and the scorecard may stop after round 4 only
+  anything else is inconclusive.
+- The large-C++ runner and scorecard may stop after round 4 only
   on a 99.5% interval and after round 8 on a 99% one, and the final verdict
-  uses 96.5%. Stopping on a 95% interval at every look would inflate the
-  error rate. Looks fall only at the end of an order-balanced block (the
-  scorecard's blocks of four rounds put every linker in every position
-  once), so an order effect cannot decide a stop.
+  uses 96.5%. Looks fall at the end of an order-balanced block.
 - Suite-wide claims ("no losses", "wins every row") use Holm-adjusted
-  verdicts across all comparisons in the suite (`family_verdict` in the
-  records), which hold at a 5% family-wise error rate. Unadjusted, 168
-  comparisons at 95% each would be expected to produce about eight wrong
-  verdicts.
+  verdicts across all comparisons (`family_verdict`), at a 5% family-wise
+  error rate.
 - Every large-C++ run includes an A/A control: Bald against a byte-identical
   copy of itself on three workloads. Its verdicts should all be parity;
   report them with the run, and treat any other verdict as a flaw in the run.
