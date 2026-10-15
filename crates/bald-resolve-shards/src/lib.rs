@@ -591,6 +591,7 @@ pub fn resolve_mid<'link>(
     discarded: &[Option<Vec<bool>>],
     phase1: Phase1<'link>,
     allow_multiple_def: bool,
+    lld_duplicates: bool,
     demangle: bool,
 ) -> ResolveMid<'link> {
     let name_hash_keys = storage.name_hash().keys();
@@ -841,7 +842,9 @@ pub fn resolve_mid<'link>(
                         RANK_STRONG
                     };
                     if rank == RANK_STRONG && g.rank == RANK_STRONG {
-                        if allow_multiple_def {
+                        if allow_multiple_def
+                            || same_absolute(files, g.def, obj, sym_idx, lld_duplicates)
+                        {
                             continue; // keep the first definition, ignore the rest
                         }
                         let prev = match g.def {
@@ -889,6 +892,30 @@ pub fn resolve_mid<'link>(
         file_globals,
         errors: Vec::new(),
     }
+}
+
+/// A second definition of an absolute symbol with the same value is not a
+/// duplicate: GNU ld ignores it as harmless, and lld does so for a non-zero
+/// value (its check reads a zero offset as "no offset"). Both keep the first.
+/// Only a strong/strong collision reaches this.
+#[cold]
+#[inline(never)]
+fn same_absolute(
+    files: &[FileRef<'_>],
+    previous: Definition,
+    file: FileRef<'_>,
+    symbol: usize,
+    lld: bool,
+) -> bool {
+    let Definition::Section(previous) = previous else {
+        return false;
+    };
+    let previous = &files[previous.file.index()].symbols[previous.sym.index()];
+    let symbol = &file.symbols[symbol];
+    previous.is_abs()
+        && symbol.is_abs()
+        && previous.st_value == symbol.st_value
+        && !(lld && symbol.st_value == 0)
 }
 
 /// Only TLS definitions/references need this check. No extra table walk or

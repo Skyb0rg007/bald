@@ -4972,6 +4972,7 @@ dependencies = [
  "bald-error",
  "bald-fast-relink-probe",
  "bald-input-arena-seed",
+ "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-input-cache-store",
  "bald-input-format",

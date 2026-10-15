@@ -133,7 +133,9 @@ their own sections below.
   GNU ld, never a silent zero. Another file's weak reference to a name
   only a weak discarded copy defined binds to zero, as in GNU ld and lld.
 - Weak, common, duplicate and undefined symbol semantics with batched
-  diagnostics.
+  diagnostics. A second strong definition of an absolute symbol with the
+  same value is not a duplicate and the first is kept: GNU ld allows any
+  equal value, and bald run as ld.lld, like lld, only a non-zero one.
 - SHF_MERGE deduplication, `--gc-sections` (a COMDAT group is kept or
   dropped whole; a `__start_`/`__stop_` reference keeps its sections only
   from a kept section, as in GNU ld), IFUNC/IRELATIVE, `.eh_frame`

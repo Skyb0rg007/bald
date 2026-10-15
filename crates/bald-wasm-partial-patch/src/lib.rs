@@ -14,6 +14,10 @@ pub struct Patcher<'view, 'a> {
     pub got: &'view HashMap<Ref, u32>,
     pub values: &'view IndexedValues<u32>,
     pub code_locations: &'view HashMap<Ref, Location>,
+    /// Each live input data segment's address in the output memory, and
+    /// its offset within its output segment.
+    pub segment_addresses: &'view IndexedValues<u64>,
+    pub segment_offsets: &'view IndexedValues<usize>,
 }
 impl Patcher<'_, '_> {
     pub fn patch(
@@ -22,6 +26,7 @@ impl Patcher<'_, '_> {
         chunk: &Chunk<'_>,
         global: Option<usize>,
         debug: bool,
+        place: u64,
     ) -> Result<(Vec<u8>, Vec<Reloc>)> {
         let Self {
             objects,
@@ -31,6 +36,7 @@ impl Patcher<'_, '_> {
             got,
             values,
             code_locations,
+            ..
         } = *self;
         let resolve = |r| resolution.resolve(objects, r);
         let mut edits: Vec<(Reloc, usize)> = objects[oi]
@@ -88,23 +94,26 @@ impl Patcher<'_, '_> {
                 continue;
             }
             let value = match rel.kind {
-                6 => Some(type_maps[oi][rel.index()]),
-                7 | 13 => Some(
+                6 => Some(u64::from(type_maps[oi][rel.index()])),
+                7 | 13 => Some(u64::from(
                     *got.get(&r.unwrap())
                         .or_else(|| values.get(&r.unwrap()))
                         .context("missing global relocation value")?,
-                ),
-                0 | 10 | 20 | 26 => Some(
+                )),
+                0 | 10 | 20 | 26 => Some(u64::from(
                     *values
                         .get(&r.unwrap())
                         .context("missing index relocation value")?,
-                ),
+                )),
+                3 | 4 | 5 | 11 | 14 | 15 | 16 | 17 | 21 | 23 | 25 => {
+                    Some(self.address(r.unwrap(), &rel, place + old_offset as u64)?)
+                }
                 _ => None,
             };
             if let Some(value) = value {
                 let start = bytes.len();
                 bytes.resize(start + rel.width(), 0);
-                rel.write_value(&mut bytes[start..], u64::from(value))?;
+                rel.write_value(&mut bytes[start..], value)?;
             } else {
                 bytes.extend_from_slice(&chunk.bytes[old_offset..old_offset + old_width]);
             }
@@ -132,5 +141,43 @@ impl Patcher<'_, '_> {
         }
         bytes.extend_from_slice(&chunk.bytes[previous..]);
         Ok((bytes, relocs))
+    }
+
+    /// The memory address that wasm-ld writes in -r output, where the data
+    /// segments have addresses too: a defined symbol's address plus the
+    /// addend (TLS relocations take the offset within the TLS segment, and
+    /// R_WASM_MEMORY_ADDR_LOCREL_I32 the distance from `place`), and zero
+    /// for an undefined or common symbol. Relinking recomputes these values;
+    /// tools that read the object, like llvm-nm and llvm-dwarfdump, show them.
+    fn address(&self, target: Ref, rel: &Reloc, place: u64) -> Result<u64> {
+        let symbol = &self.objects[target.0].symbols[target.1];
+        let segment = (target.0, symbol.index as usize);
+        let value = if symbol.undefined() || symbol.common() {
+            // A common symbol stays one, with no address until a final link.
+            return Ok(0);
+        } else if symbol.absolute() {
+            symbol.offset
+        } else if matches!(rel.kind, 21 | 25) {
+            *self
+                .segment_offsets
+                .get(&segment)
+                .context("TLS relocation against a discarded segment")? as u64
+                + symbol.offset
+        } else {
+            *self
+                .segment_addresses
+                .get(&segment)
+                .context("memory relocation against a discarded segment")?
+                + symbol.offset
+        };
+        let mut value = value.wrapping_add_signed(rel.addend);
+        if rel.kind == 23 {
+            value = value.wrapping_sub(place);
+        }
+        Ok(if rel.width() <= 5 {
+            value & u64::from(u32::MAX)
+        } else {
+            value
+        })
     }
 }

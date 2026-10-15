@@ -61,6 +61,13 @@ pub fn in_objects(objects: &[Object], active: &[bool], name: &str) -> bool {
         .any(|(o, &active)| active && o.symbols.iter().any(|s| !s.local() && s.name == name))
 }
 
+/// The name of the object that stands in for a missing wrapper; nothing
+/// in it comes from the inputs, so diagnostics name its referrers instead.
+const MISSING_WRAPPER: &str = "<wrapper for ";
+pub fn is_missing_wrapper(object: &Object) -> bool {
+    object.name.starts_with(MISSING_WRAPPER)
+}
+
 pub fn output_name<'a>(opts: &Options, name: &'a str) -> &'a str {
     name.strip_prefix("__real_")
         .filter(|n| opts.wrap.contains(*n))
@@ -148,7 +155,7 @@ pub fn apply<'a>(
             section(&mut bytes, 0, &p);
             let index = objects.len();
             objects.push(crate::parse::parse(
-                format!("<wrapper for {name}>"),
+                format!("{MISSING_WRAPPER}{name}>"),
                 storage.retain(bytes),
             )?);
             active.push(true);

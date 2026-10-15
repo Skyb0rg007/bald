@@ -10,6 +10,7 @@ use bald_input_cache_format::{CacheOutputIdentity, OUTPUT_DIGEST_LEN, OutputDige
 use bald_output_digest::DigestPartial;
 use std::path::Path;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const _: () = assert!(OUTPUT_DIGEST_LEN == bald_output_digest::DIGEST_LEN);
 
@@ -84,12 +85,23 @@ impl OutputDigests {
     }
 }
 
+/// Whether this process forked to release the build before its teardown
+/// (see `note_forked`): only then does `take` need a digest where the
+/// output's mtime moves at writeback.
+static FORKED: AtomicBool = AtomicBool::new(false);
+
+/// Note that this process is the teardown child of a forked link.
+pub fn note_forked() {
+    FORKED.store(true, Ordering::Relaxed);
+}
+
 /// Whether the cache will need a digest of `file`, the output being
 /// written: where its mtime moves at writeback, for a forked link's release
-/// (see `take`), or its times are coarse (see `seal`). One `fstatfs` and
-/// one `fstat`.
+/// (see `take`), or its times are coarse (see `seal`). At most one
+/// `fstatfs` and one `fstat`.
 pub fn needed(file: &std::fs::File) -> bool {
-    crate::mtime_moves_at_writeback(file) || file.metadata().is_ok_and(|md| coarse(&md))
+    (FORKED.load(Ordering::Relaxed) && crate::mtime_moves_at_writeback(file))
+        || file.metadata().is_ok_and(|md| coarse(&md))
 }
 
 /// `needed` for an output to be published at `path`, told by the directory
@@ -99,7 +111,8 @@ pub fn needed_at(path: &Path) -> bool {
     let dir = (path.parent())
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    crate::mtime_moves_at_writeback_at(dir) || std::fs::metadata(dir).is_ok_and(|md| coarse(&md))
+    (FORKED.load(Ordering::Relaxed) && crate::mtime_moves_at_writeback_at(dir))
+        || std::fs::metadata(dir).is_ok_and(|md| coarse(&md))
 }
 
 fn coarse(md: &std::fs::Metadata) -> bool {

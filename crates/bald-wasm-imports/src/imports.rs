@@ -197,27 +197,48 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let dynamic = opts.import_dynamic || opts.pic();
     let report_dynamic = opts.pic() && !opts.import_dynamic && !opts.ignore_undefined;
     let mut dynamic_unresolved = Vec::new();
-    let mut check_dynamic = |symbol: &Symbol<'a>, object: &Object, allowed: bool| {
+    // Like wasm-ld, report each object that refers to an undefined symbol,
+    // in input order.
+    // A missing --wrap wrapper is undefined in the object that wrapping adds
+    // for it, so name the objects whose live code or data call it instead.
+    let undefined = |r: (usize, usize)| {
+        let name = objects[r.0].symbols[r.1].name;
+        let mut referrers = BTreeSet::from([r.0]);
+        if bald_wasm_wrap::wrap::is_missing_wrapper(&objects[r.0]) {
+            let callers: BTreeSet<_> = (live_code.iter())
+                .map(|(oi, ci)| (oi, &objects[oi].code[ci]))
+                .chain(live_data.iter().map(|(oi, di)| (oi, &objects[oi].data[di])))
+                .filter(|&(oi, chunk)| {
+                    (objects[oi].relocs(chunk).iter())
+                        .any(|rel| rel.kind != 6 && resolve((oi, rel.index())) == r)
+                })
+                .map(|(oi, _)| oi)
+                .collect();
+            if !callers.is_empty() {
+                referrers = callers;
+            }
+        }
+        (referrers.into_iter())
+            .map(|oi| {
+                let message = format!("{}: undefined symbol: {name}", member(&objects[oi].name));
+                (oi, message)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut check_dynamic = |symbol: &Symbol<'a>, r, allowed: bool| {
         if report_dynamic && !allowed && !weak(symbol) {
-            dynamic_unresolved.push((
-                symbol.name,
-                format!(
-                    "undefined symbol: {} (in {})",
-                    symbol.name,
-                    member(&object.name)
-                ),
-            ));
+            dynamic_unresolved.extend(undefined(r));
         }
     };
     let warn_unresolved = opts.warn_unresolved && !opts.ignore_undefined && !dynamic;
     let mut warned = BTreeSet::new();
-    let mut warn = |symbol: &Symbol, object: &Object| {
-        if warn_unresolved && !weak(symbol) && warned.insert(symbol.name.to_owned()) {
-            diagnostics.warn(format_args!(
-                "undefined symbol: {} (in {})",
-                symbol.name,
-                member(&object.name)
-            ));
+    let mut warn = |symbol: &Symbol, r| {
+        if warn_unresolved && !weak(symbol) {
+            for (_, message) in undefined(r) {
+                if warned.insert(message.clone()) {
+                    diagnostics.warn(format_args!("{message}"));
+                }
+            }
         }
     };
     let mut unresolved_errors = BTreeSet::new();
@@ -348,15 +369,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     || opts.allowed_undefined.contains(s.name)
                     || s.flags & 0x40 != 0;
                 if !(allowed || dynamic) {
-                    unresolved_errors.insert(format!(
-                        "undefined symbol: {} (in {})",
-                        s.name,
-                        member(&o.name)
-                    ));
+                    unresolved_errors.extend(undefined(*r));
                 }
-                check_dynamic(s, o, allowed);
+                check_dynamic(s, *r, allowed);
                 if allowed && !opts.allowed_undefined.contains(s.name) && s.flags & 0x40 == 0 {
-                    warn(s, o);
+                    warn(s, *r);
                 }
             }
             (1, name) if linker_names.contains(name) => {}
@@ -370,14 +387,14 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                             || opts.allowed_undefined.contains(s.name))) =>
             {
                 if !opts.allowed_undefined.contains(s.name) {
-                    warn(s, o);
+                    warn(s, *r);
                 }
                 values.insert(*r, 0);
             }
             (1, _) if dynamic => {
                 check_dynamic(
                     s,
-                    o,
+                    *r,
                     shared.is_some() || opts.allowed_undefined.contains(s.name),
                 );
                 let key = ("GOT.mem", s.name);
@@ -405,7 +422,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         && !stubs.contains_key(s.name)
                         && s.flags & 0x40 == 0) =>
             {
-                warn(s, o);
+                warn(s, *r);
                 let ty = type_maps[r.0][o.imports[s.index as usize].ty as usize];
                 weak_functions.push((*r, ty, weak(s)));
             }
@@ -418,7 +435,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             {
                 check_dynamic(
                     s,
-                    o,
+                    *r,
                     shared.is_some()
                         || opts.allow_undefined
                         || opts.allowed_undefined.contains(s.name)
@@ -471,14 +488,14 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             {
                 check_dynamic(
                     s,
-                    o,
+                    *r,
                     shared.is_some()
                         || allow_undefined_other
                         || opts.allowed_undefined.contains(s.name)
                         || s.flags & 0x40 != 0,
                 );
                 if !opts.allowed_undefined.contains(s.name) && s.flags & 0x40 == 0 {
-                    warn(s, o);
+                    warn(s, *r);
                 }
                 let import = &o.globals[s.index as usize];
                 let ty = bald_wasm_value_types::remap_value(import.ty, &type_maps[r.0])?;
@@ -512,14 +529,14 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             {
                 check_dynamic(
                     s,
-                    o,
+                    *r,
                     shared.is_some()
                         || allow_undefined_other
                         || opts.allowed_undefined.contains(s.name)
                         || s.flags & 0x40 != 0,
                 );
                 if !opts.allowed_undefined.contains(s.name) && s.flags & 0x40 == 0 {
-                    warn(s, o);
+                    warn(s, *r);
                 }
                 let import = &o.tag_imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
@@ -541,13 +558,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 };
                 values.insert(*r, u64::from(index));
             }
-            _ => {
-                unresolved_errors.insert(format!(
-                    "undefined symbol: {} (in {})",
-                    s.name,
-                    member(&o.name)
-                ));
-            }
+            _ => unresolved_errors.extend(undefined(*r)),
         }
     }
     signature_conflicts(&objects, &active, resolve)?;
@@ -560,10 +571,10 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         symbols.retain(|r| !address_only.contains(r));
     }
     let dynamic_errors = !opts.warn_unresolved && !dynamic_unresolved.is_empty();
-    for (name, message) in dynamic_unresolved {
+    for (oi, message) in dynamic_unresolved {
         if !opts.warn_unresolved {
-            unresolved_errors.insert(message);
-        } else if warned.insert(name.to_owned()) {
+            unresolved_errors.insert((oi, message));
+        } else if warned.insert(message.clone()) {
             diagnostics.warn(format_args!("{message}"));
         }
     }
@@ -571,7 +582,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         unresolved_errors.is_empty(),
         "{}{}",
         diagnostics
-            .apply_error_limit(unresolved_errors.into_iter().collect())
+            .apply_error_limit(unresolved_errors.into_iter().map(|(_, m)| m).collect())
             .join("\n"),
         if dynamic_errors {
             "\nnote: --shared and --pie links import undefined symbols only with \

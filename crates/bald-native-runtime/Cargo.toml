@@ -27,6 +27,7 @@ bald-args-values = { path = "../bald-args-values" }
 bald-args-common = { path = "../bald-args-common" }
 bald-chroot = { path = "../bald-chroot" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-store = { path = "../bald-input-cache-store" }
 bald-input-load = { path = "../bald-input-load" }
 bald-relink-args = { path = "../bald-relink-args" }

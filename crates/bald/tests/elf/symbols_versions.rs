@@ -3896,3 +3896,102 @@ fn ld_lld_lto_keeps_the_ir_provider_lld_extracts() {
         assert_eq!(run(&exe).status.code(), Some(1), "{}", linker.display());
     }
 }
+
+/// Two definitions of an absolute symbol with the same value are not a
+/// duplicate: GNU ld ignores the second as harmless, whatever the value, and
+/// lld does so for a non-zero value. Different values stay an error, from an
+/// object or from an extracted archive member. bald refused even equal ones.
+#[test]
+fn equal_absolute_redefinitions_are_not_duplicates() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let abs = |value: u64| format!(".globl x\n.set x, {value}\n");
+    let start = ".globl _start\n_start: call y\n";
+    let a5 = t.obj("a5.s", &format!("{start}{}", abs(5)), &[]);
+    let a0 = t.obj("a0.s", &format!("{start}{}", abs(0)), &[]);
+    let b5 = t.obj("b5.s", &abs(5), &[]);
+    let b0 = t.obj("b0.s", &abs(0), &[]);
+    let b7 = t.obj("b7.s", &abs(7), &[]);
+    let y = |name: &str, value: u64| format!(".globl y\n{name}: .set y, 1\n{}", abs(value));
+    let m5 = t.obj("m5.s", &y("m5", 5), &[]);
+    let m7 = t.obj("m7.s", &y("m7", 7), &[]);
+    let lib5 = t.archive("lib5.a", &[&m5], "rcs");
+    let lib7 = t.archive("lib7.a", &[&m7], "rcs");
+    let y1 = t.obj("y.s", ".globl y\n.set y, 1\n", &[]);
+    let ld_lld = t.path("ld.lld");
+    bald_test_support_base::fs::make_file_link(bald_executable(), &ld_lld).unwrap();
+    let p = |path: &PathBuf| path.to_str().unwrap().to_owned();
+    // (inputs, GNU ld links, lld links, the value of x)
+    let cases: [(Vec<String>, bool, bool, u64); 7] = [
+        (vec![p(&a5), p(&b5), p(&y1)], true, true, 5),
+        (vec![p(&a0), p(&b0), p(&y1)], true, false, 0),
+        (vec![p(&a5), p(&b5), p(&y1), "-r".into()], true, true, 5),
+        (vec![p(&a5), p(&lib5)], true, true, 5),
+        (vec![p(&a5), p(&b7), p(&y1)], false, false, 5),
+        (vec![p(&a5), p(&lib7)], false, false, 5),
+        (
+            vec![p(&a5), p(&b7), p(&y1), "-zmuldefs".into()],
+            true,
+            true,
+            5,
+        ),
+    ];
+    for (inputs, gnu_links, lld_links, value) in cases {
+        let mut linkers: Vec<(&str, Command, bool, &str)> = vec![
+            (
+                "bald",
+                Command::new(bald_executable()),
+                gnu_links,
+                "duplicate symbol: x",
+            ),
+            (
+                "bald as ld.lld",
+                Command::new(&ld_lld),
+                lld_links,
+                "duplicate symbol: x",
+            ),
+            (
+                "LLD 23",
+                Command::new(reference_lld_path(Flavor::LdLld)),
+                lld_links,
+                "duplicate symbol: x",
+            ),
+        ];
+        if let Some(ld) = bald_test_support_elf::elf_script::system_ld() {
+            linkers.push((
+                "GNU ld",
+                Command::new(ld),
+                gnu_links,
+                "multiple definition of `x'",
+            ));
+        }
+        for (what, mut linker, links, message) in linkers {
+            let out = t.path("out");
+            let result = linker
+                .env("BALD_CACHE", "off")
+                .args(&inputs)
+                .arg("-o")
+                .arg(&out)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert_eq!(
+                result.status.success(),
+                links,
+                "{what} {inputs:?}: {stderr}"
+            );
+            if links {
+                assert_eq!(
+                    bald_test_support_elf::elf_script::symbol_value(&out, "x"),
+                    Some(value),
+                    "{what} {inputs:?}"
+                );
+            } else {
+                assert!(stderr.contains(message), "{what} {inputs:?}: {stderr}");
+            }
+        }
+    }
+}

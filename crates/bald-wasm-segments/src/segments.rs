@@ -350,6 +350,33 @@ impl Partial {
     }
 }
 
+impl Partial {
+    /// Each output segment's address, each input segment's address and the
+    /// end of the data: like wasm-ld, a relocatable link still places its
+    /// segments in memory, in order and aligned, so the addresses that code,
+    /// data, DWARF and symbol values hold agree with one another.
+    pub fn addresses(
+        &self,
+        objects: &[crate::object::Object],
+    ) -> Result<(Vec<u64>, crate::values::IndexedValues<u64>, u64)> {
+        let mut end = 0u64;
+        let mut bases = Vec::with_capacity(self.groups.len());
+        let mut inputs = crate::values::IndexedValues::new(objects.iter().map(|o| o.data.len()));
+        for group in &self.groups {
+            let start = 1u64
+                .checked_shl(group.align)
+                .and_then(|align| bald_arithmetic::checked_align_up_pow2(end, align))
+                .context("partial data layout overflow")?;
+            end = (start.checked_add(group.size as u64)).context("partial data layout overflow")?;
+            bases.push(start);
+            for &key in &group.inputs {
+                inputs.insert(key, start + self.offsets[&key] as u64);
+            }
+        }
+        Ok((bases, inputs, end))
+    }
+}
+
 /// [`rewrite_code`] over function `ci`'s own, uncompressed body. Retained
 /// DWARF addresses that body's bytes, so while it is kept the rewrite must
 /// not change the body's size.
