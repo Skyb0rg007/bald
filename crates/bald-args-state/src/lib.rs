@@ -90,6 +90,11 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
         self.input.whole_archive = enabled;
     }
 
+    /// See `InputState::lld_bracket`.
+    pub fn lld_bracket(&mut self, start: bool, lib: bool) {
+        self.input.lld_bracket(start, lib);
+    }
+
     /// Enter (`true`) or leave a group; the previous state.
     pub fn set_in_group(&mut self, inside: bool) -> bool {
         if inside && !self.input.in_group {
@@ -112,6 +117,32 @@ pub struct InputState<'arg> {
     pub in_group: bool,
     /// How many groups have started.
     pub groups: u32,
+    /// ld.lld's view of the brackets: inside `--start-lib`, and inside a
+    /// group (which `--start-lib` opens too), with the first misuse it
+    /// refuses. GNU-style drivers ignore it.
+    pub lld_in_lib: bool,
+    pub lld_in_group: bool,
+    pub lld_bracket_error: Option<&'static str>,
+}
+
+impl InputState<'_> {
+    /// Track a `--start-group`, `--end-group`, `--start-lib` or `--end-lib`
+    /// as ld.lld 23's driver does, keeping the first error it reports.
+    pub fn lld_bracket(&mut self, start: bool, lib: bool) {
+        let error = match (start, lib) {
+            (true, false) if self.lld_in_group => Some("nested --start-group"),
+            (false, false) if !self.lld_in_group => Some("stray --end-group"),
+            (true, true) if self.lld_in_lib => Some("nested --start-lib"),
+            (true, true) if self.lld_in_group => Some("may not nest --start-lib in --start-group"),
+            (false, true) if !self.lld_in_lib => Some("stray --end-lib"),
+            _ => None,
+        };
+        self.lld_bracket_error = self.lld_bracket_error.or(error);
+        if lib {
+            self.lld_in_lib = start;
+        }
+        self.lld_in_group = start;
+    }
 }
 
 impl InputState<'_> {

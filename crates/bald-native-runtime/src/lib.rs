@@ -151,6 +151,13 @@ fn run(
         Err(error) => return Err(error.into()),
     };
     if invocation.program().is_some_and(names_ld_lld) {
+        if let Some(error) = parsed.elf.linking.lld_bracket_error {
+            return Err(CliFailure::categorized(
+                ErrorKind::InvalidInvocation,
+                anyhow::anyhow!("{error}"),
+                1,
+            ));
+        }
         parsed.elf.linking.ld_lld = true;
         parsed.elf.linking.z_flags.symbols.ld_lld = true;
         // The same arguments link differently under ld.lld: a cached link

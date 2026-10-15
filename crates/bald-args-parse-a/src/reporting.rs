@@ -177,8 +177,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // --start-lib/--end-lib: the objects between them join the link
         // the way archive members do — only if they resolve something.
         // rustc's lld invocations bracket rlib objects this way.
-        "--start-lib" => state.input.lazy_objects = true,
-        "--end-lib" => state.input.lazy_objects = false,
+        "--start-lib" => {
+            state.input.lld_bracket(true, true);
+            state.input.lazy_objects = true;
+        }
+        "--end-lib" => {
+            state.input.lld_bracket(false, true);
+            state.input.lazy_objects = false;
+        }
         // As in GNU ld and lld, both also stop linking against shared
         // libraries from here on (-Bstatic): one unaligned segment is no
         // image for a loader to map.

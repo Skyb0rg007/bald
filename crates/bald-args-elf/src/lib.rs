@@ -423,6 +423,9 @@ pub struct LinkingArgs {
     pub report_shlib_undefined: bool,
     /// Run as ld.lld: where GNU ld and lld differ, follow lld.
     pub ld_lld: bool,
+    /// The first misuse of `--start-group`/`--start-lib` brackets ld.lld
+    /// refuses (GNU-style drivers ignore it).
+    pub lld_bracket_error: Option<&'static str>,
     /// `--retain-symbols-file=FILE`: the only names `.symtab` keeps. The
     /// file is read at parse time so a missing one fails the command line,
     /// not the link.

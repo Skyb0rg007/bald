@@ -132,11 +132,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // Groups need no rescans here (extraction is a fixpoint), but GNU
         // ld refuses a stray or nested bracket.
         "--start-group" | "-(" => {
+            state.input.lld_bracket(true, false);
             if state.input.set_in_group(true) {
                 bail!("{arg}: may not nest groups");
             }
         }
         "--end-group" | "-)" => {
+            state.input.lld_bracket(false, false);
             if !state.input.set_in_group(false) {
                 bail!("{arg}: group ended before it began");
             }

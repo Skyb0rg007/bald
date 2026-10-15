@@ -1021,6 +1021,84 @@ fn start_lib_objects_are_taken_only_when_needed() {
     assert!(dynamic.contains("[libhelper.so]"), "{dynamic}");
 }
 
+/// ld.lld 23 refuses `--start-lib` inside `--start-group` and the other
+/// misplaced brackets (`--start-lib` opens a group of its own there), and
+/// so does bald run as ld.lld; the GNU-style driver keeps accepting them.
+#[test]
+fn ld_lld_refuses_misplaced_start_lib_brackets() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let lib = t.obj("lib.s", ".globl f\nf: ret\n", &[]);
+    t.compile("m.s", ".globl _start\n_start: call f\n ret\n", &[]);
+    let bald_lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &bald_lld).unwrap();
+    let lib = lib.to_str().unwrap();
+    let cases: [(&[&str], &str); 4] = [
+        (
+            &[
+                "--start-group",
+                "--start-lib",
+                lib,
+                "--end-lib",
+                "--end-group",
+            ],
+            "may not nest --start-lib in --start-group",
+        ),
+        (
+            &[
+                "--start-lib",
+                "--start-group",
+                lib,
+                "--end-group",
+                "--end-lib",
+            ],
+            "nested --start-group",
+        ),
+        (
+            &["--start-lib", "--start-lib", lib, "--end-lib", "--end-lib"],
+            "nested --start-lib",
+        ),
+        (&[lib, "--end-lib"], "stray --end-lib"),
+    ];
+    for (args, message) in cases {
+        let reference = bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld)
+            .args(&t.objects)
+            .args(args)
+            .arg("-o")
+            .arg(t.path("lld.out"))
+            .output()
+            .unwrap();
+        assert!(!reference.status.success(), "ld.lld linked {args:?}");
+        let out = Command::new(&bald_lld)
+            .args(&t.objects)
+            .args(args)
+            .arg("-o")
+            .arg(t.path("bald.out"))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(message),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            String::from_utf8_lossy(&reference.stderr).contains(message),
+            "{args:?}"
+        );
+    }
+    // The GNU-style driver has no such rule.
+    t.link_ok(&[
+        "--start-group",
+        "--start-lib",
+        lib,
+        "--end-lib",
+        "--end-group",
+    ]);
+}
+
 /// `--unique=PATTERN`: every input section matching the pattern gets an
 /// output section of its own instead of being merged with its namesakes.
 #[test]

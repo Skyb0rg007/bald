@@ -705,6 +705,7 @@ fn build_elf_args(
             allow_shlib_undefined,
             report_shlib_undefined,
             ld_lld: false,
+            lld_bracket_error: None,
             retain_symbols,
             sysroot,
             export_dynamic,
@@ -855,6 +856,9 @@ fn finish_parse<'arg>(
         lazy_objects: _,
         in_group: _,
         groups: _,
+        lld_in_lib: _,
+        lld_in_group: _,
+        lld_bracket_error,
     } = input;
 
     let no_section_headers = elf_link.z.no_section_headers;
@@ -888,6 +892,7 @@ fn finish_parse<'arg>(
         aux_hash,
     );
     let mut elf = elf;
+    elf.linking.lld_bracket_error = lld_bracket_error;
     if elf.linking.cmse_implib {
         elf.linking.out_implib = pe.out_implib.clone();
     }
