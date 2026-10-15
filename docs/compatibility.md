@@ -1478,6 +1478,13 @@ its address.
   an object without a table it folds what deduplication folds. The tables
   are not output. Tests run arm64 and x86-64 outputs with and without
   folding, including exceptions through folded functions.
+- Deduplication of identical functions runs at `-O1` and above or with
+  `-deduplicate`, not by default as in ld64 (which only `-O0` and
+  `-no_deduplicate` turn off). This is deliberate: a folded image cannot take
+  bald's same-size in-place relink patches, so a default fold would send
+  every default-flag relink (rustc never passes `-no_deduplicate`) back to a
+  full link. The cost is a somewhat larger `__text` (1–5% on Rust links)
+  where a build relies on ld64's default.
 - Weak definitions coalesce at load time as with ld64. A dylib's references to
   its own exported weak definitions (calls through a stub, GOT loads and data
   pointers) are weak-bound, so dyld points them at the copy every image
