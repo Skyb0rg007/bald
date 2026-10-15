@@ -3112,6 +3112,27 @@ helper:
                 self.assertEqual(self.execute(out, 'e.result()'), 3, (flags, linker))
                 self.assertEqual(why.read_text().splitlines()[1:], [f'{main}\t{archive}(unreached_later.o)\tf'], (flags, linker))
 
+    def test_real_reference_extracts_no_wrapped_member(self):
+        # As in wasm-ld, a reference to __real_value does not extract the
+        # archive member defining value, so that member's duplicate of the
+        # wrapper's `shared` is no error. wasm-ld then calls an arbitrary
+        # function for __real_value; Bald's call traps.
+        for flags in ([], ['-flto']):
+            wrapper = self.obj('real_lazy_wrapper', 'int __real_value(void); int shared(void){return 1;} int __wrap_value(void){return __real_value()+shared();}', *flags)
+            original = self.obj('real_lazy_original', 'int value(void){return 2;} int shared(void){return 3;}', *flags)
+            archive = self.dir/'real_lazy.a'
+            archive.unlink(missing_ok=True)
+            run(AR, 'rcs', archive, original)
+            for inputs in ([wrapper, archive], [archive, wrapper]):
+                why = self.dir/'real_lazy.tsv'
+                rows = []
+                for linker in (BINARY, LLD):
+                    self.link(inputs, '--wrap=value', '--export=__wrap_value', f'--why-extract={why}', linker=linker)
+                    rows.append(why.read_text())
+                self.assertEqual(rows[0], rows[1], (flags, inputs))
+                out = self.link(inputs, '--wrap=value', '--export=__wrap_value')
+                self.assertEqual(self.execute(out, '(()=>{try{return e.__wrap_value()}catch(x){return x instanceof WebAssembly.RuntimeError?"trap":String(x)}})()'), 'trap')
+
     def test_wrapped_definition_may_differ_from_the_wrapper_signature(self):
         # wasm-ld accepts a wrapped function whose only definition has
         # another signature than the wrapper. Calls whose signature does
