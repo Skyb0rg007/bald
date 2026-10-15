@@ -48,12 +48,27 @@ pub fn load<'link>(
         ..
     } = *request;
     let mut search_dirs = lib_dirs.to_vec();
-    if !pe_args.ignore_env
+    // lld-link reads %LIB%, split at `;` on every host, outside its MinGW
+    // mode; GNU ld never reads it.
+    if pe_args.lld_link
+        && !pe_args.lld_mingw
+        && !pe_args.ignore_env
         && let Some(lib) = std::env::var_os("LIB")
     {
-        search_dirs.extend(std::env::split_paths(&lib));
+        let lib = lib.to_string_lossy().into_owned();
+        search_dirs.extend(lib.split(';').map(std::path::PathBuf::from));
     }
     let lib_dirs = search_dirs.as_slice();
+    if pe_args.print_search_paths {
+        // lld-link's listing; an empty entry is the working directory.
+        let mut listing = String::from("Library search paths:\n  (cwd)\n");
+        for dir in lib_dirs {
+            let dir = dir.to_string_lossy();
+            let dir = if dir.is_empty() { "(cwd)" } else { &dir };
+            listing.push_str(&format!("  {dir}\n"));
+        }
+        println!("{listing}");
+    }
     // A DLL (`-shared`) exports its `__declspec(dllexport)` symbols and may
     // have no entry point; an executable defaults to the CRT entry. Compute
     // this before archive extraction because an entry living in a library is

@@ -285,6 +285,10 @@ pub fn handle<'arg>(
             };
         }
         "stub" => pe.stub = Some(PathBuf::from(required()?)),
+        "print-search-paths" => {
+            no_value()?;
+            pe.print_search_paths = true;
+        }
         "lldltocachepolicy" => {
             let Some(policy) = value else {
                 bail!("{arg} requires a value");

@@ -1971,6 +1971,11 @@ ones, from COFF objects, import libraries and static archives.
 - `/STUB:file` starts the image with the file, a DOS program of 64 bytes
   or more starting `MZ`, padded to 8 bytes, and points `e_lfanew` past it
   whatever it held, as link.exe and lld-link do.
+- An lld-link-style link searches the working directory, the `/LIBPATH`s,
+  then `%LIB%` split at `;` on every host as lld-link splits it (outside
+  `-lldmingw`; GNU-style links read no `%LIB%`, as GNU ld reads none).
+  `/print-search-paths` lists them as lld-link does, less lld-link's own
+  Clang resource directories, which Bald does not search.
 - `/FIXED` omits base relocations on x64. `/DYNAMICBASE:NO` keeps them but
   disables ASLR. ARM64 requires ASLR. `/NXCOMPAT:NO`, `/ALIGN`, `/FILEALIGN`
   set the corresponding header fields. `/CETCOMPAT` emits extended DLL

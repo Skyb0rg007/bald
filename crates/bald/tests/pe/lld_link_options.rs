@@ -2384,3 +2384,47 @@ fn stub_replaces_the_dos_program() {
         }
     }
 }
+
+/// lld-link's `/print-search-paths`: the working directory, `/libpath`s and
+/// then %LIB%, split at `;` on every host (an empty entry is the working
+/// directory), as lld-link lists them; lld-link's own Clang resource
+/// directories, which Bald does not search, are the only difference.
+#[test]
+fn print_search_paths_lists_lld_links_order() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("m.c", "int mainCRTStartup(void){ return 0; }\n");
+    let listing = |mut command: Command| {
+        let output = command
+            .args(["/nodefaultlib", "/subsystem:console", "/libpath:/first"])
+            .arg("/print-search-paths")
+            .arg(format!("/out:{}", t.path("p.exe").display()))
+            .arg(&object)
+            .env("LIB", "/lib/one;;/lib/two")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|line| !line.contains("clang") && !line.contains("rustlib"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let bald = listing(bald_as_lld_link(t.dir.path()));
+    assert_eq!(
+        bald,
+        [
+            "Library search paths:",
+            "  (cwd)",
+            "  /first",
+            "  /lib/one",
+            "  (cwd)",
+            "  /lib/two",
+            ""
+        ]
+    );
+    assert_eq!(bald, listing(reference_lld(Flavor::LldLink)));
+}
