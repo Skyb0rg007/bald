@@ -246,8 +246,9 @@ their own sections below.
 - Every allocated note lies inside a PT_NOTE, grouped as GNU ld groups them.
 - `__start_SECNAME`/`__stop_SECNAME` are GC-aware and protected by default,
   so a shared library exports the ones it references.
-  `-z start-stop-visibility=hidden` keeps them local (`protected` is the
-  default; `default` and `internal` are refused). mold's `--start-stop` also
+  `-z start-stop-visibility=hidden` or `internal` keeps them local,
+  `default` exports them interposable, and `protected` is the default, as
+  in GNU ld. mold's `--start-stop` also
   defines them for non-identifier section names, dropping the leading dot and
   mapping other non-alphanumeric bytes to `_` (`__start_my_sec` for
   `.my.sec`); only identifier-named sections are kept alive by their markers.
