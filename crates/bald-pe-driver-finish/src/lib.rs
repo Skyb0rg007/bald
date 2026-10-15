@@ -335,6 +335,7 @@ pub fn finish<'link>(
         },
         // lld-link's unless some /DEBUG value is DWARF.
         warn_long_section_names: pe_args.lld_link && !pe_args.debug_dwarf_given,
+        short_section_names: pe_args.short_section_names,
         discard_local_symbols: !pe_args.lld_link && discard_locals,
         retain_symbols: retain_symbols
             .filter(|_| !pe_args.lld_link)

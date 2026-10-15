@@ -181,6 +181,11 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--export-all-symbols" => pe.export_all_symbols = true,
         "--kill-at" => pe.stdcall.kill_at = true,
+        "--warn-duplicate-exports" => pe.stdcall.warn_duplicates = true,
+        // GNU ld writes long section names into PE images by default.
+        "--enable-long-section-names" | "--disable-long-section-names" => {
+            pe.short_section_names = arg == "--disable-long-section-names";
+        }
         "--add-stdcall-alias" => pe.stdcall.add_alias = true,
         "--enable-stdcall-fixup" => {
             pe.stdcall.fixup = true;
@@ -234,14 +239,11 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         // output controls. Each would change the file bald writes, so
         // each is refused by name rather than ignored.
         "--compat-implib"
-        | "--disable-long-section-names"
         | "--enable-extra-pe-debug"
         | "--enable-extra-pep-debug"
-        | "--enable-long-section-names"
         | "--exclude-modules-for-implib"
         | "--force-exe-suffix"
-        | "--thumb-entry"
-        | "--warn-duplicate-exports" => bail!("{arg} is not implemented by bald's PE/COFF backend"),
+        | "--thumb-entry" => bail!("{arg} is not implemented by bald's PE/COFF backend"),
         // GNU ld's PE `--help` spells `--base-file` so, but GNU ld itself
         // rejects this spelling as unrecognized; so does bald, by name.
         s if s.split('=').next() == Some("--base_file") => {

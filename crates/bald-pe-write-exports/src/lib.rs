@@ -100,7 +100,8 @@ pub fn plan(
     let mut requests = if opts.stdcall.msvc {
         merge_requests(requests, directives, &mut warnings, &mut dropped)?
     } else {
-        merge_gnu_requests(requests, directives)
+        let warn = opts.stdcall.warn_duplicates.then_some(&mut warnings);
+        merge_gnu_requests(requests, directives, warn)?
     };
     if opts.all_symbols {
         add_all_symbols(
@@ -213,11 +214,14 @@ fn merge_requests(
 /// `== name` and ordinal, the first added of identical ones, and the `.def`
 /// file's come before the `.drectve` ones. Sorted by those four, each
 /// name's entries then merge into its first (pe-dll.c): the first target
-/// and `== name`, the last explicit ordinal, and every flag.
+/// and `== name`, the last explicit ordinal, and every flag. With
+/// `--warn-duplicate-exports`, each merge warns as GNU ld's does, and one
+/// of two explicit ordinals fails the link, as in GNU ld.
 fn merge_gnu_requests(
     requests: Vec<ExportRequest>,
     directives: usize,
-) -> FxHashMap<String, ExportRequest> {
+    mut warnings: Option<&mut Vec<String>>,
+) -> Result<FxHashMap<String, ExportRequest>> {
     let mut requests: Vec<(usize, ExportRequest)> = requests.into_iter().enumerate().collect();
     // The `.def` file's and command line's first, each in its order.
     requests.sort_by_key(|&(index, _)| (index < directives, index));
@@ -243,13 +247,24 @@ fn merge_gnu_requests(
             merged.insert(request.name.clone(), request);
             continue;
         };
+        if let Some(warnings) = warnings.as_deref_mut() {
+            if let (Some(a), Some(b)) = (first.ordinal, request.ordinal)
+                && a != b
+            {
+                bail!(
+                    "duplicate EXPORT with ordinals: {} ({a} vs {b})",
+                    first.name
+                );
+            }
+            warnings.push(format!("duplicate EXPORT: {}", first.name));
+        }
         first.ordinal = request.ordinal.or(first.ordinal);
         first.noname |= request.noname;
         first.data |= request.data;
         first.private |= request.private;
         first.constant |= request.constant;
     }
-    merged
+    Ok(merged)
 }
 
 /// A request in `/EXPORT:` syntax, for diagnostics.

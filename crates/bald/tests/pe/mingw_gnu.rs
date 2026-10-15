@@ -585,3 +585,90 @@ fn ld_lld_mingw_options_apply() {
     assert_eq!(text("p0.exe"), text("p1.exe"));
     assert_eq!(text("p0.exe"), text("p2.exe"));
 }
+
+/// GNU ld's `--enable-long-section-names` (its default for images) and
+/// `--disable-long-section-names`, which leaves each section header the
+/// first 8 bytes of its name and writes no long one; and
+/// `--warn-duplicate-exports`, which says which exports merged.
+#[test]
+fn gnu_long_section_names_and_duplicate_export_warnings() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    let ld = "x86_64-w64-mingw32-ld";
+    if !has(gcc) || !has(ld) || !has("x86_64-w64-mingw32-objdump") {
+        eprintln!("skipping: MinGW binutils unavailable");
+        return;
+    }
+    let t = P::new();
+    compile(
+        &t,
+        gcc,
+        "s.c",
+        "__attribute__((section(\".mylongsection\"))) int v = 1;\n\
+         int mainCRTStartup(void){ return v; }\nint foo(void){ return 2; }\n",
+        &["-g"],
+    );
+    let names = |linker: &str, image: &str, option: &[&str]| {
+        let mut command = Command::new(linker);
+        if linker != ld {
+            command.arg("--no-fork");
+        }
+        run(command
+            .current_dir(t.dir.path())
+            .args(["-m", "i386pep", "-e", "mainCRTStartup", "-o", image, "s.o"])
+            .args(option));
+        let headers = run(Command::new("x86_64-w64-mingw32-objdump")
+            .arg("-h")
+            .arg(t.path(image)));
+        let mut names: Vec<String> = headers
+            .lines()
+            .filter_map(|line| line.split_whitespace().nth(1))
+            // GNU ld also keeps an empty `.idata`.
+            .filter(|name| name.starts_with('.') && *name != ".idata")
+            .map(str::to_owned)
+            .collect();
+        names.sort();
+        names
+    };
+    let bald = bald_executable().to_str().unwrap().to_owned();
+    for option in [
+        &[][..],
+        &["--enable-long-section-names"],
+        &["--disable-long-section-names"],
+    ] {
+        assert_eq!(
+            names(&bald, "b.exe", option),
+            names(ld, "l.exe", option),
+            "{option:?}"
+        );
+    }
+    assert!(names(&bald, "b.exe", &["--disable-long-section-names"]).contains(&".mylongs".into()));
+    // Duplicates merge either way; only the warning is new.
+    std::fs::write(t.path("dup.def"), "EXPORTS\n foo\n foo @3\n").unwrap();
+    std::fs::write(t.path("ord.def"), "EXPORTS\n foo @3\n foo @4\n").unwrap();
+    for (definition, warning) in [
+        ("dup.def", "duplicate EXPORT: foo"),
+        ("ord.def", "duplicate EXPORT with ordinals: foo (3 vs 4)"),
+    ] {
+        for linker in [bald.as_str(), ld] {
+            let mut command = Command::new(linker);
+            let output = command
+                .current_dir(t.dir.path())
+                .args([
+                    "-m", "i386pep", "--shared", "-o", "d.dll", "s.o", definition,
+                ])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{linker} {definition}");
+            assert!(!String::from_utf8_lossy(&output.stderr).contains(warning));
+            let output = command.arg("--warn-duplicate-exports").output().unwrap();
+            // Two explicit ordinals fail the link then.
+            assert_eq!(
+                output.status.success(),
+                definition == "dup.def",
+                "{linker} {definition}"
+            );
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(warning), "{linker} {definition}: {stderr}");
+        }
+    }
+}

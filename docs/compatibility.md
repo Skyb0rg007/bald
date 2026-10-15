@@ -1614,6 +1614,12 @@ ones, from COFF objects, import libraries and static archives.
   lists debug sections' absolute relocations). `--base_file`, the spelling
   GNU ld's `--help` shows, is rejected as GNU ld rejects it. `--compat-implib` is
   refused: its `___imp_` aliases need GNU ld's long-format import members.
+  `--enable-long-section-names` is GNU ld's default for images, and
+  `--disable-long-section-names` leaves each section header the first 8
+  bytes of its name and writes no long name, debug sections' included, as
+  GNU ld does. `--warn-duplicate-exports` warns of each export merged with
+  another of its name, and fails the link when both have explicit
+  ordinals that differ, as GNU ld does.
 - ld.lld's MinGW driver options work in GNU-style links as that driver
   passes them to lld-link: `--guard-cf`/`--no-guard-cf` (clang's
   `-mguard=cf`) with `--[no-]guard-longjmp` (on by default with

@@ -121,6 +121,8 @@ pub struct StdcallExports {
     /// lld-link's MinGW mode (`-lldmingw`): i386 exports, `.drectve` ones
     /// included, name C symbols, and `@N` alone decorates no name.
     pub mingw: bool,
+    /// GNU ld's `--warn-duplicate-exports`: say which exports merged.
+    pub warn_duplicates: bool,
 }
 
 /// GNU ld's `--kill-at` name of a stdcall or fastcall C name (`mul@8` and
@@ -203,6 +205,7 @@ impl Default for StdcallExports {
             fixup_warnings: true,
             msvc: false,
             mingw: false,
+            warn_duplicates: false,
         }
     }
 }

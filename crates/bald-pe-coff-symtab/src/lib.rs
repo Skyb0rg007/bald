@@ -43,6 +43,8 @@ pub struct Inputs<'a> {
     pub discardable_long_names: bool,
     /// lld-link's warning for each long name written.
     pub warn_long_names: bool,
+    /// GNU `--disable-long-section-names`: no long names at all.
+    pub short_names: bool,
     /// GNU `-x`: no local (static) symbols.
     pub discard_locals: bool,
     /// GNU `--retain-symbols-file`: only these names.
@@ -115,6 +117,7 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
         .filter(|&k| {
             let out = &inputs.outsecs[inputs.order[k].index()];
             out.name.len() > 8
+                && !inputs.short_names
                 && (!inputs.discardable_long_names || out.chars & IMAGE_SCN_MEM_DISCARDABLE != 0)
         })
         .collect();

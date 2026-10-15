@@ -269,6 +269,8 @@ pub struct PeOptions {
     pub coff_symbols: bool,
     /// lld-link's warning for each long section name it writes.
     pub warn_long_section_names: bool,
+    /// GNU `--disable-long-section-names`: no long section name at all.
+    pub short_section_names: bool,
     /// GNU `-x`: that table without the inputs' local symbols.
     pub discard_local_symbols: bool,
     /// GNU `--retain-symbols-file`: the only names that table lists.
@@ -387,6 +389,7 @@ impl Default for PeOptions {
             safe_seh: false,
             coff_symbols: false,
             warn_long_section_names: false,
+            short_section_names: false,
             discard_local_symbols: false,
             retain_symbols: None,
             writable_text: false,

@@ -415,6 +415,7 @@ fn link_output<'a>(
             referenced_only: !opts.gnu_symbols,
             discardable_long_names: !opts.gnu_symbols,
             warn_long_names: opts.warn_long_section_names,
+            short_names: opts.short_section_names,
             discard_locals: opts.discard_local_symbols,
             retain: opts.retain_symbols.as_deref(),
         },
