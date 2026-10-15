@@ -285,7 +285,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     let name_of =
         |index: bald_input_types::FileId| P::unit_name(&population.units()[index.index()]);
     if let Some(diagnostics) = options.reports.backrefs {
-        let order = bald_resolve_lazy_table::order::ScanOrder::new(population.units());
+        let order = bald_resolve_scan_order::ScanOrder::new(population.units());
         let weak = |member: bald_input_types::FileId, symbol: &[u8]| {
             P::lazy_symbols(&population.units()[member.index()]).is_some_and(|symbols| {
                 symbols

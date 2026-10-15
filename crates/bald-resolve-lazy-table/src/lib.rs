@@ -1,12 +1,11 @@
 //! Archive definition index with stable command order inside hash shards.
-pub mod order;
 
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_parallel_write::prefetch_read;
 use bald_resolve_extract_types::{DefinitionRoutes, ExtractionInput, ExtractionView};
+use bald_resolve_scan_order::ScanOrder;
 use bald_resolve_types::{NSHARDS, name_confirm, name_hash, same_name};
-use order::ScanOrder;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::num::NonZeroU32;

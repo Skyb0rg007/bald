@@ -7,8 +7,8 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
 use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
-use bald_resolve_lazy_table::order::ScanOrder;
 use bald_resolve_lazy_table::{EntryRef, LazyTable, build_lazy_table};
+use bald_resolve_scan_order::ScanOrder;
 use bald_resolve_types::{name_confirm, name_hash};
 
 use crate::{LtoObjects, Roots};

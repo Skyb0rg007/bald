@@ -41,8 +41,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bald_input_types::{FileId, GsymMeta, LazySym};
 use bald_resolve_extract_types::WhyReferrer;
-use bald_resolve_lazy_table::order::{ScanOrder, Visit};
 use bald_resolve_lazy_table::{EntryRef, LazyTable, MemberIndex, raise_definition_state};
+use bald_resolve_scan_order::{ScanOrder, Visit};
 
 pub const NO_DEF: u8 = 0;
 pub const WEAK_DEF: u8 = 1;

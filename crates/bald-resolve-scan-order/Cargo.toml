@@ -1,0 +1,10 @@
+[package]
+name = "bald-resolve-scan-order"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+
+[lints]
+workspace = true

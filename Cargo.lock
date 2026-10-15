@@ -814,7 +814,7 @@ dependencies = [
  "bald-output-prepopulate",
  "bald-resolve-extract",
  "bald-resolve-extract-types",
- "bald-resolve-lazy-table",
+ "bald-resolve-scan-order",
  "bald-timing",
  "rayon",
 ]
@@ -7781,6 +7781,7 @@ dependencies = [
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
+ "bald-resolve-scan-order",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
@@ -7812,6 +7813,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
+ "bald-resolve-scan-order",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
@@ -7853,6 +7855,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-resolve-extract-types",
+ "bald-resolve-scan-order",
  "bald-resolve-types",
  "hashbrown 0.15.5",
  "rayon",
@@ -7885,6 +7888,13 @@ dependencies = [
  "bytemuck",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-scan-order"
+version = "0.1.0"
+dependencies = [
+ "bald-resolve-extract-types",
 ]
 
 [[package]]

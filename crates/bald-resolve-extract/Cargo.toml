@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-extract-drain = { path = "../bald-resolve-extract-drain" }
 bald-resolve-extract-seeds = { path = "../bald-resolve-extract-seeds" }
