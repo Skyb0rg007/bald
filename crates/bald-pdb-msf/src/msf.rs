@@ -377,7 +377,6 @@ impl<'a> Reader<'a> {
         put32(&mut header, 40, next);
         put32(&mut header, 44, u32::try_from(directory.len())?);
         put32(&mut header, 52, map);
-        pages.insert(0, header);
         let mut writes: Vec<(usize, Vec<u8>)> = Vec::new();
         for (page, bytes) in pages {
             let at = page * bs;
@@ -388,6 +387,9 @@ impl<'a> Reader<'a> {
                 _ => writes.push((at, bytes)),
             }
         }
+        // The header last, alone: until it switches to the new directory,
+        // the old one and its map are what the file names.
+        writes.push((0, header));
         Ok(Some((PagePatch { writes }, blocks * bs)))
     }
 
@@ -585,6 +587,30 @@ mod tests {
                 );
             }
             file = next;
+        }
+    }
+
+    /// A grown file's header is written last, alone, so a write cut short
+    /// before it leaves the old header naming the old directory, intact.
+    #[test]
+    fn growth_switches_the_header_last() {
+        let streams: Vec<Vec<u8>> = (0..6u8).map(|i| vec![i; 3000]).collect();
+        let file = build_msf_with_block_size(&streams, 512).unwrap();
+        let reader = Reader::new(&file).unwrap();
+        let updates = std::collections::BTreeMap::from([(2usize, vec![9; 20_000])]);
+        let (patch, len) = reader.grow_streams(&updates, None).unwrap().unwrap();
+        let (last, rest) = patch.writes.split_last().unwrap();
+        assert_eq!((last.0, last.1.len()), (0, 512));
+        assert!(rest.iter().all(|(at, _)| *at >= 512));
+        let mut cut = file.clone();
+        cut.resize(len.max(cut.len()), 0);
+        for (at, bytes) in rest {
+            cut[*at..*at + bytes.len()].copy_from_slice(bytes);
+        }
+        cut.truncate(file.len());
+        let reader = Reader::new(&cut).unwrap();
+        for i in [0, 1, 3, 4, 5] {
+            assert_eq!(reader.stream(i).unwrap().unwrap(), streams[i], "stream {i}");
         }
     }
 

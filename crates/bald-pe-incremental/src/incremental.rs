@@ -908,8 +908,9 @@ fn prepare_pdb_recorded(
         }
         if !plan.pdb_patches.is_empty() && !update.repacked {
             // Page-local updates were computed against the module edits above;
-            // those disjoint module edits must also reach the original PDB.
-            update.writes.extend(writes);
+            // those disjoint module edits must also reach the original PDB,
+            // ahead of a header switch, which stays last.
+            update.writes.splice(0..0, writes);
         }
         return Some(PdbPlan {
             len: update.len,
