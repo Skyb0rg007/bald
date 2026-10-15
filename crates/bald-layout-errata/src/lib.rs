@@ -367,6 +367,7 @@ impl Patches {
                     stub,
                     adr,
                     kind: site.kind,
+                    section: group.output.index() as u32,
                 });
                 stub += self.stub_size;
             }
@@ -869,8 +870,11 @@ pub fn map_stubs<'link>(
             PatchKind::Vfp11 | PatchKind::V4bx => b"$a",
             PatchKind::Stm32l4xx | PatchKind::Moved => b"$t",
         };
-        let Some(section) = outsecs.iter().position(|s| {
-            s.flags & SHF_EXECINSTR != 0 && (s.addr..s.addr + s.size).contains(&patch.stub)
+        let own = Some(patch.section as usize).filter(|&own| own < outsecs.len());
+        let Some(section) = own.or_else(|| {
+            outsecs.iter().position(|s| {
+                s.flags & SHF_EXECINSTR != 0 && (s.addr..s.addr + s.size).contains(&patch.stub)
+            })
         }) else {
             continue;
         };

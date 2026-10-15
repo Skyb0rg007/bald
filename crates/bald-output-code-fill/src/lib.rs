@@ -134,14 +134,7 @@ pub fn write_code_fill(
         Some((at, at + layout.stubs.veneer_len(veneer) as usize))
     });
     let patches = layout.stubs.patches.iter().filter_map(|patch| {
-        let addr = patch.stub;
-        let sec = layout.outsecs.iter().find(|s| {
-            s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR
-                && !s.is_nobits()
-                && addr >= s.addr
-                && addr - s.addr < s.size
-        })?;
-        let at = (sec.offset + (addr - sec.addr)) as usize;
+        let at = bald_output_synthetic::offset_in(layout.outsecs, patch.section, patch.stub)?;
         Some((at, at + layout.stubs.patch_len(patch) as usize))
     });
     let mut veneer_spans: Vec<(usize, usize)> = stubs.chain(patches).collect();

@@ -665,7 +665,8 @@ their own sections below.
   `BYTE`/`SHORT`/`LONG`/`QUAD`
   and `=fill`; `DATA_SEGMENT_ALIGN`/`DATA_SEGMENT_RELRO_END`/`DATA_SEGMENT_END`.
 - `OVERLAY` with `__load_start_*`/`__load_stop_*`. Each member that needs
-  range-extension thunks gets its own, as in GNU ld, and its branches go to
+  range-extension thunks or erratum stubs (Cortex-A53, Cortex-A8 and the
+  other 32-bit ARM fixes) gets its own, as in GNU ld, and its branches go to
   them though the members share addresses.
 - lld's `OVERWRITE_SECTIONS`: each description replaces the `SECTIONS`
   description of its name, in place, or joins the built-in layout when there

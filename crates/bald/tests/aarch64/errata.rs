@@ -7,7 +7,7 @@
 //! moved loads still compute the right value.
 
 use bald_test_support_base::elf_tools::{clang_object, read_at_va, sym_addr};
-use bald_test_support_elf::aarch64::{A, tools};
+use bald_test_support_elf::aarch64::{A, tools, without_segment};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -668,4 +668,84 @@ fn branch_target_bl(exe: &Path, va: u64) -> u64 {
     assert_eq!(insn & 0xfc00_0000, 0x9400_0000, "no bl at {va:#x}");
     let offset = ((insn & 0x03ff_ffff) << 6) as i32 >> 4;
     va.wrapping_add_signed(offset as i64)
+}
+
+/// Erratum 843419 sites in OVERLAY members, which share addresses, are
+/// each patched in their own member with their own stub: patches were
+/// found by address, so both were written into the first member and the
+/// second kept its unpatched load. Each member runs on its own (the other's
+/// segment dropped, as an overlay manager leaves it unloaded) and reads its
+/// own site back.
+#[test]
+fn erratum_843419_stubs_stay_in_their_overlay_member() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let member = |name: &str, add: u32| {
+        format!(
+            r#"
+    .section .{name}.a, "ax", %progbits
+    .globl {name}
+{name}:
+    b 1f
+    .org 0xff8
+1:  adrp x1, value
+    ldr x2, [sp]
+{name}_moved:
+    ldr x3, [x1, :lo12:value]
+    add x0, x3, #{add}
+    adr x4, {name}_moved
+    ldr w4, [x4]
+    lsr w4, w4, #26
+    cmp w4, #5
+    mov x5, #1
+    csel x0, x0, x5, eq
+    ret
+"#
+        )
+    };
+    let src = format!(
+        r#"
+    .text
+    .globl _start
+_start:
+    bl o1
+    mov x8, #93
+    svc #0
+{}{}
+    .data
+    .balign 8
+value: .quad 40
+"#,
+        member("o1", 2),
+        member("o2", 4)
+    );
+    let t = A::new();
+    let o = assemble(&t, "ov.s", &src);
+    let script = t.path("ov.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n  .text 0x100000 : { *(.text) }\n  \
+         OVERLAY 0x200000 : AT(0x300000) {\n    .ov1 { *(.o1.a) }\n    .ov2 { *(.o2.a) }\n  }\n  \
+         .data 0x400000 : { *(.data) }\n}\n",
+    )
+    .unwrap();
+    let args = [
+        "--fix-cortex-a53-843419=adrp",
+        "-T",
+        script.to_str().unwrap(),
+    ];
+    let exe = link(&t, "ov", &[&o], &args, None);
+    // `.ov1` computes 40 + 2, `.ov2` 40 + 4.
+    for (loaded, dropped, status) in [(".ov1", ".ov2", 42), (".ov2", ".ov1", 44)] {
+        let image = t.path(&format!("ov{loaded}"));
+        // A copy keeps the executable's mode.
+        std::fs::copy(&exe, &image).unwrap();
+        let bytes = without_segment(&std::fs::read(&exe).unwrap(), dropped);
+        std::fs::write(&image, bytes).unwrap();
+        if let Some(code) = run(&image) {
+            assert_eq!(code, status, "{loaded} alone");
+        }
+    }
 }

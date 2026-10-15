@@ -14,6 +14,10 @@ pub struct Patch {
     pub adr: bool,
     /// What the stub does; 32-bit ARM has several kinds.
     pub kind: PatchKind,
+    /// The index of the output section holding the site and the stub, or
+    /// `u32::MAX` for the code section at their address. OVERLAY members
+    /// share addresses, so a patch in one is found by its section.
+    pub section: u32,
 }
 
 /// The kind of a patch's stub.
