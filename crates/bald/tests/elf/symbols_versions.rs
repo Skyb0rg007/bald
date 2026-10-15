@@ -2441,6 +2441,33 @@ fn an_archive_visit_extracts_every_member_its_walk_reaches_undefined() {
     }
 }
 
+/// A member the walk extracts for another name defines a name before the
+/// member referring to it comes up. `main` needs `a` and `c`; `a`'s member
+/// needs `b`, and `b`'s member, after it, defines `x` too, so the walk
+/// reaches `c`'s member with `x` defined, and GNU ld never extracts the
+/// first member, the first to define `x`: weak, the program sees the
+/// second `x`; strong, nothing collides.
+#[test]
+fn a_name_another_extraction_defined_first_extracts_nothing() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let main = " call a\n call c\n";
+    let a = ".text\n.globl a\na:\n jmp b\n";
+    let c = ".text\n.globl c\nc:\n jmp x\n";
+    let x = |bind: &str, value: u8| format!(".text\n{bind} x\nx:\n mov ${value}, %eax\n ret\n");
+    for bind in [".weak", ".globl"] {
+        let first = x(bind, 1);
+        let b = format!(".text\n.globl b\nb:\n ret\n{}", x(bind, 2));
+        let archives: [(&str, &[&str]); 1] = [("lib0.a", &[&first, a, &b, c])];
+        for count in [0, 300] {
+            let codes = gnu_and_bald_exit_codes(main, &archives, false, count);
+            assert_eq!(codes, (Some(2), Some(2)), "{bind} {count} references");
+        }
+    }
+}
+
 /// A member extracted in the middle of a sweep makes a name undefined that
 /// a member before it and one after it both define: GNU ld's walk goes on
 /// to the later member's map entry before it comes round to the earlier

@@ -42,7 +42,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use bald_input_types::{FileId, GsymMeta, LazySym};
-use bald_resolve_extract_chosen::{Chosen, MemberSymbols, later_provider, provides};
+use bald_resolve_extract_chosen::{Chosen, FirstSweep, MemberSymbols, later_provider, provides};
 use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{LazyTable, MemberIndex, raise_definition_state};
@@ -123,6 +123,7 @@ where
 
     let in_order = chosen.visits.is_some().then(|| lazy.order());
     let late = take_late_references(queue, causes, want_why, in_order);
+    chosen.start_drain(queue.len());
     let mut head = 0usize;
     settle(
         lazy,
@@ -437,7 +438,9 @@ where
         return none;
     };
     let member = member.index();
-    if live[member] || !chosen.admits(lazy.order(), &entry, member) {
+    let admitted = !live[member] && chosen.admits(lazy.order(), &entry, member);
+    chosen.settle_redefined((lazy, members), queue);
+    if !admitted {
         return none;
     }
     live[member] = true;
@@ -455,12 +458,44 @@ where
         );
         // Definitions are raised as the queue goes: still undefined.
         if chosen.take_walk_ahead() {
-            chosen.contest();
+            let (mut sweep, live) = (None, &*live);
+            let mut walks = |entry| {
+                walks_past(
+                    chosen,
+                    (lazy, members),
+                    (queue, &mut sweep),
+                    entry,
+                    member,
+                    live,
+                )
+            };
+            if entries.iter().any(&mut walks) {
+                chosen.contest();
+            }
         }
         queue.extend(entries);
         causes.extend(member_causes);
     }
     Ok(Some(member))
+}
+
+/// Whether GNU ld's walk of the archive map may take a later member than
+/// the pick for `entry`, a reference `member` made that `walks_ahead`.
+fn walks_past<'a, 'link, 'table, M>(
+    chosen: &Chosen,
+    (lazy, members): (&LazyTable, &M),
+    (seen, sweep): (&[QueueEntry<'_>], &mut Option<FirstSweep>),
+    entry: &QueueEntry<'_>,
+    member: usize,
+    live: &[bool],
+) -> bool
+where
+    'link: 'a,
+    'table: 'a,
+    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
+{
+    Chosen::walks_ahead((lazy.order(), members), entry, member, live)
+        && !chosen.defined_before((lazy, members), (seen, sweep), entry, member)
 }
 
 /// Raise every definition state a member contributes.
@@ -602,13 +637,14 @@ where
 {
     let head = range.start;
     let end = range.end;
-    let segment = &queue[range];
+    let (seen, segment) = (&queue[..], &queue[range]);
     let claimed = {
         let live: &[bool] = live;
         on_drain_pool(pool, || {
             claim_segment(segment, live, (chosen, lazy.order()), members)
         })
     };
+    chosen.settle_redefined((lazy, members), seen);
     for &(offset, member) in &claimed {
         live[member] = true;
         on_extract(member, causes.get(head + offset).copied());
@@ -642,10 +678,18 @@ where
         drop_defined_earlier(members, tables, &claimed, &mut found, want_why);
         // What the segment's earlier members define is dropped by now.
         if chosen.take_walk_ahead() {
+            let mut sweep = None;
             let walks = |((entries, _), &(_, member)): (&(Vec<QueueEntry<'_>>, _), _)| {
-                let ahead =
-                    |entry| Chosen::walks_ahead((lazy.order(), members), entry, member, live);
-                entries.iter().any(ahead)
+                entries.iter().any(|entry| {
+                    walks_past(
+                        chosen,
+                        (lazy, members),
+                        (seen, &mut sweep),
+                        entry,
+                        member,
+                        live,
+                    )
+                })
             };
             if found.iter().zip(&claimed).any(walks) {
                 chosen.contest();
