@@ -1723,6 +1723,7 @@ name = "bald-special-output"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-output-stage",
 ]
 

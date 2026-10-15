@@ -219,9 +219,11 @@ impl OutputFile {
         }
     }
 
-    /// The error GNU ld reports for `input`, as the command line named it.
+    /// The error GNU ld reports for `input`, as the command line named it:
+    /// the invocation's fault, wherever the link finds it.
     pub fn error(input: &str) -> anyhow::Error {
-        anyhow::anyhow!("input file '{input}' is the same as output file")
+        let message = format!("input file '{input}' is the same as output file");
+        bald_error::message(bald_error::ErrorKind::InvalidInvocation, message).into_anyhow()
     }
 }
 

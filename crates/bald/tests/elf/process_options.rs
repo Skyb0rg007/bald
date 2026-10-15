@@ -739,6 +739,11 @@ fn inputs_that_are_the_output_file_are_refused() {
             stderr.contains(&format!("input file '{name}' is the same as output file")),
             "{args:?}: {stderr}"
         );
+        // The invocation's fault, though the link finds it opening inputs.
+        assert!(
+            stderr.contains("error[invalid-invocation]"),
+            "{args:?}: {stderr}"
+        );
         assert_eq!(std::fs::read(&object).unwrap(), original, "{args:?}");
     }
     std::fs::hard_link(&object, t.path("peer.o")).unwrap();
