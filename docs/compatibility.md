@@ -1426,6 +1426,9 @@ its address.
   forms, ...), which clang's Darwin driver passes on non-Apple hosts.
   `-sdk_version` sets the SDK version those record (otherwise the minimum);
   as in ld64 it is ignored beside `-platform_version`.
+- `-ld_classic` and `-ld_new`, which pick Xcode 15's linker
+  implementation, are accepted and ignored in an ld64 command line (one
+  with `-arch`), not read as `-l` libraries.
 - `-warn_duplicate_libraries` reports repeated archives and dylib install
   names; `-warn_unused_dylibs` reports explicit dylibs supplying no live
   symbols. `-no_warn_*` disables them. Unchanged links repeat requested

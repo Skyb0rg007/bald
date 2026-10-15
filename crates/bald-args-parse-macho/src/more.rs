@@ -122,6 +122,10 @@ const ALREADY: &[&str] = &[
     "--keep-icf-stabs",
     // A missing thin archive member is an error.
     "--no-warn-thin-archive-missing-members",
+    // Xcode 15's ld picks its classic or new implementation with these;
+    // there is one Bald. (`-ld_classic` is not `-l d_classic`.)
+    "-ld_classic",
+    "-ld_new",
 ];
 
 pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
@@ -135,6 +139,10 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     };
     if let Some((_, why)) = UNSUPPORTED.iter().find(|(option, _)| *option == name) {
         bail!("option {name} is not supported by bald: {why}");
+    }
+    // In a GNU command line these are `-l` libraries.
+    if matches!(arg, "-ld_classic" | "-ld_new") && !state.macho.ld64_syntax {
+        return Ok(false);
     }
     if ALREADY.contains(&arg) {
         return Ok(true);

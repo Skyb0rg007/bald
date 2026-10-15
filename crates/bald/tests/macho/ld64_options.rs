@@ -1987,7 +1987,8 @@ fn old_deployment_targets_get_version_min() {
 }
 
 /// ld64 options bald follows already are accepted: `-bind_at_load`,
-/// `-keep_private_externs`, `-commons <treatment>`; `-alias_list` reads
+/// `-keep_private_externs`, `-commons <treatment>`, and Xcode 15's
+/// `-ld_classic`/`-ld_new` (not `-l` libraries); `-alias_list` reads
 /// `-alias` pairs from a file.
 #[test]
 fn bind_at_load_commons_and_alias_list() {
@@ -2000,6 +2001,8 @@ fn bind_at_load_commons_and_alias_list() {
         &["-bind_at_load"][..],
         &["-keep_private_externs"],
         &["-commons", "ignore_dylibs"],
+        &["-ld_classic"],
+        &["-ld_new"],
     ] {
         let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], option);
         assert!(image == base, "{option:?} changed the output");
