@@ -79,6 +79,11 @@ pub fn emit(
     } = plan;
     let resolve = |r| resolution.resolve(objects, r);
     let data_ids = &data_layout.ids;
+    let (data_bases, segment_addresses, data_end) = data_layout.addresses(objects)?;
+    ensure!(
+        memory64 || data_end <= 1 << 32,
+        "relocatable output data exceeds 4 GiB"
+    );
     let patcher = Patcher {
         objects,
         resolution: &resolution,
@@ -87,6 +92,8 @@ pub fn emit(
         got: &got,
         values: &values,
         code_locations: &code_locations,
+        segment_addresses: &segment_addresses,
+        segment_offsets: &data_layout.offsets,
     };
     let mut out = Output::new();
     let mut p = vec![];
@@ -127,7 +134,9 @@ pub fn emit(
     }
     name(&mut p, "env");
     name(&mut p, "__linear_memory");
-    p.extend([2, if memory64 { 4 } else { 0 }, 0]);
+    // As in clang's objects, the memory holds the data.
+    p.extend([2, if memory64 { 4 } else { 0 }]);
+    uint(&mut p, data_end.div_ceil(65536).try_into()?);
     out.section(2, &p);
     p.clear();
     uint(&mut p, functions.len() as u32);
@@ -161,7 +170,7 @@ pub fn emit(
                 bald_wasm_value_types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?;
             bald_wasm_value_types::write_global(&mut p, ty);
             let (bytes, mut relocs) =
-                patcher.patch(oi, &objects[oi].defined_globals[gi], Some(gi), false)?;
+                patcher.patch(oi, &objects[oi].defined_globals[gi], Some(gi), false, 0)?;
             for r in &mut relocs {
                 r.offset += p.len();
             }
@@ -255,7 +264,7 @@ pub fn emit(
     uint(&mut p, functions.len() as u32);
     let mut rels = vec![];
     for &(oi, ci) in &functions {
-        let (bytes, mut relocs) = patcher.patch(oi, &objects[oi].code[ci], None, false)?;
+        let (bytes, mut relocs) = patcher.patch(oi, &objects[oi].code[ci], None, false, 0)?;
         let (bytes, location) = bald_wasm_segments::segments::rewrite_code(
             &objects[oi],
             ci,
@@ -276,17 +285,23 @@ pub fn emit(
         p.clear();
         uint(&mut p, data_layout.groups.len() as u32);
         let mut rels = vec![];
-        for group in &data_layout.groups {
+        for (group, &base) in data_layout.groups.iter().zip(&data_bases) {
             p.push(u8::from(group.passive));
             if !group.passive {
-                pointer(&mut p, 0, memory64);
+                pointer(&mut p, base, memory64);
             }
             uint(&mut p, group.size.try_into()?);
             let base = p.len();
             p.resize(base + group.size, 0);
             for &(oi, di) in &group.inputs {
                 let start = base + data_layout.offsets[&(oi, di)];
-                let (bytes, mut relocs) = patcher.patch(oi, &objects[oi].data[di], None, false)?;
+                let (bytes, mut relocs) = patcher.patch(
+                    oi,
+                    &objects[oi].data[di],
+                    None,
+                    false,
+                    segment_addresses[&(oi, di)],
+                )?;
                 p[start..start + bytes.len()].copy_from_slice(&bytes);
                 for r in &mut relocs {
                     r.offset += start;
@@ -307,7 +322,7 @@ pub fn emit(
             if custom.chunk.discarded || !opts.keep_custom(&custom.name) {
                 continue;
             }
-            let (bytes, mut relocs) = patcher.patch(oi, &custom.chunk, None, true)?;
+            let (bytes, mut relocs) = patcher.patch(oi, &custom.chunk, None, true, 0)?;
             let slot = *custom_slots.entry(custom.name.as_str()).or_insert_with(|| {
                 customs.push((custom.name.as_str(), vec![], vec![]));
                 customs.len() - 1
