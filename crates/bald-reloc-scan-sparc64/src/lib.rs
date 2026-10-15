@@ -115,7 +115,6 @@ impl RelocScan for Sparc64 {
                 | R_SPARC_TLS_LDM_LO10
                 | R_SPARC_TLS_LDM_ADD
                 | R_SPARC_TLS_LDM_CALL
-                | R_SPARC_TLS_LDO_HIX22
                 | R_SPARC_TLS_LDO_LOX10
                 | R_SPARC_TLS_LDO_ADD
                 | R_SPARC_TLS_IE_LO10
@@ -211,6 +210,11 @@ impl RelocScan for Sparc64 {
             // Initial-exec: the TP offset from a GOT slot the loader
             // fills for a thread-local it places.
             R_SPARC_TLS_IE_HI22 => out.tp_offset(s),
+            // A local-dynamic variable's offset in its module's block (its
+            // sequence's first relocation answers for the rest). A library
+            // may name an import, as GNU ld lets it; an executable may not.
+            R_SPARC_TLS_LDO_HIX22 if !shared => s.module_tls_offset(|| rtype_name(rtype))?,
+            R_SPARC_TLS_LDO_HIX22 => {}
             R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 if shared => {
                 return Err(pic_error(
                     rtype_name,

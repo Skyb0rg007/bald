@@ -664,3 +664,42 @@ fn non_pic_personality_pointers_reach_imported_routines() {
     ]);
     t.expect("unwind", "cleanup 7\nend of stack\n");
 }
+
+/// Local-dynamic code reaches a variable at its offset in this module's TLS
+/// block (`R_SPARC_TLS_LDO_HIX22`), which a thread-local another module
+/// defines does not have: GNU ld refuses such an executable ("unresolvable
+/// R_SPARC_TLS_LDO_HIX22 relocation"), where bald linked it. A library may
+/// name an import, and the same object links once the variable is the
+/// module's own.
+#[test]
+fn local_dynamic_offset_of_another_modules_thread_local_is_refused() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("def.c", "__thread int c = 100;\n");
+    t.write(
+        "ld.c",
+        "extern __thread int c;\nint get(void) { return c; }\n",
+    );
+    t.cc(&["-O2", "-fPIC", "-c", "def.c", "-o", "def.o"]);
+    t.cc(&[
+        "-O2",
+        "-fPIC",
+        "-ftls-model=local-dynamic",
+        "-c",
+        "ld.c",
+        "-o",
+        "ld.o",
+    ]);
+    t.bald_ok(&["-shared", "def.o", "-o", "libdef.so"]);
+    // A library may name an import, as GNU ld lets it.
+    t.bald_ok(&["-shared", "ld.o", "-o", "libld.so"]);
+    let refused = t.bald(&["-e", "get", "ld.o", "libdef.so", "-o", "exe"]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success()
+            && stderr.contains("unresolvable R_SPARC_TLS_LDO_HIX22 relocation against symbol `c`"),
+        "{stderr}"
+    );
+    t.bald_ok(&["-shared", "ld.o", "def.o", "-o", "libboth.so"]);
+}
