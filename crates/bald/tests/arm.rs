@@ -1142,6 +1142,16 @@ foo:
     expected.push("00020011 8 FUNC GLOBAL DEFAULT ABS baz".into());
     expected.sort();
     assert_eq!(implib_symbols(&t, "new.o"), expected);
+    // Entry functions an extracted archive member defines get veneers too,
+    // as in GNU ld: `-e plain` pulls the member in.
+    t.tool("ar", &["rcs", "libs.a", "s.o"]);
+    assert!(
+        link(&["--out-implib=ar.lib", "libs.a", "-o", "ar"])
+            .status
+            .success()
+    );
+    assert_eq!(t.symbol("ar", "foo"), Some(0x20001));
+    assert_eq!(implib_symbols(&t, "ar.lib"), implib_symbols(&t, "lib.o"));
     let moved = t.bald(&[
         "--no-fork",
         "--cmse-implib",

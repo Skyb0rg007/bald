@@ -2448,7 +2448,8 @@ including for `-r` and `--emit-relocs`.
   `--cmse-implib --out-implib=FILE` writes the import library of absolute
   veneer symbols (from the layout, so `-s` does not empty it); `--in-implib=FILE` keeps an earlier library's veneer
   addresses, adds new veneers after them, and refuses a moved
-  `.gnu.sgstubs`. Entry functions defined in archive members get no veneer.
+  `.gnu.sgstubs`. Entry functions of extracted archive members get veneers too,
+  as in GNU ld.
 - **Mapping symbols.** Input mapping symbols are kept. Erratum stubs get
   their own, as GNU ld's veneers do: `$a` for VFP11 veneers and
   `--fix-v4bx-interworking` glue, `$t` for STM32L4xx veneers and Cortex-A8

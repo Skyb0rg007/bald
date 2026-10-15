@@ -298,21 +298,22 @@ pub fn import_library(veneers: &[Veneer<'_>], flags: u32) -> Vec<u8> {
     elf::symbols_only(&symbols, flags)
 }
 
-/// Append the generated veneer object to a final link's `raw` inputs when
-/// its ARM objects define entry functions. Archive members are not
-/// scanned: an entry function's object must be on the command line.
+/// Append the generated veneer object to a final link's loaded `files`
+/// when its ARM objects define entry functions, and say whether it did.
+/// Called once archive members are selected, so an entry function an
+/// extracted member defines gets its veneer, as GNU ld's `cmse_scan` walks
+/// every loaded input: the veneer object only defines local symbols and
+/// refers to definitions already loaded, so it extracts nothing itself.
 pub fn append<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     in_implib: Option<&std::path::Path>,
-    raw: &mut Vec<bald_input_types::RawInput<'link>>,
-) -> Result<()> {
+    files: &mut Vec<&'link ObjectFile<'link>>,
+) -> Result<bool> {
     const EM_ARM: u16 = 40;
-    let objects: Vec<&ObjectFile<'link>> = raw
+    let objects: Vec<&ObjectFile<'link>> = files
         .iter()
-        .filter_map(|unit| match unit {
-            bald_input_types::RawInput::Object(obj) if obj.e_machine == EM_ARM => Some(*obj),
-            _ => None,
-        })
+        .copied()
+        .filter(|obj| obj.e_machine == EM_ARM)
         .collect();
     let entries = entries(&objects)?;
     let previous = match in_implib {
@@ -325,7 +326,7 @@ pub fn append<'link>(
         None => Vec::new(),
     };
     if entries.is_empty() && previous.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let plan = plan(&entries, &previous)?;
     for name in &plan.disappeared {
@@ -335,10 +336,12 @@ pub fn append<'link>(
         );
     }
     let object = storage.retain(veneer_object(&plan)).as_slice();
-    raw.push(bald_input_types::RawInput::Object(
-        bald_input_parse::parse_object(storage, OBJECT_NAME, object)?,
-    ));
-    Ok(())
+    files.push(bald_input_parse::parse_object(
+        storage,
+        OBJECT_NAME,
+        object,
+    )?);
+    Ok(true)
 }
 
 /// After the link: check the start address an earlier import library

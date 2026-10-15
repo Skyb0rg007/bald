@@ -123,14 +123,6 @@ pub fn prepare_link_expanded<'link>(
         input_cache::veto_null(input_context.cache_recorder());
     }
     timer.phase("lto");
-    let mut raw = raw;
-    if !args.elf.output_kind.is_relocatable() {
-        bald_arm_cmse::append(
-            input_context.storage(),
-            args.elf.linking.in_implib.as_deref(),
-            &mut raw,
-        )?;
-    }
     let archive_options = bald_elf_archive_prepare::PreparationOptions {
         pipelines: bald_elf_archive_prepare::PipelineOptions {
             merge: !args.elf.output_kind.is_relocatable(),
@@ -184,7 +176,7 @@ pub fn prepare_link_expanded<'link>(
             lto,
             layout_prepopulate,
         )?;
-        return Ok(PreparedLink { needed, ..prepared });
+        return secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared });
     }
     let loaded = input_materialize::materialize_raw(input_context.storage(), raw)?;
     timer.phase("parse");
@@ -200,7 +192,35 @@ pub fn prepare_link_expanded<'link>(
         excluded_lto_symbols,
         layout_prepopulate,
     )?;
-    Ok(PreparedLink { needed, ..prepared })
+    secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
+}
+
+/// Add the CMSE veneer object once archive members are selected, so the
+/// entry functions extracted members define get veneers too. The object
+/// was never an input unit: the parse pipelines, indexed by unit, drop to
+/// their ordinary paths, and it sorts after every input.
+fn secure_gateway_veneers<'link>(
+    input_context: &InputContext<'link>,
+    args: &LinkArgs<'_, '_>,
+    mut prepared: PreparedLink<'link>,
+) -> Result<PreparedLink<'link>> {
+    if args.elf.output_kind.is_relocatable()
+        || !bald_arm_cmse::append(
+            input_context.storage(),
+            args.elf.linking.in_implib.as_deref(),
+            &mut prepared.files,
+        )?
+    {
+        return Ok(prepared);
+    }
+    let position = (prepared.file_indices.iter())
+        .chain(&prepared.dso_indices)
+        .max()
+        .map_or(0, |last| last + 1);
+    prepared.file_indices.push(position);
+    prepared.merge_pipeline = None;
+    prepared.gc_pipeline = None;
+    Ok(prepared)
 }
 
 /// Refuse LLVM bitcode compiled for another target before the plugin
