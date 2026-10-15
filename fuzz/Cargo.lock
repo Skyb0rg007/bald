@@ -603,6 +603,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-types",
  "bald-pe-definition",
+ "bald-pe-export-request",
  "bald-pe-pdb",
  "bald-pe-write-plan",
  "bald-response",
@@ -1445,6 +1446,16 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-error",
+]
+
+[[package]]
+name = "bald-pe-export-request"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-error",
+ "bald-pe-write-types",
 ]
 
 [[package]]

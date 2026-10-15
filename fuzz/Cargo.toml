@@ -43,6 +43,7 @@ bald-macho-types = { path = "../crates/bald-macho-types" }
 bald-macho-fat = { path = "../crates/bald-macho-fat" }
 bald-macho-input = { path = "../crates/bald-macho-input" }
 bald-pe-definition = { path = "../crates/bald-pe-definition" }
+bald-pe-export-request = { path = "../crates/bald-pe-export-request" }
 bald-pe-pdb = { path = "../crates/bald-pe-pdb" }
 bald-pe-write-plan = { path = "../crates/bald-pe-write-plan" }
 bald-response = { path = "../crates/bald-response", features = ["fuzzing"] }

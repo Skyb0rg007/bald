@@ -13,7 +13,7 @@ fn quoted(out: &mut String, value: &str) -> bool {
 }
 
 fn export_signature(
-    export: &bald_pe_write_plan::ExportRequest,
+    export: &bald_pe_export_request::ExportRequest,
 ) -> (&str, &str, bool, Option<u16>, bool, bool, bool) {
     (
         &export.name,
@@ -59,7 +59,7 @@ fn check_round_trip(definition: &bald_pe_definition::ModuleDefinition) {
 
     let mut expected = Vec::new();
     for value in &definition.exports {
-        let export = bald_pe_write_plan::parse_export(value.as_bytes(), "fuzz.def").unwrap();
+        let export = bald_pe_export_request::parse_export(value.as_bytes(), "fuzz.def").unwrap();
         canonical.push_str("  ");
         if !quoted(&mut canonical, &export.name) {
             return;
@@ -96,7 +96,7 @@ fn check_round_trip(definition: &bald_pe_definition::ModuleDefinition) {
     assert_eq!(reparsed.image_version, definition.image_version);
     assert_eq!(reparsed.exports.len(), expected.len());
     for (value, expected) in reparsed.exports.iter().zip(&expected) {
-        let actual = bald_pe_write_plan::parse_export(value.as_bytes(), "roundtrip.def").unwrap();
+        let actual = bald_pe_export_request::parse_export(value.as_bytes(), "roundtrip.def").unwrap();
         assert_eq!(export_signature(&actual), export_signature(expected));
     }
 }
@@ -104,7 +104,7 @@ fn check_round_trip(definition: &bald_pe_definition::ModuleDefinition) {
 fuzz_target!(|data: &[u8]| {
     // Exercise the command-line and .drectve grammar independently, including
     // non-UTF-8 symbol names.
-    let _ = bald_pe_write_plan::parse_export(data, "fuzz directive");
+    let _ = bald_pe_export_request::parse_export(data, "fuzz directive");
 
     // A successfully parsed module definition promises to translate every
     // export into the shared /EXPORT: grammar. Keep that boundary executable:
@@ -112,7 +112,7 @@ fuzz_target!(|data: &[u8]| {
     // a valid .def parse into a later, context-losing link failure.
     if let Ok(definition) = bald_pe_definition::parse_module_definition("fuzz.def", data, false) {
         for export in &definition.exports {
-            bald_pe_write_plan::parse_export(export.as_bytes(), "fuzz.def")
+            bald_pe_export_request::parse_export(export.as_bytes(), "fuzz.def")
                 .expect("module-definition exports must use the shared export grammar");
         }
         check_round_trip(&definition);
