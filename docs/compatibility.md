@@ -2239,7 +2239,8 @@ and data exports, rebasing).
   lld-link. Changed modules and dependents recompile. A GNU-style (MinGW)
   PE link takes ld.lld's spellings of these as ld.lld's MinGW driver
   passes them to lld-link: `--thinlto-cache-dir=`,
-  `--thinlto-cache-policy=`, `--thinlto-jobs=` and clang's
+  `--thinlto-cache-policy=`, `--thinlto-jobs=`, `--lto-CGO<n>` (the
+  code-generation level, which ELF links refuse) and clang's
   `-plugin-opt=O<n>`, `-plugin-opt=mcpu=`, `-plugin-opt=jobs=` and
   `-plugin-opt=-<llvm option>`.
 - Mixed full-LTO/ThinLTO inputs use separate pipelines with coordinated

@@ -9,7 +9,28 @@ pub fn handle<'a>(
     arg: &str,
     argv: &mut impl Iterator<Item = &'a str>,
     state: &mut ParseState<'_>,
+    pe_gnu: bool,
 ) -> Result<bool> {
+    // In a PE emulation ld.lld's `--lto-CGO<n>` is lld-link's
+    // `/opt:lldltocgo=<n>`, the code-generation level; ELF's LLVMgold has
+    // no such setting, and refuses it below.
+    if pe_gnu
+        && let Some(level) = arg
+            .strip_prefix("--lto-CGO")
+            .or_else(|| arg.strip_prefix("-lto-CGO"))
+    {
+        let level = if level.is_empty() {
+            bald_args_values::required_value(argv, arg)?
+        } else {
+            level.strip_prefix('=').unwrap_or(level)
+        };
+        ensure!(
+            matches!(level, "0" | "1" | "2" | "3"),
+            "{arg}: invalid codegen optimization level: {level}"
+        );
+        state.pe.lto_tuning.codegen_level = level.parse().ok();
+        return Ok(true);
+    }
     let worker = if arg == "--lto-adapter" {
         Some(bald_args_values::required_value(argv, arg)?)
     } else {

@@ -888,3 +888,48 @@ fn bitcode_only_lld_link_links_infer_the_machine() {
         );
     }
 }
+
+/// ld.lld's `--lto-CGO<n>`, which its MinGW driver passes to lld-link as
+/// `/opt:lldltocgo=<n>`: a GNU-style PE link sets the code-generation level.
+#[test]
+fn mingw_links_take_lto_cgo() {
+    let Some(library) = library() else {
+        return;
+    };
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "code.c",
+        "volatile int seed = 100;\n\
+         __declspec(noinline) int square(int x){ return x * x + (x >> 2); }\n\
+         __declspec(noinline) int work(int n){ int s = 0; for (int i = 0; i < n; i++) s += square(i) ^ (s >> 3); return s; }\n\
+         int entry(void){ return work(seed) & 0x7f; }\n",
+        &["-flto", "-O2"],
+    );
+    let link = |options: &[&str]| {
+        let image = t.path("app.exe");
+        run(Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "i386pep", "-e", "entry", "--lto-library"])
+            .arg(&library)
+            .arg("-o")
+            .arg(&image)
+            .arg(&object)
+            .args(options)
+            .env("BALD_CACHE", "0"));
+        pe_section_bytes(&image, b".text")
+    };
+    let default = link(&[]);
+    assert_ne!(link(&["--lto-CGO0"]), default);
+    assert_eq!(link(&["--lto-CGO2"]), default);
+    let error = run_err(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "i386pep", "-e", "entry", "-o"])
+            .arg(t.path("bad.exe"))
+            .arg(&object)
+            .arg("--lto-CGO4"),
+    );
+    assert!(
+        error.contains("invalid codegen optimization level: 4"),
+        "{error}"
+    );
+}

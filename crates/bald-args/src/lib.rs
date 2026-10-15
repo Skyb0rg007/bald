@@ -123,7 +123,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             diagnostics.set_demangle(on);
             continue;
         }
-        if bald_args_lto::handle(arg, argv, &mut state)? {
+        if bald_args_lto::handle(arg, argv, &mut state, pe_gnu)? {
             state.pe.lld_link |= arg.starts_with('/');
             continue;
         }
