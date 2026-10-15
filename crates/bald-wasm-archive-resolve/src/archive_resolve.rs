@@ -296,6 +296,10 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 lto.extend_needed(&mut names, &mut needed, !incremental_needed)?;
                 if !incremental_needed {
                     wrap::needed(&wraps.wrapped, &mut names, &mut needed);
+                    // Selected bitcode can define what wrapping references,
+                    // as it can any other name above; another member must
+                    // not be selected for it.
+                    needed.retain(|&n| !lto.has_extraction_definition(n));
                 }
                 needed.retain(|&n| unresolved(n, &names));
                 queue.rebuild(&extraction, &needed);

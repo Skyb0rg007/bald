@@ -3082,6 +3082,23 @@ helper:
                     self.compare([partial,late],['--export=result','--export=indirect','--export=later'],
                         '[e.result(),e.indirect(),e.later()]',[42,42,2])
 
+    def test_wrapper_defined_in_selected_bitcode_extracts_no_other_member(self):
+        # Once a bitcode member defines the wrapper, a second member that
+        # also defines it is not selected (Bald used to select it, find
+        # wasm-ld never extracts it, return it and select it again forever).
+        original = self.obj('wrap_twice_original', 'int value(void){return 1;}', '-flto')
+        caller = self.obj('wrap_twice_caller', 'int value(void); int result(void){return value();}')
+        wrappers = [self.obj(f'wrap_twice_{n}', f'int __real_value(void); int __wrap_value(void){{return __real_value()+{n};}}', '-flto')
+                    for n in (10, 20)]
+        archive = self.dir/'wrap_twice.a'
+        run(AR, 'rcs', archive, original, *wrappers)
+        for linker in (BINARY, LLD):
+            out = self.dir/'wrap_twice.wasm'
+            extra = shlex.split(os.environ.get('BALD_WASM_ARGS', '')) if linker == BINARY else []
+            subprocess.run([linker, *extra, '--no-entry', '--wrap=value', '--export=result', caller, archive, '-o', out],
+                           check=True, capture_output=True, timeout=60)
+            self.assertEqual(self.execute(out, 'e.result()'), 11, linker)
+
     def test_lto_wrap_preserves_unrelated_optimization(self):
         for mode in ['full', 'thin']:
             flags = ['-flto='+mode]
