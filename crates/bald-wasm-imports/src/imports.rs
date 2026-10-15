@@ -117,19 +117,28 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 .collect::<hashbrown::HashSet<_>>()
         })
     };
-    // As in wasm-ld, one strong reference makes a missing function strong.
-    let strong_functions = std::cell::OnceCell::new();
-    let strongly_referenced = |name: &str| {
-        strong_functions
-            .get_or_init(|| {
-                symbols
-                    .iter()
-                    .map(|r| &objects[r.0].symbols[r.1])
-                    .filter(|s| s.kind == 0 && s.undefined() && !s.weak())
-                    .map(|s| s.name)
-                    .collect::<HashSet<_>>()
-            })
-            .contains(name)
+    // As in wasm-ld, one strong reference in any input makes a missing
+    // symbol strong, even when garbage collection drops the code that makes
+    // it. Built on first use: most links have no weak reference to ask about.
+    let strong_names = std::cell::OnceCell::new();
+    let weak = |s: &Symbol| {
+        s.weak()
+            && !strong_names
+                .get_or_init(|| {
+                    let weakly_referenced: HashSet<&str> = (symbols.iter())
+                        .map(|r| &objects[r.0].symbols[r.1])
+                        .filter(|s| s.undefined() && s.weak())
+                        .map(|s| s.name)
+                        .collect();
+                    (objects.iter().zip(&active))
+                        .filter(|(_, active)| **active)
+                        .flat_map(|(o, _)| &o.symbols)
+                        .filter(|s| s.undefined() && !s.weak() && !s.local())
+                        .filter(|s| weakly_referenced.contains(s.name))
+                        .map(|s| s.name)
+                        .collect::<HashSet<_>>()
+                })
+                .contains(s.name)
     };
     let mut address_only = hashbrown::HashSet::new();
     let mut values = crate::values::SymbolValues::for_sorted_keys(objects.len(), &symbols);
@@ -189,7 +198,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let report_dynamic = opts.pic() && !opts.import_dynamic && !opts.ignore_undefined;
     let mut dynamic_unresolved = Vec::new();
     let mut check_dynamic = |symbol: &Symbol<'a>, object: &Object, allowed: bool| {
-        if report_dynamic && !allowed && !symbol.weak() {
+        if report_dynamic && !allowed && !weak(symbol) {
             dynamic_unresolved.push((
                 symbol.name,
                 format!(
@@ -203,7 +212,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let warn_unresolved = opts.warn_unresolved && !opts.ignore_undefined && !dynamic;
     let mut warned = BTreeSet::new();
     let mut warn = |symbol: &Symbol, object: &Object| {
-        if warn_unresolved && !symbol.weak() && warned.insert(symbol.name.to_owned()) {
+        if warn_unresolved && !weak(symbol) && warned.insert(symbol.name.to_owned()) {
             diagnostics.warn(format_args!(
                 "undefined symbol: {} (in {})",
                 symbol.name,
@@ -354,7 +363,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             // Like wasm-ld, a dynamic link leaves weak undefined data for the
             // loader to supply rather than fixing its address at zero.
             (1, _)
-                if (s.weak() && !dynamic)
+                if (weak(s) && !dynamic)
                     || (!dynamic
                         && (opts.ignore_undefined
                             || warn_unresolved
@@ -389,7 +398,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             // from. PIC links import ignored functions instead of stubbing
             // them, so the dynamic loader can still supply them.
             (0, _)
-                if (s.weak() && !opts.pic() && !strongly_referenced(s.name))
+                if (weak(s) && !opts.pic())
                     || (((opts.ignore_undefined && !dynamic) || warn_unresolved)
                         && !opts.allow_undefined
                         && !opts.allowed_undefined.contains(s.name)
@@ -398,7 +407,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             {
                 warn(s, o);
                 let ty = type_maps[r.0][o.imports[s.index as usize].ty as usize];
-                weak_functions.push((*r, ty));
+                weak_functions.push((*r, ty, weak(s)));
             }
             (0, _)
                 if dynamic
@@ -417,7 +426,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         || s.flags & 0x40 != 0,
                 );
                 ensure!(
-                    !s.weak() || opts.pic() || strongly_referenced(s.name),
+                    !weak(s) || opts.pic(),
                     "undefined weak function {} is unsupported",
                     s.name
                 );

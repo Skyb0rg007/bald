@@ -4888,6 +4888,26 @@ value:
                 self.compare(inputs, ['--export=pa','--export=pb','--export=pd','--export=ca', *policy],
                              '[e.pa(),e.pb(),e.pd(),e.ca()]', [1,1,1,42], '{env:{x:()=>42}}')
 
+    def test_dead_strong_reference_makes_symbol_strong(self):
+        # wasm-ld makes a missing symbol strong when any input refers to it
+        # strongly, even from code that garbage collection then drops.
+        weak = self.obj('dead_strong_weak', '__attribute__((weak)) int f(void); long pa(void){return (long)&f;} int ca(void){return &f ? f() : -1;}')
+        dead = self.obj('dead_strong_dead', 'int f(void); int deadfn(void){return f();} int live(void){return 5;}')
+        expression = '[e.pa(),(()=>{try{return e.ca()}catch(x){return x instanceof WebAssembly.RuntimeError?"trap":String(x)}})()]'
+        for policy in ('--allow-undefined', '--import-undefined', '--unresolved-symbols=ignore-all'):
+            for inputs in ([weak, dead], [dead, weak]):
+                results = {linker: self.execute(self.link(inputs, '--export=pa', '--export=ca', '--export=live', policy, linker=linker), expression, '{env:{f:()=>7}}')
+                           for linker in (BINARY, LLD)}
+                self.assertEqual(results[BINARY], results[LLD], (policy, inputs))
+                self.assertGreater(results[BINARY][0], 0, (policy, inputs))
+        # Weak undefined data turns strong too, so it is reported.
+        weak_data = self.obj('dead_strong_weak_data', 'extern int d __attribute__((weak)); long pd(void){return (long)&d;}')
+        dead_data = self.obj('dead_strong_dead_data', 'extern int d; int deadd(void){return d;} int live(void){return 5;}')
+        for linker in (BINARY, LLD):
+            result = run(linker, '--no-entry', '--export=pd', '--export=live', weak_data, dead_data, '-o', self.dir/'dead_strong.wasm', ok=False)
+            self.assertNotEqual(result.returncode, 0, linker)
+            self.assertIn('undefined symbol: d', result.stderr, linker)
+
     def test_import_undefined_covers_only_functions(self):
         # Like wasm-ld, --import-undefined turns only undefined functions into
         # imports; globals, tables and tags still follow the unresolved policy.

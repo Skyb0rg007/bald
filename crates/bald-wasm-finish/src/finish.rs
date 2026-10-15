@@ -163,7 +163,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             // signature).
             for (index, stub) in weak_functions.iter().enumerate() {
                 let symbol = &objects[stub.symbol.0].symbols[stub.symbol.1];
-                names[weak_start as usize + index] = Some(if symbol.weak() {
+                names[weak_start as usize + index] = Some(if stub.weak {
                     format!("undefined_weak:{}", symbol.name).into()
                 } else {
                     Cow::Borrowed("undefined_stub")

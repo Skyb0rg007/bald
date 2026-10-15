@@ -86,7 +86,8 @@ Undefined globals, tables and tags are imported under `--allow-undefined`,
 `--warn-unresolved-symbols` reports unresolved function and data symbols but
 still links them as trapping calls and, as `ignore-all` does, function
 addresses that are table slots of the trap stub and zero data addresses. As
-in wasm-ld, one strong reference makes the symbol strong; a weak undefined
+in wasm-ld, one strong reference in any input makes the symbol strong, even
+from code that garbage collection drops; a weak undefined
 function's address is null, and so is a strong one's when the first live
 relocation against it in wasm-ld's scan order (each input's code, then its
 data) is not one that takes its address.
