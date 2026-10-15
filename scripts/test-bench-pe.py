@@ -17,7 +17,26 @@ sys.modules[SPEC.name] = BENCH_PE
 SPEC.loader.exec_module(BENCH_PE)
 
 
+def check_lld_link_default() -> None:
+    calls = []
+    original = BENCH_PE.reference_lld
+    BENCH_PE.reference_lld = lambda flavor: calls.append(flavor) or "/ref/lld-link"
+    try:
+        assert BENCH_PE.lld_link(None) == Path("/ref/lld-link")
+        assert calls == ["lld-link"]
+        with tempfile.TemporaryDirectory() as tmp:
+            explicit = Path(tmp) / "lld-link.exe"
+            explicit.write_bytes(b"")
+            assert BENCH_PE.lld_link(explicit) == explicit
+        assert calls == ["lld-link"]
+    finally:
+        BENCH_PE.reference_lld = original
+    parsed = BENCH_PE.parser().parse_args(["--candidate", "b.exe", "--lld-link", "x.exe"])
+    assert parsed.lld_link == Path("x.exe")
+
+
 def main() -> None:
+    check_lld_link_default()
     assert len(BENCH_PE.comparison_limitations(False)) == 1
     assert "Full-debug application equivalence has not yet been validated" in " ".join(BENCH_PE.comparison_limitations(True))
     root = Path("C:/bench")

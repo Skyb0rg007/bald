@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_input_cache_io::output_digest::OutputDigests;
 use bald_wasm_features::features;
 use bald_wasm_options::Options;
 use bald_wasm_output::output::Linked;
@@ -20,7 +21,7 @@ pub fn link(
     opts: &Options,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     argv: &[&str],
-    publish: impl FnOnce(Linked) -> Result<()>,
+    publish: impl FnOnce(Linked, Option<&OutputDigests>) -> Result<()>,
 ) -> Result<()> {
     let storage = bald_input_storage::LinkStorage::new();
     // Reuse the workers' compact first block on the calling thread too. Tiny
@@ -64,7 +65,8 @@ pub fn link(
         })
         .and_then(|mut linked| {
             let placed = linked.placed.take();
-            publish(linked).map(|()| placed)
+            let digests = bald_input_cache_state::output_digests(cache.commit().read());
+            publish(linked, digests).map(|()| placed)
         });
     let result = result.map(|placed| {
         timer.phase("wasm-write");
@@ -99,6 +101,7 @@ pub fn link(
             env!("CARGO_PKG_VERSION"),
             &transaction,
             None,
+            false,
             |path, error| {
                 diagnostics.warn(format_args!("cannot reproduce {}: {error}", path.display()))
             },
@@ -155,6 +158,7 @@ fn link_impl<'a>(
         mut roots,
         shared_definitions,
         variants,
+        wrapped,
     }) = bald_wasm_archive_resolve::archive_resolve::run(
         bald_wasm_archive_resolve::archive_resolve::ResolvedInputs {
             archive_pool,
@@ -181,12 +185,7 @@ fn link_impl<'a>(
         opts
     } else {
         effective_opts = opts.clone();
-        effective_opts.wrap.retain(|name| {
-            objects
-                .iter()
-                .enumerate()
-                .any(|(i, o)| active[i] && o.symbols.iter().any(|s| !s.local() && s.name == *name))
-        });
+        effective_opts.wrap.retain(|name| wrapped.contains(name));
         &effective_opts
     };
     reports::extracted(opts, &extraction_rows)?;
@@ -335,7 +334,7 @@ fn link_impl<'a>(
         &active,
         want_ctors || !constructors.is_empty(),
         &(weak_functions.iter())
-            .map(|&(r, _)| objects[r.0].symbols[r.1].name)
+            .map(|stub| objects[stub.symbol.0].symbols[stub.symbol.1].name)
             .collect(),
         |name| synthetic_global_ids.contains_key(name) || defs.contains_key(name),
         &collected_tls,

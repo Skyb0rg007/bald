@@ -14,7 +14,7 @@ use bald_layout_assign_symbols::{PrefetchStage, section_sym_value};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_section};
 use bald_layout_types::{CopyRelocation, GotTarget};
 use bald_parallel_write::prefetch_read;
-use bald_resolve_types::{Definition, Global, Resolution};
+use bald_resolve_types::{Definition, Global, Resolution, ScriptSection};
 
 /// Where a label inside an input .eh_frame landed in the rebuilt .eh_frame:
 /// the first record at or after `offset` in that section or, past its last
@@ -301,7 +301,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .unwrap_or((0, 0))
     }
 
-    fn section_of_value(&self, value: u64) -> Option<u32> {
+    pub fn section_of_value(&self, value: u64) -> Option<u32> {
         let at = self.by_addr.partition_point(|&(addr, _, _)| addr <= value);
         let below = &self.by_addr[..at];
         // Inside one, first. Then the one that ENDS here — `_end` is the
@@ -772,6 +772,64 @@ pub fn filter_global_records(
                     *record = None;
                 }
             }
+        }
+    }
+}
+
+/// Give the `.symtab` records of script assignments outside SECTIONS the
+/// type and section the reference linker gives them (see
+/// `Resolution::script_symbols`); .dynsym reads the same table.
+pub fn script_symbol_records(
+    records: &mut GlobalRecords<'_>,
+    resolution: &Resolution<'_>,
+    context: &GlobalResolveContext<'_, '_>,
+) {
+    for symbol in &resolution.script_symbols {
+        let record = match records {
+            GlobalRecords::General(records) => records
+                .get_mut(symbol.global.index())
+                .and_then(Option::as_mut)
+                .map(|record| &mut record.symbol),
+            GlobalRecords::Fast(records) => records
+                .get_mut(symbol.global.index())
+                .and_then(Option::as_mut)
+                .map(|record| &mut record.symbol),
+        };
+        let Some(record) = record.filter(|record| record.st_shndx != SHN_UNDEF) else {
+            continue;
+        };
+        record.st_info = (record.st_info & 0xf0) | symbol.sym_type;
+        match symbol.section {
+            ScriptSection::Evaluated => {}
+            // `st_name` carries the extended section index until the
+            // records are written (see `symbol_section`).
+            ScriptSection::Absolute => (record.st_shndx, record.st_name) = (SHN_ABS, 0),
+            ScriptSection::RelativeTo(global) => {
+                let value = resolution.globals[global.index()].value.resolved_value();
+                if let Some(shndx) = context.section_of_value(value) {
+                    (record.st_shndx, record.st_name) = symbol_section(shndx);
+                }
+            }
+        }
+    }
+}
+
+/// A `--defsym` alias is a symbol of its own, of size 0 in `.symtab` as in
+/// ld.bfd and lld, rather than its target's size.
+pub fn zero_alias_sizes(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
+    for alias in aliases {
+        let symbol = match records {
+            GlobalRecords::General(records) => records
+                .get_mut(alias.index())
+                .and_then(Option::as_mut)
+                .map(|record| &mut record.symbol),
+            GlobalRecords::Fast(records) => records
+                .get_mut(alias.index())
+                .and_then(Option::as_mut)
+                .map(|record| &mut record.symbol),
+        };
+        if let Some(symbol) = symbol {
+            symbol.st_size = 0;
         }
     }
 }

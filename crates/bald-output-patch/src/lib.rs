@@ -455,12 +455,12 @@ fn write_headers(
 /// window bytes a full relink would produce are exactly the ones already
 /// there. A content-hash build-id is then recomputed over the whole file
 /// with the descriptor zeroed, replicating the full link's hash-then-write
-/// order.
+/// order. Returns the byte ranges it rewrote.
 pub fn patch_output(
     path: &std::path::Path,
     plan: &bald_input_cache_patch::PatchPlan,
     output_transaction: &bald_output_io::OutputTransaction,
-) -> Result<()> {
+) -> Result<Vec<std::ops::Range<usize>>> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -493,6 +493,7 @@ pub fn patch_output(
         }
     };
     let (operations, build_id_range) = validated.into_parts();
+    let mut dirty = Vec::with_capacity(operations.len() * 2 + 1);
     for operation in &operations {
         match operation {
             ValidatedPatchOperation::Window(patch) => {
@@ -506,21 +507,27 @@ pub fn patch_output(
                     map[range.as_range()].copy_from_slice(&bytes);
                 }
                 refill(&mut map, patch.output().end(), patch.slot().end());
+                dirty.extend([patch.output().as_range(), patch.slot().as_range()]);
             }
             ValidatedPatchOperation::Gaps(patch) => {
                 for copy in patch.copies() {
                     map[copy.output().as_range()].copy_from_slice(copy.input());
+                    dirty.push(copy.output().as_range());
                 }
                 refill(&mut map, patch.output().end(), patch.slot().end());
+                dirty.extend([patch.output().as_range(), patch.slot().as_range()]);
             }
             ValidatedPatchOperation::FieldWrite(write) => {
                 apply_validated_write(&mut map, write);
+                dirty.push(write.output().as_range());
             }
             ValidatedPatchOperation::Resize(patch) => {
                 map[patch.output().as_range()].copy_from_slice(patch.input());
                 refill(&mut map, patch.output().end(), patch.slot().end());
+                dirty.extend([patch.output().as_range(), patch.slot().as_range()]);
                 for write in patch.writes() {
                     apply_validated_write(&mut map, write);
+                    dirty.push(write.output().as_range());
                 }
             }
         }
@@ -529,6 +536,7 @@ pub fn patch_output(
         map[range.as_range()].fill(0);
         let digest = build_id_bytes(&map, range.len());
         map[range.as_range()].copy_from_slice(&digest);
+        dirty.push(range.as_range());
     }
     // No flush: the page cache is coherent for any subsequent reader and
     // the kernel writes dirty pages back on its own — the same policy as
@@ -543,7 +551,7 @@ pub fn patch_output(
                 path.display()
             )
         })?;
-    Ok(())
+    Ok(dirty)
 }
 
 #[inline]

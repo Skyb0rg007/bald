@@ -3,6 +3,7 @@
 use anyhow::Result;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_error::{ErrorKind, ResultExt as _};
+use bald_input_cache_io::output_digest::{OutputDigests, needed};
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SymbolSlot;
 use bald_input_storage::LinkStorage;
@@ -14,7 +15,8 @@ use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_build::DebugBlob;
 use bald_output_digest::{
-    DIGEST_CHUNK, DigestPartial, digest_chunk_partial, digest_finish, digest_partials,
+    DIGEST_CHUNK, DIGEST_LEN, DigestPartial, build_id_digest, digest_chunk_partial, digest_finish,
+    digest_partials, digest_rewritten,
 };
 use bald_output_dyn::{DynamicLayout, write_dynamic};
 use bald_output_image_edits::ImageEdits;
@@ -129,6 +131,10 @@ pub struct WriteRequest<'a, 'link> {
     pub tail_follows: bool,
     /// Receives a hashed build ID's state when `tail_follows`.
     pub retained_build_id: Option<&'a std::sync::OnceLock<bald_output_patch::RetainedBuildId>>,
+    /// Nothing rewrites the output after this (no raw `--oformat` image, no
+    /// debug post-processing), so the cache may take its digest from the
+    /// bytes written here where it needs one.
+    pub final_bytes: bool,
     /// Leave the output open for the exiting process to close, after the
     /// fork parent is released: macOS writes back the mapping's dirty pages
     /// when the descriptor closes.
@@ -483,8 +489,12 @@ struct BuildIdRequest<'a, 'link> {
     boundary_chunk: usize,
     tail_chunk: usize,
     retain: Option<&'a std::sync::OnceLock<bald_output_patch::RetainedBuildId>>,
+    /// Where the cache needs the finished output's digest (see `digests`).
+    digests: Option<&'a OutputDigests>,
 }
 
+/// Write the build ID, and note the finished output's digest in `digests`
+/// unless a 20-byte content-hash ID, which is that digest, stands for it.
 fn write_build_id(request: BuildIdRequest<'_, '_>) {
     let BuildIdRequest {
         cache,
@@ -495,9 +505,15 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
         boundary_chunk,
         tail_chunk,
         retain,
+        digests,
     } = request;
+    let whole = |out: &[u8]| {
+        if let Some(digests) = digests {
+            digests.record_written(out.len() as u64, build_id_digest(out));
+        }
+    };
     let Some((descriptor, build_id)) = build_id else {
-        return;
+        return whole(out);
     };
     let kind = match build_id {
         bald_args_elf::BuildId::Hash(_) => bald_cache_metadata_types::BuildIdKind::Hash,
@@ -520,6 +536,7 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
     match build_id.verbatim() {
         Some(bytes) => {
             out[descriptor..descriptor + bytes.len()].copy_from_slice(bytes);
+            whole(out);
         }
         // SHA-256 is one serial pass over the finished image.
         None if sha256 => {
@@ -532,10 +549,11 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
                 });
             }
             out[descriptor..descriptor + descriptor_len].copy_from_slice(&digest);
+            whole(out);
         }
         None => {
             let chunks = out.len().div_ceil(DIGEST_CHUNK);
-            let partials = match (content_partials, tail_partials) {
+            let mut partials = match (content_partials, tail_partials) {
                 (Some(content), Some(tail)) => {
                     let mut partials = Vec::with_capacity(chunks);
                     partials.extend_from_slice(content);
@@ -547,6 +565,12 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
                 _ => digest_partials(out, 0, chunks),
             };
             let digest = digest_finish(&partials, out.len());
+            out[descriptor..descriptor + descriptor_len].copy_from_slice(&digest[..descriptor_len]);
+            if let Some(digests) = digests.filter(|_| descriptor_len != DIGEST_LEN) {
+                let id = descriptor..descriptor + descriptor_len;
+                let written = digest_rewritten(&mut partials, out, id);
+                digests.record_written(out.len() as u64, written);
+            }
             if let Some(retain) = retain {
                 let len = descriptor_len;
                 let _ = retain.set(bald_output_patch::RetainedBuildId {
@@ -555,7 +579,6 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
                     len,
                 });
             }
-            out[descriptor..descriptor + descriptor_len].copy_from_slice(&digest[..descriptor_len]);
         }
     }
 }
@@ -583,6 +606,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         prepared_output,
         tail_follows,
         retained_build_id,
+        final_bytes,
         defer_close,
     } = request;
     let retained_merge_bytes = retained_merge_output_bytes(layout.sections.merge_writes.groups());
@@ -889,6 +913,8 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         boundary_chunk,
         tail_chunk,
         retain: retained_build_id.filter(|_| tail_follows),
+        digests: cache::output_digests(cache.read())
+            .filter(|_| final_bytes && !tail_follows && needed(&file)),
     });
 
     // No msync: the page cache is coherent for any subsequent reader, and

@@ -1451,6 +1451,57 @@ fn gnu_build_id_guid_after_replacing_patches_matches_a_fresh_link() {
     }
 }
 
+/// A patch that adds an import to an image whose build-ID GUID hashes the
+/// short imports links in full: the hash mixes them in the order a full
+/// link meets them. The image's GUID stays a fresh link's.
+#[test]
+fn gnu_build_id_guid_after_a_new_import_matches_a_fresh_link() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let Some(lib) = t.import_lib("other", &["ext_a", "ext_b"]) else {
+        eprintln!("skipping: llvm-dlltool unavailable");
+        return;
+    };
+    let guid = |image: &Path| {
+        let text = readobj(&["--coff-debug-directory"], image);
+        let line = text.lines().find(|line| line.contains("PDBGUID"));
+        line.expect("a CodeView record").trim().to_owned()
+    };
+    let main = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "m.c",
+        "int util(int); int start(void){ return util(1); }",
+        &[],
+    );
+    let util = |imports: &[&str]| {
+        let decls: String = (imports.iter())
+            .map(|i| format!("__declspec(dllimport) int {i}(int);"))
+            .collect();
+        let calls: String = imports.iter().map(|i| format!("*{i}(v)")).collect();
+        let src = format!("{decls}int util(int v){{ return 3{calls}; }}");
+        t.cc_flags("x86_64-w64-mingw32", "u.c", &src, &[])
+    };
+    let link = |out: &str, incremental: bool, util: &Path| {
+        let mut command = bald("start", &t.path(out));
+        command
+            .args(["-m", "i386pep", "--build-id", "--stats"])
+            .args([&main, util, &lib]);
+        if incremental {
+            command.arg("--incremental").env_remove("BALD_CACHE");
+        }
+        link_log(&mut command)
+    };
+    link("q.exe", true, &util(&["ext_a"]));
+    let u = util(&["ext_a", "ext_b"]);
+    let log = link("q.exe", true, &u);
+    assert!(log.contains("new import changes the build ID"), "{log}");
+    link("fresh.exe", false, &u);
+    assert_eq!(guid(&t.path("q.exe")), guid(&t.path("fresh.exe")));
+}
+
 /// GNU ld's `-x` leaves the inputs' local symbols out of the COFF symbol
 /// table, `--retain-symbols-file` lists only the names it holds, and `-N`
 /// makes `.text` writable.

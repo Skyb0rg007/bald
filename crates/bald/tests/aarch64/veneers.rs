@@ -3,7 +3,7 @@
 use bald_test_support_base::elf_tools::{
     AARCH64_PIC, bald_ok, clang_object, readelf_stdout, sym_addr,
 };
-use bald_test_support_elf::aarch64::{A, objdump, tools};
+use bald_test_support_elf::aarch64::{A, objdump, tools, without_segment};
 use std::{path::Path, process::Command};
 
 /// Decode every veneer stub (`adrp x16, page; add x16, x16, #lo12; br x16`)
@@ -536,4 +536,88 @@ fn trailing_alignment_absorbs_veneers() {
     };
     assert_eq!(line(" .text "), (0x40_0000, 0x20_1000), "{sections}");
     assert_eq!(line(" .rodata ").0, etext, "{sections}");
+}
+
+/// OVERLAY members share their addresses, and each gets its own veneers,
+/// as in GNU ld: a member's branches were routed by address, so `.ov2`
+/// called into `.ov1`'s veneer slot and `.ov1`'s veneer overwrote `o1b`'s
+/// code. Each member runs on its own, with the other's segment dropped as
+/// an overlay manager would leave it unloaded.
+#[test]
+fn overlay_members_have_their_own_veneers() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let src = r#"
+    .section .text.start, "ax", %progbits
+    .globl _start
+_start:
+    bl o1
+    mov x8, #93
+    svc #0
+    .section .ov1.a, "ax", %progbits
+    .globl o1
+o1: stp x29, x30, [sp, #-16]!
+    bl far
+    bl o1b
+    ldp x29, x30, [sp], #16
+    ret
+    .section .ov1.b, "ax", %progbits
+o1b: stp x29, x30, [sp, #-16]!
+    mov x9, x0
+    bl far
+    add x0, x0, x9
+    ldp x29, x30, [sp], #16
+    ret
+    .section .ov2.a, "ax", %progbits
+    .globl o2
+o2: stp x29, x30, [sp, #-16]!
+    bl far
+    bl far2
+    ldp x29, x30, [sp], #16
+    ret
+    .section .text.far, "ax", %progbits
+    .globl far, far2
+far: mov x0, #10
+    ret
+far2: add x0, x0, #12
+    ret
+"#;
+    let o = clang_object(&t.path("ov.s"), src, &["-target", "aarch64-linux-gnu"]);
+    let script = t.path("ov.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n  .text 0x100000 : { *(.text.start) }\n  \
+         OVERLAY 0x200000 : AT(0x300000) {\n    .ov1 { *(.ov1.a) *(.ov1.b) }\n    \
+         .ov2 { *(.ov2.a) }\n  }\n  .far 0x40000000 : { *(.text.far) }\n}\n",
+    )
+    .unwrap();
+    let exe = t.path("ov.elf");
+    bald_ok(
+        &exe,
+        &["-e", "_start", "-T", script.to_str().unwrap()],
+        &[&o],
+    );
+    let Some(qemu) = ["qemu-aarch64-static", "qemu-aarch64"]
+        .into_iter()
+        .find(|qemu| Command::new(qemu).arg("--version").output().is_ok())
+    else {
+        eprintln!("skipping the run: qemu unavailable");
+        return;
+    };
+    // `.ov1` computes 10 + 10, `.ov2` 10 + 12.
+    for (loaded, dropped, status) in [(".ov1", ".ov2", 20), (".ov2", ".ov1", 22)] {
+        let image = t.path(&format!("ov{loaded}.elf"));
+        // A copy keeps the executable's mode.
+        std::fs::copy(&exe, &image).unwrap();
+        std::fs::write(
+            &image,
+            without_segment(&std::fs::read(&exe).unwrap(), dropped),
+        )
+        .unwrap();
+        let run = Command::new(qemu).arg(&image).status().unwrap();
+        assert_eq!(run.code(), Some(status), "{loaded} alone: {run}");
+    }
 }

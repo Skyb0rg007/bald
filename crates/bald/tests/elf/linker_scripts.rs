@@ -13,6 +13,7 @@ use bald_test_support_elf::elf_script::{
     FIRMWARE_FIXTURE, FIRMWARE_SCRIPT, SCRIPT_FIXTURE, SCRIPT_TEXT, load_segments, section_table,
     symbol_value, system_ld, verify_emitted_relocs,
 };
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::{path::Path, process::Command};
 
 /// How [`SCRIPT_FIXTURE`] is compiled.
@@ -1201,6 +1202,223 @@ fn a_phdrs_load_lays_its_sections_out_by_load_address() {
         let theirs = t.path("gnu.out");
         gnu_ld(ld, &[], &theirs, &script, &obj);
         assert_eq!(layout(&ours), layout(&theirs), "{body}");
+    }
+}
+
+/// An allocated section PHDRS puts in no LOAD (`:NONE`, or only a
+/// PT_NOTE) still gets bytes in the file: ld places it past the loaded
+/// image at an offset congruent to its address and warns "allocated
+/// section not in segment". bald gave it no file offset and failed with an
+/// internal error.
+#[test]
+fn a_section_phdrs_puts_in_no_load_goes_past_the_loaded_image() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 0x1122334455667788\n\
+         .section .note.x,\"a\",%note\n.long 4,4,1\n.asciz \"abc\"\n.long 7\n\
+         .data\n.long 9\n",
+        &[],
+    );
+    let head = "PHDRS { text PT_LOAD FILEHDR PHDRS; data PT_LOAD; note PT_NOTE; }\n\
+                SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } :text\n";
+    let tail = ".note : { *(.note.x) } :note\n.data 0x600000 : { *(.data) } :data }\n";
+    let layout = |exe: &Path| -> String {
+        let phdrs = readelf_stdout(&["-lW"], exe)
+            .lines()
+            .filter(|l| l.contains("LOAD") || l.contains("NOTE "))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let sections: Vec<String> = readelf_stdout(&["-SW"], exe)
+            .lines()
+            .filter(|l| {
+                [".text ", ".foo ", ".note ", ".data "]
+                    .iter()
+                    .any(|n| l.contains(n))
+            })
+            .map(|l| {
+                l.split_whitespace()
+                    .skip(1)
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        format!("{phdrs}\n{}", sections.join("\n"))
+    };
+    let unloaded = |stderr: &[u8]| -> Vec<String> {
+        String::from_utf8_lossy(stderr)
+            .lines()
+            .filter_map(|l| l.split_once("allocated section `"))
+            .map(|(_, rest)| rest.split('\'').next().unwrap_or("").to_string())
+            .collect()
+    };
+    for foo in [":NONE", ":text"] {
+        let script = write_file(
+            &t,
+            "p.ld",
+            format!("{head}.foo : {{ *(.foo) }} {foo}\n{tail}"),
+        );
+        let (ours, out) = t.link(&["-T", script.to_str().unwrap()]);
+        assert_success(&out);
+        let theirs = t.path("gnu.out");
+        let gnu = output_ok(
+            Command::new(ld)
+                .arg("-o")
+                .arg(&theirs)
+                .arg("-T")
+                .arg(&script)
+                .arg(&obj),
+            "GNU ld",
+        );
+        assert_eq!(layout(&ours), layout(&theirs), "{foo}");
+        assert_eq!(unloaded(&out.stderr), unloaded(&gnu.stderr), "{foo}");
+        assert!(unloaded(&out.stderr).contains(&".note".to_string()));
+    }
+}
+
+/// ld lays the declared LOADs out in the file by load address (its
+/// `elf_sort_segments`), whatever order PHDRS declares them in; the program
+/// header table keeps the declaration order. bald laid them out as declared.
+#[test]
+fn phdrs_loads_go_in_the_file_by_load_address() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 1\n.data\n.long 9\n",
+        &[],
+    );
+    let scripts = [
+        "PHDRS { data PT_LOAD; text PT_LOAD; }\nSECTIONS {\n\
+         .text 0x400000 : { *(.text) } :text\n.foo : { *(.foo) }\n\
+         .data 0x600000 : { *(.data) } :data\n.bss : { *(.bss) . += 0x100; } :data }\n",
+        "PHDRS { c PT_LOAD; b PT_LOAD; a PT_LOAD; }\nSECTIONS {\n\
+         .text 0x500000 : { *(.text) } :a\n.foo 0x300000 : { *(.foo) } :b\n\
+         .data 0x400000 : { *(.data) } :c }\n",
+    ];
+    let layout = |exe: &Path| -> String {
+        let phdrs = readelf_stdout(&["-lW"], exe)
+            .lines()
+            .filter(|l| l.contains("LOAD"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let sections: Vec<String> = readelf_stdout(&["-SW"], exe)
+            .lines()
+            .filter(|l| [".text ", ".foo ", ".data "].iter().any(|n| l.contains(n)))
+            .map(|l| {
+                l.split_whitespace()
+                    .skip(1)
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        format!("{phdrs}\n{}", sections.join("\n"))
+    };
+    for (i, text) in scripts.iter().enumerate() {
+        let script = write_file(&t, &format!("s{i}.ld"), text);
+        let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+        let theirs = t.path("gnu.out");
+        gnu_ld(ld, &[], &theirs, &script, &obj);
+        assert_eq!(layout(&ours), layout(&theirs), "{text}");
+    }
+}
+
+/// A PT_LOAD declared with FILEHDR or PHDRS after one without is GNU ld's
+/// error ("PHDRS and FILEHDR are not supported when prior PT_LOAD headers
+/// lack them"), whatever type the earlier headers carry; ld.lld lays it
+/// out. bald linked it under either driver.
+#[test]
+fn a_header_load_after_a_bare_load_is_gnu_lds_error() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.long 9\n",
+        &[],
+    );
+    let body = "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } :text\n\
+                .data 0x600000 : { *(.data) } :data }\n";
+    let ld_lld = t.path("ld.lld");
+    bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &ld_lld)
+        .unwrap();
+    let message = "PHDRS and FILEHDR are not supported when prior PT_LOAD headers lack them";
+    for (i, (phdrs, refused)) in [
+        ("data PT_LOAD; text PT_LOAD FILEHDR PHDRS;", true),
+        (
+            "data PT_LOAD; text PT_LOAD PHDRS; note PT_NOTE FILEHDR;",
+            true,
+        ),
+        ("text PT_LOAD FILEHDR PHDRS; data PT_LOAD;", false),
+        (
+            "note PT_NOTE; text PT_LOAD FILEHDR PHDRS; data PT_LOAD;",
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let script = write_file(
+            &t,
+            &format!("h{i}.ld"),
+            format!("PHDRS {{ {phdrs} }}\n{body}"),
+        );
+        let (_, ours) = t.link(&["-T", script.to_str().unwrap()]);
+        let ours_err = String::from_utf8_lossy(&ours.stderr);
+        assert_eq!(!ours.status.success(), refused, "{phdrs}: {ours_err}");
+        assert_eq!(ours_err.contains(message), refused, "{phdrs}: {ours_err}");
+        if let Some(ld) = system_ld() {
+            let gnu = Command::new(ld)
+                .arg("-T")
+                .arg(&script)
+                .arg(&obj)
+                .arg("-o")
+                .arg(t.path("gnu.out"))
+                .output()
+                .unwrap();
+            let gnu_err = String::from_utf8_lossy(&gnu.stderr);
+            assert_eq!(!gnu.status.success(), refused, "GNU ld, {phdrs}: {gnu_err}");
+            assert_eq!(
+                gnu_err.contains(message),
+                refused,
+                "GNU ld, {phdrs}: {gnu_err}"
+            );
+        }
+        // ld.lld lays every one out, and bald run as ld.lld too.
+        for linker in [Command::new(&ld_lld), reference_lld(Flavor::LdLld)] {
+            let mut linker = linker;
+            let out = linker
+                .arg("-T")
+                .arg(&script)
+                .arg(&obj)
+                .arg("-o")
+                .arg(t.path("lld.out"))
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{phdrs}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
     }
 }
 

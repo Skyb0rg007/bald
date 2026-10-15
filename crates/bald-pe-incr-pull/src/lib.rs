@@ -112,7 +112,8 @@ fn needed_keys(
                 continue;
             }
             let key = name_key(object.symbol_name(symbol));
-            if state.resolve_key(key).is_none() && !defined.contains(&key) && !importable(key) {
+            let unresolved = state.resolve_key(key).is_none() || state.weak_default(key);
+            if unresolved && !defined.contains(&key) && !importable(key) {
                 needed.insert(key);
             }
         }
@@ -140,6 +141,13 @@ pub fn next<'a>(
             let key = name_key(name);
             if !needed.contains(&key) || !found.insert(key) {
                 continue;
+            }
+            // The member's definition would replace the weak default every
+            // other reference is bound to.
+            if state.weak_default(key) {
+                return Err(format!(
+                    "{path} would add a member that overrides a weak external's default"
+                ));
             }
             let at = archive
                 .members

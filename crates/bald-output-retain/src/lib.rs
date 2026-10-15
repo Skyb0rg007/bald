@@ -50,7 +50,9 @@ fn clone(_from: &Path, _to: &Path) -> bool {
 /// mtime back; the ctime does not (Windows has none: there the copy is a
 /// hard link of the output, whose own identity the cache checks).
 fn stamp(path: &Path) -> Option<[u8; 40]> {
-    let metadata = std::fs::metadata(path).ok()?;
+    let metadata = std::fs::metadata(path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)?;
     let identity = bald_input_name::metadata_identity(&metadata);
     let mut bytes = [0u8; 40];
     for (i, value) in [
@@ -92,7 +94,9 @@ fn keep(output: &Path, kept: &Path) {
 /// checks are what prove it.
 fn intact(kept: &Path) -> bool {
     cfg!(windows) || {
-        stamp(kept).is_some_and(|now| std::fs::read(stamp_path(kept)).is_ok_and(|then| then == now))
+        stamp(kept).is_some_and(|now| {
+            bald_input_cache_io::read_regular(&stamp_path(kept)).is_ok_and(|then| then == now)
+        })
     }
 }
 

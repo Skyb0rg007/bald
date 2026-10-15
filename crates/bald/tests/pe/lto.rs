@@ -553,3 +553,58 @@ fn lto_backend_options_change_codegen_and_separate_thin_cache_entries() {
         assert_eq!(fs::read(t.path("app.exe")).unwrap(), b"previous image");
     }
 }
+
+/// With bitcode inputs too, `/FORCE:MULTIPLE` and
+/// `--allow-multiple-definition` keep the first of duplicate native
+/// NODUPLICATES COMDATs (every function under `-ffunction-sections`), as
+/// lld-link does and as a link without bitcode does.
+#[test]
+fn forced_duplicate_native_comdats_link_beside_bitcode() {
+    let Some(library) = library() else {
+        return;
+    };
+    let t = P::new();
+    let target = "x86_64-pc-windows-msvc";
+    let sections = ["-O0", "-ffunction-sections"];
+    // A COMDAT both the bitcode and a native object define has LLVM ask
+    // for a native selection.
+    let first = t.cc_flags(
+        target,
+        "first.c",
+        "__declspec(selectany) int zero = 0;\nint dup(void){ return 1; }\n",
+        &sections,
+    );
+    let second = t.cc_flags(
+        target,
+        "second.c",
+        "int dup(void){ return 2; }\n",
+        &sections,
+    );
+    let entry = cc(
+        &t,
+        "entry",
+        "__declspec(selectany) int zero = 0;\n\
+         int dup(void); int entry(void){ return dup() + zero; }",
+        target,
+        "-flto",
+    );
+    let mut refused = command(&t, &library, "x64");
+    refused.args([&entry, &first, &second]);
+    assert!(run_err(&mut refused).contains("dup"));
+    for force in ["/force:multiple", "--allow-multiple-definition"] {
+        let mut link = command(&t, &library, "x64");
+        let output = link
+            .arg(force)
+            .args([&entry, &first, &second])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{force}: {stderr}");
+        // lld-link warns of it under /FORCE:MULTIPLE; GNU ld is silent.
+        let warned = stderr.contains("duplicate COMDAT `dup` in");
+        assert_eq!(warned, force.starts_with('/'), "{force}: {stderr}");
+        if let Some(mut runner) = pe_command(&t.path("app.exe")) {
+            assert_eq!(runner.output().unwrap().status.code(), Some(1), "{force}");
+        }
+    }
+}

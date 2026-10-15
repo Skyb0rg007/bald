@@ -15,6 +15,13 @@ pub struct Roots<'a> {
     pub undefined: &'a [String],
     pub wrap: &'a [String],
     pub lto: LtoObjects<'a>,
+    /// The ld.lld driver: choose among several archives' providers of a
+    /// name as lld does, the first on the command line, rather than as GNU
+    /// ld's scan does.
+    pub ld_lld: bool,
+    /// No archive member upgrades a common symbol (lld's default, or
+    /// `--no-fortran-common`).
+    pub keep_commons: bool,
 }
 
 /// The objects an LTO plugin compiled, among the inputs.
@@ -33,8 +40,7 @@ pub struct LtoObjects<'a> {
 pub fn select_live_raw<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[RawInput<'link>],
-    undefined: &[String],
-    wrap: &[String],
+    roots: Roots<'_>,
 ) -> Result<Option<Vec<bool>>> {
     if files
         .iter()
@@ -43,9 +49,8 @@ pub fn select_live_raw<'link>(
         return Ok(None);
     }
     let roots = Roots {
-        undefined,
-        wrap,
         lto: LtoObjects::default(),
+        ..roots
     };
     Ok(Some(engine::select_live_inputs(
         storage, files, roots, None, None, None,

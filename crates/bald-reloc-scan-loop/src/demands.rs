@@ -17,6 +17,8 @@ pub struct Demands {
     pub absolute: Vec<SectionRelocationId>,
     /// ppc64: a Power10 call goes through the PLT (`ScanResult::notoc_plt`).
     pub notoc_plt: bool,
+    /// Imports a relaxation consumed (`ScanResult::relaxed_imports`).
+    pub relaxed_imports: Vec<GlobalId>,
     filter: ImportFilter,
 }
 
@@ -35,6 +37,7 @@ impl Demands {
             imports: Vec::new(),
             absolute: Vec::new(),
             notoc_plt: false,
+            relaxed_imports: Vec::new(),
             filter: ImportFilter::off(),
         }
     }
@@ -56,6 +59,7 @@ impl Demands {
         self.imports.extend(other.imports);
         self.absolute.extend(other.absolute);
         self.notoc_plt |= other.notoc_plt;
+        self.relaxed_imports.extend(other.relaxed_imports);
     }
 
     /// The file's result, with repeats dropped.
@@ -66,6 +70,7 @@ impl Demands {
             imports: self.imports,
             absolute_sites: self.absolute,
             notoc_plt: self.notoc_plt,
+            relaxed_imports: self.relaxed_imports,
         }
         .deduped()
     }

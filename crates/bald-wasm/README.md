@@ -78,7 +78,7 @@ Undefined globals, tables and tags are imported under `--allow-undefined`,
 | `--import-undefined` | Imported | Error |
 | `--allow-undefined` | Imported | Address 0 |
 | `--allow-undefined-file=FILE` | Like `--allow-undefined`, for listed names only | |
-| `--unresolved-symbols=ignore-all` | Trapping stub, with a table slot as its address (imported in `--shared`/`--pie` links) | Address 0 |
+| `--unresolved-symbols=ignore-all` | Trapping stub; its address is a table slot when the first live relocation against it takes it, else null (imported in `--shared`/`--pie` links) | Address 0 |
 | `--unresolved-symbols=import-dynamic` | Imported; in non-PIC output, an address stored in data comes from a `GOT.func` import that `__wasm_apply_data_relocs` stores, and an address taken in code is rejected | Mutable `GOT.mem` imports: PIC code reads them, and `__wasm_apply_data_relocs` stores them in data; absolute code relocations are rejected |
 
 ### Diagnostics and signature mismatches
@@ -86,8 +86,11 @@ Undefined globals, tables and tags are imported under `--allow-undefined`,
 `--warn-unresolved-symbols` reports unresolved function and data symbols but
 still links them as trapping calls and, as `ignore-all` does, function
 addresses that are table slots of the trap stub and zero data addresses. As
-in wasm-ld, one strong reference makes the symbol strong; a weak undefined
-function's address is null.
+in wasm-ld, one strong reference in any input makes the symbol strong, even
+from code that garbage collection drops; a weak undefined
+function's address is null, and so is a strong one's when the first live
+relocation against it in wasm-ld's scan order (each input's code, then its
+data) is not one that takes its address.
 `--error-unresolved-symbols` restores errors; the later of the two wins.
 `--unresolved-symbols=ignore-all` and `import-dynamic` keep their own
 behavior. `--allow-undefined` overrides the unresolved policy regardless of
@@ -392,7 +395,8 @@ packaging, backend selection, SDK builds and the helper.
 `--lto-O0`..`--lto-O3` set the optimization level. `--thinlto-jobs=N` sets
 backend concurrency independently of `--threads`. `--lto-obj-path=PATH` saves
 generated objects (extra objects get numbered suffixes). `--disable-verify`
-turns off LLVM's IR verifier.
+turns off LLVM's IR verifier. As in wasm-ld, `--shared`, `--pie`, `-r` and
+`--unresolved-symbols=import-dynamic` links compile bitcode as PIC.
 
 Bitcode runtime helpers are selected before LTO using LLVM's runtime-symbol
 list, so code generation rarely forces a recompile when it introduces a runtime

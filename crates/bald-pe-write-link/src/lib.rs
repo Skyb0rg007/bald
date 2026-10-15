@@ -100,6 +100,7 @@ fn link_output<'a>(
     );
     let prepare_options = PrepareOptions {
         one_hop_alternates: opts.stdcall.msvc,
+        entry: &opts.entry,
         slotted: opts
             .incremental
             .then_some(opts.incremental_inputs.as_ref())
@@ -202,7 +203,7 @@ fn link_output<'a>(
     if opts.incremental
         && let Some(slotted) = &opts.incremental_inputs
     {
-        bald_pe_incr_state::reserve::reserve(
+        bald_pe_incr_reserve::reserve(
             objects,
             &mut prepared,
             slotted,
@@ -220,7 +221,13 @@ fn link_output<'a>(
         bald_pe_gnu_symbols::define(&mut symbols, objects, &prepared, &import_addresses, opts);
     }
     security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
-    local_imports.resolve(objects, &prepared, &mut symbols, &mut warnings);
+    let mut ignored = Vec::new();
+    let local_warnings = if opts.ignore_local_imports {
+        &mut ignored
+    } else {
+        &mut warnings
+    };
+    local_imports.resolve(objects, &prepared, &mut symbols, local_warnings);
     bald_pe_image_layout::unresolved::report(
         objects,
         &prepared,
@@ -429,11 +436,13 @@ fn link_output<'a>(
     let image_writer = image_writer
         .filter(|(_, maximum)| file.len() <= *maximum)
         .map(|(writer, _)| writer);
-    // A patch that defines a missing entry would leave the entry point at
-    // its fallback: record no re-placing state, so the relink is in full.
+    // A patch that defines an executable's missing entry would leave the
+    // entry point at its fallback: record no re-placing state, so the
+    // relink is in full. A DLL's entry is optional (none under /NOENTRY);
+    // a patch that defines a missing one links in full (`missing_entry`).
     let record = opts.incremental
         && opts.incremental_record
-        && entry_definition.is_some()
+        && (entry_definition.is_some() || opts.dll)
         && !opts.icf.enabled()
         && !opts.fixed
         && !(opts.call_graph_profile_sort
@@ -481,6 +490,7 @@ fn link_output<'a>(
                     image_base: opts.image_base,
                     image: &file,
                     entry: &opts.entry,
+                    ignore_local_imports: opts.ignore_local_imports,
                     guid_imports: (prepared.debug_plan.as_ref())
                         .is_some_and(|d| d.record_size != 0 && !d.unsigned_record)
                         .then_some(imports)

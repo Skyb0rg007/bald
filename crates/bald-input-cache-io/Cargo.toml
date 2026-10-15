@@ -8,7 +8,6 @@ bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-name = { path = "../bald-input-name" }
 bald-output-digest = { path = "../bald-output-digest" }
 libc.workspace = true
-memmap2.workspace = true
 
 [lints]
 workspace = true

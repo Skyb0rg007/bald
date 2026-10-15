@@ -64,6 +64,7 @@ pub fn definitions<'a>(
     warnings: &mut Vec<String>,
     lto: &crate::lto::Lto,
     pool: Option<&rayon::ThreadPool>,
+    first: &[Ref],
 ) -> Result<(
     Definitions<'a>,
     BTreeMap<String, crate::variants::Resolution>,
@@ -83,7 +84,7 @@ pub fn definitions<'a>(
     if let Some(defs) = select_definitions(objects, active, opts, warnings, lto, None)? {
         return Ok((defs, BTreeMap::new()));
     }
-    let variants = crate::variants::analyze(objects, active, opts, warnings)?;
+    let variants = crate::variants::analyze(objects, active, opts, warnings, first)?;
     let defs = select_definitions(objects, active, opts, warnings, lto, Some(&variants))?
         .expect("variant-aware definition selection is complete");
     Ok((defs, variants))
@@ -717,6 +718,7 @@ mod tests {
             &mut vec![],
             &crate::lto::Lto::new(),
             None,
+            &[],
         )
         .unwrap();
         let key = defs.get_key_value("borrowed").unwrap().0;

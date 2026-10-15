@@ -6,6 +6,21 @@ use relocations::{Relocations, Relocs};
 
 pub const TRAP_BODY: &[u8] = &[0, 0, 0x0b];
 
+/// A trap function that stands in for a missing function, one per symbol:
+/// what calls reach, and what a table slot holds when its address is not
+/// null (see bald-wasm-imports).
+#[derive(Clone, Copy, Debug)]
+pub struct Stub {
+    /// The reference that names it.
+    pub symbol: (usize, usize),
+    pub ty: u32,
+    /// Whether every reference to its symbol is weak.
+    pub weak: bool,
+    /// Whether its address is a table slot rather than null. Stubs with
+    /// slots follow the rest.
+    pub slot: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Import<'a> {
     pub module: &'a str,
@@ -202,6 +217,20 @@ impl<'a> Object<'a> {
         self.relocations.slice(chunk.relocs.clone())
     }
 
+    /// Each R_WASM_TYPE_INDEX_LEB relocation's function (code chunk) and
+    /// type index, in order, from one pass over the relocations.
+    pub fn type_relocs(&self, mut f: impl FnMut(usize, u32)) {
+        self.relocations.each_of_kind(6, |position, index| {
+            let at = self.code.partition_point(|c| c.relocs.end <= position);
+            let chunk = match self.code.get(at) {
+                Some(c) if c.relocs.contains(&position) => Some(at),
+                _ => self.code.iter().position(|c| c.relocs.contains(&position)),
+            };
+            if let Some(chunk) = chunk {
+                f(chunk, index);
+            }
+        });
+    }
     pub fn runtime_elements(&self) -> impl Iterator<Item = (usize, &crate::elements::Element)> {
         self.elements.iter().enumerate().filter_map(|(i, e)| {
             self.runtime_element_segments

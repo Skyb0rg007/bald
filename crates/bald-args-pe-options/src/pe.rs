@@ -238,9 +238,9 @@ pub fn handle(
         "prefetch-inputs" if value.is_none_or(|value| value.eq_ignore_ascii_case("no")) => {}
         "ignore" => {
             for warning in required()?.split(',') {
-                // These MSVC advisories have no corresponding Bald warning.
-                // Suppression does not downgrade malformed/missing debug inputs
-                // or unresolved imports, which remain errors in the PE driver.
+                // 4217 silences Bald's LNK4217; it has no other of these warnings,
+                // and errors (unusable debug inputs, unresolved imports) stay.
+                state.pe.ignore_local_imports |= warning == "4217";
                 if !matches!(warning, "4049" | "4099" | "4199" | "4217" | "4221") {
                     bail!("unknown PE warning number: {warning}");
                 }

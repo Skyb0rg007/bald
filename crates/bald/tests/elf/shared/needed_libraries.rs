@@ -426,6 +426,358 @@ fn a_needed_library_nowhere_to_be_found_is_warned_of() {
     }
 }
 
+/// GNU ld keeps an --as-needed library that defines what a kept library
+/// strongly references unless a kept library names it in DT_NEEDED; the
+/// referrer's own dependencies do not matter. liba.so calls b and needs a
+/// libbx.so nowhere to be found, or a libb.so its `$ORIGIN` runpath finds
+/// but the line does not hold: the line's libb.so.1 is kept either way
+/// (and its reference to z extracts z.o from libz.a). LLD 23 keeps an
+/// --as-needed library only for the link's own references, so it drops
+/// libb.so.1 whatever liba.so needs, and so does bald run as ld.lld.
+#[test]
+fn a_referrer_with_unseen_dependencies_keeps_an_as_needed_library() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    let libb = "extern int z(void);\nint b(void) { return z() + 1; }\n";
+    library(&t, "sub", "b", libb, &["-Wl,-soname,libb.so.1"]);
+    library(&t, "stub", "bx", "int b(void) { return 0; }\n", &[]);
+    library(&t, "alt", "b", "int b(void) { return 0; }\n", &[]);
+    let liba = "extern int b(void);\nint afun(void) { return b(); }\n";
+    library(
+        &t,
+        "dep",
+        "a",
+        liba,
+        &["-Wl,--no-as-needed", "-Lstub", "-lbx"],
+    );
+    library(
+        &t,
+        "alt-dep",
+        "a",
+        liba,
+        &[
+            "-Wl,--no-as-needed",
+            "-Lalt",
+            "-lb",
+            "-Wl,-rpath,$ORIGIN/../alt",
+        ],
+    );
+    std::fs::create_dir_all(t.path("z")).unwrap();
+    std::fs::write(t.path("z/z.c"), "int z(void) { return 41; }\n").unwrap();
+    checked(
+        Command::new("gcc")
+            .current_dir(t.dir.path())
+            .args(["-c", "-fPIC", "z/z.c", "-o", "z/z.o"]),
+    );
+    checked(
+        Command::new("ar")
+            .current_dir(t.dir.path())
+            .args(["rcs", "z/libz.a", "z/z.o"]),
+    );
+    std::fs::write(
+        t.path("main.c"),
+        "extern int afun(void);\nint main(void) { return afun(); }\n",
+    )
+    .unwrap();
+    library(&t, "plain-dep", "a", liba, &[]);
+    // (where liba.so is, the warning GNU ld gives)
+    let cases = [
+        ("dep", Some("libbx.so, needed by dep/liba.so, not found")),
+        ("alt-dep", None),
+        ("plain-dep", None),
+    ];
+    for (dir, warning) in cases {
+        let ldir = format!("-L{dir}");
+        let args = [
+            "main.c", "-o", "out", &ldir, "-la", "-Lsub", "-lb", "z/libz.a",
+        ];
+        for linker in gnu_linkers() {
+            let out = link(&t, linker, &args, &[]);
+            assert!(out.status.success(), "{linker:?} {dir}: {}", stderr(&out));
+            assert_eq!(
+                stderr(&out).contains("needed by"),
+                warning.is_some(),
+                "{linker:?} {dir}: {}",
+                stderr(&out)
+            );
+            if let Some(warning) = warning {
+                assert!(stderr(&out).contains(warning), "{linker:?}");
+            }
+            let dynamic = readelf_stdout(&["-d", "-W"], &t.path("out"));
+            assert!(
+                dynamic.contains("[liba.so]") && dynamic.contains("[libb.so.1]"),
+                "{linker:?} {dir}: {dynamic}"
+            );
+        }
+        for linker in [Linker::BaldLld, Linker::Lld] {
+            let out = link(&t, linker, &args, &[]);
+            assert!(out.status.success(), "{linker:?} {dir}: {}", stderr(&out));
+            let dynamic = readelf_stdout(&["-d", "-W"], &t.path("out"));
+            assert!(
+                dynamic.contains("[liba.so]") && !dynamic.contains("[libb.so.1]"),
+                "{linker:?} {dir}: {dynamic}"
+            );
+        }
+    }
+}
+
+/// GNU ld warns of a DT_NEEDED entry it cannot find once it has loaded its
+/// inputs, before an error it reports later (a hidden cb that libn.so
+/// references), and on every link: a null or patch relink from bald's
+/// cache repeats the warning too.
+#[test]
+fn a_missing_needed_library_is_warned_of_first_and_on_every_link() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    library(&t, "stub", "gone", "int g(void) { return 0; }\n", &[]);
+    let libn = "extern int cb(void);\nint nfun(void) { return cb(); }\n";
+    library(
+        &t,
+        "dep",
+        "n",
+        libn,
+        &["-Wl,--no-as-needed", "-Lstub", "-lgone"],
+    );
+    let main = |visibility: &str, value: u32| {
+        format!(
+            "extern int nfun(void);\n__attribute__((visibility(\"{visibility}\"))) \
+             int cb(void) {{ return {value}; }}\nint main(void) {{ return nfun(); }}\n"
+        )
+    };
+    std::fs::write(t.path("hidden.c"), main("hidden", 1)).unwrap();
+    let warning = "libgone.so, needed by dep/libn.so, not found (try using -rpath or -rpath-link)";
+    for linker in gnu_linkers() {
+        let out = link(&t, linker, &["hidden.c", "-o", "out", "-Ldep", "-ln"], &[]);
+        assert!(!out.status.success(), "{linker:?} linked");
+        let text = stderr(&out);
+        let (warned, refused) = (text.find(warning), text.find("hidden symbol `cb'"));
+        assert!(
+            warned
+                .zip(refused)
+                .is_some_and(|(warned, refused)| warned < refused),
+            "{linker:?}: {text}"
+        );
+        // Linked, linked again unchanged, and with main.o rebuilt.
+        for (value, relink) in [(1, "full"), (1, "null"), (2, "patch")] {
+            std::fs::write(t.path("main.c"), main("default", value)).unwrap();
+            checked(
+                Command::new("gcc")
+                    .current_dir(t.dir.path())
+                    .args(["-c", "main.c", "-o", "main.o"]),
+            );
+            let mut args = vec!["main.o", "-o", "out", "-Ldep", "-ln"];
+            if linker == Linker::Bald {
+                args.extend(["-Wl,--stats", "-Wl,--no-fork"]);
+            }
+            let out = link(&t, linker, &args, &[]);
+            if linker == Linker::Bald {
+                let text = stderr(&out);
+                let verdict = ["null", "patch"]
+                    .into_iter()
+                    .find(|verdict| text.contains(&format!("{verdict}-link:")));
+                assert_eq!(verdict.unwrap_or("full"), relink, "{value}: {text}");
+            }
+            assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+            assert_eq!(
+                diagnostic_lines(&out, "libgone.so"),
+                [warning],
+                "{linker:?} {value}: {}",
+                stderr(&out)
+            );
+        }
+    }
+}
+
+/// The `.dynsym` names of `image` that `keep` accepts.
+fn dynamic_names(image: &Path, keep: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut names: Vec<String> = readelf_stdout(&["--dyn-syms", "-W"], image)
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(7))
+        .map(|name| name.split('@').next().unwrap().to_string())
+        .filter(|name| keep(name))
+        .collect();
+    names.sort();
+    names
+}
+
+/// An executable's general-dynamic TLS access relaxes to local-exec, which
+/// drops its `__tls_get_addr` call; the live section still referenced the
+/// name, so LLD 23 and GNU ld keep it in `.dynsym` under --gc-sections too,
+/// and so does bald.
+#[test]
+fn a_relaxed_tls_call_keeps_its_import_under_gc_sections() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::write(
+        t.path("tls.c"),
+        "__thread int tv;\nint get(void) { return tv; }\nint main(void) { return get(); }\n",
+    )
+    .unwrap();
+    let mut targets = vec![("-m64", "__tls_get_addr")];
+    let m32 = Command::new("gcc")
+        .current_dir(t.dir.path())
+        .args(["-m32", "-fPIC", "-c", "tls.c", "-o", "tls32.o"])
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if m32 {
+        targets.push(("-m32", "___tls_get_addr"));
+    }
+    for (bits, name) in targets {
+        for linker in [Linker::Bald, Linker::Bfd, Linker::BaldLld, Linker::Lld] {
+            if linker == Linker::Bfd && !installed("ld.bfd") {
+                continue;
+            }
+            let args = [
+                bits,
+                "-fPIC",
+                "-O2",
+                "tls.c",
+                "-pie",
+                "-Wl,--gc-sections",
+                "-o",
+                "out",
+            ];
+            let out = link(&t, linker, &args, &[]);
+            assert!(out.status.success(), "{linker:?} {bits}: {}", stderr(&out));
+            assert_eq!(
+                dynamic_names(&t.path("out"), |symbol| symbol == name),
+                [name],
+                "{linker:?} {bits}"
+            );
+        }
+    }
+}
+
+/// The linker defines `_end`, `__bss_start` and their kin at the image's
+/// bounds wherever anything names them, a shared library that defines them
+/// too (older binutils exported them) included, and exports its own: an
+/// executable then exports what such a library defines (through a version
+/// script's `global:` too), and a shared library what it references, as
+/// GNU ld and LLD 23 both do.
+#[test]
+fn standard_bounds_a_library_names_are_defined_and_exported() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::create_dir_all(t.path("dep")).unwrap();
+    std::fs::write(
+        t.path("old.s"),
+        ".data\n.globl _edata, _end, __bss_start, end, edata, etext\n\
+         _edata: _end: __bss_start: end: edata: etext: .long 0\n\
+         .text\n.globl libfn\nlibfn: ret\n.section .note.GNU-stack,\"\",@progbits\n",
+    )
+    .unwrap();
+    checked(Command::new("gcc").current_dir(t.dir.path()).args([
+        "-shared",
+        "old.s",
+        "-o",
+        "dep/libold.so",
+    ]));
+    std::fs::write(
+        t.path("main.c"),
+        "extern void libfn(void);\nint main(void) { libfn(); return 0; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("refs.c"),
+        "extern char _edata[], end[], etext[], __bss_start[];\n\
+         void *f(int i) { return i == 0 ? _edata : i == 1 ? end : i == 2 ? etext : __bss_start; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("v.map"),
+        "{ global: main; _edata; _end; __bss_start; local: *; };\n",
+    )
+    .unwrap();
+    let bounds =
+        |name: &str| ["_edata", "_end", "__bss_start", "end", "edata", "etext"].contains(&name);
+    let cases: [&[&str]; 4] = [
+        &["main.c", "-pie", "-Ldep", "-lold"],
+        &["main.c", "-no-pie", "-Ldep", "-lold"],
+        &[
+            "main.c",
+            "-pie",
+            "-Ldep",
+            "-lold",
+            "-Wl,--version-script=v.map",
+        ],
+        &["-shared", "-fPIC", "refs.c"],
+    ];
+    for flags in cases {
+        let mut args = flags.to_vec();
+        args.extend(["-o", "out"]);
+        let names = |linker: Linker| {
+            let out = link(&t, linker, &args, &[]);
+            assert!(
+                out.status.success(),
+                "{linker:?} {flags:?}: {}",
+                stderr(&out)
+            );
+            dynamic_names(&t.path("out"), bounds)
+        };
+        let lld = names(Linker::Lld);
+        assert!(!lld.is_empty(), "{flags:?}");
+        assert_eq!(names(Linker::BaldLld), lld, "{flags:?}");
+        let bald = names(Linker::Bald);
+        if installed("ld.bfd") {
+            assert_eq!(bald, names(Linker::Bfd), "{flags:?}");
+        }
+        assert_eq!(bald, lld, "{flags:?}");
+    }
+}
+
+/// A weak import nothing defines takes its `.dynsym` type from a kept
+/// library's own reference in GNU ld (libur.so's STT_FUNC `nosuch`), and
+/// from the link's objects in LLD 23 (STT_NOTYPE). So does bald, as each.
+#[test]
+fn an_unresolved_weak_imports_type_follows_the_linker() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::create_dir_all(t.path("dep")).unwrap();
+    std::fs::write(
+        t.path("ur.s"),
+        ".text\n.globl useit\n.type useit,@function\nuseit:\n movl $1, %eax\n ret\n\
+         .weak nosuch\n.type nosuch,@function\n.data\n.quad nosuch\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+    )
+    .unwrap();
+    checked(Command::new("gcc").current_dir(t.dir.path()).args([
+        "-shared",
+        "ur.s",
+        "-o",
+        "dep/libur.so",
+    ]));
+    std::fs::write(
+        t.path("main.c"),
+        "extern int nosuch(void) __attribute__((weak));\nextern int useit(void);\n\
+         int main(void) { return (nosuch ? nosuch() : 0) + useit() - 1; }\n",
+    )
+    .unwrap();
+    let args = ["main.c", "-pie", "-Ldep", "-lur", "-o", "out"];
+    let kind = |linker: Linker| {
+        let out = link(&t, linker, &args, &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out"));
+        let line = symbols.lines().find(|line| line.ends_with(" nosuch"));
+        line.and_then(|line| line.split_whitespace().nth(3).map(str::to_string))
+    };
+    assert_eq!(kind(Linker::Lld).as_deref(), Some("NOTYPE"));
+    assert_eq!(kind(Linker::BaldLld).as_deref(), Some("NOTYPE"));
+    assert_eq!(kind(Linker::Bald).as_deref(), Some("FUNC"));
+    if installed("ld.bfd") {
+        assert_eq!(kind(Linker::Bfd).as_deref(), Some("FUNC"));
+    }
+}
+
 /// A cross link searches -rpath-link, -rpath and DT_RUNPATH but not the
 /// host's LD_LIBRARY_PATH, as a cross GNU ld does; the program then binds
 /// its callback under qemu.
@@ -933,6 +1285,73 @@ fn a_hidden_definition_a_library_references_is_refused() {
                         && line.ends_with("' is referenced by DSO 'dep/libl.so'")),
                 "{linker:?} {flags:?}: {lines:?}"
             );
+        }
+    }
+}
+
+/// LLD 23 checks a library's references only when every DT_NEEDED entry
+/// it has names a library on the line, since one it has not seen may
+/// define anything: libb.so, needing libl.so, may reference a hidden cb or
+/// a zz nobody defines until libl.so joins the line. -rpath-link does not
+/// count; LLD loads nothing for DT_NEEDED. A library the check skips still
+/// answers another's references. So does bald run as ld.lld.
+#[test]
+fn lld_checks_a_library_only_when_its_needed_entries_are_on_the_line() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    callback_chain(&t);
+    let libb = "extern int cb(void), zz(void);\nint bfun(void) { return cb() + zz(); }\n";
+    library(
+        &t,
+        "dep",
+        "b",
+        libb,
+        &["-Wl,--no-as-needed", "-Ldep", "-ll"],
+    );
+    let dynamic = readelf_stdout(&["-d", "-W"], &t.path("dep/libb.so"));
+    assert!(dynamic.contains("[libl.so]"), "{dynamic}");
+    std::fs::write(
+        t.path("hidden.c"),
+        "extern int bfun(void);\n__attribute__((visibility(\"hidden\"))) int cb(void) { return 41; }\n\
+         int zz(void) { return 1; }\nint main(void) { return bfun(); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("nozz.c"),
+        "extern int bfun(void);\nint cb(void) { return 41; }\nint main(void) { return bfun(); }\n",
+    )
+    .unwrap();
+    // (link flags, the diagnostic LLD refuses the link with, if any)
+    let cases: [(&[&str], Option<&str>); 6] = [
+        (&["hidden.c", "-Ldep", "-lb"], None),
+        (&["hidden.c", "-Ldep", "-lb", "-Wl,-rpath-link,dep"], None),
+        (
+            &["hidden.c", "-Ldep", "-lb", "-ll"],
+            Some("non-exported symbol 'cb'"),
+        ),
+        (&["nozz.c", "-Ldep", "-lb"], None),
+        (&["nozz.c", "-Ldep", "-lb", "-Wl,-rpath-link,dep"], None),
+        (&["nozz.c", "-Ldep", "-lb", "-ll"], Some("zz")),
+    ];
+    for (flags, refused) in cases {
+        for linker in [Linker::BaldLld, Linker::Lld] {
+            let mut args = flags.to_vec();
+            args.extend(["-o", "out"]);
+            let out = link(&t, linker, &args, &[]);
+            let text = stderr(&out);
+            assert_eq!(
+                !out.status.success(),
+                refused.is_some(),
+                "{linker:?} {flags:?}: {text}"
+            );
+            if let Some(marker) = refused {
+                assert!(
+                    text.contains(marker) && text.contains("dep/libb.so"),
+                    "{linker:?} {flags:?}: {text}"
+                );
+            }
         }
     }
 }

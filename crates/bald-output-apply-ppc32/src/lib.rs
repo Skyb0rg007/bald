@@ -224,7 +224,8 @@ pub fn apply_section<'link>(
                 let target = calls.callee(file.index(), obj, rela, sym, s as u64);
                 let mut v = target.map_or(0, |target| target as i64 + a - p);
                 if !(-BRANCH_RANGE..BRANCH_RANGE).contains(&v)
-                    && let Some(thunk) = layout.veneer_route.get(p as u64)
+                    && let Some(thunk) =
+                        (layout.veneer_route).get_at(p as u64, || (job.output.start() + off) as u64)
                 {
                     v = thunk as i64 - p;
                 }

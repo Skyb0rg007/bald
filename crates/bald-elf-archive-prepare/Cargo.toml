@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 anyhow.workspace = true
@@ -20,7 +21,6 @@ bald-link-lto = { path = "../bald-link-lto" }
 bald-lto = { path = "../bald-lto" }
 bald-output-io = { path = "../bald-output-io" }
 bald-resolve-extract = { path = "../bald-resolve-extract" }
-bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 

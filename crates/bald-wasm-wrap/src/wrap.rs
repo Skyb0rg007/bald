@@ -7,29 +7,58 @@ use bald_wasm_binary::Ref;
 use bald_wasm_binary::binary::{blob, name as name_write, section, uint};
 use hashbrown::HashSet;
 
+/// The names that the effective wraps reference, as wasm-ld adds them:
+/// `__real_` resolves to the original symbol.
 pub fn needed(
-    opts: &Options,
-    objects: &[Object],
-    active: &[bool],
-    lto: &crate::lto::Lto,
+    wrapped: &[String],
     names: &mut crate::names::Names<'_>,
     needed: &mut HashSet<usize>,
 ) {
-    for name in &opts.wrap {
+    for name in wrapped {
         let real = format!("__real_{name}");
         if needed.remove(&names.intern(&real)) {
             needed.insert(names.intern(name));
         }
-        if needed.contains(&names.intern(name))
-            || lto.has_symbol(name)
-            || objects
-                .iter()
-                .enumerate()
-                .any(|(i, o)| active[i] && o.symbols.iter().any(|s| !s.local() && s.name == *name))
-        {
-            needed.insert(names.intern(&format!("__wrap_{name}")));
-        }
+        needed.insert(names.intern(&format!("__wrap_{name}")));
     }
+}
+
+/// wasm-ld takes each --wrap in turn once the inputs are loaded, and wraps a
+/// name only if its symbol table then holds it; the members that wrapping
+/// extracts can add names for the next --wrap only.
+#[derive(Default)]
+pub struct Wraps {
+    /// The names wrapped so far, in command-line order.
+    pub wrapped: Vec<String>,
+    stage: usize,
+}
+
+impl Wraps {
+    /// Decide the next --wrap, given whether the inputs so far reference or
+    /// define a name; false when every --wrap is decided. A name an earlier
+    /// wrap added (its `__real_` or `__wrap_` name) exists too.
+    pub fn next(&mut self, opts: &Options, present: impl Fn(&str) -> bool) -> bool {
+        let Some(name) = opts.wrap_order.get(self.stage) else {
+            return false;
+        };
+        self.stage += 1;
+        let added = (name.strip_prefix("__real_")).or_else(|| name.strip_prefix("__wrap_"));
+        if present(name)
+            || self
+                .wrapped
+                .iter()
+                .any(|earlier| added == Some(earlier.as_str()))
+        {
+            self.wrapped.push(name.clone());
+        }
+        true
+    }
+}
+
+/// Whether an active object references or defines `name`.
+pub fn in_objects(objects: &[Object], active: &[bool], name: &str) -> bool {
+    (objects.iter().zip(active))
+        .any(|(o, &active)| active && o.symbols.iter().any(|s| !s.local() && s.name == name))
 }
 
 pub fn output_name<'a>(opts: &Options, name: &'a str) -> &'a str {
@@ -65,7 +94,15 @@ pub fn apply<'a>(
     defs: &mut bald_wasm_definitions::definitions::Definitions<'a>,
     storage: &'a bald_input_storage::LinkStorage,
 ) -> Result<()> {
-    for name in &opts.wrap {
+    // As in wasm-ld, every --wrap maps the symbols as they were before any
+    // wrapping: with --wrap=foo --wrap=__wrap_foo, foo still reaches the
+    // __wrap_foo definition, and only __wrap_foo's own references move on.
+    let mut wrapped = Vec::new();
+    for name in opts
+        .wrap_order
+        .iter()
+        .filter(|name| opts.wrap.contains(*name))
+    {
         let original = defs
             .get(name.as_str())
             .copied()
@@ -75,12 +112,16 @@ pub fn apply<'a>(
             objects[original.0].symbols[original.1].kind == 0,
             "--wrap requires a function symbol: {name}"
         );
-        let real = format!("__real_{name}");
         let wrapper = format!("__wrap_{name}");
         let target = defs
             .get(wrapper.as_str())
             .copied()
             .or_else(|| find_global(objects, active, &wrapper));
+        wrapped.push((name, original, wrapper, target));
+    }
+    let mut renames = hashbrown::HashMap::new();
+    let mut targets = Vec::new();
+    for (name, original, wrapper, target) in wrapped {
         let target = if let Some(target) = target {
             target
         } else {
@@ -117,26 +158,34 @@ pub fn apply<'a>(
             objects[target.0].symbols[target.1].kind == 0,
             "wrapper is not a function: {wrapper}"
         );
-        let real = storage.retain(real).as_str();
+        let real = storage.retain(format!("__real_{name}")).as_str();
         let wrapper = storage.retain(wrapper).as_str();
         let mut alias = objects[original.0].symbols[original.1].clone();
         alias.name = real;
         let alias_ref = (original.0, objects[original.0].symbols.len());
         objects[original.0].initializer_symbols.take();
         objects[original.0].symbols.push(alias);
-        for (i, object) in objects.iter_mut().enumerate() {
-            if !active[i] {
-                continue;
-            }
-            for s in &mut object.symbols {
-                if !s.local() && s.name == *name {
-                    s.name = wrapper;
-                }
+        renames.insert(name.as_str(), wrapper);
+        defs.insert(real, alias_ref);
+        defs.insert(storage.retain(name.clone()), target);
+        targets.push((wrapper, target));
+    }
+    // The references a wrapper's name keys are those renamed from the
+    // wrapped name, so that key wins over a lookup of the wrapper itself.
+    for (wrapper, target) in targets {
+        defs.insert(wrapper, target);
+    }
+    for (i, object) in objects.iter_mut().enumerate() {
+        if !active[i] {
+            continue;
+        }
+        for s in &mut object.symbols {
+            if !s.local()
+                && let Some(&wrapper) = renames.get(s.name)
+            {
+                s.name = wrapper;
             }
         }
-        defs.insert(real, alias_ref);
-        defs.insert(wrapper, target);
-        defs.insert(storage.retain(name.clone()), target);
     }
     Ok(())
 }

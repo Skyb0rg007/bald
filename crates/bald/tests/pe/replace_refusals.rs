@@ -258,6 +258,65 @@ fn members_no_longer_needed_link_in_full() {
     }
 }
 
+/// A member's last references may go in separate patches, or there may be
+/// more of them than a few: the patch that leaves it unreferenced still
+/// links in full.
+#[test]
+fn members_left_unneeded_by_several_patches_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let cases = [
+        ("export", "__declspec(dllexport) int g(int x){return x+2;}"),
+        (
+            "initializer",
+            "extern int counter;static void init(void){counter+=100;}\n\
+             #pragma section(\".CRT$XCU\", read)\n\
+             __declspec(allocate(\".CRT$XCU\")) void (*init_ptr)(void)=init;\n\
+             int g(int x){return x+2;}",
+        ),
+    ];
+    for (case, provider) in cases {
+        for callers in [2, 17] {
+            let context = format!("{case}, {callers} callers");
+            let t = P::new();
+            let calls: String = (0..callers).map(|i| format!("+f{i}(3)")).collect();
+            let decls: String = (0..callers).map(|i| format!("int f{i}(int);")).collect();
+            let main = cc(
+                &t,
+                "m.c",
+                &format!("{decls}int counter;int entry(void){{return counter{calls};}}"),
+            );
+            let caller = |i: usize, body: &str| {
+                cc(
+                    &t,
+                    &format!("a{i}.c"),
+                    &format!("int g(int);int f{i}(int x){{{body}}}"),
+                )
+            };
+            let mut inputs: Vec<PathBuf> = vec![main];
+            inputs.extend((0..callers).map(|i| caller(i, "return g(x)+1;")));
+            inputs.push(t.llvm_ar("lib.a", &[&cc(&t, "b.c", provider)]));
+            let inputs: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
+            link(&t, &inputs);
+            // Two callers drop theirs one patch at a time; many, all at once.
+            if callers == 2 {
+                caller(0, "return x+7;");
+                assert_patched(&link(&t, &inputs), &context);
+                caller(1, "return x+7;");
+            } else {
+                (0..callers).for_each(|i| drop(caller(i, "return x+7;")));
+            }
+            assert_full(&link(&t, &inputs), &context, "no longer");
+            let app = fs::read(t.path("app.exe")).unwrap();
+            let fresh = fs::read(scratch(&t, &inputs, &[])).unwrap();
+            assert_eq!(app.len(), fresh.len(), "{context}");
+            let exports = readobj(&["--coff-exports"], &t.path("app.exe"));
+            assert!(!exports.contains("Name: g"), "{context}: {exports}");
+        }
+    }
+}
+
 /// An entry of a table between `$a` and `$z` markers that outgrows its
 /// place cannot move to the reserve, past the end marker.
 #[test]
@@ -454,4 +513,430 @@ fn patches_that_drop_reloc_drop_it_from_the_pdb() {
     assert_eq!(dump.matches("S_SECTION").count(), count, "{dump}");
     // One map entry per section, and the absolute one.
     assert_eq!(dump.matches("  Section 00").count(), count + 1, "{dump}");
+}
+
+/// GNU-style constructors (`.ctors`) are a member's initializers too: a
+/// patch that leaves the member unneeded links in full, as GNU ld no
+/// longer pulls the member in nor lists its constructor. A patch of an
+/// object with a constructor keeps its entry in the list.
+#[test]
+fn gnu_style_members_with_constructors_link_in_full_when_unneeded() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let link = |inputs: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--stats", "-m", "i386pep", "--incremental"])
+            .args(["-e", "entry", "-o"])
+            .arg(t.path("app.exe"))
+            .args(inputs.iter().map(|name| t.path(name)))
+            .env_remove("BALD_CACHE")
+            .output()
+            .unwrap();
+        assert_ok(&out);
+        out
+    };
+    let compile = |name: &str, src: &str| {
+        fs::write(t.path(&format!("{name}.c")), src).unwrap();
+        assert_ok(
+            &Command::new("clang")
+                .args(["--target=x86_64-w64-mingw32", "-O1", "-c", "-o"])
+                .arg(t.path(&format!("{name}.o")))
+                .arg(t.path(&format!("{name}.c")))
+                .output()
+                .unwrap(),
+        );
+    };
+    let ctor = |name: &str, n: u32| {
+        format!(
+            "extern int counter;__attribute__((constructor)) static void {name}_init(void)\
+             {{counter+={n};}}"
+        )
+    };
+    compile(
+        "m",
+        "int f(int);int counter;int entry(void){return f(3)+counter;}",
+    );
+    compile(
+        "c",
+        &format!("{}int h(int x){{return x+2;}}", ctor("c", 1000)),
+    );
+    compile("a", "int g(int);int f(int x){return g(x)+1;}");
+    compile(
+        "b",
+        &format!("{}int g(int x){{return x+2;}}", ctor("b", 100)),
+    );
+    t.llvm_ar("lib.a", &[&t.path("b.o")]);
+    let inputs = ["c.o", "m.o", "a.o", "lib.a"];
+    link(&inputs);
+    compile(
+        "c",
+        &format!("{}int h(int x){{return x+3;}}", ctor("c", 2000)),
+    );
+    assert_patched(&link(&inputs), "edited constructor");
+    compile("a", "int f(int x){return x+7;}");
+    assert_full(&link(&inputs), "unneeded member", "no longer");
+    // Only c.o's constructor is left.
+    let sections = readobj(&["--sections"], &t.path("app.exe"));
+    let ctors = sections.split("Name: .ctors").nth(1).unwrap_or_default();
+    assert!(ctors.contains("VirtualSize: 0x8\n"), "{sections}");
+}
+
+/// In a GNU-style link a strong reference pulls an archive member past a
+/// weak external's default, and the member's definition wins for every
+/// reference (GNU ld): a patch that adds the first strong reference
+/// links in full rather than binding it to the default.
+#[test]
+fn gnu_style_strong_references_to_weak_defaults_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let link = |out: &str, cache: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        command
+            .args(["--no-fork", "--stats", "-m", "i386pep", "--incremental"])
+            .args(["-e", "entry", "-o"])
+            .arg(t.path(out))
+            .args(["m.o", "wdef.o", "lib.a"].map(|name| t.path(name)));
+        match cache {
+            Some(cache) => command.env("BALD_CACHE", cache),
+            None => command.env_remove("BALD_CACHE"),
+        };
+        let out = command.output().unwrap();
+        assert_ok(&out);
+        out
+    };
+    let compile = |name: &str, src: &str| {
+        fs::write(t.path(&format!("{name}.c")), src).unwrap();
+        assert_ok(
+            &Command::new("clang")
+                .args(["--target=x86_64-w64-mingw32", "-O1", "-c", "-o"])
+                .arg(t.path(&format!("{name}.o")))
+                .arg(t.path(&format!("{name}.c")))
+                .output()
+                .unwrap(),
+        );
+    };
+    compile("mem", "int chosen(void) { return 7; }");
+    compile(
+        "wdef",
+        "__attribute__((weak)) int chosen(void) { return 1; } int w(void) { return chosen(); }",
+    );
+    t.llvm_ar("lib.a", &[&t.path("mem.o")]);
+    compile("m", "int w(void); int entry(void) { return w()*3; }");
+    link("app.exe", None);
+    compile(
+        "m",
+        "int w(void); int chosen(void); int entry(void) { return w()*3 + chosen(); }",
+    );
+    assert_full(&link("app.exe", None), "strong reference", "weak external");
+    link("fresh.exe", Some("0"));
+    let app = fs::read(t.path("app.exe")).unwrap();
+    assert!(app == fs::read(t.path("fresh.exe")).unwrap());
+}
+
+/// A DLL's entry point is optional: an edit of a DLL without one, under
+/// /NOENTRY or with its entry symbol undefined, is patched, and only an
+/// edit that defines the missing entry links in full, which points the
+/// header at it as GNU ld does.
+#[test]
+fn dlls_without_an_entry_point_are_patched() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let run = |args: &[&str], objects: &[PathBuf]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--stats"])
+            .args(args)
+            .args(objects)
+            .env_remove("BALD_CACHE")
+            .output()
+            .unwrap();
+        assert_ok(&out);
+        out
+    };
+    let out = t.path("noentry.dll");
+    let link = |a: &[PathBuf]| {
+        let out = format!("/out:{}", out.display());
+        let args = ["/dll", "/noentry", "/incremental", "/export:g"];
+        run(&[&args[..], &["/nodefaultlib", &out]].concat(), a)
+    };
+    let a = vec![cc(&t, "a.c", "int g(int x){return x+1;}")];
+    link(&a);
+    cc(&t, "a.c", "int g(int x){return x+2;}");
+    assert_patched(&link(&a), "/noentry");
+    let mingw = |src: &str| {
+        fs::write(t.path("m.c"), src).unwrap();
+        assert_ok(
+            &Command::new("clang")
+                .args(["--target=x86_64-w64-mingw32", "-O1", "-c", "-o"])
+                .arg(t.path("m.o"))
+                .arg(t.path("m.c"))
+                .output()
+                .unwrap(),
+        );
+        vec![t.path("m.o")]
+    };
+    let dll = t.path("gnu.dll");
+    let gnu = |m: &[PathBuf]| {
+        let dll = dll.to_str().unwrap();
+        let args = ["-m", "i386pep", "--shared", "--incremental", "-o", dll];
+        run(&[&args[..], &["-e", "DllMainCRTStartup"]].concat(), m)
+    };
+    gnu(&mingw("int g(int x){return x+1;}"));
+    assert_patched(&gnu(&mingw("int g(int x){return x+2;}")), "missing entry");
+    let m = mingw(
+        "int g(int x){return x+2;}\
+         int DllMainCRTStartup(void*a,unsigned b,void*c){return 1;}",
+    );
+    assert_full(&gnu(&m), "defined entry", "entry point the image lacks");
+    let headers = readobj(&["--file-headers"], &dll);
+    assert!(!headers.contains("AddressOfEntryPoint: 0x0\n"), "{headers}");
+}
+
+/// Whether a changed object's weak alias names a member's definition is
+/// asked of where objects lie now: a member the same patch moved earlier
+/// owns its new place, not the object whose old slot it took.
+#[test]
+fn weak_aliases_of_a_member_moved_by_the_same_patch_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let cc = |name: &str, src: &str| t.cc_flags(X64, name, src, &["-ffunction-sections"]);
+    let main = cc(
+        "m.c",
+        "int f(int);int k(int);int entry(void){return f(3)*k(2);}",
+    );
+    let caller = |n: u32| {
+        cc(
+            "a.c",
+            &format!("int g(int);int f(int x){{return g(x)*{n};}}"),
+        )
+    };
+    let members = |g: &str, d: &str| {
+        let _ = fs::remove_file(t.path("lib.a"));
+        t.llvm_ar("lib.a", &[&cc("b.c", g), &cc("d.c", d)])
+    };
+    let a = caller(2);
+    let lib = members("int g(int x){return x+2;}", "int k(int x){return x+5;}");
+    let inputs: [&Path; 3] = [&main, &a, &lib];
+    link(&t, &inputs);
+    // g, which only a.obj calls, outgrows its slot and moves; d.obj, laid
+    // out after it, gives g a weak alias.
+    caller(3);
+    members(
+        "int g(int x){__asm__ volatile(\".fill 8192,1,0x90\"); return x+2;}",
+        "int k(int x){return x+5;} __attribute__((weak)) int g(int x){return 100;}",
+    );
+    assert_full(&link(&t, &inputs), "alias", "gives `g` a weak alias");
+}
+
+/// lld-link warns of each object that imports a symbol the link defines
+/// (LNK4217): a patch that adds such a reference links in full, which
+/// warns of it; one that keeps a reference the full link warned of is
+/// patched.
+#[test]
+fn new_references_to_local_imports_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(
+        &t,
+        "m.c",
+        "int val=42;int f(int);int h(int);int entry(void){return f(1)+h(2);}",
+    );
+    let import = "__declspec(dllimport) extern int val;";
+    let a = cc(&t, "a.c", &format!("{import}int f(int x){{return val+x;}}"));
+    let c = cc(&t, "c.c", "int h(int x){return x+1;}");
+    let inputs: [&Path; 3] = [&main, &a, &c];
+    let warning = |file: &Path| {
+        format!(
+            "{}: locally defined symbol imported: val (defined in {}) [LNK4217]",
+            file.display(),
+            main.display()
+        )
+    };
+    let out = stderr(&link(&t, &inputs));
+    assert!(out.contains(&warning(&a)), "{out}");
+    cc(
+        &t,
+        "a.c",
+        &format!("{import}int f(int x){{return val+x+3;}}"),
+    );
+    assert_patched(&link(&t, &inputs), "kept reference");
+    cc(
+        &t,
+        "c.c",
+        &format!("{import}int h(int x){{return val+x+1;}}"),
+    );
+    let out = link(&t, &inputs);
+    assert_full(&out, "new reference", "LNK4217");
+    assert!(stderr(&out).contains(&warning(&c)), "{}", stderr(&out));
+}
+
+/// A fresh link imports only what something refers to: a patch after
+/// which nothing refers to an import any more links in full, rather than
+/// keep the import (and its thunk) in the image. The last references may
+/// go in separate patches, and there may be many.
+#[test]
+fn imports_left_unreferenced_link_in_full() {
+    if !tools() {
+        return;
+    }
+    for callers in [2, 17] {
+        let context = format!("{callers} callers");
+        let t = P::new();
+        let Some(lib) = t.import_lib("other", &["ext_a", "ext_b"]) else {
+            return;
+        };
+        let calls: String = (0..callers).map(|i| format!("+f{i}(3)")).collect();
+        let decls: String = (0..callers).map(|i| format!("int f{i}(int);")).collect();
+        let main = cc(
+            &t,
+            "m.c",
+            &format!("{decls}int entry(void){{return 0{calls};}}"),
+        );
+        let caller = |i: usize, body: &str| {
+            let decls =
+                "__declspec(dllimport) int ext_a(int);__declspec(dllimport) int ext_b(int);";
+            cc(
+                &t,
+                &format!("a{i}.c"),
+                &format!("{decls}int f{i}(int x){{{body}}}"),
+            )
+        };
+        let mut inputs: Vec<PathBuf> = vec![main];
+        inputs.extend((0..callers).map(|i| caller(i, "return ext_a(x)*ext_b(x);")));
+        inputs.push(lib);
+        let inputs: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
+        link(&t, &inputs);
+        let drop_b = "return ext_a(x)*3;";
+        if callers == 2 {
+            caller(0, drop_b);
+            assert_patched(&link(&t, &inputs), &context);
+            caller(1, drop_b);
+        } else {
+            (0..callers).for_each(|i| drop(caller(i, drop_b)));
+        }
+        assert_full(&link(&t, &inputs), &context, "import would no longer");
+        let imports = readobj(&["--coff-imports"], &t.path("app.exe"));
+        assert!(!imports.contains("ext_b"), "{context}: {imports}");
+    }
+}
+
+/// A relink that does not link in full prints the full link's warnings
+/// that still hold, as lld-link prints them on every link: LNK4217 for an
+/// unchanged object, and for a changed one while it still imports the
+/// symbol. A patch that drops the reference drops the warning, for later
+/// relinks too.
+#[test]
+fn relinks_print_the_full_links_warnings() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(
+        &t,
+        "m.c",
+        "int val=42;int f(int);int h(int);int entry(void){return f(1)+h(2);}",
+    );
+    let import = "__declspec(dllimport) extern int val;";
+    let a = cc(&t, "a.c", &format!("{import}int f(int x){{return val+x;}}"));
+    let c = cc(&t, "c.c", "int h(int x){return x+1;}");
+    let inputs: [&Path; 3] = [&main, &a, &c];
+    let warning = format!(
+        "{}: locally defined symbol imported: val (defined in {}) [LNK4217]",
+        a.display(),
+        main.display()
+    );
+    let warns = |out: &Output| stderr(out).matches(&warning).count();
+    assert_eq!(warns(&link(&t, &inputs)), 1);
+    let out = link(&t, &inputs);
+    assert!(stderr(&out).contains("null-link"), "{}", stderr(&out));
+    assert_eq!(warns(&out), 1, "null link");
+    cc(&t, "c.c", "int h(int x){return x+2;}");
+    let out = link(&t, &inputs);
+    assert_patched(&out, "other object");
+    assert_eq!(warns(&out), 1, "other object");
+    cc(
+        &t,
+        "a.c",
+        &format!("{import}int f(int x){{return val+x+3;}}"),
+    );
+    let out = link(&t, &inputs);
+    assert_patched(&out, "kept reference");
+    assert_eq!(warns(&out), 1, "kept reference");
+    cc(&t, "a.c", "extern int val;int f(int x){return val+x+3;}");
+    let out = link(&t, &inputs);
+    assert_eq!(warns(&out), 0, "dropped reference: {}", stderr(&out));
+    assert_eq!(warns(&link(&t, &inputs)), 0, "null link after the drop");
+}
+
+/// lld-link makes a local import's pointer only while something imports
+/// the symbol: a patch that drops the last such reference links in full,
+/// rather than keep the pointer.
+#[test]
+fn local_imports_left_unreferenced_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(
+        &t,
+        "m.c",
+        "int val=42;int f(int);int entry(void){return f(1);}",
+    );
+    let a = cc(
+        &t,
+        "a.c",
+        "__declspec(dllimport) extern int val;int f(int x){return val+x;}",
+    );
+    let inputs: [&Path; 2] = [&main, &a];
+    link(&t, &inputs);
+    cc(&t, "a.c", "extern int val;int f(int x){return val+x+3;}");
+    assert_full(&link(&t, &inputs), "dropped", "import would no longer");
+    let app = fs::read(t.path("app.exe")).unwrap();
+    assert!(app == fs::read(scratch(&t, &inputs, &[])).unwrap());
+}
+
+/// Under /IGNORE:4217 no local import warns, in a full link or a relink:
+/// a patch that adds such a reference is patched, and prints nothing.
+#[test]
+fn ignored_local_import_warnings_stay_ignored_on_relinks() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(
+        &t,
+        "m.c",
+        "int val=42;int f(int);int h(int);int entry(void){return f(1)+h(2);}",
+    );
+    let import = "__declspec(dllimport) extern int val;";
+    let a = cc(&t, "a.c", &format!("{import}int f(int x){{return val+x;}}"));
+    let c = cc(&t, "c.c", "int h(int x){return x+1;}");
+    let inputs: [&Path; 3] = [&main, &a, &c];
+    let link = || link_to(&t, "app", &inputs, &["/ignore:4217"]);
+    let quiet = |out: &Output, context: &str| {
+        assert!(
+            !stderr(out).contains("LNK4217"),
+            "{context}: {}",
+            stderr(out)
+        );
+    };
+    quiet(&link(), "full link");
+    quiet(&link(), "null link");
+    cc(
+        &t,
+        "c.c",
+        &format!("{import}int h(int x){{return val+x+1;}}"),
+    );
+    let out = link();
+    assert_patched(&out, "new reference");
+    quiet(&out, "new reference");
 }

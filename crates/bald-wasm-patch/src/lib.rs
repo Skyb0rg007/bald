@@ -160,6 +160,18 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 {
                     u64::from(index)
                 }
+                // A weak undefined function that nothing calls has no stub
+                // (see bald-wasm-imports); as in wasm-ld, its address is null.
+                (None, None)
+                    if matches!(r.kind, 1 | 2 | 18 | 19)
+                        && target.is_some_and(|t| {
+                            let symbol = &objects[t.0].symbols[t.1];
+                            symbol.kind == 0 && symbol.undefined()
+                        }) =>
+                {
+                    r.write_value(field, 0)?;
+                    continue;
+                }
                 (None, None) => bail!("missing relocation value"),
             };
             ensure!(

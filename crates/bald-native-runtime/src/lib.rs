@@ -72,10 +72,17 @@ fn input_named_as_output(
             bald_args_common::InputKind::File(path) => Some(path.as_ref()),
             _ => None,
         });
-    let mut files = files.chain(parsed.elf.linking.just_symbols.iter().map(String::as_str));
-    files
-        .find(|name| output.is(&bald_chroot::resolve(root, std::path::Path::new(name))))
-        .map(str::to_owned)
+    let resolve = |name| bald_chroot::resolve(root, std::path::Path::new(name));
+    // An input through a symbolic link of another name is caught as the ELF
+    // link opens it (`bald_input_load`), without a lookup of every input
+    // here; --just-symbols names few.
+    let mut files = files
+        .filter(|&name| output.is_named_like(&resolve(name)))
+        .chain(
+            (parsed.elf.linking.just_symbols.iter().map(String::as_str))
+                .filter(|&name| output.is(&resolve(name))),
+        );
+    files.next().map(str::to_owned)
 }
 
 fn run(
@@ -113,6 +120,7 @@ fn run(
     };
     if invocation.program().is_some_and(names_ld_lld) {
         parsed.elf.linking.ld_lld = true;
+        parsed.elf.linking.z_flags.symbols.ld_lld = true;
         // The same arguments link differently under ld.lld: a cached link
         // the other driver made is no match.
         parsed.elf.dynamic.aux_hash ^= 0x6c64_2e6c_6c64;
@@ -124,6 +132,11 @@ fn run(
             let hash = &mut parsed.elf.dynamic.aux_hash;
             *hash = hash.rotate_left(17) ^ value.map_or(0, |value| bald_args_values::fnv1a(&value));
         }
+        // lld's dynamic relocation format, which GNU ld knows nothing of.
+        if let Some(rela) = parsed.elf.linking.z_flags.dynamic_rela.take() {
+            let keyword = if rela { "rela" } else { "rel" };
+            diagnostics.warn(format_args!("-z {keyword} ignored"));
+        }
     }
     if !one_shot {
         // Only a one-shot process may fork or leave through a quick exit.
@@ -133,7 +146,12 @@ fn run(
     // The output as the command line names it, which `redirect` may point
     // elsewhere: what a build's rules, and so `--dependency-file`, call it.
     let named_output = parsed.common.output.clone();
-    let existing_output = bald_special_output::OutputFile::existing(&parsed.common.output);
+    // ld.lld, lld-link and ld64.lld 23 link an input that is the output:
+    // they read their inputs before replacing the output's name.
+    let lld = parsed.pe.lld_link || parsed.elf.linking.ld_lld || parsed.macho.ld64_syntax;
+    let existing_output = (!lld)
+        .then(|| bald_special_output::OutputFile::existing(&parsed.common.output))
+        .flatten();
     if let Some(input) = existing_output
         .as_ref()
         .and_then(|output| input_named_as_output(&parsed, output))
@@ -174,9 +192,8 @@ fn run(
     if matches!(cache_mode, bald_env::CacheMode::Default)
         && parsed.common.output != parsed.common.output_name
     {
-        let mut path = parsed.common.output_name.clone().into_os_string();
-        path.push(".bald-cache");
-        cache_mode = bald_env::CacheMode::Path(path.into());
+        cache_mode = bald_env::default_cache_path(&parsed.common.output_name)
+            .map_or(bald_env::CacheMode::Disabled, bald_env::CacheMode::Path);
     }
     let hash_arguments = !matches!(cache_mode, bald_env::CacheMode::Disabled);
     let exe_arg_identity = hash_arguments
@@ -599,6 +616,7 @@ fn run(
                 timer.samples(),
                 done_fd,
                 redirect.as_ref(),
+                elf_input,
             );
             if let Err(error) = completion {
                 rollback_output_reporting(color, &output_transaction, redirect.as_ref());
@@ -674,6 +692,7 @@ fn run(
                 argv,
                 &dependencies,
                 timer.samples(),
+                elf_input,
             ) {
                 report_boundary_error(color, ErrorKind::Environment, side);
                 rollback_output_reporting(color, &report_transaction, None);
@@ -714,6 +733,7 @@ fn complete_link(
     phases: &[bald_timing::PhaseSample],
     done_fd: Option<i32>,
     redirect: Option<&bald_special_output::Redirect>,
+    elf: bool,
 ) -> bald_error::Result<()> {
     use bald_error::ResultExt as _;
 
@@ -726,6 +746,7 @@ fn complete_link(
         argv,
         dependencies,
         phases,
+        elf,
     )
     .with_kind(ErrorKind::Environment)?;
     // Written before the caller is released so the build sees it on completion.

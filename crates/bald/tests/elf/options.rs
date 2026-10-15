@@ -933,17 +933,29 @@ fn start_lib_objects_are_taken_only_when_needed() {
         "an unreferenced --start-lib object was linked in: {names:?}"
     );
 
-    // --whole-archive outranks it: then everything comes in.
-    let exe = t.link_ok(&[
+    // --whole-archive applies to archives only: the objects stay lazy, as
+    // in ld.lld 23 (`lazy` is set for objects whatever --whole-archive
+    // says) and gold. bald linked them all.
+    let whole = [
         "--whole-archive",
         "--start-lib",
         used.to_str().unwrap(),
         unused.to_str().unwrap(),
         "--end-lib",
         "--no-whole-archive",
-    ]);
+    ];
+    let exe = t.link_ok(&whole);
+    assert_eq!(run(&exe).status.code(), Some(5));
     let names = static_symbol_names(&exe);
-    assert!(names.iter().any(|n| n == "never_called"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "never_called"), "{names:?}");
+    let reference = t.path("whole-lld");
+    let mut lld = bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld);
+    output_ok(
+        lld.args(&t.objects).args(whole).arg("-o").arg(&reference),
+        "ld.lld",
+    );
+    let names = static_symbol_names(&reference);
+    assert!(!names.iter().any(|n| n == "never_called"), "{names:?}");
 
     // A linker script's objects there stay lazy too, as in lld: bald
     // linked them all.

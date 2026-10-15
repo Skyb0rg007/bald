@@ -449,6 +449,10 @@ pub struct LinkingArgs {
     pub incremental: bool,
     /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
     pub force_common: bool,
+    /// `--fortran-common` (true) or `--no-fortran-common`: whether an
+    /// archive member's real definition upgrades a common symbol. Unset,
+    /// GNU ld's drivers do and ld.lld, as lld 23, does not.
+    pub fortran_common: Option<bool>,
     /// `--sort-common[=ascending|descending]`: order common symbols by
     /// alignment when allocating them, packing away the padding.
     pub sort_common: SortCommon,
@@ -938,6 +942,9 @@ pub struct SymbolPolicy {
     /// `-z start-stop-gc`: a `__start_`/`__stop_` reference does not keep
     /// the sections it brackets alive under `--gc-sections`.
     pub start_stop_gc: bool,
+    /// Run as ld.lld: a script assignment's symbol is typed and placed as
+    /// ld.lld does it, not as GNU ld does.
+    pub ld_lld: bool,
 }
 
 /// The `-z` requests that are not simple booleans: bits for the loader and

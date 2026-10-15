@@ -17,6 +17,16 @@ fn bald_dll(dll: &Path) -> Command {
     command
 }
 
+/// Bald run as lld-link with [`lld_dll`]'s options, ready for flags and
+/// inputs.
+fn bald_lld_dll(t: &P, dll: &Path) -> Command {
+    let mut command = bald_as_lld_link(t.dir.path());
+    command
+        .args(["/dll", "/noentry", "/nodefaultlib"])
+        .arg(format!("/out:{}", dll.display()));
+    command
+}
+
 /// `lld-link /dll /noentry /nodefaultlib /out:<dll>`, ready for flags and inputs.
 fn lld_dll(dll: &Path) -> Command {
     let mut command = reference_lld(Flavor::LldLink);
@@ -181,9 +191,8 @@ int internal_data = 9;
     let dll = t.path("ordinal_options.dll");
     let implib = t.path("ordinal_options.lib");
     let definition = t.path("ordinal_options.def");
-    run(bald_dll(&dll)
-        .arg("--out-implib")
-        .arg(&implib)
+    run(bald_lld_dll(&t, &dll)
+        .arg(format!("/implib:{}", implib.display()))
         .arg("--output-def")
         .arg(&definition)
         .arg(&object));
@@ -256,12 +265,6 @@ fn invalid_export_requests_are_diagnosed() {
             "both request ordinal 3",
         ),
         (
-            "noname",
-            "#pragma comment(linker, \"/export:a,NONAME\")\n\
-             int a(void){return 1;}\n",
-            "NONAME export requires an explicit ordinal",
-        ),
-        (
             "zero",
             "#pragma comment(linker, \"/export:a,@0\")\n\
              int a(void){return 1;}\n",
@@ -278,6 +281,16 @@ fn invalid_export_requests_are_diagnosed() {
         let stderr = run_err(bald_dll(&t.path(&format!("bad_export_{tag}.dll"))).arg(&object));
         assert!(stderr.contains(expected), "{tag}: {stderr}");
     }
+    // lld-link refuses NONAME without an ordinal; GNU ld numbers it.
+    let object = t.cc(
+        "bad_export_noname.c",
+        "#pragma comment(linker, \"/export:a,NONAME\")\nint a(void){return 1;}\n",
+    );
+    let stderr = run_err(bald_lld_dll(&t, &t.path("bad_export_noname.dll")).arg(&object));
+    assert!(
+        stderr.contains("NONAME export requires an explicit ordinal"),
+        "{stderr}"
+    );
 }
 
 /// An EAT entry that points at a string inside the export directory is a PE
@@ -1506,9 +1519,8 @@ int three(void){ return 3; }
     for (case, extra, warns) in cases {
         let dll = t.path(&format!("duplicate_{case}.dll"));
         let implib = t.path(&format!("duplicate_{case}.lib"));
-        let output = bald_dll(&dll)
-            .arg("--out-implib")
-            .arg(&implib)
+        let output = bald_lld_dll(&t, &dll)
+            .arg(format!("/implib:{}", implib.display()))
             .arg(&first)
             .args(&extra)
             .output()
@@ -1541,7 +1553,9 @@ int three(void){ return 3; }
     // request fails.
     let repeated = ["/export:baz=two,@9", "/export:baz=two,@9"];
     let dll = t.path("duplicate_ordinal.dll");
-    let output = bald_dll(&dll).arg(&first).args(repeated).output().unwrap();
+    let output = (bald_lld_dll(&t, &dll).arg(&first).args(repeated))
+        .output()
+        .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(
@@ -1649,4 +1663,331 @@ fn export_identity(image: &Path, implib: &Path) -> (Vec<String>, Vec<String>) {
         .collect();
     symbols.sort();
     (targets, symbols)
+}
+
+/// Each export of `image` as `name@ordinal` (`@ordinal` without a name).
+fn export_table(image: &Path) -> Vec<String> {
+    let mut table = Vec::new();
+    let mut ordinal = String::new();
+    for line in readobj(&["--coff-exports"], image).lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("Ordinal: ") {
+            ordinal = value.to_owned();
+        } else if let Some(name) = line.strip_prefix("Name:") {
+            table.push(format!("{}@{ordinal}", name.trim()));
+        }
+    }
+    table
+}
+
+/// Link a DLL of `definition` over functions named like export attributes,
+/// with Bald and the reference linker: lld-link 23, or with `gnu`, GNU ld.
+/// The export tables, or `None` for each that fails.
+fn definition_exports(
+    t: &P,
+    name: &str,
+    definition: &str,
+    gnu: bool,
+) -> Option<[Option<Vec<String>>; 2]> {
+    let source = t.path("attribute_names.s");
+    let names = "f1, f2, f3, data, Data, noname, private, NONAME, Private";
+    fs::write(
+        &source,
+        format!(
+            "  .text\n  .globl {names}\n{}",
+            names
+                .split(", ")
+                .map(|n| format!("{n}: ret\n"))
+                .collect::<String>()
+        ),
+    )
+    .unwrap();
+    let object = t.path("attribute_names.obj");
+    run(Command::new("llvm-mc")
+        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
+        .arg(&object)
+        .arg(&source));
+    let def = t.path(&format!("{name}.def"));
+    fs::write(&def, definition).unwrap();
+    let links: [(&str, Command); 2] = if gnu {
+        if !has("x86_64-w64-mingw32-ld") {
+            return None;
+        }
+        let mut bald = Command::new(bald_executable());
+        bald.args(["--no-fork", "-m", "i386pep", "--shared"]);
+        let mut ld = Command::new("x86_64-w64-mingw32-ld");
+        ld.arg("--shared");
+        [("bald", bald), ("ld", ld)]
+    } else {
+        [
+            ("bald", bald_as_lld_link(t.dir.path())),
+            ("lld", reference_lld(Flavor::LldLink)),
+        ]
+    };
+    Some(links.map(|(tag, mut command)| {
+        let out = t.path(&format!("{name}_{tag}.dll"));
+        if gnu {
+            command.arg("-o").arg(&out);
+        } else {
+            command.args(["/dll", "/noentry", "/nodefaultlib"]);
+            command.arg(format!("/out:{}", out.display()));
+            command.arg(format!("/def:{}", def.display()));
+        }
+        command.arg(&object);
+        if gnu {
+            command.arg(&def);
+        }
+        let output = command.output().unwrap();
+        output.status.success().then(|| export_table(&out))
+    }))
+}
+
+/// `.def` export attributes are keywords only in the spellings the
+/// reference reads: lld-link 23 the upper-case one, GNU ld also the
+/// lower-case one. Any other spelling is the next export.
+#[test]
+fn module_definition_attributes_are_read_as_the_reference_spells_them() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    for (index, (definition, gnu, expected)) in [
+        ("EXPORTS\n f1 data\n", false, &["data@1", "f1@2"][..]),
+        ("EXPORTS\n f1 Data\n", false, &["Data@1", "f1@2"]),
+        ("EXPORTS\n f1 @3 noname\n", false, &["f1@3", "noname@4"]),
+        ("EXPORTS\n f1 private\n", false, &["f1@1", "private@2"]),
+        ("EXPORTS\n f1 DATA\n", false, &["f1@1"]),
+        ("EXPORTS\n f1\n DATA\n f2\n", false, &["f1@1", "f2@2"]),
+        ("EXPORTS f1 f2 f3\n", false, &["f1@1", "f2@2", "f3@3"]),
+        ("EXPORTS\n f1 data\n", true, &["f1@1"]),
+        ("EXPORTS\n f1 Data\n", true, &["Data@1", "f1@2"]),
+        ("EXPORTS\n f1 @3 noname\n", true, &["@3"]),
+        ("EXPORTS\n f1 private\n", true, &["f1@1"]),
+        ("EXPORTS\n f1 Private\n", true, &["Private@1", "f1@2"]),
+        ("EXPORTS\n f1\n data\n f2\n", true, &["f1@1", "f2@2"]),
+        ("EXPORTS\n f1 f2 f3\n", true, &["f1@1", "f2@2", "f3@3"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Some([bald, reference]) =
+            definition_exports(&t, &format!("attributes{index}"), definition, gnu)
+        else {
+            continue;
+        };
+        let expected: Vec<String> = expected.iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            reference.as_ref(),
+            Some(&expected),
+            "{definition:?} gnu={gnu}"
+        );
+        assert_eq!(bald, reference, "{definition:?} gnu={gnu}");
+    }
+}
+
+/// lld-link 23's `.def` ordinals: `@` takes the next token, even on the
+/// next line; a number it cannot read, 0 or none is no ordinal; an `@`
+/// word that is no number is the next export. GNU ld rejects these. A
+/// comma ends lld-link's export statement (an error); GNU ld takes commas
+/// after the ordinal and between exports.
+#[test]
+fn module_definition_ordinals_are_read_as_the_reference_reads_them() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    for (index, (definition, gnu, expected)) in [
+        ("EXPORTS\n f1 @ \"3\"\n", false, Some(&["f1@3"][..])),
+        ("EXPORTS\n f1 @\n 3\n", false, Some(&["f1@3"])),
+        ("EXPORTS\n f1 @", false, Some(&["f1@1"])),
+        ("EXPORTS\n f1 @ NONAME\n", false, Some(&["f1@1"])),
+        ("EXPORTS\n f1 @ 70000\n", false, Some(&["f1@1"])),
+        ("EXPORTS\n f1 @1 @2\n", false, Some(&["f1@2"])),
+        ("EXPORTS\n f1 PRIVATE DATA @4\n", false, Some(&["f1@4"])),
+        ("EXPORTS\n f1 @70000\n", false, None),
+        ("EXPORTS\n f1 NONAME @3\n", false, None),
+        ("EXPORTS\n f1 @ \"3\"\n", true, None),
+        ("EXPORTS\n f1 @ NONAME\n", true, None),
+        ("EXPORTS\n f1 @ 70000\n", true, None),
+        ("EXPORTS\n f1, f2\n", false, None),
+        ("EXPORTS\n f1 @3, NONAME\n", false, None),
+        ("EXPORTS\n f1, f2\n", true, Some(&["f1@1", "f2@2"])),
+        ("EXPORTS\n f1,, f2\n", true, Some(&["f1@1", "f2@2"])),
+        ("EXPORTS\n f1 @3, NONAME\n", true, Some(&["@3"])),
+        ("EXPORTS\n f1 @3,\n", true, Some(&["f1@3"])),
+        ("EXPORTS\n f1 , @3\n", true, None),
+        ("EXPORTS\n f1 noname\n f2\n", true, Some(&["@1", "f2@2"])),
+        ("EXPORTS\n f1 NONAME\n", false, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Some([bald, reference]) =
+            definition_exports(&t, &format!("ordinals{index}"), definition, gnu)
+        else {
+            continue;
+        };
+        let expected: Option<Vec<String>> =
+            expected.map(|names| names.iter().map(|s| s.to_string()).collect());
+        assert_eq!(reference, expected, "{definition:?} gnu={gnu}");
+        assert_eq!(bald, reference, "{definition:?} gnu={gnu}");
+    }
+}
+
+/// GNU ld numbers the exports without an ordinal from its table's base: 1,
+/// or below the explicit ordinals when the highest exceeds the export
+/// count, where lld-link numbers them after the highest.
+#[test]
+fn gnu_style_implicit_ordinals_fill_from_the_table_base() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    for (index, (definition, expected)) in [
+        (
+            "EXPORTS\n f1 @10\n f2\n f3\n",
+            &["f2@8", "f3@9", "f1@10"][..],
+        ),
+        ("EXPORTS\n f1 @2\n f2\n f3\n", &["f2@1", "f1@2", "f3@3"]),
+        (
+            "EXPORTS\n f1 @5\n f2 @1\n f3\n Data\n",
+            &["f2@1", "Data@2", "f3@3", "@4", "f1@5"],
+        ),
+        (
+            "EXPORTS\n f1 @3\n f2 @4\n f3\n Data\n",
+            &["Data@1", "f3@2", "f1@3", "f2@4"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Some([bald, reference]) =
+            definition_exports(&t, &format!("gnu_ordinals{index}"), definition, true)
+        else {
+            eprintln!("skipping: x86_64-w64-mingw32-ld unavailable");
+            return;
+        };
+        let expected: Vec<String> = expected.iter().map(|s| s.to_string()).collect();
+        assert_eq!(reference.as_ref(), Some(&expected), "{definition:?}");
+        assert_eq!(bald, reference, "{definition:?}");
+    }
+}
+
+/// GNU ld keeps one export per name, target and ordinal, the first of
+/// identical ones, and merges each name's into the one whose target sorts
+/// first, with the last explicit ordinal and every flag.
+#[test]
+fn gnu_style_duplicate_exports_merge_as_gnu_ld_merges_them() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let definition = "EXPORTS\n f1 @3\n f1 @4 NONAME\n f2\n f2 DATA\n f3=f2\n f3=f1\n";
+    let Some(_) = definition_exports(&t, "gnu_duplicates", definition, true) else {
+        eprintln!("skipping: x86_64-w64-mingw32-ld unavailable");
+        return;
+    };
+    // Each export's name, ordinal and RVA.
+    let table = |image: &Path| -> Vec<String> {
+        let exports = readobj(&["--coff-exports"], image);
+        let lines: Vec<&str> = (exports.lines().map(str::trim))
+            .filter(|line| {
+                ["Ordinal:", "Name:", "RVA:"]
+                    .iter()
+                    .any(|p| line.starts_with(p))
+            })
+            .collect();
+        lines.chunks(3).map(|row| row.join(" ")).collect()
+    };
+    let bald = table(&t.path("gnu_duplicates_bald.dll"));
+    let ld = table(&t.path("gnu_duplicates_ld.dll"));
+    assert_eq!(bald, ld);
+    // f1 merged into one export at 4 without a name; f3 is f1.
+    assert!(
+        ld.iter()
+            .any(|row| row.starts_with("Ordinal: 4 Name: RVA:")),
+        "{ld:?}"
+    );
+    let rva = |name: &str| {
+        let row = ld
+            .iter()
+            .find(|row| row.contains(&format!("Name: {name} ")))
+            .unwrap();
+        row.rsplit(' ').next().unwrap().to_owned()
+    };
+    assert!(
+        ld.iter()
+            .any(|row| row.starts_with("Ordinal: 4") && row.ends_with(&rva("f3")))
+    );
+}
+
+/// lld-link's `-lldmingw` (as lld's MinGW driver passes it) is no `-l`:
+/// it selects MinGW semantics, under which a DLL without exports exports
+/// every symbol and a reference to DLL data is auto-imported.
+#[test]
+fn lldmingw_selects_mingw_semantics() {
+    if !tools() || !has("llvm-mc") || !has("llvm-dlltool") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let assemble = |name: &str, source: &str| {
+        let path = t.path(&format!("{name}.s"));
+        fs::write(&path, source).unwrap();
+        let object = t.path(&format!("{name}.obj"));
+        run(Command::new("llvm-mc")
+            .args(["-triple", "x86_64-w64-windows-gnu", "-filetype=obj", "-o"])
+            .arg(&object)
+            .arg(&path));
+        object
+    };
+    let functions = assemble(
+        "mingw_functions",
+        "  .text\n  .globl f1, f2\nf1: ret\nf2: ret\n",
+    );
+    let user = assemble(
+        "mingw_user",
+        "  .text\n  .globl entry, _pei386_runtime_relocator\n\
+         entry: movl var(%rip), %eax\n  ret\n_pei386_runtime_relocator: ret\n",
+    );
+    let def = t.path("mingw_data.def");
+    fs::write(&def, "LIBRARY data.dll\nEXPORTS\n var DATA\n").unwrap();
+    let library = t.path("mingw_data.lib");
+    run(Command::new("llvm-dlltool")
+        .args(["-m", "i386:x86-64", "-d"])
+        .arg(&def)
+        .arg("-l")
+        .arg(&library));
+    for flag in ["-lldmingw", "/lldmingw"] {
+        let mut tables = Vec::new();
+        for (tag, mut command) in [
+            ("bald", bald_as_lld_link(t.dir.path())),
+            ("lld", reference_lld(Flavor::LldLink)),
+        ] {
+            let dll = t.path(&format!("mingw_{tag}.dll"));
+            run(command
+                .args([flag, "/dll", "/noentry", "/nodefaultlib"])
+                .arg(format!("/out:{}", dll.display()))
+                .arg(&functions));
+            tables.push(export_table(&dll));
+            let exe = t.path(&format!("mingw_{tag}.exe"));
+            let mut command = if tag == "bald" {
+                bald_as_lld_link(t.dir.path())
+            } else {
+                reference_lld(Flavor::LldLink)
+            };
+            run(command
+                .args([flag, "/entry:entry", "/subsystem:console", "/nodefaultlib"])
+                .arg(format!("/out:{}", exe.display()))
+                .args([&user, &library]));
+            let imports = readobj(&["--coff-imports"], &exe);
+            assert!(imports.contains("Symbol: var"), "{tag} {flag}: {imports}");
+        }
+        assert_eq!(tables[0], ["f1@1", "f2@2"], "{flag}");
+        assert_eq!(tables[0], tables[1], "{flag}");
+    }
 }

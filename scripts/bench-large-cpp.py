@@ -37,7 +37,7 @@ from bench_stats import (
 )
 from elf_exports import dynamic_exports
 from elf_crel_probe import validate_crel_support
-from large_cpp_corpus import SUITES, verify_inventory
+from large_cpp_corpus import SUITES, captured_flavor, verify_inventory
 from reference_lld import linker_version, reference_lld
 from large_cpp_validate import (
     runtime_environment, smoke, validate_reused_bytes, elf_identity,
@@ -59,6 +59,23 @@ FINAL_ALPHA = 0.035
 # copy of itself: the run's own false-verdict check.
 AA_WORKLOADS = 3
 AA_ROUNDS = 8
+
+
+def bald_as(binary, flavor, directory):
+    """`binary`, a Bald, run under the name of the linker the workload was
+    captured for (`captured_flavor`): Bald picks its driver from argv[0], and
+    a GNU-style link of an ld.lld response file applies GNU ld's rules (its
+    DT_NEEDED loading among them) where the build expected ld.lld's. The
+    link sits in `directory` with bald-dynamic beside it, for LTO."""
+    if flavor == "ld":
+        return str(binary)
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, target in ((flavor, Path(binary)),
+                         ("bald-dynamic", Path(binary).with_name("bald-dynamic"))):
+        link = directory / name
+        if target.is_file() and not link.is_symlink():
+            link.symlink_to(target)
+    return str(directory / flavor)
 
 
 def output_controls(root: Path) -> dict:
@@ -138,9 +155,13 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save):
     suite. Its verdicts should be parity; anything else flags the run."""
     if not workloads:
         return
-    copy = scratch / "bald-copy"
+    copy = scratch / "bald-copy" / "bald"
+    copy.parent.mkdir()
     shutil.copy2(bald, copy)
-    arms = {"bald": str(bald), "bald-copy": str(copy)}
+    dynamic = Path(bald).with_name("bald-dynamic")
+    if dynamic.is_file():
+        shutil.copy2(dynamic, copy.with_name("bald-dynamic"))
+    binaries = {"bald": str(bald), "bald-copy": str(copy)}
     picks = list(dict.fromkeys(
         workloads[(len(workloads) - 1) * i // max(AA_WORKLOADS - 1, 1)]
         for i in range(AA_WORKLOADS)
@@ -151,6 +172,8 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save):
         cwd = inputs / workload
         root = scratch / f"aa-{workload}"
         root.mkdir(exist_ok=True)
+        flavor, _ = captured_flavor(cwd / "rsp")
+        arms = {arm: bald_as(path, flavor, root / f"as-{arm}") for arm, path in binaries.items()}
         command = lambda arm: [arms[arm], "@rsp", "-o", str(root / f"{arm}.out"), "--no-fork"]
         times = {arm: [] for arm in arms}
         try:
@@ -262,6 +285,10 @@ def main():
         bins[name] = str(Path(path).absolute())
     env = controlled_environment()
     env["BALD_CACHE"] = "off"
+    # Bald arms (a rival may be another Bald build) run under the name of the
+    # linker each workload was captured for; other linkers run as given.
+    bald_arms = {name for name, binary in bins.items()
+                 if name == "bald" or (linker_version(binary) or "").startswith("bald ")}
     capabilities = {}
     if args.suite == "mold-readme":
         for name, binary in {"reference": reference_binary, **bins}.items():
@@ -410,6 +437,15 @@ def main():
                 root = suite_root / workload
                 root.mkdir()
                 cwd = inputs / workload
+                flavor, evidence = captured_flavor(cwd / "rsp")
+                report.setdefault("linker_flavors", {})[workload] = {
+                    "flavor": flavor, "evidence": evidence,
+                    "bald_arms": sorted(bald_arms),
+                }
+                executables = {
+                    arm: bald_as(path, flavor, root / f"as-{arm}") if arm in bald_arms else path
+                    for arm, path in bins.items()
+                }
                 runtime_env = runtime_environment(
                     workload, cwd, root, [d.resolve() for d in args.runtime_library_dir])
                 # Provenance tracing and the stale-output check need links of
@@ -419,9 +455,10 @@ def main():
                 # copy of the previous cell's output.
                 untraced, unchecked, setup = set(), set(), {}
                 for arm in bins:
-                    setup_key = pinned_key(
-                        "setup", report["binaries"][arm]["sha256"], workload
-                    )
+                    # A Bald run as ld.lld links differently: its own entry.
+                    binary_key = report["binaries"][arm]["sha256"] + (
+                        f"@{flavor}" if arm in bald_arms and flavor != "ld" else "")
+                    setup_key = pinned_key("setup", binary_key, workload)
                     cached = recall(setup_key)
                     if cached is None:
                         untraced.add(arm)
@@ -505,7 +542,7 @@ def main():
                         commands = {
                             k: [v, "@rsp", "-o", str(outputs[k])]
                             + ([] if fork else ["--no-fork"])
-                            for k, v in bins.items()
+                            for k, v in executables.items()
                         }
                         # Only the first case of a workload needs a warm-up:
                         # later cases start with warm inputs and existing

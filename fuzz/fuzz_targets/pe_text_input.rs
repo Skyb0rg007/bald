@@ -87,7 +87,7 @@ fn check_round_trip(definition: &bald_pe_definition::ModuleDefinition) {
     }
 
     let reparsed =
-        bald_pe_definition::parse_module_definition("roundtrip.def", canonical.as_bytes())
+        bald_pe_definition::parse_module_definition("roundtrip.def", canonical.as_bytes(), false)
             .expect("canonical module definition must reparse");
     assert_eq!(reparsed.name, definition.name);
     assert_eq!(reparsed.image_base, definition.image_base);
@@ -110,7 +110,7 @@ fuzz_target!(|data: &[u8]| {
     // export into the shared /EXPORT: grammar. Keep that boundary executable:
     // accepting an export here that the downstream parser rejects would turn
     // a valid .def parse into a later, context-losing link failure.
-    if let Ok(definition) = bald_pe_definition::parse_module_definition("fuzz.def", data) {
+    if let Ok(definition) = bald_pe_definition::parse_module_definition("fuzz.def", data, false) {
         for export in &definition.exports {
             bald_pe_write_plan::parse_export(export.as_bytes(), "fuzz.def")
                 .expect("module-definition exports must use the shared export grammar");

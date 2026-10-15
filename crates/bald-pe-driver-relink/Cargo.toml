@@ -15,6 +15,7 @@ bald-output-retain = { path = "../bald-output-retain" }
 rustc-hash.workspace = true
 bald-pe-driver-types = { path = "../bald-pe-driver-types" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-pe-relink-warnings = { path = "../bald-pe-relink-warnings" }
 bald-pe-incremental = { path = "../bald-pe-incremental" }
 bald-pool-policy = { path = "../bald-pool-policy" }
 tempfile.workspace = true

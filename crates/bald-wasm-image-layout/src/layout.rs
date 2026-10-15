@@ -67,7 +67,7 @@ pub struct Image<'ctx, 'a> {
     pub values: bald_wasm_values::values::SymbolValues,
     pub void_type: u32,
     pub want_ctors: bool,
-    pub weak_functions: Vec<((usize, usize), u32)>,
+    pub weak_functions: Vec<bald_wasm_object::object::Stub>,
     pub weak_start: u32,
 }
 
@@ -233,11 +233,9 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         .iter()
         .filter_map(|r| values.get(r).copied())
         .collect();
-    // As in wasm-ld, a weak undefined function's address is null, but an
-    // ignored strong one (--unresolved-symbols=ignore-all, or with a
-    // warning) gets a table slot holding its trap stub.
-    let weak_end = weak_start
-        + weak_functions.partition_point(|&(r, _)| objects[r.0].symbols[r.1].weak()) as u32;
+    // As in wasm-ld, a missing function's address is null unless its stub
+    // has a table slot (see bald-wasm-imports).
+    let weak_end = weak_start + weak_functions.partition_point(|stub| !stub.slot) as u32;
     let is_stub = |value: u64| {
         (u64::from(weak_start)..u64::from(weak_end)).contains(&value)
             || signature_stub_ids.contains(&value)

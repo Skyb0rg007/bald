@@ -4,6 +4,7 @@ mod link;
 mod relink;
 
 use anyhow::{Result, ensure};
+use bald_input_cache_io::output_digest::OutputDigests;
 
 #[cfg(feature = "fuzzing")]
 use bald_wasm_parse::parse;
@@ -55,8 +56,8 @@ fn run_impl(args: &[&str]) -> Result<()> {
         return Ok(());
     };
     opts.record_patch = relink::records_patches(&opts);
-    link::link(&opts, &diagnostics, args, |linked| {
-        publish(&opts, &diagnostics, linked)
+    link::link(&opts, &diagnostics, args, |linked, digests| {
+        publish(&opts, &diagnostics, linked, digests)
     })
 }
 
@@ -65,6 +66,7 @@ fn publish(
     opts: &bald_wasm_options::Options,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     linked: bald_wasm_output::output::Linked,
+    digests: Option<&OutputDigests>,
 ) -> Result<()> {
     let bald_wasm_output::output::Linked {
         mut bytes, staged, ..
@@ -91,6 +93,10 @@ fn publish(
     if bald_special_output::is_special(&opts.output) {
         std::io::Write::flush(&mut tmp)?;
         return bald_special_output::copy_into(tmp.path(), &opts.output);
+    }
+    // The bytes are the output: where the cache needs its digest, hash them.
+    if let Some(digests) = digests {
+        digests.note_written(&opts.output, &[&bytes]);
     }
     bald_wasm_output::output::publish(tmp, &opts.output)
 }

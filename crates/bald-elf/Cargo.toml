@@ -13,6 +13,7 @@ bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-elf-driver = { path = "../bald-elf-driver" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-driver-reports = { path = "../bald-driver-reports" }
+bald-script-decls = { path = "../bald-script-decls" }
 
 [lints]
 workspace = true

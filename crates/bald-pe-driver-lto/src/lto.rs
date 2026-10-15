@@ -48,7 +48,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         cache: Option<PathBuf>,
         backend: &[String],
         worker: Option<PathBuf>,
-        mingw: bool,
+        (mingw, force_multiple): (bool, bool),
     ) -> Self {
         Self {
             context,
@@ -61,6 +61,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             visible: Default::default(),
             comdats: crate::comdat::Selection {
                 mingw,
+                force_multiple,
                 ..Default::default()
             },
             session: None,

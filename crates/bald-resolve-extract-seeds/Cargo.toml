@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 rustc-hash.workspace = true
 rayon.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
@@ -11,7 +13,6 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
-bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
 bald-resolve-types = { path = "../bald-resolve-types" }

@@ -44,6 +44,7 @@ pub fn load<'link>(
         wrap,
         defsyms,
         defsym_aliases,
+        allow_multiple_definition,
         ..
     } = *request;
     let mut search_dirs = lib_dirs.to_vec();
@@ -73,7 +74,10 @@ pub fn load<'link>(
     // lld-link's /DRIVER:WDM implies its entry; GNU ld's --wdmdriver only
     // marks the image.
     let wdm = pe_args.driver_wdm && pe_args.lld_link;
-    let default_entry = if dll {
+    // GNU ld's DLL entry is `DllMainCRTStartup` (x86's `_..@12`, below).
+    let default_entry = if dll && !pe_args.lld_link {
+        "DllMainCRTStartup"
+    } else if dll {
         "_DllMainCRTStartup"
     } else if wdm {
         "_NtProcessStartup"
@@ -125,8 +129,11 @@ pub fn load<'link>(
                     let data = mmap_input(input_context, &path).with_context(|| {
                         format!("cannot read module-definition file {}", path.display())
                     })?;
-                    module_definition =
-                        Some(parse_module_definition(&path.display().to_string(), data)?);
+                    module_definition = Some(parse_module_definition(
+                        &path.display().to_string(),
+                        data,
+                        !pe_args.lld_link,
+                    )?);
                 } else if path
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("res"))
@@ -336,7 +343,10 @@ pub fn load<'link>(
         pe_args.lto_cache.clone(),
         llvm_options,
         pe_args.lto_adapter.clone(),
-        !pe_args.lld_link,
+        (
+            !pe_args.lld_link,
+            pe_args.force_multiple || allow_multiple_definition,
+        ),
     );
     let mut command_directives = pe_args.directives.clone();
     if let Some(definition) = &module_definition {
@@ -513,12 +523,14 @@ pub fn load<'link>(
             } else if is_gui_subsystem(subsystem)
                 || (lld_link_inference && infer_subsystem(dll, mains) == Some(SUBSYSTEM_GUI))
             {
-                if !mains[2] && mains[3] {
+                // GNU ld takes its entry from the subsystem alone: mingw's
+                // startup code calls `wmain` or `wWinMain` itself.
+                if pe_args.lld_link && !mains[2] && mains[3] {
                     "wWinMainCRTStartup"
                 } else {
                     "WinMainCRTStartup"
                 }
-            } else if !mains[0] && mains[1] {
+            } else if pe_args.lld_link && !mains[0] && mains[1] {
                 "wmainCRTStartup"
             } else {
                 "mainCRTStartup"
@@ -651,6 +663,10 @@ pub fn load<'link>(
         };
     drop(extraction_cache);
     let mut comdats = lto.take_comdats();
+    // The final selection sees these as decided: warn of them as it would.
+    if pe_args.force_multiple {
+        warnings.append(&mut comdats.duplicates);
+    }
     let thin_paths = lto.into_thin_paths();
     // Each live input is selected once. Releasing the metadata cache leaves
     // sole ownership in graph order, so no COFF headers/symbols need copying.

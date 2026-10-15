@@ -48,7 +48,8 @@ fn definition_output(state: &ParseState<'_>) -> Option<String> {
     let path = state.pe.definitions.first()?;
     let data = std::fs::read(bald_chroot::resolve(state.common.chroot.as_deref(), path)).ok()?;
     let source = path.display().to_string();
-    let definition = bald_pe_definition::parse_module_definition(&source, &data).ok()?;
+    let definition =
+        bald_pe_definition::parse_module_definition(&source, &data, !state.pe.lld_link).ok()?;
     definition.output_name()
 }
 

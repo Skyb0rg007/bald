@@ -127,14 +127,15 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // ---- options that describe what bald already does
         //
         // `--fortran-common`: an archive member defining a common symbol
-        // is extracted to upgrade it, which is bald's extraction rule.
+        // is extracted to upgrade it, GNU ld's rule; lld's default is not to.
+        "--fortran-common" => state.elf_link.fortran_common = Some(true),
+        "--no-fortran-common" => state.elf_link.fortran_common = Some(false),
         // `--ignore-function-address-equality`: permission for an
         // optimization bald does not perform.
         // `--mmap-output-file`: bald always writes through a mapping.
         // `--fat-lto-objects`: a fat object's IR is what bald's plugin
         // claims.
-        "--fortran-common"
-        | "--ignore-function-address-equality"
+        "--ignore-function-address-equality"
         | "--mmap-output-file"
         | "--fat-lto-objects"
         | "--no-warn-ifunc-textrel" => {}
@@ -153,11 +154,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--no-mmap-output-file" => bail!(
             "--no-mmap-output-file is not implemented: bald writes every output \
                  through a mapping, and the copy path it asks for does not exist"
-        ),
-        "--no-fortran-common" => bail!(
-            "--no-fortran-common is not implemented: bald extracts an archive \
-                 member that upgrades a common symbol, which is what the positive \
-                 form asks for"
         ),
         "--no-fat-lto-objects" => bail!(
             "--no-fat-lto-objects is not implemented: bald's plugin claims a fat \

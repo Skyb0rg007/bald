@@ -653,7 +653,9 @@ fn output_edits_that_restore_the_mtime_relink() {
 /// On a filesystem with coarse timestamps, an in-place edit of the output at
 /// its size within the second it was linked keeps every time the cache
 /// recorded, ctime included: only the digest recorded with them shows it.
-/// Full, patch and null links each leave one. Skipped without FUSE.
+/// Full, patch and null links each leave one: a 20-byte content-hash build
+/// ID, or else the digest of the bytes the link wrote (around a shorter or
+/// verbatim build ID too). Skipped without FUSE.
 #[test]
 fn output_edits_within_a_coarse_timestamp_tick_relink() {
     if !x86_64_host() {
@@ -662,42 +664,50 @@ fn output_edits_within_a_coarse_timestamp_tick_relink() {
     let Some(mount) = CoarseMount::new() else {
         return;
     };
-    let mut t = TestDir {
-        dir: tempfile::tempdir_in(mount.path()).unwrap(),
-        objects: Vec::new(),
-    };
-    t.compile("a.s", FAST_A_ASM, &[]);
-    t.compile("start.s", FAST_START_ASM, &[]);
-    let link = |t: &TestDir, want: &str| {
-        let (exe, out) = t.link(&["--no-fork", "--stats"]);
-        assert_verdict(&out, want);
-        std::fs::read(exe).unwrap()
-    };
-    let edit_output = |t: &TestDir| {
-        let exe = t.path("out");
-        let mut bytes = std::fs::read(&exe).unwrap();
-        let last = bytes.len() - 1;
-        bytes[last] ^= 1;
-        let file = std::fs::File::options().write(true).open(&exe).unwrap();
-        std::os::unix::fs::FileExt::write_all_at(&file, &bytes[last..], last as u64).unwrap();
-    };
-    CoarseMount::start_of_second();
-    let linked = link(&t, "full");
-    edit_output(&t);
-    assert!(link(&t, "full") == linked, "kept the edited output");
-    // The digest proves the untouched output, and a null link keeps it.
-    link(&t, "null");
-    edit_output(&t);
-    assert!(link(&t, "full") == linked, "kept an edit after a null link");
-    CoarseMount::start_of_second();
-    edit_value(&t, 0x2a, 0x2b);
-    let patched = link(&t, "patch");
-    edit_output(&t);
-    assert!(
-        link(&t, "full") == patched,
-        "kept an edit after a patch link"
-    );
-    link(&t, "null");
+    for build_id in [None, Some("--build-id=md5"), Some("--build-id=0x1234abcd")] {
+        let mut t = TestDir {
+            dir: tempfile::tempdir_in(mount.path()).unwrap(),
+            objects: Vec::new(),
+        };
+        t.compile("a.s", FAST_A_ASM, &[]);
+        t.compile("start.s", FAST_START_ASM, &[]);
+        let link = |t: &TestDir, want: &str| {
+            let args: Vec<&str> = ["--no-fork", "--stats"]
+                .into_iter()
+                .chain(build_id)
+                .collect();
+            let (exe, out) = t.link(&args);
+            assert_eq!(relink_verdict(&out), want, "{build_id:?}");
+            std::fs::read(exe).unwrap()
+        };
+        let edit_output = |t: &TestDir| {
+            let exe = t.path("out");
+            let mut bytes = std::fs::read(&exe).unwrap();
+            let last = bytes.len() - 1;
+            bytes[last] ^= 1;
+            let file = std::fs::File::options().write(true).open(&exe).unwrap();
+            std::os::unix::fs::FileExt::write_all_at(&file, &bytes[last..], last as u64).unwrap();
+        };
+        CoarseMount::start_of_second();
+        let linked = link(&t, "full");
+        edit_output(&t);
+        assert!(link(&t, "full") == linked, "kept the edited output");
+        // The digest proves the untouched output, and a null link keeps it.
+        link(&t, "null");
+        edit_output(&t);
+        assert!(link(&t, "full") == linked, "kept an edit after a null link");
+        CoarseMount::start_of_second();
+        edit_value(&t, 0x2a, 0x2b);
+        let patched = link(&t, "patch");
+        // The patch's digest proves the output it patched.
+        assert!(link(&t, "null") == patched);
+        edit_output(&t);
+        assert!(
+            link(&t, "full") == patched,
+            "kept an edit after a patch link"
+        );
+        link(&t, "null");
+    }
 }
 
 /// Where an output's identity settles only in teardown (FUSE, NFS), a forked

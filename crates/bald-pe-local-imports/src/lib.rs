@@ -34,10 +34,6 @@ fn local_imports<'a>(
     let imported: FxHashSet<&[u8]> = (imports.iter().map(|import| import.name.as_bytes()))
         .chain(slots.keys().map(String::as_bytes))
         .collect();
-    let aliased = |name: &[u8]| {
-        prepared.alternate_by_source.contains_key(name)
-            || prepared.coff_weak_by_source.contains_key(name)
-    };
     let undefined = (objects.iter()).flat_map(|object| {
         (object.symbols.iter())
             .filter(|symbol| {
@@ -47,6 +43,10 @@ fn local_imports<'a>(
             })
             .map(|symbol| object.symbol_name(symbol))
     });
+    let aliased = |name: &[u8]| {
+        prepared.coff_weak_by_source.contains_key(name)
+            || prepared.alternate_by_source.contains_key(name)
+    };
     let mut seen = FxHashSet::default();
     let mut candidates: Vec<&[u8]> = (prepared.forced_symbols.iter().copied())
         .chain(undefined)
@@ -64,6 +64,15 @@ fn local_imports<'a>(
         .flat_map(|&name| [name, &name[b"__imp_".len()..]])
         .collect();
     let mut defined: FxHashSet<&[u8]> = FxHashSet::default();
+    // The names lld-link's symbol table holds as undefined references; only
+    // such a name can take its `/ALTERNATENAME`.
+    let mut referenced: FxHashSet<&[u8]> = (prepared.forced_symbols.iter().copied())
+        .chain(
+            (prepared.export_requests.iter())
+                .filter(|request| !request.forwarder)
+                .map(|request| request.target.as_bytes()),
+        )
+        .collect();
     for (oi, object) in objects.iter().enumerate() {
         for symbol in &object.symbols {
             let name = object.symbol_name(symbol);
@@ -71,9 +80,13 @@ fn local_imports<'a>(
                 continue;
             }
             let live = match symbol.section_number {
+                0 if symbol.value == 0 => {
+                    referenced.insert(name);
+                    false
+                }
                 IMAGE_SYM_ABSOLUTE => true,
-                // A common symbol's value is its size.
-                0 => symbol.value != 0,
+                // A common symbol (its value is its size).
+                0 => true,
                 number if number > 0 => (prepared.placements[oi])
                     .get(number as usize - 1)
                     .is_some_and(|placement| !placement.dropped),
@@ -86,7 +99,9 @@ fn local_imports<'a>(
     }
     candidates.retain(|&name| {
         let target = &name[b"__imp_".len()..];
-        !defined.contains(name) && (defined.contains(target) || aliased(target))
+        let alias = prepared.coff_weak_by_source.contains_key(target)
+            || (prepared.alternate_by_source.contains_key(target) && referenced.contains(target));
+        !defined.contains(name) && (defined.contains(target) || alias)
     });
     candidates
 }
@@ -146,9 +161,21 @@ impl<'a> LocalImports<'a> {
         let names: FxHashSet<&[u8]> = self.slots.iter().map(|&(name, _)| name).collect();
         let warn = |warnings: &mut Vec<String>, file: &str, name: &[u8]| {
             let target = &name[b"__imp_".len()..];
-            let definer = (symbols.definitions.get(target))
-                .and_then(|definition| definition.source_object())
-                .map_or("<internal>", |object| objects[object].name.as_str());
+            // lld-link names an alias's target, and a common's object.
+            let source =
+                (symbols.definitions.get(target)).and_then(|definition| definition.source());
+            let (target, definer) = match source {
+                Some((object, symbol)) => {
+                    let object = &objects[object];
+                    let symbol = &object.symbols[symbol];
+                    (object.symbol_name(symbol), object.name.as_str())
+                }
+                None => (
+                    target,
+                    common_definer(objects, target)
+                        .map_or("<internal>", |object| objects[object].name.as_str()),
+                ),
+            };
             warnings.push(format!(
                 "{file}: locally defined symbol imported: {} (defined in {definer}) [LNK4217]",
                 String::from_utf8_lossy(target)
@@ -228,4 +255,23 @@ impl<'a> LocalImports<'a> {
         }
         Ok(base_relocations)
     }
+}
+
+/// The object whose common symbol `name` the link keeps, as lld-link
+/// does: the first of the largest.
+fn common_definer(objects: &[CoffObject<'_>], name: &[u8]) -> Option<usize> {
+    let mut best: Option<(u32, usize)> = None;
+    for (oi, object) in objects.iter().enumerate() {
+        for symbol in &object.symbols {
+            if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                && symbol.section_number == 0
+                && symbol.value != 0
+                && object.symbol_name(symbol) == name
+                && best.is_none_or(|(size, _)| symbol.value > size)
+            {
+                best = Some((symbol.value, oi));
+            }
+        }
+    }
+    best.map(|(_, oi)| oi)
 }

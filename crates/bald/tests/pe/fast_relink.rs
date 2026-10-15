@@ -4,6 +4,7 @@ use bald_test_support_pe::pe::{
     pdb_streams_without_invocation, pe_data_directory, pe_section_bytes, read_at_rva, read_u32,
     readobj, run_arm64_pe_payload, stderr, tools,
 };
+use bald_test_support_relink::coarse_mount::CoarseMount;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -292,6 +293,66 @@ fn code_edit_patches_image_and_pdb_identically_to_full_link() {
     assert_patched(&link(&t, &o, &[]), "");
     equal_to_scratch(&t, &o, &[]);
     assert_exit(&t, 43);
+}
+
+/// A FIFO among the files an incremental link keeps beside its cache holds
+/// nothing: each link runs, as lld-link (which keeps none) does, instead of
+/// waiting on the FIFO for a writer that never comes.
+#[cfg(unix)]
+#[test]
+fn fifos_beside_the_cache_hold_no_relink_state() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let mut value = 42;
+    for suffix in [
+        ".pe-churn",
+        ".pe-incr",
+        ".pe-outputs",
+        ".pe-patch",
+        ".pe-hot",
+    ] {
+        let o = t.cc("entry.c", &format!("int entry(void){{return {value};}}"));
+        link(&t, &o, &[]);
+        let fifo = t.path(&format!("app.exe.bald-cache{suffix}"));
+        let _ = fs::remove_file(&fifo);
+        if !Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return;
+        }
+        value += 1;
+        let o = t.cc("entry.c", &format!("int entry(void){{return {value};}}"));
+        for attempt in ["edited", "unchanged"] {
+            let mut child = incremental(&t, "app")
+                .arg(&o)
+                .env_remove("BALD_CACHE")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break Some(status);
+                }
+                if std::time::Instant::now() > deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            };
+            assert!(
+                status.is_some_and(|status| status.success()),
+                "{attempt} link with a FIFO at {suffix}: {status:?}"
+            );
+        }
+        let _ = fs::remove_file(&fifo);
+    }
 }
 
 #[test]
@@ -1970,7 +2031,9 @@ fn re_placed_objects_may_add_imports() {
     helper(
         "__declspec(dllimport) unsigned long GetCurrentThreadId(void);\
          __declspec(dllimport) unsigned long RtlGetCurrentProcessorNumber(void);\
-         int helper(void){return 42+(GetCurrentThreadId()!=0)+(RtlGetCurrentProcessorNumber()<4096);}",
+         unsigned long GetCurrentProcessId(void);\
+         int helper(void){return 42+(GetCurrentThreadId()!=0)+(RtlGetCurrentProcessorNumber()<4096)\
+         +(GetCurrentProcessId()==0);}",
     );
     assert_patched(&link(&t, &object, &extra), "new slot imports and DLL");
     assert_exit(&t, 44);
@@ -3350,6 +3413,43 @@ fn an_alternatename_chain_follows_its_reference_across_relinks() {
     assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix-chain"), 42);
 }
 
+/// lld-link repeats its `/ALTERNATENAME` pass, and so applies
+/// `chosen=middle` after `middle=target`, only when applying a pair loads
+/// `target`'s member. An edit adding the first reference to another name
+/// of that member loads it beforehand, and leaves `chosen` undefined in a
+/// relink as in a scratch link.
+#[test]
+fn a_reference_loading_an_alias_targets_member_links_in_full() {
+    if !tools() || !has("llvm-lib") {
+        return;
+    }
+    let t = P::new();
+    let aliases = t.cc("aliases.s", ".section .drectve,\"yn\"\n.ascii \" /alternatename:chosen=middle /alternatename:middle=target\"\n");
+    let member = t.cc_flags(
+        X64,
+        "member.c",
+        "int target(void){return 42;}int other(void){return 1;}",
+        &["-O0"],
+    );
+    let library = t.llvm_lib("member.lib", &[&member]);
+    let entry = t.cc_flags(
+        X64,
+        "entry.c",
+        "int chosen(void);int middle(void);int (*keep)(void)=middle;\
+         int entry(void){return chosen();}",
+        &["-O0"],
+    );
+    let helper = |body: &str| t.cc_flags(X64, "helper.c", body, &["-O0"]);
+    let object = helper("int helper(void){return 0;}");
+    let inputs: [&Path; 4] = [&entry, &aliases, &object, &library];
+    assert_full(&link_nopdb(&t, &inputs), "initial link");
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix-member"), 42);
+    helper("int other(void);int helper(void){return other();}");
+    let loaded = link_nopdb_output(&t, &inputs);
+    assert!(!loaded.status.success(), "{}", stderr(&loaded));
+    assert!(stderr(&loaded).contains("chosen"), "{}", stderr(&loaded));
+}
+
 /// A full link pulls no archive member for a name a loose object gives a
 /// weak alias, so an edit adding such an alias for a name a linked member
 /// defines must link in full rather than keep the member's definition.
@@ -3433,4 +3533,48 @@ fn a_weak_alias_an_archive_member_already_overrides_still_patches() {
         assert!(file_has_u64(&t.path("app.exe"), 0x5a17_e0c3_d2b1_f48e));
         assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix"), 35 + other as i32);
     }
+}
+
+/// Flip `path`'s last byte in place, keeping its size.
+#[cfg(unix)]
+fn flip_last_byte(path: &Path) {
+    let bytes = fs::read(path).unwrap();
+    let last = bytes.len() - 1;
+    let file = fs::File::options().write(true).open(path).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &[bytes[last] ^ 1], last as u64).unwrap();
+}
+
+/// On a filesystem with coarse times the cache records the image's digest,
+/// which full links and patches take from the bytes they wrote rather than
+/// read back: the untouched image null-links against it, and an edit within
+/// the tick, which moves no time, relinks. Skipped without FUSE.
+#[cfg(unix)]
+#[test]
+fn coarse_times_prove_the_image_by_the_digest_it_was_written_with() {
+    if !tools() {
+        return;
+    }
+    let Some(mount) = CoarseMount::new() else {
+        return;
+    };
+    let t = P {
+        dir: tempfile::tempdir_in(mount.path()).unwrap(),
+    };
+    let o = t.cc("entry.c", "int entry(void){return 42;}");
+    let output = t.path("app.exe");
+    CoarseMount::start_of_second();
+    assert_full(&link(&t, &o, &[]), "first link");
+    let image = read(&t, "app.exe");
+    flip_last_byte(&output);
+    assert_full(&link(&t, &o, &[]), "edited after a full link");
+    assert_eq!(read(&t, "app.exe"), image);
+    assert!(null(&link(&t, &o, &[])), "the written digest proves it");
+    CoarseMount::start_of_second();
+    t.cc("entry.c", "int entry(void){return 43;}");
+    assert_patched(&link(&t, &o, &[]), "patch");
+    let patched = read(&t, "app.exe");
+    assert!(null(&link(&t, &o, &[])), "the patched digest proves it");
+    flip_last_byte(&output);
+    assert_full(&link(&t, &o, &[]), "edited after a patch");
+    assert_eq!(read(&t, "app.exe"), patched);
 }

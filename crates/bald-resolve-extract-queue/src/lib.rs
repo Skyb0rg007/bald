@@ -4,6 +4,7 @@
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{EntryRef, LazyTable, MemberIndex};
 
+/// Definition states, in the order a definition overrides another.
 pub const NO_DEF: u8 = 0;
 pub const WEAK_DEF: u8 = 1;
 pub const COMMON_DEF: u8 = 2;
@@ -23,6 +24,9 @@ pub struct QueueEntry<'table> {
     /// An input read after the archive of `member` made this
     /// plain reference: a definition raised since it was queued settles it.
     pub after_provider: bool,
+    /// The input shares a group with that archive, which GNU ld scans
+    /// again before anything after the group.
+    pub in_group: bool,
     /// A hidden, internal or protected reference: only a regular input's
     /// definition settles it.
     pub local: bool,
@@ -40,6 +44,7 @@ impl<'table> QueueEntry<'table> {
             },
             upgrade_common,
             after_provider: false,
+            in_group: false,
             local: false,
         }
     }
@@ -52,6 +57,7 @@ impl<'table> QueueEntry<'table> {
             member: Some(member),
             upgrade_common: false,
             after_provider: false,
+            in_group: false,
             local: false,
         }
     }
@@ -60,8 +66,10 @@ impl<'table> QueueEntry<'table> {
     #[inline]
     pub fn reference_from(lazy: &LazyTable, entry: EntryRef<'table>, file: usize) -> Self {
         let member = lazy.pick(entry, file);
+        let after_provider = file > member.index();
         Self {
-            after_provider: file > member.index(),
+            after_provider,
+            in_group: after_provider && !lazy.order().backward(member.index(), file),
             ..Self::picked(entry, member)
         }
     }
@@ -84,22 +92,5 @@ impl<'table> QueueEntry<'table> {
             self.entry.state_and_members().0
         };
         self.after_provider && state != NO_DEF
-    }
-
-    /// Whether a seed reference still needs a provider once every
-    /// definition is applied. A hidden or protected one needs a definition
-    /// in the output, as in GNU ld and lld, so a shared library's does not
-    /// count.
-    #[inline]
-    pub fn unmet(&self) -> bool {
-        if self.local {
-            return self.entry.regular_state() == NO_DEF;
-        }
-        let (state, _, _) = self.entry.state_and_members();
-        if self.upgrade_common {
-            state != REAL_DEF
-        } else {
-            state == NO_DEF
-        }
     }
 }

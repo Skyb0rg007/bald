@@ -640,7 +640,6 @@ pub fn finish_link_expanded<'link>(
 
     bald_elf_diagnostics::check(
         bald_elf_diagnostics::PostLayoutChecks {
-            input_context,
             diagnostics,
             output_transaction,
             post_layout: bald_elf_diagnostics::PostLayoutOptions {
@@ -670,9 +669,6 @@ pub fn finish_link_expanded<'link>(
                 shared_objects: bald_elf_diagnostics::SharedObjectOptions {
                     check_undefined: args.elf.checks_shlib_undefined(),
                     dynamic_linker: &args.elf.layout.dynamic_linker,
-                    library_paths: &args.common.lib_dirs,
-                    rpath_link: &args.elf.dynamic.rpath_link,
-                    rpath: &args.common.rpath,
                     gc_sections: args.elf.layout.gc_sections,
                     // ld.lld only warns under --noinhibit-exec too.
                     warn: match args.elf.linking.undef_action {
@@ -785,6 +781,7 @@ pub fn finish_link_expanded<'link>(
             prepared_output: layout_prepopulate,
             tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),
             retained_build_id: Some(&retained_build_id),
+            final_bytes: bald_elf_link_options::output_final_at_write(args),
             // Closing a large mapped output on macOS writes it back first;
             // a fork parent need not wait for that. Without one, exit would
             // pay it later and slower.

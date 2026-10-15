@@ -154,6 +154,7 @@ where
                 unresolved: opts.dynamic.unresolved,
                 allow_shlib_undefined: opts.dynamic.allow_shlib_undefined,
             },
+            lld: opts.dynamic.lld_exports,
         },
         info: bald_layout_dyn_info::DynInfoOptions {
             arch: opts.target.arch,
@@ -171,6 +172,7 @@ where
             auxiliary: opts.dynamic.auxiliary,
             version_script: opts.symbols.version_script,
             diagnostics: None,
+            replay_warning: None,
         },
         output: bald_layout_dyn::DynamicOutputOptions {
             arch: opts.target.arch,

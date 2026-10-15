@@ -8,7 +8,6 @@ bald-wasm-definitions = { path = "../bald-wasm-definitions" }
 bald-wasm-parse = { path = "../bald-wasm-parse" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-names = { path = "../bald-wasm-names" }
-bald-wasm-lto = { path = "../bald-wasm-lto" }
 bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-options = { path = "../bald-wasm-options" }

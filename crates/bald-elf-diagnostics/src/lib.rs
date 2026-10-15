@@ -3,7 +3,6 @@ use bald_args_diagnostics::Diagnostics;
 use bald_dynamic::SharedObject;
 use bald_elf_driver_inputs::check_shlib_undefined;
 use bald_elf_reports::{MapLayout, render_map, report_symbol_uses};
-use bald_input_load::InputContext;
 use bald_input_types::FileRef;
 use bald_layout_dyn_common::needed::{NeededLibraries, closure};
 use bald_layout_merge_types::OutputSection;
@@ -13,7 +12,7 @@ use bald_layout_types::{DynInfo, LinkWarning};
 use bald_output_io::OutputTransaction;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Clone, Copy)]
 pub struct SymbolUseOptions<'a> {
@@ -39,9 +38,6 @@ pub struct RwxSegmentOptions<'a> {
 pub struct SharedObjectOptions<'a> {
     pub check_undefined: bool,
     pub dynamic_linker: &'a str,
-    pub library_paths: &'a [PathBuf],
-    pub rpath_link: &'a [String],
-    pub rpath: &'a [String],
     pub gc_sections: bool,
     /// `--warn-unresolved-symbols`: a missing name is a warning.
     pub warn: bool,
@@ -71,7 +67,6 @@ pub struct PostLayoutOptions<'a> {
 }
 
 pub struct PostLayoutChecks<'a, 'link> {
-    pub input_context: &'a InputContext<'link>,
     pub diagnostics: &'a Diagnostics,
     pub output_transaction: &'a OutputTransaction,
     pub post_layout: PostLayoutOptions<'a>,
@@ -99,7 +94,6 @@ pub fn check<'link>(
     layout: PostLayoutView<'_, 'link>,
 ) -> Result<()> {
     let PostLayoutChecks {
-        input_context,
         diagnostics,
         output_transaction,
         post_layout,
@@ -127,6 +121,14 @@ pub fn check<'link>(
             .collect(),
     };
     check_rwx_segments(&loads, post_layout.rwx_segments, diagnostics)?;
+    if let Some(phdrs) = layout.script_phdrs {
+        warn_unloaded_sections(
+            phdrs,
+            (layout.map.order, layout.map.outsecs),
+            post_layout.rwx_segments.output,
+            diagnostics,
+        );
+    }
     if post_layout.warn_textrel
         && layout
             .dynamic
@@ -136,7 +138,6 @@ pub fn check<'link>(
     }
     report_link_warnings(files, layout.link_warnings, diagnostics);
     check_shared_objects(
-        input_context,
         diagnostics,
         post_layout.shared_objects,
         (files, dsos, needed),
@@ -259,6 +260,39 @@ fn check_rwx_segments(
     Ok(())
 }
 
+/// GNU ld's warning for an allocated section a script's `PHDRS` put in no
+/// LOAD (`:NONE`, or only a PT_NOTE): its bytes sit in the file past the
+/// loaded image, and nothing maps them. An empty or NOBITS section has no
+/// bytes to lose, and ld says nothing of it.
+fn warn_unloaded_sections(
+    phdrs: &[bald_elf_abi::Phdr],
+    (order, outsecs): (
+        &[bald_layout_merge_types::OutputSectionId],
+        &[OutputSection],
+    ),
+    output: &Path,
+    diagnostics: &Diagnostics,
+) {
+    for id in order {
+        let o = &outsecs[id.index()];
+        if o.flags & bald_elf_types::SHF_ALLOC == 0 || o.size == 0 || o.is_nobits() {
+            continue;
+        }
+        let loaded = phdrs.iter().any(|phdr| {
+            phdr.p_type == bald_elf_types::PT_LOAD
+                && phdr.p_offset <= o.offset
+                && o.offset + o.size <= phdr.p_offset + phdr.p_filesz
+        });
+        if !loaded {
+            diagnostics.warn(format_args!(
+                "{}: allocated section `{}' not in segment",
+                output.display(),
+                o.name.escape_ascii()
+            ));
+        }
+    }
+}
+
 fn report_link_warnings(
     files: &[FileRef<'_>],
     warnings: &[LinkWarning<'_>],
@@ -286,7 +320,6 @@ fn report_link_warnings(
 }
 
 fn check_shared_objects<'link>(
-    input_context: &InputContext<'link>,
     diagnostics: &Diagnostics,
     options: SharedObjectOptions<'_>,
     (files, dsos, needed): (
@@ -300,49 +333,53 @@ fn check_shared_objects<'link>(
     if !options.check_undefined || dsos.is_empty() {
         return Ok(());
     }
-    if options.ld_lld
-        && let Some(dynamic) = dynamic
-    {
-        check_non_exported(diagnostics, files, dsos, resolution, dynamic, options.warn)?;
-    }
-    let retained: rustc_hash::FxHashSet<&[u8]> = dynamic
-        .into_iter()
-        .flat_map(|dynamic| {
-            dynamic.metadata.needed_off.iter().filter_map(|&offset| {
-                let tail = dynamic.metadata.dynstr.get(offset.index()..)?;
-                let end = tail
-                    .iter()
-                    .position(|&byte| byte == 0)
-                    .unwrap_or(tail.len());
-                tail.get(..end)
-            })
-        })
-        .collect();
-    // GNU ld keeps those and, transitively, what it loaded for them; it
-    // warns of an entry one of those needs that it could not find. LLD 23
-    // checks every library on the line, an --as-needed one it drops too.
+    // GNU ld keeps those and, transitively, what it loaded for them (layout
+    // warned of an entry one of those needs that it could not find). LLD 23
+    // checks every library on the line, an --as-needed one it drops too,
+    // whose DT_NEEDED entries all name libraries on the line: one whose
+    // dependency it has not seen may rely on that for anything.
     let kept: Vec<&SharedObject<'link>> = if options.ld_lld {
-        dsos.iter().collect()
+        let kept: Vec<_> = (dsos.iter())
+            .filter(|dso| {
+                (dso.needed.iter())
+                    .all(|needed| dsos.iter().any(|other| other.soname.as_bytes() == *needed))
+            })
+            .collect();
+        if let Some(dynamic) = dynamic {
+            check_non_exported(
+                diagnostics,
+                files,
+                (dsos, &kept),
+                resolution,
+                dynamic,
+                options.warn,
+            )?;
+        }
+        kept
     } else {
+        let retained: rustc_hash::FxHashSet<&[u8]> = dynamic
+            .into_iter()
+            .flat_map(|dynamic| {
+                dynamic.metadata.needed_off.iter().filter_map(|&offset| {
+                    let tail = dynamic.metadata.dynstr.get(offset.index()..)?;
+                    let end = tail
+                        .iter()
+                        .position(|&byte| byte == 0)
+                        .unwrap_or(tail.len());
+                    tail.get(..end)
+                })
+            })
+            .collect();
         let kept = closure(
             dsos,
             |index| retained.contains(dsos[index].soname.as_bytes()),
             needed,
         );
-        for text in kept.missing_warnings() {
-            diagnostics.warn(format_args!("{text}"));
-        }
         kept.libraries(dsos, needed)
     };
     check_shlib_undefined(
-        input_context,
         diagnostics,
-        bald_elf_driver_inputs::DsoSearchPaths {
-            dynamic_linker: options.dynamic_linker,
-            libraries: options.library_paths,
-            link: options.rpath_link,
-            runtime: options.rpath,
-        },
+        options.dynamic_linker,
         (dsos, &kept, options.ld_lld),
         resolution,
         options.gc_sections,
@@ -350,14 +387,14 @@ fn check_shared_objects<'link>(
     )
 }
 
-/// ld.lld's check of what the libraries on the line reference, kept or
+/// ld.lld's check of what the `checked` libraries reference, kept or
 /// dropped: a strong, unversioned reference no library defines must not
 /// bind to a definition the executable keeps out of `.dynsym` (hidden,
 /// internal, `local:` in the version script, or --exclude-libs).
 fn check_non_exported(
     diagnostics: &Diagnostics,
     files: &[FileRef<'_>],
-    dsos: &[SharedObject<'_>],
+    (dsos, checked): (&[SharedObject<'_>], &[&SharedObject<'_>]),
     resolution: &Resolution<'_>,
     dynamic: &DynInfo,
     warn: bool,
@@ -365,7 +402,7 @@ fn check_non_exported(
     use bald_resolve_types::Definition;
     let exports: rustc_hash::FxHashSet<_> = dynamic.metadata.exports.iter().copied().collect();
     let mut found = Vec::new();
-    for dso in dsos {
+    for dso in checked {
         for reference in &dso.refs {
             if reference.kind != bald_dynamic::DsoRefKind::Strong
                 || reference.versioned

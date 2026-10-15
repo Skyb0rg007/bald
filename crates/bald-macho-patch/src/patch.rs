@@ -32,7 +32,7 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
         .cache_path()
         .ok_or_else(|| String::from("no relink cache"))?;
     let snapshot_path = path_beside(cache_path);
-    let mut snapshot = std::fs::read(&snapshot_path)
+    let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
         .ok()
         .and_then(|bytes| Snapshot::decode(&bytes))
         .ok_or_else(|| String::from("no patch snapshot"))?;
@@ -120,7 +120,10 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
         .map_err(|error| format!("the output cannot be published: {error}"))?;
     bald_input_cache_io::touch_modified(request.output)
         .map_err(|_| String::from("the output cannot be touched"))?;
-    bald_fast_relink_commit::commit_foreign(request.cache, changes);
+    let dirty: Vec<_> = (writes.iter())
+        .map(|(at, bytes)| *at..at + bytes.len())
+        .collect();
+    bald_fast_relink_commit::commit_foreign(request.cache, changes, &dirty);
     snapshot.uuid = uuid;
     request.context.defer(move |_| {
         if snapshot.save(&snapshot_path).is_none() {

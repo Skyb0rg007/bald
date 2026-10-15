@@ -24,16 +24,34 @@ const _: [(); 8] = [(); std::mem::size_of::<GnuProperty>()];
 pub struct Veneer {
     pub address: u64,
     pub target: u64,
+    /// The index of the output section holding it, or `u32::MAX` for the
+    /// executable one at `address`. OVERLAY members share addresses, so a
+    /// veneer in one is found by its section.
+    pub section: u32,
 }
 
 impl Veneer {
     #[inline]
     pub const fn new(address: u64, target: u64) -> Self {
-        Self { address, target }
+        Self {
+            address,
+            target,
+            section: u32::MAX,
+        }
+    }
+
+    /// This veneer, held by output section `section`.
+    #[inline]
+    #[must_use]
+    pub const fn in_section(self, section: usize) -> Self {
+        Self {
+            section: section as u32,
+            ..self
+        }
     }
 }
 
-const _: [(); 16] = [(); std::mem::size_of::<Veneer>()];
+const _: [(); 24] = [(); std::mem::size_of::<Veneer>()];
 
 /// One contiguous run of ELF note sections emitted as a PT_NOTE segment.
 #[repr(C)]

@@ -35,6 +35,18 @@ impl NativeBackend for Backend {
         if bald_driver_reports::uses_pe_only_options(args) {
             return Err(bald_driver_reports::pe_only_options_error(args));
         }
+        let script = args.elf.script.script_sections.as_deref();
+        let late = script.and_then(|s| bald_script_decls::late_header_load(s.phdrs()));
+        if let Some(decl) = late.filter(|_| !args.elf.linking.ld_lld) {
+            return Err(bald_error::message(
+                ErrorKind::InvalidInvocation,
+                format!(
+                    "PHDRS: `{}`: {}",
+                    decl.name,
+                    "PHDRS and FILEHDR are not supported when prior PT_LOAD headers lack them"
+                ),
+            ));
+        }
         let elf_args = bald_args_elf::LinkArgs {
             common: &args.common,
             elf: &args.elf,

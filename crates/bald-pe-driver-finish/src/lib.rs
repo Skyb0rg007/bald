@@ -110,6 +110,16 @@ pub fn finish<'link>(
         }
     }
     lld_options::discard_sections(&mut objects, &pe_args.discard_sections);
+    if !pe_args.lld_link {
+        for object in &mut objects {
+            let machine = object.header.machine;
+            for section in &mut object.sections {
+                let ch = section.characteristics;
+                section.characteristics =
+                    bald_coff_types::gnu_default_alignment(ch, machine).unwrap_or(ch);
+            }
+        }
+    }
     // Target machine comes from the objects (x86-64 or ARM64).
     let machine = objects
         .iter()
@@ -202,6 +212,7 @@ pub fn finish<'link>(
     let auto_import = pe_args.auto_import || !auto_import_names.is_empty();
     let mut opts = PeOptions {
         auto_import,
+        ignore_local_imports: pe_args.ignore_local_imports,
         runtime_pseudo_reloc: pe_args.runtime_pseudo_reloc,
         auto_import_symbols: auto_import_names,
         incremental,
@@ -330,7 +341,9 @@ pub fn finish<'link>(
         collect_export_metadata: pe_args.out_implib.is_some() || pe_args.output_def.is_some(),
         base_file: pe_args.base_file.is_some(),
         export_all_symbols: pe_args.export_all_symbols,
-        auto_export_all: dll && !pe_args.lld_link && !pe_args.exclude_all_symbols,
+        auto_export_all: dll
+            && (!pe_args.lld_link || pe_args.lld_mingw)
+            && !pe_args.exclude_all_symbols,
         stdcall: bald_pe_write_types::StdcallExports {
             msvc: pe_args.lld_link,
             ..pe_args.stdcall
@@ -454,8 +467,15 @@ pub fn finish<'link>(
         })
     })?;
     timer.phase("pe-link");
-    for warning in warnings.iter().chain(&linked.warnings) {
+    let warnings: Vec<String> = warnings
+        .into_iter()
+        .chain(linked.warnings.clone())
+        .collect();
+    for warning in &warnings {
         diagnostics.warn(format_args!("{warning}"));
+    }
+    if let Some(cache) = input_context.cache_read().cache_path() {
+        bald_pe_relink_warnings::save(cache, &warnings);
     }
     if let Some(path) = &pe_args.full_path_rsp {
         bald_output_io::write_artifact(
@@ -512,6 +532,10 @@ pub fn finish<'link>(
             output_transaction,
             bald_output_io::OutputMode::Executable,
         )?;
+    }
+    // The image is final: where the cache needs its digest, hash it here.
+    if let Some(digests) = bald_input_cache_state::output_digests(input_context.cache_read()) {
+        digests.note_written(output, &[&linked.image]);
     }
     if let Some(bytes) = &linked.incremental_state
         && let Err(why) = relink::save_state(input_context, bytes, linked.incremental_uses.as_ref())

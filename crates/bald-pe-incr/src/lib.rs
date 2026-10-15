@@ -314,25 +314,22 @@ fn finish(
     // What the changed objects refer to is used from now on, by them. A
     // definition only objects of this patch refer to may move freely.
     state.in_patch = objects.iter().map(|(index, _)| *index).collect();
-    for (index, object) in &objects {
-        state.refer(
-            *index,
-            object
-                .symbols
-                .iter()
-                .filter(|s| {
-                    (s.section_number == 0
-                        && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC)
-                        || bald_pe_incr_state::state::refers(object, s)
-                })
-                .map(|s| name_key(object.symbol_name(s))),
-        );
-    }
+    let refs = objects.iter().flat_map(|(index, object)| {
+        (object.symbols.iter())
+            .filter(|s| {
+                (s.section_number == 0
+                    && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC)
+                    || bald_pe_incr_state::state::refers(object, s)
+            })
+            .map(|s| (name_key(object.symbol_name(s)), *index as u32))
+    });
+    state.refer(refs.collect::<Vec<_>>());
     // Lay every changed object out first, so each may refer to the others'
     // new definitions.
     let mut layouts = Vec::with_capacity(objects.len());
     for (index, object) in &objects {
         let layout = place::place(&mut state, *index, object)?;
+        state.note_placed(*index, &layout.detail);
         for &key in &layout.gone_names {
             state.add(key, Resolved::Gone);
             tables.retired.insert(key);
@@ -348,7 +345,15 @@ fn finish(
         }
         layouts.push(layout);
     }
+    let at = tables.headers.directory_at(1);
+    let directory = |image: &image::Image<'_>| image.read(at, 8).map(|d| d.into_owned());
+    let before = directory(&image);
     let imported = imports::bind(&mut state, tables.headers, &objects, &layouts, &mut image)?;
+    // A hashed CodeView GUID mixes the short imports in the order a full
+    // link meets them, which a patch cannot tell for new ones.
+    if pdb.is_none() && state.guid_imports.is_some() && directory(&image) != before {
+        return Err("a new import changes the build ID a full link hashes".into());
+    }
     // Each output section's 1-based header number, for SECTION relocations.
     let numbers = bald_pe_incr_pdb::section_numbers(&state, tables.headers);
     phase("pe-replace-place");

@@ -500,22 +500,62 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     let (_, out) = t2.link(&["-z", "bogus-keyword", "--fatal-warnings"]);
     assert!(!out.status.success());
     // lld's keywords that change the output are refused, not ignored.
-    for keyword in ["rel", "nognustack", "dead-reloc-in-nonalloc=.debug_*=0"] {
+    for keyword in ["nognustack", "dead-reloc-in-nonalloc=.debug_*=0"] {
         let (_, out) = t2.link(&["-z", keyword]);
         assert!(!out.status.success(), "-z {keyword}");
         assert_stderr_has(&out, "is not implemented");
     }
-    // ...except lld's dynamic relocation format where it is the one bald
-    // writes: -z rela on x86-64, -z rel on i386, as ld.lld writes them.
-    // The other is refused on i386 too, where ld.lld writes .rela.dyn.
-    let (_, out) = t2.link(&["-z", "rela", "--fatal-warnings"]);
-    assert_success(&out);
+    // GNU ld knows nothing of lld's dynamic relocation format: it warns
+    // that -z rel and -z rela are ignored, on any target, and links.
     let mut t3 = TestDir::new();
     t3.compile("r32.s", ".data\n.long foo\n", &["-m32"]);
-    let (lib, out) = t3.link(&["-m", "elf_i386", "-shared", "-z", "rel", "--fatal-warnings"]);
+    let x86_64 = (&t2, vec![]);
+    let i386 = (&t3, vec!["-m", "elf_i386", "-shared"]);
+    for (t, target) in [&x86_64, &i386] {
+        for keyword in ["rel", "rela"] {
+            let args = [&target[..], &["-z", keyword]].concat();
+            let (_, out) = t.link(&args);
+            assert_success(&out);
+            assert_stderr_has(&out, &format!("-z {keyword} ignored"));
+            if let Ok(bfd) = Command::new("ld.bfd")
+                .args(&args)
+                .args(&t.objects)
+                .arg("-o")
+                .arg(t.path("out.bfd"))
+                .output()
+            {
+                assert_success(&bfd);
+                assert_stderr_has(&bfd, &format!("-z {keyword} ignored"));
+            }
+        }
+    }
+    // Run as ld.lld, bald takes the format where it is the one bald writes:
+    // -z rela on x86-64, -z rel on i386, as ld.lld writes them. The other
+    // is refused on i386 too, where ld.lld writes .rela.dyn.
+    let ld_lld = t3.path("ld.lld");
+    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &ld_lld).unwrap();
+    let lld = |t: &TestDir, args: &[&str]| {
+        let out = Command::new(&ld_lld)
+            .args(args)
+            .args(&t.objects)
+            .arg("-o")
+            .arg(t.path("out.lld"))
+            .output()
+            .unwrap();
+        (t.path("out.lld"), out)
+    };
+    let (_, out) = lld(&t2, &["-z", "rela", "--fatal-warnings"]);
+    assert_success(&out);
+    let (_, out) = lld(&t2, &["-z", "rel"]);
+    assert!(!out.status.success());
+    assert_stderr_has(&out, "-z rel is not implemented for X86_64");
+    let (lib, out) = lld(
+        &t3,
+        &["-m", "elf_i386", "-shared", "-z", "rel", "--fatal-warnings"],
+    );
     assert_success(&out);
     assert!(readelf_stdout(&["-SW"], &lib).contains(".rel.dyn"));
-    let (_, out) = t3.link(&["-m", "elf_i386", "-shared", "-z", "rela"]);
+    let (_, out) = lld(&t3, &["-m", "elf_i386", "-shared", "-z", "rela"]);
     assert!(!out.status.success());
     assert_stderr_has(&out, "-z rela is not implemented for X86");
     // An executable, a PIE included, takes none of the flags that describe
@@ -973,6 +1013,12 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
         // ld.lld reads both counts in radix 10.
         ("--thinlto-jobs=0x10", "invalid job count: 0x10"),
         ("--lto-partitions=0x10", "number expected, but got '0x10'"),
+        // ld.lld 23 keeps the count in 32 bits, where this is 0.
+        (
+            "--lto-partitions=4294967296",
+            "number of threads must be > 0",
+        ),
+        ("--thinlto-jobs=4294967296", "invalid job count: 4294967296"),
         ("--thinlto-cache-policy=x", "Unknown key: 'x'"),
         ("--mllvm=x", "Unknown command line argument 'x'"),
     ] {
@@ -989,6 +1035,9 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
     for option in [
         "--thinlto-jobs=08",
         "--lto-partitions=08",
+        "--lto-partitions=4294967297",
+        "--lto-partitions=-1",
+        "--thinlto-jobs=4294967295",
         "--thinlto-jobs=",
     ] {
         let (_, out) = t.link(&[option]);

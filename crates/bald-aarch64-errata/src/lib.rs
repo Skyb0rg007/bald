@@ -511,6 +511,7 @@ mod tests {
                 stub: 0x1010,
                 adr: false,
                 kind: bald_aarch64_errata_types::PatchKind::Moved,
+                section: u32::MAX,
             },
         );
         assert_eq!(word(&out, 4), 0x1400_0003);

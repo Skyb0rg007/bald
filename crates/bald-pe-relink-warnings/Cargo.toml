@@ -1,0 +1,13 @@
+[package]
+name = "bald-pe-relink-warnings"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+tempfile.workspace = true
+
+[lints]
+workspace = true

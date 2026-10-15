@@ -49,17 +49,17 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
         heap_base,
     } = laid_out;
     let weak_start = imports.len() as u32 + functions.len() as u32;
-    for (i, (r, _)) in weak_functions.iter().enumerate() {
-        values.insert(*r, u64::from(weak_start + i as u32));
+    for (i, stub) in weak_functions.iter().enumerate() {
+        values.insert(stub.symbol, u64::from(weak_start + i as u32));
     }
     // A missing function's other references share its one stub.
     if !weak_functions.is_empty() {
         let stubs: std::collections::HashMap<&str, u64> = weak_functions
             .iter()
             .enumerate()
-            .map(|(i, (r, _))| {
+            .map(|(i, stub)| {
                 (
-                    objects[r.0].symbols[r.1].name,
+                    objects[stub.symbol.0].symbols[stub.symbol.1].name,
                     u64::from(weak_start + i as u32),
                 )
             })

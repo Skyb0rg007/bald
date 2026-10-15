@@ -685,6 +685,52 @@ fn relaxed_functions_symbol_sizes_shrink() {
     }
 }
 
+/// A relaxed global's `.dynsym` size shrinks as its `.symtab` one does: GNU
+/// ld gives both the size after relaxation, where bald's `.dynsym` kept the
+/// input size.
+#[test]
+fn a_relaxed_exports_dynamic_symbol_size_shrinks() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let o = t.clang(
+        "rs.c",
+        "static int __attribute__((noinline)) h(int x){return x*7;}\n\
+         int glob(int x){ return h(x)+h(x+1)+h(x+2); }\n",
+        &["-march=rv64gc", "-O2", "-fPIC"],
+    );
+    let size = |so: &Path, table: &str| -> u64 {
+        let syms = readelf_stdout(&[table, "-W"], so);
+        syms.lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>())
+            .find(|fields| fields.len() == 8 && fields[7] == "glob")
+            .unwrap_or_else(|| panic!("no glob in {table}:\n{syms}"))[2]
+            .parse()
+            .unwrap()
+    };
+    let input = size(&o, "-s");
+    let so = t.bald_ok("rs.so", &["-shared"], &[&o]);
+    let (dynamic, symtab) = (size(&so, "--dyn-syms"), size(&so, "-s"));
+    assert!(
+        symtab < input,
+        "nothing relaxed in glob: {input} -> {symtab}"
+    );
+    assert_eq!(dynamic, symtab, ".dynsym keeps the unrelaxed size");
+    let gnu = t.path("rs-gnu.so");
+    if Command::new("riscv64-linux-gnu-ld")
+        .arg("-shared")
+        .arg("-o")
+        .arg(&gnu)
+        .arg(&o)
+        .output()
+        .is_ok_and(|out| out.status.success())
+    {
+        assert_eq!(dynamic, size(&gnu, "--dyn-syms"), "against GNU ld");
+    }
+}
+
 /// The relaxation is conditional on the link defining `__global_pointer$` —
 /// nothing else puts a value in that register — so the same source linked
 /// without a reference to it must keep the full pair.

@@ -21,6 +21,7 @@ import tempfile
 
 import bench_env
 import bench_exec
+from reference_lld import reference_lld
 from script_support import sha256_file as digest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,7 +39,14 @@ def tool(name, llvm_bin):
     return path
 
 
-def main():
+def lld_tools(args):
+    """ld64.lld and lld-link: the ones given, else the reference LLD's (the
+    pinned toolchain's rust-lld, scripts/reference_lld.py), never PATH's."""
+    return (str(args.ld64_lld or reference_lld('ld64.lld')),
+            str(args.lld_link or reference_lld('lld-link')))
+
+
+def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bald', type=Path, default=ROOT / 'target/release/bald')
     p.add_argument('--llvm-bin', type=Path)
@@ -47,11 +55,20 @@ def main():
     p.add_argument('--runs', type=int, default=12)
     p.add_argument('--extra-functions', type=int, default=0)
     p.add_argument('--result', type=Path, required=True)
+    p.add_argument('--ld64-lld', type=Path,
+                   help='ld64.lld to compare with (default: scripts/reference_lld.py)')
+    p.add_argument('--lld-link', type=Path,
+                   help='lld-link to compare with (default: scripts/reference_lld.py)')
+    return p
+
+
+def main():
+    p = parser()
     args = p.parse_args()
     if platform.system() != 'Linux' or args.objects < 1 or args.runs < 2 or args.extra_functions < 0:
         p.error('requires Linux, positive object count, and at least two runs')
-    clang, macho, pe, readobj, nm = [tool(x, args.llvm_bin) for x in
-                                    ('clang', 'ld64.lld', 'lld-link', 'llvm-readobj', 'llvm-nm')]
+    clang, readobj, nm = [tool(x, args.llvm_bin) for x in ('clang', 'llvm-readobj', 'llvm-nm')]
+    macho, pe = lld_tools(args)
     bald = str(args.bald.resolve())
     environment = bench_env.cold_link_environment()
     report = {
@@ -110,7 +127,7 @@ def main():
                     command = [linker, '-dylib', '-arch', arch, '-platform_version',
                                'macos', '11.0', '11.0', '-o', str(out), *objs]
                 else:
-                    command = [linker, '/dll', *(['/noentry'] if name == 'lld' else []), '/nodefaultlib',
+                    command = [linker, '/dll', '/noentry', '/nodefaultlib',
                                '/machine:' + ('x64' if arch == 'x86_64' else 'arm64'),
                                '/out:' + str(out), *objs]
                 case['arms'][name] = {'command': command, 'samples_ms': []}

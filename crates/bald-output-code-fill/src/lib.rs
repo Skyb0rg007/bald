@@ -129,29 +129,15 @@ pub fn write_code_fill(
         bald_bucket_sort::sort_by_position(&mut pieces, |&(at, _, _)| at);
         jumbled_fills = jumbled_gaps(&pieces, layout.outsecs);
     }
-    let stubs = layout
-        .stubs
-        .veneers
-        .iter()
-        .map(|veneer| (veneer.address, layout.stubs.veneer_len(veneer)));
-    let patches = layout
-        .stubs
-        .patches
-        .iter()
-        .map(|patch| (patch.stub, layout.stubs.patch_len(patch)));
-    let mut veneer_spans: Vec<(usize, usize)> = stubs
-        .chain(patches)
-        .filter_map(|(addr, len)| {
-            let sec = layout.outsecs.iter().find(|s| {
-                s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR
-                    && !s.is_nobits()
-                    && addr >= s.addr
-                    && addr - s.addr < s.size
-            })?;
-            let at = (sec.offset + (addr - sec.addr)) as usize;
-            Some((at, at + len as usize))
-        })
-        .collect();
+    let stubs = layout.stubs.veneers.iter().filter_map(|veneer| {
+        let at = bald_output_synthetic::veneer_offset(layout.outsecs, veneer)?;
+        Some((at, at + layout.stubs.veneer_len(veneer) as usize))
+    });
+    let patches = layout.stubs.patches.iter().filter_map(|patch| {
+        let at = bald_output_synthetic::offset_in(layout.outsecs, patch.section, patch.stub)?;
+        Some((at, at + layout.stubs.patch_len(patch) as usize))
+    });
+    let mut veneer_spans: Vec<(usize, usize)> = stubs.chain(patches).collect();
     // A linker-made section a script pattern put inside an executable one
     // (`.plt` in `.text`) is no gap either: its own writer fills it.
     let mut by_offset: Vec<&OutputSection> = layout

@@ -25,7 +25,7 @@ use bald_layout_types::CopyRelocation;
 use bald_layout_types::DynStringOffset;
 use bald_layout_types::GlobalSet;
 use bald_layout_types::PltSlotId;
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::{Definition, Resolution, ScriptSection};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -207,12 +207,20 @@ pub fn write_symbols<'link>(
                 let sym = obj.symbols.get(r.sym.index()).internal_context(
                     "internal error: dynamic symbol references missing input symbol",
                 )?;
+                // The size shrinks with the bytes relaxation deleted inside
+                // the symbol, as in `.symtab` (GNU ld shrinks both).
+                let mut size = sym.st_size;
                 let shndx = if sym.is_abs() {
                     SHN_ABS
                 } else {
                     let section = obj.sym_real_section(r.sym.index()).internal_context(
                         "internal error: dynamic symbol definition has no input section",
                     )?;
+                    size = layout.deletions.remap_size(
+                        InputSectionId::new(r.file, section),
+                        sym.st_value,
+                        sym.st_size,
+                    );
                     let p = layout
                         .placements
                         .get(file_index)
@@ -258,7 +266,12 @@ pub fn write_symbols<'link>(
                 {
                     info = (info & 0xf0) | STT_FUNC;
                 }
-                (info, shndx, sym.st_size, value)
+                // A --defsym alias is a symbol of its own: size 0, as in
+                // ld.bfd and lld.
+                if resolution.is_defsym_alias(gidx) {
+                    size = 0;
+                }
+                (info, shndx, size, value)
             }
             Definition::Common { size, .. } => (
                 (STB_GLOBAL << 4) | STT_OBJECT,
@@ -286,7 +299,8 @@ pub fn write_symbols<'link>(
                     {
                         STT_OBJECT
                     } else {
-                        STT_NOTYPE
+                        // A script assignment's, as in .symtab.
+                        resolution.script_symbol(gidx).map_or(STT_NOTYPE, |s| s.sym_type)
                     },
                 match bald_resolve_types::start_stop_suffix(g.name) {
                     Some(suffix) => {
@@ -302,12 +316,28 @@ pub fn write_symbols<'link>(
                     // belongs to the section it falls in, so the loader
                     // relocates it; only a fixed value is absolute.
                     None if resolution.undefined_assigned.binary_search(&gidx).is_ok() => SHN_UNDEF,
+                    // Placed as in .symtab: absolute, or where ld.lld puts
+                    // `f + 1` (in `f`'s section).
+                    None if let Some(script) = resolution.script_symbol(gidx)
+                        && script.section != ScriptSection::Evaluated =>
+                    {
+                        match script.section {
+                            ScriptSection::RelativeTo(base) => section_of_value(
+                                resolution.globals[base.index()].value.resolved_value(),
+                            )
+                            .unwrap_or(SHN_ABS),
+                            _ => SHN_ABS,
+                        }
+                    }
                     None if resolution.absolute_assigned.binary_search(&gidx).is_ok() => SHN_ABS,
                     None => resolution
                         .script_sections
                         .as_deref()
                         .and_then(|indices| indices.get(&gidx))
-                        .and_then(|&index| sec_shndx.get(index as usize).copied())
+                        .and_then(|&index| match index {
+                            bald_resolve_types::SCRIPT_ABSOLUTE => Some(SHN_ABS),
+                            index => sec_shndx.get(index as usize).copied(),
+                        })
                         .filter(|&index| index != 0)
                         .or_else(|| section_of_value(g.value.resolved_value()))
                         .unwrap_or(SHN_ABS),

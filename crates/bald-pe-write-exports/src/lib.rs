@@ -45,6 +45,15 @@ pub fn collect(
     i386: bool,
 ) -> Result<Vec<ExportRequest>> {
     let mut requests = collect_exports(objects, opts.requests)?;
+    // GNU ld numbers a NONAME export without an ordinal; lld-link refuses it.
+    if opts.stdcall.msvc
+        && let Some(request) = requests.iter().find(|r| r.noname && r.ordinal.is_none())
+    {
+        bail!(
+            "export `{}`: a NONAME export requires an explicit ordinal",
+            request.name
+        );
+    }
     if i386 {
         // Directives come first. lld-link takes MSVC's as symbols and
         // exports their undecorated names; the rest name C symbols.
@@ -78,10 +87,11 @@ pub fn plan(
     let mut warnings = Vec::new();
     let directives = requests.len().saturating_sub(opts.requests.len());
     let mut dropped = Vec::new();
-    let mut requests = merge_requests(requests, directives, &mut warnings, &mut dropped)?;
-    if !opts.stdcall.msvc {
-        dropped.clear();
-    }
+    let mut requests = if opts.stdcall.msvc {
+        merge_requests(requests, directives, &mut warnings, &mut dropped)?
+    } else {
+        merge_gnu_requests(requests, directives)
+    };
     if opts.all_symbols {
         add_all_symbols(
             &mut requests,
@@ -95,7 +105,7 @@ pub fn plan(
     if i386 {
         stdcall_names(&mut requests, opts.stdcall);
     }
-    let requests = assign_ordinals(requests)?;
+    let requests = assign_ordinals(requests, !opts.stdcall.msvc)?;
     let entries = requests
         .iter()
         .map(|request| export::Entry {
@@ -184,6 +194,40 @@ fn merge_requests(
         .into_iter()
         .map(|(name, (request, _))| (name, request))
         .collect())
+}
+
+/// Merge the requests that name one export as GNU ld does: its export
+/// list (deffilep.y def_file_add_export) holds one entry per name, target
+/// and ordinal, the first added of identical ones, and the `.def` file's
+/// come before the `.drectve` ones. Sorted by those three, each name's
+/// entries then merge into its first (pe-dll.c): the first target, the
+/// last explicit ordinal, and every flag.
+fn merge_gnu_requests(
+    requests: Vec<ExportRequest>,
+    directives: usize,
+) -> FxHashMap<String, ExportRequest> {
+    let mut requests: Vec<(usize, ExportRequest)> = requests.into_iter().enumerate().collect();
+    // The `.def` file's and command line's first, each in its order.
+    requests.sort_by_key(|&(index, _)| (index < directives, index));
+    let mut entries: std::collections::BTreeMap<(String, String, i32), ExportRequest> =
+        std::collections::BTreeMap::new();
+    for (_, request) in requests {
+        let ordinal = request.ordinal.map_or(-1, i32::from);
+        let key = (request.name.clone(), request.target.clone(), ordinal);
+        entries.entry(key).or_insert(request);
+    }
+    let mut merged: FxHashMap<String, ExportRequest> = FxHashMap::default();
+    for (_, request) in entries {
+        let Some(first) = merged.get_mut(&request.name) else {
+            merged.insert(request.name.clone(), request);
+            continue;
+        };
+        first.ordinal = request.ordinal.or(first.ordinal);
+        first.noname |= request.noname;
+        first.data |= request.data;
+        first.private |= request.private;
+    }
+    merged
 }
 
 /// A request in `/EXPORT:` syntax, for diagnostics.
@@ -284,11 +328,15 @@ fn add_all_symbols(
     }
 }
 
-fn assign_ordinals(requests: FxHashMap<String, ExportRequest>) -> Result<Vec<AssignedExport>> {
+/// `gnu`: number as GNU ld does rather than lld-link.
+fn assign_ordinals(
+    requests: FxHashMap<String, ExportRequest>,
+    gnu: bool,
+) -> Result<Vec<AssignedExport>> {
     let mut requests: Vec<_> = requests.into_values().collect();
     requests.sort_by(|left, right| left.name.cmp(&right.name));
     let mut claimed = FxHashMap::default();
-    let mut next_ordinal = 0u16;
+    let (mut lowest, mut highest) = (u16::MAX, 0u16);
     for request in &requests {
         let Some(ordinal) = request.ordinal else {
             continue;
@@ -299,21 +347,34 @@ fn assign_ordinals(requests: FxHashMap<String, ExportRequest>) -> Result<Vec<Ass
                 request.name
             );
         }
-        next_ordinal = next_ordinal.max(ordinal);
+        (lowest, highest) = (lowest.min(ordinal), highest.max(ordinal));
     }
-    // Explicit ordinals establish the upper bound; implicit exports follow in
-    // lexical order, matching link.exe and LLD.
+    // lld-link and link.exe number the implicit exports, in lexical order,
+    // after the highest explicit ordinal. GNU ld (pe-dll.c generate_edata)
+    // fills the free ordinals from the table's base: 1, or, when the
+    // highest explicit ordinal exceeds the export count, the lower of the
+    // lowest explicit one and the highest less the count plus one.
+    let count = u16::try_from(requests.len()).unwrap_or(u16::MAX);
+    let mut next_ordinal = if !gnu {
+        highest
+    } else if highest > count {
+        lowest.min(highest - count + 1) - 1
+    } else {
+        0
+    };
     requests
         .into_iter()
         .map(|request| {
             let ordinal = match request.ordinal {
                 Some(ordinal) => ordinal,
-                None => {
+                None => loop {
                     next_ordinal = next_ordinal
                         .checked_add(1)
                         .context("no PE export ordinals remain after explicit assignments")?;
-                    next_ordinal
-                }
+                    if !claimed.contains_key(&next_ordinal) {
+                        break next_ordinal;
+                    }
+                },
             };
             Ok(AssignedExport {
                 name: request.name,

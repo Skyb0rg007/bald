@@ -96,6 +96,22 @@ fn code_offset(outsecs: &[OutputSection], addr: u64) -> Option<usize> {
     Some((sec.offset + (addr - sec.addr)) as usize)
 }
 
+/// File offset of `veneer`, in its own output section when it names one:
+/// OVERLAY members share addresses.
+pub fn veneer_offset(outsecs: &[OutputSection], veneer: &Veneer) -> Option<usize> {
+    offset_in(outsecs, veneer.section, veneer.address)
+}
+
+/// File offset of `addr` in output section `section`, or with `u32::MAX`
+/// in the code section there (see `code_offset`).
+pub fn offset_in(outsecs: &[OutputSection], section: u32, addr: u64) -> Option<usize> {
+    let Some(sec) = outsecs.get(section as usize) else {
+        return code_offset(outsecs, addr);
+    };
+    let at = addr.checked_sub(sec.addr).filter(|&at| at < sec.size);
+    Some((sec.offset + at.filter(|_| !sec.is_nobits())?) as usize)
+}
+
 #[derive(Clone, Copy)]
 pub struct SectionValue<T> {
     section: OutputSectionId,
@@ -379,7 +395,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
         .map_or(0x8000, |got| got.addr + 0x8000);
     for veneer in layout.veneers {
         let (addr, target) = (veneer.address, veneer.target);
-        let Some(o) = code_offset(layout.outsecs, addr) else {
+        let Some(o) = veneer_offset(layout.outsecs, veneer) else {
             continue;
         };
         if layout.arch.is_arm() {
@@ -439,8 +455,8 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
     // to its stub, followed by a branch back, and the site branches there.
     for &patch in layout.patches {
         if let (Some(site), Some(stub)) = (
-            code_offset(layout.outsecs, patch.site),
-            code_offset(layout.outsecs, patch.stub),
+            offset_in(layout.outsecs, patch.section, patch.site),
+            offset_in(layout.outsecs, patch.section, patch.stub),
         ) {
             // 32-bit ARM's stubs make the site's branch or load themselves.
             // A big-endian site is still BE32 here (see `bald_arm_a8`).
@@ -793,6 +809,7 @@ mod tests {
                 stub: 0x1040,
                 adr: false,
                 kind,
+                section: u32::MAX,
             };
             let (extent, len) = written(Arch::Arm, interworking, &[], &[patch], &site);
             assert_eq!(extent, len, "{kind:?}");

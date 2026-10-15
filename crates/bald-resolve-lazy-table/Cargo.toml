@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 bald-byte-search = { path = "../bald-byte-search" }
 rayon.workspace = true
 hashbrown.workspace = true
@@ -12,7 +13,6 @@ bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 

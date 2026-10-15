@@ -121,8 +121,7 @@ where
         own_pool,
     } = state;
 
-    let in_order = chosen.visits.is_some().then(|| lazy.order());
-    let late = take_late_references(queue, causes, want_why, in_order);
+    let late = take_late_references(queue, causes, want_why, chosen.in_order());
     chosen.start_drain(queue.len());
     let mut head = 0usize;
     settle(
@@ -142,6 +141,11 @@ where
     // Each late reference is decided once everything read before it has
     // settled, and what it extracts settles before the next one.
     for (entry, cause) in late {
+        if entry.settled() && entry.in_group {
+            // What defines the name may come after the group, where GNU
+            // ld's next pass over it extracts the member first.
+            chosen.contest();
+        }
         if entry.settled() || live[entry.target()] {
             continue;
         }
@@ -166,16 +170,17 @@ where
 }
 
 /// Take the references read after their symbol's first provider out of the
-/// queue, in order, with their causes. Draining `in_order`, one read inside
-/// the provider's group stays: GNU ld's scan takes it up on the group's
-/// next pass.
+/// queue, in order, with their causes. Draining in GNU ld's scan order, a
+/// reference whose provider's group is scanned again waits for that visit
+/// in the queue instead.
 fn take_late_references<'link, 'table>(
     queue: &mut Vec<QueueEntry<'table>>,
     causes: &mut Vec<Cause<'link>>,
     want_why: bool,
-    in_order: Option<&ScanOrder>,
+    in_order: bool,
 ) -> Vec<(QueueEntry<'table>, Option<Cause<'link>>)> {
-    if !queue.iter().any(|entry| entry.after_provider) {
+    let is_late = |entry: &QueueEntry<'_>| entry.after_provider && !(in_order && entry.in_group);
+    if !queue.iter().any(is_late) {
         return Vec::new();
     }
     let mut late = Vec::new();
@@ -183,13 +188,7 @@ fn take_late_references<'link, 'table>(
     for index in 0..queue.len() {
         let entry = queue[index];
         let cause = want_why.then(|| causes[index]);
-        let regrouped = match (in_order, cause) {
-            (Some(order), Some((_, WhyReferrer::File(file)))) => {
-                !order.backward(entry.target(), file.index())
-            }
-            _ => false,
-        };
-        if entry.after_provider && !regrouped {
+        if is_late(&entry) {
             late.push((entry, cause));
         } else {
             queue[kept] = entry;
@@ -312,8 +311,9 @@ where
         pending.push((order.next_visit(target, from), 0), target, position);
     }
     *head = queue.len();
-    // The names the members extracted in the current visit define (that
-    // another member provides too: a reference to any other is to them).
+    // The names the members extracted in the current visit define, as
+    // commons too (that another member provides too: a reference to any
+    // other is to them).
     let mut defined: (Visit, FxHashSet<usize>) = Default::default();
     while let Some((visit, sweep, position)) = pending.pop() {
         if defined.0 != visit {
@@ -340,7 +340,8 @@ where
             .into_iter()
             .flat_map(|(s, _, r)| s.iter().zip(r))
         {
-            if let (LazySym::Def(_) | LazySym::StrongDef(_), Some(entry)) = (symbol, entry)
+            if let Some(entry) = entry
+                && !matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_))
                 && (entry.multi() || entry.dup())
             {
                 defined.1.insert(entry.key());
@@ -425,7 +426,15 @@ where
     // raised since does not stop it from extracting its provider, unless
     // the reference was read after that provider's archive.
     let member = if entry.upgrade_common {
+        if !lazy.order().upgrades_commons() {
+            return none;
+        }
         if entry.entry.state_and_members().0 != COMMON_DEF {
+            // A member another upgrade took defines the name: GNU ld's scan
+            // may reach this one's archive first.
+            if entry.entry.multi() && entry.member.is_some_and(|m| !live[m.index()]) {
+                chosen.contest();
+            }
             return none;
         }
         entry.member
@@ -572,12 +581,18 @@ where
             }
             LazySym::Common(name) => {
                 // raise_definitions already proved the entry exists.
+                // GNU ld scans no archive it has passed for the upgrade.
                 if let Some(entry) = entry {
                     if entry.dup() {
                         chosen.contest();
                     }
+                    let upgrade = lazy.pick_strong(entry, member);
                     entries.push(QueueEntry {
-                        member: lazy.pick_strong(entry, member),
+                        member: upgrade.filter(|upgrade| {
+                            let order = lazy.order();
+                            !order.backward(upgrade.index(), member)
+                                && !chosen.upgrade_blocked(order, entry, member, upgrade.index())
+                        }),
                         ..QueueEntry::new(entry, true)
                     });
                     if want_why {

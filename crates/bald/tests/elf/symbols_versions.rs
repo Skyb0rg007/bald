@@ -11,6 +11,7 @@ use bald_test_support_dynamic::driver::{
 };
 use bald_test_support_elf::elf_debug::readelf_dynamic;
 use bald_test_support_elf::elf_fixtures::START_EXIT_STATIC_VALUE;
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -3231,5 +3232,667 @@ fn archives_after_a_claimed_file_upgrade_a_later_common() {
             let status = run(&exe).status.code();
             assert_eq!(status, Some(*code), "{} {inputs:?}", linker.display());
         }
+    }
+}
+
+/// A --defsym alias of a regular or weak definition is a symbol of its own
+/// with size 0 in .symtab, .dynsym and `-r` output, as ld.bfd writes it
+/// (and lld); bald copied its target's size.
+#[test]
+fn defsym_aliases_have_size_zero_like_gnu_ld() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "sizes.s",
+        ".globl _start, f, w\n.weak w\n.type f,@function\n.type w,@object\n\
+         _start: ret\nf: .zero 15\n.size f, 15\n.data\nw: .long 1\n.size w, 4\n",
+        &[],
+    );
+    let aliases = ["--defsym=alf=f", "--defsym=alw=w", "--defsym=alf2=alf"];
+    let sizes = |output: &Path| -> Vec<String> {
+        let mut sizes: Vec<String> = readelf_stdout(&["-sW", "--dyn-syms"], output)
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                (fields.len() == 8 && fields[7].starts_with("al"))
+                    .then(|| format!("{} {} {}", fields[7], fields[2], fields[3]))
+            })
+            .collect();
+        sizes.sort();
+        sizes
+    };
+    for mode in [
+        &[][..],
+        &["-shared"],
+        &["-pie", "--export-dynamic"],
+        &["-r"],
+    ] {
+        let mut outputs = Vec::new();
+        for (name, linker) in [
+            ("bald", bald_executable()),
+            ("bfd", PathBuf::from("ld.bfd")),
+        ] {
+            let output = t.path(&format!("sizes-{name}"));
+            output_ok(
+                Command::new(linker)
+                    .args(mode)
+                    .args(aliases)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&output),
+                name,
+            );
+            outputs.push(sizes(&output));
+        }
+        assert!(
+            outputs[0].iter().all(|line| line.contains(" 0 ")),
+            "{mode:?}: {outputs:?}"
+        );
+        assert_eq!(outputs[0], outputs[1], "{mode:?}");
+    }
+}
+
+/// A script assignment outside SECTIONS (`--defsym aln=f+1` among them) is
+/// typed and placed alike in .symtab and .dynsym, as the reference linker
+/// does it: under the GNU driver as ld.bfd (the type of the one symbol the
+/// expression names, absolute for arithmetic), run as ld.lld as ld.lld (a
+/// type only for a bare symbol, `f + 1` in `f`'s section). bald wrote
+/// NOTYPE, and .dynsym put `aln` in `.text` where .symtab had it absolute.
+#[test]
+fn script_assignments_are_typed_and_placed_like_the_reference_linker() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "assigned.s",
+        ".globl _start, f, w\n.type f,@function\n.type w,@object\n\
+         _start: ret\nf: .zero 15\n.size f, 15\n.data\nw: .long 1\n.size w, 4\n",
+        &[],
+    );
+    std::fs::write(
+        t.path("assign.ld"),
+        "x = f;\ny = f + 1;\nz = w;\nq = 0x10 + w;\nr = f - _start;\n",
+    )
+    .unwrap();
+    let script = t.path("assign.ld");
+    let defsyms = [
+        "--defsym=aln=f+1",
+        "--defsym=alw=w+2",
+        "--defsym=alm=f-_start",
+        "--defsym=alk=0x10+f",
+    ];
+    // Each assigned symbol's type and section name, in both tables.
+    let placed = |output: &Path| -> Vec<String> {
+        let headers = readelf_stdout(&["-SW"], output);
+        let section = |index: &str| -> String {
+            let Ok(index) = index.parse::<usize>() else {
+                return index.to_owned();
+            };
+            headers
+                .lines()
+                .find_map(|line| {
+                    let line = line.trim_start().strip_prefix('[')?;
+                    let (number, rest) = line.split_once(']')?;
+                    (number.trim().parse() == Ok(index))
+                        .then(|| rest.split_whitespace().next().unwrap_or("").to_owned())
+                })
+                .unwrap_or_default()
+        };
+        let mut placed: Vec<String> = readelf_stdout(&["-sW", "--dyn-syms"], output)
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                let named = ["x", "y", "z", "q", "r"].contains(fields.get(7)?)
+                    || fields[7].starts_with("al");
+                (fields.len() == 8 && named)
+                    .then(|| format!("{} {} {}", fields[7], fields[3], section(fields[6])))
+            })
+            .collect();
+        placed.sort();
+        placed
+    };
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    let reference = bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld);
+    for (bald, other) in [
+        (bald_executable(), PathBuf::from("ld.bfd")),
+        (lld, reference),
+    ] {
+        for mode in [&[][..], &["-pie", "--export-dynamic"], &["-shared"]] {
+            let mut outputs = Vec::new();
+            for (name, linker) in [("bald", &bald), ("reference", &other)] {
+                let output = t.path(&format!("assigned-{name}"));
+                output_ok(
+                    Command::new(linker)
+                        .args(mode)
+                        .args(defsyms)
+                        .arg(&object)
+                        .arg(&script)
+                        .arg("-o")
+                        .arg(&output),
+                    name,
+                );
+                outputs.push(placed(&output));
+            }
+            assert_eq!(outputs[0], outputs[1], "{other:?} {mode:?}");
+        }
+    }
+}
+
+/// Link each case with bald and, where it is installed, ld.bfd, and check
+/// the program's exit status (`None`: the link fails).
+fn exits_as_in_gnu_ld(t: &TestDir, cases: &[(&[&str], Option<i32>)]) {
+    let mut linkers = vec![bald_executable()];
+    if Command::new("ld.bfd").arg("--version").output().is_ok() {
+        linkers.push(PathBuf::from("ld.bfd"));
+    }
+    for linker in &linkers {
+        for (args, code) in cases {
+            let exe = t.path("out");
+            let _ = std::fs::remove_file(&exe);
+            let out = Command::new(linker)
+                .current_dir(t.path(""))
+                .args(["-static", "-o"])
+                .arg(&exe)
+                .args(*args)
+                .output()
+                .expect("run the linker");
+            let status = out.status.success().then(|| run(&exe).status.code());
+            assert_eq!(
+                status.flatten(),
+                *code,
+                "{} {args:?}: {}",
+                linker.display(),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+}
+
+/// A member's common symbol defines its name as much as a definition does:
+/// GNU ld extracts no other provider of the name for a later reference, so
+/// an archive named twice does not contribute its member twice, and a later
+/// archive's member that defines the name only weakly stays out.
+#[test]
+fn member_common_keeps_other_providers_of_its_name_out() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj("m.s", ".data\n.comm c,4,4\n.globl d\nd: .long 1\n", &[]);
+    t.archive("lib.a", &[&member], "rcs");
+    let common = t.obj("m0.s", ".data\n.comm s2,8,8\n.globl s0\ns0: .long 5\n", &[]);
+    t.archive("lib1.a", &[&common], "rcs");
+    let weak = t.obj(
+        "n0.s",
+        ".data\n.weak s2\ns2: .long 7\n.globl mk\nmk = 7\n",
+        &[],
+    );
+    t.archive("lib0.a", &[&weak], "rcs");
+    const EXIT: &str = " mov $60, %eax\n syscall\n";
+    t.obj(
+        "main.s",
+        &format!(".text\n.globl _start\n_start:\n mov d(%rip), %edi\n{EXIT}"),
+        &[],
+    );
+    t.obj(
+        "main0.s",
+        &format!(
+            ".text\n.globl _start\n_start:\n mov s0(%rip), %edi\n add s2(%rip), %edi\n\
+             .weak mk\n add $mk, %edi\n{EXIT}"
+        ),
+        &[],
+    );
+    t.obj("o.s", ".data\n.quad c\n", &[]);
+    t.obj("o0.s", ".data\n.quad s2\n", &[]);
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (&["main.o", "lib.a", "o.o", "lib.a"], Some(1)),
+            (&["main0.o", "lib1.a", "o0.o", "lib0.a"], Some(5)),
+        ],
+    );
+}
+
+/// A weak definition never replaces a common in GNU ld, so an archive whose
+/// member defines the name only weakly does not upgrade a common read after
+/// the name's first provider, even where it is scanned after the common;
+/// nor does it move a reference read before the common off that member.
+#[test]
+fn weak_member_does_not_upgrade_a_late_common() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let data = |binding: &str, value: u8| {
+        format!(".data\n{binding} x\n.type x,@object\n.size x,4\nx: .long {value}\n")
+    };
+    let first = t.obj("first.s", &data(".globl", 2), &[]);
+    t.archive("first.a", &[&first], "rcs");
+    let weak = t.obj(
+        "weak.s",
+        &(data(".weak", 5) + ".globl mark\nmark = 7\n"),
+        &[],
+    );
+    t.archive("weak.a", &[&weak], "rcs");
+    let strong = t.obj("strong.s", &data(".globl", 9), &[]);
+    t.archive("strong.a", &[&strong], "rcs");
+    const EXIT: &str = " mov $60, %eax\n syscall\n";
+    // The common's own object reads it.
+    t.obj(
+        "late.s",
+        &format!(".text\n.globl _start\n_start:\n mov x(%rip), %edi\n{EXIT}.comm x,4,4\n"),
+        &[],
+    );
+    // A reference read before the common, which extracts the weak member.
+    t.obj(
+        "main.s",
+        &format!(
+            ".text\n.globl _start\n_start:\n mov x(%rip), %edi\n.weak mark\n add $mark, %edi\n\
+             {EXIT}"
+        ),
+        &[],
+    );
+    t.obj("common.s", ".comm x,4,4\n", &[]);
+    // In a group, a member the common's reference pulls in on the next pass
+    // finds x defined, so the weak member stays out.
+    let user = t.obj(
+        "user.s",
+        ".text\n.globl y\ny:\n mov x(%rip), %eax\n ret\n",
+        &[],
+    );
+    t.archive("group.a", &[&weak, &user], "rcs");
+    t.obj(
+        "grouped.s",
+        &format!(
+            ".text\n.globl _start\n_start:\n call y\n mov %eax, %edi\n.weak mark\n \
+             add $mark, %edi\n{EXIT}.comm x,4,4\n"
+        ),
+        &[],
+    );
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (&["first.a", "late.o", "weak.a"], Some(0)),
+            (&["first.a", "late.o", "strong.a"], Some(9)),
+            (&["main.o", "weak.a", "common.o", "weak.a"], Some(7)),
+            (
+                &["--start-group", "group.a", "grouped.o", "--end-group"],
+                Some(0),
+            ),
+        ],
+    );
+}
+
+/// An object that defines a name strongly after a late common and before
+/// an archive defining it is scanned again leaves the name defined, so GNU
+/// ld's rescan extracts nothing for it; one read after the rescan collides
+/// with the member the rescan extracted.
+#[test]
+fn strong_object_before_the_rescan_keeps_a_late_common_from_upgrading() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let data =
+        |value: u8| format!(".data\n.globl x\n.type x,@object\n.size x,4\nx: .long {value}\n");
+    let member = t.obj("m.s", &data(9), &[]);
+    t.archive("lib.a", &[&member], "rcs");
+    t.obj("strong.s", &data(3), &[]);
+    t.obj(
+        "late.s",
+        ".text\n.globl _start\n_start:\n mov x(%rip), %edi\n mov $60, %eax\n syscall\n\
+         .comm x,4,4\n",
+        &[],
+    );
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (&["lib.a", "late.o", "strong.o", "lib.a"], Some(3)),
+            (
+                &[
+                    "--start-group",
+                    "lib.a",
+                    "late.o",
+                    "strong.o",
+                    "--end-group",
+                ],
+                Some(3),
+            ),
+            (&["lib.a", "late.o", "lib.a", "strong.o"], None),
+        ],
+    );
+}
+
+/// A member's common is upgraded only by an archive GNU ld scans after the
+/// member is extracted (its own, its group's or a later one), never by one
+/// it has passed for good, as in lld too.
+#[test]
+fn member_common_takes_no_definition_from_a_passed_archive() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let strong = t.obj("m1.s", ".data\n.globl y\ny: .long 1\n", &[]);
+    t.archive("lib1.a", &[&strong], "rcs");
+    // Only the member reads y, after main.o pulled it in for f.
+    let common = t.obj(
+        "m2.s",
+        ".text\n.globl f\nf:\n mov y(%rip), %eax\n add $2, %eax\n ret\n.comm y,4,4\n",
+        &[],
+    );
+    t.archive("lib2.a", &[&common], "rcs");
+    t.obj(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call f\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (&["main.o", "lib1.a", "lib2.a"], Some(2)),
+            (&["main.o", "lib2.a", "lib1.a"], Some(3)),
+            (
+                &["main.o", "--start-group", "lib1.a", "lib2.a", "--end-group"],
+                Some(3),
+            ),
+        ],
+    );
+}
+
+/// A reference read inside a group after an archive that provides its name
+/// extracts that archive's member on GNU ld's next pass over the group,
+/// before anything after the group is scanned: a later archive's member
+/// that another reference pulls in and that defines the name weakly does
+/// not settle it first. Script `GROUP` alike.
+#[test]
+fn group_reference_after_its_provider_takes_it_on_the_next_pass() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let strong = t.obj("m1.s", ".data\n.globl s2\ns2: .long 4\n", &[]);
+    t.archive("a1.a", &[&strong], "rcs");
+    let weak = t.obj(
+        "m2.s",
+        ".data\n.weak s2\ns2: .long 10\n.globl s3\ns3: .long 11\n",
+        &[],
+    );
+    t.archive("a2.a", &[&weak], "rcs");
+    t.obj(
+        "o7.s",
+        ".text\n.globl _start\n_start:\n mov s2(%rip), %edi\n add s3(%rip), %edi\n mov $60, %eax\n \
+         syscall\n",
+        &[],
+    );
+    std::fs::write(t.path("g.ld"), "GROUP(a1.a o7.o)\n").unwrap();
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (
+                &["--start-group", "a1.a", "o7.o", "--end-group", "a2.a"],
+                Some(15),
+            ),
+            (&["g.ld", "a2.a"], Some(15)),
+            (&["a1.a", "o7.o", "a2.a"], Some(21)),
+        ],
+    );
+}
+
+/// Run as ld.lld, bald takes lld's provider among several archives that
+/// define a name: the first on the command line, which lld's symbol table
+/// keeps lazy, rather than the one GNU ld's scan reaches first.
+#[test]
+fn ld_lld_extracts_the_first_provider_on_the_command_line() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let foo = |value: u8| format!(".text\n.globl foo\nfoo:\n mov ${value}, %eax\n ret\n");
+    let first = t.obj("f1.s", &foo(1), &[]);
+    t.archive("lib1.a", &[&first], "rcs");
+    let caller = t.obj("g.s", ".text\n.globl g\ng:\n jmp foo\n", &[]);
+    t.archive("lib2.a", &[&caller], "rcs");
+    let last = t.obj("f3.s", &foo(3), &[]);
+    t.archive("lib3.a", &[&last], "rcs");
+    t.obj(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call g\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let bald_lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    let inputs = ["main.o", "lib1.a", "lib2.a", "lib3.a"];
+    let link = |linker: &Path, args: &[&str]| {
+        let exe = t.path("out");
+        output_ok(
+            Command::new(linker)
+                .current_dir(t.path(""))
+                .args(["-static", "-o"])
+                .arg(&exe)
+                .args(args),
+            "link",
+        );
+        run(&exe).status.code()
+    };
+    let grouped = [
+        "main.o",
+        "--start-group",
+        "lib3.a",
+        "lib2.a",
+        "lib1.a",
+        "--end-group",
+    ];
+    for linker in [reference_lld_path(Flavor::LdLld), bald_lld] {
+        assert_eq!(link(&linker, &inputs), Some(1), "{}", linker.display());
+        assert_eq!(link(&linker, &grouped), Some(3), "{}", linker.display());
+    }
+    // GNU ld has passed lib1.a when lib2.a's member calls foo.
+    assert_eq!(link(&bald_executable(), &inputs), Some(3));
+}
+
+/// A member's commons are upgraded in GNU ld's scan order: its own
+/// archive's member upgrading one is extracted before a later archive's
+/// member upgrading another, even where that later member also defines the
+/// first name, so the two collide as in ld.bfd.
+#[test]
+fn member_commons_are_upgraded_in_scan_order() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let commons = t.obj("m0.s", ".data\n.comm a,8,8\n.comm b,8,8\n", &[]);
+    let strong_b = t.obj("m1.s", ".data\n.globl b\nb: .long 3\n", &[]);
+    t.archive("lib0.a", &[&commons, &strong_b], "rcs");
+    let both = t.obj(
+        "n.s",
+        ".data\n.globl a\na: .long 1\n.globl b\nb: .long 5\n",
+        &[],
+    );
+    t.archive("lib1.a", &[&both], "rcs");
+    t.obj(
+        "main.s",
+        ".text\n.globl _start\n_start:\n mov b(%rip), %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    exits_as_in_gnu_ld(&t, &[(&["main.o", "lib0.a", "lib1.a"], None)]);
+}
+
+/// An object that defines a name strongly, read after a member with a
+/// common for it is extracted and before a later archive defining it is
+/// scanned, leaves the name defined, so GNU ld's scan of that archive
+/// extracts nothing for it; read after the scan, it collides.
+#[test]
+fn strong_object_keeps_a_member_common_from_upgrading() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let common = t.obj(
+        "m.s",
+        ".text\n.globl f\nf:\n mov x(%rip), %eax\n ret\n.comm x,4,4\n",
+        &[],
+    );
+    t.archive("lib.a", &[&common], "rcs");
+    let data =
+        |value: u8| format!(".data\n.globl x\n.type x,@object\n.size x,4\nx: .long {value}\n");
+    let later = t.obj("n.s", &data(9), &[]);
+    t.archive("later.a", &[&later], "rcs");
+    t.obj("strong.s", &data(3), &[]);
+    t.obj(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call f\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (&["main.o", "lib.a", "strong.o", "later.a"], Some(3)),
+            (&["main.o", "lib.a", "later.a"], Some(9)),
+            (&["main.o", "lib.a", "later.a", "strong.o"], None),
+        ],
+    );
+}
+
+/// lld upgrades no common symbol from an archive member unless given
+/// `--fortran-common`, and neither does bald run as ld.lld; GNU ld's
+/// drivers do unless given `--no-fortran-common`.
+#[test]
+fn ld_lld_upgrades_commons_only_with_fortran_common() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj(
+        "m.s",
+        ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 9\n",
+        &[],
+    );
+    t.archive("lib.a", &[&member], "rcs");
+    let common = t.obj(
+        "mc.s",
+        ".text\n.globl f\nf:\n mov x(%rip), %eax\n ret\n.comm x,4,4\n",
+        &[],
+    );
+    t.archive("libc.a", &[&common], "rcs");
+    const EXIT: &str = " mov $60, %eax\n syscall\n";
+    t.obj(
+        "late.s",
+        &format!(".text\n.globl _start\n_start:\n mov x(%rip), %edi\n{EXIT}.comm x,4,4\n"),
+        &[],
+    );
+    t.obj(
+        "main.s",
+        &format!(".text\n.globl _start\n_start:\n call f\n mov %eax, %edi\n{EXIT}"),
+        &[],
+    );
+    let bald_lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    let link = |linker: &Path, option: Option<&str>, args: &[&str]| {
+        let exe = t.path("out");
+        output_ok(
+            Command::new(linker)
+                .current_dir(t.path(""))
+                .args(option)
+                .args(["-static", "-o"])
+                .arg(&exe)
+                .args(args),
+            "link",
+        );
+        run(&exe).status.code()
+    };
+    let cases: [&[&str]; 3] = [
+        &["late.o", "lib.a"],
+        &["lib.a", "late.o", "lib.a"],
+        &["main.o", "libc.a", "lib.a"],
+    ];
+    for args in cases {
+        for linker in [reference_lld_path(Flavor::LdLld), bald_lld.clone()] {
+            let name = linker.display();
+            assert_eq!(link(&linker, None, args), Some(0), "{name} {args:?}");
+            let fortran = Some("--fortran-common");
+            assert_eq!(link(&linker, fortran, args), Some(9), "{name} {args:?}");
+            let plain = Some("--no-fortran-common");
+            assert_eq!(link(&linker, plain, args), Some(0), "{name} {args:?}");
+        }
+        let gnu = bald_executable();
+        assert_eq!(link(&gnu, None, args), Some(9), "{args:?}");
+        assert_eq!(link(&gnu, Some("--no-fortran-common"), args), Some(0));
+    }
+}
+
+/// Before a linker plugin compiles archive IR, bald run as ld.lld keeps the
+/// IR members lld's choice extracts: the first provider on the command
+/// line, as the final extraction takes too, so the plugin compiles it.
+#[test]
+fn ld_lld_lto_keeps_the_ir_provider_lld_extracts() {
+    if !elf_x86_64_host() || !bald_test_support_dynamic::elf_dynamic::clang_llvmgold_available() {
+        eprintln!("skipping: host cannot build clang LTO programs");
+        return;
+    }
+    let t = TestDir::new();
+    let compile = |name: &str, source: &str| {
+        let src = t.path(name);
+        std::fs::write(&src, source).unwrap();
+        let object = src.with_extension("o");
+        output_ok(
+            Command::new("clang")
+                .args(["-O2", "-flto", "-c", "-o"])
+                .arg(&object)
+                .arg(&src),
+            "clang",
+        );
+        object
+    };
+    let main = compile(
+        "main.c",
+        "int bar(void);\nint main(void) { return bar(); }\n",
+    );
+    for (archive, source) in [
+        ("lib1.a", "int foo(void) { return 1; }\n"),
+        (
+            "lib2.a",
+            "int foo(void);\nint bar(void) { return foo(); }\n",
+        ),
+        ("lib3.a", "int foo(void) { return 3; }\n"),
+    ] {
+        let member = compile(&archive.replace(".a", ".c"), source);
+        output_ok(
+            Command::new("ar")
+                .arg("rcs")
+                .arg(t.path(archive))
+                .arg(&member),
+            "ar",
+        );
+    }
+    let bald_lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    for linker in [reference_lld_path(Flavor::LdLld), bald_lld] {
+        let exe = t.path("lto.out");
+        output_ok(
+            Command::new("clang")
+                .args(["-flto", "-fuse-ld=lld"])
+                .arg(format!("--ld-path={}", linker.display()))
+                .arg("-o")
+                .arg(&exe)
+                .arg(&main)
+                .args(["lib1.a", "lib2.a", "lib3.a"].map(|archive| t.path(archive))),
+            "clang -flto -fuse-ld=lld",
+        );
+        assert_eq!(run(&exe).status.code(), Some(1), "{}", linker.display());
     }
 }

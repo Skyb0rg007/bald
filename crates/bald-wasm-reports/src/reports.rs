@@ -137,7 +137,13 @@ pub fn synthetic_garbage_collection<'a>(
     ));
     collected.extend(tls_function);
     if !opts.pic() {
-        let weak = undefined().filter(|s| s.kind == 0 && s.weak() && !stubbed.contains(s.name));
+        // As in wasm-ld, a strong reference anywhere makes the symbol
+        // strong, and it then has no weak stub to collect.
+        let strong: std::collections::HashSet<&str> =
+            undefined().filter(|s| !s.weak()).map(|s| s.name).collect();
+        let weak = undefined().filter(|s| {
+            s.kind == 0 && s.weak() && !stubbed.contains(s.name) && !strong.contains(s.name)
+        });
         for s in weak {
             if !provided(s.name) && !collected.contains(&s.name) {
                 collected.push(s.name);

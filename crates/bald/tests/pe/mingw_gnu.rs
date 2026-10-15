@@ -410,3 +410,89 @@ fn weak_externals_do_not_keep_archive_members_out() {
         assert_eq!(output(&t, "bald.exe"), gnu, "{weak}");
     }
 }
+
+/// The exit code of `image` run in `t`'s own Wine prefix.
+fn exit_code(t: &P, image: &str) -> Option<i32> {
+    let out = pe_command(&t.path(image))
+        .expect("PE runner")
+        .env("WINEPREFIX", t.path("wineprefix"))
+        .env("WINEDEBUG", "-all")
+        .current_dir(t.dir.path())
+        .output()
+        .unwrap();
+    out.status.code()
+}
+
+/// Without `-e`, GNU ld enters a DLL at `DllMainCRTStartup`
+/// (`_DllMainCRTStartup@12` on x86) and an executable at the startup its
+/// subsystem names, never the wide one a `wmain` or `wWinMain` suggests
+/// (mingw's startup code calls those itself). Each run here exits with
+/// the value of the startup that ran; the DLL's sets what its export
+/// returns.
+#[test]
+fn default_entries_are_gnu_lds() {
+    for (arch, emulation) in [("x86_64", "i386pep"), ("i686", "i386pe")] {
+        let gcc = format!("{arch}-w64-mingw32-gcc");
+        let ld = format!("{arch}-w64-mingw32-ld");
+        if !have(&gcc) || !have(&ld) {
+            return;
+        }
+        let t = P::new();
+        compile(
+            &t,
+            &gcc,
+            "dll.c",
+            "static int flag;\n__declspec(dllexport) int get_flag(void) { return flag; }\n\
+             int __stdcall DllMainCRTStartup(void *h, unsigned why, void *r)\n\
+             { if (why == 1) flag = 42; return 1; }\n",
+            &["-O1"],
+        );
+        compile(
+            &t,
+            &gcc,
+            "exe.c",
+            "__declspec(dllimport) int get_flag(void);\n\
+             int mainCRTStartup(void) { return get_flag(); }\n",
+            &["-O1"],
+        );
+        compile(
+            &t,
+            &gcc,
+            "wide.c",
+            "int wmain(void) { return 3; } int wWinMain(void) { return 4; }\n\
+             int mainCRTStartup(void) { return 5; } int wmainCRTStartup(void) { return 6; }\n\
+             int WinMainCRTStartup(void) { return 7; } int wWinMainCRTStartup(void) { return 8; }\n",
+            &["-O1"],
+        );
+        let link = |linker: &str, args: &[&str]| {
+            let mut command = if linker == "bald" {
+                let mut command = Command::new(bald_executable());
+                command.args(["-m", emulation]);
+                command
+            } else {
+                Command::new(&ld)
+            };
+            run(command.current_dir(t.dir.path()).args(args));
+        };
+        for linker in ["bald", ld.as_str()] {
+            let dll = format!("{linker}-f.dll");
+            let lib = format!("{linker}-f.lib");
+            link(
+                linker,
+                &["--shared", "-o", &dll, "--out-implib", &lib, "dll.o"],
+            );
+            let exe = format!("{linker}-dll.exe");
+            link(linker, &["-o", &exe, "exe.o", &lib]);
+            assert_eq!(exit_code(&t, &exe), Some(42), "{arch} {linker} DLL entry");
+            for subsystem in ["console", "windows"] {
+                let exe = format!("{linker}-{subsystem}.exe");
+                link(linker, &["--subsystem", subsystem, "-o", &exe, "wide.o"]);
+            }
+        }
+        for subsystem in ["console", "windows"] {
+            let gnu = exit_code(&t, &format!("{ld}-{subsystem}.exe"));
+            let bald = exit_code(&t, &format!("bald-{subsystem}.exe"));
+            assert_eq!(bald, gnu, "{arch} {subsystem}");
+        }
+    }
+}

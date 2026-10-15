@@ -198,10 +198,62 @@ fn image_version(source: &str, line: usize, tokens: &[Token]) -> Result<(u16, u1
     Ok((parse(major)?, parse(minor)?))
 }
 
-fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
-    let Some((public, _)) = tokens.first().and_then(Token::word) else {
+/// The keywords that start a statement.
+const STATEMENTS: [&str; 14] = [
+    "SECTIONS",
+    "SEGMENTS",
+    "EXPORTS",
+    "LIBRARY",
+    "NAME",
+    "STACKSIZE",
+    "HEAPSIZE",
+    "VERSION",
+    "IMPORTS",
+    "DESCRIPTION",
+    "CODE",
+    "DATA",
+    "STUB",
+    "EXETYPE",
+];
+
+/// Whether `token` is the export attribute `keyword`: lld-link reads only
+/// the upper-case spelling, GNU ld that or the lower-case one; any other
+/// spelling is the next export's name.
+fn is_attribute(token: &Token, keyword: &str, gnu: bool) -> bool {
+    token.word().is_some_and(|(word, quoted)| {
+        !quoted && (word == keyword || (gnu && word == keyword.to_ascii_lowercase()))
+    })
+}
+
+/// The export statements of an EXPORTS block, each line's tokens with its
+/// number. As in lld-link and GNU ld, an export may span lines and a line
+/// may hold several: a word that is no attribute starts the next export.
+fn export_specs(source: &str, tokens: &[(usize, Token)], gnu: bool) -> Result<Vec<String>> {
+    let mut specs = Vec::new();
+    let mut at = 0;
+    while at < tokens.len() {
+        specs.push(export_spec(source, tokens, &mut at, gnu)?);
+    }
+    Ok(specs)
+}
+
+fn export_spec(
+    source: &str,
+    tokens: &[(usize, Token)],
+    at: &mut usize,
+    gnu: bool,
+) -> Result<String> {
+    let line = tokens[*at].0;
+    let token = |at: usize| tokens.get(at).map(|(_, token)| token);
+    let Some((public, _)) = token(*at).and_then(Token::word) else {
         bail!("{source}:{line}: export name expected");
     };
+    if ["NONAME", "DATA", "PRIVATE", "CONSTANT"]
+        .iter()
+        .any(|keyword| is_attribute(&tokens[*at].1, keyword, gnu))
+    {
+        bail!("{source}:{line}: export name expected before `{public}`");
+    }
     if public.is_empty() {
         bail!("{source}:{line}: export name is empty");
     }
@@ -209,10 +261,10 @@ fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
         bail!("{source}:{line}: export name contains a reserved delimiter");
     }
     let mut out = public.to_string();
-    let mut at = 1;
-    if matches!(tokens.get(at), Some(Token::Equal)) {
-        at += 1;
-        let Some((target, _)) = tokens.get(at).and_then(Token::word) else {
+    *at += 1;
+    if matches!(token(*at), Some(Token::Equal)) {
+        *at += 1;
+        let Some((target, _)) = token(*at).and_then(Token::word) else {
             bail!("{source}:{line}: export target expected after `=`");
         };
         if target.is_empty() {
@@ -226,36 +278,80 @@ fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
         }
         out.push('=');
         out.push_str(target);
-        at += 1;
+        *at += 1;
     }
     let mut ordinal = None;
-    let mut noname = false;
-    while at < tokens.len() {
-        if matches!(tokens[at], Token::Comma) {
-            at += 1;
+    let mut attributes = Vec::new();
+    // GNU ld's grammar: the ordinal comes before any attribute or comma.
+    let mut attributed = false;
+    while let Some(next) = token(*at) {
+        let line = tokens[*at].0;
+        if matches!(next, Token::Comma) {
+            // lld-link reads no comma in an export statement.
+            if !gnu {
+                bail!("{source}:{line}: unknown directive `,`");
+            }
+            attributed = true;
+            *at += 1;
             continue;
         }
-        let Some((option, quoted)) = tokens[at].word() else {
+        let Some((option, quoted)) = next.word() else {
             bail!("{source}:{line}: unexpected `=` in export definition");
         };
-        if quoted
-            || !(option.starts_with('@')
-                || option.eq_ignore_ascii_case("NONAME")
-                || option.eq_ignore_ascii_case("DATA")
-                || option.eq_ignore_ascii_case("PRIVATE"))
-        {
-            return Err(bald_error::unsupported(format!(
-                "{source}:{line}: unsupported export attribute `{option}`"
-            )));
+        if !gnu && option.starts_with('@') {
+            // lld-link reads `@N`, or `@` and whatever token follows, as
+            // an ordinal, keeping the last one; 0 or a number it cannot
+            // read is none. An `@` word that is no number is the next
+            // export.
+            let number = |text: &str| {
+                (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| text.parse::<u16>().ok())
+                    .flatten()
+            };
+            if option == "@" {
+                if let Some(value) = token(*at + 1) {
+                    *at += 1;
+                    ordinal = value.word().and_then(|(text, _)| number(text)).or(ordinal);
+                }
+            } else if let Some(value) = number(&option[1..]) {
+                ordinal = Some(value);
+            } else {
+                break;
+            }
+            *at += 1;
+            // NONAME only straight after the ordinal.
+            if token(*at).is_some_and(|next| is_attribute(next, "NONAME", false)) {
+                attributes.push("NONAME");
+                *at += 1;
+            }
+            continue;
+        }
+        let keyword = ["NONAME", "DATA", "PRIVATE"]
+            .into_iter()
+            .find(|keyword| is_attribute(next, keyword, gnu));
+        if quoted || !(option.starts_with('@') || keyword.is_some()) {
+            if is_attribute(next, "CONSTANT", gnu) {
+                return Err(bald_error::unsupported(format!(
+                    "{source}:{line}: unsupported export attribute `{option}`"
+                )));
+            }
+            // The next export.
+            break;
+        }
+        if keyword == Some("NONAME") && !gnu {
+            bail!("{source}:{line}: NONAME must follow an export ordinal");
         }
         // `@ 7`, the ordinal apart from its `@`, is `@7`.
-        let spaced = match (option, tokens.get(at + 1).and_then(Token::word)) {
+        let spaced = match (option, token(*at + 1).and_then(Token::word)) {
             ("@", Some((number, false))) => Some(format!("@{number}")),
             _ => None,
         };
         let option = spaced.as_deref().unwrap_or(option);
-        at += usize::from(spaced.is_some());
+        *at += usize::from(spaced.is_some());
         if let Some(number) = option.strip_prefix('@') {
+            if attributed {
+                bail!("{source}:{line}: export ordinal `{option}` after an attribute");
+            }
             let parsed = number
                 .parse::<u16>()
                 .with_context(|| format!("{source}:{line}: invalid export ordinal `{option}`"))?;
@@ -265,15 +361,22 @@ fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
             if ordinal.replace(parsed).is_some() {
                 bail!("{source}:{line}: export specifies multiple ordinals");
             }
-        } else if option.eq_ignore_ascii_case("NONAME") {
-            noname = true;
+        } else if let Some(keyword) = keyword {
+            attributed = true;
+            attributes.push(keyword);
         }
-        out.push(',');
-        out.push_str(option);
-        at += 1;
+        *at += 1;
     }
-    if noname && ordinal.is_none() {
+    let ordinal = ordinal.filter(|&ordinal| ordinal != 0);
+    if !gnu && attributes.contains(&"NONAME") && ordinal.is_none() {
         bail!("{source}:{line}: a NONAME export requires an explicit ordinal");
+    }
+    if let Some(ordinal) = ordinal {
+        out.push_str(&format!(",@{ordinal}"));
+    }
+    for attribute in attributes {
+        out.push(',');
+        out.push_str(attribute);
     }
     Ok(out)
 }
@@ -319,7 +422,9 @@ fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
 /// Parse the `.def` constructs whose semantics the PE backend can currently
 /// preserve. Unsupported image-setting directives are diagnosed rather than
 /// silently ignored.
-pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefinition> {
+///
+/// `gnu`: read export attributes as GNU ld does rather than lld-link.
+pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<ModuleDefinition> {
     let text = std::str::from_utf8(data).with_context(|| format!("{source}: not UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.as_bytes().contains(&0) {
@@ -328,6 +433,8 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
     let mut result = ModuleDefinition::default();
     // Which block continuation lines belong to.
     let (mut in_exports, mut in_sections) = (false, false);
+    // The current EXPORTS block's tokens, each with its line.
+    let mut exports: Vec<(usize, Token)> = Vec::new();
     for (index, raw_line) in text.lines().enumerate() {
         let line_number = index + 1;
         let line = raw_line.trim();
@@ -338,6 +445,16 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
         if tokens.is_empty() {
             continue;
         }
+        // Lines that start no statement continue an EXPORTS block, where
+        // DATA is an attribute.
+        let statement = STATEMENTS.iter().any(|&k| is_keyword(&tokens[0], k))
+            && !(in_exports && is_keyword(&tokens[0], "DATA"));
+        if in_exports && !statement {
+            exports.extend(tokens.into_iter().map(|token| (line_number, token)));
+            continue;
+        }
+        let block = std::mem::take(&mut exports);
+        result.exports.extend(export_specs(source, &block, gnu)?);
         if is_keyword(&tokens[0], "SECTIONS") || is_keyword(&tokens[0], "SEGMENTS") {
             (in_exports, in_sections) = (false, true);
             if tokens.len() > 1 {
@@ -349,11 +466,7 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
         }
         if is_keyword(&tokens[0], "EXPORTS") {
             (in_exports, in_sections) = (true, false);
-            if tokens.len() > 1 {
-                result
-                    .exports
-                    .push(export_spec(source, line_number, &tokens[1..])?);
-            }
+            exports.extend(tokens.into_iter().skip(1).map(|token| (line_number, token)));
             continue;
         }
         if is_keyword(&tokens[0], "LIBRARY") || is_keyword(&tokens[0], "NAME") {
@@ -425,14 +538,10 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
                 .push(section_spec(source, line_number, &tokens)?);
             continue;
         }
-        if !in_exports {
-            let word = tokens[0].word().map(|value| value.0).unwrap_or("=");
-            bail!("{source}:{line_number}: unknown module-definition directive `{word}`");
-        }
-        result
-            .exports
-            .push(export_spec(source, line_number, &tokens)?);
+        let word = tokens[0].word().map(|value| value.0).unwrap_or("=");
+        bail!("{source}:{line_number}: unknown module-definition directive `{word}`");
     }
+    result.exports.extend(export_specs(source, &exports, gnu)?);
     Ok(result)
 }
 
@@ -451,6 +560,7 @@ mod tests {
               EXPORTS first=internal @7 NONAME PRIVATE\n\
               forwarded = KERNEL32.GetCurrentProcessId\n\
               value DATA\n",
+            false,
         )
         .unwrap();
         assert_eq!(parsed.name.as_deref(), Some("api name.dll"));
@@ -472,7 +582,7 @@ mod tests {
     #[test]
     fn image_names_take_each_linkers_default_extension() {
         let name = |text: &str, gnu, dll| {
-            parse_module_definition("api.def", text.as_bytes())
+            parse_module_definition("api.def", text.as_bytes(), false)
                 .unwrap()
                 .image_name(gnu, dll)
         };
@@ -486,7 +596,7 @@ mod tests {
         assert_eq!(name("NAME d\\x\n", true, true).unwrap(), "x.exe");
         assert_eq!(name("EXPORTS f\n", true, true), None);
         let output = |text: &str| {
-            parse_module_definition("api.def", text.as_bytes())
+            parse_module_definition("api.def", text.as_bytes(), false)
                 .unwrap()
                 .output_name()
         };
@@ -500,43 +610,75 @@ mod tests {
     #[test]
     fn accepts_an_export_on_the_exports_line_and_rejects_ignored_state() {
         let parsed =
-            parse_module_definition("api.def", "\u{feff}EXPORTS answer @1\n".as_bytes()).unwrap();
+            parse_module_definition("api.def", "\u{feff}EXPORTS answer @1\n".as_bytes(), false)
+                .unwrap();
         assert_eq!(parsed.exports, ["answer,@1"]);
         // As lld-link reads it, an ordinal may stand apart from its `@`.
-        let parsed = parse_module_definition("api.def", b"EXPORTS\nanswer @ 2 NONAME\n").unwrap();
+        let parsed =
+            parse_module_definition("api.def", b"EXPORTS\nanswer @ 2 NONAME\n", false).unwrap();
         assert_eq!(parsed.exports, ["answer,@2,NONAME"]);
         assert_eq!(
-            parse_module_definition("api.def", b"STACKSIZE 4096\n")
+            parse_module_definition("api.def", b"STACKSIZE 4096\n", false)
                 .unwrap()
                 .stack,
             Some((4096, None))
         );
-        assert!(parse_module_definition("api.def", b"STACKSIZE 4096,\n").is_err());
-        assert!(parse_module_definition("api.def", b"LIBRARY api BASE=oops\n").is_err());
+        assert!(parse_module_definition("api.def", b"STACKSIZE 4096,\n", false).is_err());
+        assert!(parse_module_definition("api.def", b"LIBRARY api BASE=oops\n", false).is_err());
     }
 
     #[test]
     fn rejects_exports_the_shared_export_grammar_would_reject() {
-        for definition in [
-            "EXPORTS\nfoo @f1\n",
-            "EXPORTS\nfoo @0\n",
-            "EXPORTS\nfoo @1 @2\n",
-            "EXPORTS\nfoo NONAME\n",
-            "EXPORTS\nfoo=.target\n",
-            "EXPORTS\nfoo=target.\n",
-            "EXPORTS\n\"foo,bar\"\n",
-            "EXPORTS\n\"foo=bar\"\n",
-            "EXPORTS\nfoo=\"bar,baz\"\n",
+        for (definition, gnu) in [
+            ("EXPORTS\nfoo @f1\n", true),
+            ("EXPORTS\nfoo @0\n", true),
+            ("EXPORTS\nfoo @1 @2\n", true),
+            ("EXPORTS\nfoo @70000\n", true),
+            ("EXPORTS\nfoo NONAME\n", false),
+            ("EXPORTS\nfoo, bar\n", false),
+            ("EXPORTS\nfoo @3, NONAME\n", false),
+            ("EXPORTS\nfoo , @3\n", true),
+            ("EXPORTS\nfoo DATA @3\n", true),
+            ("EXPORTS\nfoo PRIVATE NONAME\n", false),
+            ("EXPORTS\nfoo=.target\n", false),
+            ("EXPORTS\nfoo=target.\n", false),
+            ("EXPORTS\n\"foo,bar\"\n", false),
+            ("EXPORTS\n\"foo=bar\"\n", false),
+            ("EXPORTS\nfoo=\"bar,baz\"\n", false),
         ] {
             assert!(
-                parse_module_definition("api.def", definition.as_bytes()).is_err(),
+                parse_module_definition("api.def", definition.as_bytes(), gnu).is_err(),
                 "accepted {definition:?}"
             );
         }
     }
+
+    /// lld-link 23's ordinals: `@` takes the next token whatever it is, a
+    /// number it cannot read or 0 is no ordinal, the last one counts, and
+    /// an `@` word that is no number is the next export.
+    #[test]
+    fn ordinals_read_as_lld_link_reads_them() {
+        for (definition, exports) in [
+            ("EXPORTS\nf1 @ \"3\"\n", &["f1,@3"][..]),
+            ("EXPORTS\nf1 @\n3\n", &["f1,@3"]),
+            ("EXPORTS\nf1 @", &["f1"]),
+            ("EXPORTS\nf1 @ NONAME\n", &["f1"]),
+            ("EXPORTS\nf1 @ 70000\n", &["f1"]),
+            ("EXPORTS\nf1 @0\n", &["f1"]),
+            ("EXPORTS\nf1 @1 @2\n", &["f1,@2"]),
+            ("EXPORTS\nf1 @\nf2\nf3\n", &["f1", "f3"]),
+            ("EXPORTS\nf1 @70000\n", &["f1", "@70000"]),
+            ("EXPORTS\nf1 PRIVATE DATA @4\n", &["f1,@4,PRIVATE,DATA"]),
+            ("EXPORTS\nf1 @3\nNONAME f2\n", &["f1,@3,NONAME", "f2"]),
+        ] {
+            let parsed = parse_module_definition("api.def", definition.as_bytes(), false).unwrap();
+            assert_eq!(parsed.exports, exports, "{definition:?}");
+        }
+    }
+
     #[test]
     fn trailing_comments_are_ignored_after_every_directive() {
-        let parsed = parse_module_definition("comments.def", b"LIBRARY api ; module\nVERSION 2.3 ; version\nSTACKSIZE 4096,512 ; stack\nEXPORTS answer @1 ; export\nSECTIONS .data READ WRITE ; section\n").unwrap();
+        let parsed = parse_module_definition("comments.def", b"LIBRARY api ; module\nVERSION 2.3 ; version\nSTACKSIZE 4096,512 ; stack\nEXPORTS answer @1 ; export\nSECTIONS .data READ WRITE ; section\n", false).unwrap();
         assert_eq!(parsed.name.as_deref(), Some("api"));
         assert_eq!(parsed.image_version, Some((2, 3)));
         assert_eq!(parsed.stack, Some((4096, Some(512))));
@@ -549,6 +691,7 @@ mod tests {
         let parsed = parse_module_definition(
             "names.def",
             b"LIBRARY api\nEXPORTS\n  data\n  version\n  name\n  Code\n  library\n  exports @7\n",
+            false,
         )
         .unwrap();
         assert_eq!(parsed.name.as_deref(), Some("api"));
@@ -557,12 +700,13 @@ mod tests {
             ["data", "version", "name", "Code", "library", "exports,@7"]
         );
         assert_eq!(parsed.image_version, None);
-        assert!(parse_module_definition("names.def", b"library api\n").is_err());
+        assert!(parse_module_definition("names.def", b"library api\n", false).is_err());
     }
 
     #[test]
     fn comments_can_start_immediately_after_a_token() {
-        let parsed = parse_module_definition("comments.def", b"EXPORTS\nanswer;comment\n").unwrap();
+        let parsed =
+            parse_module_definition("comments.def", b"EXPORTS\nanswer;comment\n", false).unwrap();
         assert_eq!(parsed.exports, ["answer"]);
     }
 
@@ -571,6 +715,7 @@ mod tests {
         let parsed = parse_module_definition(
             "quotes.def",
             b"LIBRARY \"api;name\" ; comment\nEXPORTS \"answer;name\" ; comment\n",
+            false,
         )
         .unwrap();
         assert_eq!(parsed.name.as_deref(), Some("api;name"));

@@ -8,15 +8,16 @@ use bald_input_cache_format::{
 };
 use bald_input_cache_io::output_digest::{confirm, seal, take};
 use bald_input_cache_io::{
-    mtime_moves_at_writeback, open_loaded_cache, stat_path, touch_modified, write_at,
+    mtime_moves_at_writeback, mtime_moves_at_writeback_at, open_loaded_cache, stat_path,
+    touch_modified, write_at,
 };
 use bald_input_cache_notes::{CacheNoteRecord, cache_notes_encoded_len, encode_cache_notes};
 use bald_input_cache_state::{
     CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
     append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
-    incremental_enabled, mark_cache_stale, null_allowed, push_record, record_released_digest,
-    record_settled_output, recorded_build_id, released_digest, set_recent_fast_relink_best_effort,
-    set_record_gcpre, settled_output,
+    incremental_enabled, mark_cache_stale, null_allowed, output_digests, push_record,
+    record_settled_output, recorded_build_id, set_recent_fast_relink_best_effort, set_record_gcpre,
+    settled_output,
 };
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_cache, probe_hash};
 use bald_input_name::{NoteTime, note_time};
@@ -75,12 +76,9 @@ pub fn settle_output_before_release(cache: CacheCommit<'_>, releasing: bool) {
     let Some(out) = cache.output_path() else {
         return;
     };
-    let Ok(file) = std::fs::File::open(out) else {
-        return;
-    };
-    if mtime_moves_at_writeback(&file) {
-        if releasing {
-            record_released_digest(cache, take(&file, build_id_at(cache)));
+    if mtime_moves_at_writeback_at(out) {
+        if releasing && let Some(digests) = output_digests(cache.read()) {
+            digests.release(take(out, build_id_at(cache), Some(digests)));
         }
     } else if touch_modified(out).is_ok()
         && let Some((md, identity)) = stat_path(out)
@@ -93,17 +91,18 @@ pub fn settle_output_before_release(cache: CacheCommit<'_>, releasing: bool) {
 
 /// `identity` with the digest a coarse filesystem's times need (see
 /// `output_digest::seal`): this link's content-hash build ID, if it wrote
-/// one of the digest's length, or else a hash of the output. Taken where the
-/// identity settles, or the digest taken at an earlier release if it holds.
+/// one of the digest's length, or else the digest of the bytes it wrote, or
+/// a hash of the output. Taken where the identity settles, or the digest
+/// taken at an earlier release if it holds.
 fn sealed(
     cache: CacheCommit<'_>,
     out: &Path,
     identity: CacheOutputIdentity,
 ) -> CacheOutputIdentity {
-    match released_digest(cache.read()) {
+    let digests = output_digests(cache.read());
+    match digests.and_then(|digests| digests.released()) {
         Some(released) => confirm(identity, out, released),
-        None if identity.coarse() => seal(identity, out, build_id_at(cache)),
-        None => identity,
+        None => seal(identity, out, build_id_at(cache), digests),
     }
 }
 

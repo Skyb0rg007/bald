@@ -91,3 +91,44 @@ pub fn check_excluded_references(
     }
     Ok(())
 }
+
+/// GNU ld's warning for each DT_NEEDED entry a kept library has that the
+/// search did not find. GNU ld gives it once its inputs are loaded, before
+/// any error the link reports, so it is given as soon as dynamic-library
+/// selection (`used_dsos`) says which libraries are kept; `replay` keeps
+/// each for a null or patch relink to repeat, as GNU ld warns every time.
+pub fn warn_missing_needed(
+    dsos: &[bald_dynamic::SharedObject],
+    opts: &ScanPrepareOptions<'_>,
+    used_dsos: &FxHashSet<DsoId>,
+    diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
+    replay: Option<&bald_layout_dyn_common::needed::ReplayWarning<'_>>,
+) {
+    let Some(diagnostics) = diagnostics else {
+        return;
+    };
+    if opts.lld_exports || opts.needed.line.is_empty() {
+        return;
+    }
+    let kept_at = |index: usize| {
+        !dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index))
+    };
+    let kept = bald_layout_dyn_common::needed::closure(dsos, kept_at, opts.needed);
+    for (order, text) in kept.missing_warnings().iter().enumerate() {
+        diagnostics.warn(format_args!("{text}"));
+        if let Some(replay) = replay {
+            replay(order, text);
+        }
+    }
+}
+
+/// `warn_missing_needed`'s `replay` for a link recording `cache`: each
+/// warning is kept with the relink cache's notes.
+pub fn replay_into(
+    cache: bald_input_cache_state::CacheRecorder<'_>,
+) -> impl Fn(usize, &str) + Sync + '_ {
+    move |order, text| {
+        let path = bald_input_cache_notes::replayed_warning_path(order, text);
+        bald_input_cache_state::note_miss(cache, std::path::Path::new(&path));
+    }
+}

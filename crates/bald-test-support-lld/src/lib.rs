@@ -1,8 +1,9 @@
 //! The reference LLD that tests compare bald against.
 //!
 //! Every reference comparison uses one LLD: the pinned Rust toolchain's
-//! `rust-lld` (or `BALD_REFERENCE_LLD`, a `rust-lld` path, when set), so the
-//! expected behaviour is the same on every machine and needs no host install.
+//! `rust-lld` (or `BALD_REFERENCE_LLD` when set: a `rust-lld` path, relative
+//! to the workspace root), so the expected behaviour is the same on every
+//! machine and needs no host install.
 //! A toolchain bump moves the reference. `rust-lld` picks its flavor from
 //! argv[0], so the flavors are links (copies on Windows) named after it, in one
 //! directory under the target directory.
@@ -102,13 +103,13 @@ pub fn path_with_reference_lld() -> OsString {
 /// `BALD_REFERENCE_LLD`, else the pinned toolchain's `rust-lld`.
 fn rust_lld() -> PathBuf {
     if let Some(path) = std::env::var_os("BALD_REFERENCE_LLD") {
-        let path = PathBuf::from(path);
+        let path = reference_lld_override(&path);
         assert!(
             path.is_file(),
             "BALD_REFERENCE_LLD={} is not a file",
             path.display()
         );
-        return std::path::absolute(&path).unwrap_or(path);
+        return path;
     }
     let sysroot = rustc(&["--print", "sysroot"]);
     let verbose = rustc(&["-vV"]);
@@ -128,6 +129,15 @@ fn rust_lld() -> PathBuf {
         path.display()
     );
     path
+}
+
+/// `BALD_REFERENCE_LLD` as a path: a relative one names a file under the
+/// workspace root, as in scripts/reference_lld.py, not under whichever
+/// directory cargo runs the test from.
+fn reference_lld_override(value: &std::ffi::OsStr) -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let path = root.join(value);
+    std::path::absolute(&path).unwrap_or(path)
 }
 
 fn rustc(args: &[&str]) -> String {
@@ -233,7 +243,8 @@ fn check_version(ld_lld: &Path, rust_lld: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Flavor, reference_lld};
+    use super::{Flavor, reference_lld, reference_lld_override};
+    use std::path::Path;
 
     #[test]
     fn every_flavor_runs_the_reference_lld() {
@@ -247,5 +258,21 @@ mod tests {
             assert!(output.status.success(), "{}", flavor.name());
             assert!(String::from_utf8_lossy(&output.stdout).starts_with("LLD "));
         }
+    }
+
+    #[test]
+    fn a_relative_override_names_a_file_under_the_workspace_root() {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let resolved = reference_lld_override("rust-toolchain.toml".as_ref());
+        assert!(resolved.is_absolute());
+        assert_eq!(
+            resolved.canonicalize().unwrap(),
+            workspace
+                .join("rust-toolchain.toml")
+                .canonicalize()
+                .unwrap()
+        );
+        let absolute = workspace.canonicalize().unwrap().join("Cargo.toml");
+        assert_eq!(reference_lld_override(absolute.as_os_str()), absolute);
     }
 }

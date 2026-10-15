@@ -281,11 +281,25 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         let s = &objects[object].symbols[symbol];
         s.kind == 0 && (objects[object].exports.iter()).any(|&(_, index)| index == s.index)
     };
+    // A --wrap'ed name looks up its wrapper, which wasm-ld does not find
+    // when no input defines it.
+    let defined = |(object, symbol): Ref| !objects[object].symbols[symbol].undefined();
+    // wasm-ld stops at a missing entry before it checks the exports.
+    if let Some(entry) = opts
+        .entry
+        .as_deref()
+        .filter(|entry| roots.iter().any(|n| n == entry))
+    {
+        ensure!(
+            synthesized(entry) || defs.get(entry).is_some_and(|&r| defined(r)),
+            "entry symbol not defined (pass --no-entry to suppress): {entry}"
+        );
+    }
     for name in roots {
         if synthesized(&name) {
             continue;
         }
-        let Some(&r) = defs.get(name.as_str()) else {
+        let Some(&r) = defs.get(name.as_str()).filter(|&&r| defined(r)) else {
             let entry = opts.entry.as_deref() == Some(name.as_str());
             // wasm-ld 18 defines a weak undefined function in a final non-PIC
             // link as a hidden stub, which --export finds but cannot export.
@@ -334,6 +348,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             continue;
         }
         if let Some(&r) = defs.get(name.as_str())
+            && defined(r)
             && !renamed(r)
         {
             add_export(

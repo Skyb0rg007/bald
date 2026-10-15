@@ -24,6 +24,9 @@ pub fn prepare_link_expanded<'link>(
     raw: Vec<input_types::RawInput<'link>>,
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
+    // No archive member upgrades a common: lld's default, or asked for.
+    let linking = &args.elf.linking;
+    let keep_commons = !linking.fortran_common.unwrap_or(!linking.ld_lld);
     let lto_output_kind = match args.elf.output_kind {
         ElfOutputKind::Executable => lto::OutputKind::Executable,
         ElfOutputKind::Pie => lto::OutputKind::Pie,
@@ -92,6 +95,13 @@ pub fn prepare_link_expanded<'link>(
                     demangle: diagnostics.demangles(),
                     dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
                     needed: &needed.libraries,
+                    extraction: bald_resolve_extract::Roots {
+                        undefined: &lto_roots,
+                        wrap: &args.elf.dynamic.wrap,
+                        lto: bald_resolve_extract::LtoObjects::default(),
+                        ld_lld: args.elf.linking.ld_lld,
+                        keep_commons,
+                    },
                 },
                 libraries: lto::LibraryOptions {
                     directories: &args.common.lib_dirs,
@@ -132,6 +142,8 @@ pub fn prepare_link_expanded<'link>(
             extract_only: &extract_only,
             undefined_glob: &args.elf.dynamic.undefined_glob,
             wrap: &args.elf.dynamic.wrap,
+            ld_lld: args.elf.linking.ld_lld,
+            keep_commons,
             lto: bald_resolve_extract::LtoObjects {
                 start: lto_objects.start,
                 count: lto_objects.count,

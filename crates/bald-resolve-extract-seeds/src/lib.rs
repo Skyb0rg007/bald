@@ -2,6 +2,8 @@
 //! settle archive names before the drain, the references that queue
 //! lookups, and the definitions that follow an archive's provider.
 
+pub mod shadows;
+
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -57,6 +59,9 @@ pub struct FileSeed<'link, 'table> {
     /// Entries this input defines after their first archive provider: a
     /// reference read after the input binds to it rather than extracting.
     pub shadows: Vec<EntryRef<'table>>,
+    /// The shadows this regular input defines strongly: GNU ld finds the
+    /// name defined from then on, so no later scan upgrades a common.
+    pub strong_shadows: Vec<EntryRef<'table>>,
     /// The same from an --as-needed shared library: a reference read before
     /// it binds to it, needing the library, where GNU ld's scan reaches it
     /// before any provider; otherwise only a reference that LTO code
@@ -162,18 +167,26 @@ where
             seed
         })
         .collect();
-    if seeds.iter().any(|seed| !seed.late_commons.is_empty()) {
+    if !lazy.order().upgrades_commons() {
+        // Each late common shadows its provider like any later definition.
+        for seed in &mut seeds {
+            let late = std::mem::take(&mut seed.late_commons);
+            seed.shadows
+                .extend(late.into_iter().map(|(target, _)| target));
+        }
+    } else if seeds.iter().any(|seed| !seed.late_commons.is_empty()) {
         settle_late_commons(name_hash_keys, files, lazy, &mut seeds, want_why);
     }
     seeds
 }
 
 /// Commons read after their name's first archive provider. GNU ld still
-/// upgrades one to a member's definition when it scans an archive defining
-/// the name again after the common: the same archive repeated, a later
-/// one, or its group's rescan (a group's inputs share one rank). Otherwise
-/// it shadows the provider. Rare, so one pass over the members decides
-/// them all.
+/// upgrades one to a member's definition when it scans an archive whose
+/// member defines the name strongly again after the common: the same
+/// archive repeated, a later one, or its group's rescan (a group's inputs
+/// share one rank). A weak definition never replaces a common there.
+/// Otherwise the common shadows the provider. Rare, so one pass over the
+/// members decides them all.
 #[cold]
 fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
@@ -182,11 +195,11 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
     seeds: &mut [FileSeed<'link, 'table>],
     want_why: bool,
 ) {
-    let mut late = Vec::new();
+    let mut late: Vec<LateCommon<'link, 'table>> = Vec::new();
     for (file, seed) in seeds.iter_mut().enumerate() {
         let rank = files[file].rank();
         for (target, name) in std::mem::take(&mut seed.late_commons) {
-            late.push((file, rank, target, name, false));
+            late.push((file, rank, target, name, None));
         }
     }
     let mut wanted: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
@@ -195,7 +208,9 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
         wanted.entry(confirm).or_default().push(index);
     }
     let earliest = late.iter().map(|late| late.1).min().unwrap_or(0);
-    for file in files {
+    // A member of the common's group provides the name too.
+    let mut grouped = vec![false; late.len()];
+    for (member, file) in files.iter().enumerate() {
         let ExtractionView::Summary {
             syms,
             meta,
@@ -210,23 +225,130 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
             continue;
         }
         for (symbol, meta) in syms.iter().zip(meta) {
-            let (LazySym::Def(name) | LazySym::StrongDef(name)) = *symbol else {
+            let (LazySym::Def(name) | LazySym::Common(name) | LazySym::StrongDef(name)) = *symbol
+            else {
                 continue;
             };
             for &index in wanted.get(&meta.c).into_iter().flatten() {
-                let (_, common, _, common_name, upgrade) = &mut late[index];
-                let rescanned = *common != 0 && (until > *common || rank == *common);
-                *upgrade |= *common_name == name && rescanned;
+                let (file, common, _, common_name, upgrade) = &mut late[index];
+                if *common_name != name {
+                    continue;
+                }
+                grouped[index] |= rank == *common && *common != 0;
+                if !matches!(symbol, LazySym::StrongDef(_)) {
+                    continue;
+                }
+                let visit = rescan(member, (rank, until), (*file, *common));
+                if visit.is_some_and(|visit| upgrade.is_none_or(|(first, _)| visit < first)) {
+                    *upgrade = visit.map(|visit| (visit, member));
+                }
             }
         }
     }
-    for (file, _, target, name, upgrade) in late {
-        if upgrade {
-            let member = later_upgrade(lazy, target, file);
+    drop_overridden_upgrades(files, seeds, &mut late);
+    for ((file, _, target, name, upgrade), grouped) in late.into_iter().zip(grouped) {
+        if let Some((_, member)) = upgrade {
+            // The archive's first member to define the name strongly.
+            let member = lazy.pick_strong(target, member);
             upgrade_common(target, member, name, want_why, &mut seeds[file]);
         } else {
             seeds[file].shadows.push(target);
+            // GNU ld's next pass over the group finds the name defined: a
+            // member it extracts then does not extract a provider for it.
+            if grouped {
+                let common = DefinitionSeed::new(target.as_match(), COMMON_DEF);
+                seeds[file].deferred_commons.push(common);
+            }
         }
+    }
+}
+
+/// A late common (input, rank, entry, name, upgrade) and the first rescan
+/// that upgrades it, with the member it extracts.
+type LateCommon<'link, 'table> = (
+    usize,
+    u32,
+    EntryRef<'table>,
+    &'link [u8],
+    Option<((u8, u32, usize), usize)>,
+);
+
+/// Drop the upgrade of a late common where an object read before the rescan
+/// defines the name strongly: GNU ld then finds it defined, not common, and
+/// extracts nothing. Such an object defines the name after its first
+/// provider, so it is among the inputs' shadows.
+#[cold]
+fn drop_overridden_upgrades<'link, 'table, T: ExtractionInput<'link>>(
+    files: &[T],
+    seeds: &[FileSeed<'link, 'table>],
+    late: &mut [LateCommon<'link, 'table>],
+) {
+    let mut upgraded: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+    for (index, late) in late.iter().enumerate() {
+        if late.4.is_some() {
+            upgraded.entry(late.2.key()).or_default().push(index);
+        }
+    }
+    if upgraded.is_empty() {
+        return;
+    }
+    for (definer, seed) in seeds.iter().enumerate() {
+        if seed.dso {
+            continue;
+        }
+        for shadow in &seed.shadows {
+            for &index in upgraded.get(&shadow.key()).into_iter().flatten() {
+                let (file, common, _, name, upgrade) = &mut late[index];
+                let Some((visit, _)) = *upgrade else {
+                    continue;
+                };
+                let rank = files[definer].rank();
+                let read = (u8::from(rank != *common) * 2, rank, definer);
+                let first = definer < *file || (rank >= *common && read < visit);
+                if first && defines_strongly(&files[definer], name) {
+                    *upgrade = None;
+                }
+            }
+        }
+    }
+}
+
+/// Whether an object or LTO input defines `name` strongly (not as a common).
+fn defines_strongly<'link, T: ExtractionInput<'link>>(file: &T, name: &[u8]) -> bool {
+    match file.extraction_view() {
+        ExtractionView::Object(object) => {
+            let first_global = object.first_global.min(object.symbols.len());
+            object.symbols[first_global..].iter().any(|symbol| {
+                !symbol.is_undef()
+                    && !symbol.is_common()
+                    && symbol.binding() != STB_WEAK
+                    && object.sym_name(symbol) == name
+            })
+        }
+        ExtractionView::Summary { syms, .. } => (syms.iter())
+            .any(|symbol| matches!(*symbol, LazySym::StrongDef(defined) if defined == name)),
+        ExtractionView::Dso(_) => false,
+    }
+}
+
+/// When GNU ld's scan next reads the archive member at input `member`,
+/// ranked `rank` and read until `until`, after the common at input `file`
+/// ranked `common`: in its group's next pass, or at the later rank where
+/// its archive is read (again). `None` if it never does. Earlier compares
+/// less.
+fn rescan(
+    member: usize,
+    (rank, until): (u32, u32),
+    (file, common): (usize, u32),
+) -> Option<(u8, u32, usize)> {
+    if common == 0 {
+        None
+    } else if rank == common {
+        Some((u8::from(member < file), rank, member))
+    } else if rank > common {
+        Some((2, rank, member))
+    } else {
+        (until > common).then_some((2, until, member))
     }
 }
 
@@ -381,6 +503,9 @@ fn define<'table>(
             .push(DefinitionSeed::new(target_match, state));
     } else {
         seed.shadows.push(target);
+        if state == REAL_DEF {
+            seed.strong_shadows.push(target);
+        }
     }
 }
 
@@ -424,19 +549,6 @@ fn upgrade_common<'link, 'table>(
     if want_why {
         seed.names.push(name);
     }
-}
-
-/// The member whose real definition upgrades a common read at input
-/// `file_index` after an earlier archive provides the name too: the first
-/// GNU ld's scan reaches from the input, rather than the earlier provider.
-#[cold]
-#[inline(never)]
-fn later_upgrade(lazy: &LazyTable, target: EntryRef<'_>, file_index: usize) -> Option<MemberIndex> {
-    if !target.multi() {
-        return None;
-    }
-    lazy.pick_strong(target, file_index)
-        .filter(|member| !lazy.order().backward(member.index(), file_index))
 }
 
 #[expect(

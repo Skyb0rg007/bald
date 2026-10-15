@@ -141,6 +141,9 @@ pub struct UnresolvedPolicy {
 pub struct SelectionOptions<'a> {
     pub order: InputOrder<'a>,
     pub unresolved: UnresolvedPolicy,
+    /// Run as ld.lld: only the link's own references make an --as-needed
+    /// library needed, never a shared library's.
+    pub lld: bool,
 }
 
 pub fn select_dynamic_inputs<'link>(
@@ -174,7 +177,7 @@ pub fn select_dynamic_inputs<'link>(
         resolution,
         import_order,
         naked_dynamic_imports,
-        &loader_scope.retained_dsos,
+        (&loader_scope.retained_dsos, options.lld),
     );
     Ok(DynamicSelection {
         used_dsos,

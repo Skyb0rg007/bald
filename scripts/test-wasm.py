@@ -1106,10 +1106,13 @@ console.log(JSON.stringify([first.get(),second.get()]));''', out).stdout),
         # pointer and __memory_base and __table_base; a PIE exports __data_end,
         # the __rodata_* bounds and __wasm_apply_global_relocs too, a shared
         # library none of them. Every link exports the bounds of a section
-        # with a C identifier name.
+        # with a C identifier name. Without the mutable-globals feature it
+        # leaves out every mutable global it makes, the shared-memory
+        # __tls_base among them.
         src='__attribute__((section("items"))) int item=1; int counter=3; static int helper(int x){return x*2;} int (*fptr)(int)=helper; extern int ext_data; int ext_fn(int); int get(void){return counter+fptr(counter);} int call_ext(int x){return ext_fn(x)+ext_data;}'
         plain=self.obj('export_all_plain',src)
         pic=self.obj('export_all_pic',src,'-fPIC','-fvisibility=default')
+        threads=self.obj('export_all_threads',src,'-mcpu=mvp','-matomics','-mbulk-memory')
         js='console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))).map(e=>e.name+":"+e.kind).sort()))'
         common=['__wasm_call_ctors:function','__dso_handle:global','__wasm_first_page_end:global','__tls_base:global',
                 '__start_items:global','__stop_items:global']
@@ -1118,6 +1121,8 @@ console.log(JSON.stringify([first.get(),second.get()]));''', out).stdout),
             (plain,['--import-table'],common+['__memory_base:global','__table_base:global'],['__indirect_function_table:table']),
             (pic,['--pie'],common+['__data_end:global','__rodata_start:global','__wasm_apply_global_relocs:function'],['__memory_base:global','__stack_pointer:global']),
             (pic,['--shared'],common,['__data_end:global','__rodata_start:global','__memory_base:global']),
+            (threads,['--shared-memory'],[n for n in common if n!='__tls_base:global']+['__tls_size:global'],
+             ['__tls_base:global','__stack_pointer:global']),
         ]:
             names={}
             for linker in [BINARY,LLD]:
@@ -2138,8 +2143,23 @@ helper:
         ctor=self.obj('gc_ctor','extern int x; __attribute__((constructor)) static void c(void){x=1;} int x; int f(void){return x;}')
         tls=self.obj('gc_tls','_Thread_local int t=3; int g(void){return t;} int f(void){return 1;}','-matomics','-mbulk-memory')
         pic=self.obj('gc_pic','int f(void){return 1;}','-fPIC')
+        # A strong reference, even from collected code, makes a weak one an
+        # import or a strong stub, which is not collected.
+        imported=self.obj('gc_imported','__attribute__((weak)) int m(void); int f(void){return &m ? m() : -1;}')
+        strong=self.obj('gc_strong','int m(void); int dead(void){return m();}')
         cases=[[plain],[weak],[stack],[ctor],[tls],[plain,'--export-all'],[plain,'--export=__stack_pointer'],
-               [pic,'-pie','--experimental-pic']]
+               [pic,'-pie','--experimental-pic'],[imported,strong,'--allow-undefined'],[strong,imported,'--allow-undefined'],
+               [imported,strong,'--unresolved-symbols=ignore-all'],[imported,'--allow-undefined']]
+        # A weak stub that nothing calls is collected; its address is null.
+        address=self.obj('gc_address','__attribute__((weak)) int m(void); int (*p)(void)=&m; long f(void){return (long)&m+(long)p;}')
+        for policy in ([],['--allow-undefined'],['--unresolved-symbols=ignore-all'],['--unresolved-symbols=import-dynamic']):
+            cases.append([address,*policy])
+            functions=[]
+            for linker in [BINARY,LLD]:
+                out=self.link([address],'--export=f',*policy,linker=linker)
+                self.assertEqual(self.execute(out,'e.f()'),0,(linker,policy))
+                functions.append([p for k,p in wasm_sections(out.read_bytes()) if k==3])
+            self.assertEqual(functions[0],functions[1],policy)
         for case in cases:
             reports=[run(linker,'--no-entry','--export=f','--print-gc-sections',*case,'-o',self.dir/'gc.wasm').stdout
                      for linker in [BINARY,LLD]]
@@ -2187,6 +2207,43 @@ helper:
                                         'removing unused section <internal>:(__tls_base)\n'
                                         'removing unused section <internal>:(__tls_size)\n'
                                         'removing unused section <internal>:(__tls_align)\n'), report)
+
+    def test_plain_links_match_wasm_ld_in_size(self):
+        # wasm-ld's type section holds only the types the output uses, and
+        # its name section names no tables (nor in -r output), so with the
+        # same output name a plain link is the same size, and without options
+        # the same bytes (wasm-ld numbers a weak function's stub first).
+        address = self.obj('size_address', 'int g(void){return 1;} long pa(void){return (long)&g;}')
+        plain = self.obj('size_plain', 'int g(void){return 1;}')
+        ctor = self.obj('size_ctor', 'int x; __attribute__((constructor)) static void c(void){x=1;} int g(void){return x;}')
+        weak = self.obj('size_weak', '__attribute__((weak)) int f(void); long pa(void){return (long)&f;} int g(void){return f ? f() : 2;}')
+        indirect = self.obj('size_indirect', 'typedef int (*fn)(int); int twice(int x){return 2*x;} volatile fn p = twice; int g(void){return p(3);}')
+        table = self.assembled('size_table', '.tabletype tab, externref\n.globl tab\ntab:\n.section .text.g,"",@\n.globl g\n.type g,@function\ng:\n.functype g () -> (i32)\ntable.size tab\nend_function\n', '-mreference-types')
+        for inputs, flags in [([address], []), ([plain], []), ([ctor], []), ([weak], []), ([indirect], []),
+                              ([table], []), ([address], ['--export-table']), ([ctor], ['--export=__wasm_call_ctors']),
+                              ([plain], ['-r'])]:
+            outputs = {}
+            for linker in (BINARY, LLD):
+                directory = self.dir/('size_bald' if linker == BINARY else 'size_lld')
+                directory.mkdir(exist_ok=True)
+                out = directory/'out.wasm'
+                exports = [] if '-r' in flags else ['--no-entry', '--export-if-defined=g', '--export-if-defined=pa']
+                run(linker, *exports, *flags, *inputs, '-o', out)
+                outputs[linker] = out.read_bytes()
+            def summary(data):
+                types = [p for k, p in wasm_sections(data) if k == 1]
+                names = [p for k, p in wasm_sections(data) if k == 0 and p[:5] == b'\x04name']
+                subsections, at = [], 5
+                while names and at < len(names[0]):
+                    size, start = read_leb(names[0], at + 1)
+                    subsections.append(names[0][at])
+                    at = start + size
+                return types, subsections
+            self.assertEqual(summary(outputs[BINARY]), summary(outputs[LLD]), (inputs, flags))
+            if '-r' not in flags:
+                self.assertEqual(len(outputs[BINARY]), len(outputs[LLD]), (inputs, flags))
+            if not flags and weak not in inputs:
+                self.assertEqual(outputs[BINARY], outputs[LLD], (inputs, flags))
 
     def test_start_lib_lazy_native_and_bitcode(self):
         for mode in [None,'full','thin']:
@@ -2537,6 +2594,24 @@ helper:
         run(BINARY, a, '-o', out)
         self.assertEqual(self.execute(out, 'e._start()'), 42)
 
+    def test_empty_entry_means_no_entry(self):
+        # wasm-ld treats --entry= (empty) as --no-entry.
+        a = self.obj('no_start', 'int value(void) { return 42; }')
+        for linker in [BINARY, LLD]:
+            for flag in [['--entry='], ['-e', '']]:
+                out = self.dir / 'empty_entry.wasm'
+                run(linker, *flag, '--export=value', a, '-o', out)
+                self.assertEqual(self.execute(out, 'Object.keys(e).sort()'), ['memory', 'value'], (linker, flag))
+
+    def test_missing_entry_is_reported_before_missing_exports(self):
+        # wasm-ld stops at a missing entry before it checks the exports.
+        a = self.obj('entry_missing', 'int value(void) { return 42; }')
+        for linker in [BINARY, LLD]:
+            failed = run(linker, '--entry=foo', '--export=bar', a, '-o', self.dir/'missing.wasm', ok=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn('entry symbol not defined (pass --no-entry to suppress): foo', failed.stderr)
+            self.assertNotIn('bar', failed.stderr, linker)
+
     def test_allow_multiple_definitions(self):
         a = self.obj('first', 'int value=12; int result(void){return value;}')
         b = self.obj('second', 'int value=42; int result(void){return value+1;}')
@@ -2757,6 +2832,14 @@ helper:
                 result=run(linker,'--no-entry',*flags,required,used,'-o',self.dir/'features.wasm',ok=False)
                 self.assertNotEqual(result.returncode,0,(linker,flags))
                 self.assertIn('unknown feature policy prefix',result.stderr,(linker,flags))
+                # The error names the input once.
+                self.assertEqual(result.stderr.count('required.o'),1,(linker,flags,result.stderr))
+            archive=self.dir/'required.a'
+            archive.unlink(missing_ok=True)
+            run(AR,'rcs',archive,required)
+            result=run(linker,'--no-entry','--whole-archive',archive,used,'-o',self.dir/'features.wasm',ok=False)
+            self.assertNotEqual(result.returncode,0,linker)
+            self.assertEqual(result.stderr.count('required.o'),1,(linker,result.stderr))
 
     def test_keep_synthesized_metadata_when_stripping(self):
         obj=self.obj('metadata', 'int result(void){return 42;}')
@@ -2907,11 +2990,56 @@ helper:
             # The original body keeps its own name; only references move.
             out=self.link([original,wrapper],'--wrap=value','--export=__wrap_value',linker=linker)
             self.assertEqual(sorted(self.function_names(out).values()),['__wrap_value','value'],linker)
+            # So does it in a relocatable link.
+            partial=self.partial([original,wrapper],'--wrap=value',linker=linker)
+            self.assertEqual(sorted(self.function_names(partial).values()),['__wrap_value','value'],linker)
             failed=run(linker,'--no-entry','--wrap=value','--export=value',original,'-o',self.dir/'missing.wasm',ok=False)
             self.assertNotEqual(failed.returncode,0)
-            self.assertIn('value',failed.stderr)
+            # The wrapped name looks up the missing wrapper.
+            self.assertIn('symbol exported via --export not found: value',failed.stderr)
+            # Nothing calls the missing wrapper: --export-all exports the
+            # original body under its name, and other export policies link.
+            for flags in [['--export-all'],['--export-if-defined=value'],['--export=value','--allow-undefined']]:
+                out=self.link([original],'--wrap=value',*flags,linker=linker)
+                names=json.loads(run(NODE,'-e','const m=new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));'
+                    'console.log(JSON.stringify([WebAssembly.Module.imports(m).length,WebAssembly.Module.exports(m).map(e=>e.name)]))',out).stdout)
+                self.assertEqual(names[0],0,(linker,flags))
+                self.assertEqual('value' in names[1],flags==['--export-all'],(linker,flags))
+                self.assertNotIn('__wrap_value',names[1],(linker,flags))
             out=self.link([original],'--wrap=absent','--export=value',linker=linker)
             self.assertEqual(self.execute(out,'e.value(41)'),42)
+
+    def test_wraps_map_the_symbols_before_any_wrapping(self):
+        # wasm-ld maps every --wrap from the unwrapped symbols at once: with
+        # --wrap=foo --wrap=__wrap_foo, foo reaches the __wrap_foo body and
+        # only references to __wrap_foo move on to __wrap___wrap_foo.
+        original=self.obj('chain_original','int foo(void){return 7;}')
+        wrapper=self.obj('chain_wrapper','int __real_foo(void); int __wrap_foo(void){return __real_foo()+10;}')
+        caller=self.obj('chain_caller','int foo(void); int call_foo(void){return foo();}')
+        direct=self.obj('chain_direct','int __wrap_foo(void); int call_wrap(void){return __wrap_foo();}')
+        imports='{env:{__wrap___wrap_foo:()=>100}}'
+        for order in [['--wrap=foo','--wrap=__wrap_foo'],['--wrap=__wrap_foo','--wrap=foo']]:
+            self.compare([original,wrapper,caller],[*order,'--export=call_foo'],'e.call_foo()',17)
+            self.compare([original,wrapper,caller,direct],[*order,'--export=call_foo','--export=call_wrap','--allow-undefined'],
+                         '[e.call_foo(),e.call_wrap()]',[17,100],imports)
+
+    def test_wrap_applies_only_to_names_present_when_reached(self):
+        # wasm-ld takes each --wrap in turn and wraps a name only if its
+        # symbol table holds it then: a name that only a later --wrap's
+        # extracted wrapper references stays unwrapped.
+        use=self.obj('wrap_late_use','int a(void); int call_a(void){return a();}')
+        real=self.obj('wrap_late_real','int a(void){return 9;}')
+        user=self.obj('wrap_late_user','int d(void); int __wrap_a(void){return d();}')
+        wrapper=self.obj('wrap_late_wrapper','int __wrap_d(void){return 3;}')
+        archive=self.dir/'wrap_late.a'
+        run(AR,'rcs',archive,user,wrapper)
+        imports='{env:{d:()=>100}}'
+        for order,expected in [(['--wrap=d','--wrap=a'],100),(['--wrap=a','--wrap=d'],3)]:
+            self.compare([use,real,archive],[*order,'--export=call_a','--allow-undefined'],'e.call_a()',expected,imports)
+        for linker in [BINARY,LLD]:
+            failed=run(linker,'--no-entry','--wrap=d','--wrap=a','--export=call_a',use,real,archive,'-o',self.dir/'late.wasm',ok=False)
+            self.assertNotEqual(failed.returncode,0,linker)
+            self.assertIn('undefined symbol: d',failed.stderr)
 
     def test_wrap_extracts_wrappers_in_command_line_order(self):
         # wasm-ld adds each --wrap's symbols in command-line order, so the
@@ -2982,6 +3110,18 @@ helper:
                         results.append(self.execute(out,
                             '[... ["good","bad","caller"].filter(n=>e[n]).map(n=>{try{return e[n]()}catch(x){return x instanceof WebAssembly.RuntimeError?"trap":"other"}}),typeof e.value]'))
                     self.assertEqual(results[0],results[1],(weak,objects,partial,results))
+
+    def test_weak_signature_variants_keep_the_definition_met_first(self):
+        # wasm-ld meets an object's weak definition before those of the
+        # members its later references extract, and keeps it although the
+        # members are listed first; only the other signature becomes a stub.
+        bar=self.obj('first_met_bar','__attribute__((weak)) int foo(void){return 2;} int baz(void); int bar(void){return baz();}','-O0')
+        baz=self.obj('first_met_baz','__attribute__((weak)) long long foo(long long x){return x+5;} int baz(void){return 0;}','-O0')
+        main=self.obj('first_met_main','__attribute__((weak)) int foo(void){return 1;} int bar(void); int use(void){return bar()+foo();}','-O0')
+        archive=self.dir/'first_met.a'
+        run(AR,'rcs',archive,bar,baz)
+        for inputs in [[archive,main],[main,archive]]:
+            self.compare(inputs,['--export=use'],'e.use()',1)
 
     def test_competing_signature_pointers_and_three_variants(self):
         import itertools
@@ -4768,6 +4908,28 @@ value:
         self.assertIn('undefined_weak:wk', names)
         self.assertFalse(any(name.endswith(':x') for name in names))
 
+    def test_ignored_undefined_function_slot_follows_scan_order(self):
+        # wasm-ld gives an ignored strong reference a table slot only when
+        # the first live relocation it scans against the symbol (each input's
+        # code, then its data) takes its address. Any other reference marks
+        # it a stub first, and its address is then null everywhere.
+        one = self.obj('scan_one', 'int f(void); int cg(void){return f();} long pa(void){return (long)&f;}')
+        call = self.obj('scan_call', 'int f(void); int cc(void){return f();}')
+        weak = self.obj('scan_weak', '__attribute__((weak)) int f(void); int cw(void){return f?f():-1;}')
+        data = self.obj('scan_data', 'int f(void); int (*fp)(void)=&f; long pd(void){return (long)fp;}')
+        mixed = self.obj('scan_mixed', 'int f(void); int (*fp)(void)=&f; long pd(void){return (long)fp;} int cg(void){return f();}')
+        names = ('cg', 'pa', 'cc', 'cw', 'pd')
+        expression = '(()=>{const r={};for(const k of %s)if(e[k]){try{r[k]=e[k]()}catch(x){r[k]=x instanceof WebAssembly.RuntimeError?"trap":String(x)}}return r})()' % json.dumps(names)
+        flags = [f'--export-if-defined={name}' for name in names]
+        cases = [([one], {'pa': 0}), ([call, weak], {'cw': -1}), ([weak, call], {'cw': 'trap'}),
+                 ([call, data], {'pd': 0}), ([data, call], {}), ([mixed], {'pd': 0}), ([weak, one], {'pa': 1})]
+        for policy in ('--unresolved-symbols=ignore-all', '--warn-unresolved-symbols'):
+            for inputs, expected in cases:
+                results = {linker: self.execute(self.link(inputs, *flags, policy, linker=linker), expression) for linker in (BINARY, LLD)}
+                self.assertEqual(results[BINARY], results[LLD], (policy, inputs))
+                self.assertEqual({k: results[BINARY][k] for k in expected}, expected, (policy, inputs))
+        self.assertGreater(results[BINARY]['pa'], 0)
+
     def test_weak_reference_to_imported_function(self):
         # One strong reference makes a missing function strong, so a weak
         # reference elsewhere shares its import and its address, as in wasm-ld.
@@ -4777,6 +4939,26 @@ value:
             for inputs in ([a,b], [b,a]):
                 self.compare(inputs, ['--export=pa','--export=pb','--export=pd','--export=ca', *policy],
                              '[e.pa(),e.pb(),e.pd(),e.ca()]', [1,1,1,42], '{env:{x:()=>42}}')
+
+    def test_dead_strong_reference_makes_symbol_strong(self):
+        # wasm-ld makes a missing symbol strong when any input refers to it
+        # strongly, even from code that garbage collection then drops.
+        weak = self.obj('dead_strong_weak', '__attribute__((weak)) int f(void); long pa(void){return (long)&f;} int ca(void){return &f ? f() : -1;}')
+        dead = self.obj('dead_strong_dead', 'int f(void); int deadfn(void){return f();} int live(void){return 5;}')
+        expression = '[e.pa(),(()=>{try{return e.ca()}catch(x){return x instanceof WebAssembly.RuntimeError?"trap":String(x)}})()]'
+        for policy in ('--allow-undefined', '--import-undefined', '--unresolved-symbols=ignore-all'):
+            for inputs in ([weak, dead], [dead, weak]):
+                results = {linker: self.execute(self.link(inputs, '--export=pa', '--export=ca', '--export=live', policy, linker=linker), expression, '{env:{f:()=>7}}')
+                           for linker in (BINARY, LLD)}
+                self.assertEqual(results[BINARY], results[LLD], (policy, inputs))
+                self.assertGreater(results[BINARY][0], 0, (policy, inputs))
+        # Weak undefined data turns strong too, so it is reported.
+        weak_data = self.obj('dead_strong_weak_data', 'extern int d __attribute__((weak)); long pd(void){return (long)&d;}')
+        dead_data = self.obj('dead_strong_dead_data', 'extern int d; int deadd(void){return d;} int live(void){return 5;}')
+        for linker in (BINARY, LLD):
+            result = run(linker, '--no-entry', '--export=pd', '--export=live', weak_data, dead_data, '-o', self.dir/'dead_strong.wasm', ok=False)
+            self.assertNotEqual(result.returncode, 0, linker)
+            self.assertIn('undefined symbol: d', result.stderr, linker)
 
     def test_import_undefined_covers_only_functions(self):
         # Like wasm-ld, --import-undefined turns only undefined functions into
@@ -4958,6 +5140,27 @@ delta:
             dylink[linker] = [p for k, p in wasm_sections(out.read_bytes()) if k == 0 and p[1:9] == b'dylink.0']
         self.assertEqual(len(dylink[BINARY]), 1)
         self.assertEqual(dylink[BINARY], dylink[LLD])
+
+    def test_dynamic_imports_compile_lto_as_pic(self):
+        # Like wasm-ld, --unresolved-symbols=import-dynamic compiles LTO
+        # inputs PIC, so their code reaches imported data, weak or strong,
+        # through GOT.mem imports.
+        source = ('extern int wd __attribute__((weak)); extern int sd; int ext(int); int local_data=40; '
+                  'static int helper(int x){return x+1;} int (*volatile fp)(int)=helper; int (*volatile ep)(int)=ext; '
+                  'int lf(int x){return x*3;} '
+                  'int result(void){int (*volatile g)(int)=lf; return (&wd?wd:7)+sd+ext(1)+fp(2)+g(3)+local_data+(ep==0);}')
+        imports = ('(()=>{const memory=new WebAssembly.Memory({initial:2});new Int32Array(memory.buffer)[16]=21;'
+                   'return {env:{memory,ext:x=>x+100},"GOT.mem":{wd:new WebAssembly.Global({value:"i32",mutable:true},64),'
+                   'sd:new WebAssembly.Global({value:"i32",mutable:true},64)},"GOT.func":{ext:new WebAssembly.Global({value:"i32",mutable:true},0)}}})()')
+        for mode in ('full', 'thin'):
+            obj = self.obj('dynamic_lto_'+mode, source, '-flto='+mode)
+            names = {}
+            for linker in (BINARY, LLD):
+                out = self.link([obj], '--export=result', '--unresolved-symbols=import-dynamic', '--import-memory', linker=linker)
+                self.assertEqual(self.execute(out, '(e.__wasm_apply_data_relocs(), e.result())', imports), 21+21+101+3+9+40+1, (mode, linker))
+                names[linker] = self.execute(out, 'WebAssembly.Module.imports(m).map(i=>i.module+"."+i.name).sort()', imports)
+            self.assertEqual(names[BINARY], names[LLD], mode)
+            self.assertIn('GOT.mem.wd', names[BINARY])
 
     def test_dynamic_function_address_in_static_module(self):
         # As in wasm-ld, non-PIC data holds the loader's table index for an

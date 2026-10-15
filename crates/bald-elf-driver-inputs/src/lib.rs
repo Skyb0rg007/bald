@@ -91,13 +91,6 @@ fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<(Vec<u8>, u64)>> {
     Ok(out)
 }
 
-pub struct DsoSearchPaths<'a> {
-    pub dynamic_linker: &'a str,
-    pub libraries: &'a [std::path::PathBuf],
-    pub link: &'a [String],
-    pub runtime: &'a [String],
-}
-
 /// Report symbols a shared library on the link line needs and nobody
 /// defines: `--no-allow-shlib-undefined`, which is the default when the
 /// output is an executable.
@@ -112,14 +105,14 @@ pub struct DsoSearchPaths<'a> {
 /// resolvable. GNU ld loaded that chain before the link: `kept` holds the
 /// libraries it keeps, on the line or loaded for DT_NEEDED, which are
 /// checked, and what none of them defines is reported, found or not. Run
-/// as ld.lld (`lld`), `kept` holds those on the line, the chain is walked
-/// here only when the check runs, and an unavailable dependency excuses
-/// the rest. Under `warn` (`--warn-unresolved-symbols`) what is missing is
+/// as ld.lld (`lld`), `kept` holds the libraries on the line whose every
+/// DT_NEEDED entry names one on the line too, which is all LLD checks:
+/// it loads nothing for DT_NEEDED, and an unseen dependency may define
+/// anything. Any library on the line answers their references. Under `warn` (`--warn-unresolved-symbols`) what is missing is
 /// reported as warnings.
 pub fn check_shlib_undefined<'link>(
-    input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    paths: DsoSearchPaths<'_>,
+    dynamic_linker: &str,
     (dsos, kept, lld): (
         &[bald_dynamic::SharedObject<'link>],
         &[&bald_dynamic::SharedObject<'link>],
@@ -129,20 +122,24 @@ pub fn check_shlib_undefined<'link>(
     gc_sections: bool,
     warn: bool,
 ) -> Result<()> {
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     // GCC's libc linker script commonly lists the ELF interpreter as an
     // AS_NEEDED input. Positional selection correctly omits a duplicate
     // DT_NEEDED entry, but the interpreter is still in the process-wide
     // lookup scope and satisfies libc's private `_dl_*` imports.
-    let dynamic_linker = paths.dynamic_linker;
     let interpreter_soname = Path::new(dynamic_linker)
         .file_name()
         .map(|name| name.as_encoded_bytes());
     let interpreter = (dsos.iter())
         .filter(|dso| interpreter_soname == Some(dso.soname.as_bytes()))
         .filter(|dso| !kept.iter().any(|kept| std::ptr::eq(*kept, *dso)));
-    let providers: Vec<_> = kept.iter().copied().chain(interpreter).collect();
+    // LLD takes a definition from any library on the line, checked or not.
+    let providers: Vec<_> = if lld {
+        dsos.iter().collect()
+    } else {
+        kept.iter().copied().chain(interpreter).collect()
+    };
 
     // What is still unaccounted for after the cheap answers: a name another
     // library on the line defines, or one this link defines itself. Almost
@@ -219,137 +216,6 @@ pub fn check_shlib_undefined<'link>(
                 None => {}
             }
         }
-    }
-    if open.is_empty() || !lld {
-        return report_shlib_undefined(diagnostics, open, warn);
-    }
-
-    // Something is missing, so the DT_NEEDED chain has to be walked: a
-    // library commonly leans on one it names itself rather than one the
-    // command line mentions, and those definitions count.
-    let mut dirs: Vec<PathBuf> = paths.libraries.to_vec();
-    let lib_token = if dsos.first().is_some_and(|dso| dso.elf32) {
-        "lib"
-    } else {
-        "lib64"
-    };
-    if !dynamic_linker.is_empty()
-        && let Some(parent) = Path::new(dynamic_linker).parent()
-    {
-        dirs.push(input_context.system_path(parent));
-    }
-    dirs.extend(
-        ["/lib64", "/usr/lib64", "/lib", "/usr/lib"]
-            .iter()
-            .map(|path| input_context.system_path(Path::new(path))),
-    );
-    let mut seen: rustc_hash::FxHashSet<Vec<u8>> = (kept.iter())
-        .map(|dso| dso.soname.as_bytes().to_vec())
-        .collect();
-    if let Some(name) = interpreter_soname {
-        seen.insert(name.to_vec());
-    }
-    let mut queue: Vec<(Vec<u8>, Vec<PathBuf>, String)> = Vec::new();
-    let enqueue = |queue: &mut Vec<(Vec<u8>, Vec<PathBuf>, String)>,
-                   dso: &bald_dynamic::SharedObject,
-                   from: &str| {
-        // `$ORIGIN` in a runpath means the directory of the library that
-        // carries it, which is the whole reason a sibling layout resolves.
-        let origin = Path::new(from)
-            .parent()
-            .unwrap_or(Path::new("."))
-            .to_string_lossy()
-            .into_owned();
-        let search: Vec<PathBuf> = dso
-            .runpath
-            .iter()
-            .map(|entry| {
-                PathBuf::from(
-                    String::from_utf8_lossy(entry)
-                        .replace("$ORIGIN", &origin)
-                        .replace("${ORIGIN}", &origin),
-                )
-            })
-            .collect();
-        for name in &dso.needed {
-            queue.push((name.to_vec(), search.clone(), from.to_string()));
-        }
-    };
-    for dso in kept {
-        enqueue(&mut queue, dso, &dso.name);
-    }
-    while let Some((name, search, from)) = queue.pop() {
-        if open.is_empty() {
-            break; // everything accounted for; the rest of the chain is moot
-        }
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        let text = String::from_utf8_lossy(&name).into_owned();
-        let origin = std::fs::canonicalize(
-            Path::new(&from)
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(Path::new(".")),
-        )?;
-        let expand = |entry: &str| {
-            PathBuf::from(
-                entry
-                    .replace("${ORIGIN}", &origin.to_string_lossy())
-                    .replace("$ORIGIN", &origin.to_string_lossy())
-                    .replace("${LIB}", lib_token)
-                    .replace("$LIB", lib_token),
-            )
-        };
-        let link_dirs: Vec<PathBuf> = paths
-            .link
-            .iter()
-            .chain(paths.runtime)
-            .flat_map(|entry| entry.split(':'))
-            .map(expand)
-            .collect();
-        let found = link_dirs
-            .iter()
-            .chain(search.iter())
-            .chain(dirs.iter())
-            .map(|dir| dir.join(&text))
-            .find(|path| {
-                if input_context.resolve(path).exists() {
-                    true
-                } else {
-                    bald_input_cache_state::note_miss(input_context.cache_recorder(), path);
-                    false
-                }
-            });
-        let Some(path) = found else {
-            // An unavailable dependency may supply any remaining import.
-            // Like mold and lld, only diagnose a complete dependency closure.
-            return Ok(());
-        };
-        let Ok(data) = mmap_input(input_context, &path) else {
-            continue;
-        };
-        let name = path.display().to_string();
-        // A 32-bit library is read in its widened form, like any 32-bit input.
-        let data = if bald_input_elf32::needs_transcoding(data) {
-            match bald_input_elf32::transcode(input_context.storage(), &name, data) {
-                Ok(data) => data,
-                Err(_) => continue,
-            }
-        } else {
-            data
-        };
-        let Ok(dep) = bald_dynamic::SharedObject::parse(
-            input_context.storage(),
-            name.clone(),
-            &text,
-            data,
-            true,
-        ) else {
-            continue;
-        };
-        open.retain(|(sym, _)| !dep.defs.contains_key(&sym[..]));
-        enqueue(&mut queue, &dep, &name);
     }
     report_shlib_undefined(diagnostics, open, warn)
 }

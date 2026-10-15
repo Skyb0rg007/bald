@@ -36,6 +36,10 @@ pub struct Roots<'a> {
     pub extract_only: &'a [String],
     pub wrap: &'a [String],
     pub lto: resolve::LtoObjects<'a>,
+    /// The ld.lld driver, which picks providers as lld does.
+    pub ld_lld: bool,
+    /// No archive member upgrades a common symbol.
+    pub keep_commons: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -256,6 +260,8 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
                 undefined: &roots,
                 wrap: options.roots.wrap,
                 lto: options.roots.lto,
+                ld_lld: options.roots.ld_lld,
+                keep_commons: options.roots.keep_commons,
             },
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some())

@@ -47,6 +47,9 @@ pub struct ResolveInputs<'a, 'link> {
     /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
     pub phys_start_stop: bool,
     pub allow_multiple_definitions: bool,
+    /// No SECTIONS script lays the image out, so the linker defines its
+    /// standard bounds (`STANDARD_LINKER_SYMBOLS`).
+    pub standard_symbols: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -775,6 +778,7 @@ pub fn resolve_finish<'link>(
         phys_start_stop,
         version_script,
         allow_multiple_definitions,
+        standard_symbols,
     } = inputs;
     let MergedResolution {
         name_hash_keys,
@@ -815,6 +819,18 @@ pub fn resolve_finish<'link>(
             intern_extra(&mut shards, &mut globals, name_hash_keys, target);
         }
     });
+    // So does a standard bound a shared library defines (older binutils
+    // exported `_end` and its kin): the linker defines its own, which the
+    // library then binds to, as LLD and GNU ld do.
+    if standard_symbols && !relocatable {
+        for name in bald_resolve_types::STANDARD_LINKER_SYMBOLS {
+            if lookup_gidx(&shards, name_hash_keys, name).is_none()
+                && dsos.iter().any(|dso| dso.defs.contains_key(name))
+            {
+                intern_extra(&mut shards, &mut globals, name_hash_keys, name);
+            }
+        }
+    }
     undefined.extend((merged_len..globals.len()).map(GlobalId::from_usize_unchecked));
 
     // `-r` keeps every name as it came, as GNU ld does: a reference to foo
@@ -855,7 +871,7 @@ pub fn resolve_finish<'link>(
             phys_start_stop,
         },
     );
-    let linker_aliases = bald_resolve_defsym::resolve_defsym_aliases(
+    let (linker_aliases, alias_globals) = bald_resolve_defsym::resolve_defsym_aliases(
         storage,
         name_hash_keys,
         bald_resolve_defsym::DefsymAliases {
@@ -899,12 +915,14 @@ pub fn resolve_finish<'link>(
         start_stop_defined,
         start_stop_renamed,
         linker_aliases,
+        defsym_aliases: alias_globals,
         has_common,
         undefined_tail: globals.len(),
         undefined,
         positional_history,
         strong_dynamic_references,
         absolute_assigned: Vec::new(),
+        script_symbols: Vec::new(),
         dso_name_globals: Vec::new(),
         globals,
     })

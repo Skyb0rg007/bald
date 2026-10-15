@@ -205,6 +205,8 @@ pub struct ArchiveRecord {
 
 pub struct PeOptions {
     pub auto_import: bool,
+    /// `/IGNORE:4217`: no LNK4217 warning for a locally defined import.
+    pub ignore_local_imports: bool,
     pub runtime_pseudo_reloc: bool,
     pub auto_import_symbols: Vec<String>,
     pub incremental: bool,
@@ -345,6 +347,7 @@ impl Default for PeOptions {
     fn default() -> Self {
         PeOptions {
             auto_import: false,
+            ignore_local_imports: false,
             runtime_pseudo_reloc: true,
             auto_import_symbols: Vec::new(),
             incremental: false,
@@ -690,9 +693,6 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
                 )));
             }
         }
-    }
-    if noname && ordinal.is_none() {
-        bail!("{source}: a NONAME export requires an explicit ordinal");
     }
     Ok(ExportRequest {
         name: String::from_utf8_lossy(name).into_owned(),

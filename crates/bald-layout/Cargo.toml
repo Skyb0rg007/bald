@@ -22,6 +22,7 @@ bald-eh-frame = { path = "../bald-eh-frame" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-layout-dyn-refs = { path = "../bald-layout-dyn-refs" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-bin-core = { path = "../bald-layout-bin-core" }

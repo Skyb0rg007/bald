@@ -1,0 +1,13 @@
+[package]
+name = "bald-pe-incr-reserve"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-coff = { path = "../bald-coff" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

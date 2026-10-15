@@ -2,11 +2,15 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCRE";
+const MAGIC: &[u8; 8] = b"BPEINCRF";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
 pub const FIXED_RUN: u32 = 1 << 31;
+
+/// `State::referenced`'s key for the entry that marks an object patches
+/// laid out.
+pub const PATCHED: u128 = 0;
 
 /// Whether an object's symbol refers to a name another object may define:
 /// an undefined one, or a COMDAT definition, which may select another
@@ -30,11 +34,24 @@ pub fn refers(object: &bald_coff::CoffObject<'_>, symbol: &bald_coff_types::Symb
 }
 
 /// Sections that may never move: their order between bracketing symbols
-/// is their meaning (initializer tables, RTC tables, TLS templates).
+/// is their meaning (initializer tables, RTC tables, TLS templates, and
+/// GNU-style constructor and destructor lists, with or without a
+/// priority suffix).
 pub fn fixed_position(name: &[u8]) -> bool {
     [b".CRT$".as_slice(), b".rtc$", b".tls$"]
         .iter()
         .any(|prefix| name.starts_with(prefix))
+        || [
+            b".ctors".as_slice(),
+            b".dtors",
+            b".init_array",
+            b".fini_array",
+        ]
+        .iter()
+        .any(|list| {
+            name.strip_prefix(*list)
+                .is_some_and(|rest| rest.is_empty() || rest[0] == b'.')
+        })
 }
 
 /// A grouped section's group: its name before its last `$`, if it has one.
@@ -153,11 +170,14 @@ pub struct State {
     /// Bit `i` set when `names[i]` is used other than by its definer: an
     /// object refers to it, or it is an entry point, export or alias.
     pub used: Vec<u64>,
-    /// Sorted: names patched objects have referred to since the full link.
+    /// Sorted: the names each object patches laid out refers to now, and a
+    /// `PATCHED` entry for each such object. What these objects refer to
+    /// is here, not in `referencers` or `exporters`.
     pub referenced: Vec<(u128, u32)>,
-    /// For names (`names[i]`) up to four objects refer to: (i, the objects,
-    /// how many). Names more objects or the entry point, an export or an
-    /// alias use are not here.
+    /// For names (`names[i]`) up to sixteen objects, or any number for an
+    /// archive member's name or an import, refer to: (i, where its objects start). Names
+    /// more objects or the entry point, an export or an alias use are not
+    /// here.
     pub referencers: Vec<(u32, u32)>,
     /// The objects of `referencers`: entry `i`'s run from its start to the
     /// next entry's.
@@ -205,18 +225,31 @@ pub struct State {
     /// name the full link still resolved to another object, an archive
     /// member. A patch may keep these as they are.
     pub kept_aliases: Vec<(u32, u128)>,
+    /// Sorted, in GNU-style links only: the names the full link resolved
+    /// to a weak external's default. A strong reference makes GNU ld pull
+    /// an archive member that defines one, whose definition then wins.
+    pub weak_defaults: Vec<u128>,
+    /// A DLL's entry point name the full link found undefined: a patch that
+    /// defines it links in full, as the image's header must point at it.
+    pub missing_entry: Option<u128>,
+    /// Sorted, in lld-link links: (name, object) for each object the full
+    /// link warned refers to a local import (`__imp_X` of a defined X,
+    /// LNK4217), `u32::MAX` for each name, `u32::MAX - 1` if /IGNORE:4217.
+    /// A patch adding a reference that warns links in full, which warns.
+    pub local_imports: Vec<(u128, u32)>,
     /// Sorted: (name key, object, bits) for the names whose own
     /// `/ALTERNATENAME` decides, as lld-link applies them, whether another
-    /// alias to them applies: each object that refers to (bit 1) or defines
-    /// (bit 2) one, and a `u32::MAX` entry for each name. A patch that
-    /// changes these links in full.
+    /// alias to them applies, and the names of each archive member defining
+    /// an alias target, whose references decide whether applying the alias
+    /// loads it: each object that refers to (bit 1) or defines (bit 2) one,
+    /// and a `u32::MAX` entry for each name. A patch that changes these
+    /// links in full.
     pub chain_names: Vec<(u128, u32, u8)>,
     /// For each archive member with export directives: (object, the names
-    /// it defines, the other objects that refer to any of them, or None for
-    /// more than a few). A patch after which none refers to them links in
-    /// full, as a full link would no longer pull the member in, nor export
-    /// what it exports. Exports make names roots, so `referencers` lacks
-    /// these.
+    /// it defines, the other objects that refer to any of them). A patch
+    /// after which none refers to them links in full, as a full link would
+    /// no longer pull the member in, nor export what it exports. Exports
+    /// make names roots, so `referencers` lacks these.
     pub exporters: Vec<Exporter>,
     /// When the image's CodeView GUID is a hash of its inputs (no fixed
     /// `--build-id`): what the hash mixes after the objects' digests.
@@ -224,6 +257,10 @@ pub struct State {
     /// The objects' contributions as sorted (start, end, object), built at
     /// first use (`owner_of`; not recorded).
     pub owners: std::sync::OnceLock<Vec<(u64, u64, u32)>>,
+    /// The contributions of the objects the patch under way has laid out
+    /// so far, as (start, end, object), which `owners` predates (not
+    /// recorded).
+    pub placed_owners: Vec<(u64, u64, u32)>,
 }
 
 fn put_names(out: &mut Vec<u8>, names: &[(u128, Resolved)]) {
@@ -417,12 +454,28 @@ impl State {
         }
     }
 
-    /// Record names a patched object refers to.
-    pub fn refer(&mut self, object: usize, keys: impl IntoIterator<Item = u128>) {
-        self.referenced
-            .extend(keys.into_iter().map(|key| (key, object as u32)));
+    /// Record the names the patch's objects (`in_patch`) refer to, in
+    /// place of what they referred to before.
+    pub fn refer(&mut self, refs: impl IntoIterator<Item = (u128, u32)>) {
+        let objects = &self.in_patch;
+        (self.referenced).retain(|r| !objects.contains(&(r.1 as usize)));
+        (self.referenced).extend(objects.iter().map(|&o| (PATCHED, o as u32)));
+        self.referenced.extend(refs);
         self.referenced.sort_unstable();
         self.referenced.dedup();
+    }
+
+    /// Whether the full link resolved the name to a weak external's
+    /// default, which a member GNU ld pulls would override.
+    pub fn weak_default(&self, key: u128) -> bool {
+        self.weak_defaults.binary_search(&key).is_ok()
+            && (self.added.binary_search_by_key(&key, |entry| entry.0)).is_err()
+    }
+
+    /// Whether a patch laid the object out since the full link: what it
+    /// refers to now is in `referenced`, whatever the full link recorded.
+    pub fn superseded(&self, object: u32) -> bool {
+        self.referenced.binary_search(&(PATCHED, object)).is_ok()
     }
 
     /// Whether every object that refers to the name is one the patch under
@@ -472,9 +525,27 @@ impl State {
                 })
     }
 
+    /// Note where the patch under way laid an object out: `owner_of`
+    /// answers by its new contributions, not its old ones.
+    pub fn note_placed(&mut self, object: usize, detail: &ObjectDetail) {
+        self.placed_owners.retain(|o| o.2 as usize != object);
+        for s in &detail.sections {
+            let start = self.outputs[(s.out & !FIXED_RUN) as usize].rva + s.off;
+            (self.placed_owners).push((start, start + s.capacity.max(1), object as u32));
+        }
+    }
+
     /// The object whose contribution holds `rva` (of several starting
     /// there, the first).
     pub fn owner_of(&self, rva: u64) -> Option<usize> {
+        let placed = |object: u32| self.placed_owners.iter().any(|o| o.2 == object);
+        if let Some(owner) = (self.placed_owners.iter())
+            .filter(|o| (o.0..o.1).contains(&rva))
+            .map(|o| o.2 as usize)
+            .min()
+        {
+            return Some(owner);
+        }
         let owners = self.owners.get_or_init(|| {
             let mut owners = Vec::new();
             for (i, o) in self.objects.iter().enumerate() {
@@ -494,7 +565,7 @@ impl State {
         let start = owners[last].0;
         let first = owners[..last].partition_point(|o| o.0 < start);
         (owners[first..=last].iter())
-            .filter(|o| rva < o.1)
+            .filter(|o| rva < o.1 && !placed(o.2))
             .map(|o| o.2 as usize)
             .min()
     }
@@ -532,7 +603,7 @@ impl State {
                 .get(i + 1)
                 .map_or(self.referencer_objects.len(), |next| next.1 as usize);
             fixed.extend_from_slice(&at.to_le_bytes());
-            fixed.push((end - *start as usize) as u8);
+            put(&mut fixed, end - *start as usize);
             for object in &self.referencer_objects[*start as usize..end] {
                 fixed.extend_from_slice(&object.to_le_bytes());
             }
@@ -543,6 +614,19 @@ impl State {
         for (object, key) in &self.kept_aliases {
             fixed.extend_from_slice(&object.to_le_bytes());
             fixed.extend_from_slice(&key.to_le_bytes());
+        }
+        put(&mut fixed, self.weak_defaults.len());
+        for key in &self.weak_defaults {
+            fixed.extend_from_slice(&key.to_le_bytes());
+        }
+        put(&mut fixed, usize::from(self.missing_entry.is_some()));
+        if let Some(key) = self.missing_entry {
+            fixed.extend_from_slice(&key.to_le_bytes());
+        }
+        put(&mut fixed, self.local_imports.len());
+        for (key, object) in &self.local_imports {
+            fixed.extend_from_slice(&key.to_le_bytes());
+            fixed.extend_from_slice(&object.to_le_bytes());
         }
         put(&mut fixed, self.chain_names.len());
         for (key, object, bits) in &self.chain_names {
@@ -687,9 +771,9 @@ impl State {
         }
         let mut referencers = Vec::new();
         let mut referencer_objects = Vec::new();
-        for _ in 0..fixed.count(9)? {
+        for _ in 0..fixed.count(5)? {
             let at = u32::from_le_bytes(fixed.array::<4>()?);
-            let count = fixed.array::<1>()?[0];
+            let count = fixed.count(4)?;
             referencers.push((at, u32::try_from(referencer_objects.len()).ok()?));
             for _ in 0..count {
                 referencer_objects.push(u32::from_le_bytes(fixed.array::<4>()?));
@@ -702,6 +786,19 @@ impl State {
             let object = u32::from_le_bytes(fixed.array::<4>()?);
             kept_aliases.push((object, u128::from_le_bytes(fixed.array::<16>()?)));
         }
+        let weak_defaults = (0..fixed.count(16)?)
+            .map(|_| Some(u128::from_le_bytes(fixed.array::<16>()?)))
+            .collect::<Option<_>>()?;
+        let missing_entry = match fixed.flag()? {
+            true => Some(u128::from_le_bytes(fixed.array::<16>()?)),
+            false => None,
+        };
+        let local_imports = (0..fixed.count(20)?)
+            .map(|_| {
+                let key = u128::from_le_bytes(fixed.array::<16>()?);
+                Some((key, u32::from_le_bytes(fixed.array::<4>()?)))
+            })
+            .collect::<Option<_>>()?;
         let mut chain_names = Vec::new();
         for _ in 0..fixed.count(21)? {
             let key = u128::from_le_bytes(fixed.array::<16>()?);
@@ -882,10 +979,14 @@ impl State {
             rest_at,
             stand_ins,
             kept_aliases,
+            weak_defaults,
+            missing_entry,
+            local_imports,
             chain_names,
             exporters,
             guid_imports,
             owners: Default::default(),
+            placed_owners: Vec::new(),
         })
     }
 }

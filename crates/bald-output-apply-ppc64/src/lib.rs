@@ -623,7 +623,9 @@ fn apply_call<A: Abi>(
     // so branch to the call itself rather than fail a range check.
     let v = if plan.target == 0 && s.obj.symbols[sym].is_undef() {
         0
-    } else if let Some(thunk) = s.layout.veneer_route.get(p as u64) {
+    } else if let Some(thunk) =
+        (s.layout.veneer_route).get_at(p as u64, || (s.job.output.start() + off) as u64)
+    {
         thunk as i64 - p
     } else if plan.forced.is_some() {
         return Err(bald_error::internal(

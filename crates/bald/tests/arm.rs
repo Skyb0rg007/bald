@@ -2063,3 +2063,176 @@ fn a_thunks_unwind_entry_lies_within_the_scripts_bounds() {
         )],
     );
 }
+
+/// A range thunk after code no input describes needs no unwind entry of its
+/// own: GNU ld's walk drops its CANTUNWIND after the one that code gets, and
+/// its table holds no more. bald reserved an entry for every thunk group
+/// and filled the room by repeating the last entry, so the table between
+/// `__exidx_start` and `__exidx_end` ran one entry longer than ld.bfd's
+/// and ld.lld's.
+#[test]
+fn a_thunk_after_undescribed_code_takes_no_unwind_room() {
+    let ld = "arm-linux-gnueabihf-ld";
+    if !elf_tools::available("clang") || !elf_tools::available(ld) {
+        eprintln!("skipping: no clang or {ld}");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // `_start` is described, `plain` (which calls `far` just beyond an
+    // ARM-state `bl`'s 32 MiB reach) is not.
+    let source = ".syntax unified\n.arm\n\
+        .section .text.start,\"ax\"\n.globl _start\n.type _start,%function\n_start:\n\
+        .fnstart\npush {r4, lr}\n.save {r4, lr}\nbl plain\npop {r4, pc}\n.fnend\n\
+        .section .text.plain,\"ax\"\n.globl plain\n.type plain,%function\nplain:\n\
+        push {lr}\nbl far\npop {pc}\n\
+        .section .text.c,\"ax\"\n.globl far\n.type far,%function\nfar:\n\
+        .fnstart\npush {r4, r5, lr}\n.save {r4, r5, lr}\npop {r4, r5, pc}\n.fnend\n\
+        .section .text.p,\"ax\"\n.globl __aeabi_unwind_cpp_pr0\n\
+        .type __aeabi_unwind_cpp_pr0,%function\n__aeabi_unwind_cpp_pr0:\nbx lr\n";
+    let object = elf_tools::clang_object(
+        &dir.path().join("plain.s"),
+        source,
+        &["--target=armv7a-none-eabi"],
+    );
+    let script = dir.path().join("plain.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text 0x08000000 : { *(.text.start) *(.text.p) *(.text.plain) }\n\
+         .ARM : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; }\n\
+         .after : { LONG(0x11223344) }\n.far 0x0a000020 : { *(.text.c) } }\n",
+    )
+    .unwrap();
+    let image = dir.path().join("plain.elf");
+    elf_tools::bald_ok(&image, &["-T", script.to_str().unwrap()], &[&object]);
+    let gnu = dir.path().join("plain-gnu.elf");
+    let out = Command::new(ld)
+        .arg("-T")
+        .arg(&script)
+        .arg(&object)
+        .arg("-o")
+        .arg(&gnu)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // `plain` reaches `far` only through a thunk.
+    let site = sym_addr(&image, "plain") + 4;
+    let word = u32::from_le_bytes(elf_tools::read_at_va(&image, site, 4).try_into().unwrap());
+    let to = (site + 8).wrapping_add_signed(i64::from(((word << 8) as i32) >> 6));
+    assert_ne!(
+        to,
+        sym_addr(&image, "far"),
+        "no thunk for the call at {site:#x}"
+    );
+    let span = |image: &Path| sym_addr(image, "__exidx_end") - sym_addr(image, "__exidx_start");
+    assert_searchable(&image, ".ARM", &["_start", "far"]);
+    assert_eq!(
+        span(&image),
+        span(&gnu),
+        "{:#x?}",
+        exidx_entries(&image, ".ARM")
+    );
+}
+
+/// Thumb sections are only 2-byte aligned, so every input boundary in
+/// reach may sit off a word: the thunk group then starts at the next word
+/// after two bytes of padding, as GNU ld's and lld's stubs do, where bald
+/// refused the link. A branch out of every boundary's reach is still an
+/// error, which names the architecture.
+#[test]
+fn thunks_open_at_boundaries_off_a_word() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "th.s",
+        ".syntax unified\n.thumb\n\
+         .section .text.a,\"ax\"\n.globl _start\n.type _start,%function\n.thumb_func\n\
+         _start:\n bl b1\n bl b2\n mov r0, r4\n movs r7, #1\n svc 0\n\
+         .section .text.big1,\"ax\"\n.space 0x900000\n\
+         .section .text.mid,\"ax\"\n.type mid,%function\n.thumb_func\n\
+         mid:\n movs r4, #0\n bx lr\n\
+         .section .text.big2,\"ax\"\n.space 0x900000\n\
+         .section .text.b,\"ax\"\n.globl b1\n.type b1,%function\n.thumb_func\n\
+         b1:\n push {lr}\n bl mid\n adds r4, #40\n pop {pc}\n\
+         .globl b2\n.type b2,%function\n.thumb_func\nb2:\n adds r4, #2\n bx lr\n",
+    );
+    t.tool("as", &["th.s", "-o", "th.o"]);
+    t.write(
+        "th.ld",
+        "MEMORY { ROM (rx) : ORIGIN = 0x10000, LENGTH = 64M }\n\
+         SECTIONS {\n  .text : { *(.text.a) *(.text.big1) *(.text.mid) *(.text.big2) \
+         *(.text.b) . = ALIGN(0x1000); _etext = .; } > ROM\n  .rodata : { LONG(7) } > ROM\n}\n",
+    );
+    for (exe, args) in [("plain", &[][..]), ("scripted", &["-T", "th.ld"][..])] {
+        let args = [&["--no-fork", "-o", exe, "th.o"][..], args].concat();
+        t.bald_ok(&args);
+        assert_eq!(t.run(exe, &[]).1, Some(42), "{exe}");
+    }
+    t.write(
+        "far.s",
+        ".syntax unified\n.thumb\n.text\n.globl _start\n.thumb_func\n\
+         _start:\n bl far\n .space 17 << 20\n.globl far\n.thumb_func\nfar:\n bx lr\n",
+    );
+    t.tool("as", &["far.s", "-o", "far.o"]);
+    let out = t.bald(&["--no-fork", "-o", "far", "far.o"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("ARM branch at"),
+        "{err}"
+    );
+}
+
+/// An ARM-state `bl` reaches ±32 MiB, twice as far as a Thumb one: bald
+/// planned every branch by the Thumb reach and sent a `bl` just under 32
+/// MiB through a thunk where GNU ld and lld branch directly. At the edge
+/// (32 MiB + 4 ahead) the call is still direct; 4 bytes more needs a thunk.
+#[test]
+fn arm_state_calls_reach_thirty_two_megabytes() {
+    let Some(t) = setup() else {
+        return;
+    };
+    for (name, gap, direct) in [("edge", 0x1ff_fff8, true), ("beyond", 0x200_0000, false)] {
+        t.write(
+            &format!("{name}.s"),
+            &format!(
+                ".syntax unified\n.arm\n\
+                 .section .text.start,\"ax\"\n.globl _start\n.type _start,%function\n\
+                 _start:\n bl plain\n mov r7, #1\n svc 0\n\
+                 .section .text.plain,\"ax\"\n.globl plain\n.type plain,%function\n\
+                 plain:\n push {{lr}}\n bl far\n pop {{pc}}\n\
+                 .section .text.big,\"ax\"\n.space {gap:#x}\n\
+                 .section .text.c,\"ax\"\n.globl far\n.type far,%function\n\
+                 far:\n mov r0, #42\n bx lr\n"
+            ),
+        );
+        t.tool("as", &[&format!("{name}.s"), "-o", &format!("{name}.o")]);
+        t.write(
+            "big.ld",
+            "SECTIONS { .text 0x10000 : { *(.text.start) *(.text.plain) *(.text.big) \
+             *(.text.c) } }\n",
+        );
+        t.bald_ok(&[
+            "--no-fork",
+            "-T",
+            "big.ld",
+            "-o",
+            name,
+            &format!("{name}.o"),
+        ]);
+        assert_eq!(t.run(name, &[]).1, Some(42), "{name}");
+        let plain = t.symbol(name, "plain").unwrap();
+        let far = t.symbol(name, "far").unwrap();
+        let word = text_word(&t, name, plain + 4);
+        let to = (plain + 4 + 8).wrapping_add_signed(i64::from(((word << 8) as i32) >> 6));
+        assert_eq!(
+            to == far,
+            direct,
+            "{name}: bl at {:#x} goes to {to:#x}",
+            plain + 4
+        );
+    }
+}

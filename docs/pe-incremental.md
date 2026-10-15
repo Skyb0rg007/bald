@@ -26,7 +26,8 @@ reference keeps its address:
   object of the same patch and fits the slot the object that gave it up
   left, where it keeps its address. A definition nothing else uses, or
   only objects the same patch lays out again (the full link records which
-  objects refer to each name, up to sixteen; a COMDAT definition counts,
+  objects refer to each name, up to sixteen or all of an archive
+  member's; a COMDAT definition counts,
   since its object may use another's copy), may move like a static one,
   or go away. A name a patch added has only patched objects using it,
   which each patch records.
@@ -51,8 +52,13 @@ reference keeps its address:
   in full when any member has such contents, and so does one after which
   nothing refers to a member that exports what it defines (the full link
   records such members' other users, since exports make names roots).
+  An object a patch laid out counts by what it refers to now, so the
+  member's last references may go in separate patches. Likewise a patch
+  after which nothing refers to an import links in full: a fresh link
+  would not import it (the full link records every user of an import).
 * Sections whose place in their output section is their meaning
-  (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`, and any data section
+  (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`, GNU-style `.ctors`,
+  `.dtors`, `.init_array` and `.fini_array` lists, and any data section
   of a `$` group the full link placed under two or more names, such as a
   table's `$a` marker, `$m` entries and `$z` marker) never move: an edit
   that would move one links in full. A new C++ initializer takes one of
@@ -103,11 +109,20 @@ reference keeps its address:
   * section names a merge sent elsewhere (`.CRT` into `.rdata`);
   * when the CodeView GUID is a hash of the inputs (no PDB, no fixed
     `--build-id`), the import records it mixes: a patch without a PDB
-    writes the GUID a full link of its objects would hash;
+    writes the GUID a full link of its objects would hash, and links in
+    full when it would add an import (the hash mixes imports in the order
+    a full link meets them);
   * each object's weak aliases of names an archive member still defines
     (pulled in for another name). A changed object's other weak alias of
     a member's name links in full, since a full link pulls no member for
     an aliased name;
+  * in lld-link links, each object referring to a local import (`__imp_X`
+    of the link's own X), which lld-link warns of (LNK4217): a patch that
+    adds such a reference links in full, which prints the warning;
+  * in GNU-style links, the names the full link resolved to a weak
+    external's default. A patch that strongly references one links in
+    full when an archive member defines it, as GNU ld pulls that member
+    and binds every reference to its definition;
   * the `$` groups placed under two or more names (above);
   * per archive, its selection digest, its symbol index as (name, member)
     pairs and a digest of its import records and bitcode;
@@ -124,6 +139,14 @@ reference keeps its address:
   a patch rewrites the state from there, in place.
 
 ## Patch
+
+Every PE link with a relink cache records the warnings it printed
+(`<cache>.pe-warnings`), and a null link or patch prints them again, as
+the full link it stands for would (`-w` and `/WX` apply as to a full
+link). A patch keeps those that name no changed input, and LNK4217 for a
+changed object while it still imports the symbol; any other warning
+naming a changed input links in full. Without the record, a relink links
+in full.
 
 1. The shared relink proof names the changed inputs (on Windows, an
    input whose size and times read by path match its note is unchanged

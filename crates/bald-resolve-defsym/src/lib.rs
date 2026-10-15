@@ -17,8 +17,13 @@ pub struct DefsymAliases<'a> {
     pub allocate_common: bool,
 }
 
+/// Aliases of names the linker makes, as `(alias, target)`.
+type LinkerAliases<'link> = Vec<(&'link [u8], &'link [u8])>;
+
 /// Resolve --defsym alias chains to a fixed point after all direct values are
 /// installed. Unresolved and cyclic chains become stable diagnostics.
+/// Returns the aliases of names the linker makes (see
+/// `Resolution::linker_aliases`) and every alias's global, sorted.
 pub fn resolve_defsym_aliases<'link>(
     storage: &'link LinkStorage,
     name_hash_keys: &NameHashKeys,
@@ -31,8 +36,9 @@ pub fn resolve_defsym_aliases<'link>(
     globals: &mut Vec<Global<'link>>,
     start_stop_defined: &mut Vec<GlobalId>,
     errors: &mut Vec<String>,
-) -> Vec<(&'link [u8], &'link [u8])> {
+) -> (LinkerAliases<'link>, Vec<GlobalId>) {
     let mut linker_aliases = Vec::new();
+    let mut alias_ids = Vec::new();
     storage.with_arena(|arena| {
         let mut pending: Vec<usize> = (0..aliases.len()).collect();
         while !pending.is_empty() {
@@ -63,6 +69,7 @@ pub fn resolve_defsym_aliases<'link>(
                     && matches!(definition, Definition::Common { .. });
                 let name = arena.aligned_copy(alias.as_bytes());
                 let index = intern_extra(shards, globals, name_hash_keys, name);
+                alias_ids.push(index);
                 if made || common {
                     linker_aliases.push((name, arena.aligned_copy(target.as_bytes())));
                 }
@@ -92,5 +99,7 @@ pub fn resolve_defsym_aliases<'link>(
             pending = unresolved;
         }
     });
-    linker_aliases
+    alias_ids.sort_unstable();
+    alias_ids.dedup();
+    (linker_aliases, alias_ids)
 }

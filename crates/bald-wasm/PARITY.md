@@ -118,6 +118,16 @@ release or loader works.
   input defines never extracts an archive member (see the README's library
   inputs). wasm-ld meets the inputs in order, so a reference that reaches the
   archive before the library extracts the member there.
+- **`__rodata_start` at address 0.** wasm-ld 23 (LLD 23.1.1) takes a
+  `.rodata` segment that starts at address 0 as no start yet, so when the
+  output has more than one `.rodata` segment it sets `__rodata_start` to the
+  second one's address and leaves the first outside the bounds. Bald bounds
+  every `.rodata` segment and gives 0, which we take to be right. It
+  needs a first `.rodata` segment at 0 and another after it: for example
+  `-z stack-size=0 --global-base=0 --no-merge-data-segments` with two live
+  read-only objects from `-fdata-sections` inputs, where wasm-ld gives
+  `__rodata_start` as the second object's address and Bald gives 0. With
+  merged segments, or a single `.rodata` segment, both give 0.
 - **Malformed input.** Some policies, such as rejecting overlapping
   relocations, are stricter than LLD; see [VALIDATION.md](VALIDATION.md).
 - **GC and typed-reference objects.** LLVM 22 rejects these objects before

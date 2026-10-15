@@ -696,7 +696,6 @@ dependencies = [
  "bald-input-name",
  "bald-output-digest",
  "libc",
- "memmap2",
 ]
 
 [[package]]
@@ -1263,6 +1262,7 @@ dependencies = [
 name = "bald-output-retain"
 version = "0.1.0"
 dependencies = [
+ "bald-input-cache-io",
  "bald-input-name",
  "libc",
 ]
@@ -1722,6 +1722,7 @@ name = "bald-special-output"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-output-stage",
 ]
 
@@ -1916,6 +1917,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-lld-lto-options",
  "bald-wasm-binary",
  "bald-wasm-options",
  "sha1",
@@ -2052,8 +2054,6 @@ dependencies = [
  "bald-wasm-output",
  "bald-wasm-reports",
  "bald-wasm-segments",
- "bald-wasm-tables",
- "bald-wasm-types",
  "bald-wasm-values",
  "hashbrown 0.15.5",
 ]
@@ -2151,6 +2151,7 @@ dependencies = [
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-shared",
+ "bald-wasm-types",
  "hashbrown 0.15.5",
  "rayon",
 ]
@@ -2259,6 +2260,7 @@ dependencies = [
  "bald-wasm-options",
  "bald-wasm-resolution",
  "bald-wasm-select",
+ "bald-wasm-stubs",
  "bald-wasm-types",
  "bald-wasm-value-types",
  "bald-wasm-values",
@@ -2544,7 +2546,6 @@ dependencies = [
  "bald-wasm-partial-types",
  "bald-wasm-reports",
  "bald-wasm-segments",
- "bald-wasm-types",
  "bald-wasm-value-types",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",
@@ -2750,6 +2751,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-stubs"
+version = "0.1.0"
+dependencies = [
+ "bald-wasm-object",
+ "bald-wasm-values",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
 name = "bald-wasm-tables"
 version = "0.1.0"
 dependencies = [
@@ -2823,7 +2833,6 @@ dependencies = [
  "bald-input-storage",
  "bald-wasm-binary",
  "bald-wasm-definitions",
- "bald-wasm-lto",
  "bald-wasm-names",
  "bald-wasm-object",
  "bald-wasm-options",

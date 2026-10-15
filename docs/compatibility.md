@@ -34,10 +34,17 @@ their own sections below.
   `--as-needed` library becomes needed for it, as in GNU ld. Only where
   nothing does, and GNU ld would report the symbol undefined, does bald
   take lld's choice instead, the first provider on the command line
-  (`--warn-backrefs` reports these). Once one reference to the symbol has
+  (`--warn-backrefs` reports these). Run as `ld.lld`, bald takes lld's
+  choice throughout, as lld 23 does: the first provider on the command
+  line, with no GNU ld scan order; and, as lld does unless given
+  `--fortran-common`, it upgrades no common symbol from an archive member
+  (`--no-fortran-common` does the same under GNU ld's drivers). Once one reference to the symbol has
   extracted its provider, others that would take another archive's
   provider extract nothing, as GNU ld
-  extracts one such provider and the symbol is defined from then on: a
+  extracts one such provider and the symbol is defined from then on (by a
+  member's common symbol too, which only a real definition in an archive
+  GNU ld scans after the member is extracted upgrades, unless an object
+  read before that scan defines the name strongly): a
   static glibc link's `--start-group -lgcc -lgcc_eh -lc` gets one
   `__clz_tab` where libgcc's and libc's references would each take their
   own archive's. The same holds for every other such symbol the extracted
@@ -56,10 +63,7 @@ their own sections below.
   the first whose map entry it reaches while the name is undefined (the
   next after the member whose extraction made it undefined, where there is
   one) and none once a member of the archive defines it, so two strong
-  definitions collide only where each was reached undefined. A reference
-  an object inside a `--start-group` makes to an archive before it in the
-  group is taken up on the group's next pass, before any archive after
-  the group. Where both
+  definitions collide only where each was reached undefined. Where both
   references take lld's first provider but GNU ld's scan may meet the name
   defined, bald drains in scan order too. A reference extracts its
   member even when a member another reference pulled in later defines the
@@ -68,10 +72,15 @@ their own sections below.
   nothing for a name that what the inputs before it pull in defines, at the
   end of a member chain too (GNU ld scans an archive to completion before
   reading on; lld extracts depth-first), and each such reference settles
-  before the next is looked at. Its common symbol does not pull in a member
+  before the next is looked at. One read inside the archive's group
+  (`--start-group` or `GROUP(...)`) extracts the member on GNU ld's next
+  pass over the group unless the name is defined by then: a member of an
+  archive after the group does not settle it first. Its common symbol does not pull in a member
   defining the name, while one read before the archive does, as in GNU ld,
-  and so does one followed by an archive defining the name (the same one
-  repeated, or another) or inside the archive's `--start-group` or
+  and so does one followed by an archive whose member defines the name
+  strongly (the same one repeated, or another; that member, as a weak
+  definition never replaces a common), unless an object read before that
+  scan defines the name strongly (GNU ld then finds it defined), or inside the archive's `--start-group` or
   linker-script `GROUP(...)` (GNU ld rescans the group's archives after the
   group's later inputs; a script read inside `--start-group` belongs to
   that group), or when the archive comes after the first file a linker
@@ -101,14 +110,16 @@ their own sections below.
   as in GNU ld and lld. An `--as-needed` library's undefined references
   extract members only once an input before it (an extracted member, or a
   shared library the link keeps that does not list it in DT_NEEDED,
-  included) needs a name it defines: GNU ld drops a library nothing needed
+  included, even one whose own dependencies are missing) needs a name it
+  defines: GNU ld drops a library nothing needed
   at its position together with its references (lld instead keeps the
   library when such a member binds to it).
 - `--start-lib`/`--end-lib` treat objects like archive members (rustc's rlib
   convention), each at its own position in the scan above; `--whole-archive`
-  overrides them. An archive or shared library between them (named or by
-  `-l`) links as it would outside, and the objects a linker script there
-  names (as an input or by `-T`) stay lazy, as in lld.
+  does not take them, as in ld.lld and gold (it applies to archives). An
+  archive or shared library between them (named or by `-l`) links as it
+  would outside, and the objects a linker script there names (as an input
+  or by `-T`) stay lazy, as in lld.
 - `-b binary` embeds a data file with `_binary_<name>_start`/`_end`/`_size`
   at GNU ld's addresses, in final and `-r` links. The wrapper object has no
   machine, so it is not an architecture mismatch in a cross link.
@@ -254,10 +265,17 @@ their own sections below.
   ld.lld or lld-link, bald replaces the link with the output, as they do. The
   output keeps the name the command line gave it: a `--dependency-file`
   rule's target, a PE DLL's own name, and the relink cache's location.
-- An input named by path (on the command line, in a linker script, or by
-  `--just-symbols`) that is the existing output file, directly or through
+- An input named by path (on the command line, in a `-T` linker script, or
+  by `--just-symbols`) that is the existing output file, directly or through
   a symbolic link, is refused as GNU ld refuses it ("input file 'a.o' is
-  the same as output file"), in every driver and for `-r` too. As in GNU
+  the same as output file"), under the GNU-style drivers and for `-r` too.
+  Run as ld.lld, lld-link or ld64.lld, bald links it as LLD 23 does: the
+  inputs are read before the output replaces the name. A
+  command-line input's own symbolic link of another name is caught in ELF
+  links, by comparing the opened file's device and inode with the output's
+  (no extra path lookups); other formats compare inputs named like the
+  output. The entries of a script that is itself an input are not checked:
+  GNU ld reads it only after opening the output. As in GNU
   ld, a `-l` search and a hard link to an input are not checked: the
   output replaces the name and leaves the input's bytes alone.
 
@@ -325,6 +343,12 @@ their own sections below.
   without shared libraries (every `-static` one), which has no `.dynsym`:
   it roots nothing for `--gc-sections` and keeps no LTO definition. A
   static PIE honours it.
+- The linker defines `__bss_start`, `_edata`, `edata`, `_end`, `end`,
+  `_etext` and `etext` (without a SECTIONS script) wherever something names
+  them, a linked shared library's definition included, and exports them:
+  an executable those a library defines (a version script's `global:`
+  can name them), a shared library those it references, as GNU ld and LLD
+  23 do.
 - An executable exports a definition a linked shared library defines or
   references, through the version script as any export: the script's node
   versions it and `local:` keeps it out (GNU ld refuses a `local:` one a
@@ -340,7 +364,8 @@ their own sections below.
   output keeps out of `.dynsym` (hidden, internal, `local:`, or
   `--exclude-libs`) is reported as `non-exported symbol 'cb' in 'main.o'
   is referenced by DSO 'libl.so'`, for every library on the line, a
-  dropped `--as-needed` one too, and only a warning under
+  dropped `--as-needed` one too, that it checks (one whose DT_NEEDED
+  entries are all on the line), and only a warning under
   `--warn-unresolved-symbols` or `--noinhibit-exec`. Run as ld.lld,
   bald exports what a dropped library defines or references too, as lld
   does. For exports, a library on the line that a kept one names in
@@ -369,9 +394,12 @@ their own sections below.
   `--no-allow-shlib-undefined` and `--exclude-libs` see its references
   and definitions once a kept library needs it. An entry found nowhere
   gets GNU ld's warning (`libl.so, needed by liba.so, not found (try using
-  -rpath or -rpath-link)`), and the references only it could answer are
-  then reported. The files read and the paths probed are inputs of the
-  relink cache, and the two variables part of its argument identity. Run
+  -rpath or -rpath-link)`), before any error the link reports and, as GNU
+  ld gives it on every link, again on a null or patch relink; the
+  references only it could answer are then reported. The files read, the paths probed and the directories an
+  ld.so.conf `include` glob lists are inputs of the relink cache (a file
+  added there sends the next link to a full one), and the two variables
+  part of its argument identity. Run
   as ld.lld, bald loads none, as lld does.
 - Past 65,279 output sections, `-r` and final links alike use extended
   section numbering: a `.symtab` symbol in a higher section says
@@ -445,7 +473,13 @@ their own sections below.
   the loader relocates it, and an interposable one's GOT slot gets a
   GLOB_DAT; only a fixed value (`x = 0x1000;`) is `SHN_ABS`, as in lld.
   `--defsym name=value` (and a `--just-symbols` definition) is exported as
-  `SHN_ABS` the same way, as GNU ld does.
+  `SHN_ABS` the same way, as GNU ld does. An assignment outside SECTIONS
+  (`--defsym x=f+1` among them) gets the same type and section in `.symtab`
+  and `.dynsym`. Under the GNU drivers these follow ld.bfd: the type of the
+  one defined symbol the expression names, and absolute for arithmetic.
+  Run as ld.lld, they follow ld.lld: a type only for a bare symbol, and
+  `f + 1` placed in `f`'s section. Pointers to such a symbol are still
+  relocated when its value moves with the image, as in lld.
 - A `--defsym` alias may name a symbol the linker makes (`a=__start_foo`,
   `__stop_foo`, `__ehdr_start`, `_end`, ...) though nothing else names it,
   and takes its value, as in GNU ld; a shared library exports it, as GNU
@@ -456,7 +490,10 @@ their own sections below.
   script assignment) is not supported yet. An alias of a COMMON is the
   COMMON's one slot (under `-r`, the one `-d` gives it) and an OBJECT in
   `.symtab` and `.dynsym`, and an alias of a weak definition is GLOBAL,
-  under `-r` too (GNU ld and lld).
+  under `-r` too (GNU ld and lld). Every alias has size 0 there, as in GNU
+  ld and lld, not its target's size. An alias that replaces an input's own
+  definition of its name also gets size 0, as in lld (GNU ld keeps that
+  definition's size).
 - `-z relro`, `-z now` (PT_GNU_RELRO, in static executables too, with the TLS
   template `.tdata` leading the region as in GNU ld and lld), `--build-id`
   (`sha1`/`tree` 20 bytes, `md5` and `uuid` 16, `fast` 8 as in lld, `0x...`,
@@ -466,6 +503,15 @@ their own sections below.
 - Under `--gc-sections` a name only collected code referenced is no import:
   it stays out of `.dynsym`, and an `--as-needed` library nothing live uses
   is not needed (lld; GNU ld drops the symbol but keeps the library).
+  A call a relaxation dropped from live code (an executable's
+  `__tls_get_addr` after general- or local-dynamic TLS relaxes to
+  local-exec) still counts, as in GNU ld and lld.
+- GNU-style, a kept shared library's strong reference makes an
+  `--as-needed` library after it that defines the name needed, unless a
+  kept library names it in DT_NEEDED; the referrer's own dependencies,
+  missing or found only through its runpath, do not matter (GNU ld).
+  Run as ld.lld, only the link's own references make one needed, as in
+  LLD 23.
 - Weak references alone do not make an `--as-needed` library needed; when
   nothing else does, they stay unbound as if nothing defined them, and a
   weak `name@VER` only that library provides is an error (GNU ld and lld).
@@ -495,10 +541,12 @@ their own sections below.
   `lfun@V2'`), and so is the program's plain definition. Run as ld.lld,
   bald checks such a reference, as LLD 23 does, only when the library its
   version comes from is on the line. Run as ld.lld, the check covers
-  every library on the line, a dropped `--as-needed` one too, as LLD 23
-  does, warns rather than fails under `--noinhibit-exec`, and
-  follows DT_NEEDED chains including `$ORIGIN` itself and, as lld does,
-  reports nothing for a library whose dependencies are not all found. A name `-u` leaves undefined is not
+  every library on the line, a dropped `--as-needed` one too, whose
+  DT_NEEDED entries all name libraries on the line, as LLD 23 does: it
+  loads nothing for DT_NEEDED (not through `-rpath-link` either), so a
+  library needing one the line lacks is not checked, while any library on
+  the line answers the checked ones' references. It warns rather than
+  fails under `--noinhibit-exec`. A name `-u` leaves undefined is not
   reported against a library that needs it (except under `--gc-sections`),
   as in GNU ld; lld reports it. `--error-limit=N` caps error lists.
 - Loader flags: `-z nodelete`, `nodlopen`, `interpose`, `initfirst`,
@@ -663,9 +711,19 @@ their own sections below.
   declared LOAD lays its sections out in the file by load address
   (offset = p_offset + lma - p_paddr) whatever their addresses, so one may
   span a gap or hold `OVERLAY` members, and its memory size runs by load
-  address too; `BYTE`/`SHORT`/`LONG`/`QUAD`
+  address too; the LOADs go in the file by load address (the one holding
+  the file header first), whatever order `PHDRS` declares them in. An
+  allocated section in no LOAD (`:NONE`, or only a
+  PT_NOTE) goes in the file past the loaded image, at an offset congruent
+  to its address, with ld's "allocated section not in segment" warning;
+  a PT_LOAD with `FILEHDR` or `PHDRS` after one without is GNU ld's
+  error (ld.lld, and bald run as `ld.lld`, lay it out);
+  `BYTE`/`SHORT`/`LONG`/`QUAD`
   and `=fill`; `DATA_SEGMENT_ALIGN`/`DATA_SEGMENT_RELRO_END`/`DATA_SEGMENT_END`.
-- `OVERLAY` with `__load_start_*`/`__load_stop_*`.
+- `OVERLAY` with `__load_start_*`/`__load_stop_*`. Each member that needs
+  range-extension thunks or erratum stubs (Cortex-A53, Cortex-A8 and the
+  other 32-bit ARM fixes) gets its own, as in GNU ld, and its branches go to
+  them though the members share addresses.
 - lld's `OVERWRITE_SECTIONS`: each description replaces the `SECTIONS`
   description of its name, in place, or joins the built-in layout when there
   is no `SECTIONS` command. One that replaces nothing in a `SECTIONS` script
@@ -857,7 +915,10 @@ their own sections below.
   `-fuse-ld=lld`) loads LLVMgold itself. `--lto-CGO`, `--lto-newpm-passes`,
   `--lto-aa-pipeline`, the vtable checks, `--thinlto-single-module`,
   `--load-pass-plugin` and `--lto=` have no plugin counterpart and are
-  refused.
+  refused. `--lto-partitions` is read as ld.lld and wasm-ld 23 read it, a
+  signed decimal kept in 32 bits (`4294967296` is 0 and refused, `-1` is
+  4294967295), but at most 1024 partitions are asked of LLVM, where LLD
+  allocates per partition and runs out of memory.
 
 ### Output content (mold options)
 
@@ -940,9 +1001,10 @@ their own sections below.
   getopt allows, short options take joined values (`-uSYM`, `-RPATH`,
   `-aarchive`). An unknown `-z` keyword warns and is ignored (lld's
   `-z nognustack` and `-z dead-reloc-in-nonalloc=`, which change the
-  output, are refused, and so are its `-z rel` and `-z rela` except where
-  they name the format bald writes: REL on i386 and ARM, RELA elsewhere;
-  ld.bfd ignores both with a warning), and of
+  output, are refused; run as GNU ld, `-z rel` and `-z rela` warn and are
+  ignored, as in ld.bfd, while run as ld.lld they are refused except where
+  they name the format bald writes: REL on i386 and ARM, RELA elsewhere),
+  and of
   `-shared`, `-pie` and `-no-pie` the last given wins, both as in GNU ld
   (`-shared -no-pie` links a position-dependent executable). As there,
   `-shared` still makes unresolved symbols ignored when a later `-pie` or
@@ -998,11 +1060,14 @@ their own sections below.
 - **`--reproduce=FILE`** writes a tar of every file read (archives, shared
   libraries, scripts, `-l` results) with a `response.txt`; `bald @response.txt`
   in the unpacked directory reproduces the link byte for byte. Written for
-  failed links too.
+  failed links too. As in ld.lld 23, an ELF link's response file starts
+  with `--chroot .`, so absolute paths read during the link (a GROUP in
+  libc.so) find their copies in the tar, and `-o`, `-Map`, `--why-extract`
+  and `--print-archive-stats` keep only their file names.
 - **`--repro`** (mold) writes the same archive to `<output>.repro.tar` with
   members under `<output>.repro/`. The layout is lld's: response-file paths
-  point at the archived copies rather than using mold's `-C`/`--chroot`.
-  `--repro` and `--chroot` are omitted from the replayed command line.
+  point at the archived copies, and the link's own `--repro` and `--chroot`
+  are omitted from the replayed command line.
   `--reproduce=FILE` takes precedence.
 - **`--chroot DIR`** (`--chroot=DIR`, mold; not chroot(2)) resolves every
   absolute path the link opens under `DIR` after lexical cleaning (`..` stops
@@ -1073,20 +1138,28 @@ their own sections below.
   the trailing zeros of the output's times), a same-size edit later in the
   second the output was recorded in moves none of them, so there the cache
   also records a digest of the output: the content-hash build ID when the
-  link wrote a 20-byte one (`--build-id`, `sha1`), otherwise a parallel hash
-  of the output taken when its identity is recorded. A null link, patch or
-  rename proof against such a record first rehashes the output, and a
-  mismatch or a missing digest means a full link. Fine-grained filesystems
-  record and check no digest. A forked link records the output in its
+  link wrote a 20-byte one (`--build-id`, `sha1`), otherwise the same
+  chunked hash of the bytes the link wrote, taken from memory as it writes
+  them (the ELF mapping before it is unmapped, the PE, Mach-O and Wasm
+  images before or as they are written), not read back. A patch updates the
+  digest the proof computed, rehashing only the chunks it rewrote. Outputs
+  a later step rewrites (`--oformat binary`, `--gdb-index`, a separate debug
+  file), ELF `-r` outputs and Wasm images streamed to disk are hashed when
+  their identity is recorded. A null link, patch or rename proof against
+  such a record first rehashes the output, reading it in parallel (on a
+  whole-second FUSE passthrough about 27 ms for 31 MB and 140 ms for
+  226 MB, where faulting in a mapping took 37 and 210 ms), and a mismatch
+  or a missing digest means a full link. Fine-grained filesystems record and check no
+  digest, and the writers take none (one `fstatfs` and `fstat`, or `statfs`
+  and `stat`, tell). A forked link records the output in its
   teardown, after the build was released; it settles (touches) the output
   and notes its identity before the release, so an edit after it
   (`bald ... && patchelf ...`) moves that identity. Network and FUSE
   filesystems, which stamp the mtime at writeback, settle in teardown
-  instead, so there the forked link takes the output's digest before the
-  release (reading a 20-byte content-hash build ID; otherwise hashing the
-  output, which a FUSE mount that drops a file's page cache at every open
-  serves again: about 11-22 ms for 25 MiB and 55-110 ms for 200 MiB on a
-  Python passthrough), and teardown records the output only if it still
+  instead, so there the forked link notes the output's digest before the
+  release (the one it wrote, without opening the output: about 0.1 ms on a
+  Python FUSE passthrough at 25 and 200 MiB, where reading it back took
+  13-20 ms and 90-150 ms), and teardown records the output only if it still
   matches that digest; an output rewritten in between is recorded under an
   identity no file has, and the next link is full. `--no-fork` links and
   null or patch links record before the release and need none of this.
@@ -1397,7 +1470,10 @@ ones, from COFF objects, import libraries and static archives.
   resolves as lld-link resolves it: to a pointer in `.rdata` holding X's
   address, with a base relocation, and with lld-link's warning ("a.obj:
   locally defined symbol imported: X (defined in b.obj) [LNK4217]", or
-  `<root>:` for an `/INCLUDE`) for each object naming it. lld-link 23 does
+  `<root>:` for an `/INCLUDE`) for each object naming it, unless
+  `/IGNORE:4217` silences it. When X is an
+  alias, the warning names its target; an `/ALTERNATENAME` of X counts
+  only while something refers to X, as in lld-link. lld-link 23 does
   not pull an archive member for it (the link fails) and never says
   LNK4286; neither does bald. Under `/OPT:REF`, lld-link 23 collects a
   definition only the pointer names and leaves the pointer at the image
@@ -1472,6 +1548,11 @@ ones, from COFF objects, import libraries and static archives.
   the MinGW protocol and are diagnosed (use `__declspec(dllimport)` or
   `.refptr` pointers). Auto-import links reuse unchanged outputs and rebuild
   after input changes.
+- **`-lldmingw`** (or `/lldmingw`), which lld's MinGW driver passes to
+  lld-link, is taken as lld-link takes it rather than as `-l ldmingw`: the
+  link auto-imports, and a DLL without exports exports every symbol. Its
+  other MinGW rules (lld-link's COMDAT, `.drectve` and naming differences)
+  are not modelled.
 - **COMDAT** selection `ANY`, `NODUPLICATES`, `SAME_SIZE`, `EXACT_MATCH`,
   `LARGEST`; associative `.pdata`/`.xdata` follow the leader. Mixed `ANY`
   and `LARGEST` copies merge as `LARGEST`, as lld-link merges them; a
@@ -1503,7 +1584,9 @@ ones, from COFF objects, import libraries and static archives.
   them in one pass in byte order of `from` (repeated only when a pass pulls
   an archive member), and only to a `to` that is by then defined, lazy, a
   COFF weak alias or an already applied alternate name: a chain `a=b`,
-  `b=c` leaves `a` undefined unless `b` is referenced and sorts first.
+  `b=c` leaves `a` undefined unless `b` is referenced (also as the entry
+  point or an export target) and sorts first. A name an import library
+  supplies counts as lazy, and no alternate name of it applies.
   GNU-style links, whose `--defsym` and stdcall fixups become such
   directives, follow chains (GNU ld itself ignores `-alternatename`). `/FAILIFMISMATCH:key=value` rejects
   ABI-incompatible live objects.
@@ -1538,8 +1621,14 @@ ones, from COFF objects, import libraries and static archives.
   symbols, and `--output-def` lists them without a `LIBRARY` line.
 - `--output-def` and `--out-implib` write a definition file and a
   short-import library. `/EXPORT:public=target,@ordinal` keeps sparse
-  ordinals; `NONAME` exports bind by ordinal; `DATA`/`PRIVATE` carry into the
-  side outputs. `/EXPORT:public=DLL.symbol` writes a forwarded export. Local
+  ordinals; `NONAME` exports bind by ordinal (one without an ordinal is
+  refused under lld-link, as lld-link does, and numbered like any other
+  in GNU-style links, as GNU ld does); `DATA`/`PRIVATE` carry into the
+  side outputs. Exports without an ordinal are numbered in name order after
+  the highest explicit one, as lld-link does, or in GNU-style links from
+  the table's base, as GNU ld does: 1, or the lower of the lowest explicit
+  ordinal and the highest less the export count plus one when the highest
+  exceeds that count. `/EXPORT:public=DLL.symbol` writes a forwarded export. Local
   export targets pull lazy archive members. A target an import library
   supplies exports its jump thunk (`/EXPORT:myexit=ExitProcess`) or, named
   `__imp_X`, its address slot, and `__ImageBase` exports RVA 0, as lld-link
@@ -1549,23 +1638,41 @@ ones, from COFF objects, import libraries and static archives.
   import library is laid out
   like `llvm-lib`'s: both linker members, a `//` long-name table for DLL
   names past 15 bytes, and no bare-name index entry for `DATA` imports.
-- A name exported more than once resolves as in lld-link 23, in both
-  drivers (lld's MinGW driver does the same; GNU ld merges the flags
-  instead). A later request for another target, or an identical one, is
-  ignored; a command-line or `.def` request of the same target replaces a
-  `.drectve` one silently; any other conflicting request, including a second
-  directive, is ignored with a warning, so the first specification wins, as
-  link.exe documents for LNK4197. lld-link 22 and older let the last
-  directive win instead. Flags and ordinals never merge, and an ordinal requested twice is
-  an error even for one name. An lld-link-style link still requires an
-  ignored request's other target to be defined, as lld-link takes every
-  export's target as a reference before it merges them; a GNU-style link
-  does not, as GNU ld does not. bald reads every directive first, so a
-  member's directive keeps its target against a command-line export of the
-  same name, as lld-link does for a member loaded by an object's reference,
-  `/INCLUDE` or as a plain object. lld-link alone takes the command line's
-  target when that export is the only thing pulling the member in, as it
-  reads such a member's directives after the command line's exports.
+- A name exported more than once resolves as in lld-link 23 under the
+  lld-link driver. A later request for another target, or an identical
+  one, is ignored; a command-line or `.def` request of the same target
+  replaces a `.drectve` one silently; any other conflicting request,
+  including a second directive, is ignored with a warning, so the first
+  specification wins, as link.exe documents for LNK4197. lld-link 22 and
+  older let the last directive win instead. Flags and ordinals never
+  merge, and an ordinal requested twice is an error even for one name. An
+  ignored request's other target must still be defined, as lld-link takes
+  every export's target as a reference before it merges them. bald reads
+  every directive first, so a member's directive keeps its target against
+  a command-line export of the same name, as lld-link does for a member
+  loaded by an object's reference, `/INCLUDE` or as a plain object.
+  lld-link alone takes the command line's target when that export is the
+  only thing pulling the member in, as it reads such a member's directives
+  after the command line's exports. GNU-style links merge as GNU ld does
+  (lld's MinGW driver keeps lld-link's rules): one entry per name, target
+  and ordinal, the `.def` file's first and the first of identical ones
+  kept whole; each name's entries then merge, silently, into the one whose
+  target sorts first, taking the last explicit ordinal in that order and
+  every flag.
+- Module-definition `EXPORTS` read as a token stream, as lld-link and GNU
+  ld read them: an export may span lines and a line may hold several. The
+  attributes `DATA`, `NONAME` and `PRIVATE` are keywords only in upper case
+  under lld-link (as lld-link 23 reads them) and in upper or lower case in
+  GNU-style links (as GNU ld does); any other spelling names the next
+  export. Under lld-link, ordinals read as lld-link 23 reads them: `@`
+  takes the next token, even on the next line; one it cannot read as a
+  16-bit number, or 0, gives no ordinal; the last ordinal counts; an `@`
+  word that is no number names the next export; and `NONAME` must
+  follow the ordinal. GNU-style links reject these forms, as GNU ld does.
+  A comma in an export is an error under lld-link ("unknown directive"),
+  as in lld-link 23; GNU-style links take commas after the ordinal and
+  between exports, and refuse an ordinal after a comma or attribute, as
+  GNU ld does.
 - Module-definition `SECTIONS`/`SEGMENTS` apply `READ`, `WRITE`, `EXECUTE`
   and `SHARED` like `/SECTION`.
 
@@ -1586,9 +1693,11 @@ ones, from COFF objects, import libraries and static archives.
   else (lld-link's `efi_application`, say) is GNU ld's "invalid subsystem
   type". The version is read as GNU ld reads it, with `strtoul`
   (`console:` is version 0), and text left over after it is GNU ld's "bad
-  version number" warning. Without `-e`, `native`, `posix` and `wince` take
-  GNU ld's entries (`NtProcessStartup`, `__PosixProcessStartup`,
-  `WinMainCRTStartup`). A GNU-style executable whose entry symbol is not
+  version number" warning. Without `-e`, a GNU-style link takes GNU ld's
+  entry: a DLL's is `DllMainCRTStartup` (`_DllMainCRTStartup@12` on x86),
+  and an executable's follows its subsystem alone (`mainCRTStartup`,
+  `WinMainCRTStartup` for `windows` and `wince`, `NtProcessStartup`,
+  `__PosixProcessStartup`), never a wide startup a `wmain` suggests. A GNU-style executable whose entry symbol is not
   defined starts at `.text`, as with GNU ld, which warns only for an `-e`
   symbol.
 - GNU `--build-id[=style]` writes a debug directory with a CodeView record
@@ -1905,7 +2014,10 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
 An island after a script's last input section goes before the section's
 trailing commands (`. = ALIGN(8); _etext = .;`), as GNU ld places its
 stubs, so a trailing alignment absorbs it rather than the section growing
-past the script's end; the same holds for 32-bit ARM's thunks.
+past the script's end; the same holds for 32-bit ARM's thunks. Where
+erratum stubs and an island meet, after the last input section or between
+two, the island follows the stubs and any BTI landing pads follow it, so
+none is written over another.
 
 - **Less common relocations**, as GNU ld carries them out: the literal
   `ldr` of a GOT slot `-mcmodel=tiny` code uses (`GOT_LD_PREL19`, and
@@ -1954,7 +2066,9 @@ past the script's end; the same holds for 32-bit ARM's thunks.
   Stub room is reserved for every site, so `=adr` does not shrink the image
   as ld's does; an unused stub reads as zeros, as in ld's stub section. Stubs follow the last input section of the output section, or the
   site's own section if out of range (under a linker script too, the next
-  input section moving past them; the same holds for 32-bit ARM's erratum
+  input section, or the data and assignments the script places after the
+  last one, moving past them, as GNU ld's stub sections and lld's patch
+  sections sit among the inputs; the same holds for 32-bit ARM's erratum
   stubs). Layout repeats until no new sites
   appear; patched sites stay patched. ADRP-to-ADR rewriting is not used; stubs
   have no `$x` or `__CortexA53843419_*` symbols.
@@ -2108,13 +2222,18 @@ including for `-r` and `--emit-relocs`.
   and `TLS_LE32` in shared libraries. `R_ARM_TLS_DESCSEQ`-style relaxation
   hints and pre-EABI relocations are refused.
 - **Interworking.** Calls become BL or BLX to match the target state. State-
-  changing B/B.W and branches beyond ±16 MiB go through 16-byte thunks (Thumb
+  changing B/B.W and branches beyond their reach (±16 MiB for Thumb, ±32 MiB
+  for ARM-state BL/BLX/B, checked exactly as in GNU ld and lld) go through
+  16-byte thunks (Thumb
   and ARM entries) in islands planned like aarch64's. An M-profile core
   (Cortex-M) has no ARM state, so its thunks are lld's Thumb-only ones:
   `movw`/`movt`/`bx ip` for ARMv7-M and ARMv8-M, and the `push`/`ldr`/`pop
   {r0, pc}` sequence for ARMv6-M (PC-relative forms in PIC output). An
   output section holding thunks is 8-aligned, as GNU ld aligns its stub
-  sections, so they sit on a word even in 2-aligned Thumb code. Calls to
+  sections, so they sit on a word even in 2-aligned Thumb code; a group at
+  an input boundary off a word starts after two bytes of padding (and two
+  more after it keep what follows aligned), so a link whose every boundary
+  in reach is off a word still gets its thunks, as in GNU ld and lld. Calls to
   undefined weak symbols become NOPs. A conditional Thumb B.W (`THM_JUMP19`) to an import or
   a preemptible export goes to the PLT entry's Thumb stub, as in GNU ld and
   lld (it has no thunk, so the stub must be within ±1 MiB).
@@ -2134,8 +2253,9 @@ including for `-r` and `--emit-relocs`.
   placement (`.ARM.exidx.ramfunc`) join `.ARM.exidx`, as in lld. A table a
   script places (`.ARM.exidx : { *(.ARM.exidx*) }`, or STM32CubeIDE's
   `.ARM`) is completed the same way, and what the script assigns after
-  its inputs (`__exidx_end = .`) lies past every entry, thunks' included.
-  `PT_ARM_EXIDX` and
+  its inputs (`__exidx_end = .`) lies past every entry, thunks' included;
+  a thunk's entry that merging drops (after undescribed code) takes no
+  room. `PT_ARM_EXIDX` and
   `__exidx_start`/`__exidx_end` are provided. Under `--gc-sections` index
   entries live with their code; `-r` keeps `sh_link`.
 - **Flags and attributes.** Inputs must be EABI5; BE8 inputs are refused
@@ -2744,7 +2864,8 @@ The stack comes first in memory unless `--no-stack-first` is given. `--export`
 and `--export-if-defined` can name the non-PIC `__stack_pointer`, used or not,
 `__tls_base` with or without shared memory, and `__indirect_function_table`
 when the module has a table; `--export-dynamic` and `--export-all` export the
-stack pointer when the inputs allow mutable globals. As in wasm-ld, an
+stack pointer, and the other mutable globals the linker makes such as the
+shared-memory `__tls_base`, only when the inputs allow mutable globals. As in wasm-ld, an
 `--export` naming no definition is left out under `--allow-undefined`,
 `--unresolved-symbols=ignore-all` or `import-dynamic`, a warning under
 `--warn-unresolved-symbols`, and an error otherwise; a weak undefined function

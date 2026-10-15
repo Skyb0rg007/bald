@@ -11,6 +11,11 @@ pub struct Selection {
     pub native: FxHashMap<usize, VecDeque<Vec<Option<bool>>>>,
     /// A GNU-style (MinGW) link: see `select_comdats`.
     pub mingw: bool,
+    /// `/FORCE:MULTIPLE` or `--allow-multiple-definition`: a duplicate
+    /// COMDAT keeps its first copy.
+    pub force_multiple: bool,
+    /// The duplicates the last selection kept the first copy of.
+    pub duplicates: Vec<String>,
 }
 impl Selection {
     pub fn select(
@@ -34,7 +39,9 @@ impl Selection {
             .iter()
             .map(comdat_info)
             .collect::<Result<Vec<_>>>()?;
-        let kept = select_comdats(&objects, &roles, self.mingw, None)?;
+        self.duplicates.clear();
+        let force = self.force_multiple.then_some(&mut self.duplicates);
+        let kept = select_comdats(&objects, &roles, self.mingw, force)?;
         self.native.clear();
         for (i, object) in native.iter().enumerate() {
             self.native

@@ -89,7 +89,7 @@ pub(super) fn select_needed<'link>(
     walk_occurrences(
         dsos,
         resolution,
-        options.order,
+        (options.order, options.lld),
         &identities,
         &mut state,
         &mut schedule,
@@ -413,15 +413,11 @@ fn collect_nonpositional_common<'link>(
 fn walk_occurrences<'link>(
     dsos: &[SharedObject<'link>],
     resolution: &Resolution<'link>,
-    order: InputOrder<'_>,
+    (order, lld): (InputOrder<'_>, bool),
     identities: &[DsoId],
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
-    // Each DSO's DT_NEEDED entries are checked against every soname on the
-    // command line: once, here, rather than by a scan per entry (TensorFlow
-    // links 1,166 DSOs).
-    let sonames: FxHashSet<&[u8]> = dsos.iter().map(|dso| dso.soname.as_bytes()).collect();
     for (index, dso) in dsos.iter().enumerate() {
         let position = order
             .dso_positions
@@ -453,15 +449,9 @@ fn walk_occurrences<'link>(
             continue;
         }
         retain_direct_dso(index, dsos, identities, state);
-        record_strong_references(
-            (index, position),
-            dsos,
-            &sonames,
-            resolution,
-            order,
-            state,
-            schedule,
-        );
+        if !lld {
+            record_strong_references((index, position), dsos, resolution, order, state, schedule);
+        }
     }
 }
 
@@ -574,18 +564,16 @@ fn retain_direct_dso(
 fn record_strong_references<'link>(
     (dso_index, dso_position): (usize, InputBoundary),
     dsos: &[SharedObject<'link>],
-    sonames: &FxHashSet<&[u8]>,
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
-    let dso = &dsos[dso_index];
-    let has_unseen_dependency = dso
-        .refs
-        .iter()
-        .any(|candidate| candidate.kind == DsoRefKind::Needed && !sonames.contains(candidate.name));
-    for reference in &dso.refs {
+    // GNU ld keeps an --as-needed library that defines what a kept one
+    // strongly references, whatever the referrer's own dependencies (those
+    // it cannot find or load later may define the name too) unless a kept
+    // library names it in DT_NEEDED: `available_dsos`.
+    for reference in &dsos[dso_index].refs {
         if reference.kind != DsoRefKind::Strong {
             continue;
         }
@@ -598,7 +586,7 @@ fn record_strong_references<'link>(
             schedule,
         );
         let available_dso = defined_by(dsos, &state.available_dsos, reference.name);
-        if !regular && !available_dso && !has_unseen_dependency {
+        if !regular && !available_dso {
             state.unresolved.entry(reference.name).or_default().dso = true;
         }
     }

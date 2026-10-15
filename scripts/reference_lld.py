@@ -1,8 +1,8 @@
 """The reference LLD that bald's tests compare against.
 
 Every reference comparison uses one LLD: the pinned Rust toolchain's rust-lld
-(rust-toolchain.toml), or BALD_REFERENCE_LLD (a rust-lld path) when set. A
-toolchain bump moves the reference. rust-lld picks its driver from argv[0], so
+(rust-toolchain.toml), or BALD_REFERENCE_LLD (a rust-lld path; a relative one
+is under the workspace root) when set. A toolchain bump moves the reference. rust-lld picks its driver from argv[0], so
 the flavors are links (copies on Windows) named after it, in one directory
 under the target directory. crates/bald-test-support-lld is the Rust twin.
 """
@@ -22,13 +22,24 @@ EXE = '.exe' if os.name == 'nt' else ''
 def rust_lld():
     """BALD_REFERENCE_LLD, else the pinned toolchain's rust-lld."""
     if os.environ.get('BALD_REFERENCE_LLD'):
-        path = Path(os.environ['BALD_REFERENCE_LLD']).resolve()
+        # A relative path names a file under the workspace root, as in the
+        # Rust twin, whatever directory the caller runs from.
+        path = (ROOT / os.environ['BALD_REFERENCE_LLD']).resolve()
         if not path.is_file():
             raise SystemExit(f'BALD_REFERENCE_LLD={path} is not a file')
         return path
     rustc = os.environ.get('RUSTC', 'rustc')
-    run = lambda *args: subprocess.run([rustc, *args], cwd=ROOT, check=True,
-                                       capture_output=True, text=True).stdout
+
+    def run(*args):
+        try:
+            return subprocess.run([rustc, *args], cwd=ROOT, check=True,
+                                  capture_output=True, text=True).stdout
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(error, 'stderr', None) or error
+            raise SystemExit(f'cannot ask {rustc} for the pinned toolchain\'s rust-lld '
+                             f'({str(detail).strip()}); install the toolchain in '
+                             f'rust-toolchain.toml or set BALD_REFERENCE_LLD to a rust-lld '
+                             f'of LLD {MINIMUM_MAJOR} or newer') from None
     sysroot = run('--print', 'sysroot').strip()
     host = re.search(r'^host: (\S+)', run('-vV'), re.M).group(1)
     path = Path(sysroot, 'lib', 'rustlib', host, 'bin', 'rust-lld' + EXE)
@@ -48,7 +59,9 @@ def reference_lld_dir():
         lld = rust_lld()
         stat = lld.stat()
         key = hashlib.sha256(f'{lld}\0{stat.st_size}\0{stat.st_mtime_ns}'.encode()).hexdigest()[:16]
-        target = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target'))
+        # Absolute, as cargo resolves a relative CARGO_TARGET_DIR against the
+        # caller's directory: harnesses run the flavors with other cwds.
+        target = Path(os.path.abspath(os.environ.get('CARGO_TARGET_DIR') or ROOT / 'target'))
         directory = target / 'reference-lld' / key
         if not directory.is_dir():
             directory.parent.mkdir(parents=True, exist_ok=True)

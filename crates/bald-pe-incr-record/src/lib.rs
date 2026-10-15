@@ -90,6 +90,8 @@ pub struct Inputs<'r, 'a> {
     pub image: &'r [u8],
     /// The entry point's name.
     pub entry: &'r str,
+    /// `/IGNORE:4217`: no local import warns.
+    pub ignore_local_imports: bool,
     /// The short imports a hashed CodeView GUID mixes, if it is one.
     pub guid_imports: Option<&'r [bald_coff_archive::ShortImport]>,
 }
@@ -120,21 +122,29 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         })
         .collect();
     // Each name with what uses it other than its definer: the objects that
-    // refer to it, up to sixteen, or many (roots count as many), as a range
-    // of `refs`.
+    // refer to it, up to sixteen (all of them for an archive member's
+    // name or an import), or many (roots count as many), as a range of `refs`.
     let refs = referenced(inputs);
-    let used = |name: &[u8]| -> Users {
+    let used_by = |name: &[u8], member: bool| -> Users {
         let hash = fx(name);
         let start = refs.partition_point(|r| r.0 < hash);
         let users = refs[start..].iter().take_while(|r| r.0 == hash);
-        let mut count = 0u8;
+        let mut count = 0;
         for &(_, object) in users {
-            if object == u32::MAX || count == FEW {
+            if object == u32::MAX || (count == FEW && !member) {
                 return (start as u32, MANY);
             }
             count += 1;
         }
         (start as u32, count)
+    };
+    let used = |name: &[u8]| used_by(name, false);
+    // A local import's pointer (`State::local_imports`).
+    let local_import =
+        |name: &[u8], def: &Def| name.starts_with(b"__imp_") && def.source().is_none();
+    let member = |def: &Def| {
+        (def.source_object())
+            .is_some_and(|o| inputs.objects.get(o).is_some_and(|o| o.name.ends_with(')')))
     };
     let mut names: Vec<(u128, Resolved, Users)> = inputs
         .definitions
@@ -144,7 +154,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
             (
                 name_key(name),
                 Resolved::Defined { rva: def.rva, out },
-                used(name),
+                used_by(name, member(def) || local_import(name, def)),
             )
         })
         .collect();
@@ -159,14 +169,14 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         (
             name_key(name.as_bytes()),
             Resolved::Address(rva),
-            used(name.as_bytes()),
+            used_by(name.as_bytes(), true),
         )
     }));
     names.extend(inputs.import_thunks.iter().map(|(name, &rva)| {
         (
             name_key(name.as_bytes()),
             Resolved::Address(rva),
-            used(name.as_bytes()),
+            used_by(name.as_bytes(), true),
         )
     }));
     // Aliases resolve as the full link resolved them, ahead of time: each
@@ -213,6 +223,27 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
             }
         }
     }
+    // GNU ld pulls a member for a strong reference to a name only a weak
+    // external's default defines; lld-link does not.
+    let mut weak_defaults: Vec<u128> = if p.one_hop_alternates {
+        Vec::new()
+    } else {
+        (p.coff_weak_by_source.keys())
+            .filter(|&&from| {
+                // Defined as the alias's default, not by a symbol of its own.
+                inputs.definitions.get(from).is_none_or(|def| {
+                    def.source().is_none_or(|(o, s)| {
+                        (inputs.objects.get(o)).is_none_or(|object| {
+                            (object.symbols.get(s))
+                                .is_none_or(|sym| object.symbol_name(sym) != from)
+                        })
+                    })
+                })
+            })
+            .map(|from| name_key(from))
+            .collect()
+    };
+    weak_defaults.sort_unstable();
     // The first resolution of a name wins, in the full link's order.
     names.par_sort_by_key(|entry| entry.0);
     names.dedup_by_key(|entry| entry.0);
@@ -224,10 +255,10 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         if count != 0 {
             used[at / 64] |= 1 << (at % 64);
         }
-        if (1..=FEW).contains(&count) {
+        if count != 0 && count != MANY {
             referencers.push((at as u32, referencer_objects.len() as u32));
             let start = start as usize;
-            referencer_objects.extend(refs[start..start + usize::from(count)].iter().map(|r| r.1));
+            referencer_objects.extend(refs[start..start + count as usize].iter().map(|r| r.1));
         }
     }
     let names: Vec<(u128, Resolved)> = names
@@ -278,6 +309,11 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         referencer_objects,
         in_patch: Default::default(),
         kept_aliases: kept_aliases(inputs),
+        local_imports: local_imports(inputs),
+        weak_defaults,
+        missing_entry: (!inputs.entry.is_empty()
+            && !inputs.definitions.contains_key(inputs.entry.as_bytes()))
+        .then(|| name_key(inputs.entry.as_bytes())),
         chain_names: chain_names(inputs),
         exporters: exporters(inputs, &refs),
         // As `codeview_guid_and_digests` mixes them.
@@ -297,6 +333,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
                 .collect()
         }),
         owners: Default::default(),
+        placed_owners: Vec::new(),
         referenced: Vec::new(),
         archives: inputs.archives.to_vec(),
         indexes: inputs.indexes.to_vec(),
@@ -323,13 +360,13 @@ fn fx(name: &[u8]) -> u64 {
     rustc_hash::FxBuildHasher.hash_one(name)
 }
 
-/// What uses a name besides its definer: how many objects refer to it (or
-/// `MANY`), and the first four.
 /// Where a name's users are in `referenced`'s list, and how many (or
 /// `MANY`).
-type Users = (u32, u8);
-const FEW: u8 = 16;
-const MANY: u8 = u8::MAX;
+type Users = (u32, u32);
+/// The most referrers recorded for a name, except an archive member's:
+/// a patch that leaves those unreferenced must know it (`State::referencers`).
+const FEW: u32 = 16;
+const MANY: u32 = u32::MAX;
 
 /// (hash (`fx`) of a name something refers to, referring object), sorted;
 /// roots (entry point, exports, forced symbols, aliases) refer as object
@@ -399,8 +436,50 @@ fn kept_aliases(inputs: &Inputs<'_, '_>) -> Vec<(u32, u128)> {
     kept
 }
 
+/// `State::local_imports`: under lld-link, the objects referring to an
+/// `__imp_X` the link made a pointer to its own X for, and each such name
+/// (object `u32::MAX`).
+fn local_imports(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32)> {
+    if !inputs.prepared.one_hop_alternates {
+        return Vec::new();
+    }
+    let names: FxHashSet<&[u8]> = (inputs.definitions.par_iter())
+        .filter(|(name, def)| {
+            name.starts_with(b"__imp_")
+                && def.source().is_none()
+                && !(inputs.import_slots).contains_key(&*String::from_utf8_lossy(&name[6..]))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    // `u32::MAX - 1`: /IGNORE:4217, which warns of none.
+    let marks: &[u32] = if inputs.ignore_local_imports {
+        &[u32::MAX, u32::MAX - 1]
+    } else {
+        &[u32::MAX]
+    };
+    let mut out: Vec<(u128, u32)> = (names.iter())
+        .flat_map(|n| marks.iter().map(|&m| (name_key(n), m)))
+        .collect();
+    for (oi, object) in inputs.objects.iter().enumerate() {
+        out.extend(
+            (object.symbols.iter())
+                .filter(|s| s.section_number == 0 && s.storage_class == IMAGE_SYM_CLASS_EXTERNAL)
+                .map(|s| object.symbol_name(s))
+                .filter(|name| names.contains(name))
+                .map(|name| (name_key(name), oi as u32)),
+        );
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// `State::chain_names`: under lld-link, the alias sources another
-/// `/ALTERNATENAME` names as its target, and the objects mentioning them.
+/// `/ALTERNATENAME` names as its target and the names of the archive
+/// members defining a target, and the objects mentioning them.
 fn chain_names(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32, u8)> {
     let key = bald_pe_incr_state::state::name_key;
     if !inputs.prepared.one_hop_alternates {
@@ -410,10 +489,28 @@ fn chain_names(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32, u8)> {
         return Vec::new();
     };
     let sources: FxHashSet<&[u8]> = aliases.iter().map(|&(from, _)| from).collect();
-    let names: FxHashSet<&[u8]> = (aliases.iter())
+    let mut names: FxHashSet<&[u8]> = (aliases.iter())
         .map(|&(_, to)| to)
         .filter(|to| sources.contains(to))
         .collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    // Whether an applied pair loads its target's member, and so makes
+    // lld-link repeat its pass, depends on the references to every name
+    // that member defines.
+    let targets: FxHashSet<&[u8]> = aliases.iter().map(|&(_, to)| to).collect();
+    for object in inputs.objects {
+        if !(object.name.ends_with(')') && object.name.contains('(')) {
+            continue;
+        }
+        let defines = (object.symbols.iter())
+            .filter(|s| s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0)
+            .map(|s| object.symbol_name(s));
+        if defines.clone().any(|name| targets.contains(name)) {
+            names.extend(defines);
+        }
+    }
     let mut chain: Vec<(u128, u32, u8)> = names.iter().map(|n| (key(n), u32::MAX, 0)).collect();
     for (oi, object) in inputs.objects.iter().enumerate() {
         chain.extend(chain_bits(object, &names).map(|(n, bits)| (key(n), oi as u32, bits)));
@@ -466,11 +563,7 @@ fn exporters(
             users.sort_unstable();
             users.dedup();
             let keys = names.into_iter().map(name_key).collect();
-            (
-                oi as u32,
-                keys,
-                (users.len() <= usize::from(FEW)).then_some(users),
-            )
+            (oi as u32, keys, Some(users))
         })
         .collect()
 }

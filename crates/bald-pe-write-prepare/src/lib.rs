@@ -85,6 +85,8 @@ pub struct PrepareOptions<'a> {
     pub synthetics: SyntheticOptions<'a>,
     /// lld-link's `/ALTERNATENAME`, which follows no chain of directives.
     pub one_hop_alternates: bool,
+    /// The entry symbol, if any.
+    pub entry: &'a str,
 }
 
 #[derive(Clone, Copy)]
@@ -173,7 +175,16 @@ pub fn prepare_timed<'a>(
         phase,
     )?;
     phase("pe-section-layout");
-    let symbols = symbols::plan(objects, &mut sections, opts.one_hop_alternates)?;
+    let roots: Vec<&[u8]> = (export_requests.iter())
+        .filter(|request| !request.forwarder)
+        .map(|request| request.target.as_bytes())
+        .chain([opts.entry.as_bytes()])
+        .collect();
+    let one_hop = opts.one_hop_alternates.then_some(symbols::OneHop {
+        roots: &roots,
+        imports: source_imports,
+    });
+    let symbols = symbols::plan(objects, &mut sections, one_hop)?;
     phase("pe-symbol-plan");
     let imports = imports::plan(
         objects,

@@ -127,6 +127,11 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             state.pe.lld_link |= arg.starts_with('/');
             continue;
         }
+        // Not `-l ldmingw`: lld-link's switch to MinGW semantics.
+        if arg.eq_ignore_ascii_case("-lldmingw") || arg.eq_ignore_ascii_case("/lldmingw") {
+            (state.pe.lld_link, state.pe.lld_mingw, state.pe.auto_import) = (true, true, true);
+            continue;
+        }
         if slash::handle(arg, &mut state, diagnostics, &mut pe_flags)? {
             continue;
         }
@@ -539,6 +544,7 @@ fn build_elf_args(
         fini,
         incremental,
         force_common,
+        fortran_common,
         sort_common,
         inhibit_common,
         default_symver: _,
@@ -708,6 +714,7 @@ fn build_elf_args(
             fini,
             incremental,
             force_common,
+            fortran_common,
             sort_common,
             dependent_libraries,
             gnu_unique,

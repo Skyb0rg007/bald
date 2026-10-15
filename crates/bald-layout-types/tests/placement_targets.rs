@@ -20,6 +20,7 @@ fn grouping_adds_at_most_two_words_to_the_flat_layout() {
     const FLAT_LAYOUT_SIZE: usize = ORIGINAL_FLAT_LAYOUT_SIZE
         + std::mem::size_of::<Vec<LinkWarning<'static>>>()
         + std::mem::size_of::<FxHashMap<u64, u64>>() // branch_routes
+        + 2 * std::mem::size_of::<FxHashMap<u64, u64>>() // veneer and branch routes' aliased sites
         + std::mem::size_of::<Vec<Vec<SectionRelocationId>>>() // jump_sites
         + std::mem::size_of::<FxHashMap<InputSectionId, X86JumpFlip>>()
         + std::mem::size_of::<(Vec<bald_aarch64_errata_types::Patch>, usize)>() // stubs, scalars

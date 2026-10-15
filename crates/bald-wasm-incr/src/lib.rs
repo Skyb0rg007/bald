@@ -30,7 +30,7 @@ pub fn patch(
         .cache_path()
         .ok_or_else(|| String::from("no relink cache"))?;
     let snapshot_path = path_beside(cache_path);
-    let mut snapshot = std::fs::read(&snapshot_path)
+    let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
         .ok()
         .and_then(|bytes| Snapshot::decode(&bytes))
         .ok_or_else(|| String::from("no patch snapshot"))?;
@@ -71,7 +71,10 @@ pub fn patch(
         return Err("a patch lies outside the output".into());
     }
     write_staged(&opts.output, file, &writes)?;
-    bald_fast_relink_commit::commit_foreign(cache, changes);
+    let dirty: Vec<_> = (writes.iter())
+        .map(|(at, bytes)| *at as usize..*at as usize + bytes.len())
+        .collect();
+    bald_fast_relink_commit::commit_foreign(cache, changes, &dirty);
     // The snapshot names the output as the commit left it.
     match bald_input_cache_io::stat_path(&opts.output) {
         Some((metadata, identity)) => {

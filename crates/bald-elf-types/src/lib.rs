@@ -173,6 +173,10 @@ impl Arch {
     pub const fn is_ppc64(self) -> bool {
         matches!(self, Arch::Ppc64 | Arch::Ppc64V1)
     }
+    /// Calls may need range-extension thunks.
+    pub fn calls_need_thunks(self) -> bool {
+        self.is_aarch64() || self.is_arm() || self.is_ppc64() || self == Arch::Ppc32
+    }
     pub fn e_machine(self) -> u16 {
         match self {
             Arch::X86_64 => EM_X86_64,

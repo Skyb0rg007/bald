@@ -4,7 +4,7 @@
 //! through the linker.
 
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum CacheMode {
@@ -33,17 +33,28 @@ fn cache_mode_value(value: Option<OsString>) -> CacheMode {
     match value {
         None => CacheMode::Default,
         Some(value) if value == "0" || value == "off" => CacheMode::Disabled,
-        // A device or FIFO (`BALD_CACHE=/dev/null`) holds no cache: reading
-        // a FIFO waits for a writer that never comes, and the rename that
-        // stores a cache would replace the node itself.
-        Some(value)
-            if std::fs::metadata(&value)
-                .is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir()) =>
-        {
-            CacheMode::Disabled
-        }
+        Some(value) if !holds_cache(Path::new(&value)) => CacheMode::Disabled,
         Some(value) => CacheMode::Path(PathBuf::from(value)),
     }
+}
+
+/// Whether a relink cache may live at `path`. A device or FIFO
+/// (`BALD_CACHE=/dev/null`, `mkfifo out.bald-cache`) holds none: reading a
+/// FIFO waits for a writer that never comes, and the rename that stores a
+/// cache would replace the node itself.
+fn holds_cache(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .ok()
+        .is_none_or(|metadata| metadata.is_file() || metadata.is_dir())
+}
+
+/// The relink cache beside `output` (`<output>.bald-cache`), unless a
+/// device or FIFO already sits there.
+pub fn default_cache_path(output: &Path) -> Option<PathBuf> {
+    let mut path = output.as_os_str().to_owned();
+    path.push(".bald-cache");
+    let path = PathBuf::from(path);
+    holds_cache(&path).then_some(path)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -151,6 +162,27 @@ mod tests {
                 cache_mode_value(Some(fifo.clone().into_os_string())),
                 CacheMode::Disabled
             );
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_device_or_fifo_beside_the_output_disables_the_default_cache() {
+        let directory =
+            std::env::temp_dir().join(format!("bald-env-default-fifo-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let output = directory.join("out");
+        assert_eq!(
+            default_cache_path(&output),
+            Some(directory.join("out.bald-cache"))
+        );
+        let made = std::process::Command::new("mkfifo")
+            .arg(directory.join("out.bald-cache"))
+            .status()
+            .is_ok_and(|status| status.success());
+        if made {
+            assert_eq!(default_cache_path(&output), None);
         }
         std::fs::remove_dir_all(&directory).unwrap();
     }

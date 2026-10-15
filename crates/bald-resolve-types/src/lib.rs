@@ -380,6 +380,9 @@ pub struct Resolution<'link> {
     /// `--defsym` aliases of a name the linker makes (`a=__start_foo`),
     /// with that name: each is worth its target's value once laid out.
     pub linker_aliases: Vec<(&'link [u8], &'link [u8])>,
+    /// Every `--defsym` alias, sorted. An alias is a symbol of its own, of
+    /// size 0 in .symtab and .dynsym, as GNU ld and lld write it.
+    pub defsym_aliases: Vec<GlobalId>,
     /// True when at least one regular definition is tentative COMMON. Dynamic
     /// dependency selection uses this to keep its uncommon positional-common
     /// scan completely off ordinary links.
@@ -400,6 +403,10 @@ pub struct Resolution<'link> {
     /// that does not move with the image (`x = 0x5000;`, `--defsym
     /// x=a-b`), ascending: nothing relocates a pointer to one.
     pub absolute_assigned: Vec<GlobalId>,
+    /// The type and section of the globals a script assigns outside
+    /// SECTIONS (`--defsym x=f+1` among them) where the reference linker
+    /// gives them other than a plain script symbol's, ascending by global.
+    pub script_symbols: Vec<ScriptSymbol>,
     /// The global each of `bald_dynamic::export_candidate_names` resolves
     /// to, when `--gc-sections` has already looked them all up; empty
     /// otherwise. The dynamic export scan reuses it.
@@ -429,6 +436,24 @@ impl<'link> Resolution<'link> {
         lookup_gidx(&self.shards, self.name_hash_keys, name)
     }
 
+    /// How the script assignment that defines `global` is typed and placed.
+    #[inline]
+    pub fn script_symbol(&self, global: GlobalId) -> Option<&ScriptSymbol> {
+        if self.script_symbols.is_empty() {
+            return None;
+        }
+        let at = self
+            .script_symbols
+            .binary_search_by_key(&global, |s| s.global);
+        at.ok().map(|at| &self.script_symbols[at])
+    }
+
+    /// Whether `global` is a `--defsym` alias.
+    #[inline]
+    pub fn is_defsym_alias(&self, global: GlobalId) -> bool {
+        !self.defsym_aliases.is_empty() && self.defsym_aliases.binary_search(&global).is_ok()
+    }
+
     /// The COMMON a chain of `--defsym` aliases starting at `name` ends at.
     pub fn aliased_common(&self, mut name: &'link [u8]) -> Option<GlobalId> {
         for _ in 0..self.linker_aliases.len() {
@@ -447,6 +472,30 @@ impl<'link> Resolution<'link> {
         }
         None
     }
+}
+
+/// `Resolution::script_sections`' entry for a symbol the script evaluation
+/// made absolute.
+pub const SCRIPT_ABSOLUTE: u32 = u32::MAX;
+
+/// A script assignment's symbol type and section (see
+/// `Resolution::script_symbols`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptSymbol {
+    pub global: GlobalId,
+    pub sym_type: u8,
+    pub section: ScriptSection,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptSection {
+    /// As the script evaluation places it.
+    Evaluated,
+    /// `SHN_ABS`.
+    Absolute,
+    /// The output section of this global's definition (ld.lld's
+    /// `f + 1`, which is relative to `f`'s section).
+    RelativeTo(GlobalId),
 }
 
 /// Look up a name's global index in the sharded table (post-resolution, when
@@ -560,6 +609,20 @@ pub fn is_other_iplt_bound(name: &[u8], rela: bool) -> bool {
         matches!(name, b"__rela_iplt_start" | b"__rela_iplt_end")
     }
 }
+
+/// The default-visibility names the linker defines at the image's standard
+/// bounds when anything names them, a shared library's definition
+/// included (LLD's `addReservedSymbols`; GNU ld's default script). An
+/// executable defines its own and exports it, as both linkers do.
+pub const STANDARD_LINKER_SYMBOLS: [&[u8]; 7] = [
+    b"__bss_start",
+    b"end",
+    b"_end",
+    b"etext",
+    b"_etext",
+    b"edata",
+    b"_edata",
+];
 
 pub fn is_linker_defined(name: &[u8]) -> bool {
     matches!(

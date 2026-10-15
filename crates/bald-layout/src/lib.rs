@@ -177,7 +177,7 @@ fn compute_impl<'link>(
     plan.build_options.scan.x86_far_got = far_got;
     let retry = plan.retry;
     if pack_relative_relocs
-        && !thunked(retry.arch)
+        && !retry.arch.calls_need_thunks()
         && !retry.arch.is_riscv()
         && retry.loongarch.is_none()
         && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps)
@@ -268,7 +268,7 @@ fn compute_inner<'link>(
     )?;
     // Thunk retries reuse binning and shape. Only an image at least half a
     // branch range long can contain an out-of-range call.
-    let long = thunked(retry.arch)
+    let long = retry.arch.calls_need_thunks()
         && prepared
             .bin
             .outsecs
@@ -371,7 +371,7 @@ fn compute_inner<'link>(
             },
         );
     }
-    if !thunked(retry.arch) {
+    if !retry.arch.calls_need_thunks() {
         return Ok(layout);
     }
     // Island builds start from the retained binning: size `.relr.dyn` there
@@ -478,11 +478,13 @@ fn thunk_layout<'link>(
     // routing says so and every branch is planned instead.
     let mut skip_near = true;
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
+        let stub_ends = patches.stub_ends(files, &planning.sections.placements);
         let Some(veneer_plan) = veneer::plan(
             files,
             bald_layout_veneer_view::of(&planning, resolution),
             range,
             skip_near,
+            &stub_ends,
         )?
         else {
             // Every branch reaches: finish the stripped planning layout for real.
@@ -563,11 +565,6 @@ fn thunk_layout<'link>(
         range,
     )?;
     Ok(layout)
-}
-
-/// Targets whose calls may need range-extension thunks.
-fn thunked(arch: Arch) -> bool {
-    arch.is_aarch64() || arch.is_arm() || arch.is_ppc64() || arch == Arch::Ppc32
 }
 
 /// What a build inserts into executable output sections: erratum stub
@@ -868,6 +865,8 @@ fn prepare<'link>(
     let mut bin = bin_res?;
     dynamic_options.output.ibt_plt |= bin.metadata.landing_pads;
     dynamic_options.info.diagnostics = Some(diagnostics);
+    let replay = bald_layout_dyn_refs::replay_into(cache);
+    dynamic_options.info.replay_warning = Some(&replay);
     let shape_pre = Some(scan_res?);
     // Dynamic-shape construction, .eh_frame reconstruction and the jump-site
     // scan share no mutable state: the first appends output sections, while
@@ -968,9 +967,9 @@ fn finish<'link>(
     } = prepared;
     if let Some(stubs) = stubs {
         stubs.patches.apply(inputs.files, &mut bin);
+        // Before the islands go in: their positions are island-free.
+        bald_arm_exidx::reserve_thunks(inputs.files, &mut bin, &stubs.islands.groups());
         stubs.islands.apply(&mut bin);
-        let groups = stubs.islands.groups();
-        bald_arm_exidx::reserve_thunks(inputs.files, &mut bin, groups);
     }
     // --icf: every phase so far treated folded sections as discarded (no
     // copy jobs, no GOT/PLT demands, duplicate FDEs dropped). From here on

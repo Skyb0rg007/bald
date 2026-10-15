@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-args-common = { path = "../bald-args-common" }
 bald-args-pe = { path = "../bald-args-pe" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-pe-section-order = { path = "../bald-pe-section-order" }
 bald-input-name = { path = "../bald-input-name" }
 rustc-hash.workspace = true
@@ -19,6 +20,7 @@ bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
 bald-pe-driver-types = { path = "../bald-pe-driver-types" }
 bald-pe-implib = { path = "../bald-pe-implib" }
 bald-pe-map = { path = "../bald-pe-map" }
+bald-pe-relink-warnings = { path = "../bald-pe-relink-warnings" }
 bald-pe-incremental = { path = "../bald-pe-incremental" }
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-incr-archive = { path = "../bald-pe-incr-archive" }

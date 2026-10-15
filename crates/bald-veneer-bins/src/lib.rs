@@ -38,10 +38,39 @@ impl Origin {
         addend: 0,
     };
 
+    /// An ARM-state branch (BL, BLX or B), whose origin is not known
+    /// either, and which reaches twice as far as a Thumb one.
+    pub const UNKNOWN_WIDE: Self = Self {
+        addend: 1,
+        ..Self::UNKNOWN
+    };
+
     #[inline]
     #[must_use]
     pub fn known(self) -> bool {
         self.sym != u32::MAX
+    }
+}
+
+impl Call {
+    /// Whether this branch reaches its target when the link plans thunks
+    /// for `range`, as GNU ld and lld check each branch by its own
+    /// encoding: an ARM-state one reaches twice as far as a Thumb one. For
+    /// the Thumb range less mold's 32 bytes, `(1 << 24) - 32`, a `bl`
+    /// reaches `(1 << 25) - 8` bytes back from itself and `(1 << 25) + 4`
+    /// ahead.
+    #[inline]
+    #[must_use]
+    pub fn in_reach(&self, range: i64) -> bool {
+        let o = self.origin;
+        let wide = !o.known() && o.addend == Origin::UNKNOWN_WIDE.addend;
+        let (back, ahead) = if wide {
+            (2 * range + 56, 2 * range + 68)
+        } else {
+            (range, range - 1)
+        };
+        let distance = i128::from(self.target) - i128::from(self.site);
+        (-i128::from(back)..=i128::from(ahead)).contains(&distance)
     }
 }
 

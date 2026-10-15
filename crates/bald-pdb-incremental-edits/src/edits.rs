@@ -236,15 +236,27 @@ pub fn retire_definitions(
             _ => continue,
         };
         let options = types::u16_at(record, property)?;
-        // The newer kinds' count is a numeric leaf: one of 0x8000 or more
-        // is longer than the zero that would replace it.
-        if options & 0x80 != 0 || (count != 4 && types::u16_at(record, count)? >= 0x8000) {
+        if options & 0x80 != 0 {
             continue;
         }
+        // The newer kinds' count is a numeric leaf: one of 0x8000 or more
+        // is an integer leaf, which becomes the same leaf holding zero.
+        let count_len = match types::u16_at(record, count)? {
+            _ if count == 4 => 2,
+            value if value < 0x8000 => 2,
+            0x8000 => 3,
+            0x8001 | 0x8002 => 4,
+            0x8003 | 0x8004 => 6,
+            0x8009 | 0x800a => 10,
+            _ => continue,
+        };
         let start = records.offsets[ordinal] as usize;
         let end = start + record.len();
         let bytes = &mut records.bytes[start..end];
-        bytes[count..count + 2].fill(0);
+        let value = if count_len == 2 { count } else { count + 2 };
+        (bytes.get_mut(value..count + count_len))
+            .context("a superseded type's member count is cut short")?
+            .fill(0);
         bytes[property..property + 2].copy_from_slice(&(options | 0x80).to_le_bytes());
         for &at in fields {
             bytes[at..at + 4].fill(0);
@@ -268,3 +280,7 @@ pub fn same_types(stored: &[u8], input: &[u8]) -> bool {
         stored == input
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/edits_tests.rs"]
+mod tests;

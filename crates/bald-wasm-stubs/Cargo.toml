@@ -1,0 +1,12 @@
+[package]
+name = "bald-wasm-stubs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+hashbrown.workspace = true
+
+[lints]
+workspace = true

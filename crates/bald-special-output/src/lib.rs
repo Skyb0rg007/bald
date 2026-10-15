@@ -138,9 +138,13 @@ fn in_proc(path: &Path) -> bool {
 /// file: the output replaces its name, not the input.
 pub struct OutputFile {
     canonical: PathBuf,
-    /// The output's own file name and its target's: only an input with one
-    /// of them can be the same file, so the rest are never looked up.
+    /// The output's own file name and its target's: an input named like
+    /// neither is the output only through a symbolic link of its own.
     names: [std::ffi::OsString; 2],
+    /// The output's device and inode, which an opened input is compared
+    /// with: its `fstat` costs no path walk.
+    #[cfg(unix)]
+    identity: (u64, u64),
 }
 
 impl OutputFile {
@@ -151,20 +155,75 @@ impl OutputFile {
             output.file_name()?.to_owned(),
             canonical.file_name()?.to_owned(),
         ];
-        Some(Self { canonical, names })
+        #[cfg(unix)]
+        let identity = {
+            use std::os::unix::fs::MetadataExt as _;
+            let metadata = std::fs::metadata(&canonical).ok()?;
+            (metadata.dev(), metadata.ino())
+        };
+        Some(Self {
+            canonical,
+            names,
+            #[cfg(unix)]
+            identity,
+        })
     }
 
     /// Whether `input` is this output file, through whatever symbolic links.
+    /// Each call resolves the whole path: for the few inputs a script or
+    /// --just-symbols names.
     pub fn is(&self, input: &Path) -> bool {
+        std::fs::canonicalize(input).is_ok_and(|input| input == self.canonical)
+    }
+
+    /// `is` for an input named like the output, which needs no lookup to
+    /// rule the rest out: a command line's thousands of inputs are checked
+    /// again, through symbolic links of other names, as they are opened.
+    pub fn is_named_like(&self, input: &Path) -> bool {
         input
             .file_name()
             .is_some_and(|name| self.names.iter().any(|output| output == name))
-            && std::fs::canonicalize(input).is_ok_and(|input| input == self.canonical)
+            && self.is(input)
     }
 
-    /// The error GNU ld reports for `input`, as the command line named it.
+    /// Whether the open `file`, the input found at `input`, is this output
+    /// file. Its identity rules out every other file without a path lookup
+    /// (`metadata` when the caller has it, else one `fstat`); the real path
+    /// then tells a hard link, which is another file to GNU ld.
+    pub fn is_opened(
+        &self,
+        input: &Path,
+        file: &std::fs::File,
+        metadata: Option<&std::fs::Metadata>,
+    ) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let fetched;
+            let metadata = match metadata {
+                Some(metadata) => metadata,
+                None => match file.metadata() {
+                    Ok(metadata) => {
+                        fetched = metadata;
+                        &fetched
+                    }
+                    Err(_) => return false,
+                },
+            };
+            (metadata.dev(), metadata.ino()) == self.identity && self.is(input)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (file, metadata);
+            self.is_named_like(input)
+        }
+    }
+
+    /// The error GNU ld reports for `input`, as the command line named it:
+    /// the invocation's fault, wherever the link finds it.
     pub fn error(input: &str) -> anyhow::Error {
-        anyhow::anyhow!("input file '{input}' is the same as output file")
+        let message = format!("input file '{input}' is the same as output file");
+        bald_error::message(bald_error::ErrorKind::InvalidInvocation, message).into_anyhow()
     }
 }
 

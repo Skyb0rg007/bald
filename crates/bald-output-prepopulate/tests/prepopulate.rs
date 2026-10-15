@@ -5,12 +5,14 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
-/// Writes an executable `out` in `directory`, or `None` when its file system
-/// cannot prepopulate.
+/// Writes an executable `out` in `directory`, with the mode a link creates
+/// under the current umask so it is reused in place, or `None` when its file
+/// system cannot prepopulate.
 fn existing_output(directory: &Path, contents: &[u8]) -> Option<PathBuf> {
     let path = directory.join("out");
     fs::write(&path, contents).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let mode = bald_output_stage::output_mode(true);
+    fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
     prepopulate_supported_on_file_system(&fs::File::open(&path).unwrap()).then_some(path)
 }
 

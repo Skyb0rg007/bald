@@ -193,8 +193,10 @@ fn include(
         return;
     }
     let Ok(entries) = std::fs::read_dir(input_context.resolve(Path::new(dir))) else {
+        bald_input_cache_state::note_miss(input_context.cache_recorder(), Path::new(dir));
         return;
     };
+    note_listing(input_context, Path::new(dir));
     let mut names: Vec<String> = entries
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .filter(|file| (!file.starts_with('.') || name.starts_with('.')) && matches(name, file))
@@ -203,6 +205,37 @@ fn include(
     for file in names {
         parse_conf(input_context, &format!("{dir}/{file}"), dirs, depth);
     }
+}
+
+/// Record a globbed directory as an input of the relink cache by its
+/// identity: adding or removing a file there moves its time, which sends
+/// the next link to a full one (the cache cannot read a directory, so any
+/// change to it is a change to the link). The note's bytes only stand in
+/// for its size.
+fn note_listing(input_context: &InputContext<'_>, dir: &Path) {
+    let cache = input_context.cache_recorder();
+    if !cache.is_enabled() {
+        return;
+    }
+    let Ok(metadata) = std::fs::metadata(input_context.resolve(dir)) else {
+        return;
+    };
+    let Ok(len) = usize::try_from(metadata.len()) else {
+        return;
+    };
+    let data: &[u8] = input_context.storage().with_arena(|arena| {
+        let data = arena.alloc(len);
+        data.fill(0);
+        data
+    });
+    bald_input_cache_state::note_input(
+        cache,
+        &dir.to_string_lossy(),
+        data,
+        bald_input_name::note_time(&metadata),
+        bald_input_name::changed_recently(&metadata),
+        None,
+    );
 }
 
 /// fnmatch(3) for `*` and `?`; a bracket is matched literally.

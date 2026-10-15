@@ -139,7 +139,10 @@ fn repro_writes_a_reproducer_beside_the_output() {
         let replay = unpacked.join("prog.repro");
         let response = std::fs::read_to_string(replay.join("response.txt")).unwrap();
         assert!(!response.contains("repro\""), "{response}");
-        assert!(!response.contains("chroot"), "{response}");
+        // Only ld.lld's own `--chroot .`, at the start: the original root is
+        // not where the replay finds the files.
+        assert!(response.starts_with("\"--chroot\"\n\".\"\n"), "{response}");
+        assert!(!response.contains("--chroot="), "{response}");
         assert_success(&bald(&replay, &["@response.txt", "-o", "again"]));
         assert_eq!(
             std::fs::read(&output).unwrap(),
@@ -147,6 +150,84 @@ fn repro_writes_a_reproducer_beside_the_output() {
             "{args:?}: the replay is a different binary"
         );
     }
+}
+
+/// A reproduction replays from its tar alone, as ld.lld 23's does: its
+/// response file starts with `--chroot .`, so the absolute paths in a GROUP
+/// script (libc.so's) find their copies in the tar rather than the host's
+/// files, and `-Map` and `-o` keep only their file names. bald kept both
+/// absolute and left the GROUP's paths to the host.
+#[test]
+fn reproduce_replays_absolute_script_paths_from_the_tar() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let start = t.obj("start.s", START, &[]);
+    let bar = t.obj("bar.s", BAR, &[]);
+    let dir = std::fs::canonicalize(t.path("")).unwrap();
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::create_dir_all(dir.join("out")).unwrap();
+    output_ok(
+        Command::new("ar")
+            .arg("rcs")
+            .arg(dir.join("lib/libbar.a"))
+            .arg(&bar),
+        "ar",
+    );
+    let group = format!("GROUP({})\n", dir.join("lib/libbar.a").display());
+    std::fs::write(dir.join("libscript.so"), group).unwrap();
+    let map = format!("-Map={}", dir.join("out/prog.map").display());
+    let output = dir.join("out/prog");
+    let mut responses = Vec::new();
+    let reference = bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld);
+    for (name, linker) in [("bald", PathBuf::from(BALD)), ("lld", reference)] {
+        let tar = dir.join(format!("{name}.tar"));
+        let link = Command::new(linker)
+            .current_dir(&dir)
+            .arg(&start)
+            .args(["-L.", "-lscript", &map, "-o"])
+            .arg(&output)
+            .arg(format!("--reproduce={}", tar.display()))
+            .output()
+            .unwrap();
+        assert_success(&link);
+        std::fs::copy(&output, dir.join(format!("{name}.out"))).unwrap();
+        untar(&tar, &dir.join("unpacked"));
+        let text = std::fs::read_to_string(dir.join(format!("unpacked/{name}/response.txt")));
+        // One token per line, quoted by bald; lld writes an option and its
+        // value on one line.
+        let tokens: Vec<String> = (text.unwrap().split_whitespace())
+            .map(|token| {
+                token
+                    .trim_matches('"')
+                    .trim_start_matches("--Map")
+                    .to_owned()
+            })
+            .collect();
+        responses.push(tokens);
+    }
+    for tokens in &responses {
+        assert_eq!(tokens[..2], ["--chroot", "."], "{tokens:?}");
+        let o = tokens.iter().position(|token| token == "-o").unwrap();
+        assert_eq!(tokens[o + 1], "prog", "{tokens:?}");
+        assert!(
+            tokens
+                .iter()
+                .any(|token| token.trim_start_matches("-Map=") == "prog.map"),
+            "{tokens:?}"
+        );
+    }
+    // The replay reads the archive from the tar: the host's is gone.
+    std::fs::rename(dir.join("lib"), dir.join("moved")).unwrap();
+    let replay = dir.join("unpacked/bald");
+    assert_success(&bald(&replay, &["@response.txt"]));
+    assert_eq!(
+        std::fs::read(dir.join("bald.out")).unwrap(),
+        std::fs::read(replay.join("prog")).unwrap()
+    );
+    assert!(replay.join("prog.map").exists());
 }
 
 /// The replay `bald @response.txt` tokenizes in bald's default mode, so a
@@ -356,6 +437,62 @@ fn outputs_that_are_not_regular_files_are_written_through() {
     assert_eq!(received, expected);
 }
 
+/// A FIFO where the relink cache would go beside the output, named directly
+/// or through a symbolic link to it, holds no cache: the link runs without
+/// one and leaves the FIFO alone. Opening it for the cache waited forever
+/// for a writer. ld.lld and GNU ld keep no cache, so they finish too.
+#[test]
+fn a_fifo_beside_the_output_holds_no_relink_cache() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        "void _start(void) { __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }",
+        &["-ffreestanding", "-fno-pic"],
+    );
+    std::os::unix::fs::symlink("target.bin", t.path("link")).unwrap();
+    for (output, fifo) in [("out", "out.bald-cache"), ("link", "link.bald-cache")] {
+        let made = Command::new("mkfifo")
+            .arg(t.path(fifo))
+            .status()
+            .is_ok_and(|status| status.success());
+        if !made {
+            eprintln!("skipping: mkfifo unavailable");
+            return;
+        }
+        let mut child = Command::new(BALD)
+            .arg("-o")
+            .arg(t.path(output))
+            .args(&t.objects)
+            .env_remove("BALD_CACHE")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert!(
+            status.is_some_and(|status| status.success()),
+            "-o {output} with a FIFO at {fifo}: {status:?}"
+        );
+        let file_type = std::fs::symlink_metadata(t.path(fifo)).unwrap().file_type();
+        assert!(file_type.is_fifo(), "{fifo} was replaced");
+    }
+}
+
 /// An output that is a symbolic link is written through, as GNU ld does: to
 /// `/proc/self/fd/1` (what `/dev/stdout` names) the bytes reach the
 /// linker's standard output, even when that is a regular file; to a regular
@@ -540,8 +677,9 @@ fn symbolic_link_outputs_keep_their_name() {
 
 /// An input that is the output file itself is refused, as GNU ld refuses it
 /// ("input file 'a.o' is the same as output file"): named directly, through
-/// an output that is a symbolic link to it, from a linker script, or in a
-/// relocatable link. bald overwrote the input with the output. Like GNU ld,
+/// an output that is a symbolic link to it, through an input's own symbolic
+/// link of any name, from a `-T` linker script, or in a relocatable link
+/// (checked against ld.bfd 2.42). bald overwrote the input with the output. Like GNU ld,
 /// a hard link to an input and a `-l` search are not checked: the output
 /// replaces the name, and the input keeps its bytes.
 #[test]
@@ -567,7 +705,6 @@ fn inputs_that_are_the_output_file_are_refused() {
         &["start.o", "-o", "link.out"],
         &["-r", "start.o", "-o", "link.out"],
         &["-T", "in.ld", "-o", "start.o"],
-        &["in.ld", "-o", "link.out"],
         &["copy.o", "--just-symbols=start.o", "-o", "start.o"],
     ] {
         let output = bald(&dir, args);
@@ -575,6 +712,35 @@ fn inputs_that_are_the_output_file_are_refused() {
         assert!(!output.status.success(), "{args:?}");
         assert!(
             stderr.contains("input file 'start.o' is the same as output file"),
+            "{args:?}: {stderr}"
+        );
+        assert_eq!(std::fs::read(&object).unwrap(), original, "{args:?}");
+    }
+    // Through an input's own symbolic link of another name, which bald
+    // skipped by its name; ld.bfd compares real paths.
+    std::os::unix::fs::symlink("start.o", t.path("alias")).unwrap();
+    std::fs::create_dir(t.path("sub")).unwrap();
+    std::os::unix::fs::symlink("..", t.path("sub/up")).unwrap();
+    std::fs::write(t.path("alias.ld"), "GROUP(alias)\n").unwrap();
+    for (args, name) in [
+        (&["alias", "-o", "start.o"][..], "alias"),
+        (&["-r", "sub/up/alias", "-o", "start.o"], "sub/up/alias"),
+        (
+            &["copy.o", "--just-symbols=alias", "-o", "start.o"],
+            "alias",
+        ),
+        (&["-T", "alias.ld", "-o", "start.o"], "alias"),
+    ] {
+        let output = bald(&dir, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            stderr.contains(&format!("input file '{name}' is the same as output file")),
+            "{args:?}: {stderr}"
+        );
+        // The invocation's fault, though the link finds it opening inputs.
+        assert!(
+            stderr.contains("error[invalid-invocation]"),
             "{args:?}: {stderr}"
         );
         assert_eq!(std::fs::read(&object).unwrap(), original, "{args:?}");
@@ -592,6 +758,88 @@ fn inputs_that_are_the_output_file_are_refused() {
         &dir,
         &["-u", "_start", "-L.", "-lstart", "-o", "libstart.a"],
     ));
+    // A script that is an input is read after GNU ld opens the output, so
+    // ld.bfd links its INPUT and GROUP entries though one is the output,
+    // as bald now does; the output replaces the name.
+    std::fs::write(t.path("group.ld"), "GROUP(alias)\n").unwrap();
+    for script in ["in.ld", "group.ld"] {
+        for linker in [PathBuf::from(BALD), PathBuf::from("ld.bfd")] {
+            std::fs::write(&object, &original).unwrap();
+            let output = Command::new(&linker)
+                .current_dir(&dir)
+                .args([script, "-o", "start.o"])
+                .output()
+                .unwrap();
+            assert_success(&output);
+            assert_eq!(
+                std::fs::read(&object).unwrap()[16],
+                2,
+                "{linker:?} {script}"
+            );
+        }
+    }
+    std::fs::write(&object, &original).unwrap();
+    // An archive through a symbolic link.
+    output_ok(
+        Command::new("ar")
+            .current_dir(&dir)
+            .args(["rcs", "libpeer.a", "copy.o"]),
+        "ar",
+    );
+    std::os::unix::fs::symlink("libpeer.a", t.path("archive")).unwrap();
+    let output = bald(&dir, &["-u", "_start", "archive", "-o", "libpeer.a"]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("input file 'archive' is the same as output file")
+    );
+}
+
+/// Run as ld.lld, bald links an input that is the output, as ld.lld 23
+/// does: it reads its inputs before replacing the output, in a `-r` link of
+/// a file onto itself too, and an output's symbolic link to an input is
+/// replaced, leaving the input alone. Only the GNU drivers refuse these.
+#[test]
+fn ld_lld_links_an_input_that_is_the_output() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "start.s",
+        ".globl _start\n_start:\n mov $60, %eax\n xor %edi, %edi\n syscall\n",
+        &[],
+    );
+    let original = std::fs::read(&object).unwrap();
+    let dir = t.path("");
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(BALD, &lld).unwrap();
+    let reference = bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld);
+    let mut outputs = Vec::new();
+    for linker in [&lld, &reference] {
+        let mut kinds = Vec::new();
+        for args in [&["-r", "x.o", "-o", "x.o"][..], &["x.o", "-o", "x.o"]] {
+            std::fs::write(t.path("x.o"), &original).unwrap();
+            let output = Command::new(linker).current_dir(&dir).args(args).output();
+            assert_success(&output.unwrap());
+            kinds.push(std::fs::read(t.path("x.o")).unwrap()[16]);
+        }
+        std::fs::write(t.path("a.o"), &original).unwrap();
+        let _ = std::fs::remove_file(t.path("out"));
+        std::os::unix::fs::symlink("a.o", t.path("out")).unwrap();
+        let output = Command::new(linker)
+            .current_dir(&dir)
+            .args(["a.o", "-o", "out"])
+            .output();
+        assert_success(&output.unwrap());
+        assert!(std::fs::symlink_metadata(t.path("out")).unwrap().is_file());
+        assert_eq!(std::fs::read(t.path("a.o")).unwrap(), original);
+        outputs.push(kinds);
+    }
+    // ET_REL from the -r link, ET_EXEC from the other.
+    assert_eq!(outputs[0], [1, 2]);
+    assert_eq!(outputs[0], outputs[1]);
 }
 
 #[test]

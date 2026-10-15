@@ -288,9 +288,8 @@ pub fn parse(
             "--lto-adapter" => opts.lto_adapter.helper = Some(value()?.into()),
             "--lto-CGO" => opts.lto_adapter.codegen_level = Some(codegen_level(value()?)?),
             "--lto-partitions" => {
-                let n = value()?.parse()?;
-                ensure!(n > 0, "LTO partitions must be positive");
-                opts.lto_adapter.partitions = Some(n);
+                let n = bald_lld_lto_options::lto_partitions(value()?)?;
+                opts.lto_adapter.partitions = Some(n as usize);
             }
             "--save-temps" => opts.lto_adapter.save_temps = true,
             "--thinlto-cache-policy" => opts.lto_adapter.cache_policy = Some(value()?.into()),
@@ -409,7 +408,8 @@ pub fn parse(
             "--growable-table" => opts.growable_table = true,
             "--entry" | "-e" => {
                 explicit_entry = true;
-                opts.entry = Some(value()?.to_owned());
+                // As in wasm-ld, an empty entry is no entry (--no-entry).
+                opts.entry = Some(value()?.to_owned()).filter(|entry| !entry.is_empty());
             }
             "--threads" => {
                 let n: usize = value()?.parse().context("invalid thread count")?;
@@ -708,6 +708,27 @@ mod tests {
             ("+5", None),
         ] {
             assert_eq!(stack(value), expected, "{value}");
+        }
+    }
+
+    /// wasm-ld 23 keeps the count in 32 bits: 4294967296 is 0 and refused,
+    /// -1 is 4294967295 (which bald caps rather than allocate for).
+    #[test]
+    fn lto_partitions_are_read_as_wasm_ld_reads_them() {
+        let partitions = |value: &str| {
+            parse(&[&format!("--lto-partitions={value}"), "a.o"], false)
+                .map(|parsed| parsed.unwrap().0.lto_adapter.partitions)
+                .ok()
+        };
+        for (value, expected) in [
+            ("08", Some(Some(8))),
+            ("4294967297", Some(Some(1))),
+            ("-1", Some(Some(1024))),
+            ("0", None),
+            ("4294967296", None),
+            ("0x10", None),
+        ] {
+            assert_eq!(partitions(value), expected, "{value}");
         }
     }
 }
