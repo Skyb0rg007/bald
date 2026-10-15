@@ -237,13 +237,11 @@ pub fn handle(
         // A read-ahead hint: Bald's input loading needs none.
         "prefetch-inputs" if value.is_none_or(|value| value.eq_ignore_ascii_case("no")) => {}
         "ignore" => {
+            // 4217 silences Bald's LNK4217; it has no other of these warnings,
+            // and errors (unusable debug inputs, unresolved imports) stay.
+            // lld-link 23 takes any other value and ignores it.
             for warning in required()?.split(',') {
-                // 4217 silences Bald's LNK4217; it has no other of these warnings,
-                // and errors (unusable debug inputs, unresolved imports) stay.
                 state.pe.ignore_local_imports |= warning == "4217";
-                if !matches!(warning, "4049" | "4099" | "4199" | "4217" | "4221") {
-                    bail!("unknown PE warning number: {warning}");
-                }
             }
         }
         _ => return Ok(false),

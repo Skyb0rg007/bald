@@ -472,7 +472,9 @@ retq
 }
 
 /// `/IGNORE:4217` silences the LNK4217 warning of a local import, as in
-/// lld-link; the pointer is made all the same.
+/// lld-link; the pointer is made all the same. Any other number, one Bald
+/// has no warning for among them, is taken and ignored, as lld-link 23
+/// takes it.
 #[test]
 fn ignore_4217_silences_local_import_warnings() {
     if !tools() || !has("llvm-mc") {
@@ -491,26 +493,29 @@ fn ignore_4217_silences_local_import_warnings() {
         .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
         .arg(&object)
         .arg(&source));
-    for ignore in [false, true] {
+    for (ignore, option) in [
+        (false, None),
+        (true, Some("/ignore:4217")),
+        (true, Some("/IGNORE:4075,4217")),
+        (false, Some("/ignore:4286,4075")),
+    ] {
         for (tag, mut linker) in [
             ("bald", bald_as_lld_link(t.dir.path())),
             ("lld", reference_lld(Flavor::LldLink)),
         ] {
-            let out = t.path(&format!("ignored_{tag}_{ignore}.dll"));
+            let out = t.path(&format!("ignored_{tag}.dll"));
             linker
                 .args(["/dll", "/noentry", "/nodefaultlib", "/include:f"])
                 .arg(format!("/out:{}", out.display()))
                 .arg(&object);
-            if ignore {
-                linker.arg("/ignore:4217");
-            }
+            linker.args(option);
             let linked = linker.output().unwrap();
             let error = stderr(&linked);
             assert!(linked.status.success(), "{tag}: {error}");
             assert_eq!(
                 error.contains("LNK4217"),
                 !ignore,
-                "{tag} {ignore}: {error}"
+                "{tag} {option:?}: {error}"
             );
         }
     }
