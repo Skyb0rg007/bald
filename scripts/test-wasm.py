@@ -2208,6 +2208,43 @@ helper:
                                         'removing unused section <internal>:(__tls_size)\n'
                                         'removing unused section <internal>:(__tls_align)\n'), report)
 
+    def test_plain_links_match_wasm_ld_in_size(self):
+        # wasm-ld's type section holds only the types the output uses, and
+        # its name section names no tables (nor in -r output), so with the
+        # same output name a plain link is the same size, and without options
+        # the same bytes (wasm-ld numbers a weak function's stub first).
+        address = self.obj('size_address', 'int g(void){return 1;} long pa(void){return (long)&g;}')
+        plain = self.obj('size_plain', 'int g(void){return 1;}')
+        ctor = self.obj('size_ctor', 'int x; __attribute__((constructor)) static void c(void){x=1;} int g(void){return x;}')
+        weak = self.obj('size_weak', '__attribute__((weak)) int f(void); long pa(void){return (long)&f;} int g(void){return f ? f() : 2;}')
+        indirect = self.obj('size_indirect', 'typedef int (*fn)(int); int twice(int x){return 2*x;} volatile fn p = twice; int g(void){return p(3);}')
+        table = self.assembled('size_table', '.tabletype tab, externref\n.globl tab\ntab:\n.section .text.g,"",@\n.globl g\n.type g,@function\ng:\n.functype g () -> (i32)\ntable.size tab\nend_function\n', '-mreference-types')
+        for inputs, flags in [([address], []), ([plain], []), ([ctor], []), ([weak], []), ([indirect], []),
+                              ([table], []), ([address], ['--export-table']), ([ctor], ['--export=__wasm_call_ctors']),
+                              ([plain], ['-r'])]:
+            outputs = {}
+            for linker in (BINARY, LLD):
+                directory = self.dir/('size_bald' if linker == BINARY else 'size_lld')
+                directory.mkdir(exist_ok=True)
+                out = directory/'out.wasm'
+                exports = [] if '-r' in flags else ['--no-entry', '--export-if-defined=g', '--export-if-defined=pa']
+                run(linker, *exports, *flags, *inputs, '-o', out)
+                outputs[linker] = out.read_bytes()
+            def summary(data):
+                types = [p for k, p in wasm_sections(data) if k == 1]
+                names = [p for k, p in wasm_sections(data) if k == 0 and p[:5] == b'\x04name']
+                subsections, at = [], 5
+                while names and at < len(names[0]):
+                    size, start = read_leb(names[0], at + 1)
+                    subsections.append(names[0][at])
+                    at = start + size
+                return types, subsections
+            self.assertEqual(summary(outputs[BINARY]), summary(outputs[LLD]), (inputs, flags))
+            if '-r' not in flags:
+                self.assertEqual(len(outputs[BINARY]), len(outputs[LLD]), (inputs, flags))
+            if not flags and weak not in inputs:
+                self.assertEqual(outputs[BINARY], outputs[LLD], (inputs, flags))
+
     def test_start_lib_lazy_native_and_bitcode(self):
         for mode in [None,'full','thin']:
             flags=['-flto='+mode] if mode else []

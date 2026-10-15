@@ -8664,8 +8664,6 @@ dependencies = [
  "bald-wasm-output",
  "bald-wasm-reports",
  "bald-wasm-segments",
- "bald-wasm-tables",
- "bald-wasm-types",
  "bald-wasm-values",
  "hashbrown 0.15.5",
 ]
@@ -8763,6 +8761,7 @@ dependencies = [
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-shared",
+ "bald-wasm-types",
  "hashbrown 0.15.5",
  "rayon",
 ]
@@ -9160,7 +9159,6 @@ dependencies = [
  "bald-wasm-partial-types",
  "bald-wasm-reports",
  "bald-wasm-segments",
- "bald-wasm-types",
  "bald-wasm-value-types",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",

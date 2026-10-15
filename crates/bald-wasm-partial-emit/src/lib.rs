@@ -512,13 +512,11 @@ pub fn emit(
         let mut literal = hashbrown::HashSet::new();
         let mut function_names = vec![None; counts[0] as usize + functions.len()];
         let mut global_names = vec![None; counts[2] as usize + globals.len()];
-        let mut table_names = vec![None; tables.imports.len() + tables.definitions.len()];
         for &r in &refs {
             let s = &objects[r.0].symbols[r.1];
             let (map, kind) = match s.kind {
                 0 => (&mut function_names, 1),
                 2 => (&mut global_names, 7),
-                5 => (&mut table_names, 5),
                 _ => continue,
             };
             // As in a final link, wasm-ld names a --wrap'ed body after the
@@ -539,9 +537,6 @@ pub fn emit(
         for (&r, &index) in &got {
             global_names[index as usize].get_or_insert(objects[r.0].symbols[r.1].name);
         }
-        if let Some(index) = tables.indirect {
-            table_names[index as usize] = Some(bald_wasm_types::table_type::INDIRECT);
-        }
         let data_names = data_layout
             .groups
             .iter()
@@ -551,8 +546,8 @@ pub fn emit(
             &mut out.bytes,
             opts,
             &[
+                // wasm-ld names no tables.
                 (1, function_names),
-                (5, table_names),
                 (7, global_names),
                 (9, data_names),
             ],

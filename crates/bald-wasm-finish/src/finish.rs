@@ -35,7 +35,6 @@ pub struct Finish<'ctx, 'a> {
     pub staged: Option<bald_wasm_output::output::Staged>,
     pub symbols: Vec<(usize, usize)>,
     pub synthetic_global_ids: hashbrown::HashMap<String, u32>,
-    pub tables: bald_wasm_tables::tables::Tables<'a>,
     pub timer: &'ctx mut bald_timing::Timer,
     pub tls_id: Option<u32>,
     pub values: bald_wasm_values::values::SymbolValues,
@@ -74,7 +73,6 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         staged,
         symbols,
         synthetic_global_ids,
-        tables,
         timer,
         tls_id,
         values,
@@ -198,13 +196,6 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             for (name, &index) in &synthetic_global_ids {
                 global_names[global_imports.len() + index as usize] = Some(name.as_str().into());
             }
-            let mut table_names = vec![None; tables.imports.len() + tables.definitions.len()];
-            for (i, (t, _)) in tables.imports.iter().enumerate() {
-                table_names[i] = Some(t.name.into());
-            }
-            if let Some(index) = tables.indirect {
-                table_names[index as usize] = Some(bald_wasm_types::table_type::INDIRECT.into());
-            }
             for &r in &symbols {
                 let sym = &objects[r.0].symbols[r.1];
                 if sym.kind == 2 {
@@ -217,9 +208,6 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     } else {
                         slot.get_or_insert_with(|| sym.name.into());
                     }
-                }
-                if sym.kind == 5 {
-                    table_names[values[&r] as usize].get_or_insert_with(|| sym.name.into());
                 }
             }
             for (&r, &index) in &got {
@@ -248,12 +236,8 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     }
                 }
             }
-            let maps = [
-                (1, names),
-                (5, table_names),
-                (7, global_names),
-                (9, data_names),
-            ];
+            // wasm-ld names no tables.
+            let maps = [(1, names), (7, global_names), (9, data_names)];
             (maps, literal)
         };
         crate::metadata::names(&mut output, opts, &maps, &literal, archive_pool.as_deref());

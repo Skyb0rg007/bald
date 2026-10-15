@@ -14,7 +14,6 @@ bald-wasm-partial-patch = { path = "../bald-wasm-partial-patch" }
 bald-wasm-partial-types = { path = "../bald-wasm-partial-types" }
 bald-wasm-reports = { path = "../bald-wasm-reports" }
 bald-wasm-segments = { path = "../bald-wasm-segments" }
-bald-wasm-types = { path = "../bald-wasm-types" }
 bald-wasm-value-types = { path = "../bald-wasm-value-types" }
 bald-wasm-wrap = { path = "../bald-wasm-wrap" }
 anyhow.workspace = true

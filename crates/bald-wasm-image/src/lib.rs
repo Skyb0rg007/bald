@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod image;
+mod used_types;
 
 use bald_wasm_emit::emit;
 

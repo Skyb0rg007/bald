@@ -23,7 +23,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             tables,
             table_ids,
             emit_ctors,
-            wrappers,
+            mut wrappers,
             wrapper_ids,
             emit_memory_init,
             init_memory_id,
@@ -58,7 +58,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         function_ids,
         functions,
         global_imports,
-        imports,
+        mut imports,
         init_flag,
         initial,
         libraries,
@@ -83,19 +83,19 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         synthetic_globals,
         synthetic_object,
         table64,
-        tag_imports,
+        mut tag_imports,
         timer,
         tls_alignment,
         tls_base,
         tls_id,
         tls_size,
-        tls_type,
-        type_maps,
-        types,
+        mut tls_type,
+        mut type_maps,
+        mut types,
         values,
-        void_type,
+        mut void_type,
         want_ctors,
-        weak_functions,
+        mut weak_functions,
         weak_start,
     } = input;
     // As in wasm-ld, live TLS needs atomics and bulk-memory, with or
@@ -110,6 +110,23 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             .collect();
         ensure!(missing.is_empty(), "{}", missing.join("\n"));
     }
+    crate::used_types::retain(crate::used_types::Uses {
+        objects,
+        active: &active,
+        functions: &functions,
+        live_tags: &live_tags,
+        type_maps: &mut type_maps,
+        types: &mut types,
+        imports: &mut imports,
+        tag_imports: &mut tag_imports,
+        stubs: &mut weak_functions,
+        wrappers: &mut wrappers,
+        tls_type: &mut tls_type,
+        void_type: &mut void_type,
+        ctors: emit_ctors,
+        tls: tls_id.is_some(),
+        void_later: emit_memory_init || emit_data_relocs || emit_global_relocs,
+    });
     let resolution_cache = resolution_cache.freeze();
     let startup_tls_base = opts.startup_tls_base(&synthetic_globals);
     // PIC imports __memory_base, __table_base and a used __stack_pointer
@@ -734,7 +751,6 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         staged,
         symbols,
         synthetic_global_ids,
-        tables,
         timer,
         tls_id,
         values,

@@ -217,6 +217,20 @@ impl<'a> Object<'a> {
         self.relocations.slice(chunk.relocs.clone())
     }
 
+    /// Each R_WASM_TYPE_INDEX_LEB relocation's function (code chunk) and
+    /// type index, in order, from one pass over the relocations.
+    pub fn type_relocs(&self, mut f: impl FnMut(usize, u32)) {
+        self.relocations.each_of_kind(6, |position, index| {
+            let at = self.code.partition_point(|c| c.relocs.end <= position);
+            let chunk = match self.code.get(at) {
+                Some(c) if c.relocs.contains(&position) => Some(at),
+                _ => self.code.iter().position(|c| c.relocs.contains(&position)),
+            };
+            if let Some(chunk) = chunk {
+                f(chunk, index);
+            }
+        });
+    }
     pub fn runtime_elements(&self) -> impl Iterator<Item = (usize, &crate::elements::Element)> {
         self.elements.iter().enumerate().filter_map(|(i, e)| {
             self.runtime_element_segments

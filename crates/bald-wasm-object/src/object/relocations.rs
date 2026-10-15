@@ -71,6 +71,17 @@ impl Relocations {
             Storage::Wide(v) => v.push(r),
         }
     }
+    /// Each relocation of `kind`: its position and index, in order.
+    pub(crate) fn each_of_kind(&self, kind: u8, mut f: impl FnMut(usize, u32)) {
+        match &self.0 {
+            Storage::Compact(v) => (v.iter().enumerate())
+                .filter(|(_, r)| r.kind == kind)
+                .for_each(|(i, r)| f(i, r.index)),
+            Storage::Wide(v) => (v.iter().enumerate())
+                .filter(|(_, r)| r.kind == kind)
+                .for_each(|(i, r)| f(i, r.index)),
+        }
+    }
     #[inline]
     pub(crate) fn slice(&self, range: Range<usize>) -> Relocs<'_> {
         match &self.0 {
