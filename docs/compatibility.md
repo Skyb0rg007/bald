@@ -37,7 +37,8 @@ their own sections below.
   (`--warn-backrefs` reports these). Once one reference to the symbol has
   extracted its provider, others that would take another archive's
   provider extract nothing, as GNU ld
-  extracts one such provider and the symbol is defined from then on: a
+  extracts one such provider and the symbol is defined from then on (by a
+  member's common symbol too, which only a real definition upgrades): a
   static glibc link's `--start-group -lgcc -lgcc_eh -lc` gets one
   `__clz_tab` where libgcc's and libc's references would each take their
   own archive's. The same holds for every other such symbol the extracted

@@ -276,7 +276,8 @@ impl Chosen {
     }
 
     /// The table keys of the names more than one archive provides that a
-    /// member defines.
+    /// member defines, as a common symbol too: GNU ld finds such a name
+    /// defined, so only a common upgrade extracts another provider.
     fn multi_names(
         (symbols, _, resolved): MemberSymbols<'_, '_, '_>,
     ) -> impl Iterator<Item = usize> {
@@ -284,7 +285,9 @@ impl Chosen {
             .iter()
             .zip(resolved)
             .filter_map(|(symbol, entry)| match (symbol, entry) {
-                (LazySym::Def(_) | LazySym::StrongDef(_), Some(entry)) if entry.multi() => {
+                (LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_), Some(entry))
+                    if entry.multi() =>
+                {
                     Some(entry.key())
                 }
                 _ => None,
@@ -551,7 +554,8 @@ where
         )));
     }
     *head = queue.len();
-    // The names the members extracted in the current visit define.
+    // The names the members extracted in the current visit define, as
+    // commons too.
     let mut defined: (Visit, FxHashSet<usize>) = Default::default();
     while let Some(Reverse((visit, sweep, _, position))) = pending.pop() {
         if defined.0 != visit {
@@ -572,7 +576,7 @@ where
         }
         if let Some((symbols, _, resolved)) = members(extracted) {
             let definitions = symbols.iter().zip(resolved).filter_map(|(symbol, entry)| {
-                let definition = matches!(symbol, LazySym::Def(_) | LazySym::StrongDef(_));
+                let definition = !matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_));
                 entry.filter(|_| definition).map(|entry| entry.key())
             });
             defined.1.extend(definitions);

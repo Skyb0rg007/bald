@@ -3251,3 +3251,79 @@ fn script_assignments_are_typed_and_placed_like_the_reference_linker() {
         }
     }
 }
+
+/// Link each case with bald and, where it is installed, ld.bfd, and check
+/// the program's exit status (`None`: the link fails).
+fn exits_as_in_gnu_ld(t: &TestDir, cases: &[(&[&str], Option<i32>)]) {
+    let mut linkers = vec![bald_executable()];
+    if Command::new("ld.bfd").arg("--version").output().is_ok() {
+        linkers.push(PathBuf::from("ld.bfd"));
+    }
+    for linker in &linkers {
+        for (args, code) in cases {
+            let exe = t.path("out");
+            let _ = std::fs::remove_file(&exe);
+            let out = Command::new(linker)
+                .current_dir(t.path(""))
+                .args(["-static", "-o"])
+                .arg(&exe)
+                .args(*args)
+                .output()
+                .expect("run the linker");
+            let status = out.status.success().then(|| run(&exe).status.code());
+            assert_eq!(
+                status.flatten(),
+                *code,
+                "{} {args:?}: {}",
+                linker.display(),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+}
+
+/// A member's common symbol defines its name as much as a definition does:
+/// GNU ld extracts no other provider of the name for a later reference, so
+/// an archive named twice does not contribute its member twice, and a later
+/// archive's member that defines the name only weakly stays out.
+#[test]
+fn member_common_keeps_other_providers_of_its_name_out() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let member = t.obj("m.s", ".data\n.comm c,4,4\n.globl d\nd: .long 1\n", &[]);
+    t.archive("lib.a", &[&member], "rcs");
+    let common = t.obj("m0.s", ".data\n.comm s2,8,8\n.globl s0\ns0: .long 5\n", &[]);
+    t.archive("lib1.a", &[&common], "rcs");
+    let weak = t.obj(
+        "n0.s",
+        ".data\n.weak s2\ns2: .long 7\n.globl mk\nmk = 7\n",
+        &[],
+    );
+    t.archive("lib0.a", &[&weak], "rcs");
+    const EXIT: &str = " mov $60, %eax\n syscall\n";
+    t.obj(
+        "main.s",
+        &format!(".text\n.globl _start\n_start:\n mov d(%rip), %edi\n{EXIT}"),
+        &[],
+    );
+    t.obj(
+        "main0.s",
+        &format!(
+            ".text\n.globl _start\n_start:\n mov s0(%rip), %edi\n add s2(%rip), %edi\n\
+             .weak mk\n add $mk, %edi\n{EXIT}"
+        ),
+        &[],
+    );
+    t.obj("o.s", ".data\n.quad c\n", &[]);
+    t.obj("o0.s", ".data\n.quad s2\n", &[]);
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (&["main.o", "lib.a", "o.o", "lib.a"], Some(1)),
+            (&["main0.o", "lib1.a", "o0.o", "lib0.a"], Some(5)),
+        ],
+    );
+}
