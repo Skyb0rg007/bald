@@ -163,6 +163,11 @@ where
             .map(|seed| std::mem::take(&mut seed.demand_hits));
         scan.absorb(hits, &worklist.live);
     }
+    for (file, seed) in file_seeds.iter().enumerate() {
+        for &entry in &seed.strong_shadows {
+            chosen.note_strong_definer(entry, file);
+        }
+    }
     let shadows = dso_shadows(
         name_hash_keys,
         lazy,

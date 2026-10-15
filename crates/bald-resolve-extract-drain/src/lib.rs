@@ -482,8 +482,11 @@ where
                 if let Some(entry) = entry {
                     let upgrade = lazy.pick_strong(entry, member);
                     entries.push(QueueEntry {
-                        member: upgrade
-                            .filter(|upgrade| !lazy.order().backward(upgrade.index(), member)),
+                        member: upgrade.filter(|upgrade| {
+                            let order = lazy.order();
+                            !order.backward(upgrade.index(), member)
+                                && !chosen.upgrade_blocked(order, entry, member, upgrade.index())
+                        }),
                         ..QueueEntry::new(entry, true)
                     });
                     if want_why {

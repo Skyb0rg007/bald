@@ -125,6 +125,9 @@ pub struct Chosen {
     /// Draining in GNU ld's scan order: when its scan reads each input
     /// or extracts each member.
     pub visits: Option<Vec<Visit>>,
+    /// The first regular input that defines each such name, or any name an
+    /// archive provides, strongly after its first provider, by entry key.
+    strong_definers: FxHashMap<usize, usize>,
 }
 
 impl Chosen {
@@ -135,6 +138,35 @@ impl Chosen {
             visits: Some((0..inputs).map(|input| lazy.order().read(input)).collect()),
             ..Self::default()
         }
+    }
+
+    /// Note that the regular input at `file` defines `entry`'s name
+    /// strongly after its first provider.
+    pub fn note_strong_definer(&mut self, entry: EntryRef<'_>, file: usize) {
+        let first = self.strong_definers.entry(entry.key()).or_insert(file);
+        *first = (*first).min(file);
+    }
+
+    /// Whether a common in the member at input `member` keeps its storage
+    /// rather than take `upgrade`'s definition: a regular input that GNU
+    /// ld reads before it scans `upgrade` defines the name strongly, and a
+    /// strong definition replaces a common, so the scan finds it defined.
+    #[inline]
+    pub fn upgrade_blocked(
+        &self,
+        order: &ScanOrder,
+        entry: EntryRef<'_>,
+        member: usize,
+        upgrade: usize,
+    ) -> bool {
+        if self.strong_definers.is_empty() {
+            return false;
+        }
+        self.strong_definers
+            .get(&entry.key())
+            .is_some_and(|&definer| {
+                definer < member || order.key(definer, member) < order.key(upgrade, member)
+            })
     }
 
     /// Whether the drain follows GNU ld's scan order.

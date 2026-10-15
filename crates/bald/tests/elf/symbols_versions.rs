@@ -3598,3 +3598,40 @@ fn member_commons_are_upgraded_in_scan_order() {
     );
     exits_as_in_gnu_ld(&t, &[(&["main.o", "lib0.a", "lib1.a"], None)]);
 }
+
+/// An object that defines a name strongly, read after a member with a
+/// common for it is extracted and before a later archive defining it is
+/// scanned, leaves the name defined, so GNU ld's scan of that archive
+/// extracts nothing for it; read after the scan, it collides.
+#[test]
+fn strong_object_keeps_a_member_common_from_upgrading() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let common = t.obj(
+        "m.s",
+        ".text\n.globl f\nf:\n mov x(%rip), %eax\n ret\n.comm x,4,4\n",
+        &[],
+    );
+    t.archive("lib.a", &[&common], "rcs");
+    let data =
+        |value: u8| format!(".data\n.globl x\n.type x,@object\n.size x,4\nx: .long {value}\n");
+    let later = t.obj("n.s", &data(9), &[]);
+    t.archive("later.a", &[&later], "rcs");
+    t.obj("strong.s", &data(3), &[]);
+    t.obj(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call f\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (&["main.o", "lib.a", "strong.o", "later.a"], Some(3)),
+            (&["main.o", "lib.a", "later.a"], Some(9)),
+            (&["main.o", "lib.a", "later.a", "strong.o"], None),
+        ],
+    );
+}

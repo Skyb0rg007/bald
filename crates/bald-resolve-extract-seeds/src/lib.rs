@@ -59,6 +59,9 @@ pub struct FileSeed<'link, 'table> {
     /// Entries this input defines after their first archive provider: a
     /// reference read after the input binds to it rather than extracting.
     pub shadows: Vec<EntryRef<'table>>,
+    /// The shadows this regular input defines strongly: GNU ld finds the
+    /// name defined from then on, so no later scan upgrades a common.
+    pub strong_shadows: Vec<EntryRef<'table>>,
     /// The same from an --as-needed shared library: a reference read before
     /// it binds to it, needing the library, where GNU ld's scan reaches it
     /// before any provider; otherwise only a reference that LTO code
@@ -493,6 +496,9 @@ fn define<'table>(
             .push(DefinitionSeed::new(target_match, state));
     } else {
         seed.shadows.push(target);
+        if state == REAL_DEF {
+            seed.strong_shadows.push(target);
+        }
     }
 }
 
