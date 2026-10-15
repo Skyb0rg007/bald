@@ -6526,6 +6526,7 @@ dependencies = [
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
  "bald-pe-comdat",
+ "bald-pe-command-symbols",
  "bald-pe-export-request",
  "bald-pe-write-plan",
  "rayon",

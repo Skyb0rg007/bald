@@ -36,6 +36,20 @@ pub struct Lto<'ctx, 'link> {
     thin_datas: FxHashMap<PathBuf, &'link [u8]>,
     /// The link's inputs, whose bitcode decides which libLTO bald picks.
     link_inputs: Vec<&'link [u8]>,
+    wrap: Wrap,
+}
+
+/// `--wrap` as it applies to bitcode: the summaries' undefined references
+/// are renamed as an object's are, the names stay out of internalisation
+/// (and the wrapped and `__real_` ones out of inlining, as lld-link keeps
+/// them), and the generated objects are renamed, references bound to a
+/// wrapped definition included.
+#[derive(Default)]
+struct Wrap {
+    renames: FxHashMap<Vec<u8>, Vec<u8>>,
+    definitions: FxHashMap<Vec<u8>, Vec<u8>>,
+    visible: Vec<String>,
+    no_inline: Vec<String>,
 }
 impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn take_comdats(&mut self) -> crate::comdat::Selection {
@@ -72,7 +86,27 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             selected: Vec::new(),
             thin_datas: FxHashMap::default(),
             link_inputs: Vec::new(),
+            wrap: Wrap::default(),
         }
+    }
+    /// The link's `--wrap` names; `i386` decorates them.
+    pub fn with_wrap(mut self, wrap: &[String], i386: bool) -> Self {
+        let prefix = if i386 { "_" } else { "" };
+        self.wrap = Wrap {
+            renames: bald_pe_command_symbols::wrap_renames(wrap, i386),
+            definitions: bald_pe_command_symbols::redirect::wrapped_definitions(wrap, i386),
+            visible: wrap
+                .iter()
+                .flat_map(|name| {
+                    ["", "__wrap_", "__real_"].map(|kind| format!("{prefix}{kind}{name}"))
+                })
+                .collect(),
+            no_inline: wrap
+                .iter()
+                .flat_map(|name| ["", "__real_"].map(|kind| format!("{prefix}{kind}{name}")))
+                .collect(),
+        };
+        self
     }
     /// The link's inputs, archives included, for choosing libLTO when the
     /// link names none: it must read their newest bitcode.
@@ -174,7 +208,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 Some("i386" | "i486" | "i586" | "i686") => bald_coff_types::IMAGE_FILE_MACHINE_I386,
                 _ => bail!("{name}: unsupported PE LLVM target `{triple}`"),
             };
-            let summary = summary(machine, metadata)?;
+            let mut summary = summary(machine, metadata)?;
+            if let Some(renamed) = bald_pe_command_symbols::rewrite(&summary, &self.wrap.renames) {
+                summary = renamed;
+            }
             let has_strong_definitions = metadata.symbols.iter().any(|(_, attributes)| {
                 attributes & 0x3800 != 0x800
                     && attributes & 0x700 == 0x100
@@ -274,6 +311,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         }
         let previous_visible = self.visible.len();
         self.visible.extend(roots.collect(objects)?);
+        self.visible.extend(self.wrap.visible.iter().cloned());
         for object in objects {
             let address = object.data.as_ptr() as usize;
             if self.summaries.contains_key(&address) {
@@ -362,7 +400,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 bald_llvm_lto_types::NativeSymbols {
                     definitions: &native.into_iter().collect::<Vec<_>>(),
                     visible: &self.visible.iter().cloned().collect::<Vec<_>>(),
-                    interposable: &[],
+                    interposable: &self.wrap.no_inline,
                 },
                 false,
                 &mut select,
@@ -375,7 +413,20 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         Ok(Some(
             generated
                 .into_iter()
-                .map(|object| {
+                .map(|mut object| {
+                    if let Some(redirected) =
+                        bald_pe_command_symbols::redirect::redirect_definitions(
+                            &object,
+                            &self.wrap.definitions,
+                        )
+                    {
+                        object = redirected;
+                    }
+                    if let Some(renamed) =
+                        bald_pe_command_symbols::rewrite(&object, &self.wrap.renames)
+                    {
+                        object = renamed;
+                    }
                     let bytes = self.context.storage().retain(object).as_slice();
                     self.generated_data.insert(bytes.as_ptr() as usize);
                     bytes

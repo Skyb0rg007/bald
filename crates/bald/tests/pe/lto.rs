@@ -608,3 +608,48 @@ fn forced_duplicate_native_comdats_link_beside_bitcode() {
         }
     }
 }
+
+/// GNU `--wrap` reaches references inside LLVM bitcode, as lld does: a
+/// bitcode caller of `foo` calls `__wrap_foo` whether `foo` is native,
+/// bitcode in another module (where full LTO binds the call inside the
+/// merged module) or ThinLTO, and `__real_foo` reaches `foo`.
+#[test]
+fn wrap_redirects_references_from_bitcode() {
+    let Some(library) = library() else {
+        return;
+    };
+    for (target, emulation, c) in [
+        ("x86_64-w64-mingw32", "i386pep", ""),
+        ("i686-w64-mingw32", "i386pe", "_"),
+    ] {
+        let t = P::new();
+        let entry_source = "int foo(void); int entry(void) { return foo(); }";
+        let wrapped = "int foo(void) { return 2; }\n\
+                       int __real_foo(void);\n\
+                       int __wrap_foo(void) { return __real_foo() + 40; }";
+        let native = t.cc_flags(target, "native.c", wrapped, &["-O2"]);
+        for (entry_mode, foo_mode) in [
+            ("-flto", None),
+            ("-flto", Some("-flto")),
+            ("-flto=thin", Some("-flto=thin")),
+            ("-O2", Some("-flto")),
+        ] {
+            let entry = cc(&t, "entry", entry_source, target, entry_mode);
+            let foo = match foo_mode {
+                Some(mode) => cc(&t, "foo", wrapped, target, mode),
+                None => native.clone(),
+            };
+            run(Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args(["--no-fork", "-m", emulation, "--subsystem", "console"])
+                .arg("-e")
+                .arg(format!("{c}entry"))
+                .arg("--lto-library")
+                .arg(&library)
+                .arg("--wrap=foo")
+                .arg("-o")
+                .arg(t.path("app.exe"))
+                .args([&entry, &foo]));
+            assert_runs_42(&t.path("app.exe"));
+        }
+    }
+}

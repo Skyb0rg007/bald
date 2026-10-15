@@ -1877,8 +1877,11 @@ ones, from COFF objects, import libraries and static archives.
   name nothing defines is no error, as in GNU ld and lld's MinGW driver).
   `--wrap sym` renames each object's undefined `sym` to `__wrap_sym` and
   `__real_sym` to `sym` before it is read, with i386's leading underscore
-  kept in front as GNU ld does; references inside LLVM bitcode are not
-  renamed. `--defsym name=value` defines an absolute symbol (32-bit, as
+  kept in front as GNU ld does. References inside LLVM bitcode are renamed
+  too, as lld renames them: the three names stay out of LTO
+  internalisation (`sym` and `__real_sym` out of inlining), and calls full
+  LTO binds to a `sym` defined in the merged module go to `__wrap_sym`.
+  `--defsym name=value` defines an absolute symbol (32-bit, as
   COFF holds it) and `--defsym name=other` resolves `name` to `other`, as
   `/ALTERNATENAME` does; any other expression is refused.
 - `/FIXED` omits base relocations on x64. `/DYNAMICBASE:NO` keeps them but

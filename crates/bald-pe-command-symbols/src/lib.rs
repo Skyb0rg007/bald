@@ -4,6 +4,8 @@
 use anyhow::{Result, ensure};
 use rustc_hash::FxHashMap;
 
+pub mod redirect;
+
 const IMAGE_SYM_CLASS_EXTERNAL: u8 = 2;
 
 /// The `--wrap` renames: an undefined `sym` becomes `__wrap_sym` and an
