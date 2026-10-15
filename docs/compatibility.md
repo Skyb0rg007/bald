@@ -1653,9 +1653,11 @@ ones, from COFF objects, import libraries and static archives.
   else (lld-link's `efi_application`, say) is GNU ld's "invalid subsystem
   type". The version is read as GNU ld reads it, with `strtoul`
   (`console:` is version 0), and text left over after it is GNU ld's "bad
-  version number" warning. Without `-e`, `native`, `posix` and `wince` take
-  GNU ld's entries (`NtProcessStartup`, `__PosixProcessStartup`,
-  `WinMainCRTStartup`). A GNU-style executable whose entry symbol is not
+  version number" warning. Without `-e`, a GNU-style link takes GNU ld's
+  entry: a DLL's is `DllMainCRTStartup` (`_DllMainCRTStartup@12` on x86),
+  and an executable's follows its subsystem alone (`mainCRTStartup`,
+  `WinMainCRTStartup` for `windows` and `wince`, `NtProcessStartup`,
+  `__PosixProcessStartup`), never a wide startup a `wmain` suggests. A GNU-style executable whose entry symbol is not
   defined starts at `.text`, as with GNU ld, which warns only for an `-e`
   symbol.
 - GNU `--build-id[=style]` writes a debug directory with a CodeView record

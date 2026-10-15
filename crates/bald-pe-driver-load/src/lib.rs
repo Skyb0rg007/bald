@@ -74,7 +74,10 @@ pub fn load<'link>(
     // lld-link's /DRIVER:WDM implies its entry; GNU ld's --wdmdriver only
     // marks the image.
     let wdm = pe_args.driver_wdm && pe_args.lld_link;
-    let default_entry = if dll {
+    // GNU ld's DLL entry is `DllMainCRTStartup` (x86's `_..@12`, below).
+    let default_entry = if dll && !pe_args.lld_link {
+        "DllMainCRTStartup"
+    } else if dll {
         "_DllMainCRTStartup"
     } else if wdm {
         "_NtProcessStartup"
@@ -520,12 +523,14 @@ pub fn load<'link>(
             } else if is_gui_subsystem(subsystem)
                 || (lld_link_inference && infer_subsystem(dll, mains) == Some(SUBSYSTEM_GUI))
             {
-                if !mains[2] && mains[3] {
+                // GNU ld takes its entry from the subsystem alone: mingw's
+                // startup code calls `wmain` or `wWinMain` itself.
+                if pe_args.lld_link && !mains[2] && mains[3] {
                     "wWinMainCRTStartup"
                 } else {
                     "WinMainCRTStartup"
                 }
-            } else if !mains[0] && mains[1] {
+            } else if pe_args.lld_link && !mains[0] && mains[1] {
                 "wmainCRTStartup"
             } else {
                 "mainCRTStartup"
