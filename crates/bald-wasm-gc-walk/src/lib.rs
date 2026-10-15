@@ -135,6 +135,13 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 continue;
             }
             let r = dynamic_definition.unwrap_or_else(|| resolve((i, si)));
+            // A --wrap'ed definition now names a wrapper that may be missing.
+            // As in wasm-ld, which exports only definitions, that does not
+            // export or pull in the undefined wrapper.
+            let export = export && !objects[r.0].symbols[r.1].undefined();
+            if !export && !keep {
+                continue;
+            }
             // wasm-ld exports a function with an explicit export name only
             // under that name, which the export-section scan below adds.
             let renamed = s.kind == 0 && o.exports.iter().any(|&(_, index)| index == s.index);

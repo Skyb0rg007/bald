@@ -2917,7 +2917,17 @@ helper:
             self.assertEqual(sorted(self.function_names(partial).values()),['__wrap_value','value'],linker)
             failed=run(linker,'--no-entry','--wrap=value','--export=value',original,'-o',self.dir/'missing.wasm',ok=False)
             self.assertNotEqual(failed.returncode,0)
-            self.assertIn('value',failed.stderr)
+            # The wrapped name looks up the missing wrapper.
+            self.assertIn('symbol exported via --export not found: value',failed.stderr)
+            # Nothing calls the missing wrapper: --export-all exports the
+            # original body under its name, and other export policies link.
+            for flags in [['--export-all'],['--export-if-defined=value'],['--export=value','--allow-undefined']]:
+                out=self.link([original],'--wrap=value',*flags,linker=linker)
+                names=json.loads(run(NODE,'-e','const m=new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));'
+                    'console.log(JSON.stringify([WebAssembly.Module.imports(m).length,WebAssembly.Module.exports(m).map(e=>e.name)]))',out).stdout)
+                self.assertEqual(names[0],0,(linker,flags))
+                self.assertEqual('value' in names[1],flags==['--export-all'],(linker,flags))
+                self.assertNotIn('__wrap_value',names[1],(linker,flags))
             out=self.link([original],'--wrap=absent','--export=value',linker=linker)
             self.assertEqual(self.execute(out,'e.value(41)'),42)
 
