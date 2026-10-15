@@ -2078,7 +2078,8 @@ fn a_thunk_after_undescribed_code_takes_no_unwind_room() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    // `_start` is described, `plain` (which calls `far` 32 MiB away) is not.
+    // `_start` is described, `plain` (which calls `far` just beyond an
+    // ARM-state `bl`'s 32 MiB reach) is not.
     let source = ".syntax unified\n.arm\n\
         .section .text.start,\"ax\"\n.globl _start\n.type _start,%function\n_start:\n\
         .fnstart\npush {r4, lr}\n.save {r4, lr}\nbl plain\npop {r4, pc}\n.fnend\n\
@@ -2098,7 +2099,7 @@ fn a_thunk_after_undescribed_code_takes_no_unwind_room() {
         &script,
         "SECTIONS { .text 0x08000000 : { *(.text.start) *(.text.p) *(.text.plain) }\n\
          .ARM : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; }\n\
-         .after : { LONG(0x11223344) }\n.far 0x0a000000 : { *(.text.c) } }\n",
+         .after : { LONG(0x11223344) }\n.far 0x0a000020 : { *(.text.c) } }\n",
     )
     .unwrap();
     let image = dir.path().join("plain.elf");
@@ -2116,6 +2117,15 @@ fn a_thunk_after_undescribed_code_takes_no_unwind_room() {
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+    // `plain` reaches `far` only through a thunk.
+    let site = sym_addr(&image, "plain") + 4;
+    let word = u32::from_le_bytes(elf_tools::read_at_va(&image, site, 4).try_into().unwrap());
+    let to = (site + 8).wrapping_add_signed(i64::from(((word << 8) as i32) >> 6));
+    assert_ne!(
+        to,
+        sym_addr(&image, "far"),
+        "no thunk for the call at {site:#x}"
     );
     let span = |image: &Path| sym_addr(image, "__exidx_end") - sym_addr(image, "__exidx_start");
     assert_searchable(&image, ".ARM", &["_start", "far"]);
