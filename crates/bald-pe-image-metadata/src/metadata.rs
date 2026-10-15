@@ -472,6 +472,7 @@ pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<E
                 is_data: request.data || inferred_data,
                 noname: request.noname,
                 private: request.private,
+                is_constant: request.constant,
                 forwarder: request.forwarder.then(|| request.target.clone()),
                 renames: request.renames.clone(),
             }

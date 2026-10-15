@@ -242,6 +242,7 @@ fn merge_gnu_requests(
         first.noname |= request.noname;
         first.data |= request.data;
         first.private |= request.private;
+        first.constant |= request.constant;
     }
     merged
 }
@@ -260,6 +261,7 @@ fn spec(request: &ExportRequest) -> String {
         (request.noname, ",NONAME"),
         (request.data, ",DATA"),
         (request.private, ",PRIVATE"),
+        (request.constant, ",CONSTANT"),
     ] {
         if set {
             spec.push_str(flag);
@@ -345,6 +347,7 @@ fn add_all_symbols(
                     noname: false,
                     data,
                     private: false,
+                    constant: false,
                     renames: None,
                 });
         }
@@ -421,6 +424,7 @@ fn assign_ordinals(
                 noname: request.noname,
                 data: request.data,
                 private: request.private,
+                constant: request.constant,
                 renames: request.renames,
             })
         })

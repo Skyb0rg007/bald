@@ -1754,6 +1754,14 @@ ones, from COFF objects, import libraries and static archives.
   GNU ld and ld.lld. Its number reads as GNU ld's `strtoul(..., 0)` does:
   `@0x10` is 16 and `@010` is 8. GNU-style links reject the other forms,
   as GNU ld does.
+  `CONSTANT` (upper case under lld-link, either case in GNU-style links)
+  makes lld-link's import member IMPORT_OBJECT_CONST, offering the bare
+  name and `__imp_`, as lld-link 23 does (also with `DATA`); GNU ld's
+  import libraries have no such form and GNU-style links ignore it.
+  `DESCRIPTION "text"` is ignored in GNU-style links, as GNU ld ignores
+  it, and an error under lld-link, which has no such directive. Bald does
+  not yet resolve the bare name of a CONST member it links against
+  (`__imp_` works).
   A comma in an export is an error under lld-link ("unknown directive"),
   as in lld-link 23; GNU-style links take commas after the ordinal and
   between exports, and refuse an ordinal after a comma or attribute, as

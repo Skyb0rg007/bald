@@ -12,6 +12,9 @@ use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
 };
 use bald_pe_write_types::{ExportSymbol, kill_at, msvc_decorated};
+
+/// IMPORT_OBJECT_CONST, which bald_coff_archive reads but does not name.
+const IMPORT_TYPE_CONST: u16 = 2;
 use std::collections::{HashMap, HashSet};
 mod descriptor;
 mod renames;
@@ -261,6 +264,17 @@ fn write_import_library(
             symbol.ordinal
         }
     };
+    // lld-link's CONSTANT makes an IMPORT_OBJECT_CONST member (even with
+    // DATA), which GNU ld's import libraries have no form for.
+    let import_type = |symbol: &ExportSymbol| {
+        if naming == Naming::Msvc && symbol.is_constant {
+            IMPORT_TYPE_CONST
+        } else if symbol.is_data {
+            IMPORT_TYPE_DATA
+        } else {
+            IMPORT_TYPE_CODE
+        }
+    };
     // What each regular member imports, and the symbol it is named for,
     // when an import name may need an alias of one.
     let aliasing = public.iter().any(|symbol| symbol.import_name().is_some());
@@ -298,7 +312,7 @@ fn write_import_library(
         push_short_import(
             &mut members,
             &mut index_symbols,
-            (machine, dll_name, symbol, hint(symbol)),
+            (machine, dll_name, symbol, hint(symbol), import_type(symbol)),
             (name, name_type, export_name),
         )?;
     }
@@ -309,7 +323,7 @@ fn write_import_library(
             push_short_import(
                 &mut members,
                 &mut index_symbols,
-                (machine, dll_name, symbol, hint(symbol)),
+                (machine, dll_name, symbol, hint(symbol), import_type(symbol)),
                 (name, IMPORT_NAME_EXPORTAS, Some(import)),
             )?;
             continue;
@@ -329,18 +343,19 @@ fn write_import_library(
 /// Add the short import member for `symbol`, named for `name`, and its
 /// index entries. A DATA import offers only its `__imp_` slot: there is
 /// no thunk to bind the bare name to (lld-link and llvm-dlltool alike).
+/// A CONST one's bare name is the slot too.
 fn push_short_import(
     members: &mut Vec<Vec<u8>>,
     index_symbols: &mut Vec<(Vec<u8>, usize)>,
-    (machine, dll_name, symbol, hint): (u16, &str, &ExportSymbol, u16),
+    (machine, dll_name, symbol, hint, import_type): (u16, &str, &ExportSymbol, u16, u16),
     (name, name_type, export_name): (&str, u16, Option<&str>),
 ) -> Result<()> {
-    if !symbol.is_data {
+    if import_type != IMPORT_TYPE_DATA {
         index_symbols.push((name.as_bytes().to_vec(), members.len()));
     }
     index_symbols.push((format!("__imp_{name}").into_bytes(), members.len()));
     members.push(short_import(
-        (machine, dll_name, symbol, hint),
+        (machine, dll_name, symbol, hint, import_type),
         (name, name_type, export_name),
     )?);
     Ok(())
@@ -434,7 +449,7 @@ fn write_archive(
 /// A short import member named for `name`, importing what `name_type`
 /// makes of it, or with IMPORT_NAME_EXPORTAS `export_name`.
 fn short_import(
-    (machine, dll_name, symbol, hint): (u16, &str, &ExportSymbol, u16),
+    (machine, dll_name, symbol, hint, import_type): (u16, &str, &ExportSymbol, u16, u16),
     (name, name_type, export_name): (&str, u16, Option<&str>),
 ) -> Result<Vec<u8>> {
     for text in [name, export_name.unwrap_or_default()] {
@@ -465,11 +480,6 @@ fn short_import(
     out.extend_from_slice(&0u32.to_le_bytes()); // deterministic timestamp
     out.extend_from_slice(&data_size_u32.to_le_bytes());
     out.extend_from_slice(&hint.to_le_bytes());
-    let import_type = if symbol.is_data {
-        IMPORT_TYPE_DATA
-    } else {
-        IMPORT_TYPE_CODE
-    };
     let name_type = if symbol.noname {
         IMPORT_NAME_ORDINAL
     } else {
@@ -527,6 +537,7 @@ mod tests {
             is_data: false,
             noname: false,
             private: false,
+            is_constant: false,
             forwarder: None,
             renames: None,
         }

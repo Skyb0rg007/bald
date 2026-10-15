@@ -199,6 +199,7 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
             is_data: !forwarder && data_section,
             noname: false,
             private: false,
+            is_constant: false,
             forwarder: None,
             renames: None,
         });

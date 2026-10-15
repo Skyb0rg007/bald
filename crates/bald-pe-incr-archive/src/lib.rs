@@ -308,6 +308,7 @@ mod tests {
                 is_data: i % 7 == 0,
                 noname: false,
                 private: false,
+                is_constant: false,
                 forwarder: None,
                 renames: None,
             })

@@ -81,6 +81,112 @@ fn short_import_hints(implib: &Path) -> Vec<String> {
     members
 }
 
+/// Each short import member of `implib` as `symbol type`, with each
+/// archive index entry.
+fn short_import_types(implib: &Path) -> (Vec<String>, String) {
+    let bytes = fs::read(implib).unwrap();
+    let mut members: Vec<String> = (0..bytes.len().saturating_sub(20))
+        .filter(|&at| bytes[at..at + 6] == [0, 0, 0xff, 0xff, 0, 0])
+        .map(|at| {
+            let kind = u16::from_le_bytes([bytes[at + 18], bytes[at + 19]]) & 3;
+            let name = &bytes[at + 20..];
+            let end = name.iter().position(|&b| b == 0).unwrap();
+            format!("{} {kind}", String::from_utf8_lossy(&name[..end]))
+        })
+        .collect();
+    members.sort();
+    let index = run(Command::new("llvm-nm").arg("--print-armap").arg(implib));
+    let mut entries: Vec<&str> = index
+        .lines()
+        .filter_map(|line| line.split_once(" in "))
+        .map(|(name, _)| name)
+        .filter(|name| !name.contains("IMPORT_DESCRIPTOR") && !name.ends_with("NULL_THUNK_DATA"))
+        .collect();
+    entries.sort_unstable();
+    (members, entries.join(" "))
+}
+
+/// `.def` CONSTANT as each reference reads it: lld-link 23 makes the
+/// import member IMPORT_OBJECT_CONST (type 2, even with DATA) offering the
+/// bare name and `__imp_`; GNU ld (either case) changes nothing. GNU ld
+/// also takes and ignores `DESCRIPTION "text"`, which lld-link 23
+/// rejects. Bald refused both as unsupported.
+#[test]
+fn definition_constant_and_description_match_the_references() {
+    if !tools() || !has("llvm-nm") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "constant.c",
+        "int value = 1;\nint get(void){ return 2; }\nint both = 3;\n",
+    );
+    let definition = t.path("constant.def");
+    fs::write(
+        &definition,
+        "LIBRARY constant\nEXPORTS\n value CONSTANT\n get @5\n both CONSTANT DATA\n",
+    )
+    .unwrap();
+    let mut libraries = Vec::new();
+    for (tag, mut linker) in [
+        ("bald", bald_as_lld_link(t.dir.path())),
+        ("lld", reference_lld(Flavor::LldLink)),
+    ] {
+        let implib = t.path(&format!("constant_{tag}.lib"));
+        run(linker
+            .args(["/dll", "/noentry", "/nodefaultlib"])
+            .arg(format!("/def:{}", definition.display()))
+            .arg(format!(
+                "/out:{}",
+                t.path(&format!("constant_{tag}.dll")).display()
+            ))
+            .arg(format!("/implib:{}", implib.display()))
+            .arg(&object));
+        libraries.push(short_import_types(&implib));
+    }
+    assert_eq!(libraries[0].0, ["both 2", "get 0", "value 2"]);
+    assert_eq!(libraries[0], libraries[1]);
+    // lld-link 23 has no DESCRIPTION; GNU ld ignores it.
+    let described = t.path("described.def");
+    fs::write(
+        &described,
+        "LIBRARY described\nDESCRIPTION \"a library\"\nEXPORTS\n get constant\n",
+    )
+    .unwrap();
+    let lld = reference_lld(Flavor::LldLink)
+        .args(["/dll", "/noentry", "/nodefaultlib"])
+        .arg(format!("/def:{}", described.display()))
+        .arg(format!("/out:{}", t.path("described_lld.dll").display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(!lld.status.success());
+    let bald = bald_lld_dll(&t, &t.path("described_bald.dll"))
+        .arg(format!("/def:{}", described.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(!bald.status.success());
+    let gnu = t.path("described.dll");
+    let gnu_implib = t.path("described_gnu.lib");
+    run(bald_dll(&gnu)
+        .arg("--out-implib")
+        .arg(&gnu_implib)
+        .arg(&described)
+        .arg(&object));
+    assert_eq!(export_table(&gnu), ["get@1"]);
+    assert_eq!(short_import_types(&gnu_implib).0, ["get 0"]);
+    if has("x86_64-w64-mingw32-ld") {
+        let ld = t.path("described_ld.dll");
+        run(Command::new("x86_64-w64-mingw32-ld")
+            .args(["-m", "i386pep", "--shared", "-o"])
+            .arg(&ld)
+            .args([&described, &object]));
+        assert_eq!(export_table(&ld), ["get@1"]);
+    }
+}
+
 /// lld-link 23 writes its import library before it numbers the exports:
 /// a member's ordinal/hint field holds the ordinal the export named, or 0.
 /// Bald wrote every export's assigned ordinal there.

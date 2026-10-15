@@ -326,3 +326,35 @@ fn gnu_import_names_rename_the_export() {
         );
     }
 }
+
+/// CONSTANT is an export attribute in both readers (upper case only under
+/// lld-link, either case in GNU ld). DESCRIPTION takes one word or string
+/// in GNU ld, which ignores it; lld-link 23 has no such directive.
+#[test]
+fn constant_and_description_read_as_each_reference_reads_them() {
+    for (gnu, text, exports) in [
+        (false, "EXPORTS\nfoo CONSTANT\n", &["foo,CONSTANT"][..]),
+        (
+            false,
+            "EXPORTS\nfoo @3 CONSTANT DATA\n",
+            &["foo,@3,CONSTANT,DATA"],
+        ),
+        (false, "EXPORTS\nfoo constant\n", &["foo", "constant"]),
+        (true, "EXPORTS\nfoo constant\n", &["foo,CONSTANT"]),
+        (true, "DESCRIPTION \"a b\"\nEXPORTS foo\n", &["foo"]),
+        (true, "DESCRIPTION word\nEXPORTS foo\n", &["foo"]),
+    ] {
+        let parsed = parse_module_definition("api.def", text.as_bytes(), gnu).unwrap();
+        assert_eq!(parsed.exports, exports, "{text:?} gnu={gnu}");
+    }
+    for (gnu, text) in [
+        (false, "DESCRIPTION \"a\"\nEXPORTS foo\n"),
+        (true, "DESCRIPTION\nEXPORTS foo\n"),
+        (true, "DESCRIPTION a b\n"),
+    ] {
+        assert!(
+            parse_module_definition("api.def", text.as_bytes(), gnu).is_err(),
+            "accepted {text:?} gnu={gnu}"
+        );
+    }
+}

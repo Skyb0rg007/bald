@@ -19,6 +19,9 @@ pub struct ExportRequest {
     pub noname: bool,
     pub data: bool,
     pub private: bool,
+    /// lld-link's CONSTANT: its import library's member is
+    /// IMPORT_OBJECT_CONST, whose bare name is the address slot.
+    pub constant: bool,
     /// The names it goes by besides `name`.
     pub renames: Option<Box<ExportRenames>>,
 }
@@ -50,6 +53,7 @@ pub struct AssignedExport {
     pub noname: bool,
     pub data: bool,
     pub private: bool,
+    pub constant: bool,
     pub renames: Option<Box<ExportRenames>>,
 }
 
@@ -97,6 +101,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     let mut noname = false;
     let mut data = false;
     let mut private = false;
+    let mut constant = false;
     let (mut export_as, mut import_name) = (None, None);
     let mut rest = value.get(spec_end + 1..);
     while let Some(remaining) = rest {
@@ -111,6 +116,8 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
             data = true;
         } else if option.eq_ignore_ascii_case(b"private") {
             private = true;
+        } else if option.eq_ignore_ascii_case(b"constant") {
+            constant = true;
         } else if option.eq_ignore_ascii_case(b"exportas") {
             let name = rest.unwrap_or_default();
             if name.is_empty() || name.contains(&b',') {
@@ -147,6 +154,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
         noname,
         data,
         private,
+        constant,
         renames: (export_as.is_some() || import_name.is_some()).then(|| {
             Box::new(ExportRenames {
                 export_as,

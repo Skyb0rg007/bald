@@ -208,6 +208,8 @@ pub struct ExportSymbol {
     pub noname: bool,
     /// Keep the DLL export but omit it from generated import libraries.
     pub private: bool,
+    /// lld-link's CONSTANT: an IMPORT_OBJECT_CONST member.
+    pub is_constant: bool,
     /// Loader destination for a forwarded export (`MODULE.symbol`).
     pub forwarder: Option<String>,
     /// The names it goes by besides `name`, which still names import

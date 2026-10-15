@@ -457,17 +457,14 @@ fn export_spec(
             }
             continue;
         }
-        let keyword = ["NONAME", "DATA", "PRIVATE"]
+        // CONSTANT: lld-link's import library makes the member
+        // IMPORT_OBJECT_CONST; GNU ld only lists it in `--output-def`.
+        let keyword = ["NONAME", "DATA", "PRIVATE", "CONSTANT"]
             .into_iter()
             .find(|keyword| is_attribute(next, keyword, gnu));
         // An `@` word GNU ld reads as a name, a fastcall `@name@N`, starts
         // the next export, as in lld-link.
         if quoted || !(gnu_ordinal(option) || keyword.is_some()) {
-            if is_attribute(next, "CONSTANT", gnu) {
-                return Err(bald_error::unsupported(format!(
-                    "{source}:{line}: unsupported export attribute `{option}`"
-                )));
-            }
             // The next export.
             break;
         }
@@ -682,7 +679,20 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
             result.image_version = Some(image_version(source, line_number, &tokens[1..])?);
             continue;
         }
-        for directive in ["IMPORTS", "DESCRIPTION", "CODE", "DATA", "STUB", "EXETYPE"] {
+        if gnu && is_keyword(&tokens[0], "DESCRIPTION") {
+            // GNU ld reads `DESCRIPTION text` and writes it nowhere.
+            (in_exports, in_sections) = (false, false);
+            ensure!(
+                tokens.len() == 2 && tokens[1].word().is_some(),
+                "{source}:{line_number}: DESCRIPTION takes one name or string"
+            );
+            continue;
+        }
+        if is_keyword(&tokens[0], "DESCRIPTION") {
+            // lld-link 23 has no DESCRIPTION.
+            bail!("{source}:{line_number}: unknown directive `DESCRIPTION`");
+        }
+        for directive in ["IMPORTS", "CODE", "DATA", "STUB", "EXETYPE"] {
             if is_keyword(&tokens[0], directive) {
                 return Err(bald_error::unsupported(format!(
                     "{source}:{line_number}: {directive} is not implemented in .def inputs"
