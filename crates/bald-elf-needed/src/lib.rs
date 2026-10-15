@@ -75,12 +75,40 @@ pub fn load<'link>(
     args: &LinkArgs<'_, '_>,
     dsos: &[&SharedObject<'link>],
 ) -> Result<NeededLibraries<'link>> {
-    let Some(first) = dsos.first() else {
-        return Ok(NeededLibraries::default());
-    };
     if args.elf.linking.ld_lld || !args.elf.checks_shlib_undefined() {
         return Ok(NeededLibraries::default());
     }
+    search(input_context, args, dsos, |_| true)
+}
+
+/// `--copy-dt-needed-entries`: what the shared libraries read under it
+/// need, transitively, found as GNU ld finds them for [`load`]. They join
+/// the link after its inputs, `--as-needed`, binding its references and
+/// needed only if they do (GNU ld's DT_NEEDED class of library).
+pub fn copied<'link>(
+    input_context: &InputContext<'link>,
+    args: &LinkArgs<'_, '_>,
+    dsos: &[&SharedObject<'link>],
+) -> Result<Vec<SharedObject<'link>>> {
+    let found = search(input_context, args, dsos, |dso| dso.copy_needed)?;
+    let mut libraries = found.libraries;
+    for library in &mut libraries {
+        library.as_needed = true;
+    }
+    Ok(libraries)
+}
+
+/// Look for the DT_NEEDED entries of the libraries `seed` picks, and of
+/// what they load.
+fn search<'link>(
+    input_context: &InputContext<'link>,
+    args: &LinkArgs<'_, '_>,
+    dsos: &[&SharedObject<'link>],
+    seed: impl Fn(&SharedObject<'link>) -> bool,
+) -> Result<NeededLibraries<'link>> {
+    let Some(first) = dsos.first() else {
+        return Ok(NeededLibraries::default());
+    };
     let target = (first.e_machine, first.elf32, first.big_endian);
     let Some(arch) = Arch::from_ident(target.0, target.1, target.2) else {
         return Ok(NeededLibraries::default());
@@ -138,6 +166,7 @@ pub fn load<'link>(
         .map(|dso| Vec::with_capacity(dso.needed.len()))
         .collect();
     let mut queue: VecDeque<(&'link [u8], By)> = (dsos.iter().enumerate())
+        .filter(|(_, dso)| seed(dso))
         .flat_map(|(index, dso)| dso.needed.iter().map(move |&name| (name, By::Line(index))))
         .collect();
     let mut seen: FxHashMap<(&[u8], String), Found> = FxHashMap::default();

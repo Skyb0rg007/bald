@@ -354,6 +354,7 @@ fn dependent_library_inputs<'link>(
             },
             direct: false,
             as_needed: false,
+            copy_needed: false,
             weak: false,
             whole_archive: false,
             link_static,

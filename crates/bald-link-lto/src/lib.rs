@@ -363,6 +363,7 @@ fn integrate_generated<'link>(
                 kind: InputKind::Lib(library.trim_start_matches("-l").to_string()),
                 direct: false,
                 as_needed: false,
+                copy_needed: false,
                 whole_archive: false,
                 link_static: false,
                 binary: false,

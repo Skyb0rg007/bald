@@ -185,6 +185,69 @@ fn a_needed_librarys_reference_is_exported_and_binds_at_run_time() {
     }
 }
 
+/// `--copy-dt-needed-entries` (`--add-needed`): the libraries a shared
+/// library read after it needs join the link, found as GNU ld finds them,
+/// and bind the program's references; one that binds nothing is not
+/// needed. Positional: a library read before it, or after
+/// `--no-copy-dt-needed-entries`, brings nothing in.
+#[test]
+fn copy_dt_needed_entries_binds_to_needed_libraries() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    callback_chain(&t);
+    std::fs::write(
+        t.path("direct.c"),
+        "extern int afun(void), lfun(void);\nint cb(void) { return 21; }\n\
+         int main(void) { return afun() + lfun(); }\n",
+    )
+    .unwrap();
+    let rpath_link = "-Wl,-rpath-link,dep";
+    for linker in gnu_linkers() {
+        for flag in ["--copy-dt-needed-entries", "--add-needed"] {
+            let flag = format!("-Wl,{flag}");
+            let args = ["direct.c", "-o", "out", "-Ldep", &flag, "-la", rpath_link];
+            let out = link(&t, linker, &args, &[]);
+            assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+            let needed = readelf_stdout(&["-d", "-W"], &t.path("out"));
+            assert!(needed.contains("[libl.so]"), "{linker:?}: {needed}");
+            let ran = run_with_library_path(&t.path("out"), t.path("dep"));
+            assert_eq!(ran.status.code(), Some(42), "{linker:?}: {}", stderr(&ran));
+        }
+        let unused = [
+            "main.c",
+            "-o",
+            "out",
+            "-Ldep",
+            "-Wl,--add-needed",
+            "-la",
+            rpath_link,
+        ];
+        let out = link(&t, linker, &unused, &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        let needed = readelf_stdout(&["-d", "-W"], &t.path("out"));
+        assert!(!needed.contains("[libl.so]"), "{linker:?}: {needed}");
+        for order in [
+            &["-la", "-Wl,--copy-dt-needed-entries"][..],
+            &[
+                "-Wl,--copy-dt-needed-entries,--no-copy-dt-needed-entries",
+                "-la",
+            ][..],
+        ] {
+            let mut args = vec!["direct.c", "-o", "out", "-Ldep", rpath_link];
+            args.extend(order);
+            let out = link(&t, linker, &args, &[]);
+            assert!(!out.status.success(), "{linker:?} {order:?}");
+            assert!(
+                stderr(&out).contains("lfun"),
+                "{linker:?}: {}",
+                stderr(&out)
+            );
+        }
+    }
+}
+
 /// Under LTO the plugin is told what a needed library references, so the
 /// program's cb stays exported and the program runs. (GNU ld 2.42 with
 /// GCC's plugin loses cb: its program fails to start.)

@@ -13,7 +13,6 @@ pub(super) struct State<'state> {
 }
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut I,
     state: State<'_>,
@@ -139,13 +138,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                      tables cannot address more, and none of bald's can"
             )
         }
-        // --copy-dt-needed-entries asks for references to resolve
-        // against libraries only named by DT_NEEDED. bald resolves
-        // against the link line, so saying nothing would be a lie about
-        // which symbols can be found.
-        "--copy-dt-needed-entries" => diagnostics.warn(format_args!(
-            "--copy-dt-needed-entries is not implemented: a reference must name its own library"
-        )),
         // A hash-table sizing hint only; it cannot change the linked image.
         s if s.starts_with("--hash-size=") => {}
         // A raw format writes the image instead of an ELF around it; every

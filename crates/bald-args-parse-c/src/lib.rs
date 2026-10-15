@@ -132,7 +132,6 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         return Ok(true);
     }
     if optimization::handle(
-        diagnostics,
         arg,
         argv,
         optimization::State {

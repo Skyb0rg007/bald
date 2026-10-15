@@ -9,7 +9,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         // Defaults or process-tuning hints that cannot change the image.
         "--no-warn-mismatch"
-        | "--no-add-needed" | "--no-copy-dt-needed-entries"
         | "--no-ld-generated-unwind-info"
         // Advisory too: these ask the linker to trade memory for speed,
         // to size a hash table, or to keep doing what bald already does.
@@ -50,6 +49,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--error-handling-script=") => bail!(
             "{s} is not implemented: Bald cannot run an external diagnostic helper"
         ),
+        // Positional, as in GNU ld: the libraries a shared library read
+        // after it needs join the link (`--add-needed` is the old name).
+        "--copy-dt-needed-entries" | "--add-needed" => input.copy_needed = true,
+        "--no-copy-dt-needed-entries" | "--no-add-needed" => input.copy_needed = false,
         // -a archive|shared|default: HP-UX's spelling of -Bstatic and
         // -Bdynamic, and positional in the same way.
         "-a" => match next("-a")? {

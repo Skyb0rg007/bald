@@ -33,6 +33,7 @@ pub fn prepare_link_expanded<'link>(
         ElfOutputKind::Shared => lto::OutputKind::Shared,
         ElfOutputKind::Relocatable => lto::OutputKind::Relocatable,
     };
+    let raw = copy_needed(input_context, args, raw)?;
     // What GNU ld loads for the shared libraries' DT_NEEDED, before the
     // plugin runs: their references keep IR definitions exported.
     let line: Vec<_> = (raw.iter())
@@ -311,4 +312,26 @@ fn extraction_roots(args: &LinkArgs<'_, '_>) -> Vec<String> {
         );
     }
     roots
+}
+
+/// `--copy-dt-needed-entries`: the libraries the shared libraries read
+/// under it need join the link after its inputs, as GNU ld adds them.
+fn copy_needed<'link>(
+    input_context: &InputContext<'link>,
+    args: &LinkArgs<'_, '_>,
+    mut raw: Vec<input_types::RawInput<'link>>,
+) -> Result<Vec<input_types::RawInput<'link>>> {
+    let line: Vec<_> = (raw.iter())
+        .filter_map(|unit| match unit {
+            input_types::RawInput::Dso(dso) => Some(&**dso),
+            _ => None,
+        })
+        .collect();
+    if !line.iter().any(|dso| dso.copy_needed) {
+        return Ok(raw);
+    }
+    let copied = bald_elf_needed::copied(input_context, args, &line)?;
+    drop(line);
+    raw.extend((copied.into_iter()).map(|library| input_types::RawInput::Dso(Box::new(library))));
+    Ok(raw)
 }

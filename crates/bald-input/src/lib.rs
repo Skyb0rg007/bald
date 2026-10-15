@@ -86,6 +86,8 @@ struct ExpansionPath<'link> {
     path: &'link str,
     dso_name: Option<&'link str>,
     as_needed: bool,
+    /// Under `--copy-dt-needed-entries`.
+    copy_needed: bool,
     whole_archive: bool,
     binary: bool,
     lazy: bool,
@@ -155,6 +157,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             path: p,
             dso_name,
             as_needed: input.as_needed,
+            copy_needed: input.copy_needed,
             whole_archive: input.whole_archive,
             binary: input.binary,
             // --whole-archive takes an archive's members, not objects
@@ -726,7 +729,7 @@ fn expand_shared_object<'link>(
     storage: &'link LinkStorage,
     path: &'link str,
     dso_name: Option<&'link str>,
-    as_needed: bool,
+    (as_needed, copy_needed): (bool, bool),
     data: &'link [u8],
     static_mode: bool,
 ) -> Result<RawGroup<'link>> {
@@ -738,16 +741,15 @@ fn expand_shared_object<'link>(
     } else {
         data
     };
-    Ok(RawGroup::One(
-        RawInput::Dso(Box::new(bald_dynamic::SharedObject::parse(
-            storage,
-            path.to_string(),
-            dso_name.unwrap_or(path),
-            data,
-            as_needed,
-        )?)),
-        0,
-    ))
+    let mut dso = bald_dynamic::SharedObject::parse(
+        storage,
+        path.to_string(),
+        dso_name.unwrap_or(path),
+        data,
+        as_needed,
+    )?;
+    dso.copy_needed = copy_needed;
+    Ok(RawGroup::One(RawInput::Dso(Box::new(dso)), 0))
 }
 
 /// `cursor` is the last rank taken so far, which each entry outside a group
@@ -855,6 +857,7 @@ fn expand_input_script<'link>(
                 path: resolved,
                 dso_name,
                 as_needed: as_needed || entry.as_needed,
+                copy_needed: input.copy_needed,
                 whole_archive,
                 binary: false,
                 lazy,
@@ -883,6 +886,7 @@ fn expand_path<'link>(
         path,
         dso_name,
         as_needed,
+        copy_needed,
         whole_archive,
         link_static,
         lazy,
@@ -913,7 +917,7 @@ fn expand_path<'link>(
             context.input.storage(),
             path,
             dso_name,
-            as_needed,
+            (as_needed, copy_needed),
             data,
             context.static_mode || link_static,
         ),

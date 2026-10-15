@@ -19,6 +19,8 @@ pub struct Input<'arg> {
     /// True only for a plain positional file token from the command line.
     pub direct: bool,
     pub as_needed: bool,
+    /// Under `--copy-dt-needed-entries` (`--add-needed`).
+    pub copy_needed: bool,
     pub whole_archive: bool,
     pub weak: bool,
     pub lazy: bool,

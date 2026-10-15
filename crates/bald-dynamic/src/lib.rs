@@ -108,6 +108,9 @@ pub struct SharedObject<'link> {
     pub refs: Vec<DsoRef<'link>>,
     /// Loaded under --as-needed: only record DT_NEEDED if actually used.
     pub as_needed: bool,
+    /// Read under `--copy-dt-needed-entries`: the libraries it needs join
+    /// the link, binding its references as GNU ld's do.
+    pub copy_needed: bool,
     /// Whether this DSO defines the GLIBC_ABI_DT_RELR version in its
     /// .gnu.version_d — a bare version no imported symbol references, but
     /// which a dynamic output using DT_RELR must depend on so an old loader
@@ -522,6 +525,7 @@ impl<'link> SharedObject<'link> {
             runpath,
             refs,
             as_needed,
+            copy_needed: false,
         })
     }
 }

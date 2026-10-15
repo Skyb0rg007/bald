@@ -161,6 +161,7 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
             kind: InputKind::File(value.into()),
             direct: false,
             as_needed: state.input.as_needed,
+            copy_needed: false,
             weak: false,
             whole_archive: state.input.whole_archive,
             link_static: state.input.link_static,

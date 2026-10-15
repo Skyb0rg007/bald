@@ -41,6 +41,7 @@ pub struct ParseState<'arg> {
 #[derive(Clone, Copy)]
 pub struct SavedInputState {
     as_needed: bool,
+    copy_needed: bool,
     whole_archive: bool,
     link_static: bool,
     binary_format: bool,
@@ -63,6 +64,7 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
     pub fn push_state(&mut self) {
         self.stack.push(SavedInputState {
             as_needed: self.input.as_needed,
+            copy_needed: self.input.copy_needed,
             whole_archive: self.input.whole_archive,
             link_static: self.input.link_static,
             binary_format: self.input.binary_format,
@@ -75,6 +77,7 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
             return false;
         };
         self.input.as_needed = saved.as_needed;
+        self.input.copy_needed = saved.copy_needed;
         self.input.whole_archive = saved.whole_archive;
         self.input.link_static = saved.link_static;
         self.input.binary_format = saved.binary_format;
@@ -109,6 +112,8 @@ pub struct InputState<'arg> {
     pub inputs: Vec<Input<'arg>>,
     pub lib_dirs: Vec<PathBuf>,
     pub as_needed: bool,
+    /// `--copy-dt-needed-entries`, positional as in GNU ld.
+    pub copy_needed: bool,
     pub whole_archive: bool,
     pub link_static: bool,
     pub binary_format: bool,
@@ -169,6 +174,7 @@ impl<'arg> InputState<'arg> {
             kind,
             direct,
             as_needed: self.as_needed,
+            copy_needed: self.copy_needed,
             weak: false,
             whole_archive: self.whole_archive,
             link_static: self.link_static,

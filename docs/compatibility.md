@@ -397,7 +397,8 @@ their own sections below.
   library on the line, and looks for an entry once, for the first library
   the link keeps that needs it: what a dropped `--as-needed` library needs
   is neither looked for nor loaded, and does not stop a kept library's
-  own search from finding another file. Such a library never binds
+  own search from finding another file. Unless `--copy-dt-needed-entries`
+  brought it in (see below), such a library never binds
   the link's own references, extracts no archive member and gets no
   DT_NEEDED entry; an executable exports what it references, and
   `--no-allow-shlib-undefined` and `--exclude-libs` see its references
@@ -1039,8 +1040,14 @@ their own sections below.
   `-no-pie` wins (unless `-z defs` or `--unresolved-symbols` says
   otherwise); lld refuses `-shared -pie` and ignores `-no-pie` beside
   `-shared`.
-- `--copy-dt-needed-entries` and `--add-needed` warn; bald resolves against
-  the link line only.
+- `--copy-dt-needed-entries` (`--add-needed`) is positional, as in GNU ld:
+  the libraries that the shared libraries read after it (up to
+  `--no-copy-dt-needed-entries`) name in DT_NEEDED, transitively, join the
+  link after its inputs, found as GNU ld finds them (see "Libraries a shared
+  library needs"; `-L` is not searched). They bind the link's references
+  like `--as-needed` libraries: each gets a DT_NEEDED entry only if it
+  answers one. bald stays silent where GNU ld warns of one it cannot find
+  in a link that does not check shared libraries' references.
 - mold spellings `--nopie`, `--no-build-id`, `--dc`, `--dp` work.
   `--warn-once`, `--warn-constructors`, `-nodefaultlibs` and `-z nocombreloc`
   are accepted as no-ops.

@@ -153,6 +153,7 @@ pub fn handle<'arg>(
                 kind: InputKind::File(path.into()),
                 direct: true,
                 as_needed: false,
+                copy_needed: false,
                 weak: false,
                 whole_archive: true,
                 link_static: false,

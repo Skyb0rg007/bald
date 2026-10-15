@@ -119,11 +119,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                  `.plt` holds no code the loader patches"
         ),
 
-        // --add-needed is --copy-dt-needed-entries under gold's name, and
-        // gets the same warning rather than silence.
-        "--add-needed" => diagnostics.warn(format_args!(
-            "--add-needed is not implemented: a reference must name its own library"
-        )),
         // ---- options that describe what bald already does
         //
         // `--fortran-common`: an archive member defining a common symbol
