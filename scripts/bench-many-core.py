@@ -194,7 +194,7 @@ def inspect_reports(directory, backend, manifest, configs, samples, confirmation
 def markdown(summary):
     lines = [f'# {summary["backend"]} many-core scorecard', '',
              f'{summary["workloads"]} workloads; {summary["cells_per_pass"]} cells in each independent pass. '
-             f'{summary["samples"]}/{summary["confirmation_samples"]} paired samples; 3 RSS samples; 4,000 bootstrap resamples.', '',
+             f'{summary["samples"]}/{summary["confirmation_samples"]} paired samples; 3 RSS samples; per-case Student-t intervals; 4,000 bootstrap resamples for aggregates.', '',
              'Wins require a 95% interval below parity in both passes. Unsupported arms stay unavailable. '
              'Automatic policy and SMT are separate from matched physical-core scaling. '
              'Every Bald output is identical across widths and passes. LTO populations remain separate.', '',

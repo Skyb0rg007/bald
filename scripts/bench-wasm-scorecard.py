@@ -2,7 +2,7 @@
 """Repeatable Wasm scorecard over generated and captured manifests (Linux).
 
 Preparation is separate. Every requested cell stays in the coverage report,
-including failed/unsupported arms. Confidence intervals resample paired rounds;
+including failed/unsupported arms. Per-case intervals use paired log-ratio t statistics;
 independent confirmation must support a win before it is called confirmed.
 """
 import argparse
@@ -158,7 +158,7 @@ def write_markdown(summary, path):
     lines = ['# WebAssembly scorecard', '',
              'Campaign scope: **'+summary.get('campaign_scope', 'unclassified')+'**.', '',
              *(['Preflight only: no timing measurements were taken.', ''] if summary.get('preflight_only') else []),
-             'Ratios are reference / competitor; lower is better. Wins require a 95% paired bootstrap interval below 1 in both passes. Missing and failed arms are excluded from speed ratios and retained in coverage.', '',
+             'Ratios are reference / competitor; lower is better. Per-case wins require a 95% Student-t interval below 1 in both passes, without a practical margin or suite-wide adjustment. Aggregate intervals use paired bootstrap resampling. Missing and failed arms are excluded from speed ratios and retained in coverage.', '',
              'Intervals describe noise on this fixed corpus, not performance on unseen applications.', '',
              '| Pass | Competitor | Threads | Comparable cells | Ratio | 95% interval |',
              '| --- | --- | ---: | ---: | ---: | --- |']

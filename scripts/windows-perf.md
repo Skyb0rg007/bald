@@ -119,7 +119,7 @@ can package the inputs; see Chromium's
 ```powershell
 Set-Location C:\src\bald
 . .\scripts\windows-env.ps1
-uv run --python 3.13 scripts/bench-iterate-chromium-windows.py
+uv run --script scripts/bench-iterate-chromium-windows.py
 ```
 
 This builds Bald with a persistent dependency cache and runs one Chromium link
@@ -146,7 +146,7 @@ A per-build lock prevents concurrent iterations and comparisons.
 ```powershell
 Set-Location C:\src\bald
 . .\scripts\windows-env.ps1
-uv run --python 3.13 scripts/bench-chromium-windows.py --rounds 6 --include-lld
+uv run --script scripts/bench-chromium-windows.py --rounds 6 --include-lld
 ```
 
 `bench-chromium-windows.py` replays the captured command with one warmup per
@@ -237,10 +237,10 @@ $ErrorActionPreference = 'Continue' # Native compiler stderr is diagnostic outpu
 # Server Core needs its application compatibility component for dinput8.dll.
 .\scripts\setup-windows-apps.ps1
 # If setup returns 3010, restart Windows and reload windows-env.ps1 first.
-uv run --python 3.13 scripts/prepare-windows-apps.py --jobs 24
-uv run --python 3.13 scripts/prepare-windows-llvm.py --jobs 24
-uv run --python 3.13 scripts/prepare-windows-blender.py --jobs 24
-uv run --python 3.13 scripts/bench-windows-apps.py
+uv run --script scripts/prepare-windows-apps.py --jobs 24
+uv run --script scripts/prepare-windows-llvm.py --jobs 24
+uv run --script scripts/prepare-windows-blender.py --jobs 24
+uv run --script scripts/bench-windows-apps.py
 ```
 
 `setup-windows-apps.ps1` installs the
@@ -305,8 +305,8 @@ for performance claims.
 
 ```powershell
 . .\scripts\windows-env.ps1 -Quiet
-uv run --python 3.13 scripts/bench-iterate-windows-apps.py --only blender
-uv run --python 3.13 scripts/bench-iterate-windows-apps.py --only clang lld
+uv run --script scripts/bench-iterate-windows-apps.py --only blender
+uv run --script scripts/bench-iterate-windows-apps.py --only clang lld
 ```
 
 `--only` is required; the runner never runs RAD, LLD or the whole suite. It
@@ -351,8 +351,8 @@ directory:
 
 ```powershell
 . .\scripts\windows-env.ps1 -Quiet
-uv run --python 3.13 scripts/bench-incremental-windows.py --prepare-only --root C:\bald-workloads
-uv run --python 3.13 scripts/bench-incremental-windows.py --root C:\bald-workloads --bald <bald.exe> --steps 12
+uv run --script scripts/bench-incremental-windows.py --prepare-only --root C:\bald-workloads
+uv run --script scripts/bench-incremental-windows.py --root C:\bald-workloads --bald <bald.exe> --steps 12
 ```
 
 Bald's `--stats` outcome (patched, null or full, with the fallback reason)
@@ -395,10 +395,10 @@ cargo test -p bald --test pe --test pe_archives_comdat --test pe_imports --test 
 cargo build --locked -p bald --release
 .\scripts\test-pdb-windows.ps1 -GcSections -Icf -OutputDirectory C:\Users\Administrator\bald-results\pdb-validation
 .\scripts\test-pdb-windows.ps1 -TypeServer -GcSections -Icf -OutputDirectory C:\Users\Administrator\bald-results\type-server-validation
-uv run --python 3.13 scripts/test-bench-chromium-windows.py
-uv run --python 3.13 scripts/test-bench-iterate-chromium-windows.py
-uv run --python 3.13 scripts/test-bench-windows-apps.py
-uv run --python 3.13 scripts/test-bench-iterate-windows-apps.py
+uv run --script scripts/test-bench-chromium-windows.py
+uv run --script scripts/test-bench-iterate-chromium-windows.py
+uv run --script scripts/test-bench-windows-apps.py
+uv run --script scripts/test-bench-iterate-windows-apps.py
 ```
 
 The PDB fixtures cover Clang and MSVC at both optimization levels: source

@@ -45,7 +45,7 @@ which used the earlier 53-workload corpus; see
 
 ## Prepare and run
 
-Linux dependencies: Python 3.11+, Clang/LLD/LLVM tools with Wasm support, a
+Linux dependencies: uv, Clang/LLD/LLVM tools with Wasm support, a
 matching Bald LTO backend, Rust with `wasm32-unknown-unknown`, an Emscripten
 SDK, Node with memory64 support (Node 24 works), `strace`, `perf` and GNU
 `time`. Existing captures must be present and match their fingerprints.
@@ -57,16 +57,16 @@ capture manifests, the application capture report, the SDK and the
 source-to-target arm names. It has no switches for dropping workload families.
 
 ```sh
-python3 scripts/prepare-wasm-scorecard.py \
+uv run --script scripts/prepare-wasm-scorecard.py \
   --config /data/wasm-host.json --directory /data/wasm-suite
 
 # Validate the complete matrix first; no perf counters required.
-taskset -c 0-15 python3 scripts/bench-wasm-scorecard.py \
+taskset -c 0-15 uv run --script scripts/bench-wasm-scorecard.py \
   --manifest /data/wasm-suite/manifest.json --directory /data/wasm-preflight \
   --readobj /opt/llvm/bin/llvm-readobj --preflight-only
 
 # Standard campaign with the fixed coverage and sampling defaults.
-taskset -c 0-15 python3 scripts/bench-wasm-scorecard.py \
+taskset -c 0-15 uv run --script scripts/bench-wasm-scorecard.py \
   --manifest /data/wasm-suite/manifest.json --directory /data/wasm-campaign \
   --readobj /opt/llvm/bin/llvm-readobj
 ```
@@ -141,12 +141,12 @@ pass. Final per-arm arguments are recorded in the generated manifest.
 Adapt an existing `bench-wasm-linkers.py` capture with explicit arm mappings:
 
 ```sh
-python3 scripts/import-wasm-benchmarks.py \
+uv run --script scripts/import-wasm-benchmarks.py \
   --source /data/captured-applications/manifest.json --arms /data/arms.json \
   --map bald=after --map before=before --map lld=lld --map wild=wild-head \
   --metadata /data/application-strata.json --output /data/applications.json
 
-python3 scripts/bench-wasm-scorecard.py \
+uv run --script scripts/bench-wasm-scorecard.py \
   --manifest /data/wasm-core/manifest.json --manifest /data/applications.json \
   --directory /data/wasm-expanded --readobj /opt/llvm/bin/llvm-readobj \
   --reference bald --baseline before --case core-dense --case rust-ripgrep --threads 1 8 16 0
@@ -162,7 +162,7 @@ The Emscripten adapter imports the six Lua, zlib and nlohmann-json native
 variants from `bench-wasm-final.py` or `bench-wasm-partial-size.py` reports:
 
 ```sh
-python3 scripts/prepare-wasm-application-benchmarks.py \
+uv run --script scripts/prepare-wasm-application-benchmarks.py \
   --capture-report /data/applications/final-links.json --arms /data/arms.json \
   --sdk /opt/emsdk --node /opt/emsdk/node/bin/node \
   --output /data/emscripten-applications.json
@@ -221,19 +221,16 @@ and `bench_manifest` helpers.
   short links can report zero. RSS is the peak of the largest single process,
   **not an aggregate cgroup peak**. Use dedicated profiling for cgroup-wide
   CPU and memory.
-- **Statistics.** Ratios are `exp(median(log(reference / competitor)))` over
-  paired rounds, with paired bootstrap intervals. A win needs its 95% interval
-  below 1 in **both** primary and confirmation passes, so a small median lead
-  can be inconclusive. Geometric means are split by thread setting,
-  competitor and stratum and report their comparable-cell counts; competitors
-  with different coverage are not comparable denominators. Intervals describe
-  this corpus, not unseen workloads.
+- **Statistics.** Per-case paired geometric means use 95% Student-t intervals;
+  wins require the upper bound below 1 in both passes, with no practical
+  margin or suite-wide adjustment. Aggregates use paired bootstrap intervals,
+  split by thread setting, competitor and stratum, with comparable-cell counts.
 
 ## Reports
 
 `summary.md` is the readable scorecard. `summary.json` holds all cells,
 intervals, strata, coverage exceptions and regression failures. `primary/`
-and `confirmation/` hold raw records and traces. Publish the complete campaign
-directory together with the corpus and executable identities. Older
+and `confirmation/` hold raw records and traces. Publish raw campaigns outside
+Git with corpus and executable identities. Older
 subprocess-timed campaigns used a different timing boundary and are not
 numerically comparable.
