@@ -1106,10 +1106,13 @@ console.log(JSON.stringify([first.get(),second.get()]));''', out).stdout),
         # pointer and __memory_base and __table_base; a PIE exports __data_end,
         # the __rodata_* bounds and __wasm_apply_global_relocs too, a shared
         # library none of them. Every link exports the bounds of a section
-        # with a C identifier name.
+        # with a C identifier name. Without the mutable-globals feature it
+        # leaves out every mutable global it makes, the shared-memory
+        # __tls_base among them.
         src='__attribute__((section("items"))) int item=1; int counter=3; static int helper(int x){return x*2;} int (*fptr)(int)=helper; extern int ext_data; int ext_fn(int); int get(void){return counter+fptr(counter);} int call_ext(int x){return ext_fn(x)+ext_data;}'
         plain=self.obj('export_all_plain',src)
         pic=self.obj('export_all_pic',src,'-fPIC','-fvisibility=default')
+        threads=self.obj('export_all_threads',src,'-mcpu=mvp','-matomics','-mbulk-memory')
         js='console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))).map(e=>e.name+":"+e.kind).sort()))'
         common=['__wasm_call_ctors:function','__dso_handle:global','__wasm_first_page_end:global','__tls_base:global',
                 '__start_items:global','__stop_items:global']
@@ -1118,6 +1121,8 @@ console.log(JSON.stringify([first.get(),second.get()]));''', out).stdout),
             (plain,['--import-table'],common+['__memory_base:global','__table_base:global'],['__indirect_function_table:table']),
             (pic,['--pie'],common+['__data_end:global','__rodata_start:global','__wasm_apply_global_relocs:function'],['__memory_base:global','__stack_pointer:global']),
             (pic,['--shared'],common,['__data_end:global','__rodata_start:global','__memory_base:global']),
+            (threads,['--shared-memory'],[n for n in common if n!='__tls_base:global']+['__tls_size:global'],
+             ['__tls_base:global','__stack_pointer:global']),
         ]:
             names={}
             for linker in [BINARY,LLD]:

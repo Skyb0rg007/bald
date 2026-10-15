@@ -2752,7 +2752,8 @@ The stack comes first in memory unless `--no-stack-first` is given. `--export`
 and `--export-if-defined` can name the non-PIC `__stack_pointer`, used or not,
 `__tls_base` with or without shared memory, and `__indirect_function_table`
 when the module has a table; `--export-dynamic` and `--export-all` export the
-stack pointer when the inputs allow mutable globals. As in wasm-ld, an
+stack pointer, and the other mutable globals the linker makes such as the
+shared-memory `__tls_base`, only when the inputs allow mutable globals. As in wasm-ld, an
 `--export` naming no definition is left out under `--allow-undefined`,
 `--unresolved-symbols=ignore-all` or `import-dynamic`, a warning under
 `--warn-unresolved-symbols`, and an error otherwise; a weak undefined function
