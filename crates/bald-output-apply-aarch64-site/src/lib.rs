@@ -11,6 +11,8 @@ use bald_elf_types::{
     R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21,
     R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1,
     R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
+    R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC, R_AARCH64_TLSLE_LDST128_TPREL_LO12,
+    R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC, R_AARCH64_TLSLE_MOVW_TPREL_G2,
 };
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_layout_types::GotEntry;
@@ -35,7 +37,7 @@ pub fn apply_site<const BE: bool>(
         layout,
         rela,
         shared_dyn: _,
-        symbol,
+        mut symbol,
         addend,
     } = site;
     let rtype = rela.rtype();
@@ -43,6 +45,22 @@ pub fn apply_site<const BE: bool>(
     let place = (job.addr + rela.r_offset) as i64;
     let thread_pointer = layout.tp_addr as i64;
     let sym_idx = SymbolId::from_u32(rela.sym()).index();
+    // An undefined weak thread-local nothing bound sits at TP offset 0
+    // (S = TP), as GNU ld and lld resolve it: for local-exec, and for the
+    // general-dynamic sequences an executable relaxes to it.
+    if symbol == 0
+        && matches!(
+            rtype,
+            R_AARCH64_TLSLE_MOVW_TPREL_G2..=R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC
+                | R_AARCH64_TLSLE_LDST128_TPREL_LO12
+                | R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC
+                | R_AARCH64_TLSGD_ADR_PREL21..=R_AARCH64_TLSGD_MOVW_G0_NC
+                | R_AARCH64_TLSDESC_ADR_PAGE21..=R_AARCH64_TLSDESC_CALL
+        )
+        && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some()
+    {
+        symbol = thread_pointer;
+    }
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     // GOT-relative forms reference a GOT slot's address, not the symbol's.
     // Address loads use an Addr slot, TLS initial-exec a TpOff slot, and a
@@ -67,7 +85,7 @@ pub fn apply_site<const BE: bool>(
         | R_AARCH64_TLSGD_ADR_PAGE21
         | R_AARCH64_TLSGD_ADD_LO12_NC
         | R_AARCH64_TLSGD_MOVW_G1
-        | R_AARCH64_TLSGD_MOVW_G0_NC => return general_dynamic(dst, site, err),
+        | R_AARCH64_TLSGD_MOVW_G0_NC => return general_dynamic(dst, &site, symbol, err),
         _ => None,
     };
 
@@ -132,15 +150,16 @@ pub fn apply_site<const BE: bool>(
 
 /// Apply a traditional general-dynamic TLS relocation (`aarch64::tlsgd`):
 /// kept in a shared library on a tls_index pair, relaxed in an executable
-/// as a TLSDESC sequence is. Out of line: the hot path never builds its
-/// input.
+/// as a TLSDESC sequence is, with `symbol` as S. Out of line: the hot path
+/// never builds its input.
 #[inline(never)]
 fn general_dynamic(
     dst: &mut [u8],
-    site: Site<'_, '_>,
+    site: &Site<'_, '_>,
+    symbol: i64,
     err: &dyn Fn(&str) -> Error,
 ) -> Result<bool> {
-    let Site {
+    let &Site {
         job,
         obj,
         resolution,
@@ -153,7 +172,7 @@ fn general_dynamic(
     let input = aarch64::ApplyInput {
         offset: rela.r_offset as usize,
         rtype: rela.rtype(),
-        symbol: site.symbol,
+        symbol,
         addend: site.addend,
         place: (job.addr + rela.r_offset) as i64,
         thread_pointer: layout.tp_addr as i64,

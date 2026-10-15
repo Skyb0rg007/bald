@@ -1916,7 +1916,12 @@ past the script's end; the same holds for 32-bit ARM's thunks.
   one addresses its own page, and an `adr`, a literal `ldr` or a relative
   word the place plus the addend, as in GNU ld and lld, so they are in range
   from code at any address. A PIE whose loader may bind it refuses these
-  PC-relative forms ("recompile with -fPIC"), as both do.
+  PC-relative forms ("recompile with -fPIC"), as both do. An undefined weak
+  thread-local nothing binds sits at TP offset 0 (its address is the thread
+  pointer) for local-exec and the TLSDESC and traditional general-dynamic
+  sequences an executable relaxes to it, as in lld and GNU ld (whose static
+  TLSDESC link crashes, and which keeps the traditional call); an
+  initial-exec slot holds `0 - TP` as in GNU ld.
 - **`--fix-cortex-a53-843419`** (passed by Ubuntu's `aarch64-linux-gnu-gcc`)
   works as in lld: each code range of an executable section (between `$x` and
   `$d`; sections without mapping symbols are not scanned) is checked for an

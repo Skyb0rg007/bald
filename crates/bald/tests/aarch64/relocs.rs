@@ -66,3 +66,58 @@ int main(void) {
         assert_eq!(mnemonics(&t, exe, "get_near")[1], near, "{exe}");
     }
 }
+
+/// An undefined weak thread-local in a static image sits at TP offset 0, as
+/// GNU ld and lld resolve it, through local-exec and through the TLSDESC and
+/// traditional general-dynamic sequences relaxed to it: its address is the
+/// thread pointer, not an offset out of range.
+#[test]
+fn undefined_weak_thread_local_is_at_the_thread_pointer() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "wt.c",
+        r#"
+#include <stdio.h>
+extern __thread int wtls __attribute__((weak));
+int main(void) {
+    char *tp;
+    __asm__("mrs %0, tpidr_el0" : "=r"(tp));
+    printf("%d %d\n", &wtls != 0, (char *)&wtls == tp);
+    return 0;
+}
+"#,
+    );
+    for (model, flags) in [
+        ("desc", &["-fPIC"][..]),
+        ("trad", &["-fPIC", "-mtls-dialect=trad"]),
+        ("le", &["-ftls-model=local-exec"]),
+    ] {
+        let obj = format!("wt-{model}.o");
+        t.cc(&[flags, &["-O2", "-c", "wt.c", "-o", &obj]].concat());
+        for mode in ["-static", "-static-pie"] {
+            if model == "le" && mode == "-static-pie" {
+                continue;
+            }
+            let exe = format!("wt-{model}{mode}");
+            t.cc(&[mode, &obj, "-o", &exe]);
+            t.expect(&exe, "1 1\n");
+        }
+    }
+    // Local-exec adds GNU ld's zero offset to the thread pointer, in both
+    // halves.
+    t.gnu(&["-static", "wt-le.o", "-o", "wt-le-gnu"]);
+    let zero_adds = |exe: &str| {
+        let dis = t.view("objdump", &["-d", "--disassemble=main"], exe);
+        dis.lines()
+            .filter_map(|line| line.split_once("\tadd\t"))
+            .filter(|(_, operands)| {
+                let fields: Vec<&str> = operands.split(", ").collect();
+                fields.len() >= 3 && fields[0] == fields[1] && fields[2] == "#0x0"
+            })
+            .count()
+    };
+    assert_eq!(zero_adds("wt-le-static"), 2);
+    assert_eq!(zero_adds("wt-le-gnu"), 2);
+}
