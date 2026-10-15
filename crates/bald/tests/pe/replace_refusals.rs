@@ -696,3 +696,41 @@ fn dlls_without_an_entry_point_are_patched() {
     let headers = readobj(&["--file-headers"], &dll);
     assert!(!headers.contains("AddressOfEntryPoint: 0x0\n"), "{headers}");
 }
+
+/// Whether a changed object's weak alias names a member's definition is
+/// asked of where objects lie now: a member the same patch moved earlier
+/// owns its new place, not the object whose old slot it took.
+#[test]
+fn weak_aliases_of_a_member_moved_by_the_same_patch_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let cc = |name: &str, src: &str| t.cc_flags(X64, name, src, &["-ffunction-sections"]);
+    let main = cc(
+        "m.c",
+        "int f(int);int k(int);int entry(void){return f(3)*k(2);}",
+    );
+    let caller = |n: u32| {
+        cc(
+            "a.c",
+            &format!("int g(int);int f(int x){{return g(x)*{n};}}"),
+        )
+    };
+    let members = |g: &str, d: &str| {
+        let _ = fs::remove_file(t.path("lib.a"));
+        t.llvm_ar("lib.a", &[&cc("b.c", g), &cc("d.c", d)])
+    };
+    let a = caller(2);
+    let lib = members("int g(int x){return x+2;}", "int k(int x){return x+5;}");
+    let inputs: [&Path; 3] = [&main, &a, &lib];
+    link(&t, &inputs);
+    // g, which only a.obj calls, outgrows its slot and moves; d.obj, laid
+    // out after it, gives g a weak alias.
+    caller(3);
+    members(
+        "int g(int x){__asm__ volatile(\".fill 8192,1,0x90\"); return x+2;}",
+        "int k(int x){return x+5;} __attribute__((weak)) int g(int x){return 100;}",
+    );
+    assert_full(&link(&t, &inputs), "alias", "gives `g` a weak alias");
+}

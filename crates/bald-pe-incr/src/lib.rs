@@ -329,6 +329,7 @@ fn finish(
     let mut layouts = Vec::with_capacity(objects.len());
     for (index, object) in &objects {
         let layout = place::place(&mut state, *index, object)?;
+        state.note_placed(*index, &layout.detail);
         for &key in &layout.gone_names {
             state.add(key, Resolved::Gone);
             tables.retired.insert(key);

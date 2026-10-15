@@ -327,6 +327,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
                 .collect()
         }),
         owners: Default::default(),
+        placed_owners: Vec::new(),
         referenced: Vec::new(),
         archives: inputs.archives.to_vec(),
         indexes: inputs.indexes.to_vec(),

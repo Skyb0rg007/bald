@@ -253,6 +253,10 @@ pub struct State {
     /// The objects' contributions as sorted (start, end, object), built at
     /// first use (`owner_of`; not recorded).
     pub owners: std::sync::OnceLock<Vec<(u64, u64, u32)>>,
+    /// The contributions of the objects the patch under way has laid out
+    /// so far, as (start, end, object), which `owners` predates (not
+    /// recorded).
+    pub placed_owners: Vec<(u64, u64, u32)>,
 }
 
 fn put_names(out: &mut Vec<u8>, names: &[(u128, Resolved)]) {
@@ -517,9 +521,27 @@ impl State {
                 })
     }
 
+    /// Note where the patch under way laid an object out: `owner_of`
+    /// answers by its new contributions, not its old ones.
+    pub fn note_placed(&mut self, object: usize, detail: &ObjectDetail) {
+        self.placed_owners.retain(|o| o.2 as usize != object);
+        for s in &detail.sections {
+            let start = self.outputs[(s.out & !FIXED_RUN) as usize].rva + s.off;
+            (self.placed_owners).push((start, start + s.capacity.max(1), object as u32));
+        }
+    }
+
     /// The object whose contribution holds `rva` (of several starting
     /// there, the first).
     pub fn owner_of(&self, rva: u64) -> Option<usize> {
+        let placed = |object: u32| self.placed_owners.iter().any(|o| o.2 == object);
+        if let Some(owner) = (self.placed_owners.iter())
+            .filter(|o| (o.0..o.1).contains(&rva))
+            .map(|o| o.2 as usize)
+            .min()
+        {
+            return Some(owner);
+        }
         let owners = self.owners.get_or_init(|| {
             let mut owners = Vec::new();
             for (i, o) in self.objects.iter().enumerate() {
@@ -539,7 +561,7 @@ impl State {
         let start = owners[last].0;
         let first = owners[..last].partition_point(|o| o.0 < start);
         (owners[first..=last].iter())
-            .filter(|o| rva < o.1)
+            .filter(|o| rva < o.1 && !placed(o.2))
             .map(|o| o.2 as usize)
             .min()
     }
@@ -948,6 +970,7 @@ impl State {
             exporters,
             guid_imports,
             owners: Default::default(),
+            placed_owners: Vec::new(),
         })
     }
 }

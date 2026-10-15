@@ -90,6 +90,7 @@ fn state_round_trips() {
         exporters: vec![(1, vec![4, 6], None), (0, vec![8], Some(vec![2, 3]))],
         guid_imports: Some(vec![b"dll".to_vec()]),
         owners: Default::default(),
+        placed_owners: Vec::new(),
     };
     let encoded = state.encode();
     let mut decoded = State::decode(&encoded).unwrap();
