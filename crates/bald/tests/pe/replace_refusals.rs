@@ -940,3 +940,38 @@ fn ignored_local_import_warnings_stay_ignored_on_relinks() {
     assert_patched(&out, "new reference");
     quiet(&out, "new reference");
 }
+
+/// A local import's pointer holds its symbol's address, which a patch does
+/// not rewrite: a patch that would move the symbol links in full, rather
+/// than leave the pointer at its old place.
+#[test]
+fn symbols_behind_local_imports_keep_their_address() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = |pad: usize, val: i32| {
+        let src = format!(
+            "int pad[{pad}]={{1}};int val={val};int f(int);int g(int);\
+             int entry(void){{return f(1)+g(2)+pad[0];}}"
+        );
+        cc(&t, "m.c", &src)
+    };
+    let m = main(4, 42);
+    let a = cc(
+        &t,
+        "a.c",
+        "__declspec(dllimport) extern int val;int f(int x){return val+x;}",
+    );
+    let c = cc(
+        &t,
+        "c.c",
+        "int h(int);int g(int x){return h(x)+1;}int h(int x){return x*2;}",
+    );
+    let inputs: [&Path; 3] = [&m, &a, &c];
+    link(&t, &inputs);
+    main(400, 7);
+    assert_full(&link(&t, &inputs), "moved val", "would move `val`");
+    let app = fs::read(t.path("app.exe")).unwrap();
+    assert!(app == fs::read(scratch(&t, &inputs, &[])).unwrap());
+}

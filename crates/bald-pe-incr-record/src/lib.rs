@@ -412,6 +412,14 @@ fn referenced(inputs: &Inputs<'_, '_>) -> Vec<(u64, u32)> {
         )
         .chain([inputs.entry.as_bytes()]);
     keys.extend(roots.map(|name| (fx(name), u32::MAX)));
+    // A local import's pointer (`__imp_X` the link made, not an import's
+    // slot) holds X's address, which a patch does not rewrite: X stays put.
+    keys.par_extend((inputs.definitions.par_iter()).filter_map(|(name, def)| {
+        let target = name.strip_prefix(b"__imp_")?;
+        (def.source().is_none()
+            && !(inputs.import_slots).contains_key(&*String::from_utf8_lossy(target)))
+        .then(|| (fx(target), u32::MAX))
+    }));
     keys.par_sort_unstable();
     keys.dedup();
     keys
