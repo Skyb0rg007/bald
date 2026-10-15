@@ -39,6 +39,24 @@ pub struct MachoDylib {
     /// symbols rather than an umbrella that re-exports them, as in Apple
     /// `ld`, where `_objc_msgSend` binds to libobjc, not to Foundation.
     pub own_exports: usize,
+    /// The libraries a text stub describes in its later documents, whose
+    /// exports `exports` holds after the stub's own.
+    pub inlined: Vec<Inlined>,
+}
+
+/// A library inlined in a text stub, as a later document.
+#[derive(Clone, Debug, Default)]
+pub struct Inlined {
+    pub install_name: String,
+    /// Where its exports, and weak exports, sit in the stub's lists.
+    pub exports: std::ops::Range<usize>,
+    pub weak_exports: std::ops::Range<usize>,
+    pub compatibility_version: u32,
+    pub current_version: u32,
+    /// The stub re-exports it: one of its documents lists it.
+    pub reexported: bool,
+    /// It names allowable clients, which ld64 never links implicitly.
+    pub allowable_clients: bool,
 }
 
 /// A dotted-decimal version (`3`, `1.2`, `1.2.3`) as Mach-O packs it: 16 bits
@@ -214,6 +232,7 @@ fn parse_dylib_bytes_impl(
         reexported,
         compatibility_version,
         current_version,
+        inlined: Vec::new(),
     })
 }
 
@@ -564,7 +583,10 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     };
 
     let mut install_name: Option<String> = None;
-    let mut embedded_install_names: Vec<String> = Vec::new();
+    let mut inlined: Vec<Inlined> = Vec::new();
+    // The document being read: where its exports start, its versions and
+    // whether it names allowable clients.
+    let mut document = Inlined::default();
     let mut document_install_name: Option<String> = None;
     let mut document_live = true;
     // None until the first document states one; a stub that says nothing
@@ -594,9 +616,16 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
                 if doc_index == 0 {
                     install_name = Some(name);
                 } else if document_live {
-                    embedded_install_names.push(name);
+                    inlined.push(end_document(document, name, &exports, &weak_exports));
                 }
             }
+            document = Inlined {
+                exports: exports.len()..0,
+                weak_exports: weak_exports.len()..0,
+                compatibility_version: 0x1_0000,
+                current_version: 0x1_0000,
+                ..Inlined::default()
+            };
             in_exports = false; // new document; keep collecting symbols
             in_reex_libs = false;
             doc_index += 1;
@@ -631,6 +660,14 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
             }
             if let Some(v) = trimmed.strip_prefix("install-name:") {
                 document_install_name = Some(tbd_unquote(v).to_string());
+            }
+            document.allowable_clients |= trimmed.starts_with("allowable-clients:")
+                || trimmed.starts_with("allowed-clients:");
+            if let Some(v) = trimmed.strip_prefix("current-version:") {
+                document.current_version = parse_dotted(tbd_unquote(v)).unwrap_or(0x1_0000);
+            }
+            if let Some(v) = trimmed.strip_prefix("compatibility-version:") {
+                document.compatibility_version = parse_dotted(tbd_unquote(v)).unwrap_or(0x1_0000);
             }
             // A client records these in its LC_LOAD_DYLIB and dyld enforces
             // them at load time. Written dotted-decimal, and a stub may give
@@ -728,15 +765,14 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         if doc_index <= 0 {
             install_name = Some(name);
         } else if document_live {
-            embedded_install_names.push(name);
+            inlined.push(end_document(document, name, &exports, &weak_exports));
         }
     }
 
-    reexported.retain(|name| {
-        !embedded_install_names
-            .iter()
-            .any(|embedded| embedded == name)
-    });
+    for library in &mut inlined {
+        library.reexported = reexported.contains(&library.install_name);
+    }
+    reexported.retain(|name| !inlined.iter().any(|library| library.install_name == *name));
     let install_name =
         install_name.ok_or_else(|| anyhow::anyhow!("text stub has no install-name"))?;
     Ok(MachoDylib {
@@ -747,7 +783,21 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         weak_exports,
         compatibility_version: tbd_compat.unwrap_or(0x1_0000),
         current_version: tbd_current.unwrap_or(0x1_0000),
+        inlined,
     })
+}
+
+/// An inlined document read to its end: its exports run to the lists' ends.
+fn end_document(
+    mut document: Inlined,
+    name: String,
+    exports: &[Vec<u8>],
+    weak: &[Vec<u8>],
+) -> Inlined {
+    document.install_name = name;
+    document.exports.end = exports.len();
+    document.weak_exports.end = weak.len();
+    document
 }
 
 #[cfg(test)]

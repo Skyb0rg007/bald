@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-use crate::{MachoDylib, parse_dotted};
+use crate::{Inlined, MachoDylib, parse_dotted};
 
 /// Does this text open a version 5 (JSON) stub?
 pub(crate) fn is_json_tbd(data: &[u8]) -> bool {
@@ -74,8 +74,8 @@ pub(crate) fn parse<const EXPORTS: bool>(
         compatibility_version: version(main, "compatibility_versions")?.unwrap_or(0x1_0000),
         current_version: version(main, "current_versions")?.unwrap_or(0x1_0000),
         own_exports: 0,
+        inlined: Vec::new(),
     };
-    let mut embedded = Vec::new();
     let inlined = entries(&root, "libraries");
     for (index, library) in std::iter::once(main).chain(inlined).enumerate() {
         let live = library.get("target_info").is_none()
@@ -88,7 +88,16 @@ pub(crate) fn parse<const EXPORTS: bool>(
             if !live {
                 continue;
             }
-            embedded.extend(install_name(library));
+            dylib.inlined.push(Inlined {
+                install_name: install_name(library).unwrap_or_default(),
+                exports: dylib.exports.len()..0,
+                weak_exports: dylib.weak_exports.len()..0,
+                compatibility_version: version(library, "compatibility_versions")?
+                    .unwrap_or(0x1_0000),
+                current_version: version(library, "current_versions")?.unwrap_or(0x1_0000),
+                reexported: false,
+                allowable_clients: entries(library, "allowable_clients").next().is_some(),
+            });
         }
         if live {
             for entry in entries(library, "reexported_libraries").filter(|e| entry_live(e)) {
@@ -110,8 +119,18 @@ pub(crate) fn parse<const EXPORTS: bool>(
                 symbols(section, keep, &mut dylib);
             }
         }
+        if index > 0
+            && let Some(library) = dylib.inlined.last_mut()
+        {
+            library.exports.end = dylib.exports.len();
+            library.weak_exports.end = dylib.weak_exports.len();
+        }
     }
-    dylib.reexported.retain(|name| !embedded.contains(name));
+    for library in &mut dylib.inlined {
+        library.reexported = dylib.reexported.contains(&library.install_name);
+    }
+    let inlined = &dylib.inlined;
+    (dylib.reexported).retain(|name| !inlined.iter().any(|library| library.install_name == *name));
     dylib.own_exports = dylib.exports.len();
     Ok(dylib)
 }

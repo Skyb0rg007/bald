@@ -1453,9 +1453,13 @@ its address.
 - `-demangle` applies to undefined and duplicate C++ symbols in final and
   partial links.
 - Text stubs (`.tbd`) are read in TAPI versions 1 to 4 (YAML) and 5 (JSON).
-  The exports of a stub's inlined libraries bind to the stub's own install
-  name, which re-exports them; ld64.lld binds them to the inlined library
-  and loads it too.
+- A public library (`/usr/lib/<name>`, or a top-level framework binary in
+  `/System/Library/Frameworks`) that a linked dylib re-exports, inlined in
+  its stub or found under `-syslibroot`, is linked directly as ld64 and
+  ld64.lld link it: its symbols bind to it, and it gets its own load command
+  (after the command line's, by install name, weak if its re-exporter is)
+  when one is used. A private library's exports bind to the library that
+  re-exports it. `-no_implicit_dylibs` binds them all to the re-exporter.
 - `-upward_library`, `-upward-l` and `-upward_framework` make a dylib load
   the library with LC_LOAD_UPWARD_DYLIB, as ld64 writes it (ld64.lld ignores
   these options). Any other output loads it as an ordinary dependency, with

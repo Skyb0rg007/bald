@@ -20,6 +20,24 @@ pub struct DylibRequest<'a, 'link> {
     pub objects: &'a [MachoObject<'link>],
     pub target_cputype: i32,
     pub syslibroot: &'a Option<PathBuf>,
+    /// Link the public libraries a dylib re-exports directly, as ld64 does
+    /// unless `-no_implicit_dylibs`; see `is_public_location`.
+    pub implicit_dylibs: bool,
+}
+
+/// Where ld64 keeps public libraries, which a client links directly when a
+/// library it links re-exports one: `/usr/lib/<name>`, or the top level of
+/// a framework in `/System/Library/Frameworks`.
+pub fn is_public_location(path: &str) -> bool {
+    if let Some(rest) = path.strip_prefix("/usr/lib/") {
+        return !rest.contains('/');
+    }
+    let Some(rest) = path.strip_prefix("/System/Library/Frameworks/") else {
+        return false;
+    };
+    rest.split_once('.').is_some_and(|(framework, _)| {
+        (path.strip_suffix(framework)).is_some_and(|head| head.ends_with('/'))
+    })
 }
 
 /// The stub file for a library's install name, under the SDK.
@@ -57,8 +75,13 @@ pub fn tbd_for_install_name(syslibroot: &Option<PathBuf>, install: &str) -> Opti
 }
 
 pub struct ParsedDylibs {
+    /// The inputs' dylibs, then the public libraries they re-export, by
+    /// install name.
     pub dylibs: Vec<MachoDylib>,
     pub dependency_paths: Vec<PathBuf>,
+    /// For each re-exported public library after the inputs, the input
+    /// that re-exports it.
+    pub implicit_parents: Vec<usize>,
 }
 
 pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
@@ -70,7 +93,9 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         objects,
         target_cputype,
         syslibroot,
+        implicit_dylibs,
     } = request;
+    let public = |name: &str| implicit_dylibs && is_public_location(name);
     let arch_name = objects.first().and_then(|object| {
         Arch::from_cputype(object.cputype).map(|arch| match arch {
             Arch::Arm64 => "arm64",
@@ -117,12 +142,25 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
             };
             let mut dylib = parse_bytes(path, data)?;
             let mut dependency_paths = Vec::new();
-            // Re-exports use the umbrella's ordinal, regardless of where the
-            // nested library was found. An override changes its source only.
-            let mut queue = std::mem::take(&mut dylib.reexported);
+            // A public library the dylib re-exports is linked on its own
+            // (and so loses its own load command if nothing is used from
+            // it); a private one's exports are the dylib's, with its
+            // ordinal, regardless of where it was found.
+            let mut implicit: Vec<(MachoDylib, bool)> = Vec::new();
+            for inlined in std::mem::take(&mut dylib.inlined).into_iter().rev() {
+                if inlined.reexported && !inlined.allowable_clients && public(&inlined.install_name)
+                {
+                    implicit.push((split_inlined(&mut dylib, inlined), true));
+                }
+            }
+            // Each re-exported install name, and the index in `implicit` of
+            // the library re-exporting it (None: the input itself).
+            let mut queue: Vec<(String, Option<usize>)> = (dylib.reexported.drain(..))
+                .map(|name| (name, None))
+                .collect();
             let mut seen: FxHashSet<String> = Default::default();
             let mut budget = 64usize;
-            while let Some(install_name) = queue.pop() {
+            while let Some((install_name, owner)) = queue.pop() {
                 if budget == 0 || !seen.insert(install_name.clone()) {
                     continue;
                 }
@@ -138,9 +176,10 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                 else {
                     continue;
                 };
-                let nested =
-                    mmap_input(input_context, &stub).and_then(|data| parse_bytes(&stub, data));
-                let mut nested = match nested {
+                let nested = mmap_input(input_context, &stub).and_then(|data| {
+                    Ok((parse_bytes(&stub, data)?, bald_macho_dylib::is_tbd(data)))
+                });
+                let (mut nested, is_tbd) = match nested {
                     Ok(nested) => nested,
                     Err(error) if explicit => {
                         return Err(error).with_context(|| {
@@ -152,27 +191,67 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                 if record_paths {
                     dependency_paths.push(stub);
                 }
-                dylib.exports.append(&mut nested.exports);
-                dylib.weak_exports.append(&mut nested.weak_exports);
-                queue.append(&mut nested.reexported);
+                let reexported = std::mem::take(&mut nested.reexported);
+                let owner = if public(&install_name) && nested.install_name == install_name {
+                    nested.own_exports = nested.exports.len();
+                    implicit.push((nested, is_tbd));
+                    Some(implicit.len() - 1)
+                } else {
+                    let into = match owner {
+                        Some(index) => &mut implicit[index].0,
+                        None => &mut dylib,
+                    };
+                    into.exports.append(&mut nested.exports);
+                    into.weak_exports.append(&mut nested.weak_exports);
+                    owner
+                };
+                queue.extend(reexported.into_iter().map(|name| (name, owner)));
             }
-            Ok((dylib, dependency_paths))
+            Ok((dylib, implicit, dependency_paths))
         });
     let mut result = ParsedDylibs {
         dylibs: Vec::with_capacity(inputs.len()),
         dependency_paths: Vec::new(),
+        implicit_parents: Vec::new(),
     };
-    for (dylib, paths) in par_collect_ok(pending)? {
+    let mut implicit = Vec::new();
+    for (parent, (dylib, libraries, paths)) in par_collect_ok(pending)?.into_iter().enumerate() {
         result.dylibs.push(dylib);
         result.dependency_paths.extend(paths);
+        implicit.extend(libraries.into_iter().map(|library| (library, parent)));
+    }
+    // As ld64 orders them: after the inputs, by install name, each once.
+    implicit.sort_by(|((left, _), _), ((right, _), _)| left.install_name.cmp(&right.install_name));
+    let mut is_stub: Vec<bool> = (inputs.iter())
+        .map(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd))
+        .collect();
+    for ((library, tbd), parent) in implicit {
+        if !(result.dylibs.iter()).any(|dylib| dylib.install_name == library.install_name) {
+            result.dylibs.push(library);
+            result.implicit_parents.push(parent);
+            is_stub.push(tbd);
+        }
     }
     if !metadata_only {
-        let is_stub: Vec<bool> = (inputs.iter())
-            .map(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd))
-            .collect();
         keep_imported_exports(&mut result.dylibs, &is_stub, objects, resolve_stub_imports);
     }
     Ok(result)
+}
+
+/// Move a library a stub inlines out of the stub, into a dylib of its own.
+fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> MachoDylib {
+    let exports: Vec<Vec<u8>> = stub.exports.drain(inlined.exports).collect();
+    stub.own_exports = stub.own_exports.saturating_sub(exports.len());
+    MachoDylib {
+        install_name: inlined.install_name,
+        own_exports: exports.len(),
+        exports,
+        weak_exports: stub.weak_exports.drain(inlined.weak_exports).collect(),
+        reexported: Vec::new(),
+        compatibility_version: inlined.compatibility_version,
+        current_version: inlined.current_version,
+        inlined: Vec::new(),
+    }
 }
 
 /// Trim each stub's exports to the names some object imports, less, for
@@ -284,6 +363,30 @@ mod tests {
             compatibility_version: 0x1_0000,
             current_version: 0x1_0000,
             own_exports: exports.len(),
+            inlined: Vec::new(),
+        }
+    }
+
+    /// ld64's public locations: `/usr/lib` itself, and a framework's own
+    /// binary at the top of `/System/Library/Frameworks`.
+    #[test]
+    fn public_locations_follow_ld64() {
+        for path in [
+            "/usr/lib/libobjc.A.dylib",
+            "/System/Library/Frameworks/Foo.framework/Versions/A/Foo",
+            "/System/Library/Frameworks/Foo.framework/Foo",
+        ] {
+            assert!(is_public_location(path), "{path}");
+        }
+        for path in [
+            "/usr/lib/system/libsystem_c.dylib",
+            "/usr/local/lib/libx.dylib",
+            "/System/Library/Frameworks/Foo.framework/Resources/libBar.dylib",
+            "/System/Library/Frameworks/Foo.framework/Frameworks/Bar.framework/Bar",
+            "/System/Library/Frameworks/Foo.framework/Frameworks/Xfoo.framework/XFoo",
+            "/System/Library/PrivateFrameworks/P.framework/P",
+        ] {
+            assert!(!is_public_location(path), "{path}");
         }
     }
 

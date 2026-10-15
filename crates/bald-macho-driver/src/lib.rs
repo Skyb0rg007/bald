@@ -397,10 +397,11 @@ fn link_inner(
         objects: &objects,
         target_cputype,
         syslibroot: &macho_args.syslibroot,
+        implicit_dylibs: !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
     })?;
 
     paths.extend(parsed_dylibs.dependency_paths);
-    let dylibs = parsed_dylibs.dylibs;
+    let (dylibs, implicit_parents) = (parsed_dylibs.dylibs, parsed_dylibs.implicit_parents);
     // -pagezero_size rounds up to a page, as Apple ld rounds it, warning.
     let page = Arch::from_cputype(target_cputype).map_or(0x4000, Arch::page);
     let pagezero_size = macho_args.pagezero_size.map(|size| {
@@ -610,7 +611,7 @@ fn link_inner(
         output_kind(shared, macho_args.bundle),
         &paths,
         (dylib_paths.iter()).map(|(path, _, weak, _)| (path.as_path(), *weak)),
-        explicit_dylibs,
+        (explicit_dylibs, &implicit_parents),
     )?;
     // The default pool keeps to the performance cores, which suits small
     // links: on all ten cores of an M4, ripgrep (414,000 relocations) loses

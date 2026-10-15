@@ -165,6 +165,9 @@ pub struct MachoArgs {
     /// `--lto-CGO<level>` in an ld64 command line: LTO's code-generation
     /// optimization level.
     pub lto_cgo: Option<u8>,
+    /// `-no_implicit_dylibs`: bind a re-exported public library's symbols
+    /// to the library re-exporting it, with no load command of its own.
+    pub no_implicit_dylibs: bool,
 }
 
 impl Default for MachoArgs {
@@ -258,6 +261,7 @@ impl Default for MachoArgs {
             warnings: Vec::new(),
             lld_lto: Vec::new(),
             lto_cgo: None,
+            no_implicit_dylibs: false,
         }
     }
 }

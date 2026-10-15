@@ -144,15 +144,18 @@ fn image_base(
 }
 
 /// How the output loads each dylib input (`dylibs`: path, weak), from the
-/// options naming inputs by their index in `paths`. Those past the
-/// `explicit` ones are auto-linked.
+/// options naming inputs by their index in `paths`, then each public
+/// library one re-exports (`implicit`: the index of that input). Inputs
+/// past the `explicit` ones are auto-linked; so, in effect, are the public
+/// libraries, kept only if used, and weak if their re-exporter is, as ld64
+/// links them.
 pub fn dylib_uses<'p>(
     diagnostics: &Diagnostics,
     args: &MachoArgs,
     kind: OutputKind,
     paths: &[PathBuf],
     dylibs: impl Iterator<Item = (&'p Path, bool)> + Clone,
-    explicit: usize,
+    (explicit, implicit): (usize, &[usize]),
 ) -> Result<Vec<DylibUse>> {
     // -needed_*, -reexport_* and -upward_* name inputs; a dylib is each by
     // its path.
@@ -170,7 +173,7 @@ pub fn dylib_uses<'p>(
     reexported.extend(sub_reexports.iter().map(PathBuf::as_path));
     // ld64 makes an upward link (LC_LOAD_UPWARD_DYLIB) only from a dylib.
     let dylib = matches!(kind, OutputKind::Dylib);
-    Ok((dylibs.enumerate())
+    let mut uses: Vec<DylibUse> = (dylibs.enumerate())
         .map(|(index, (path, weak))| {
             let upward = upward.contains(&path);
             if upward && !dylib {
@@ -187,7 +190,16 @@ pub fn dylib_uses<'p>(
                 autolinked: index >= explicit,
             }
         })
-        .collect())
+        .collect();
+    for &parent in implicit {
+        let weak = uses.get(parent).is_some_and(|parent| parent.weak);
+        uses.push(DylibUse {
+            weak,
+            autolinked: true,
+            ..DylibUse::default()
+        });
+    }
+    Ok(uses)
 }
 
 /// The dylib inputs `-sub_library` and `-sub_umbrella` re-export, as lld

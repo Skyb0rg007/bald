@@ -2216,3 +2216,88 @@ fn commons_without_alignment_align_to_their_size() {
     assert_eq!((odd % 2, big % 2), (0, 0), "{odd:#x} {big:#x}");
     assert!(odd % 0x200 != 0 || big % 0x100 != 0, "{odd:#x} {big:#x}");
 }
+
+/// A public library (in `/usr/lib`, or a top-level framework in
+/// `/System/Library/Frameworks`) that a linked dylib re-exports is linked
+/// directly, as ld64 and ld64.lld link it: its own LC_LOAD_DYLIB, after the
+/// command line's, and binds of its symbols name it. A private one's
+/// symbols bind to the re-exporting dylib. An unused public library gets no
+/// load command; `-no_implicit_dylibs` binds everything to the umbrella.
+#[test]
+fn reexported_public_dylibs_are_linked_directly() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let umbrella = t.path("libUmb.tbd");
+    std::fs::write(
+        &umbrella,
+        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
+         install-name: '/usr/lib/libUmb.dylib'\nreexported-libraries:\n\
+         \x20 - targets: [ arm64-macos ]\n\
+         \x20   libraries: [ '/usr/lib/libPub.dylib', '/usr/local/lib/libPriv.dylib',\n\
+         \x20                '/System/Library/Frameworks/Pubf.framework/Versions/A/Pubf' ]\n\
+         exports:\n  - targets: [ arm64-macos ]\n    symbols: [ _umb ]\n\
+         --- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
+         install-name: '/usr/lib/libPub.dylib'\ncurrent-version: 5\n\
+         exports:\n  - targets: [ arm64-macos ]\n    symbols: [ _pub ]\n\
+         --- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
+         install-name: '/usr/local/lib/libPriv.dylib'\n\
+         exports:\n  - targets: [ arm64-macos ]\n    symbols: [ _priv ]\n...\n",
+    )
+    .unwrap();
+    let framework = t.path("sdk/System/Library/Frameworks/Pubf.framework");
+    std::fs::create_dir_all(&framework).unwrap();
+    std::fs::write(
+        framework.join("Pubf.tbd"),
+        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
+         install-name: '/System/Library/Frameworks/Pubf.framework/Versions/A/Pubf'\n\
+         exports:\n  - targets: [ arm64-macos ]\n    symbols: [ _framework ]\n...\n",
+    )
+    .unwrap();
+    let sdk = t.path("sdk");
+    let syslibroot = ["-syslibroot", sdk.to_str().unwrap()];
+    let all = t.cc(
+        "all.c",
+        "int umb(void), pub(void), priv(void), framework(void);\n\
+         int main(void) { return umb() + pub() + priv() + framework(); }",
+    );
+    let image = ld64_link_ok(&t, "arm64", "a.out", &[&all, &stub, &umbrella], &syslibroot);
+    let pubf = "/System/Library/Frameworks/Pubf.framework/Versions/A/Pubf";
+    let loads = [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libUmb.dylib",
+        pubf,
+        "/usr/lib/libPub.dylib",
+    ];
+    assert_eq!(command_strings(&image, 0xc), loads);
+    let path = t.path("a.out");
+    let binds = fixups_text(&path);
+    for (symbol, dylib) in [
+        ("_umb", "libUmb"),
+        ("_priv", "libUmb"),
+        ("_pub", "libPub"),
+        ("_framework", "Pubf"),
+    ] {
+        assert!(
+            binds
+                .lines()
+                .any(|line| line.contains(symbol) && line.contains(dylib)),
+            "{symbol} from {dylib}: {binds}"
+        );
+    }
+    let some = t.cc(
+        "some.c",
+        "int umb(void), priv(void);\nint main(void) { return umb() + priv(); }",
+    );
+    let image = ld64_link_ok(
+        &t,
+        "arm64",
+        "a.out",
+        &[&some, &stub, &umbrella],
+        &syslibroot,
+    );
+    assert_eq!(command_strings(&image, 0xc), &loads[..2]);
+    let flags = [&syslibroot[..], &["-no_implicit_dylibs"]].concat();
+    let image = ld64_link_ok(&t, "arm64", "a.out", &[&all, &stub, &umbrella], &flags);
+    assert_eq!(command_strings(&image, 0xc), &loads[..2]);
+}

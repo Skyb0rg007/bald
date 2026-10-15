@@ -181,3 +181,62 @@ fn json_stubs_are_read() {
     );
     assert_eq!(library.weak_exports, [b"_v5_weak".to_vec()]);
 }
+
+/// A stub's later documents are the libraries it inlines: each records
+/// where its exports sit, its versions, whether the stub re-exports it and
+/// whether it names allowable clients.
+#[test]
+fn inlined_documents_are_recorded() {
+    let library = parse("--- !tapi-tbd\ninstall-name: /root\nreexported-libraries:\n  - libraries: [ /pub, /other ]\nexports:\n  - symbols: [ _root ]\n--- !tapi-tbd\ninstall-name: /pub\ncurrent-version: 5\ncompatibility-version: 2\nexports:\n  - symbols: [ _pub ]\n    weak-symbols: [ _weak ]\n--- !tapi-tbd\ninstall-name: /private\nallowable-clients:\n  - clients: [ x ]\nexports:\n  - symbols: [ _private ]\n").unwrap();
+    assert_eq!(library.reexported, ["/other"]);
+    let [public, private] = &library.inlined[..] else {
+        panic!("{:?}", library.inlined);
+    };
+    assert_eq!(public.install_name, "/pub");
+    assert_eq!(
+        &library.exports[public.exports.clone()],
+        [b"_pub".to_vec(), b"_weak".to_vec()]
+    );
+    assert_eq!(
+        &library.weak_exports[public.weak_exports.clone()],
+        [b"_weak".to_vec()]
+    );
+    assert_eq!(
+        (public.current_version, public.compatibility_version),
+        (0x50000, 0x20000)
+    );
+    assert!(public.reexported && !public.allowable_clients);
+    assert_eq!(
+        &library.exports[private.exports.clone()],
+        [b"_private".to_vec()]
+    );
+    assert!(!private.reexported && private.allowable_clients);
+    assert_eq!(private.current_version, 0x10000);
+}
+
+/// Version 5 stubs record their inlined libraries the same way.
+#[test]
+fn json_inlined_libraries_are_recorded() {
+    let text = r#"{ "tapi_tbd_version": 5,
+  "main_library": { "install_names": [ { "name": "/root" } ],
+    "reexported_libraries": [ { "names": [ "/pub" ] } ],
+    "exported_symbols": [ { "text": { "global": [ "_root" ] } } ] },
+  "libraries": [ { "install_names": [ { "name": "/pub" } ],
+    "current_versions": [ { "version": "5" } ],
+    "exported_symbols": [ { "text": { "global": [ "_pub" ], "weak": [ "_weak" ] } } ] } ] }"#;
+    let library = parse(text).unwrap();
+    assert!(library.reexported.is_empty());
+    let [public] = &library.inlined[..] else {
+        panic!("{:?}", library.inlined);
+    };
+    assert_eq!(
+        &library.exports[public.exports.clone()],
+        [b"_pub".to_vec(), b"_weak".to_vec()]
+    );
+    assert_eq!(
+        &library.weak_exports[public.weak_exports.clone()],
+        [b"_weak".to_vec()]
+    );
+    assert_eq!(public.current_version, 0x50000);
+    assert!(public.reexported && !public.allowable_clients);
+}

@@ -136,8 +136,6 @@ const IGNORED: &[(&str, usize, &str)] = &[
 
 /// Options whose effect is what Bald already does, each with why.
 const ALREADY: &[&str] = &[
-    // Bald never adds a load command for a dylib that another one re-exports.
-    "-no_implicit_dylibs",
     // N_OSO timestamps are 0 and the UUID hashes the content.
     "-reproducible",
     // Nothing merges Objective-C categories or makes method lists relative.
@@ -271,6 +269,7 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .extend(patterns);
         }
         "-arch_errors_fatal" => macho.arch_errors_fatal = true,
+        "-no_implicit_dylibs" => macho.no_implicit_dylibs = true,
         "-no_weak_imports" => macho.no_weak_imports = true,
         "-no_inits" => macho.no_inits = true,
         // The preferred load address, which ld64 drops for a PIE or with
