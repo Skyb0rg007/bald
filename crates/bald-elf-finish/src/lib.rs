@@ -640,7 +640,6 @@ pub fn finish_link_expanded<'link>(
 
     bald_elf_diagnostics::check(
         bald_elf_diagnostics::PostLayoutChecks {
-            input_context,
             diagnostics,
             output_transaction,
             post_layout: bald_elf_diagnostics::PostLayoutOptions {
@@ -670,9 +669,6 @@ pub fn finish_link_expanded<'link>(
                 shared_objects: bald_elf_diagnostics::SharedObjectOptions {
                     check_undefined: args.elf.checks_shlib_undefined(),
                     dynamic_linker: &args.elf.layout.dynamic_linker,
-                    library_paths: &args.common.lib_dirs,
-                    rpath_link: &args.elf.dynamic.rpath_link,
-                    rpath: &args.common.rpath,
                     gc_sections: args.elf.layout.gc_sections,
                     // ld.lld only warns under --noinhibit-exec too.
                     warn: match args.elf.linking.undef_action {

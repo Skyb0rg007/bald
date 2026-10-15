@@ -937,6 +937,73 @@ fn a_hidden_definition_a_library_references_is_refused() {
     }
 }
 
+/// LLD 23 checks a library's references only when every DT_NEEDED entry
+/// it has names a library on the line, since one it has not seen may
+/// define anything: libb.so, needing libl.so, may reference a hidden cb or
+/// a zz nobody defines until libl.so joins the line. -rpath-link does not
+/// count; LLD loads nothing for DT_NEEDED. A library the check skips still
+/// answers another's references. So does bald run as ld.lld.
+#[test]
+fn lld_checks_a_library_only_when_its_needed_entries_are_on_the_line() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    callback_chain(&t);
+    let libb = "extern int cb(void), zz(void);\nint bfun(void) { return cb() + zz(); }\n";
+    library(
+        &t,
+        "dep",
+        "b",
+        libb,
+        &["-Wl,--no-as-needed", "-Ldep", "-ll"],
+    );
+    let dynamic = readelf_stdout(&["-d", "-W"], &t.path("dep/libb.so"));
+    assert!(dynamic.contains("[libl.so]"), "{dynamic}");
+    std::fs::write(
+        t.path("hidden.c"),
+        "extern int bfun(void);\n__attribute__((visibility(\"hidden\"))) int cb(void) { return 41; }\n\
+         int zz(void) { return 1; }\nint main(void) { return bfun(); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("nozz.c"),
+        "extern int bfun(void);\nint cb(void) { return 41; }\nint main(void) { return bfun(); }\n",
+    )
+    .unwrap();
+    // (link flags, the diagnostic LLD refuses the link with, if any)
+    let cases: [(&[&str], Option<&str>); 6] = [
+        (&["hidden.c", "-Ldep", "-lb"], None),
+        (&["hidden.c", "-Ldep", "-lb", "-Wl,-rpath-link,dep"], None),
+        (
+            &["hidden.c", "-Ldep", "-lb", "-ll"],
+            Some("non-exported symbol 'cb'"),
+        ),
+        (&["nozz.c", "-Ldep", "-lb"], None),
+        (&["nozz.c", "-Ldep", "-lb", "-Wl,-rpath-link,dep"], None),
+        (&["nozz.c", "-Ldep", "-lb", "-ll"], Some("zz")),
+    ];
+    for (flags, refused) in cases {
+        for linker in [Linker::BaldLld, Linker::Lld] {
+            let mut args = flags.to_vec();
+            args.extend(["-o", "out"]);
+            let out = link(&t, linker, &args, &[]);
+            let text = stderr(&out);
+            assert_eq!(
+                !out.status.success(),
+                refused.is_some(),
+                "{linker:?} {flags:?}: {text}"
+            );
+            if let Some(marker) = refused {
+                assert!(
+                    text.contains(marker) && text.contains("dep/libb.so"),
+                    "{linker:?} {flags:?}: {text}"
+                );
+            }
+        }
+    }
+}
+
 /// A linker script's `SEARCH_DIR` joins the directories GNU ld searches
 /// for a DT_NEEDED entry, after the default ones; a `-L` directory does
 /// not.

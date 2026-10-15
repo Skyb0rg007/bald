@@ -352,7 +352,8 @@ their own sections below.
   output keeps out of `.dynsym` (hidden, internal, `local:`, or
   `--exclude-libs`) is reported as `non-exported symbol 'cb' in 'main.o'
   is referenced by DSO 'libl.so'`, for every library on the line, a
-  dropped `--as-needed` one too, and only a warning under
+  dropped `--as-needed` one too, that it checks (one whose DT_NEEDED
+  entries are all on the line), and only a warning under
   `--warn-unresolved-symbols` or `--noinhibit-exec`. Run as ld.lld,
   bald exports what a dropped library defines or references too, as lld
   does. For exports, a library on the line that a kept one names in
@@ -516,10 +517,12 @@ their own sections below.
   `lfun@V2'`), and so is the program's plain definition. Run as ld.lld,
   bald checks such a reference, as LLD 23 does, only when the library its
   version comes from is on the line. Run as ld.lld, the check covers
-  every library on the line, a dropped `--as-needed` one too, as LLD 23
-  does, warns rather than fails under `--noinhibit-exec`, and
-  follows DT_NEEDED chains including `$ORIGIN` itself and, as lld does,
-  reports nothing for a library whose dependencies are not all found. A name `-u` leaves undefined is not
+  every library on the line, a dropped `--as-needed` one too, whose
+  DT_NEEDED entries all name libraries on the line, as LLD 23 does: it
+  loads nothing for DT_NEEDED (not through `-rpath-link` either), so a
+  library needing one the line lacks is not checked, while any library on
+  the line answers the checked ones' references. It warns rather than
+  fails under `--noinhibit-exec`. A name `-u` leaves undefined is not
   reported against a library that needs it (except under `--gc-sections`),
   as in GNU ld; lld reports it. `--error-limit=N` caps error lists.
 - Loader flags: `-z nodelete`, `nodlopen`, `interpose`, `initfirst`,
