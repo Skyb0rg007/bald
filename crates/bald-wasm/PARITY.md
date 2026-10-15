@@ -114,6 +114,10 @@ release or loader works.
   marked TLS in `dylink.0`. `test_pic_tls_without_shared_memory` loads a PIE
   and a side module into one memory at several bases, in both widths;
   `test_tls_features` covers the feature policy and a TLS GOT entry.
+- **`--why-extract` row order.** When an archive comes before the input that
+  refers to its members, wasm-ld lists a member a nested extraction pulled in
+  before the extraction that caused it; Bald lists them in the order they
+  were caused. The rows themselves are the same.
 - **Archive members against shared libraries.** A name a shared-library
   input defines never extracts an archive member (see the README's library
   inputs). wasm-ld meets the inputs in order, so a reference that reaches the

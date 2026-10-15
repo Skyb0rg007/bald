@@ -66,6 +66,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     } = input;
     // --why-extract rows, each with its member.
     let mut extraction_rows = Vec::new();
+    let mut referrers = reports::Referrers::default();
     let mut active = vec![true; objects.len()];
     // What wasm-ld's load order replays: each object's global symbols, and
     // the object each selected member became.
@@ -363,13 +364,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                             .unwrap(),
                     }
                     .to_owned();
-                    let reference = objects
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| active[*i])
-                        .find(|(_, o)| o.symbols.iter().any(|s| s.undefined() && s.name == symbol))
-                        .map(|(_, o)| o.name.clone())
-                        .unwrap_or_else(|| "<internal>".into());
+                    let reference = referrers.first(&objects, &active, &symbol);
                     extraction_rows.push((index, (reference, member.name.to_owned(), symbol)));
                 }
                 if bald_llvm_lto::is_bitcode(member.bytes) {

@@ -2125,6 +2125,34 @@ helper:
             self.assertIn(f'removing unused section {globals}:(unused_global)',report,linker)
             self.assertNotIn('(used_global)',report,linker)
 
+    def test_why_extract_matches_wasm_ld_on_a_long_chain(self):
+        # Each member of a long chain is extracted for its predecessor's
+        # reference, and one more for a reference the replay of wasm-ld's
+        # load order finds before a later weak definition. The report names
+        # the first input referring to each extracted name, byte for byte as
+        # wasm-ld does. (With the archive first, wasm-ld lists a nested
+        # extraction before the one that caused it; see PARITY.md.)
+        chain=self.obj('why_chain','int fAAAAAA(int); int fBBBBBB(int x){return x<=0?1:fAAAAAA(x-1)+1;}').read_bytes()
+        leaf=self.obj('why_leaf','int fBBBBBB(int x){return x;}').read_bytes()
+        members=[]
+        for i in range(400):
+            member=self.dir/f'why_m{i}.o'
+            body=leaf if i==399 else chain.replace(b'fAAAAAA',b'f%06d'%(i+1))
+            member.write_bytes(body.replace(b'fBBBBBB',b'f%06d'%i))
+            members.append(member)
+        main=self.obj('why_main','int f000000(int); int late(void); int run(int x){return f000000(x)+late();}')
+        late=self.obj('why_late','int late(void){return 7;}')
+        weak=self.obj('why_weak','__attribute__((weak)) int late(void){return 8;}')
+        archive=self.dir/'why_chain.a'
+        run(AR,'rcs',archive,*members,late)
+        reports=[]
+        for linker in [BINARY,LLD]:
+            why=self.dir/'why_chain.tsv'
+            run(linker,'--no-entry','--export=run',f'--why-extract={why}',main,archive,weak,'-o',self.dir/'why.wasm')
+            reports.append(why.read_text())
+        self.assertEqual(reports[0],reports[1])
+        self.assertEqual(len(reports[0].splitlines()),402)
+
     def test_archive_member_names_match_wasm_ld(self):
         # As in wasm-ld, reports and errors name an archive member
         # `archive(member)`: by its stored name for a thin archive, and with

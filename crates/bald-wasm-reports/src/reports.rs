@@ -46,6 +46,34 @@ pub fn extracted(opts: &Options, rows: &[(String, String, String)]) -> Result<()
     Ok(())
 }
 
+/// The inputs that refer to each name, for --why-extract's first column:
+/// each object's symbols are read once, as it joins the link, instead of
+/// every input's for each extracted member. Objects only join at the end
+/// while members are extracted; wasm-ld's order is applied after the last.
+#[derive(Default)]
+pub struct Referrers<'a> {
+    scanned: usize,
+    objects: std::collections::HashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> Referrers<'a> {
+    /// The first active input with an undefined reference to `symbol`.
+    pub fn first(&mut self, objects: &[Object<'a>], active: &[bool], symbol: &str) -> String {
+        for (index, object) in objects.iter().enumerate().skip(self.scanned) {
+            for s in object.symbols.iter().filter(|s| s.undefined()) {
+                let referrers = self.objects.entry(s.name).or_default();
+                if referrers.last() != Some(&index) {
+                    referrers.push(index);
+                }
+            }
+        }
+        self.scanned = objects.len();
+        let referrers = self.objects.get(symbol).map_or(&[][..], Vec::as_slice);
+        (referrers.iter().find(|&&index| active[index]))
+            .map_or_else(|| "<internal>".into(), |&index| objects[index].name.clone())
+    }
+}
+
 /// Like wasm-ld, a report written to `-` goes to standard output.
 fn write_report(path: &std::path::Path, text: &str) -> Result<()> {
     if path.as_os_str() == "-" {
