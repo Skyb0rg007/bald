@@ -68,6 +68,9 @@ pub struct QueueEntry<'table> {
     /// An input read after the archive of `member` made this
     /// plain reference: a definition raised since it was queued settles it.
     pub after_provider: bool,
+    /// The input shares a group with that archive, which GNU ld scans
+    /// again before anything after the group.
+    pub in_group: bool,
     /// A hidden, internal or protected reference: only a regular input's
     /// definition settles it.
     pub local: bool,
@@ -85,6 +88,7 @@ impl<'table> QueueEntry<'table> {
             },
             upgrade_common,
             after_provider: false,
+            in_group: false,
             local: false,
         }
     }
@@ -97,6 +101,7 @@ impl<'table> QueueEntry<'table> {
             member: Some(member),
             upgrade_common: false,
             after_provider: false,
+            in_group: false,
             local: false,
         }
     }
@@ -105,8 +110,10 @@ impl<'table> QueueEntry<'table> {
     #[inline]
     pub fn reference_from(lazy: &LazyTable, entry: EntryRef<'table>, file: usize) -> Self {
         let member = lazy.pick(entry, file);
+        let after_provider = file > member.index();
         Self {
-            after_provider: file > member.index(),
+            after_provider,
+            in_group: after_provider && !lazy.order().backward(member.index(), file),
             ..Self::picked(entry, member)
         }
     }
@@ -371,7 +378,7 @@ where
         own_pool,
     } = state;
 
-    let late = take_late_references(queue, causes, want_why);
+    let late = take_late_references(queue, causes, want_why, chosen.in_order());
     let mut head = 0usize;
     settle(
         lazy,
@@ -390,6 +397,11 @@ where
     // Each late reference is decided once everything read before it has
     // settled, and what it extracts settles before the next one.
     for (entry, cause) in late {
+        if entry.settled() && entry.in_group {
+            // What defines the name may come after the group, where GNU
+            // ld's next pass over it extracts the member first.
+            chosen.contest();
+        }
         if entry.settled() || live[entry.target()] {
             continue;
         }
@@ -414,13 +426,17 @@ where
 }
 
 /// Take the references read after their symbol's first provider out of the
-/// queue, in order, with their causes.
+/// queue, in order, with their causes. Draining in GNU ld's scan order, a
+/// reference whose provider's group is scanned again waits for that visit
+/// in the queue instead.
 fn take_late_references<'link, 'table>(
     queue: &mut Vec<QueueEntry<'table>>,
     causes: &mut Vec<Cause<'link>>,
     want_why: bool,
+    in_order: bool,
 ) -> Vec<(QueueEntry<'table>, Option<Cause<'link>>)> {
-    if !queue.iter().any(|entry| entry.after_provider) {
+    let is_late = |entry: &QueueEntry<'_>| entry.after_provider && !(in_order && entry.in_group);
+    if !queue.iter().any(is_late) {
         return Vec::new();
     }
     let mut late = Vec::new();
@@ -428,7 +444,7 @@ fn take_late_references<'link, 'table>(
     for index in 0..queue.len() {
         let entry = queue[index];
         let cause = want_why.then(|| causes[index]);
-        if entry.after_provider {
+        if is_late(&entry) {
             late.push((entry, cause));
         } else {
             queue[kept] = entry;

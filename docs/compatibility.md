@@ -62,7 +62,10 @@ their own sections below.
   nothing for a name that what the inputs before it pull in defines, at the
   end of a member chain too (GNU ld scans an archive to completion before
   reading on; lld extracts depth-first), and each such reference settles
-  before the next is looked at. Its common symbol does not pull in a member
+  before the next is looked at. One read inside the archive's group
+  (`--start-group` or `GROUP(...)`) extracts the member on GNU ld's next
+  pass over the group unless the name is defined by then: a member of an
+  archive after the group does not settle it first. Its common symbol does not pull in a member
   defining the name, while one read before the archive does, as in GNU ld,
   and so does one followed by an archive whose member defines the name
   strongly (the same one repeated, or another; that member, as a weak

@@ -3476,3 +3476,43 @@ fn member_common_takes_no_definition_from_a_passed_archive() {
         ],
     );
 }
+
+/// A reference read inside a group after an archive that provides its name
+/// extracts that archive's member on GNU ld's next pass over the group,
+/// before anything after the group is scanned: a later archive's member
+/// that another reference pulls in and that defines the name weakly does
+/// not settle it first. Script `GROUP` alike.
+#[test]
+fn group_reference_after_its_provider_takes_it_on_the_next_pass() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let strong = t.obj("m1.s", ".data\n.globl s2\ns2: .long 4\n", &[]);
+    t.archive("a1.a", &[&strong], "rcs");
+    let weak = t.obj(
+        "m2.s",
+        ".data\n.weak s2\ns2: .long 10\n.globl s3\ns3: .long 11\n",
+        &[],
+    );
+    t.archive("a2.a", &[&weak], "rcs");
+    t.obj(
+        "o7.s",
+        ".text\n.globl _start\n_start:\n mov s2(%rip), %edi\n add s3(%rip), %edi\n mov $60, %eax\n \
+         syscall\n",
+        &[],
+    );
+    std::fs::write(t.path("g.ld"), "GROUP(a1.a o7.o)\n").unwrap();
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (
+                &["--start-group", "a1.a", "o7.o", "--end-group", "a2.a"],
+                Some(15),
+            ),
+            (&["g.ld", "a2.a"], Some(15)),
+            (&["a1.a", "o7.o", "a2.a"], Some(21)),
+        ],
+    );
+}
