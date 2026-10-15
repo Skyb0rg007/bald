@@ -7121,6 +7121,7 @@ dependencies = [
  "bald-cache-codec",
  "bald-coff",
  "bald-coff-types",
+ "bald-input-cache-io",
  "tempfile",
 ]
 

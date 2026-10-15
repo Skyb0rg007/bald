@@ -40,9 +40,10 @@ pub fn save(cache: &Path, warnings: &[String]) {
     }
 }
 
-/// The warnings the full link recorded, if it recorded them.
+/// The warnings the full link recorded, if it recorded them. Anything but
+/// a regular file there (a FIFO, say) reads as no record, without waiting.
 pub fn load(cache: &Path) -> Option<Vec<String>> {
-    let bytes = std::fs::read(path(cache)).ok()?;
+    let bytes = bald_input_cache_io::read_regular(&path(cache)).ok()?;
     let mut cursor = Cursor::new(bytes.strip_prefix(MAGIC)?);
     let warnings = (0..cursor.count(1)?)
         .map(|_| Some(String::from_utf8_lossy(cursor.blob()?).into_owned()))

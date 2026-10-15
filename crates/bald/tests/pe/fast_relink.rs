@@ -313,6 +313,7 @@ fn fifos_beside_the_cache_hold_no_relink_state() {
         ".pe-outputs",
         ".pe-patch",
         ".pe-hot",
+        ".pe-warnings",
     ] {
         let o = t.cc("entry.c", &format!("int entry(void){{return {value};}}"));
         link(&t, &o, &[]);
