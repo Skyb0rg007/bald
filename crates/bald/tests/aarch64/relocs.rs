@@ -375,3 +375,41 @@ int main(void) {
     let err = t.fails(&["-pie", "main.o", "movw.o", "abs.o", "-o", "movw-pie"]);
     assert!(err.contains("R_AARCH64_MOVW_SABS_G2"), "{err}");
 }
+
+/// A local-dynamic DTPREL offset (`:dtprel_hi12:c`) is one in this module's
+/// TLS block, which a thread-local another module defines does not have:
+/// GNU ld refuses the link ("TLS relocation ... against undefined symbol"),
+/// in an executable and a library alike, where bald linked it. The same
+/// object links once the variable is the module's own.
+#[test]
+fn local_dynamic_offset_of_another_modules_thread_local_is_refused() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("def.c", "__thread int c = 100;\n");
+    t.write(
+        "ld.s",
+        "\t.text\n\t.globl get\nget:\n\tstp x29, x30, [sp, -16]!\n\
+         \tadrp x0, :tlsldm:c\n\tadd x0, x0, :tlsldm_lo12_nc:c\n\tbl __tls_get_addr\n\
+         \tadd x0, x0, :dtprel_hi12:c\n\tadd x0, x0, :dtprel_lo12_nc:c\n\
+         \tldp x29, x30, [sp], 16\n\tret\n",
+    );
+    t.cc(&["-O2", "-fPIC", "-c", "def.c", "-o", "def.o"]);
+    t.cc(&["-c", "ld.s", "-o", "ld.o"]);
+    t.bald_ok(&["-shared", "def.o", "-o", "libdef.so"]);
+    for args in [
+        &["-e", "get", "ld.o", "libdef.so", "-o", "exe"][..],
+        &["-shared", "ld.o", "-o", "libld.so"],
+    ] {
+        let refused = t.bald(args);
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            !refused.status.success()
+                && stderr.contains(
+                    "unresolvable R_AARCH64_TLSLD_ADD_DTPREL_HI12 relocation against symbol `c`"
+                ),
+            "{args:?}: {stderr}"
+        );
+    }
+    t.bald_ok(&["-shared", "ld.o", "def.o", "-o", "libboth.so"]);
+}
