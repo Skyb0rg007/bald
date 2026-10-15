@@ -121,8 +121,12 @@ pub fn argument_hashes<'a>(
         if a.starts_with("-plugin-opt=-fresolution=") {
             continue;
         }
-        // Neither changes the output: --stats must not make a relink full.
-        if matches!(&a[..], "--stats" | "--no-fork") {
+        // None changes the output: --stats (ld64's -stats and
+        // -print_statistics) must not make a relink full.
+        if matches!(
+            &a[..],
+            "--stats" | "-stats" | "-print_statistics" | "--no-fork"
+        ) {
             continue;
         }
         let is_direct =
@@ -205,6 +209,15 @@ mod tests {
         let plain = hash(&a, false);
         assert_eq!((plain.strict, plain.rename), (ha.strict, ha.rename));
         assert_eq!((plain.stable, plain.churn), (0, 0));
+    }
+
+    #[test]
+    fn statistics_requests_leave_the_identity_alone() {
+        let hash = |argv: &[&str]| argument_hashes(argv, std::iter::empty(), None, 0, false);
+        let plain = hash(&["-o", "out"]);
+        for stats in ["--stats", "-stats", "-print_statistics"] {
+            assert_eq!(hash(&["-o", "out", stats]), plain, "{stats}");
+        }
     }
 
     #[test]

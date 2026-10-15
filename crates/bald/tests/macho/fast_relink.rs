@@ -501,6 +501,35 @@ fn link_incremental_with(
     (out, String::from_utf8_lossy(&result.stderr).into_owned())
 }
 
+/// ld64's `-stats` and `-print_statistics` only report, as `--stats` does:
+/// adding one to an unchanged link leaves it a null link.
+#[test]
+fn ld64_statistics_options_keep_a_null_relink() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    let offset_o = p.object("offset.c", &offset(2));
+    let link = |extra: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-arch", "arm64", "-syslibroot"])
+            .arg(&p.sdk.path)
+            .args(["-lSystem", "-o"])
+            .arg(p.t.path("app"))
+            .args([&main, &scale_o, &offset_o])
+            .args(extra)
+            .env("BALD_CACHE", p.t.path("stats-cache"))
+            .output()
+            .unwrap();
+        assert_success(&result, "bald");
+        String::from_utf8_lossy(&result.stderr).into_owned()
+    };
+    link(&[]);
+    for stats in ["-stats", "-print_statistics"] {
+        let report = link(&[stats]);
+        assert!(report.contains("null-link"), "{stats}:\n{report}");
+    }
+}
+
 /// rustc deletes its objects as soon as the link returns, before the
 /// lingering child that records the incremental state has checked them.
 /// A deleted input still holds the bytes the link read, so the state is
