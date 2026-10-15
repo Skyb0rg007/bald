@@ -514,3 +514,71 @@ fn patches_that_drop_reloc_drop_it_from_the_pdb() {
     // One map entry per section, and the absolute one.
     assert_eq!(dump.matches("  Section 00").count(), count + 1, "{dump}");
 }
+
+/// GNU-style constructors (`.ctors`) are a member's initializers too: a
+/// patch that leaves the member unneeded links in full, as GNU ld no
+/// longer pulls the member in nor lists its constructor. A patch of an
+/// object with a constructor keeps its entry in the list.
+#[test]
+fn gnu_style_members_with_constructors_link_in_full_when_unneeded() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let link = |inputs: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--stats", "-m", "i386pep", "--incremental"])
+            .args(["-e", "entry", "-o"])
+            .arg(t.path("app.exe"))
+            .args(inputs.iter().map(|name| t.path(name)))
+            .env_remove("BALD_CACHE")
+            .output()
+            .unwrap();
+        assert_ok(&out);
+        out
+    };
+    let compile = |name: &str, src: &str| {
+        fs::write(t.path(&format!("{name}.c")), src).unwrap();
+        assert_ok(
+            &Command::new("clang")
+                .args(["--target=x86_64-w64-mingw32", "-O1", "-c", "-o"])
+                .arg(t.path(&format!("{name}.o")))
+                .arg(t.path(&format!("{name}.c")))
+                .output()
+                .unwrap(),
+        );
+    };
+    let ctor = |name: &str, n: u32| {
+        format!(
+            "extern int counter;__attribute__((constructor)) static void {name}_init(void)\
+             {{counter+={n};}}"
+        )
+    };
+    compile(
+        "m",
+        "int f(int);int counter;int entry(void){return f(3)+counter;}",
+    );
+    compile(
+        "c",
+        &format!("{}int h(int x){{return x+2;}}", ctor("c", 1000)),
+    );
+    compile("a", "int g(int);int f(int x){return g(x)+1;}");
+    compile(
+        "b",
+        &format!("{}int g(int x){{return x+2;}}", ctor("b", 100)),
+    );
+    t.llvm_ar("lib.a", &[&t.path("b.o")]);
+    let inputs = ["c.o", "m.o", "a.o", "lib.a"];
+    link(&inputs);
+    compile(
+        "c",
+        &format!("{}int h(int x){{return x+3;}}", ctor("c", 2000)),
+    );
+    assert_patched(&link(&inputs), "edited constructor");
+    compile("a", "int f(int x){return x+7;}");
+    assert_full(&link(&inputs), "unneeded member", "no longer");
+    // Only c.o's constructor is left.
+    let sections = readobj(&["--sections"], &t.path("app.exe"));
+    let ctors = sections.split("Name: .ctors").nth(1).unwrap_or_default();
+    assert!(ctors.contains("VirtualSize: 0x8\n"), "{sections}");
+}

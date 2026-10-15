@@ -55,7 +55,8 @@ reference keeps its address:
   An object a patch laid out counts by what it refers to now, so the
   member's last references may go in separate patches.
 * Sections whose place in their output section is their meaning
-  (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`, and any data section
+  (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`, GNU-style `.ctors`,
+  `.dtors`, `.init_array` and `.fini_array` lists, and any data section
   of a `$` group the full link placed under two or more names, such as a
   table's `$a` marker, `$m` entries and `$z` marker) never move: an edit
   that would move one links in full. A new C++ initializer takes one of

@@ -34,11 +34,24 @@ pub fn refers(object: &bald_coff::CoffObject<'_>, symbol: &bald_coff_types::Symb
 }
 
 /// Sections that may never move: their order between bracketing symbols
-/// is their meaning (initializer tables, RTC tables, TLS templates).
+/// is their meaning (initializer tables, RTC tables, TLS templates, and
+/// GNU-style constructor and destructor lists, with or without a
+/// priority suffix).
 pub fn fixed_position(name: &[u8]) -> bool {
     [b".CRT$".as_slice(), b".rtc$", b".tls$"]
         .iter()
         .any(|prefix| name.starts_with(prefix))
+        || [
+            b".ctors".as_slice(),
+            b".dtors",
+            b".init_array",
+            b".fini_array",
+        ]
+        .iter()
+        .any(|list| {
+            name.strip_prefix(*list)
+                .is_some_and(|rest| rest.is_empty() || rest[0] == b'.')
+        })
 }
 
 /// A grouped section's group: its name before its last `$`, if it has one.
