@@ -6,11 +6,9 @@
 //! Without it the callers skip, loudly, unless `BALD_REQUIRE_NEWER_LLVM`
 //! is set.
 
-use std::{
-    ffi::OsString,
-    path::{Path, PathBuf},
-    process::Command,
-};
+#[cfg(unix)]
+use std::{ffi::OsString, path::Path};
+use std::{path::PathBuf, process::Command};
 
 pub struct NewerLlvm {
     pub root: PathBuf,

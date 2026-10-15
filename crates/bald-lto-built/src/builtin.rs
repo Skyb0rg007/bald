@@ -124,7 +124,7 @@ pub fn create_private(path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HELPER, create_private, helper, library, materialize};
+    use super::{HELPER, helper, library, materialize};
     use bald_dynamic_library::library::DynamicLibrary;
     use std::ffi::c_char;
 
@@ -164,6 +164,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn rejects_writable_or_symlinked_cache_directories() {
+        use super::create_private;
         use std::os::unix::fs::{PermissionsExt, symlink};
         let root = tempfile::tempdir().unwrap();
         let shared = root.path().join("shared");

@@ -4,6 +4,7 @@ use bald_test_support_pe::pe::{
     pdb_streams_without_invocation, pe_data_directory, pe_section_bytes, read_at_rva, read_u32,
     readobj, run_arm64_pe_payload, stderr, tools,
 };
+#[cfg(unix)]
 use bald_test_support_relink::coarse_mount::CoarseMount;
 use std::{
     fs,

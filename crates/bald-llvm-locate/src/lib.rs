@@ -183,7 +183,7 @@ pub fn find_in(installs: &[Install], files: &[&str]) -> Option<Found> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, find_in, installs_in, major_from_name, major_of};
+    use super::{major_from_name, major_of};
     use std::path::Path;
 
     fn install(root: &Path, resource: Option<&str>, files: &[&str]) {
@@ -214,6 +214,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn finds_the_nearest_release_with_the_file_on_path_and_in_containers() {
+        use super::{Found, find_in, installs_in};
         let t = tempfile::tempdir().unwrap();
         let lib = t.path().join("usr-lib");
         install(&lib.join("llvm-18"), Some("18"), &["lib/LLVMgold.so"]);

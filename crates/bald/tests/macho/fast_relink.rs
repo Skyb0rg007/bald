@@ -7,6 +7,7 @@
 use bald_test_support_macho::macho::{
     Md, Sdk, assert_success, can_execute_macho, exports_text, have_tools, nm_with, objdump, run,
 };
+#[cfg(unix)]
 use bald_test_support_relink::coarse_mount::CoarseMount;
 use std::path::{Path, PathBuf};
 use std::process::Command;
