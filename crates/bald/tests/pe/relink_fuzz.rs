@@ -564,8 +564,14 @@ fn pdb_summary(pdb: &Path) -> Result<PdbSummary, String> {
                     .and_then(|m| names.get(m).cloned())
                     .unwrap_or_default();
                 let section = t.split(']').next().unwrap_or("");
-                let size = t.split("size = ").nth(1).and_then(|s| s.split(',').next());
-                record = Some((1, module, format!("{section}] {}", size.unwrap_or(""))));
+                let field = |name: &str| {
+                    let value = t.split(name).nth(1).and_then(|s| s.split(',').next());
+                    value.unwrap_or("").to_owned()
+                };
+                // Its size, then the CRC of its section's bytes, which a
+                // patch must give a re-placed object's contributions too.
+                let (size, crc) = (field("size = "), field("data crc = "));
+                record = Some((1, module, format!("{section}] {size} | crc {crc}")));
             }
             "globals" if header.is_some() => {
                 flush(&mut summary, &mut record);
