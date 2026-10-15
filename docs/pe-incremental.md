@@ -107,7 +107,9 @@ reference keeps its address:
   * section names a merge sent elsewhere (`.CRT` into `.rdata`);
   * when the CodeView GUID is a hash of the inputs (no PDB, no fixed
     `--build-id`), the import records it mixes: a patch without a PDB
-    writes the GUID a full link of its objects would hash;
+    writes the GUID a full link of its objects would hash, and links in
+    full when it would add an import (the hash mixes imports in the order
+    a full link meets them);
   * each object's weak aliases of names an archive member still defines
     (pulled in for another name). A changed object's other weak alias of
     a member's name links in full, since a full link pulls no member for

@@ -344,7 +344,15 @@ fn finish(
         }
         layouts.push(layout);
     }
+    let at = tables.headers.directory_at(1);
+    let directory = |image: &image::Image<'_>| image.read(at, 8).map(|d| d.into_owned());
+    let before = directory(&image);
     let imported = imports::bind(&mut state, tables.headers, &objects, &layouts, &mut image)?;
+    // A hashed CodeView GUID mixes the short imports in the order a full
+    // link meets them, which a patch cannot tell for new ones.
+    if pdb.is_none() && state.guid_imports.is_some() && directory(&image) != before {
+        return Err("a new import changes the build ID a full link hashes".into());
+    }
     // Each output section's 1-based header number, for SECTION relocations.
     let numbers = bald_pe_incr_pdb::section_numbers(&state, tables.headers);
     phase("pe-replace-place");
