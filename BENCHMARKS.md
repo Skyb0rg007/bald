@@ -577,6 +577,21 @@ The runner:
 - verifies the input inventory before and after measurement and records
   binary hashes and balanced round orders;
 - passes the original response files, including ICF and GC flags, unchanged;
+- runs Bald (and any rival that is a Bald build) under the name of the linker
+  each response file was captured for, so its driver applies that linker's
+  rules. The corpus was captured with Mold's `--reproduce`, which takes both
+  dialects; a response file holding options GNU ld 2.42 rejects (`-mllvm`,
+  `--color-diagnostics`, `--icf=`, `--gdb-index`, `--no-call-graph-profile-sort`
+  and the like) comes from an ld.lld link, and Bald runs as `ld.lld` (a link
+  in the scratch directory, with `bald-dynamic` beside it). That is the four
+  Chromium workloads. The others are GNU-style: Blender, Clang, Godot,
+  LibreOffice and PyTorch link through gcc (`-plugin` in `response.txt`), and
+  ClickHouse, Firefox and TensorFlow through clang with no ld.lld-only option,
+  so Bald runs under its own name. The report records each workload's flavor
+  and the options that decided it (`linker_flavors`). Run as GNU ld, Chromium
+  ARM64 release failed on GNU ld's DT_NEEDED rule (`wl_buffer_interface` in
+  its trimmed sysroot's missing libwayland-server), which ld.lld does not
+  apply;
 - uses the first case of each workload for the warm-up round, which is also
   the traced provenance link;
 - poisons every byte of an existing output and requires an untimed full

@@ -207,7 +207,10 @@ class MoldReadmeTests(unittest.TestCase):
             inputs = root / "inputs"
             for workload in WORKLOADS:
                 (inputs / workload).mkdir(parents=True)
-                (inputs / workload / "rsp").write_text("--icf=all\ninput.o\n")
+                # Chromium's links carry ld.lld-only options; the rest do not.
+                (inputs / workload / "rsp").write_text(
+                    "--icf=all\ninput.o\n" if workload.startswith("chrome-") else
+                    "-z\nrelro\ninput.o\n")
             report_path = root / "report.json"
             seen = []
 
@@ -305,6 +308,45 @@ class MoldReadmeTests(unittest.TestCase):
                              for cell in report["cells"]), 21 * 3)
         for workload in WORKLOADS:
             self.assertEqual(len([c for c in report["cells"] if c["key"].startswith(workload + ".")]), 4)
+        # Bald runs as the linker each response file was captured for; the
+        # rival runs as given.
+        as_lld = {w for w, command in seen if Path(command[0]).name == "ld.lld"}
+        self.assertEqual(as_lld, {w for w in WORKLOADS if w.startswith("chrome-")})
+        for cell in report["cells"]:
+            chrome = cell["key"].startswith("chrome-")
+            bald, mold = cell["commands"]["bald"][0], cell["commands"]["mold"][0]
+            if chrome:
+                self.assertEqual(Path(bald).name, "ld.lld")
+            else:
+                self.assertEqual(bald, report["binaries"]["bald"]["path"])
+            self.assertEqual(mold, sys.executable)
+        flavors = report["linker_flavors"]
+        self.assertEqual({w for w, v in flavors.items() if v["flavor"] == "ld.lld"},
+                         {w for w in WORKLOADS if w.startswith("chrome-")})
+        self.assertEqual(flavors["chrome-release-arm64"]["evidence"], ["--icf="])
+
+    def test_captured_flavor_reads_ld_lld_only_options(self):
+        from large_cpp_corpus import captured_flavor
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rsp = root / "rsp"
+            rsp.write_text("-z now --gc-sections --undefined-version -mllvm -x a.o\n")
+            self.assertEqual(captured_flavor(rsp), ("ld.lld", ["-mllvm"]))
+            rsp.write_text("-plugin lto.so --push-state -z relro a.o\n")
+            self.assertEqual(captured_flavor(rsp), ("ld", []))
+            bald = root / "bin" / "bald"
+            bald.parent.mkdir()
+            bald.write_text("")
+            (root / "bin" / "bald-dynamic").write_text("")
+            self.assertEqual(runner.bald_as(bald, "ld", root / "as"), str(bald))
+            link = Path(runner.bald_as(bald, "ld.lld", root / "as"))
+            self.assertEqual(link, root / "as" / "ld.lld")
+            self.assertEqual(link.resolve(), bald.resolve())
+            self.assertEqual((root / "as" / "bald-dynamic").resolve(),
+                             (root / "bin" / "bald-dynamic").resolve())
+            # A second workload reuses the links.
+            self.assertEqual(Path(runner.bald_as(bald, "ld.lld", root / "as")), link)
 
     def test_existing_output_cases_allow_and_record_atomic_replacement(self):
         code, report, _ = self.run_matrix(atomic_replacement=True)
