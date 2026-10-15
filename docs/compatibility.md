@@ -1404,7 +1404,8 @@ ones, from COFF objects, import libraries and static archives.
   resolves as lld-link resolves it: to a pointer in `.rdata` holding X's
   address, with a base relocation, and with lld-link's warning ("a.obj:
   locally defined symbol imported: X (defined in b.obj) [LNK4217]", or
-  `<root>:` for an `/INCLUDE`) for each object naming it. When X is an
+  `<root>:` for an `/INCLUDE`) for each object naming it, unless
+  `/IGNORE:4217` silences it. When X is an
   alias, the warning names its target; an `/ALTERNATENAME` of X counts
   only while something refers to X, as in lld-link. lld-link 23 does
   not pull an archive member for it (the link fails) and never says

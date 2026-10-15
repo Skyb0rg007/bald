@@ -470,3 +470,48 @@ retq
         .copy_from_slice(&u32::MAX.to_le_bytes());
     rejects("extended_beyond_file", beyond_file, "past the");
 }
+
+/// `/IGNORE:4217` silences the LNK4217 warning of a local import, as in
+/// lld-link; the pointer is made all the same.
+#[test]
+fn ignore_4217_silences_local_import_warnings() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let source = t.path("ignored.s");
+    std::fs::write(
+        &source,
+        "  .text\n  .globl f, x\nf: movq __imp_x(%rip), %rax\n  ret\nx: ret\n",
+    )
+    .unwrap();
+    let object = t.path("ignored.obj");
+    run(Command::new("llvm-mc")
+        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
+        .arg(&object)
+        .arg(&source));
+    for ignore in [false, true] {
+        for (tag, mut linker) in [
+            ("bald", bald_as_lld_link(t.dir.path())),
+            ("lld", reference_lld(Flavor::LldLink)),
+        ] {
+            let out = t.path(&format!("ignored_{tag}_{ignore}.dll"));
+            linker
+                .args(["/dll", "/noentry", "/nodefaultlib", "/include:f"])
+                .arg(format!("/out:{}", out.display()))
+                .arg(&object);
+            if ignore {
+                linker.arg("/ignore:4217");
+            }
+            let linked = linker.output().unwrap();
+            let error = stderr(&linked);
+            assert!(linked.status.success(), "{tag}: {error}");
+            assert_eq!(
+                error.contains("LNK4217"),
+                !ignore,
+                "{tag} {ignore}: {error}"
+            );
+        }
+    }
+}

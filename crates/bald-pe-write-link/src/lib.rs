@@ -221,7 +221,13 @@ fn link_output<'a>(
         bald_pe_gnu_symbols::define(&mut symbols, objects, &prepared, &import_addresses, opts);
     }
     security.resolve(objects, &prepared, &mut symbols, &import_addresses)?;
-    local_imports.resolve(objects, &prepared, &mut symbols, &mut warnings);
+    let mut ignored = Vec::new();
+    let local_warnings = if opts.ignore_local_imports {
+        &mut ignored
+    } else {
+        &mut warnings
+    };
+    local_imports.resolve(objects, &prepared, &mut symbols, local_warnings);
     bald_pe_image_layout::unresolved::report(
         objects,
         &prepared,

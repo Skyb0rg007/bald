@@ -212,6 +212,7 @@ pub fn finish<'link>(
     let auto_import = pe_args.auto_import || !auto_import_names.is_empty();
     let mut opts = PeOptions {
         auto_import,
+        ignore_local_imports: pe_args.ignore_local_imports,
         runtime_pseudo_reloc: pe_args.runtime_pseudo_reloc,
         auto_import_symbols: auto_import_names,
         incremental,

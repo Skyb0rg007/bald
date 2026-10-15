@@ -14,6 +14,8 @@ pub struct PeArgs {
     /// lld-link's `-lldmingw`, which lld's MinGW driver passes: MinGW
     /// semantics (auto-import, and a DLL without exports exports all).
     pub lld_mingw: bool,
+    /// `/IGNORE:4217`: no LNK4217 warning for a locally defined import.
+    pub ignore_local_imports: bool,
     /// GNU ld's i386 stdcall export options (`--kill-at`,
     /// `--add-stdcall-alias`, `--disable-stdcall-fixup`).
     pub stdcall: bald_pe_write_types::StdcallExports,
@@ -221,6 +223,7 @@ impl Default for PeArgs {
             auto_import: false,
             auto_import_disabled: false,
             lld_mingw: false,
+            ignore_local_imports: false,
             stdcall: bald_pe_write_types::StdcallExports::default(),
             auto_image_base: false,
             runtime_pseudo_reloc: true,
