@@ -5,10 +5,13 @@ edition.workspace = true
 
 [dependencies]
 bald-parallel-write = { path = "../bald-parallel-write" }
+bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }
 bald-resolve-extract-drain = { path = "../bald-resolve-extract-drain" }
+bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
 bald-resolve-extract-seeds = { path = "../bald-resolve-extract-seeds" }
 bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 anyhow.workspace = true
 rayon.workspace = true

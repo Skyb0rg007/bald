@@ -11,7 +11,7 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
-bald-resolve-extract-drain = { path = "../bald-resolve-extract-drain" }
+bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
 bald-resolve-types = { path = "../bald-resolve-types" }

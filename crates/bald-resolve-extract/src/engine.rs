@@ -7,8 +7,8 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
 use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
-use bald_resolve_lazy_table::order::ScanOrder;
 use bald_resolve_lazy_table::{EntryRef, LazyTable, build_lazy_table};
+use bald_resolve_scan_order::ScanOrder;
 use bald_resolve_types::{name_confirm, name_hash};
 
 use crate::{LtoObjects, Roots};
@@ -17,7 +17,9 @@ use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, Wh
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::Range;
 
-use bald_resolve_extract_drain::{Cause, Chosen, DrainState, NO_DEF, QueueEntry, REAL_DEF};
+use bald_resolve_extract_chosen::Chosen;
+use bald_resolve_extract_drain::DrainState;
+use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry};
 
 /// Where a shared library or an object defines a name after an archive that
 /// provides it. GNU ld scans an archive only at its position, and lld lets
@@ -263,7 +265,7 @@ where
         .collect();
     queue_file_seeds(
         file_seeds,
-        &shadows,
+        (&shadows, &*chosen),
         lazy.order(),
         want_why,
         &mut worklist.queue,
@@ -293,7 +295,7 @@ where
             name_hash_keys,
             files,
             &shadows,
-            want_why,
+            (want_why, &*chosen),
             &mut held,
             &mut scan,
             &mut worklist,
@@ -329,7 +331,7 @@ fn hold_unneeded_libraries<'link, 'table, T: ExtractionInput<'link>>(
                 && seed
                     .queue
                     .iter()
-                    .any(|entry| keeps_seed(entry) && !shadows.hides(entry, *library, order))
+                    .any(|entry| entry.unmet() && !shadows.hides(entry, *library, order))
         })
         .map(|(library, seed)| HeldReferences {
             library,
@@ -365,7 +367,7 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
     files: &[T],
     shadows: &DsoShadows,
-    want_why: bool,
+    (want_why, chosen): (bool, &Chosen),
     held: &mut Vec<HeldReferences<'link, 'table>>,
     scan: &mut Option<DemandScan>,
     worklist: &mut Worklist<'link, 'table>,
@@ -378,7 +380,7 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
             .seed
             .queue
             .iter()
-            .any(|entry| keeps_seed(entry) && !shadows.hides(entry, library.library, order))
+            .any(|entry| entry.unmet() && !shadows.hides(entry, library.library, order))
     });
     if held.is_empty() {
         return false;
@@ -395,7 +397,8 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
         }
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
         for (index, entry) in library.seed.queue.iter().enumerate() {
-            if keeps_seed(entry) && !shadows.hides(entry, library.library, worklist.lazy.order()) {
+            if entry.unmet() && !shadows.hides(entry, library.library, worklist.lazy.order()) {
+                chosen.note_seed(worklist.lazy.order(), entry, library.library);
                 worklist.queue.push(*entry);
                 if want_why {
                     worklist.causes.push((library.seed.names[index], referrer));
@@ -559,7 +562,7 @@ fn apply_definitions(file_seeds: &[FileSeed<'_, '_>]) {
 
 fn queue_file_seeds<'link, 'table>(
     file_seeds: Vec<FileSeed<'link, 'table>>,
-    shadows: &DsoShadows,
+    (shadows, chosen): (&DsoShadows, &Chosen),
     order: &ScanOrder,
     want_why: bool,
     queue: &mut Vec<QueueEntry<'table>>,
@@ -573,8 +576,9 @@ fn queue_file_seeds<'link, 'table>(
         let mut entries = Vec::new();
         let mut file_causes = Vec::new();
         for (symbol_index, entry) in file.queue.iter().enumerate() {
-            let keep = keeps_seed(entry) && !shadows.hides(entry, file_index, order);
+            let keep = entry.unmet() && !shadows.hides(entry, file_index, order);
             if keep {
+                chosen.note_seed(order, entry, file_index);
                 entries.push(*entry);
                 if want_why {
                     file_causes.push((file.names[symbol_index], referrer));
@@ -599,22 +603,6 @@ fn queue_file_seeds<'link, 'table>(
     let (entries, file_causes): (Vec<_>, Vec<_>) = kept.into_iter().unzip();
     queue.extend(bald_parallel_write::par_flatten(entries));
     causes.extend(bald_parallel_write::par_flatten(file_causes));
-}
-
-/// Whether a seed reference still needs a provider once every definition is
-/// applied. A hidden or protected one needs a definition in the output, as
-/// in GNU ld and lld, so a shared library's does not count.
-#[inline]
-fn keeps_seed(entry: &QueueEntry<'_>) -> bool {
-    if entry.local {
-        return entry.entry.regular_state() == NO_DEF;
-    }
-    let (state, _, _) = entry.entry.state_and_members();
-    if entry.upgrade_common {
-        state != REAL_DEF
-    } else {
-        state == NO_DEF
-    }
 }
 
 /// Every lazy member's symbols, resolved against the extraction table in

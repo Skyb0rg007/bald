@@ -71,6 +71,20 @@ impl ScanOrder {
         (class, input)
     }
 
+    /// Whether GNU ld's scan visits `input`'s archive more than once: its
+    /// group's rank is that of an input outside the archive.
+    pub fn grouped(&self, input: usize) -> bool {
+        let (start, rank) = (self.start[input], self.rank[input]);
+        let end = (input..self.rank.len()).find(|&next| self.start[next] != start);
+        (start > 0 && self.rank[start as usize - 1] == rank)
+            || end.is_some_and(|end| self.rank[end] == rank)
+    }
+
+    /// How many inputs there are.
+    pub fn inputs(&self) -> usize {
+        self.rank.len()
+    }
+
     /// The first input of `input`'s archive.
     #[inline]
     pub fn archive_start(&self, input: usize) -> usize {
@@ -137,6 +151,18 @@ pub struct Visit {
     archive: u32,
 }
 
+impl Visit {
+    /// This visit's `sweep` of its archive's map as one number, which
+    /// orders as the two do.
+    #[inline]
+    pub fn sweep_key(self, sweep: u32) -> u128 {
+        (u128::from(self.rank) << 96)
+            | (u128::from(self.pass) << 64)
+            | (u128::from(self.archive) << 32)
+            | u128::from(sweep)
+    }
+}
+
 /// Rank the inputs expansion could not (shared libraries, LTO objects)
 /// after their neighbours: within a group when both neighbours share its
 /// rank, otherwise between them.
@@ -181,6 +207,7 @@ mod tests {
         assert!(second < again && again.pass == 1);
         // Nothing GNU ld passed for good is visited again.
         assert_eq!(order.next_visit(0, again), again);
+        assert!(order.grouped(2) && order.grouped(3) && !order.grouped(0));
     }
 
     #[test]
@@ -193,6 +220,8 @@ mod tests {
         let visit = order.next_visit(2, order.read(0));
         assert_eq!(order.next_sweep(3, (visit, 0), 2), (visit, 0));
         assert_eq!(order.next_sweep(1, (visit, 0), 2), (visit, 1));
+        // One visit takes up every reference.
+        assert!(!order.grouped(2));
     }
 
     #[test]

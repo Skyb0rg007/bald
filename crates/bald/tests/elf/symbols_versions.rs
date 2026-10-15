@@ -2227,6 +2227,25 @@ fn gnu_and_bald_exit_codes(
     group: bool,
     count: usize,
 ) -> (Option<i32>, Option<i32>) {
+    let mut line = Vec::new();
+    if group {
+        line.push(("(", &[][..]));
+    }
+    line.extend_from_slice(archives);
+    if group {
+        line.push((")", &[][..]));
+    }
+    gnu_and_bald_line_exit_codes(main, &line, count)
+}
+
+/// `gnu_and_bald_exit_codes` for a link line of `items` in order: an
+/// archive of the members where the name ends in `.a`, an object of its
+/// one source where it ends in `.o`, and `(`/`)` open and close a group.
+fn gnu_and_bald_line_exit_codes(
+    main: &str,
+    items: &[(&str, &[&str])],
+    count: usize,
+) -> (Option<i32>, Option<i32>) {
     let mut t = TestDir::new();
     let mut start = String::from(".text\n.globl _start\n_start:\n");
     for index in 0..count {
@@ -2235,18 +2254,21 @@ fn gnu_and_bald_exit_codes(
     start.push_str(main);
     start.push_str(" mov %eax, %edi\n mov $60, %eax\n syscall\n");
     t.compile("main.s", &start, &[]);
-    if group {
-        t.objects.push(PathBuf::from("--start-group"));
-    }
-    for (archive, members) in archives {
-        let objects: Vec<PathBuf> = (members.iter().enumerate())
-            .map(|(index, source)| t.obj(&format!("{archive}-{index}.s"), source, &[]))
-            .collect();
-        let objects: Vec<&Path> = objects.iter().map(PathBuf::as_path).collect();
-        t.archive(archive, &objects, "rcs");
-    }
-    if group {
-        t.objects.push(PathBuf::from("--end-group"));
+    for &(name, members) in items {
+        match name {
+            "(" => t.objects.push(PathBuf::from("--start-group")),
+            ")" => t.objects.push(PathBuf::from("--end-group")),
+            _ if name.ends_with(".o") => {
+                t.compile(&name.replace(".o", ".s"), members[0], &[]);
+            }
+            _ => {
+                let objects: Vec<PathBuf> = (members.iter().enumerate())
+                    .map(|(index, source)| t.obj(&format!("{name}-{index}.s"), source, &[]))
+                    .collect();
+                let objects: Vec<&Path> = objects.iter().map(PathBuf::as_path).collect();
+                t.archive(name, &objects, "rcs");
+            }
+        }
     }
     let mut pad = String::from(".text\n");
     for index in 0..count {
@@ -2388,6 +2410,88 @@ fn an_archive_visit_skips_a_name_defined_earlier_in_the_visit() {
     for count in [0, 300] {
         let codes = gnu_and_bald_exit_codes(main, &archives, false, count);
         assert_eq!(codes, (Some(2), Some(2)), "{count} references");
+    }
+}
+
+/// Where one archive's members alone provide a name, the walk of its map
+/// still decides which extract. `main` needs `s5` and `s6`; `s6`'s member,
+/// the first, needs `s3`, so the second member, the first to define it, is
+/// extracted before the third, which defines `s5` and `s3` too, wherever
+/// the references to `s5` and `s3` came in bald's queue: weak, the program
+/// sees the second member's `s3`; strong, the two collide.
+#[test]
+fn an_archive_visit_extracts_every_member_its_walk_reaches_undefined() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let main = " call s5\n call s6\n";
+    let s6 = ".text\n.globl s6\ns6:\n jmp s3\n";
+    let s3 = |bind: &str, value: u8| format!(".text\n{bind} s3\ns3:\n mov ${value}, %eax\n ret\n");
+    for (bind, want) in [(".weak", Some(2)), (".globl", None)] {
+        let (second, third) = (
+            s3(bind, 2),
+            format!("{}.globl s5\ns5:\n ret\n", s3(bind, 3)),
+        );
+        let archives: [(&str, &[&str]); 1] = [("lib0.a", &[s6, &second, &third])];
+        for count in [0, 300] {
+            let codes = gnu_and_bald_exit_codes(main, &archives, false, count);
+            assert_eq!(codes, (want, want), "{bind} {count} references");
+        }
+    }
+}
+
+/// A member extracted in the middle of a sweep makes a name undefined that
+/// a member before it and one after it both define: GNU ld's walk goes on
+/// to the later member's map entry before it comes round to the earlier
+/// one, so the later member is extracted, in a group's second pass too
+/// (where `w`'s archive, after the group's first, makes `y` undefined).
+#[test]
+fn a_member_extracted_mid_sweep_takes_the_next_provider_in_the_map() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let x = |value: u8| format!(".text\n.globl x\nx:\n mov ${value}, %eax\n ret\n");
+    let (early, late) = (x(1), x(2));
+    let y = ".text\n.globl y\ny:\n jmp x\n";
+    let w = ".text\n.globl w\nw:\n jmp y\n";
+    let liba: (&str, &[&str]) = ("liba.a", &[&early, y, &late]);
+    for count in [0, 300] {
+        let codes = gnu_and_bald_line_exit_codes(" call y\n", &[liba], count);
+        assert_eq!(codes, (Some(2), Some(2)), "{count} references");
+        let group = [("(", &[][..]), liba, ("libw.a", &[w]), (")", &[])];
+        let codes = gnu_and_bald_line_exit_codes(" call w\n", &group, count);
+        assert_eq!(codes, (Some(2), Some(2)), "{count} references, group");
+    }
+}
+
+/// An object inside a group refers to a name an archive before it in the
+/// group provides, and so does one after the group: GNU ld's second pass
+/// over the group extracts the group's member before it reads the later
+/// archive, whose member needing the name then finds it defined. bald
+/// settled the object's reference last, after that member had taken its
+/// own archive's provider.
+#[test]
+fn a_reference_back_into_its_group_settles_on_the_group_second_pass() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let x = |value: u8| format!(".text\n.globl x\nx:\n mov ${value}, %eax\n ret\n");
+    let (first, second) = (x(1), x(2));
+    let user = ".text\n.globl user\nuser:\n call x\n ret\n";
+    let s = ".text\n.globl s\ns:\n jmp x\n";
+    let line: [(&str, &[&str]); 5] = [
+        ("(", &[]),
+        ("liba.a", &[&first]),
+        ("o.o", &[user]),
+        (")", &[]),
+        ("libb.a", &[s, &second]),
+    ];
+    for count in [0, 300] {
+        let codes = gnu_and_bald_line_exit_codes(" call s\n", &line, count);
+        assert_eq!(codes, (Some(1), Some(1)), "{count} references");
     }
 }
 

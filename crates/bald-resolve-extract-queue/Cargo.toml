@@ -1,0 +1,11 @@
+[package]
+name = "bald-resolve-extract-queue"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+
+[lints]
+workspace = true

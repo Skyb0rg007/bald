@@ -1,12 +1,11 @@
 //! Archive definition index with stable command order inside hash shards.
-pub mod order;
 
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_parallel_write::prefetch_read;
 use bald_resolve_extract_types::{DefinitionRoutes, ExtractionInput, ExtractionView};
+use bald_resolve_scan_order::ScanOrder;
 use bald_resolve_types::{NSHARDS, name_confirm, name_hash, same_name};
-use order::ScanOrder;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::num::NonZeroU32;
@@ -39,6 +38,14 @@ impl MemberIndex {
         Self(unsafe { NonZeroU32::new_unchecked(index as u32 + 1) })
     }
 
+    /// Input `index`, unless it is past what the table can index.
+    pub fn new(index: usize) -> Option<Self> {
+        u32::try_from(index + 1)
+            .ok()
+            .and_then(NonZeroU32::new)
+            .map(Self)
+    }
+
     #[inline]
     pub fn index(self) -> usize {
         (self.0.get() - 1) as usize
@@ -61,6 +68,9 @@ struct LazyEntry {
     /// More than one archive provides the name: `LazyTable::providers`
     /// lists them. So does the padding.
     multi: bool,
+    /// More than one member of one archive provides the name, which GNU
+    /// ld's walk of the archive map may extract any of. It fits there too.
+    dup: bool,
 }
 
 /// The first member of one archive that provides a name, and its first
@@ -122,6 +132,12 @@ impl<'table> EntryRef<'table> {
     #[inline]
     pub fn multi(self) -> bool {
         self.0.multi
+    }
+
+    /// More than one member of one archive provides the name.
+    #[inline]
+    pub fn dup(self) -> bool {
+        self.0.dup
     }
 
     /// Identity of the table entry, stable while the table lives.
@@ -376,6 +392,8 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
                             }
                             if entry.multi || entry.any_member.index() < archive {
                                 note_provider(&order, &mut providers, entry, file_index, real);
+                            } else {
+                                entry.dup |= entry.any_member.index() != file_index;
                             }
                         }
                         hashbrown::hash_table::Entry::Vacant(vacant) => {
@@ -388,6 +406,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
                                 state: AtomicU8::new(NO_DEF),
                                 shared: AtomicU8::new(NO_DEF),
                                 multi: false,
+                                dup: false,
                             });
                         }
                     }
@@ -459,6 +478,7 @@ fn note_provider(
     entry.multi = true;
     match list.last_mut() {
         Some(last) if same_archive(last.member) => {
+            entry.dup |= last.member != member;
             if real && last.strong.is_none() {
                 last.strong = Some(member);
             }
@@ -513,6 +533,7 @@ fn add_default_version_aliases<'link, T: ExtractionInput<'link>>(
                     state: AtomicU8::new(NO_DEF),
                     shared: AtomicU8::new(NO_DEF),
                     multi: false,
+                    dup: false,
                 });
         }
     }
@@ -711,7 +732,8 @@ mod tests {
                 build_table::<_, true>(keys.keys(), &files, &meta, 4, 8, order)
             };
             let entry = table.entry_by_name(keys.keys(), b"x").unwrap();
-            assert!(entry.multi());
+            // Two members of each archive define it.
+            assert!(entry.multi() && entry.dup());
             assert_eq!(table.providers[&entry.key()].len(), 2);
             let pick = |referrer: usize| table.pick(entry, referrer).index();
             let strong = |referrer: usize| table.pick_strong(entry, referrer).unwrap().index();
@@ -786,6 +808,8 @@ mod tests {
                 assert_eq!(state, NO_DEF);
                 assert_eq!(any.index(), 0);
                 assert_eq!(real.unwrap().index(), 1);
+                // Each input is an archive of its own.
+                assert!(!table.entry_by_name(keys.keys(), name).unwrap().dup());
             }
             assert!(table.find_name(keys.keys(), b"z").is_none());
         }

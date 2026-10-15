@@ -10,8 +10,11 @@ rustc-hash.workspace = true
 bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
+bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }
+bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 
 [lints]
 workspace = true

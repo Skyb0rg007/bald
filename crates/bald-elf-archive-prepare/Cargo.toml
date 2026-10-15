@@ -20,7 +20,7 @@ bald-link-lto = { path = "../bald-link-lto" }
 bald-lto = { path = "../bald-lto" }
 bald-output-io = { path = "../bald-output-io" }
 bald-resolve-extract = { path = "../bald-resolve-extract" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 

@@ -51,7 +51,15 @@ their own sections below.
   `__clz_tab` there, as libgcc's caller comes only on the group's second
   pass), and within a visit in member order, sweeping the archive again
   until nothing changes and extracting nothing for a name a member the
-  visit extracted defines, as GNU ld walks the archive map. Where both
+  visit extracted defines, as GNU ld walks the archive map. So it does
+  where several members of one archive define a name: the walk extracts
+  the first whose map entry it reaches while the name is undefined (the
+  next after the member whose extraction made it undefined, where there is
+  one) and none once a member of the archive defines it, so two strong
+  definitions collide only where each was reached undefined. A reference
+  an object inside a `--start-group` makes to an archive before it in the
+  group is taken up on the group's next pass, before any archive after
+  the group. Where both
   references take lld's first provider but GNU ld's scan may meet the name
   defined, bald drains in scan order too. A reference extracts its
   member even when a member another reference pulled in later defines the
