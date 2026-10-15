@@ -505,8 +505,13 @@ their own sections below.
   ld and lld do, and `-r`, which makes no such symbols, refuses it (both
   refuse it). Under `--gc-sections` a
   `__start_`/`__stop_` target keeps the sections it bounds (GNU ld and lld
-  refuse the link). An expression reading one (`a=__start_foo+8`, or a
-  script assignment) is not supported yet. An alias of a COMMON is the
+  refuse the link). An expression may read one too, as in GNU ld and lld
+  (`--defsym top=_end+0x1000`, or a script's `n = (__stop_foo -
+  __start_foo) / 8;`): `_end`, `end`, `_edata`, `edata`, `__bss_start`,
+  `_etext`, `etext`, `__ehdr_start`, `__executable_start`, the
+  init/fini/preinit array bounds and `__start_`/`__stop_` of an output
+  section, each worth what the finished image gives the name itself; such a
+  read keeps no section under `--gc-sections`, as in GNU ld. An alias of a COMMON is the
   COMMON's one slot (under `-r`, the one `-d` gives it) and an OBJECT in
   `.symtab` and `.dynsym`, and an alias of a weak definition is GLOBAL,
   under `-r` too (GNU ld and lld). Every alias has size 0 there, as in GNU

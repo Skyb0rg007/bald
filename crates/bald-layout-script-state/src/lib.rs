@@ -139,6 +139,8 @@ pub enum ObjSym {
     Undefined(u64),
     /// A backend symbol relative to a linker-created output section.
     Output(OutputSectionId),
+    /// A name the linker defines at the image's bounds (`_end`, `__start_SEC`).
+    Bound(bald_layout_script_bounds::Bound),
     /// Allocated COMMON, whose block can move during script replay.
     Common {
         sec: OutputSectionId,
@@ -165,6 +167,7 @@ impl ObjSym {
         match *self {
             ObjSym::Abs(v) | ObjSym::Undefined(v) => v,
             ObjSym::Output(sec) => outsecs[sec.index()].addr,
+            ObjSym::Bound(bound) => bound.value(outsecs),
             ObjSym::Sec { sec, off, .. } | ObjSym::Common { sec, off, .. } => {
                 outsecs[sec.index()].addr.wrapping_add(off)
             }
@@ -397,6 +400,8 @@ impl Env for LayoutEnv<'_> {
         if let Some(object) = self.objsyms.get(name.as_bytes()) {
             return match object {
                 ObjSym::Abs(_) => None,
+                ObjSym::Bound(bound) => (bound.section(self.outsecs))
+                    .map(|sec| bald_script_expr::SectionRef::Output(sec.index() as u32)),
                 ObjSym::Undefined(_) => Some(bald_script_expr::SectionRef::Undefined),
                 ObjSym::Sec { sec, .. } | ObjSym::Common { sec, .. } | ObjSym::Output(sec) => {
                     Some(bald_script_expr::SectionRef::Output(sec.index() as u32))

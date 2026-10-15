@@ -1,0 +1,11 @@
+[package]
+name = "bald-layout-script-bounds"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+
+[lints]
+workspace = true

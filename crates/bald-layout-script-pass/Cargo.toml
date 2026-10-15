@@ -14,6 +14,7 @@ bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-order = { path = "../bald-layout-script-order" }
 bald-layout-script-output = { path = "../bald-layout-script-output" }
+bald-layout-script-bounds = { path = "../bald-layout-script-bounds" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-script-walk = { path = "../bald-layout-script-walk" }

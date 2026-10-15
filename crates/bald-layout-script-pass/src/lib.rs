@@ -71,6 +71,27 @@ fn snapshots(outsecs: &[OutputSection]) -> FxHashMap<Vec<u8>, SectionSnapshot> {
         .collect()
 }
 
+/// The names the linker defines at the image's bounds that the script's
+/// expressions read and that neither the script nor an object defines.
+fn linker_bounds(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    base: u64,
+    objsyms: &FxHashMap<Vec<u8>, ObjSym>,
+) -> Vec<(Vec<u8>, ObjSym)> {
+    let assigned = sc.symbols();
+    sc.symbol_refs()
+        .into_iter()
+        .filter(|name| {
+            !objsyms.contains_key(name.as_bytes()) && !assigned.iter().any(|(n, ..)| n == name)
+        })
+        .filter_map(|name| {
+            let bound = bald_layout_script_bounds::bound(name, outsecs, base)?;
+            Some((name.as_bytes().to_vec(), ObjSym::Bound(bound)))
+        })
+        .collect()
+}
+
 fn check_assertions(failures: &[String]) -> Result<()> {
     match failures.first() {
         Some(msg) => Err(bald_error::invalid_invocation(format!(
@@ -116,6 +137,8 @@ pub fn assign(
         load_headers,
     } = inputs;
     let dots = dot_offsets(script_dots);
+    let bounds = linker_bounds(sc, outsecs, base, &objsyms);
+    objsyms.extend(bounds);
     // What the linker appended to a script section after binning (a thunk
     // group past its last contribution): its size beyond what replaying the
     // body where binning did, at zero, gives.
@@ -343,10 +366,11 @@ pub fn symbols(
         })
         .map(|plan| plan.out_sec)
         .collect();
+    let bounds = linker_bounds(inputs.sections, outsecs, inputs.base, inputs.object_symbols);
     let moved_inputs = !replayed_sections.is_empty();
     let mut objects = std::borrow::Cow::Borrowed(inputs.object_symbols);
-    if moved_inputs {
-        objects.to_mut();
+    if moved_inputs || !bounds.is_empty() {
+        objects.to_mut().extend(bounds);
     }
     let mut previous: Option<PassResult> = None;
     let mut placed = snapshots(outsecs);
@@ -396,7 +420,8 @@ pub fn symbols(
                 symbols: (pass.symbols, pass.symbol_sections),
                 replayed: pass.replayed,
                 replayed_sections,
-                objects: moved_inputs.then(|| objects.into_owned()),
+                objects: matches!(objects, std::borrow::Cow::Owned(_))
+                    .then(|| objects.into_owned()),
             });
         }
         if let Some(next) = next {

@@ -993,6 +993,72 @@ fn defsym_aliases_name_linker_made_symbols() {
     }
 }
 
+/// An expression may read the symbols the linker makes as well as alias
+/// them, as in GNU ld and lld: `--defsym top=_end+0x100`, or a script's
+/// `n = (__stop_foo - __start_foo) / 8;`, in an executable, a PIE (where
+/// the value moves with the image) and under a replacing script.
+#[test]
+fn expressions_read_linker_made_symbols() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "m.s",
+        ".text\n.globl _start\n_start: ret\n\
+         .section foo,\"aw\"\n.quad 1\n.quad 2\n.data\n.quad 3\n.bss\n.zero 8\n\
+         .section .init_array,\"aw\",@init_array\n.quad 0\n\
+         .section .data.refs,\"aw\"\n.quad __start_foo, __stop_foo, _end, __ehdr_start\n\
+         .quad _etext, __bss_start, _edata, __executable_start\n\
+         .quad __init_array_start, __init_array_end\n",
+        &[],
+    );
+    let names = [
+        ("a", "__start_foo", 1),
+        ("b", "__stop_foo", 2),
+        ("c", "_end", 3),
+        ("d", "__ehdr_start", 4),
+        ("e", "_etext", 5),
+        ("f", "__bss_start", 6),
+        ("g", "_edata", 7),
+        ("h", "__executable_start", 8),
+        ("i", "__init_array_start", 9),
+        ("j", "__init_array_end", 10),
+    ];
+    let defsyms: Vec<String> = (names.iter())
+        .map(|(name, target, add)| format!("--defsym={name}={target}+{add}"))
+        .collect();
+    for pie in [false, true] {
+        let mut args: Vec<&str> = defsyms.iter().map(String::as_str).collect();
+        if pie {
+            args.push("-pie");
+        }
+        let exe = t.link_ok(&args);
+        let foo = section_table(&exe);
+        let foo = foo.iter().find(|s| s.0 == "foo").expect("foo kept");
+        assert_eq!(sym(&exe, "a"), foo.1 + 1, "pie={pie}");
+        assert_eq!(sym(&exe, "b"), foo.1 + 18, "pie={pie}");
+        for (name, target, add) in names {
+            assert_eq!(
+                sym(&exe, name),
+                sym(&exe, target) + add,
+                "pie={pie}: {name}={target}+{add}"
+            );
+        }
+    }
+    let exe = link_ok(
+        &t,
+        "bounds",
+        "SECTIONS { . = 0x400000; .text : { *(.text) } foo : { *(foo) }\n\
+         n = (__stop_foo - __start_foo) / 8;\n\
+         .data : { *(.data) } .bss : { *(.bss) }\n\
+         top = _end + 0x100; }\n",
+        &[],
+    );
+    assert_eq!(sym(&exe, "n"), 2);
+    assert_eq!(sym(&exe, "top"), sym(&exe, "_end") + 0x100);
+}
+
 /// A MEMORY region may start where an earlier one ends, as in ld and lld.
 #[test]
 fn memory_regions_read_earlier_regions() {

@@ -3254,6 +3254,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-script-bounds"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-layout-merge-types",
+]
+
+[[package]]
 name = "bald-layout-script-flags"
 version = "0.1.0"
 dependencies = [
@@ -3351,6 +3359,7 @@ dependencies = [
  "bald-layout-bin-script",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-bounds",
  "bald-layout-script-order",
  "bald-layout-script-output",
  "bald-layout-script-replay",
@@ -3423,6 +3432,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-bounds",
  "bald-layout-script-types",
  "bald-resolve-types",
  "bald-script-expr",
