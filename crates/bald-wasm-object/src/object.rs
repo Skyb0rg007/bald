@@ -281,4 +281,33 @@ impl<'a> Object<'a> {
             _ => false,
         }
     }
+
+    /// Whether a COMDAT group is currently discarded, judged by its first entry.
+    pub fn comdat_discarded(&self, group: &Comdat<'_>) -> Option<bool> {
+        let &(kind, index) = group.entries.first()?;
+        let index = index as usize;
+        Some(match kind {
+            0 => self.data.get(index)?.discarded,
+            1 => {
+                self.code
+                    .get(index.checked_sub(self.imports.len())?)?
+                    .discarded
+            }
+            2 => {
+                self.defined_globals
+                    .get(index.checked_sub(self.globals.len())?)?
+                    .discarded
+            }
+            3 => *self
+                .discarded_tags
+                .get(index.checked_sub(self.tag_imports.len())?)?,
+            _ => {
+                self.custom
+                    .iter()
+                    .find(|c| c.section == index)?
+                    .chunk
+                    .discarded
+            }
+        })
+    }
 }

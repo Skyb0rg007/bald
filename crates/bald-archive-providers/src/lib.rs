@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use bald_ragged_table::RaggedTable;
-use std::collections::{HashMap, HashSet, hash_map::RandomState};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet, hash_map::RandomState};
 use std::hash::{BuildHasher, Hash};
 
 /// The externally visible symbol state of one archive member.
@@ -274,5 +275,195 @@ impl IdMemberOrder {
 
     pub fn is_selected(&self, index: usize) -> bool {
         self.selected[index]
+    }
+}
+
+/// `IdMemberOrder::select` for a caller whose ID set only gains new IDs and
+/// loses defined ones between selections. Each entry is a provider no later
+/// than its ID's first unselected one; entries for IDs that left the set or
+/// whose provider was selected are retired lazily, so a selection costs only
+/// the entries it retires rather than a scan of every ID.
+#[derive(Default)]
+pub struct IdProviderQueue {
+    heap: BinaryHeap<Reverse<(usize, usize)>>,
+    // Entries left by the last rebuild; retired entries below the top can
+    // otherwise accumulate and slow every push.
+    live: usize,
+    exact: bool,
+}
+
+impl IdProviderQueue {
+    /// Whether every ID added since the last rebuild was pushed, and no member
+    /// was deselected: a deselected member can precede an ID's queued entry.
+    pub fn exact(&self) -> bool {
+        self.exact
+    }
+
+    pub fn invalidate(&mut self) {
+        self.exact = false;
+    }
+
+    pub fn rebuild<'a>(&mut self, order: &IdMemberOrder, ids: impl IntoIterator<Item = &'a usize>) {
+        let mut entries = std::mem::take(&mut self.heap).into_vec();
+        entries.clear();
+        entries.extend(
+            ids.into_iter()
+                .filter_map(|&id| Some(Reverse((order.first_unselected_provider(&id)?, id)))),
+        );
+        self.live = entries.len();
+        self.heap = BinaryHeap::from(entries);
+        self.exact = true;
+    }
+
+    /// Queue an ID newly added to the caller's set.
+    pub fn push(&mut self, order: &IdMemberOrder, id: usize) {
+        if let Some(member) = order.first_unselected_provider(&id) {
+            self.heap.push(Reverse((member, id)));
+        }
+    }
+
+    /// Drop the entries of IDs that left the set and advance those whose
+    /// provider was selected, once they outnumber the entries kept last time.
+    fn compact(&mut self, order: &IdMemberOrder, contains: &impl Fn(usize) -> bool) {
+        if self.heap.len() <= 2 * self.live + 16 {
+            return;
+        }
+        let mut entries = std::mem::take(&mut self.heap).into_vec();
+        entries.retain_mut(|Reverse((member, id))| {
+            if !contains(*id) {
+                return false;
+            }
+            if order.is_selected(*member) {
+                let Some(next) = order.first_unselected_provider(id) else {
+                    return false;
+                };
+                *member = next;
+            }
+            true
+        });
+        self.live = entries.len();
+        self.heap = BinaryHeap::from(entries);
+    }
+
+    /// Select the earliest unselected provider of any ID still in the set.
+    pub fn select(
+        &mut self,
+        order: &mut IdMemberOrder,
+        contains: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        debug_assert!(self.exact, "provider queue needs a rebuild");
+        self.compact(order, &contains);
+        while let Some(Reverse((member, id))) = self.heap.pop() {
+            if contains(id) {
+                let selected = order.select_member(member);
+                // Queue the ID's next provider: the member's definition may
+                // be discarded and leave the ID unresolved.
+                self.push(order, id);
+                if selected {
+                    return Some(member);
+                }
+            }
+        }
+        None
+    }
+
+    /// Up to `limit` of the earliest distinct unselected providers of IDs still
+    /// in the set, in member order, leaving out members `skip` accepts.
+    pub fn earliest(
+        &mut self,
+        order: &IdMemberOrder,
+        contains: impl Fn(usize) -> bool,
+        skip: impl Fn(usize) -> bool,
+        limit: usize,
+    ) -> Vec<usize> {
+        self.compact(order, &contains);
+        let mut members = Vec::new();
+        let mut kept = Vec::new();
+        while members.len() < limit
+            && let Some(Reverse((member, id))) = self.heap.pop()
+        {
+            if !contains(id) {
+                continue;
+            }
+            if order.is_selected(member) {
+                self.push(order, id);
+                continue;
+            }
+            kept.push(Reverse((member, id)));
+            if members.last() != Some(&member) && !skip(member) {
+                members.push(member);
+            }
+        }
+        self.heap.extend(kept);
+        members
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IdMemberOrder, IdProviderQueue};
+    use std::collections::HashSet;
+
+    /// The queue picks what a scan of every needed ID picks while IDs come and
+    /// go, members are forced or returned, and selections leave IDs needed.
+    #[test]
+    fn queue_matches_full_scan() {
+        let mut seed = 0x9e37_79b9_u64;
+        let mut next = move |bound: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % bound
+        };
+        for _ in 0..300 {
+            let ids = 1 + next(40);
+            let members: Vec<Vec<usize>> = (0..1 + next(20))
+                .map(|_| (0..next(6)).map(|_| next(ids)).collect())
+                .collect();
+            let mut scan = IdMemberOrder::new(ids, &members).unwrap();
+            let mut queued = IdMemberOrder::new(ids, &members).unwrap();
+            let mut needed = HashSet::new();
+            let mut queue = IdProviderQueue::default();
+            queue.rebuild(&queued, &needed);
+            for _ in 0..400 {
+                // Removals leave retired entries behind for compaction.
+                match next(40) {
+                    0..=15 => {
+                        let id = next(ids);
+                        if needed.insert(id) {
+                            queue.push(&queued, id);
+                        }
+                    }
+                    16..=27 => _ = needed.remove(&next(ids)),
+                    28..=30 => {
+                        let member = next(members.len());
+                        assert_eq!(scan.select_member(member), queued.select_member(member));
+                    }
+                    31 => {
+                        let member = next(members.len());
+                        scan.deselect(member);
+                        queued.deselect(member);
+                        queue.rebuild(&queued, &needed);
+                    }
+                    32..=35 => {
+                        let limit = 1 + next(3);
+                        let mut expected: Vec<_> = (needed.iter())
+                            .filter_map(|id| scan.first_unselected_provider(id))
+                            .filter(|member| member % 3 != 1)
+                            .collect();
+                        expected.sort_unstable();
+                        expected.dedup();
+                        expected.truncate(limit);
+                        let contains = |id| needed.contains(&id);
+                        let earliest = queue.earliest(&queued, contains, |m| m % 3 == 1, limit);
+                        assert_eq!(earliest, expected);
+                    }
+                    _ => {
+                        let selected = queue.select(&mut queued, |id| needed.contains(&id));
+                        assert_eq!(selected, scan.select(&needed));
+                    }
+                }
+            }
+        }
     }
 }

@@ -141,6 +141,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     // retirement and wrapping keep their full recomputation policy.
     let mut incremental_needed = opts.wrap.is_empty();
     let mut needed = HashSet::new();
+    let mut queue = bald_archive_providers::IdProviderQueue::default();
     let mut referenced_cursor = 0;
     let mut roots_cursor = 0;
     let mut runtime = bald_wasm_archive_lto::Runtime::default();
@@ -168,7 +169,6 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     });
     let mut parsed_members =
         Pending::new(parse_pool.map_or(0, |pool| pool.current_num_threads().saturating_mul(2)));
-    let mut frontier_seen = Vec::new();
     // Members wasm-ld extracts that selection missed, last first, each with
     // the name that extracts it; they are selected before any other.
     let mut unselected: Vec<(usize, usize)> = Vec::new();
@@ -234,6 +234,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                             let id = names.intern_input(s.name);
                             symbol_ids.push(i, load_order::Symbol::new(id, si, true));
                             native.add_definitions([id])?;
+                            needed.remove(&id);
                             id
                         };
                         if let Some(slots) = &mut retained_definitions {
@@ -249,28 +250,44 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
             processed = objects.len();
             preinterned_object = None;
             preinterned_member = None;
-            if incremental_needed {
-                needed.extend(referenced[referenced_cursor..].iter().copied());
-                referenced_cursor = referenced.len();
-                needed.extend(roots[roots_cursor..].iter().map(|n| names.intern(n)));
+            let unresolved = |n: usize, names: &bald_wasm_names::names::Names<'_>| {
+                !native.is_defined(n)
+                    && (shared_definitions.is_empty()
+                        || !shared_definitions.contains_key(names.get(n)))
+            };
+            if incremental_needed && queue.exact() && runtime.needed.is_empty() && !lto.dirty {
+                // Definitions leave the frontier as they are added. Admit only
+                // new references, and select without rescanning the frontier.
+                let fresh: Vec<_> = roots[roots_cursor..]
+                    .iter()
+                    .map(|n| names.intern(n))
+                    .collect();
                 roots_cursor = roots.len();
+                for &id in referenced[referenced_cursor..].iter().chain(&fresh) {
+                    if unresolved(id, &names) && needed.insert(id) {
+                        queue.push(&extraction, id);
+                    }
+                }
+                referenced_cursor = referenced.len();
             } else {
-                needed.clear();
-                needed.extend(referenced.iter().copied());
-                needed.extend(roots.iter().chain(&opts.undefined).map(|n| names.intern(n)));
-                needed.extend(optional_roots.iter().copied());
-            }
-            needed.extend(runtime.needed.iter().copied());
-            lto.extend_needed(&mut names, &mut needed, !incremental_needed)?;
-            if !incremental_needed {
-                wrap::needed(opts, &objects, &active, &lto, &mut names, &mut needed);
-            }
-            if shared_definitions.is_empty() {
-                needed.retain(|n| !native.is_defined(*n));
-            } else {
-                needed.retain(|n| {
-                    !native.is_defined(*n) && !shared_definitions.contains_key(names.get(*n))
-                });
+                if incremental_needed {
+                    needed.extend(referenced[referenced_cursor..].iter().copied());
+                    referenced_cursor = referenced.len();
+                    needed.extend(roots[roots_cursor..].iter().map(|n| names.intern(n)));
+                    roots_cursor = roots.len();
+                } else {
+                    needed.clear();
+                    needed.extend(referenced.iter().copied());
+                    needed.extend(roots.iter().chain(&opts.undefined).map(|n| names.intern(n)));
+                    needed.extend(optional_roots.iter().copied());
+                }
+                needed.extend(runtime.needed.iter().copied());
+                lto.extend_needed(&mut names, &mut needed, !incremental_needed)?;
+                if !incremental_needed {
+                    wrap::needed(opts, &objects, &active, &lto, &mut names, &mut needed);
+                }
+                needed.retain(|&n| unresolved(n, &names));
+                queue.rebuild(&extraction, &needed);
             }
             // Empty stub tables cannot activate dependencies. Do not rescan the
             // unresolved frontier merely to repeat unsuccessful spelling lookups.
@@ -290,8 +307,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         roots.push(name.clone());
                     }
                     let id = names.intern(&name);
-                    if !native.is_defined(id) {
-                        changed |= needed.insert(id);
+                    if !native.is_defined(id) && needed.insert(id) {
+                        queue.push(&extraction, id);
+                        changed = true;
                     }
                 }
                 if !changed {
@@ -308,10 +326,12 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     selected_for[member] = Some(id);
                     Some(member)
                 }
-                None => extraction.select(&needed).inspect(|&member| {
-                    selected_for[member] =
-                        (member_definitions[member].iter().copied()).find(|id| needed.contains(id));
-                }),
+                None => {
+                    (queue.select(&mut extraction, |id| needed.contains(&id))).inspect(|&member| {
+                        selected_for[member] = (member_definitions[member].iter().copied())
+                            .find(|id| needed.contains(id));
+                    })
+                }
             };
             bald_wasm_archive_prefetch::prefetch(bald_wasm_archive_prefetch::Prefetch {
                 pool: parse_pool.map(|pool| &**pool),
@@ -322,7 +342,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 extraction: &extraction,
                 selected_member,
                 parsed_members: &mut parsed_members,
-                frontier_seen: &mut frontier_seen,
+                queue: &mut queue,
             });
             if let Some(index) = selected_member {
                 let member = &mut lazy[index];
@@ -373,6 +393,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         // definitions. Full parsing has now validated the member;
                         // no COMDAT can discard or change its definition set.
                         native.add_definitions(member_definitions[index].iter().copied())?;
+                        member_definitions[index]
+                            .iter()
+                            .for_each(|id| _ = needed.remove(id));
                         preinterned_object = Some(objects.len());
                         preinterned_member = Some(index);
                     }
@@ -432,6 +455,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         *later -= usize::from(*later > input);
                     }
                     extraction.deselect(member);
+                    queue.invalidate();
                 }
                 if !returned.is_empty() {
                     if lto.input_count() == 0 {
@@ -872,7 +896,7 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
             if discard {
                 discarded.insert(group.name);
             }
-            differs |= group_discarded(o, group).is_some_and(|old| old != discard);
+            differs |= o.comdat_discarded(group).is_some_and(|old| old != discard);
         }
         if differs {
             changed.push((index, discarded));
@@ -886,41 +910,6 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         );
     }
     Some(order.list)
-}
-
-/// Whether a COMDAT group is currently discarded, judged by its first entry.
-fn group_discarded(
-    object: &Object<'_>,
-    group: &bald_wasm_object::object::Comdat<'_>,
-) -> Option<bool> {
-    let &(kind, index) = group.entries.first()?;
-    let index = index as usize;
-    Some(match kind {
-        0 => object.data.get(index)?.discarded,
-        1 => {
-            object
-                .code
-                .get(index.checked_sub(object.imports.len())?)?
-                .discarded
-        }
-        2 => {
-            object
-                .defined_globals
-                .get(index.checked_sub(object.globals.len())?)?
-                .discarded
-        }
-        3 => *object
-            .discarded_tags
-            .get(index.checked_sub(object.tag_imports.len())?)?,
-        _ => {
-            object
-                .custom
-                .iter()
-                .find(|c| c.section == index)?
-                .chunk
-                .discarded
-        }
-    })
 }
 
 /// Move the recorded definitions to the new object indices. When a name was

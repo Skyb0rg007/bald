@@ -14,7 +14,7 @@ pub struct Prefetch<'view, 'scope, 'a> {
     pub extraction: &'view bald_archive_providers::IdMemberOrder,
     pub selected_member: Option<usize>,
     pub parsed_members: &'view mut Pending<Result<Object<'a>>>,
-    pub frontier_seen: &'view mut Vec<bool>,
+    pub queue: &'view mut bald_archive_providers::IdProviderQueue,
 }
 pub fn prefetch<'scope, 'a: 'scope>(input: Prefetch<'_, 'scope, 'a>) {
     let Prefetch {
@@ -26,7 +26,7 @@ pub fn prefetch<'scope, 'a: 'scope>(input: Prefetch<'_, 'scope, 'a>) {
         extraction,
         selected_member,
         parsed_members,
-        frontier_seen,
+        queue,
     } = input;
     if let Some(pool) = parse_pool.filter(|pool| {
         parsed_members.available() > 1
@@ -35,31 +35,23 @@ pub fn prefetch<'scope, 'a: 'scope>(input: Prefetch<'_, 'scope, 'a>) {
                     || parsed_members.len() <= pool.current_num_threads()
             })
     }) {
-        // Several unresolved names can point to the same member. Reject
-        // duplicate IDs before the parsed-result lookup and ordering work.
-        frontier_seen.resize(lazy.len(), false);
-        frontier_seen.fill(false);
-        let mut frontier = Vec::with_capacity((needed.len() + 1).min(lazy.len()));
-        for index in needed
-            .iter()
-            .filter_map(|id| extraction.first_unselected_provider(id))
-            .chain(selected_member)
-        {
-            if !std::mem::replace(&mut frontier_seen[index], true)
-                && !parsed_members.contains_key(&index)
-            {
-                frontier.push(index);
-            }
-        }
         let limit = parsed_members
             .available()
             .min(pool.current_num_threads().saturating_mul(2));
-        if frontier.len() > limit {
-            frontier.select_nth_unstable(limit);
+        // The earliest unparsed members unresolved names would select, in
+        // input order, without visiting every unresolved name.
+        let mut frontier = queue.earliest(
+            extraction,
+            |id| needed.contains(&id),
+            |index| parsed_members.contains_key(&index),
+            limit,
+        );
+        if let Some(index) = selected_member.filter(|index| !parsed_members.contains_key(index))
+            && let Err(at) = frontier.binary_search(&index)
+        {
+            frontier.insert(at, index);
             frontier.truncate(limit);
         }
-        // Preserve the same earliest member batch and its input ordering.
-        frontier.sort_unstable();
         let bytes: usize = frontier.iter().map(|&i| lazy[i].bytes.len()).sum();
         if frontier.len() > 1 && bytes >= PARSE_MIN_BYTES {
             // Run larger members first within this bounded frontier.
