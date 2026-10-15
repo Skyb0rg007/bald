@@ -78,10 +78,11 @@ pub fn plan(
     let mut warnings = Vec::new();
     let directives = requests.len().saturating_sub(opts.requests.len());
     let mut dropped = Vec::new();
-    let mut requests = merge_requests(requests, directives, &mut warnings, &mut dropped)?;
-    if !opts.stdcall.msvc {
-        dropped.clear();
-    }
+    let mut requests = if opts.stdcall.msvc {
+        merge_requests(requests, directives, &mut warnings, &mut dropped)?
+    } else {
+        merge_gnu_requests(requests, directives)
+    };
     if opts.all_symbols {
         add_all_symbols(
             &mut requests,
@@ -184,6 +185,40 @@ fn merge_requests(
         .into_iter()
         .map(|(name, (request, _))| (name, request))
         .collect())
+}
+
+/// Merge the requests that name one export as GNU ld does: its export
+/// list (deffilep.y def_file_add_export) holds one entry per name, target
+/// and ordinal, the first added of identical ones, and the `.def` file's
+/// come before the `.drectve` ones. Sorted by those three, each name's
+/// entries then merge into its first (pe-dll.c): the first target, the
+/// last explicit ordinal, and every flag.
+fn merge_gnu_requests(
+    requests: Vec<ExportRequest>,
+    directives: usize,
+) -> FxHashMap<String, ExportRequest> {
+    let mut requests: Vec<(usize, ExportRequest)> = requests.into_iter().enumerate().collect();
+    // The `.def` file's and command line's first, each in its order.
+    requests.sort_by_key(|&(index, _)| (index < directives, index));
+    let mut entries: std::collections::BTreeMap<(String, String, i32), ExportRequest> =
+        std::collections::BTreeMap::new();
+    for (_, request) in requests {
+        let ordinal = request.ordinal.map_or(-1, i32::from);
+        let key = (request.name.clone(), request.target.clone(), ordinal);
+        entries.entry(key).or_insert(request);
+    }
+    let mut merged: FxHashMap<String, ExportRequest> = FxHashMap::default();
+    for (_, request) in entries {
+        let Some(first) = merged.get_mut(&request.name) else {
+            merged.insert(request.name.clone(), request);
+            continue;
+        };
+        first.ordinal = request.ordinal.or(first.ordinal);
+        first.noname |= request.noname;
+        first.data |= request.data;
+        first.private |= request.private;
+    }
+    merged
 }
 
 /// A request in `/EXPORT:` syntax, for diagnostics.

@@ -1860,3 +1860,52 @@ fn gnu_style_implicit_ordinals_fill_from_the_table_base() {
         assert_eq!(bald, reference, "{definition:?}");
     }
 }
+
+/// GNU ld keeps one export per name, target and ordinal, the first of
+/// identical ones, and merges each name's into the one whose target sorts
+/// first, with the last explicit ordinal and every flag.
+#[test]
+fn gnu_style_duplicate_exports_merge_as_gnu_ld_merges_them() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let definition = "EXPORTS\n f1 @3\n f1 @4 NONAME\n f2\n f2 DATA\n f3=f2\n f3=f1\n";
+    let Some(_) = definition_exports(&t, "gnu_duplicates", definition, true) else {
+        eprintln!("skipping: x86_64-w64-mingw32-ld unavailable");
+        return;
+    };
+    // Each export's name, ordinal and RVA.
+    let table = |image: &Path| -> Vec<String> {
+        let exports = readobj(&["--coff-exports"], image);
+        let lines: Vec<&str> = (exports.lines().map(str::trim))
+            .filter(|line| {
+                ["Ordinal:", "Name:", "RVA:"]
+                    .iter()
+                    .any(|p| line.starts_with(p))
+            })
+            .collect();
+        lines.chunks(3).map(|row| row.join(" ")).collect()
+    };
+    let bald = table(&t.path("gnu_duplicates_bald.dll"));
+    let ld = table(&t.path("gnu_duplicates_ld.dll"));
+    assert_eq!(bald, ld);
+    // f1 merged into one export at 4 without a name; f3 is f1.
+    assert!(
+        ld.iter()
+            .any(|row| row.starts_with("Ordinal: 4 Name: RVA:")),
+        "{ld:?}"
+    );
+    let rva = |name: &str| {
+        let row = ld
+            .iter()
+            .find(|row| row.contains(&format!("Name: {name} ")))
+            .unwrap();
+        row.rsplit(' ').next().unwrap().to_owned()
+    };
+    assert!(
+        ld.iter()
+            .any(|row| row.starts_with("Ordinal: 4") && row.ends_with(&rva("f3")))
+    );
+}

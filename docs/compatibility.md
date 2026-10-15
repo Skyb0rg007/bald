@@ -1564,23 +1564,27 @@ ones, from COFF objects, import libraries and static archives.
   import library is laid out
   like `llvm-lib`'s: both linker members, a `//` long-name table for DLL
   names past 15 bytes, and no bare-name index entry for `DATA` imports.
-- A name exported more than once resolves as in lld-link 23, in both
-  drivers (lld's MinGW driver does the same; GNU ld merges the flags
-  instead). A later request for another target, or an identical one, is
-  ignored; a command-line or `.def` request of the same target replaces a
-  `.drectve` one silently; any other conflicting request, including a second
-  directive, is ignored with a warning, so the first specification wins, as
-  link.exe documents for LNK4197. lld-link 22 and older let the last
-  directive win instead. Flags and ordinals never merge, and an ordinal requested twice is
-  an error even for one name. An lld-link-style link still requires an
-  ignored request's other target to be defined, as lld-link takes every
-  export's target as a reference before it merges them; a GNU-style link
-  does not, as GNU ld does not. bald reads every directive first, so a
-  member's directive keeps its target against a command-line export of the
-  same name, as lld-link does for a member loaded by an object's reference,
-  `/INCLUDE` or as a plain object. lld-link alone takes the command line's
-  target when that export is the only thing pulling the member in, as it
-  reads such a member's directives after the command line's exports.
+- A name exported more than once resolves as in lld-link 23 under the
+  lld-link driver. A later request for another target, or an identical
+  one, is ignored; a command-line or `.def` request of the same target
+  replaces a `.drectve` one silently; any other conflicting request,
+  including a second directive, is ignored with a warning, so the first
+  specification wins, as link.exe documents for LNK4197. lld-link 22 and
+  older let the last directive win instead. Flags and ordinals never
+  merge, and an ordinal requested twice is an error even for one name. An
+  ignored request's other target must still be defined, as lld-link takes
+  every export's target as a reference before it merges them. bald reads
+  every directive first, so a member's directive keeps its target against
+  a command-line export of the same name, as lld-link does for a member
+  loaded by an object's reference, `/INCLUDE` or as a plain object.
+  lld-link alone takes the command line's target when that export is the
+  only thing pulling the member in, as it reads such a member's directives
+  after the command line's exports. GNU-style links merge as GNU ld does
+  (lld's MinGW driver keeps lld-link's rules): one entry per name, target
+  and ordinal, the `.def` file's first and the first of identical ones
+  kept whole; each name's entries then merge, silently, into the one whose
+  target sorts first, taking the last explicit ordinal in that order and
+  every flag.
 - Module-definition `EXPORTS` read as a token stream, as lld-link and GNU
   ld read them: an export may span lines and a line may hold several. The
   attributes `DATA`, `NONAME` and `PRIVATE` are keywords only in upper case
