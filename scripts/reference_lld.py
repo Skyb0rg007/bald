@@ -48,7 +48,9 @@ def reference_lld_dir():
         lld = rust_lld()
         stat = lld.stat()
         key = hashlib.sha256(f'{lld}\0{stat.st_size}\0{stat.st_mtime_ns}'.encode()).hexdigest()[:16]
-        target = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target'))
+        # Absolute, as cargo resolves a relative CARGO_TARGET_DIR against the
+        # caller's directory: harnesses run the flavors with other cwds.
+        target = Path(os.path.abspath(os.environ.get('CARGO_TARGET_DIR') or ROOT / 'target'))
         directory = target / 'reference-lld' / key
         if not directory.is_dir():
             directory.parent.mkdir(parents=True, exist_ok=True)
