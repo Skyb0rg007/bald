@@ -318,6 +318,78 @@ fn locally_defined_imports_become_pointers_like_lld() {
     assert!(error.contains("undefined symbol `__imp_foo`"), "{error}");
 }
 
+/// lld-link 23 makes a local import of `__imp_x` through an alias of `x`
+/// only while `x` is in its symbol table, and its LNK4217 warning names
+/// the alias's target and a common's object.
+#[test]
+fn local_imports_through_aliases_and_commons_match_lld() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let alias =
+        "  .globl y\ny: ret\n  .section .drectve,\"yn\"\n  .ascii \" /alternatename:x=y\"\n";
+    for (name, body, expected) in [
+        ("unreferenced", alias, Err("x")),
+        (
+            "referenced",
+            &format!("  call x\n{alias}")[..],
+            Ok("y (defined in"),
+        ),
+        (
+            "weak",
+            "  .globl y\ny: ret\n  .weak x\n  .set x, y\n",
+            Ok("y (defined in"),
+        ),
+        ("common", "  .comm x,8,3\n", Ok("x (defined in")),
+    ] {
+        let source = t.path(&format!("local_{name}.s"));
+        std::fs::write(
+            &source,
+            format!("  .text\n  .globl f\nf: movq __imp_x(%rip), %rax\n{body}"),
+        )
+        .unwrap();
+        let object = t.path(&format!("local_{name}.obj"));
+        run(Command::new("llvm-mc")
+            .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
+            .arg(&object)
+            .arg(&source));
+        for (tag, mut linker) in [
+            ("bald", bald_as_lld_link(t.dir.path())),
+            ("lld", reference_lld(Flavor::LldLink)),
+        ] {
+            let out = t.path(&format!("local_{name}_{tag}.dll"));
+            let linked = linker
+                .args(["/dll", "/noentry", "/nodefaultlib", "/include:f"])
+                .arg(format!("/out:{}", out.display()))
+                .arg(&object)
+                .output()
+                .unwrap();
+            let error = stderr(&linked);
+            match expected {
+                Err(undefined) => assert!(
+                    !linked.status.success()
+                        && error.contains("undefined symbol")
+                        && error.contains(undefined),
+                    "{name} {tag}: {error}"
+                ),
+                Ok(warning) => {
+                    let expected = format!(
+                        "{}: locally defined symbol imported: {warning} {}) [LNK4217]",
+                        object.display(),
+                        object.display()
+                    );
+                    assert!(
+                        linked.status.success() && error.contains(&expected),
+                        "{name} {tag}: {error}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// COFF uses a synthetic first relocation to extend the 16-bit section count.
 /// It is metadata rather than a real relocation and malformed counts must fail
 /// during parsing instead of truncating, over-allocating, or indexing past EOF.
