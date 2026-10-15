@@ -9,6 +9,10 @@ pub struct ScanOrder {
     /// A member's references find its own archive's members first, wherever
     /// they sit in it: GNU ld rescans an archive until it extracts nothing.
     start: Vec<u32>,
+    /// Choose as lld does instead: every provider in command-line order,
+    /// none passed for good, as an archive's lazy symbols stay in lld's
+    /// symbol table.
+    lld: bool,
 }
 
 impl ScanOrder {
@@ -40,14 +44,24 @@ impl ScanOrder {
             }
             previous = archive;
         }
-        Self { rank, start }
+        Self {
+            rank,
+            start,
+            lld: false,
+        }
+    }
+
+    /// Choose providers as lld does (the ld.lld driver): the first on the
+    /// command line.
+    pub fn choose_as_lld(&mut self) {
+        self.lld = true;
     }
 
     /// Whether GNU ld has passed `provider`'s archive for good when it reads
     /// `referrer`, so that only lld would extract it for that reference.
     #[inline]
     pub fn backward(&self, provider: usize, referrer: usize) -> bool {
-        self.rank[provider] < self.rank[referrer]
+        !self.lld && self.rank[provider] < self.rank[referrer]
     }
 
     /// Where `input` comes in GNU ld's scan for a reference from `referrer`:
@@ -57,7 +71,9 @@ impl ScanOrder {
     #[inline]
     pub fn key(&self, input: usize, referrer: usize) -> (u8, usize) {
         let (rank, from) = (self.rank[input], self.rank[referrer]);
-        let class = if rank == from {
+        let class = if self.lld {
+            0
+        } else if rank == from {
             if input >= referrer || self.start[input] == self.start[referrer] {
                 0
             } else {
@@ -171,6 +187,7 @@ mod tests {
         let order = ScanOrder {
             rank: vec![2, 4, 4, 4, 4],
             start: vec![0, 1, 1, 3, 3],
+            lld: false,
         };
         let object = order.read(0);
         let first = order.next_visit(1, object);
@@ -189,6 +206,7 @@ mod tests {
         let order = ScanOrder {
             rank: vec![2, 4, 4, 4],
             start: vec![0, 1, 1, 1],
+            lld: false,
         };
         let visit = order.next_visit(2, order.read(0));
         assert_eq!(order.next_sweep(3, (visit, 0), 2), (visit, 0));

@@ -210,6 +210,11 @@ impl LazyTable {
         &self.order
     }
 
+    /// Pick providers as lld does: the first on the command line.
+    pub fn choose_as_lld(&mut self) {
+        self.order.choose_as_lld();
+    }
+
     /// Clear every definition state, for extraction to start over.
     pub fn reset_states(&self) {
         self.shards.par_iter().for_each(|shard| {

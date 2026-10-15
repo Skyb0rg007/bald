@@ -11,6 +11,7 @@ use bald_test_support_dynamic::driver::{
 };
 use bald_test_support_elf::elf_debug::readelf_dynamic;
 use bald_test_support_elf::elf_fixtures::START_EXIT_STATIC_VALUE;
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -3515,4 +3516,57 @@ fn group_reference_after_its_provider_takes_it_on_the_next_pass() {
             (&["a1.a", "o7.o", "a2.a"], Some(21)),
         ],
     );
+}
+
+/// Run as ld.lld, bald takes lld's provider among several archives that
+/// define a name: the first on the command line, which lld's symbol table
+/// keeps lazy, rather than the one GNU ld's scan reaches first.
+#[test]
+fn ld_lld_extracts_the_first_provider_on_the_command_line() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let foo = |value: u8| format!(".text\n.globl foo\nfoo:\n mov ${value}, %eax\n ret\n");
+    let first = t.obj("f1.s", &foo(1), &[]);
+    t.archive("lib1.a", &[&first], "rcs");
+    let caller = t.obj("g.s", ".text\n.globl g\ng:\n jmp foo\n", &[]);
+    t.archive("lib2.a", &[&caller], "rcs");
+    let last = t.obj("f3.s", &foo(3), &[]);
+    t.archive("lib3.a", &[&last], "rcs");
+    t.obj(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call g\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let bald_lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    let inputs = ["main.o", "lib1.a", "lib2.a", "lib3.a"];
+    let link = |linker: &Path, args: &[&str]| {
+        let exe = t.path("out");
+        output_ok(
+            Command::new(linker)
+                .current_dir(t.path(""))
+                .args(["-static", "-o"])
+                .arg(&exe)
+                .args(args),
+            "link",
+        );
+        run(&exe).status.code()
+    };
+    let grouped = [
+        "main.o",
+        "--start-group",
+        "lib3.a",
+        "lib2.a",
+        "lib1.a",
+        "--end-group",
+    ];
+    for linker in [reference_lld_path(Flavor::LdLld), bald_lld] {
+        assert_eq!(link(&linker, &inputs), Some(1), "{}", linker.display());
+        assert_eq!(link(&linker, &grouped), Some(3), "{}", linker.display());
+    }
+    // GNU ld has passed lib1.a when lib2.a's member calls foo.
+    assert_eq!(link(&bald_executable(), &inputs), Some(3));
 }

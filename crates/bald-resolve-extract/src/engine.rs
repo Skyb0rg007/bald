@@ -50,11 +50,15 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         undefined,
         wrap,
         lto,
+        ld_lld,
     } = roots;
     let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let lazy_metadata = collect_lazy_metadata(files, pre);
-    let lazy = build_lazy_table(name_hash_keys, files, &lazy_metadata);
+    let mut lazy = build_lazy_table(name_hash_keys, files, &lazy_metadata);
+    if ld_lld {
+        lazy.choose_as_lld();
+    }
     let link = Link {
         storage,
         files,
@@ -70,7 +74,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let recorded = why.as_ref().map_or(0, |records| records.len());
     let mut chosen = Chosen::default();
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
-    if !chosen.contested() {
+    // lld extracts in its own order, whatever GNU ld's scan would.
+    if ld_lld || !chosen.contested() {
         return Ok(selected);
     }
     // A name more than one archive provides may have taken another

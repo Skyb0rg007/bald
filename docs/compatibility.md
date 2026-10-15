@@ -34,7 +34,9 @@ their own sections below.
   `--as-needed` library becomes needed for it, as in GNU ld. Only where
   nothing does, and GNU ld would report the symbol undefined, does bald
   take lld's choice instead, the first provider on the command line
-  (`--warn-backrefs` reports these). Once one reference to the symbol has
+  (`--warn-backrefs` reports these). Run as `ld.lld`, bald takes lld's
+  choice throughout, as lld 23 does: the first provider on the command
+  line, with no GNU ld scan order. Once one reference to the symbol has
   extracted its provider, others that would take another archive's
   provider extract nothing, as GNU ld
   extracts one such provider and the symbol is defined from then on (by a
