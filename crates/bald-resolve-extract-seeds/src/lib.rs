@@ -12,7 +12,7 @@ use bald_elf_abi::Sym;
 use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
-use bald_resolve_extract_drain::{COMMON_DEF, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
+use bald_resolve_extract_queue::{COMMON_DEF, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 
 use bald_resolve_extract_demand::DemandScan;

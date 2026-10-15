@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use bald_input_name::NameHashKeys;
-use bald_resolve_extract_drain::QueueEntry;
+use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_scan_order::ScanOrder;
 use rustc_hash::{FxHashMap, FxHashSet};

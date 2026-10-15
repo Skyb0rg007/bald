@@ -7778,6 +7778,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-resolve-extract-demand",
  "bald-resolve-extract-drain",
+ "bald-resolve-extract-queue",
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
@@ -7811,11 +7812,23 @@ dependencies = [
  "bald-input-name",
  "bald-input-types",
  "bald-parallel-write",
+ "bald-resolve-extract-queue",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
  "bald-resolve-types",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-extract-queue"
+version = "0.1.0"
+dependencies = [
+ "bald-input-types",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
+ "bald-resolve-scan-order",
  "rustc-hash",
 ]
 
@@ -7830,6 +7843,7 @@ dependencies = [
  "bald-input-types",
  "bald-resolve-extract-demand",
  "bald-resolve-extract-drain",
+ "bald-resolve-extract-queue",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",

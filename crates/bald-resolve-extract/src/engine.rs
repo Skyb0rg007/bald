@@ -16,7 +16,8 @@ use crate::{LtoObjects, Roots};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
 
-use bald_resolve_extract_drain::{Cause, Chosen, DrainState, NO_DEF, QueueEntry, REAL_DEF};
+use bald_resolve_extract_drain::DrainState;
+use bald_resolve_extract_queue::{Cause, Chosen, NO_DEF, QueueEntry, REAL_DEF};
 
 struct Worklist<'link, 'table> {
     lazy: &'table LazyTable,
