@@ -1249,6 +1249,40 @@ console.log(JSON.stringify([first.get(),second.get()]));''', out).stdout),
             self.assertEqual(flags[('env','missing_data')]&0x11,0x11)
             self.assertEqual(flags[('env','missing_function')]&0x11,0x11)
 
+    def test_shared_strong_reference_drops_weak_import_info(self):
+        # As in wasm-ld, a strong reference in any input makes a missing
+        # symbol strong, so dylink.0 marks no import of it weak, whichever
+        # input's reference comes first.
+        weak=self.obj('weak_info_weak','__attribute__((weak)) extern int f(void); __attribute__((weak)) extern int d;'
+            'int w(void){return (f?f():0)+(&d?d:0);}','-fPIC')
+        strong=self.obj('weak_info_strong','extern int f(void); extern int d; int s(void){return f()+d;}','-fPIC')
+        def weak_imports(path):
+            for kind, payload in wasm_sections(path.read_bytes()):
+                if kind != 0:
+                    continue
+                size, pos = read_leb(payload, 0)
+                if payload[pos:pos+size] != b'dylink.0':
+                    continue
+                pos += size; names = set()
+                while pos < len(payload):
+                    sub = payload[pos]; size, pos = read_leb(payload, pos+1); end = pos+size
+                    if sub == 4:
+                        count, pos = read_leb(payload, pos)
+                        for _ in range(count):
+                            fields = []
+                            for _ in range(2):
+                                length, pos = read_leb(payload, pos)
+                                fields.append(payload[pos:pos+length].decode()); pos += length
+                            flags, pos = read_leb(payload, pos)
+                            if flags & 1: names.add(tuple(fields))
+                    pos = end
+                return names
+        for inputs in ([weak, strong], [strong, weak], [weak]):
+            results = {linker: weak_imports(self.link(inputs, '--shared', IMPORT_DYNAMIC, '--export=w', '--export=s', linker=linker))
+                       for linker in (BINARY, LLD)}
+            self.assertEqual(results[BINARY], results[LLD], inputs)
+            self.assertEqual(bool(results[BINARY]), len(inputs) == 1, inputs)
+
     def test_shared_library_memory64(self):
         obj=self.obj('wide_side', 'extern int external; static int value=32; int *p=&value; int result(void){return *p+external;}',
             '--target=wasm64','-fPIC','-fvisibility=default')

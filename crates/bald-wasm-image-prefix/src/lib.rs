@@ -161,11 +161,27 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
             blob(&mut p, &info);
         }
         let mut weak = BTreeSet::new();
+        // As in wasm-ld, one strong reference in any input makes a missing
+        // symbol strong, whichever reference represents it. Built on first
+        // use: most links import nothing weakly.
+        let strong_names = std::cell::OnceCell::new();
+        let strongly_referenced = |symbol: &str| {
+            strong_names
+                .get_or_init(|| {
+                    (objects.iter().zip(active))
+                        .filter(|(_, active)| **active)
+                        .flat_map(|(o, _)| &o.symbols)
+                        .filter(|s| s.undefined() && !s.weak() && !s.local())
+                        .map(|s| s.name)
+                        .collect::<std::collections::HashSet<_>>()
+                })
+                .contains(symbol)
+        };
         // A function imported only through GOT.func has no symbol of its
         // own in the output but, as in wasm-ld, still gets its import info.
         for r in symbols.iter().chain(dynamic_got.keys()) {
             let sym = &objects[r.0].symbols[r.1];
-            if !sym.weak() || !sym.undefined() {
+            if !sym.weak() || !sym.undefined() || strongly_referenced(sym.name) {
                 continue;
             }
             // A non-PIC link stubs weak undefined functions instead.
