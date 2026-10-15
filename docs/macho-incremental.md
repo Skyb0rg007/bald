@@ -90,7 +90,9 @@ By name bytes, since name IDs are per link:
 2. Parse and split the changed objects; resolve their names against the
    recorded globals and import slots. A name found in neither is looked
    up in the image's dylibs, as the full link orders them: the first that
-   exports it as its own, else the first that re-exports it. A call or
+   exports it as its own, else the first that re-exports it. A name from
+   a public library a dylib re-exports, which the image does not load,
+   falls back: a full link gives that library a load command. A call or
    GOT load to an import without the entry it needs takes one from the
    table's reserve, and the stub is written there. New thread-local or
    Objective-C stub imports, new personalities, archive selection changes

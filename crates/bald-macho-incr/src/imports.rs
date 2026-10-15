@@ -1,6 +1,7 @@
 //! Find the dylib a new import comes from, as the full link would: the
 //! first loaded dylib exporting it as its own, else the first re-exporting
-//! it, by the image's own load commands.
+//! it, by the image's own load commands. One from a public library that is
+//! re-exported but not loaded needs a full link, which loads it.
 
 use bald_input_load::InputContext;
 use bald_macho_incr_image::image::OutputImage;
@@ -8,8 +9,9 @@ use bald_macho_incr_tables::relocate::Fixup;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
 
-/// A dylib's own exports, and those it re-exports.
-type Exports = (FxHashSet<Vec<u8>>, FxHashSet<Vec<u8>>);
+/// A dylib's own exports, those of the public libraries it re-exports
+/// (which a full link links directly), and those of the others.
+type Exports = (FxHashSet<Vec<u8>>, FxHashSet<Vec<u8>>, FxHashSet<Vec<u8>>);
 
 /// New bytes by file offset, and fixups by address.
 type Contents = (Vec<(u64, Vec<u8>)>, Vec<(u64, Fixup)>);
@@ -49,20 +51,53 @@ fn exports(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) 
     };
     let dylib = parse(install)?;
     let own_count = dylib.own_exports.min(dylib.exports.len());
-    let own: FxHashSet<Vec<u8>> = dylib.exports[..own_count].iter().cloned().collect();
+    let mut public = FxHashSet::default();
+    // An inlined public library the stub re-exports is its own dylib.
+    let mut inlined = vec![false; own_count];
+    for library in &dylib.inlined {
+        if library.reexported
+            && !library.allowable_clients
+            && bald_macho_driver_dylibs::is_public_location(&library.install_name)
+        {
+            for index in library.exports.clone().filter(|&index| index < own_count) {
+                inlined[index] = true;
+                public.insert(dylib.exports[index].clone());
+            }
+        }
+    }
+    let own: FxHashSet<Vec<u8>> = (dylib.exports[..own_count].iter().zip(&inlined))
+        .filter(|(_, inlined)| !**inlined)
+        .map(|(name, _)| name.clone())
+        .collect();
     let mut reexported: FxHashSet<Vec<u8>> = dylib.exports[own_count..].iter().cloned().collect();
-    let mut queue = dylib.reexported;
+    // Each re-exported library, and whether a public one re-exports it.
+    let mut queue: Vec<(String, bool)> = (dylib.reexported.into_iter())
+        .map(|name| (name, false))
+        .collect();
     let mut seen = FxHashSet::default();
-    while let Some(name) = queue.pop() {
+    while let Some((name, under_public)) = queue.pop() {
         if seen.len() >= 64 || !seen.insert(name.clone()) {
             continue;
         }
         if let Some(nested) = parse(&name) {
-            reexported.extend(nested.exports);
-            queue.extend(nested.reexported);
+            let public_here = under_public
+                || (bald_macho_driver_dylibs::is_public_location(&name)
+                    && nested.install_name == name);
+            let into = if public_here {
+                &mut public
+            } else {
+                &mut reexported
+            };
+            into.extend(nested.exports);
+            queue.extend(
+                nested
+                    .reexported
+                    .into_iter()
+                    .map(|name| (name, public_here)),
+            );
         }
     }
-    Some((own, reexported))
+    Some((own, public, reexported))
 }
 
 /// Each of `names` with the ordinal of the dylib it binds to.
@@ -80,12 +115,20 @@ pub fn resolve(
     let mut found = FxHashMap::default();
     for name in names {
         let bytes = name.as_bytes();
-        let ordinal = (libraries.iter().position(|(own, _)| own.contains(bytes)))
-            .or_else(|| {
-                libraries
-                    .iter()
-                    .position(|(_, reexported)| reexported.contains(bytes))
-            })
+        let ordinal = libraries.iter().position(|(own, ..)| own.contains(bytes));
+        // A full link would load that library itself, for its own ordinal.
+        if ordinal.is_none()
+            && libraries
+                .iter()
+                .any(|(_, public, _)| public.contains(bytes))
+        {
+            return Err(format!(
+                "{name} comes from a public library a linked dylib re-exports, which a full \
+                 link loads directly"
+            ));
+        }
+        let ordinal = ordinal
+            .or_else(|| (libraries.iter()).position(|(.., reexported)| reexported.contains(bytes)))
             .ok_or_else(|| format!("no linked dylib exports {name}"))?;
         found.insert(name.clone(), ordinal as i64 + 1);
     }

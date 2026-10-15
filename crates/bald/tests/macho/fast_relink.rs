@@ -4,6 +4,7 @@
 //! to the same file name (the ad-hoc signature names the file): a patch
 //! must leave exactly the bytes a full link writes.
 
+use bald_test_support_macho::image::{c_str, le32, load_commands};
 use bald_test_support_macho::macho::{
     Md, Sdk, assert_success, can_execute_macho, exports_text, have_tools, nm_with, objdump, run,
 };
@@ -2571,4 +2572,91 @@ fn coarse_times_prove_the_output_by_the_digest_it_was_written_with() {
     flip_middle_byte();
     let stats = p.relink(&[&main, &scale_o, &offset_o], "126\n");
     assert_eq!(verdict(&stats), "full", "edited after a patch:\n{stats}");
+}
+
+/// An incremental relink whose new import a full link would bind to a
+/// public library some dylib re-exports, which the image does not load yet,
+/// links in full, so the library gets its own load command as in a full
+/// link; a new import from a private re-exported library still patches.
+#[test]
+fn incremental_imports_from_public_reexports_link_in_full() {
+    let Some(p) = Project::new() else { return };
+    let sdk = p.t.path("umbrella-sdk");
+    std::fs::create_dir_all(sdk.join("usr/lib")).unwrap();
+    let tbd = |install: &str, symbols: &str| {
+        format!(
+            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
+             install-name: '{install}'\nexports:\n  - targets: [ arm64-macos ]\n\
+             \x20   symbols: [ {symbols} ]\n"
+        )
+    };
+    for name in ["libSystem.tbd", "libSystem.B.tbd"] {
+        let system = tbd("/usr/lib/libSystem.B.dylib", "dyld_stub_binder, _printf") + "...\n";
+        std::fs::write(sdk.join("usr/lib").join(name), system).unwrap();
+    }
+    let umbrella = tbd("/usr/lib/libUmb.dylib", "_umb").replace(
+        "exports:",
+        "reexported-libraries:\n  - targets: [ arm64-macos ]\n\
+         \x20   libraries: [ '/usr/lib/libPub.dylib', '/usr/local/lib/libPriv.dylib' ]\nexports:",
+    );
+    std::fs::write(
+        sdk.join("usr/lib/libUmb.tbd"),
+        umbrella
+            + &tbd("/usr/lib/libPub.dylib", "_pub")
+            + &tbd("/usr/local/lib/libPriv.dylib", "_priv")
+            + "...\n",
+    )
+    .unwrap();
+    let extra = ["-syslibroot", sdk.to_str().unwrap(), "-lUmb"];
+    let main = p.object(
+        "main.c",
+        "int scale(int);\nint main(int argc, char **argv) { return scale(argc); }\n",
+    );
+    let link = |calls: &str| {
+        p.settle();
+        let declared: String = calls
+            .split('+')
+            .map(|call| format!("int {call}(void);\n"))
+            .collect();
+        let body: String = calls
+            .split('+')
+            .map(|call| format!(" + {call}()"))
+            .collect();
+        let scale = p.object(
+            "scale.c",
+            &format!("{declared}int scale(int x) {{ return x * 3{body}; }}\n"),
+        );
+        let (out, stats) = link_incremental_with(&p, &[&main, &scale], false, &extra);
+        let image = std::fs::read(out).unwrap();
+        let loads: Vec<String> = (load_commands(&image).into_iter())
+            .filter(|command| command.cmd == 0xc)
+            .map(|command| {
+                c_str(
+                    &image,
+                    command.offset + le32(&image, command.offset + 8) as usize,
+                )
+            })
+            .collect();
+        (patched(&stats), loads, stats)
+    };
+    let (_, loads, _) = link("umb");
+    assert_eq!(
+        loads,
+        ["/usr/lib/libSystem.B.dylib", "/usr/lib/libUmb.dylib"]
+    );
+    // A private library's symbol binds to the umbrella the image loads.
+    let (patch, loads, stats) = link("umb+priv");
+    assert!(patch, "{stats}");
+    assert_eq!(loads.len(), 2);
+    // A public one's makes a full link, which loads it.
+    let (patch, loads, stats) = link("umb+priv+pub");
+    assert!(!patch, "{stats}");
+    assert_eq!(
+        loads,
+        [
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libUmb.dylib",
+            "/usr/lib/libPub.dylib"
+        ]
+    );
 }
