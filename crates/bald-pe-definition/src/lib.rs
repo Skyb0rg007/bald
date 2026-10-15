@@ -80,6 +80,15 @@ impl Token {
             _ => None,
         }
     }
+
+    /// The token as written, a quoted word without its quotes.
+    fn text(&self) -> &str {
+        match self {
+            Token::Word { text, .. } => text,
+            Token::Equal => "=",
+            Token::Comma => ",",
+        }
+    }
 }
 
 fn lex_line(source: &str, line_number: usize, line: &str) -> Result<Vec<Token>> {
@@ -219,6 +228,7 @@ const STATEMENTS: [&str; 14] = [
 /// Whether `token` is the export attribute `keyword`: lld-link reads only
 /// the upper-case spelling, GNU ld that or the lower-case one; any other
 /// spelling is the next export's name.
+#[inline]
 fn is_attribute(token: &Token, keyword: &str, gnu: bool) -> bool {
     token.word().is_some_and(|(word, quoted)| {
         !quoted && (word == keyword || (gnu && word == keyword.to_ascii_lowercase()))
@@ -251,6 +261,7 @@ fn export_spec(
     if ["NONAME", "DATA", "PRIVATE", "CONSTANT"]
         .iter()
         .any(|keyword| is_attribute(&tokens[*at].1, keyword, gnu))
+        || (!gnu && is_keyword(&tokens[*at].1, "EXPORTAS"))
     {
         bail!("{source}:{line}: export name expected before `{public}`");
     }
@@ -284,8 +295,19 @@ fn export_spec(
     let mut attributes = Vec::new();
     // GNU ld's grammar: the ordinal comes before any attribute or comma.
     let mut attributed = false;
+    let mut export_as = None;
     while let Some(next) = token(*at) {
         let line = tokens[*at].0;
+        if is_keyword(next, "EXPORTAS") {
+            // lld-link 23's, which ends the export (ld.lld's in GNU-style
+            // links: GNU ld has none).
+            let Some(value) = token(*at + 1) else {
+                bail!("{source}:{line}: unexpected end of file, EXPORTAS identifier expected");
+            };
+            export_as = Some(value.text());
+            *at += 2;
+            break;
+        }
         if matches!(next, Token::Comma) {
             // lld-link reads no comma in an export statement.
             if !gnu {
@@ -377,6 +399,14 @@ fn export_spec(
     for attribute in attributes {
         out.push(',');
         out.push_str(attribute);
+    }
+    // EXPORTAS comes last in the shared grammar.
+    if let Some(name) = export_as {
+        if name.contains(',') {
+            bail!("{source}:{line}: export name `{name}` contains a reserved delimiter");
+        }
+        out.push_str(",EXPORTAS,");
+        out.push_str(name);
     }
     Ok(out)
 }
@@ -720,5 +750,42 @@ mod tests {
         .unwrap();
         assert_eq!(parsed.name.as_deref(), Some("api;name"));
         assert_eq!(parsed.exports, ["answer;name"]);
+    }
+
+    /// lld-link 23's EXPORTAS takes the next token and ends the export;
+    /// GNU-style links take it as ld.lld does.
+    #[test]
+    fn exportas_reads_as_lld_link_reads_it() {
+        for gnu in [false, true] {
+            for (definition, exports) in [
+                (
+                    "EXPORTS\nfoo EXPORTAS bar baz\n",
+                    &["foo,EXPORTAS,bar", "baz"][..],
+                ),
+                (
+                    "EXPORTS\nfoo @2 EXPORTAS\nNONAME\n",
+                    &["foo,@2,EXPORTAS,NONAME"],
+                ),
+                (
+                    "EXPORTS\nfoo=int EXPORTAS \"a b\"\n",
+                    &["foo=int,EXPORTAS,a b"],
+                ),
+                ("EXPORTS\nfoo exportas bar\n", &["foo", "exportas", "bar"]),
+            ] {
+                let parsed =
+                    parse_module_definition("api.def", definition.as_bytes(), gnu).unwrap();
+                assert_eq!(parsed.exports, exports, "{definition:?}");
+            }
+        }
+        for definition in [
+            "EXPORTS\nfoo EXPORTAS\n",
+            "EXPORTS\nEXPORTAS foo\n",
+            "EXPORTS\nfoo EXPORTAS \"a,b\"\n",
+        ] {
+            assert!(
+                parse_module_definition("api.def", definition.as_bytes(), false).is_err(),
+                "accepted {definition:?}"
+            );
+        }
     }
 }

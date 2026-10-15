@@ -6486,6 +6486,7 @@ dependencies = [
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
  "bald-pe-comdat",
+ "bald-pe-export-request",
  "bald-pe-write-plan",
  "rayon",
  "rustc-hash",
@@ -6569,6 +6570,16 @@ version = "0.1.0"
 dependencies = [
  "bald-error",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-export-request"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-error",
+ "bald-pe-write-types",
 ]
 
 [[package]]
@@ -7150,6 +7161,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-pe-comdat",
+ "bald-pe-export-request",
  "bald-pe-names",
  "bald-pe-write-plan",
  "bald-pe-write-types",
@@ -7166,6 +7178,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-types",
  "bald-pe-comdat",
+ "bald-pe-export-request",
  "bald-pe-icf-candidates",
  "bald-pe-icf-refine",
  "bald-pe-icf-targets",
@@ -7246,6 +7259,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-pe-export",
+ "bald-pe-export-request",
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "rustc-hash",
@@ -7332,6 +7346,7 @@ dependencies = [
  "bald-pdb-model",
  "bald-pe-comdat",
  "bald-pe-export",
+ "bald-pe-export-request",
  "bald-pe-import",
  "bald-pe-range-thunks",
  "bald-pe-section-discovery",
@@ -7389,6 +7404,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-pe-export-request",
  "bald-pe-import",
  "bald-pe-names",
  "bald-pe-section-plan",

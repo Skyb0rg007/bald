@@ -199,6 +199,7 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
             noname: false,
             private: false,
             forwarder: None,
+            renames: None,
         });
     }
     let archive = bald_pe_implib::dll_import_library(machine, name, &exports)?;

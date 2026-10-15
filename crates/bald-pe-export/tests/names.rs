@@ -3,6 +3,7 @@ use rustc_hash::FxHashMap;
 fn entry(name: &str, ordinal: u16) -> Entry {
     Entry {
         name: name.into(),
+        target: None,
         ordinal,
         noname: false,
         forwarder: None,

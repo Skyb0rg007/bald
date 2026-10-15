@@ -9,7 +9,8 @@ use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_pe_export as export;
-use bald_pe_write_plan::{AssignedExport, ExportRequest, Placement, collect_exports};
+use bald_pe_export_request::{AssignedExport, ExportRequest, collect_exports};
+use bald_pe_write_plan::Placement;
 
 use bald_pe_write_types::{
     StdcallExports, find_mangle, kill_at, msvc_decorated, undecorate_export,
@@ -102,21 +103,22 @@ pub fn plan(
             i386,
         );
     }
-    if i386 {
-        stdcall_names(&mut requests, opts.stdcall);
-    }
-    let requests = assign_ordinals(requests, !opts.stdcall.msvc)?;
+    let killed = i386 && stdcall_names(&mut requests, opts.stdcall);
+    let requests = assign_ordinals(requests, !opts.stdcall.msvc, opts.stdcall.msvc || killed)?;
     let entries = requests
         .iter()
         .map(|request| export::Entry {
-            name: request.name.clone(),
+            name: request.table_name().to_owned(),
+            target: (request.target != request.table_name()).then(|| request.target.clone()),
             ordinal: request.ordinal,
             noname: request.noname,
             forwarder: request.forwarder.then(|| request.target.clone()),
         })
         .collect::<Vec<_>>();
+    // GNU-style links merge exports by their own names, so two may list
+    // one name; lld-link merges them by the name the table lists.
     let edata = (!entries.is_empty())
-        .then(|| export::plan(&entries, opts.dll_name))
+        .then(|| export::plan_with(&entries, opts.dll_name, !opts.stdcall.msvc))
         .transpose()?;
     Ok(ExportPlan {
         requests,
@@ -166,8 +168,9 @@ fn merge_requests(
     }
     let mut merged: FxHashMap<String, (ExportRequest, bool)> = FxHashMap::default();
     for (request, directive) in requests {
-        let Some((previous, previous_directive)) = merged.get_mut(&request.name) else {
-            merged.insert(request.name.clone(), (request, directive));
+        // lld-link merges by the name the table lists: EXPORTAS's.
+        let Some((previous, previous_directive)) = merged.get_mut(request.table_name()) else {
+            merged.insert(request.table_name().to_owned(), (request, directive));
             continue;
         };
         if previous.target != request.target && !request.forwarder {
@@ -185,7 +188,7 @@ fn merge_requests(
         warnings.push(format!(
             "export `{}` specified multiple times; using the first specification \
              (`{}`) and ignoring `{}`",
-            request.name,
+            request.table_name(),
             spec(previous),
             spec(&request),
         ));
@@ -248,6 +251,9 @@ fn spec(request: &ExportRequest) -> String {
         if set {
             spec.push_str(flag);
         }
+    }
+    if let Some(name) = request.export_as() {
+        spec.push_str(&format!(",EXPORTAS,{name}"));
     }
     spec
 }
@@ -323,18 +329,32 @@ fn add_all_symbols(
                     noname: false,
                     data,
                     private: false,
+                    renames: None,
                 });
         }
     }
 }
 
-/// `gnu`: number as GNU ld does rather than lld-link.
+/// `gnu`: number as GNU ld does rather than lld-link. `by_table_name`:
+/// in the order of the names the table lists, as lld-link numbers them and
+/// GNU ld once `--kill-at` has renamed an export, rather than of the
+/// exports' names, as GNU ld otherwise does. (GNU ld also writes its name
+/// table in that order; Bald sorts it by the listed names, as the loader's
+/// binary search needs.)
 fn assign_ordinals(
     requests: FxHashMap<String, ExportRequest>,
     gnu: bool,
+    by_table_name: bool,
 ) -> Result<Vec<AssignedExport>> {
     let mut requests: Vec<_> = requests.into_values().collect();
-    requests.sort_by(|left, right| left.name.cmp(&right.name));
+    // Each name, or each pair of a listed name and a name, is unique.
+    if by_table_name && requests.iter().any(|request| request.export_as().is_some()) {
+        requests.sort_unstable_by(|left, right| {
+            (left.table_name(), &left.name).cmp(&(right.table_name(), &right.name))
+        });
+    } else {
+        requests.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    }
     let mut claimed = FxHashMap::default();
     let (mut lowest, mut highest) = (u16::MAX, 0u16);
     for request in &requests {
@@ -384,6 +404,7 @@ fn assign_ordinals(
                 noname: request.noname,
                 data: request.data,
                 private: request.private,
+                renames: request.renames,
             })
         })
         .collect()
@@ -471,31 +492,38 @@ fn decorate_targets(
 }
 
 /// `--kill-at` exports each `name@N` (or fastcall `@name@N`) as `name`;
-/// `--add-stdcall-alias` exports it as both.
-fn stdcall_names(requests: &mut FxHashMap<String, ExportRequest>, stdcall: StdcallExports) {
+/// `--add-stdcall-alias` exports it as both. Whether `--kill-at` renamed
+/// any.
+fn stdcall_names(requests: &mut FxHashMap<String, ExportRequest>, stdcall: StdcallExports) -> bool {
     if !stdcall.kill_at && !stdcall.add_alias {
-        return;
+        return false;
     }
+    // It kills the `@` of an export's own name, not of the name the table
+    // lists.
     let decorated: Vec<String> = requests
         .keys()
         .filter(|name| kill_at(name).is_some())
         .cloned()
         .collect();
-    for name in decorated {
-        let plain = kill_at(&name).expect("listed above").to_owned();
+    for name in &decorated {
+        let plain = kill_at(name).expect("listed above").to_owned();
         let request = if stdcall.kill_at {
-            requests.remove(&name).expect("listed above")
+            requests.remove(name).expect("listed above")
         } else {
-            requests[&name].clone()
+            requests[name].clone()
+        };
+        let (ordinal, renames) = if stdcall.kill_at {
+            (request.ordinal, request.renames.clone())
+        } else {
+            // GNU ld's alias is a plain export of the decorated one's target.
+            (None, None)
         };
         requests.entry(plain.clone()).or_insert(ExportRequest {
             name: plain,
-            ordinal: if stdcall.kill_at {
-                request.ordinal
-            } else {
-                None
-            },
+            ordinal,
+            renames,
             ..request
         });
     }
+    stdcall.kill_at && !decorated.is_empty()
 }

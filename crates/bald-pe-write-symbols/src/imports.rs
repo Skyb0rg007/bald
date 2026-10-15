@@ -6,11 +6,10 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{IMAGE_FILE_MACHINE_ARM64, IMAGE_SYM_UNDEFINED};
+use bald_pe_export_request::ExportRequest;
 use bald_pe_import as import;
 use bald_pe_section_plan::SectionPlan;
-use bald_pe_write_plan::{
-    ExportRequest, ImportSelection, Placement, collect_forced_symbols, select_import,
-};
+use bald_pe_write_plan::{ImportSelection, Placement, collect_forced_symbols, select_import};
 use bald_pe_write_types::OutputSectionId;
 
 pub struct ImportPlan<'a> {

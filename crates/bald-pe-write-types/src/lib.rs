@@ -207,6 +207,24 @@ pub struct ExportSymbol {
     pub private: bool,
     /// Loader destination for a forwarded export (`MODULE.symbol`).
     pub forwarder: Option<String>,
+    /// The names it goes by besides `name`, which still names import
+    /// libraries' symbols.
+    pub renames: Option<Box<ExportRenames>>,
+}
+
+impl ExportSymbol {
+    pub fn export_as(&self) -> Option<&str> {
+        self.renames.as_ref()?.export_as.as_deref()
+    }
+}
+
+/// The names an export goes by besides its own. Few exports have any, so
+/// they are boxed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ExportRenames {
+    /// EXPORTAS (lld-link 23): the name the export table lists instead,
+    /// and the one import libraries import.
+    pub export_as: Option<String>,
 }
 
 /// How many of the objects `names` lists, from the first, are the ones Bald

@@ -53,7 +53,7 @@ pub fn write_exports(
         match resolve_name(request.target.as_bytes(), &context, || None) {
             Ok(target) if target.absolute => bail!("{which} is absolute and has no RVA"),
             Ok(target) => {
-                rvas.insert(request.name.clone(), target.rva);
+                rvas.insert(request.target.clone(), target.rva);
             }
             Err(_) => bail!("{which} is undefined"),
         }
@@ -468,6 +468,7 @@ pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<E
                 noname: request.noname,
                 private: request.private,
                 forwarder: request.forwarder.then(|| request.target.clone()),
+                renames: request.renames.clone(),
             }
         })
         .collect()

@@ -344,6 +344,10 @@ name = "pe_exports"
 path = "tests/pe/exports.rs"
 
 [[test]]
+name = "pe_def_import_names"
+path = "tests/pe/def_import_names.rs"
+
+[[test]]
 name = "pe_gc"
 path = "tests/pe/gc.rs"
 

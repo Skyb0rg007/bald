@@ -1,0 +1,13 @@
+[package]
+name = "bald-pe-export-request"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-error = { path = "../bald-error" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+
+[lints]
+workspace = true

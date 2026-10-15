@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-export-request = { path = "../bald-pe-export-request" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-coff = { path = "../bald-coff" }

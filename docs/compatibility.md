@@ -1693,6 +1693,20 @@ ones, from COFF objects, import libraries and static archives.
   as in lld-link 23; GNU-style links take commas after the ordinal and
   between exports, and refuse an ordinal after a comma or attribute, as
   GNU ld does.
+- `EXPORTAS` (`foo EXPORTAS bar` in a `.def` file, `/EXPORT:foo,EXPORTAS,bar`
+  on the command line or in `.drectve`) works as in lld-link 23: the export
+  table lists `bar`, exports merge by that name (of two listed as `bar` with
+  different targets, the later is dropped silently) and are numbered in its
+  order, and the import library keeps `foo`'s symbols (`foo`, `__imp_foo`)
+  in a member that imports `bar` by its IMPORT_NAME_EXPORTAS string; NONAME
+  still imports by ordinal, PRIVATE has no member, and `bar` is taken as
+  written, with no i386 decoration. In a `.def` file `EXPORTAS` (upper case
+  only) takes the next token and ends the export. GNU ld has no `EXPORTAS`
+  (it exports a symbol of that name); GNU-style links take it as ld.lld
+  does, but merge and number the exports as GNU ld does others, by their
+  own names, and their import members say `bar` with a name type where one
+  gives it: GNU ld 2.42 reads no IMPORT_NAME_EXPORTAS member (lld-link,
+  ld.lld, link.exe and bald do).
 - Module-definition `SECTIONS`/`SEGMENTS` apply `READ`, `WRITE`, `EXECUTE`
   and `SHARED` like `/SECTION`.
 

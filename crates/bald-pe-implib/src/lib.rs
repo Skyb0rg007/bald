@@ -5,8 +5,8 @@
 
 use anyhow::{Context, Result, bail};
 use bald_coff_archive::{
-    IMPORT_NAME_NAME, IMPORT_NAME_NOPREFIX, IMPORT_NAME_ORDINAL, IMPORT_NAME_UNDECORATE,
-    IMPORT_TYPE_CODE, IMPORT_TYPE_DATA,
+    IMPORT_NAME_EXPORTAS, IMPORT_NAME_NAME, IMPORT_NAME_NOPREFIX, IMPORT_NAME_ORDINAL,
+    IMPORT_NAME_UNDECORATE, IMPORT_TYPE_CODE, IMPORT_TYPE_DATA,
 };
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
@@ -14,6 +14,7 @@ use bald_coff_types::{
 use bald_pe_write_types::{ExportSymbol, kill_at};
 use std::collections::HashSet;
 mod descriptor;
+mod renames;
 
 /// A `.def` file for `exports`, naming the DLL `dll_name`; an executable's
 /// (`None`) lists only its exports, as GNU ld and lld write it.
@@ -180,16 +181,53 @@ fn write_import_library(
         index_symbols.push((symbol, members.len()));
         members.push(member);
     }
-    for (symbol, name) in public.iter().zip(&names) {
-        // A DATA import offers only its `__imp_` slot: there is no thunk
-        // to bind the bare name to (lld-link and llvm-dlltool alike).
-        if !symbol.is_data {
-            index_symbols.push((name.0.clone().into_bytes(), members.len()));
-        }
-        index_symbols.push((format!("__imp_{}", name.0).into_bytes(), members.len()));
-        members.push(short_import(machine, dll_name, symbol, name)?);
+    let i386 = machine == IMAGE_FILE_MACHINE_I386;
+    for (symbol, (name, name_type)) in public.iter().zip(&names) {
+        let (name_type, export_name) = match symbol.export_as() {
+            _ if symbol.noname => (IMPORT_NAME_ORDINAL, None),
+            // lld-link names EXPORTAS's export by its string; GNU-style
+            // links name it by a name type where one gives it, as GNU ld
+            // 2.42 reads no IMPORT_NAME_EXPORTAS member.
+            Some(export_as) if naming == Naming::Msvc => (IMPORT_NAME_EXPORTAS, Some(export_as)),
+            Some(export_as) if renames::applied(*name_type, name) == export_as => {
+                (*name_type, None)
+            }
+            Some(export_as) => match renames::expressed(name, i386, export_as) {
+                Some(name_type) => (name_type, None),
+                None => (IMPORT_NAME_EXPORTAS, Some(export_as)),
+            },
+            None => (*name_type, None),
+        };
+        push_short_import(
+            &mut members,
+            &mut index_symbols,
+            (machine, dll_name, symbol),
+            (name, name_type, export_name),
+        )?;
     }
     write_archive(dll_name, &members, &index_symbols)
+}
+
+/// Add the short import member for `symbol`, named for `name`, and its
+/// index entries. A DATA import offers only its `__imp_` slot: there is
+/// no thunk to bind the bare name to (lld-link and llvm-dlltool alike).
+fn push_short_import(
+    members: &mut Vec<Vec<u8>>,
+    index_symbols: &mut Vec<(Vec<u8>, usize)>,
+    (machine, dll_name, symbol): (u16, &str, &ExportSymbol),
+    (name, name_type, export_name): (&str, u16, Option<&str>),
+) -> Result<()> {
+    if !symbol.is_data {
+        index_symbols.push((name.as_bytes().to_vec(), members.len()));
+    }
+    index_symbols.push((format!("__imp_{name}").into_bytes(), members.len()));
+    members.push(short_import(
+        machine,
+        dll_name,
+        symbol,
+        (name, name_type, export_name),
+    )?);
+    Ok(())
 }
 
 /// A COFF archive as llvm-lib and lld-link /implib write one: the first
@@ -277,23 +315,28 @@ fn write_archive(
     Ok(out)
 }
 
+/// A short import member named for `name`, importing what `name_type`
+/// makes of it, or with IMPORT_NAME_EXPORTAS `export_name`.
 fn short_import(
     machine: u16,
     dll_name: &str,
     symbol: &ExportSymbol,
-    (name, name_type): &(String, u16),
+    (name, name_type, export_name): (&str, u16, Option<&str>),
 ) -> Result<Vec<u8>> {
-    if name.as_bytes().contains(&0) {
-        bail!(
-            "PE import-library symbol `{}` contains a NUL byte",
-            name.escape_debug()
-        );
+    for text in [name, export_name.unwrap_or_default()] {
+        if text.as_bytes().contains(&0) {
+            bail!(
+                "PE import-library symbol `{}` contains a NUL byte",
+                text.escape_debug()
+            );
+        }
     }
     let data_size = name
         .len()
         .checked_add(1)
         .and_then(|size| size.checked_add(dll_name.len()))
         .and_then(|size| size.checked_add(1))
+        .and_then(|size| size.checked_add(export_name.map_or(0, |name| name.len() + 1)))
         .context("PE short-import name storage overflows usize")?;
     let data_size_u32 =
         u32::try_from(data_size).context("PE short-import name storage exceeds u32")?;
@@ -316,13 +359,16 @@ fn short_import(
     let name_type = if symbol.noname {
         IMPORT_NAME_ORDINAL
     } else {
-        *name_type
+        name_type
     };
     out.extend_from_slice(&(import_type | (name_type << 2)).to_le_bytes());
-    out.extend_from_slice(name.as_bytes());
-    out.push(0);
-    out.extend_from_slice(dll_name.as_bytes());
-    out.push(0);
+    for text in [Some(name), Some(dll_name), export_name]
+        .into_iter()
+        .flatten()
+    {
+        out.extend_from_slice(text.as_bytes());
+        out.push(0);
+    }
     Ok(out)
 }
 
@@ -367,6 +413,7 @@ mod tests {
             noname: false,
             private: false,
             forwarder: None,
+            renames: None,
         }
     }
 

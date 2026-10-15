@@ -308,6 +308,7 @@ mod tests {
                 noname: false,
                 private: false,
                 forwarder: None,
+                renames: None,
             })
             .collect();
         let mut data = bald_pe_implib::import_library(

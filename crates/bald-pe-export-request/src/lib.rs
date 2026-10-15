@@ -1,0 +1,188 @@
+//! PE export requests: the `/EXPORT:` grammar the command line, `.drectve`
+//! sections and translated `.def` files share.
+
+use anyhow::{Context, Result, bail};
+use bald_coff::CoffObject;
+use bald_pe_write_types::ExportRenames;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct ExportRequest {
+    /// The export's name: what the DLL export table lists unless
+    /// `export_as` renames it, and what import libraries name their
+    /// symbols for.
+    pub name: String,
+    /// Local COFF definition, or the `DLL.symbol` destination of a forwarder.
+    pub target: String,
+    /// `name=DLL.symbol` is a PE forwarder rather than a local symbol alias.
+    pub forwarder: bool,
+    pub ordinal: Option<u16>,
+    pub noname: bool,
+    pub data: bool,
+    pub private: bool,
+    /// The names it goes by besides `name`.
+    pub renames: Option<Box<ExportRenames>>,
+}
+
+impl ExportRequest {
+    pub fn export_as(&self) -> Option<&str> {
+        self.renames.as_ref()?.export_as.as_deref()
+    }
+
+    /// The name the DLL export table lists.
+    pub fn table_name(&self) -> &str {
+        self.export_as().unwrap_or(&self.name)
+    }
+}
+
+/// Export request after the ordinal-assignment phase. Downstream PE writers
+/// consume this type, so an export without an ordinal cannot reach them.
+pub struct AssignedExport {
+    pub name: String,
+    pub target: String,
+    pub forwarder: bool,
+    pub ordinal: u16,
+    pub noname: bool,
+    pub data: bool,
+    pub private: bool,
+    pub renames: Option<Box<ExportRenames>>,
+}
+
+impl AssignedExport {
+    /// The name the DLL export table lists.
+    pub fn table_name(&self) -> &str {
+        (self.renames.as_ref())
+            .and_then(|renames| renames.export_as.as_deref())
+            .unwrap_or(&self.name)
+    }
+}
+
+/// Parse the common grammar used by command-line and `.drectve` `/EXPORT:`
+/// requests. Options after a comma (`DATA`, `NONAME`, `PRIVATE`, or an
+/// ordinal) do not change which COFF definition supplies an alias's RVA.
+/// `EXPORTAS,name`, as in lld-link 23, takes the rest of the value and so
+/// comes last.
+pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
+    let spec_end = value
+        .iter()
+        .position(|&byte| byte == b',')
+        .unwrap_or(value.len());
+    let spec = &value[..spec_end];
+    let (name, target, aliased) = match spec.iter().position(|&byte| byte == b'=') {
+        Some(equal) => (&spec[..equal], &spec[equal + 1..], true),
+        None => (spec, spec, false),
+    };
+    if name.is_empty() || target.is_empty() {
+        bail!("{source}: /EXPORT directive has an empty public or target name");
+    }
+    // link.exe and LLD interpret an aliased target containing a dot as a
+    // forwarder even if a COFF definition happens to have that spelling. The
+    // final component is a symbol or `#ordinal`; the preceding portion names
+    // the destination module.
+    let forwarder = aliased && target.contains(&b'.');
+    if forwarder {
+        let dot = target.iter().rposition(|&byte| byte == b'.').unwrap();
+        if dot == 0 || dot + 1 == target.len() {
+            bail!("{source}: /EXPORT forwarder has an empty module or symbol");
+        }
+    }
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let mut ordinal = None;
+    let mut noname = false;
+    let mut data = false;
+    let mut private = false;
+    let mut export_as = None;
+    let mut rest = value.get(spec_end + 1..);
+    while let Some(remaining) = rest {
+        let (option, after) = match remaining.iter().position(|&byte| byte == b',') {
+            Some(comma) => (&remaining[..comma], Some(&remaining[comma + 1..])),
+            None => (remaining, None),
+        };
+        rest = after;
+        if option.eq_ignore_ascii_case(b"noname") {
+            noname = true;
+        } else if option.eq_ignore_ascii_case(b"data") {
+            data = true;
+        } else if option.eq_ignore_ascii_case(b"private") {
+            private = true;
+        } else if option.eq_ignore_ascii_case(b"exportas") {
+            let name = rest.unwrap_or_default();
+            if name.is_empty() || name.contains(&b',') {
+                bail!("{source}: invalid EXPORTAS value `{}`", text(name));
+            }
+            export_as = Some(text(name));
+            break;
+        } else if let Some(number) = option.strip_prefix(b"@") {
+            let text = std::str::from_utf8(number)
+                .with_context(|| format!("{source}: /EXPORT ordinal is not ASCII"))?;
+            let parsed = text
+                .parse::<u16>()
+                .with_context(|| format!("{source}: invalid /EXPORT ordinal `{text}`"))?;
+            if parsed == 0 {
+                bail!("{source}: /EXPORT ordinal must be from 1 through 65535");
+            }
+            if ordinal.replace(parsed).is_some() {
+                bail!("{source}: /EXPORT directive specifies multiple ordinals");
+            }
+        } else if !option.is_empty() {
+            return Err(bald_error::unsupported(format!(
+                "{source}: unsupported /EXPORT option `{}`",
+                text(option)
+            )));
+        }
+    }
+    Ok(ExportRequest {
+        name: text(name),
+        target: text(target),
+        forwarder,
+        ordinal,
+        noname,
+        data,
+        private,
+        renames: export_as.map(|export_as| {
+            Box::new(ExportRenames {
+                export_as: Some(export_as),
+            })
+        }),
+    })
+}
+
+pub fn collect_exports(objects: &[CoffObject], explicit: &[String]) -> Result<Vec<ExportRequest>> {
+    let mut out = Vec::new();
+    for object in objects {
+        for value in object.directive_values(b"export") {
+            out.push(parse_export(value, &object.name)?);
+        }
+    }
+    for value in explicit {
+        out.push(parse_export(value.as_bytes(), "command line")?);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exportas_takes_the_rest_of_the_value() {
+        let request = parse_export(b"foo=bar,@3,DATA,exportas,baz@4", "test").unwrap();
+        assert_eq!(request.name, "foo");
+        assert_eq!(request.target, "bar");
+        assert_eq!(request.ordinal, Some(3));
+        assert!(request.data);
+        assert_eq!(request.export_as(), Some("baz@4"));
+        assert_eq!(request.table_name(), "baz@4");
+        for invalid in [&b"foo,EXPORTAS"[..], b"foo,EXPORTAS,", b"foo,EXPORTAS,a,b"] {
+            let error = parse_export(invalid, "test").err().unwrap();
+            assert!(error.to_string().contains("invalid EXPORTAS"), "{error}");
+        }
+    }
+
+    #[test]
+    fn exports_without_exportas_keep_their_names() {
+        let request = parse_export(b"foo,@2,NONAME", "test").unwrap();
+        assert!(request.noname);
+        assert_eq!(request.table_name(), "foo");
+        assert_eq!(request.renames, None);
+    }
+}

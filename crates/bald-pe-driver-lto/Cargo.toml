@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-export-request = { path = "../bald-pe-export-request" }
 bald-input-probe = { path = "../bald-input-probe" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }

@@ -26,7 +26,11 @@ fn after_string(offset: u64, text: &str) -> DiagnosticResult<u64> {
 use rustc_hash::FxHashMap;
 
 pub struct Entry {
+    /// The name the name table lists.
     pub name: String,
+    /// The key of the export's RVA in `write`'s map, when not `name`
+    /// (and the export does not forward).
+    pub target: Option<String>,
     pub ordinal: u16,
     pub noname: bool,
     pub forwarder: Option<String>,
@@ -41,6 +45,8 @@ struct NamePlan {
 #[derive(Clone)]
 struct FunctionPlan {
     name: Arc<str>,
+    /// The key of its RVA, when not `name`.
+    target: Option<Box<str>>,
     forwarder: Option<String>,
     forwarder_off: u64,
 }
@@ -67,8 +73,19 @@ pub struct Edata {
 /// through highest ordinal, followed by the lexically sorted name tables and
 /// their strings.
 pub fn plan(exports: &[Entry], dll_name: &str) -> bald_error::Result<Edata> {
+    plan_with(exports, dll_name, false)
+}
+
+/// [`plan`], letting the name table list a name more than once when
+/// `duplicate_names`, as GNU-style links, which merge exports by their own
+/// names, may.
+pub fn plan_with(
+    exports: &[Entry],
+    dll_name: &str,
+    duplicate_names: bool,
+) -> bald_error::Result<Edata> {
     validate_strings(exports, dll_name)
-        .and_then(|()| plan_inner(exports, dll_name))
+        .and_then(|()| plan_inner(exports, dll_name, duplicate_names))
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
 }
 
@@ -88,7 +105,7 @@ fn validate_strings(exports: &[Entry], dll_name: &str) -> DiagnosticResult<()> {
     Ok(())
 }
 
-fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
+fn plan_inner(exports: &[Entry], dll_name: &str, duplicate_names: bool) -> DiagnosticResult<Edata> {
     let base_ordinal = exports.iter().map(|entry| entry.ordinal).min().unwrap_or(1);
     let max_ordinal = exports
         .iter()
@@ -111,6 +128,7 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
         }
         functions[index] = Some(FunctionPlan {
             name: Arc::from(entry.name.as_str()),
+            target: entry.target.as_deref().map(Box::from),
             forwarder: entry.forwarder.clone(),
             forwarder_off: 0,
         });
@@ -118,7 +136,7 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
 
     let mut named: Vec<&Entry> = exports.iter().filter(|entry| !entry.noname).collect();
     named.sort_by(|a, b| a.name.cmp(&b.name));
-    if named.windows(2).any(|pair| pair[0].name == pair[1].name) {
+    if !duplicate_names && named.windows(2).any(|pair| pair[0].name == pair[1].name) {
         return Err(malformed("duplicate PE export name"));
     }
 
@@ -172,7 +190,8 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
     })
 }
 
-/// Serialize `.edata` at image RVA `rva`; `rva_of` gives each export's RVA.
+/// Serialize `.edata` at image RVA `rva`; `rva_of` gives each export's
+/// target's RVA.
 pub fn write(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> bald_error::Result<Vec<u8>> {
     write_inner(ed, rva, rva_of)
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
@@ -266,7 +285,8 @@ fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Diagnos
                 encoded_rva(function.forwarder_off, "forwarder")?
             }
             Some(function) => {
-                u32::try_from(*rva_of.get(function.name.as_ref()).ok_or_else(|| {
+                let key = function.target.as_deref().unwrap_or(&function.name);
+                u32::try_from(*rva_of.get(key).ok_or_else(|| {
                     invariant(format!(
                         "PE export `{}` has no resolved target RVA",
                         function.name
@@ -309,12 +329,14 @@ mod tests {
         vec![
             Entry {
                 name: "answer".to_string(),
+                target: None,
                 ordinal: 2,
                 noname: false,
                 forwarder: None,
             },
             Entry {
                 name: "forwarded".to_string(),
+                target: None,
                 ordinal: 4,
                 noname: false,
                 forwarder: Some("other.target".to_string()),
@@ -372,6 +394,7 @@ mod tests {
         let plan = plan(
             &[Entry {
                 name: "ordinal_only".to_string(),
+                target: None,
                 ordinal: 7,
                 noname: true,
                 forwarder: None,
@@ -390,12 +413,14 @@ mod tests {
         let entries = [
             Entry {
                 name: "first".to_string(),
+                target: None,
                 ordinal: 4,
                 noname: false,
                 forwarder: None,
             },
             Entry {
                 name: "second".to_string(),
+                target: None,
                 ordinal: 4,
                 noname: false,
                 forwarder: None,
