@@ -3937,6 +3937,7 @@ dependencies = [
  "bald-macho-coalesce",
  "bald-macho-core",
  "bald-macho-driver-dylibs",
+ "bald-macho-driver-ld64",
  "bald-macho-driver-load",
  "bald-macho-dylib",
  "bald-macho-finish-emit",
@@ -3997,6 +3998,17 @@ dependencies = [
  "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-driver-ld64"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-macho",
+ "bald-macho-core",
+ "bald-macho-types",
 ]
 
 [[package]]

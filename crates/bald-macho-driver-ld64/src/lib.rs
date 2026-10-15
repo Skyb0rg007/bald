@@ -9,11 +9,7 @@ use std::path::{Path, PathBuf};
 
 /// `-rpath`s, each once: dyld rejects an image that repeats one. lld drops
 /// the repeats and, unless `--no-warn-duplicate-rpath`, says so.
-pub(crate) fn rpaths(
-    diagnostics: &Diagnostics,
-    args: &MachoArgs,
-    rpaths: &[String],
-) -> Vec<String> {
+pub fn rpaths(diagnostics: &Diagnostics, args: &MachoArgs, rpaths: &[String]) -> Vec<String> {
     let mut unique: Vec<String> = Vec::with_capacity(rpaths.len());
     for rpath in rpaths {
         if unique.contains(rpath) {
@@ -30,14 +26,14 @@ pub(crate) fn rpaths(
 }
 
 /// What the options make of this output, once its target is known.
-pub(crate) struct Ld64 {
+pub struct Ld64 {
     /// `-no_pie` on an x86-64 executable.
     pub no_pie: bool,
     /// LC_SUB_CLIENT and LC_DYLD_ENVIRONMENT, as (cmd, string).
     pub string_commands: Vec<(u32, String)>,
 }
 
-pub(crate) fn apply(
+pub fn apply(
     diagnostics: &Diagnostics,
     args: &MachoArgs,
     kind: OutputKind,
@@ -86,7 +82,7 @@ pub(crate) fn apply(
 /// The dylib inputs `-sub_library` and `-sub_umbrella` re-export, as lld
 /// finds them: the file named `<name>` plus `.dylib` or `.tbd` (a library),
 /// or `<name>` or `<name>.tbd` (a framework).
-pub(crate) fn sub_reexports<'p>(
+pub fn sub_reexports<'p>(
     args: &MachoArgs,
     dylibs: impl Iterator<Item = &'p Path> + Clone,
 ) -> Result<Vec<PathBuf>> {
@@ -113,4 +109,26 @@ pub(crate) fn sub_reexports<'p>(
         found.push(path.to_path_buf());
     }
     Ok(found)
+}
+
+/// Whether pointer-bearing constant data (`__const`, `__cfstring`, the
+/// Objective-C lists, ...) goes to __DATA_CONST, which dyld makes read-only
+/// once fixups are applied, when neither -data_const nor -no_data_const is
+/// given: as ld64.lld decides, from the deployment target, and never for an
+/// x86-64 executable built with -no_pie.
+pub fn data_const_by_default((platform, minos, _): (u32, u32, u32), no_pie: bool) -> bool {
+    let (major, minor) = (minos >> 16, (minos >> 8) & 0xFF);
+    let at_least = |want: (u32, u32)| (major, minor) >= want;
+    !no_pie
+        && match platform {
+            // macOS
+            1 => at_least((10, 15)),
+            // iOS, tvOS, Mac Catalyst and their simulators
+            2 | 3 | 6 | 7 | 8 => at_least((13, 0)),
+            // watchOS and its simulator
+            4 | 9 => at_least((6, 0)),
+            // bridgeOS
+            5 => at_least((4, 0)),
+            _ => true,
+        }
 }

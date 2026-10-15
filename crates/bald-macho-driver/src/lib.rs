@@ -1,29 +1,5 @@
 //! Mach-O linker-driver orchestration.
 
-mod ld64;
-
-/// Whether pointer-bearing constant data (`__const`, `__cfstring`, the
-/// Objective-C lists, ...) goes to __DATA_CONST, which dyld makes read-only
-/// once fixups are applied, when neither -data_const nor -no_data_const is
-/// given: as ld64.lld decides, from the deployment target, and never for an
-/// x86-64 executable built with -no_pie.
-fn data_const_by_default((platform, minos, _): (u32, u32, u32), no_pie: bool) -> bool {
-    let (major, minor) = (minos >> 16, (minos >> 8) & 0xFF);
-    let at_least = |want: (u32, u32)| (major, minor) >= want;
-    !no_pie
-        && match platform {
-            // macOS
-            1 => at_least((10, 15)),
-            // iOS, tvOS, Mac Catalyst and their simulators
-            2 | 3 | 6 | 7 | 8 => at_least((13, 0)),
-            // watchOS and its simulator
-            4 | 9 => at_least((6, 0)),
-            // bridgeOS
-            5 => at_least((4, 0)),
-            _ => true,
-        }
-}
-
 use anyhow::{Context, Result};
 use bald_args_common::{IcfArg, Input};
 use bald_args_macho::MachoArgs;
@@ -178,7 +154,7 @@ fn link_inner(
         incremental,
     } = request;
 
-    let rpaths = &ld64::rpaths(diagnostics, macho_args, rpaths)[..];
+    let rpaths = &bald_macho_driver_ld64::rpaths(diagnostics, macho_args, rpaths)[..];
     // The null-link proof covers the image, not the requested LTO side file
     // or diagnostics only a full link gives.
     if macho_args.object_path_lto.is_none()
@@ -344,7 +320,7 @@ fn link_inner(
     for path in duplicate_archives {
         diagnostics.warn(format_args!("duplicate library: {}", path.display()));
     }
-    let ld64 = ld64::apply(
+    let ld64 = bald_macho_driver_ld64::apply(
         diagnostics,
         macho_args,
         output_kind(shared, macho_args.bundle),
@@ -566,7 +542,10 @@ fn link_inner(
             no_data_in_code: macho_args.no_data_in_code,
             string_commands: ld64.string_commands,
             data_const: macho_args.data_const,
-            data_const_default: data_const_by_default(macho_args.platform_version, ld64.no_pie),
+            data_const_default: bald_macho_driver_ld64::data_const_by_default(
+                macho_args.platform_version,
+                ld64.no_pie,
+            ),
             section_renames: macho_args.section_renames.clone(),
             segment_renames: macho_args.segment_renames.clone(),
             export_dynamic: macho_args.export_dynamic,
@@ -624,7 +603,7 @@ fn link_inner(
         named(&macho_args.needed_inputs),
         named(&macho_args.reexport_inputs),
     );
-    let sub_reexports = ld64::sub_reexports(
+    let sub_reexports = bald_macho_driver_ld64::sub_reexports(
         macho_args,
         dylib_paths.iter().map(|(path, ..)| path.as_path()),
     )?;
