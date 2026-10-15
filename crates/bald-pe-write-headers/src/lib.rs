@@ -17,6 +17,9 @@ pub const DOS_STUB: &[u8] = &[
 
 pub struct HeaderInputs<'a> {
     pub options: HeaderOptions,
+    /// lld-link's `/STUB`: the DOS program, header included, that replaces
+    /// Bald's own.
+    pub dos_stub: Option<&'a [u8]>,
     pub output_sections: &'a [OutSec],
     pub section_order: &'a [OutputSectionId],
     pub entry_rva: u64,
@@ -171,6 +174,7 @@ pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> bald_error::
 fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> DiagnosticResult<()> {
     let &HeaderInputs {
         options: opts,
+        dos_stub,
         output_sections: outsecs,
         section_order: order,
         entry_rva,
@@ -192,7 +196,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     let put32 = |f: &mut [u8], o: usize, v: u32| f[o..o + 4].copy_from_slice(&v.to_le_bytes());
     let put64 = |f: &mut [u8], o: usize, v: u64| f[o..o + 8].copy_from_slice(&v.to_le_bytes());
 
-    let pe_off = 64 + DOS_STUB.len();
+    let pe_off = pe_offset(dos_stub);
     let pe_offset = u32::try_from(pe_off).map_err(|_| invariant("PE header offset exceeds u32"))?;
     let section_count = u16::try_from(order.len())
         .map_err(|_| invariant(format!("PE section count {} exceeds u16", order.len())))?;
@@ -290,9 +294,15 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
 
     // Validate every on-disk field before mutating the image, so callers never
     // receive a partially rewritten header after a range error.
-    file[0] = b'M';
-    file[1] = b'Z';
-    file[64..64 + DOS_STUB.len()].copy_from_slice(DOS_STUB);
+    if let Some(stub) = dos_stub {
+        // As link.exe and lld-link do, whatever e_lfanew the stub holds.
+        file[..stub.len()].copy_from_slice(stub);
+        file[stub.len()..pe_off].fill(0);
+    } else {
+        file[0] = b'M';
+        file[1] = b'Z';
+        file[64..64 + DOS_STUB.len()].copy_from_slice(DOS_STUB);
+    }
     put32(file, 0x3C, pe_offset);
 
     // PE signature + COFF file header.
@@ -439,8 +449,48 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     Ok(())
 }
 
-/// The PE header's offset in an image Bald wrote.
-const PE_OFFSET: usize = 64 + DOS_STUB.len();
+/// The PE header's offset in an image: after the DOS program, Bald's own
+/// or `/STUB`'s padded to 8 bytes, as lld-link places it.
+pub fn pe_offset(dos_stub: Option<&[u8]>) -> usize {
+    dos_stub.map_or(64 + DOS_STUB.len(), |stub| stub.len().next_multiple_of(8))
+}
+
+/// The PE header's offset `file` records (`e_lfanew`).
+fn recorded_pe_offset(file: &[u8]) -> usize {
+    u32::from_le_bytes(file[0x3c..0x40].try_into().unwrap()) as usize
+}
+
+/// The PE header options `opts` set; `no_seh` adds NO_SEH.
+pub fn header_options(opts: &bald_pe_write_plan::PeOptions, no_seh: bool) -> HeaderOptions {
+    HeaderOptions {
+        coff: CoffOptions {
+            timestamp: opts.timestamp,
+            machine: opts.machine,
+            large_address_aware: opts.large_address_aware,
+            dll: opts.dll,
+            fixed: opts.fixed,
+            characteristics: opts.file_characteristics,
+        },
+        optional: OptionalHeaderOptions {
+            image_base: opts.image_base,
+            subsystem: opts.subsystem,
+            guard_cf: opts.guard_cf,
+            dynamic_base: opts.dynamic_base,
+            nx_compat: opts.nx_compat,
+            high_entropy_va: opts.high_entropy_va,
+            dll_characteristics: opts.dll_characteristics | if no_seh { 0x0400 } else { 0 },
+            file_alignment: opts.file_alignment,
+            section_alignment: opts.section_alignment,
+            stack_reserve: opts.stack_reserve,
+            stack_commit: opts.stack_commit,
+            heap_reserve: opts.heap_reserve,
+            heap_commit: opts.heap_commit,
+            os_version: opts.os_version,
+            image_version: opts.image_version,
+            subsystem_version: opts.subsystem_version,
+        },
+    }
+}
 
 /// `/Brepro`: replace the COFF header's timestamp, and each debug directory
 /// entry's (`debug_entries`: file offsets of 28-byte entries), with a hash
@@ -448,7 +498,8 @@ const PE_OFFSET: usize = 64 + DOS_STUB.len();
 pub fn write_reproducible_timestamp(file: &mut [u8], debug_entries: &[usize]) {
     let stamp = twox_hash::XxHash3_128::oneshot(file) as u32;
     let stamp = stamp.to_le_bytes();
-    file[PE_OFFSET + 8..PE_OFFSET + 12].copy_from_slice(&stamp);
+    let pe = recorded_pe_offset(file);
+    file[pe + 8..pe + 12].copy_from_slice(&stamp);
     for &entry in debug_entries {
         if let Some(field) = file.get_mut(entry + 4..entry + 8) {
             field.copy_from_slice(&stamp);
@@ -485,7 +536,7 @@ pub fn write_dependent_load_flags(
 /// (a folded 16-bit one's-complement sum of the image, plus its length).
 /// Call it last: it covers every other byte.
 pub fn write_checksum(file: &mut [u8]) {
-    let at = PE_OFFSET + 4 + 20 + 64;
+    let at = recorded_pe_offset(file) + 4 + 20 + 64;
     file[at..at + 4].fill(0);
     let mut sum: u64 = 0;
     let (words, rest) = file.as_chunks::<2>();
@@ -527,6 +578,7 @@ mod tests {
         section_order: &'a [OutputSectionId],
     ) -> HeaderInputs<'a> {
         HeaderInputs {
+            dos_stub: None,
             options,
             output_sections,
             section_order,
@@ -552,7 +604,7 @@ mod tests {
         write_headers(&mut file, &inputs(HeaderOptions::default(), &[], &[])).unwrap();
         file[0x200] = 0x7f;
         write_checksum(&mut file);
-        let at = PE_OFFSET + 88;
+        let at = pe_offset(None) + 88;
         let stored = u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
         // Recompute independently, with the CheckSum field zeroed.
         let mut copy = file.clone();

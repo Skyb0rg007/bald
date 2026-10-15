@@ -2,7 +2,6 @@ use anyhow::{Context, Result, bail};
 use bald_coff_types::{
     IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SCN_MEM_READ,
 };
-use bald_pe_write_headers::DOS_STUB;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::build_reloc;
@@ -63,7 +62,8 @@ fn checked_pe_size(value: u64, field: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn place_sections(prepared: &mut Prepared<'_>) -> Result<ImageLayout> {
+/// `pe_offset`: where the PE header starts, after the DOS program.
+pub fn place_sections(prepared: &mut Prepared<'_>, pe_offset: usize) -> Result<ImageLayout> {
     let nsec_hint = prepared
         .outsecs
         .len()
@@ -73,7 +73,7 @@ pub fn place_sections(prepared: &mut Prepared<'_>) -> Result<ImageLayout> {
         .context("PE section count exceeds u64")?
         .checked_mul(40)
         .context("PE section-header size overflows u64")?;
-    let headers_size = u64::try_from(64 + DOS_STUB.len() + 4 + 20 + 240)
+    let headers_size = u64::try_from(pe_offset + 4 + 20 + 240)
         .context("PE fixed-header size exceeds u64")?
         .checked_add(section_headers)
         .context("PE header size overflows u64")?;

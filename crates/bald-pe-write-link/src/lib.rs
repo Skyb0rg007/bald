@@ -10,9 +10,7 @@ use anyhow::{Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_pe_write_exports::ExportOptions;
-use bald_pe_write_headers::{
-    CoffOptions, HeaderInputs, HeaderOptions, OptionalHeaderOptions, write_headers,
-};
+use bald_pe_write_headers::{HeaderInputs, write_headers};
 use bald_pe_write_plan::{LinkOutput, PeOptions};
 use bald_pe_write_prepare::{PrepareOptions, SyntheticOptions, prepare_timed};
 
@@ -212,7 +210,10 @@ fn link_output<'a>(
         );
     }
     phase("pe-security-reserve");
-    let image_layout = layout::place_sections(&mut prepared)?;
+    let image_layout = layout::place_sections(
+        &mut prepared,
+        bald_pe_write_headers::pe_offset(opts.dos_stub.as_deref()),
+    )?;
     let mut symbols = symbols::resolve(objects, opts, &prepared)?;
     let mut warnings = std::mem::take(&mut prepared.warnings);
     warnings.append(&mut symbols.warnings);
@@ -332,39 +333,11 @@ fn link_output<'a>(
     write_headers(
         &mut file,
         &HeaderInputs {
-            options: HeaderOptions {
-                coff: CoffOptions {
-                    timestamp: opts.timestamp,
-                    machine: opts.machine,
-                    large_address_aware: opts.large_address_aware,
-                    dll: opts.dll,
-                    fixed: opts.fixed,
-                    characteristics: opts.file_characteristics,
-                },
-                optional: OptionalHeaderOptions {
-                    image_base: opts.image_base,
-                    subsystem: opts.subsystem,
-                    guard_cf: opts.guard_cf,
-                    dynamic_base: opts.dynamic_base,
-                    nx_compat: opts.nx_compat,
-                    high_entropy_va: opts.high_entropy_va,
-                    dll_characteristics: opts.dll_characteristics
-                        | if opts.no_seh || security.no_seh(&symbols) {
-                            0x0400
-                        } else {
-                            0
-                        },
-                    file_alignment: opts.file_alignment,
-                    section_alignment: opts.section_alignment,
-                    stack_reserve: opts.stack_reserve,
-                    stack_commit: opts.stack_commit,
-                    heap_reserve: opts.heap_reserve,
-                    heap_commit: opts.heap_commit,
-                    os_version: opts.os_version,
-                    image_version: opts.image_version,
-                    subsystem_version: opts.subsystem_version,
-                },
-            },
+            options: bald_pe_write_headers::header_options(
+                opts,
+                opts.no_seh || security.no_seh(&symbols),
+            ),
+            dos_stub: opts.dos_stub.as_deref(),
             output_sections: &prepared.outsecs,
             section_order: &prepared.order,
             entry_rva,

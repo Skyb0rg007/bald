@@ -284,6 +284,7 @@ pub fn handle<'arg>(
                 _ => bail!("/lldemit: unknown option: {kind}"),
             };
         }
+        "stub" => pe.stub = Some(PathBuf::from(required()?)),
         "lldltocachepolicy" => {
             let Some(policy) = value else {
                 bail!("{arg} requires a value");

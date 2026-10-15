@@ -1967,6 +1967,9 @@ ones, from COFF objects, import libraries and static archives.
   `--defsym name=value` defines an absolute symbol (32-bit, as
   COFF holds it) and `--defsym name=other` resolves `name` to `other`, as
   `/ALTERNATENAME` does; any other expression is refused.
+- `/STUB:file` starts the image with the file, a DOS program of 64 bytes
+  or more starting `MZ`, padded to 8 bytes, and points `e_lfanew` past it
+  whatever it held, as link.exe and lld-link do.
 - `/FIXED` omits base relocations on x64. `/DYNAMICBASE:NO` keeps them but
   disables ASLR. ARM64 requires ASLR. `/NXCOMPAT:NO`, `/ALIGN`, `/FILEALIGN`
   set the corresponding header fields. `/CETCOMPAT` emits extended DLL

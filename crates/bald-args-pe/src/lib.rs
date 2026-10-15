@@ -141,6 +141,8 @@ pub struct PeArgs {
     /// GNU ld's `--disable-long-section-names`: section headers keep the
     /// first 8 bytes of each name, and the string table none.
     pub short_section_names: bool,
+    /// lld-link's `/STUB:file`: the image's DOS program.
+    pub stub: Option<PathBuf>,
     /// GNU ld's `--[no-]leading-underscore`, the last given.
     pub leading_underscore: Option<bool>,
     /// None: the target's default (on for 64-bit images, off for i386).
@@ -246,6 +248,7 @@ impl Default for PeArgs {
             gnu_pe_option: None,
             mingw_guard: (None, None),
             short_section_names: false,
+            stub: None,
             leading_underscore: None,
             lto_library: None,
             lto_adapter: None,

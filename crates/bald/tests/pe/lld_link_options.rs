@@ -2319,3 +2319,68 @@ fn dash_options_after_lldmingw_are_lld_links() {
         .arg(&object));
     assert_runs_42(&image);
 }
+
+/// lld-link's `/STUB:file`: the file, a DOS program of 64 bytes or more,
+/// starts the image, padded to 8 bytes, with e_lfanew set past it whatever
+/// it held, as link.exe and lld-link do.
+#[test]
+fn stub_replaces_the_dos_program() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("m.c", "int mainCRTStartup(void){ return 42; }\n");
+    let mut stub = b"MZ".to_vec();
+    stub.extend((2u8..105).map(|byte| byte.wrapping_mul(7)));
+    fs::write(t.path("stub.bin"), &stub).unwrap();
+    let link = |mut command: Command, image: &str, stub: &str| {
+        command
+            .args(["/nodefaultlib", "/subsystem:console"])
+            .arg(format!("/stub:{}", t.path(stub).display()))
+            .arg(format!("/out:{}", t.path(image).display()))
+            .arg(&object)
+            .output()
+            .unwrap()
+    };
+    assert!(
+        link(bald_as_lld_link(t.dir.path()), "b.exe", "stub.bin")
+            .status
+            .success()
+    );
+    assert!(
+        link(reference_lld(Flavor::LldLink), "l.exe", "stub.bin")
+            .status
+            .success()
+    );
+    let (bald, lld) = (
+        fs::read(t.path("b.exe")).unwrap(),
+        fs::read(t.path("l.exe")).unwrap(),
+    );
+    assert_eq!(bald[0x3c..0x40], 112u32.to_le_bytes());
+    assert_eq!(bald[..112], lld[..112]);
+    assert_eq!(bald[..0x3c], stub[..0x3c]);
+    assert_eq!(bald[112..116], *b"PE\0\0");
+    assert_runs_42(&t.path("b.exe"));
+    fs::write(t.path("short.bin"), b"MZ short").unwrap();
+    fs::write(t.path("bad.bin"), [0x90; 64]).unwrap();
+    for (file, message) in [
+        (
+            "short.bin",
+            "/stub: stub must be greater than or equal to 64 bytes",
+        ),
+        ("bad.bin", "/stub: invalid DOS signature"),
+    ] {
+        for command in [
+            bald_as_lld_link(t.dir.path()),
+            reference_lld(Flavor::LldLink),
+        ] {
+            let output = link(command, "x.exe", file);
+            assert!(!output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains(message),
+                "{file}"
+            );
+        }
+    }
+}

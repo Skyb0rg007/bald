@@ -240,6 +240,7 @@ pub fn load<'link>(
             .natvis
             .iter()
             .chain(&pe_args.manifest_inputs)
+            .chain(&pe_args.stub)
             .chain(&resource_paths)
         {
             mmap_input(input_context, path)?;

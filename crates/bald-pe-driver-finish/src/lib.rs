@@ -349,6 +349,7 @@ pub fn finish<'link>(
         // lld-link's unless some /DEBUG value is DWARF.
         warn_long_section_names: pe_args.lld_link && !pe_args.debug_dwarf_given,
         short_section_names: pe_args.short_section_names,
+        dos_stub: pe_args.stub.as_deref().map(dos_stub).transpose()?,
         discard_local_symbols: !pe_args.lld_link && discard_locals,
         retain_symbols: retain_symbols
             .filter(|_| !pe_args.lld_link)
@@ -647,4 +648,21 @@ mod tests {
             0x3_b4a6_0000
         );
     }
+}
+
+/// lld-link's `/STUB:file`, which must be a DOS program of 64 bytes or
+/// more, as link.exe requires.
+fn dos_stub(path: &std::path::Path) -> Result<Vec<u8>> {
+    let stub = std::fs::read(path).with_context(|| format!("could not open {}", path.display()))?;
+    ensure!(
+        stub.len() >= 64,
+        "/stub: stub must be greater than or equal to 64 bytes: {}",
+        path.display()
+    );
+    ensure!(
+        stub.starts_with(b"MZ"),
+        "/stub: invalid DOS signature: {}",
+        path.display()
+    );
+    Ok(stub)
 }

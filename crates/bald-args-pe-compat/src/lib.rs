@@ -370,7 +370,6 @@ pub const UNSUPPORTED: &[&str] = &[
     "vfsoverlay",
     "print-symbol-order",
     "sectionlayout",
-    "stub",
     "pdbstream",
 ];
 

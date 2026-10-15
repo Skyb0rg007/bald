@@ -271,6 +271,8 @@ pub struct PeOptions {
     pub warn_long_section_names: bool,
     /// GNU `--disable-long-section-names`: no long section name at all.
     pub short_section_names: bool,
+    /// lld-link's `/STUB`: the DOS program in place of Bald's own.
+    pub dos_stub: Option<Vec<u8>>,
     /// GNU `-x`: that table without the inputs' local symbols.
     pub discard_local_symbols: bool,
     /// GNU `--retain-symbols-file`: the only names that table lists.
@@ -390,6 +392,7 @@ impl Default for PeOptions {
             coff_symbols: false,
             warn_long_section_names: false,
             short_section_names: false,
+            dos_stub: None,
             discard_local_symbols: false,
             retain_symbols: None,
             writable_text: false,
