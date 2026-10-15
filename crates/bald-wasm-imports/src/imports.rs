@@ -30,6 +30,10 @@ pub struct ImportsInputs<'ctx, 'a> {
     pub shared_definitions: hashbrown::HashMap<String, usize>,
     pub table64: bool,
     pub timer: &'ctx mut bald_timing::Timer,
+    /// The types of `__wasm_set_tls_base` and, with cooperative threading,
+    /// `__wasm_get_tls_base`.
+    pub tls_type: u32,
+    pub get_tls_base_type: Option<u32>,
     pub type_maps: Vec<Vec<u32>>,
     pub want_ctors: bool,
     pub stubs: hashbrown::HashMap<String, Vec<String>>,
@@ -82,6 +86,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         shared_definitions,
         table64,
         timer,
+        tls_type,
+        get_tls_base_type,
         type_maps,
         mut want_ctors,
         stubs,
@@ -98,6 +104,51 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut import_ids = HashMap::new();
     let mut import_symbols = HashMap::<&str, (u32, u32)>::new();
     let function_import_names = function_import_names(&objects, &active, &defs)?;
+    // As in wasm-ld, cooperative threading reaches each thread's TLS block
+    // through these functions, which the embedder supplies unless an input
+    // defines them. They are imported first, even when nothing calls them.
+    let mut tls_base_functions = HashSet::new();
+    if let Some(get_type) = get_tls_base_type.filter(|_| !opts.relocatable) {
+        for (name, ty) in [
+            ("__wasm_set_tls_base", tls_type),
+            ("__wasm_get_tls_base", get_type),
+        ] {
+            if (defs.get(name)).is_some_and(|&(o, s)| !objects[o].symbols[s].undefined()) {
+                continue;
+            }
+            let index = imports.len() as u32;
+            import_ids.insert(("env", name, ty), index);
+            import_symbols.insert(name, (index, ty));
+            imports.push((
+                Import {
+                    module: "env",
+                    name,
+                    ty: 0,
+                },
+                ty,
+            ));
+            tls_base_functions.insert(name);
+        }
+        for o in (objects.iter().zip(&active))
+            .filter(|(_, a)| **a)
+            .map(|(o, _)| o)
+        {
+            let uses_global = o.symbols.iter().any(|s| {
+                s.kind == 2
+                    && s.undefined()
+                    && s.name == "__stack_pointer"
+                    && o.globals
+                        .get(s.index as usize)
+                        .is_some_and(|g| g.module == "env")
+            });
+            ensure!(
+                !uses_global,
+                "{}: object file uses globals for thread context, but \
+                 --cooperative-threading was specified",
+                member(&o.name)
+            );
+        }
+    }
     let mut symbols = live_symbols.into_sorted_positions();
     // Like wasm-ld, PIC links import an undefined function only when code
     // calls it; taking its address goes through a GOT.func import alone.
@@ -304,6 +355,14 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         }
         match (s.kind, s.name) {
             (0, "__wasm_call_ctors") => want_ctors = true,
+            (0, name) if tls_base_functions.contains(name) => {
+                let ty = type_maps[r.0][o.imports[s.index as usize].ty as usize];
+                let (index, expected) = import_symbols[name];
+                if ty != expected {
+                    import_mismatches.push(s.name);
+                }
+                values.insert(*r, u64::from(index));
+            }
             (2, name @ ("__memory_base" | "__table_base" | "__stack_pointer")) if opts.pic() => {
                 // LLVM objects may declare base globals mutable. The PIC ABI
                 // supplies immutable bases; the stack pointer remains mutable.
@@ -319,26 +378,40 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 );
                 values.insert(*r, u64::from(index));
             }
-            (0, "__wasm_init_tls") if opts.shared_memory => {
+            (0, "__wasm_init_tls") if opts.multithreaded() => {
                 ensure!(
                     function_signature_is(&objects, *r, &[if memory64 { 0x7e } else { 0x7f }])?,
                     "invalid __wasm_init_tls signature"
                 );
                 init_tls = true;
             }
+            // With cooperative threading, wasm-ld names its stack pointer and
+            // TLS base for their initial values.
             (
                 2,
-                name @ ("__stack_pointer" | "__memory_base" | "__table_base" | "__tls_base"
-                | "__tls_size" | "__tls_align"),
-            ) => {
+                name @ ("__stack_pointer"
+                | "__memory_base"
+                | "__table_base"
+                | "__tls_base"
+                | "__tls_size"
+                | "__tls_align"
+                | "__init_stack_pointer"
+                | "__init_tls_base"),
+            ) if !matches!(
+                name,
+                "__stack_pointer" | "__tls_base" | "__init_stack_pointer" | "__init_tls_base"
+            ) || name == opts.stack_pointer_name()
+                || name == opts.tls_base_name() =>
+            {
                 ensure!(
-                    opts.shared_memory || !matches!(name, "__tls_size" | "__tls_align"),
+                    opts.multithreaded() || !matches!(name, "__tls_size" | "__tls_align"),
                     "{name} requires --shared-memory"
                 );
                 let mutable = o.globals[s.index as usize].ty & 0x100 != 0;
-                if opts.shared_memory && name.starts_with("__tls_") {
+                if opts.multithreaded() && (name.starts_with("__tls_") || name == "__init_tls_base")
+                {
                     ensure!(
-                        mutable == (name == "__tls_base"),
+                        mutable == (name == opts.tls_base_name()),
                         "invalid mutability for {name}"
                     );
                 }
@@ -358,6 +431,10 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 ensure!(
                     name != "__stack_pointer" || mutable,
                     "stack pointer must be mutable"
+                );
+                ensure!(
+                    name != "__init_stack_pointer" || !mutable,
+                    "__init_stack_pointer must be immutable"
                 );
                 ensure!(
                     synthetic_globals[id as usize].1 == mutable,
@@ -736,14 +813,15 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // (see bald-wasm-gc-roots). Without garbage collection wasm-ld keeps it
     // anyway.
     let named = |name| (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == name);
+    let stack_pointer = opts.stack_pointer_name();
     if !opts.pic()
         && !opts.relocatable
-        && (named("__stack_pointer") || opts.export_all || opts.export_dynamic || !opts.gc)
-        && !defs.contains_key("__stack_pointer")
-        && !synthetic_global_ids.contains_key("__stack_pointer")
+        && (named(stack_pointer) || opts.export_all || opts.export_dynamic || !opts.gc)
+        && !defs.contains_key(stack_pointer)
+        && !synthetic_global_ids.contains_key(stack_pointer)
     {
-        synthetic_global_ids.insert("__stack_pointer".into(), synthetic_globals.len() as u32);
-        synthetic_globals.push(("__stack_pointer".into(), true));
+        synthetic_global_ids.insert(stack_pointer.into(), synthetic_globals.len() as u32);
+        synthetic_globals.push((stack_pointer.into(), !opts.cooperative_threading));
     }
     // wasm-ld 23's non-PIC __memory_base and __table_base, which it defines
     // after its stack pointer for --export-all or an export naming them.
@@ -760,7 +838,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     }
     if (opts.export_all || named("__tls_base"))
         && !opts.relocatable
-        && !opts.shared_memory
+        && !opts.multithreaded()
         && !defs.contains_key("__tls_base")
         && !synthetic_global_ids.contains_key("__tls_base")
     {
@@ -773,7 +851,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // mutable global (see Options::startup_tls_base). wasm-ld 23 leaves out
     // __memory_base (PARITY.md); an --export-all __tls_base that nothing
     // uses stays its constant.
-    if !opts.shared_memory && !opts.relocatable && !defs.contains_key("__tls_base") {
+    if !opts.multithreaded() && !opts.relocatable && !defs.contains_key("__tls_base") {
         let startup = opts.pic()
             && (synthetic_refs
                 .iter()
@@ -801,9 +879,14 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // __tls_base for __wasm_init_memory, when there is one, although
     // --print-gc-sections lists it.
     let mut collected_tls = Vec::new();
-    if opts.shared_memory && !opts.relocatable {
+    if opts.multithreaded() && !opts.relocatable {
+        // Cooperative threading keeps its TLS globals for the embedder.
         let kept = |name| {
-            !opts.gc || opts.export_all || named(name) || opts.entry.as_deref() == Some(name)
+            !opts.gc
+                || opts.export_all
+                || named(name)
+                || opts.entry.as_deref() == Some(name)
+                || (opts.cooperative_threading && name != "__wasm_init_tls")
         };
         init_tls |= kept("__wasm_init_tls");
         if !init_tls {
@@ -814,7 +897,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             .any(|(oi, di)| !objects[oi].runtime_data(di))
             || (symbols.iter()).any(|r| objects[r.0].symbols[r.1].common());
         for (name, mutable) in [
-            ("__tls_base", true),
+            (opts.tls_base_name(), true),
             ("__tls_size", false),
             ("__tls_align", false),
         ] {
@@ -823,7 +906,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
             if !kept(name) {
                 collected_tls.push(name);
-                if !(name == "__tls_base" && init_memory) {
+                if !(name == opts.tls_base_name() && init_memory) {
                     continue;
                 }
             }

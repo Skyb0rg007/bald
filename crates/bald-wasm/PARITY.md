@@ -142,6 +142,11 @@ release or loader works.
   invalid: the native callers call it with their own signature. Bald keeps
   the native definition and sends the bitcode module's calls to a typed trap
   stub (see the README's static link features).
+- **Cooperative threading.** `--cooperative-threading` (WASI P3) follows
+  wasm-ld 23 for wasm32 executables and reactors, checked by
+  `test_cooperative_threading` against wasm-ld and at run time. Bald refuses
+  it with `--shared`, `--pie` and wasm64 for now; wasm-ld 23's wasm64
+  output is not valid (its `__wasm_set_tls_base` takes an `i32`).
 - **Malformed input.** Some policies, such as rejecting overlapping
   relocations, are stricter than LLD; see [VALIDATION.md](VALIDATION.md).
 - **GC and typed-reference objects.** wasm-ld 23 rejects these objects

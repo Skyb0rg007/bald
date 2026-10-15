@@ -58,6 +58,9 @@ pub struct Options {
     pub llvm_args: Vec<String>,
     pub memory64: Option<bool>,
     pub shared_memory: bool,
+    /// `--cooperative-threading`: TLS as with shared memory, through
+    /// `__wasm_get_tls_base`/`__wasm_set_tls_base` and in unshared memory.
+    pub cooperative_threading: bool,
     pub initial_heap: u64,
     pub page_size: u64,
     pub no_growable_memory: bool,
@@ -108,6 +111,29 @@ impl Options {
     }
     pub fn pic(&self) -> bool {
         self.shared || self.pie
+    }
+    /// As in wasm-ld, shared memory and cooperative threading give each
+    /// thread its own TLS block, which `__wasm_init_tls` initializes.
+    pub fn multithreaded(&self) -> bool {
+        self.shared_memory || self.cooperative_threading
+    }
+    /// The linker's stack pointer: with cooperative threading, the
+    /// immutable value each thread's stack pointer starts from.
+    pub fn stack_pointer_name(&self) -> &'static str {
+        if self.cooperative_threading {
+            "__init_stack_pointer"
+        } else {
+            "__stack_pointer"
+        }
+    }
+    /// The linker's TLS base global: with cooperative threading, the main
+    /// thread's TLS block, which code reaches through `__wasm_get_tls_base`.
+    pub fn tls_base_name(&self) -> &'static str {
+        if self.cooperative_threading {
+            "__init_tls_base"
+        } else {
+            "__tls_base"
+        }
     }
     /// Whether `__wasm_apply_global_relocs` sets `__tls_base`. PIC TLS
     /// without shared memory is in the module's own data, at
@@ -174,6 +200,7 @@ impl Default for Options {
             llvm_args: vec![],
             memory64: None,
             shared_memory: false,
+            cooperative_threading: false,
             initial_heap: 0,
             page_size: 65536,
             no_growable_memory: false,

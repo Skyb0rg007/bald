@@ -228,12 +228,12 @@ pub fn synthetic_garbage_collection<'a>(
                 collected.push(s.name);
             }
         }
-        if !provided("__stack_pointer") {
-            collected.push("__stack_pointer");
+        if !provided(opts.stack_pointer_name()) {
+            collected.push(opts.stack_pointer_name());
         }
     }
     collected.extend(tls_globals);
-    if !opts.shared_memory
+    if !opts.multithreaded()
         && !provided("__tls_base")
         && undefined().any(|s| s.kind == 2 && s.name == "__tls_base")
     {

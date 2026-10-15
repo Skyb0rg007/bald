@@ -248,7 +248,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             }
             if matches!(r.kind, 21 | 25)
                 && !debug
-                && opts.shared_memory
+                && opts.multithreaded()
                 && let Some(t) = target
                 && let symbol = &objects[t.0].symbols[t.1]
                 && symbol.kind == 1
@@ -295,7 +295,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             }
             r.write_value(field, truncate(r.width(), value))?;
         }
-        if debug && opts.shared_memory {
+        if debug && opts.multithreaded() {
             self.tls_relative_debug(oi, c, bytes)?;
         }
         Ok(())

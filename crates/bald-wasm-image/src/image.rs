@@ -99,10 +99,11 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         weak_start,
     } = input;
     // As in wasm-ld, live TLS needs atomics and bulk-memory, with or
-    // without shared memory.
+    // without shared memory; cooperative threading needs no atomics.
     if opts.check_features && data.iter().any(|&(oi, di)| objects[oi].data[di].tls) {
         let missing: Vec<_> = ["bulk-memory", "atomics"]
             .into_iter()
+            .filter(|&feature| !(opts.cooperative_threading && feature == "atomics"))
             .filter(|feature| !features.contains_key(*feature))
             .map(|feature| {
                 format!("'{feature}' feature must be used in order to use thread-local storage")
@@ -385,11 +386,26 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             }
         }
     }
+    // With cooperative threading, the TLS base is set through
+    // __wasm_set_tls_base: an import, or an input's definition.
+    let set_tls_base = opts.cooperative_threading.then(|| {
+        let name = "__wasm_set_tls_base";
+        (imports
+            .iter()
+            .position(|(import, _)| import.module == "env" && import.name == name))
+        .map(|index| index as u32)
+        .or_else(|| (defs.get(name).and_then(|r| values.get(r))).map(|&value| value as u32))
+        .expect("cooperative TLS base setter")
+    });
     let tls = crate::runtime::Tls {
         base: tls_base,
         size: tls_size,
+        set: set_tls_base,
         global: global_imports.len() as u32
-            + synthetic_global_ids.get("__tls_base").copied().unwrap_or(0),
+            + synthetic_global_ids
+                .get(opts.tls_base_name())
+                .copied()
+                .unwrap_or(0),
         got: &tls_got,
         stores: &tls_stores,
     };
@@ -398,7 +414,11 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     } else {
         data_count
     };
-    if opts.shared_memory || !passive_data.is_empty() {
+    // As in wasm-ld, threads need the data count for their TLS templates.
+    if opts.shared_memory
+        || !passive_data.is_empty()
+        || (opts.cooperative_threading && output_data_count != 0)
+    {
         p.clear();
         uint(&mut p, output_data_count);
         section(&mut output, 12, &p);
@@ -447,7 +467,17 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 ),
             );
         }
-        if initialize_imported_bss && !opts.shared_memory {
+        if opts.cooperative_threading && emit_memory_init {
+            blob(
+                &mut tail,
+                &crate::runtime::init_memory_cooperative(
+                    &segments,
+                    &tls,
+                    initialize_imported_bss,
+                    memory64,
+                ),
+            );
+        } else if initialize_imported_bss && !opts.shared_memory {
             blob(
                 &mut tail,
                 &crate::runtime::init_bss(&segments, memory64, opts.pic().then_some(0)),
@@ -563,8 +593,12 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             .map(|&(oi, di)| (None, objects[oi].data[di].bytes))
             .chain(output_segments.iter().filter_map(|segment| {
                 segment.runtime.index.map(|_| {
+                    // Shared memory's data, and the TLS templates of
+                    // cooperative threading, are passive.
+                    let passive =
+                        opts.shared_memory || (opts.cooperative_threading && segment.runtime.tls);
                     (
-                        (!opts.shared_memory).then_some(segment.runtime.address),
+                        (!passive).then_some(segment.runtime.address),
                         segment.bytes.as_ref(),
                     )
                 })

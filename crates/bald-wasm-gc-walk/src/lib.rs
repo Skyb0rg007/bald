@@ -420,10 +420,15 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         type_maps[i] = types.intern_input(&o.type_info)?;
     }
     let void_type = types.intern(&[0x60, 0, 0])?;
-    let tls_type = if opts.shared_memory {
+    let tls_type = if opts.multithreaded() {
         types.intern(&[0x60, 1, pointer_type, 0])?
     } else {
         void_type
+    };
+    let get_tls_base_type = if opts.cooperative_threading {
+        Some(types.intern(&[0x60, 0, 1, pointer_type])?)
+    } else {
+        None
     };
     timer.phase("wasm-gc");
 
@@ -452,6 +457,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         synthetic_object,
         table64,
         tls_type,
+        get_tls_base_type,
         type_maps,
         types,
         void_type,

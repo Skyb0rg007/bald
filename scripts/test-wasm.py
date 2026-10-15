@@ -262,6 +262,96 @@ def data_layout(path):
     return exports, start, data[start:]
 
 
+# WASI P3-style objects, as Clang 23 writes them for wasm32-wasip3 (assembled
+# here by the test's Clang): TLS through __wasm_get_tls_base.
+COOPERATIVE_FEATURES = r"""
+	.section	.custom_section.target_features,"",@
+	.int8	2
+	.int8	43
+	.int8	11
+	.ascii	"bulk-memory"
+	.int8	43
+	.int8	15
+	.ascii	"mutable-globals"
+"""
+COOPERATIVE_TLS = r"""
+	.functype	__wasm_get_tls_base () -> (i32)
+	.section	.text.get,"",@
+	.globl	get
+	.type	get,@function
+get:
+	.functype	get () -> (i32)
+	.local	i32
+	call	__wasm_get_tls_base
+	local.tee	0
+	i32.const	tv@TLSREL
+	i32.add
+	i32.load	0
+	local.get	0
+	i32.const	tz@TLSREL
+	i32.add
+	i32.load	0
+	i32.add
+	i32.const	0
+	i32.load	word
+	i32.add
+	end_function
+	.section	.text.bump,"",@
+	.globl	bump
+	.type	bump,@function
+bump:
+	.functype	bump () -> ()
+	.local	i32
+	call	__wasm_get_tls_base
+	i32.const	tv@TLSREL
+	i32.add
+	local.tee	0
+	local.get	0
+	i32.load	0
+	i32.const	1
+	i32.add
+	i32.store	0
+	end_function
+	.section	.tdata.tv,"T",@
+	.globl	tv
+	.p2align	2, 0x0
+tv:
+	.int32	5
+	.size	tv, 4
+	.section	.tbss.tz,"T",@
+	.globl	tz
+	.p2align	3, 0x0
+tz:
+	.int64	0
+	.size	tz, 8
+	.section	.data.word,"",@
+	.globl	word
+	.p2align	2, 0x0
+word:
+	.int32	11
+	.size	word, 4
+"""
+COOPERATIVE_LIBRARY = r"""
+	.globaltype	base, i32
+base:
+	.section	.text.__wasm_get_tls_base,"",@
+	.globl	__wasm_get_tls_base
+	.type	__wasm_get_tls_base,@function
+__wasm_get_tls_base:
+	.functype	__wasm_get_tls_base () -> (i32)
+	global.get	base
+	end_function
+	.section	.text.__wasm_set_tls_base,"",@
+	.globl	__wasm_set_tls_base
+	.type	__wasm_set_tls_base,@function
+__wasm_set_tls_base:
+	.functype	__wasm_set_tls_base (i32) -> ()
+	local.get	0
+	global.set	base
+	end_function
+"""
+
+
 class WasmTests(unittest.TestCase):
     def setUp(self):
         self.node_flags = []
@@ -4908,6 +4998,84 @@ end_function
             out = self.link([obj], '--export=result', linker=linker)
             self.assertEqual(self.execute(out, 'e.result()'), 42)
             self.assertEqual(self.custom_sections(out)['mysec'], bytes(8), linker)
+
+    def cooperative_object(self, name, source):
+        """Assemble WASI P3-style code: TLS through __wasm_get_tls_base."""
+        path = self.dir/(name+'.s')
+        path.write_text(source + COOPERATIVE_FEATURES)
+        obj = path.with_suffix('.o')
+        run(CLANG, '--target=wasm32-unknown-unknown', '-c', path, '-o', obj)
+        return obj
+
+    def test_cooperative_threading(self):
+        # Clang 23 passes --cooperative-threading for wasm32-wasip3, whose
+        # objects reach the TLS block through __wasm_get_tls_base instead of
+        # the __tls_base global. As in wasm-ld 23: the module imports
+        # __wasm_set_tls_base and __wasm_get_tls_base, first, unless an
+        # input defines them; the TLS template is passive and the start
+        # function copies it for the main thread, setting its base, while
+        # __wasm_init_tls does so for each later thread; __init_tls_base,
+        # __tls_size and __tls_align are kept for the embedder, and the
+        # table is exported. TLS needs bulk-memory but not atomics.
+        tls = self.cooperative_object('coop_tls', COOPERATIVE_TLS)
+        plain = self.obj('coop_plain', 'int plain(int x){return x*3;}')
+        imports = ('(()=>{let base=-1; globalThis.tlsBase=()=>base; return {env:{'
+                   '__wasm_set_tls_base:v=>{base=v}, __wasm_get_tls_base:()=>base}}})()')
+        expression = ('[tlsBase(), e.get(), (e.bump(), e.get()), (e.__wasm_init_tls(0x18000), tlsBase()), '
+                      'e.get(), e.__init_tls_base.value, e.__tls_size.value, e.__tls_align.value, '
+                      'typeof e.__indirect_function_table]')
+        listing = ('const m=new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));'
+                   'console.log(JSON.stringify([WebAssembly.Module.imports(m).map(i=>i.module+"."+i.name+":"+i.kind),'
+                   'WebAssembly.Module.exports(m).map(e=>e.name).sort()]))')
+        flags = ['--cooperative-threading', '--export=get', '--export=bump', '--export=__wasm_init_tls',
+                 '--export=__init_tls_base', '--export=__tls_size', '--export=__tls_align']
+        results = []
+        for linker in [BINARY, LLD]:
+            out = self.link([tls], *flags, linker=linker)
+            results.append((self.execute(out, expression, imports),
+                            json.loads(run(NODE, '-e', listing, out).stdout)))
+        self.assertEqual(results[0], results[1])
+        values, (imported, exported) = results[0]
+        # tv is 5 and tz 0 in each thread's block; data holds 11.
+        self.assertEqual(values[1:5], [16, 17, 0x18000, 16])
+        self.assertEqual(values[0], values[5])
+        self.assertEqual(values[6:], [16, 8, 'object'])
+        self.assertEqual(imported[:2], ['env.__wasm_set_tls_base:function', 'env.__wasm_get_tls_base:function'])
+        self.assertIn('__indirect_function_table', exported)
+        # Without TLS the functions are imported all the same, and the TLS
+        # globals are 0.
+        for linker in [BINARY, LLD]:
+            out = self.link([plain], '--cooperative-threading', '--export=plain', '--export=__init_tls_base',
+                            '--export=__tls_size', '--export=__tls_align', linker=linker)
+            self.assertEqual(self.execute(out, '[e.plain(2), e.__init_tls_base.value, e.__tls_size.value, '
+                                          'e.__tls_align.value]', imports), [6, 0, 0, 0], linker)
+            self.assertEqual(json.loads(run(NODE, '-e', listing, out).stdout)[0][:2],
+                             ['env.__wasm_set_tls_base:function', 'env.__wasm_get_tls_base:function'], linker)
+        # An input that defines them, as a C library does, is used instead,
+        # and kept although only the linker's startup code calls the setter.
+        library = self.cooperative_object('coop_library', COOPERATIVE_LIBRARY)
+        for linker in [BINARY, LLD]:
+            out = self.link([tls, library], '--cooperative-threading', '--export=get', linker=linker)
+            self.assertEqual(self.execute(out, 'e.get()'), 16, linker)
+            self.assertEqual(json.loads(run(NODE, '-e', listing, out).stdout)[0], [], linker)
+        # Code using the __stack_pointer global cannot take part, and the
+        # mode excludes shared memory.
+        stack = self.obj('coop_stack', 'int big(int n){volatile char b[200]; for(int i=0;i<n;i++)b[i]=i; return b[n-1];}')
+        for linker in [BINARY, LLD]:
+            result = run(linker, '--no-entry', '--cooperative-threading', '--export=big', stack,
+                         '-o', self.dir/'coop.wasm', ok=False)
+            self.assertIn('object file uses globals for thread context, but --cooperative-threading was specified',
+                          result.stderr, linker)
+            result = run(linker, '--no-entry', '--cooperative-threading', '--shared-memory', tls,
+                         '-o', self.dir/'coop.wasm', ok=False)
+            self.assertIn('--cooperative-threading is incompatible with --shared-memory', result.stderr, linker)
+        # Bald does not implement the PIC and wasm64 forms yet (wasm-ld 23's
+        # wasm64 output is invalid).
+        for flags, message in [(['--pie'], 'does not support --shared or --pie yet'),
+                               (['-m', 'wasm64'], 'does not support wasm64 yet')]:
+            result = run(BINARY, '--no-entry', '--cooperative-threading', *flags, tls,
+                         '-o', self.dir/'coop.wasm', ok=False)
+            self.assertIn(message, result.stderr, flags)
 
     def test_tls_export_is_tls_offset(self):
         # Exported TLS globals hold the offset from __tls_base, as in wasm-ld,

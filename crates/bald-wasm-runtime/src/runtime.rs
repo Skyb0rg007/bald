@@ -14,6 +14,9 @@ pub struct Tls<'a> {
     pub base: u64,
     pub size: u64,
     pub global: u32,
+    /// With cooperative threading, `__wasm_set_tls_base`, which sets the
+    /// TLS base instead of `global`.
+    pub set: Option<u32>,
     pub got: &'a [(u32, u64)],
     pub stores: &'a [(u64, crate::shared::Address)],
 }
@@ -135,8 +138,14 @@ pub fn start(functions: &[u32]) -> Vec<u8> {
 pub fn init_tls(segments: &[Segment], tls: &Tls<'_>, memory64: bool) -> Vec<u8> {
     let mut body = vec![0];
     if tls.size != 0 {
-        body.extend([0x20, 0, 0x24]); // save allocation address in instance-local global
-        uint(&mut body, tls.global);
+        body.extend([0x20, 0]); // save the allocation address as the TLS base
+        if let Some(set) = tls.set {
+            body.push(0x10);
+            uint(&mut body, set);
+        } else {
+            body.push(0x24);
+            uint(&mut body, tls.global);
+        }
         tls.update_got(&mut body, memory64);
         // Clear alignment gaps and anything left out of the template,
         // including reused allocations, unless one segment covers the block.
@@ -154,12 +163,51 @@ pub fn init_tls(segments: &[Segment], tls: &Tls<'_>, memory64: bool) -> Vec<u8> 
         for segment in segments.iter().filter(|s| s.tls) {
             let Some(index) = segment.index else { continue };
             body.extend([0x20, 0]);
-            ptr(&mut body, segment.address - tls.base, memory64);
-            body.push(if memory64 { 0x7c } else { 0x6a });
+            // Cooperative threading copies the first template as wasm-ld
+            // does, to the TLS base itself.
+            if tls.set.is_none() || segment.address != tls.base {
+                ptr(&mut body, segment.address - tls.base, memory64);
+                body.push(if memory64 { 0x7c } else { 0x6a });
+            }
             copy(&mut body, index, segment.size);
         }
     }
     crate::shared::emit_stores(&mut body, tls.stores, Some(tls.global), memory64);
+    body.push(0x0b);
+    body
+}
+
+/// With cooperative threading, the start function copies the main thread's
+/// TLS block from its passive template, as each later thread's
+/// `__wasm_init_tls` does, and clears imported memory's BSS. Other data
+/// stays active.
+pub fn init_memory_cooperative(
+    segments: &[Segment],
+    tls: &Tls<'_>,
+    clear_bss: bool,
+    memory64: bool,
+) -> Vec<u8> {
+    let mut body = vec![0];
+    for segment in segments {
+        match segment.index {
+            Some(index) if segment.tls => {
+                ptr(&mut body, segment.address, memory64);
+                if segment.address == tls.base {
+                    ptr(&mut body, segment.address, memory64);
+                    body.push(0x10);
+                    uint(&mut body, tls.set.expect("cooperative TLS base setter"));
+                }
+                copy(&mut body, index, segment.size);
+            }
+            None if clear_bss && !segment.tls => {
+                ptr(&mut body, segment.address, memory64);
+                i32(&mut body, 0);
+                ptr(&mut body, segment.size.into(), memory64);
+                body.extend([0xfc, 11, 0]);
+            }
+            _ => {}
+        }
+    }
     body.push(0x0b);
     body
 }

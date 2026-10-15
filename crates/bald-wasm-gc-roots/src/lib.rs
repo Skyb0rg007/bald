@@ -233,7 +233,12 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     )?;
     drop(resolved_aliases);
     signature_stubs.extend(definition_stubs);
-    let runtime_names = ["__wasm_init_tls", "__tls_base", "__tls_size", "__tls_align"];
+    let runtime_names = [
+        "__wasm_init_tls",
+        opts.tls_base_name(),
+        "__tls_size",
+        "__tls_align",
+    ];
     let mut runtime_exports = BTreeSet::new();
     let mut exports: BTreeMap<String, Ref> = BTreeMap::new();
     // --export-all exports __wasm_call_ctors, which wasm-ld always defines.
@@ -245,17 +250,15 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         } else if name == "__wasm_call_ctors" {
             want_ctors = true;
             true
-        } else if (opts.shared_memory && runtime_names.contains(&name))
+        } else if (opts.multithreaded() && runtime_names.contains(&name))
             // wasm-ld defines __tls_base without shared memory too.
-            || (name == "__tls_base" && !opts.relocatable)
+            || (name == "__tls_base" && !opts.relocatable && !opts.cooperative_threading)
             // wasm-ld always defines a non-PIC stack pointer, and the
             // indirect function table whenever the module has one; its
             // non-PIC __memory_base and __table_base are globals too.
             || (!opts.pic()
-                && matches!(
-                    name,
-                    "__stack_pointer" | INDIRECT | "__memory_base" | "__table_base"
-                ))
+                && (name == opts.stack_pointer_name()
+                    || matches!(name, INDIRECT | "__memory_base" | "__table_base")))
         {
             runtime_exports.insert(name.to_owned());
             true
@@ -347,12 +350,16 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             )?;
         }
     }
-    if opts.shared_memory && opts.export_all {
+    if opts.multithreaded() && opts.export_all {
         runtime_exports.extend(runtime_names.map(str::to_owned));
     }
     // Without shared memory, wasm-ld defines an immutable __tls_base, the
     // start of the TLS block, when it is used or --export-all asks for it.
-    if opts.export_all && !opts.relocatable && !defs.contains_key("__tls_base") {
+    if opts.export_all
+        && !opts.relocatable
+        && !opts.cooperative_threading
+        && !defs.contains_key("__tls_base")
+    {
         runtime_exports.insert("__tls_base".to_owned());
     }
     // wasm-ld 23 defines a non-PIC __memory_base and __table_base, as
@@ -371,9 +378,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     if !opts.pic()
         && !opts.relocatable
         && (opts.export_all || opts.export_dynamic)
-        && !defs.contains_key("__stack_pointer")
+        && !defs.contains_key(opts.stack_pointer_name())
     {
-        runtime_exports.insert("__stack_pointer".to_owned());
+        runtime_exports.insert(opts.stack_pointer_name().to_owned());
     }
     // As in wasm-ld, -u only extracts archive members: it does not keep the
     // symbol alive for garbage collection.
@@ -385,6 +392,13 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             "destructor dispatcher must have type () -> ()"
         );
         queue.push(r);
+    }
+    // As in wasm-ld, cooperative threading keeps the definitions of the
+    // functions its startup code calls to set and find the TLS block.
+    if opts.cooperative_threading && !opts.relocatable {
+        for name in ["__wasm_set_tls_base", "__wasm_get_tls_base"] {
+            queue.extend(defs.get(name).copied().filter(|&r| defined(r)));
+        }
     }
     timer.phase("wasm-roots");
     Ok(Prepared {

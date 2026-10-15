@@ -176,8 +176,10 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             }));
     // As in wasm-ld, shared memory initializes its data once, when there is
     // any; imported memory clears its BSS.
-    let emit_memory_init =
-        (opts.shared_memory && !(data.is_empty() && commons.is_empty())) || initialize_imported_bss;
+    // With cooperative threading, it initializes the main thread's TLS.
+    let emit_memory_init = (opts.shared_memory && !(data.is_empty() && commons.is_empty()))
+        || initialize_imported_bss
+        || (opts.cooperative_threading && data.iter().any(|&(oi, di)| objects[oi].data[di].tls));
     let init_memory_id = ctors_id + u32::from(emit_ctors) + wrappers.len() as u32;
     // As in current wasm-ld, __wasm_apply_data_relocs exists only when it
     // applies a relocation: to PIC data (but TLS data under shared memory,

@@ -291,6 +291,22 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   there is data, BSS or TLS to initialize. When `__wasm_apply_global_relocs`
   exists too, the start function is `__wasm_start`, which calls it and then
   `__wasm_init_memory`. `--export-all` exports these functions and the flag.
+- Cooperative threading (`--cooperative-threading`, which Clang 23 passes
+  for `wasm32-wasip3`), as in wasm-ld 23. Each thread's TLS base is reached
+  through `__wasm_get_tls_base` and set through `__wasm_set_tls_base`, which
+  the module imports from `env`, ahead of other imports, unless an input
+  defines them; their definitions are kept. Memory is not shared: only the
+  TLS template is passive, and the start function `__wasm_init_memory`
+  copies it for the main thread and sets its base (and clears imported
+  memory's BSS), while `__wasm_init_tls` does so for each later thread.
+  The linker's stack pointer becomes the immutable `__init_stack_pointer`
+  and its TLS base the `__init_tls_base` global, the main thread's block
+  (0 without TLS); these, `__tls_size` and `__tls_align` stay for the
+  embedder. The function table is exported unless it is imported. TLS
+  needs bulk memory but not atomics. As in wasm-ld, an input that uses the
+  `__stack_pointer` global is an error, and so is `--shared-memory`. Bald
+  refuses `--shared`, `--pie` and wasm64 output in this mode for now
+  (wasm-ld 23's wasm64 output is not valid).
 - Imported or exported memory; imported, exported or growable table32/table64
   function tables; table base; stack-first layout; explicit stack, data and heap
   bounds; linker-defined layout and section boundary symbols. As in wasm-ld

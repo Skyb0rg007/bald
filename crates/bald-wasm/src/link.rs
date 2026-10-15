@@ -269,6 +269,7 @@ fn link_impl<'a>(
         synthetic_object,
         table64,
         tls_type,
+        get_tls_base_type,
         type_maps,
         types,
         void_type,
@@ -287,6 +288,10 @@ fn link_impl<'a>(
         suppressed_exports,
         timer,
     })?;
+    anyhow::ensure!(
+        !(opts.cooperative_threading && memory64),
+        "--cooperative-threading does not support wasm64 yet"
+    );
     reports::garbage_collection(
         opts,
         &objects,
@@ -338,6 +343,8 @@ fn link_impl<'a>(
         shared_definitions,
         table64,
         timer,
+        tls_type,
+        get_tls_base_type,
         type_maps,
         want_ctors,
         stubs,

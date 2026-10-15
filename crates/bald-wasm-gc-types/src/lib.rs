@@ -43,6 +43,9 @@ pub struct Live<'a> {
     pub synthetic_object: usize,
     pub table64: bool,
     pub tls_type: u32,
+    /// With cooperative threading, the type of `__wasm_get_tls_base`;
+    /// `__wasm_set_tls_base` has `tls_type`.
+    pub get_tls_base_type: Option<u32>,
     pub type_maps: Vec<Vec<u32>>,
     pub types: bald_wasm_types::types::Types,
     pub void_type: u32,
