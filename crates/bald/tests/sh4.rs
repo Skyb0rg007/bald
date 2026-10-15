@@ -287,6 +287,14 @@ fn unsupported_forms_are_refused_by_name() {
     let out = t.bald(&["-m", "shlelf_linux", "branch.o", "-o", "branch"]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("R_SH_IND12W is not supported"), "{err}");
+    // `-mrelax`'s markers are named too, as readelf names them.
+    asm(
+        "code",
+        "\t.text\n\t.globl _start\n_start:\n\t.reloc ., R_SH_CODE, 0\n\trts\n\tnop\n",
+    );
+    let out = t.bald(&["-m", "shlelf_linux", "code.o", "-o", "code"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("R_SH_CODE is not supported"), "{err}");
     // A big-endian emulation is not this target.
     let out = t.bald(&["-m", "shelf_linux", "-r", "branch.o", "-o", "big.o"]);
     assert!(!out.status.success());

@@ -2374,8 +2374,13 @@ including for `-r` and `--emit-relocs`.
   `MOVW`/`MOVT` (absolute and PC-relative), `PREL31`, `BASE_PREL`,
   `GOTOFF32`, `GOT_BREL`, `GOT_PREL`, `TLS_GD32`, `TLS_LDM32`, `TLS_LDO32`,
   `TLS_IE32`, `TLS_LE32`, `TLS_GOTDESC`, `TLS_CALL`, `THM_TLS_CALL`, `V4BX`,
-  `NONE`. Others are refused by name, as are absolute MOVW/MOVT in PIC output
-  and `TLS_LE32` in shared libraries. `R_ARM_TLS_DESCSEQ`-style relaxation
+  `NONE`, and beyond mold's set `THM_ALU_ABS_G0_NC`–`G3_NC` (Thumb-1
+  execute-only code building an address a byte at a time, as lld and GNU ld
+  link it) and the data halfword and byte `ABS16`/`ABS8` (range-checked
+  signed or unsigned, as GNU ld checks them). Others are refused by name (as
+  readelf names them), as are absolute MOVW/MOVT, address bytes and narrow
+  data words against movable symbols in PIC output and `TLS_LE32` in shared
+  libraries. `R_ARM_TLS_DESCSEQ`-style relaxation
   hints and pre-EABI relocations are refused.
 - **Interworking.** Calls become BL or BLX to match the target state. State-
   changing B/B.W and branches beyond their reach (±16 MiB for Thumb, ±32 MiB

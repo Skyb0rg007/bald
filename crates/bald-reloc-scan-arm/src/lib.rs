@@ -5,6 +5,8 @@
 
 use anyhow::Result;
 use bald_elf_abi::Rela;
+use bald_elf_arm::names::rtype_name;
+use bald_elf_arm::{R_ARM_ABS8, R_ARM_ABS16, R_ARM_THM_ALU_ABS_G0_NC, R_ARM_THM_ALU_ABS_G3_NC};
 use bald_elf_arm::{
     R_ARM_BASE_PREL, R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_GOTOFF32, R_ARM_JUMP24,
     R_ARM_MOVT_ABS, R_ARM_MOVT_PREL, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC, R_ARM_NONE,
@@ -12,7 +14,7 @@ use bald_elf_arm::{
     R_ARM_THM_JUMP8, R_ARM_THM_JUMP11, R_ARM_THM_JUMP19, R_ARM_THM_JUMP24, R_ARM_THM_MOVT_ABS,
     R_ARM_THM_MOVT_PREL, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVW_PREL_NC, R_ARM_THM_TLS_CALL,
     R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32, R_ARM_TLS_LDM32,
-    R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX, rtype_name,
+    R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX,
 };
 use bald_elf_types::R_ARM_ABS32;
 use bald_input_types::{FileId, ObjectFile};
@@ -83,7 +85,15 @@ impl RelocScan for Arm {
             R_ARM_ABS32 | R_ARM_TARGET1 => out.absolute_word_or_canonical(s),
             // A symbol's address built in registers: no dynamic relocation
             // can patch a MOVW/MOVT pair.
-            R_ARM_MOVW_ABS_NC | R_ARM_MOVT_ABS | R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVT_ABS => {
+            // ... or a byte at a time (Thumb-1 execute-only code), or a
+            // narrow data field.
+            R_ARM_MOVW_ABS_NC
+            | R_ARM_MOVT_ABS
+            | R_ARM_THM_MOVW_ABS_NC
+            | R_ARM_THM_MOVT_ABS
+            | R_ARM_THM_ALU_ABS_G0_NC..=R_ARM_THM_ALU_ABS_G3_NC
+            | R_ARM_ABS16
+            | R_ARM_ABS8 => {
                 out.absolute_field(s, shared || self.pie, rtype_name)?;
             }
             // `.ARM.extab`'s pointer to the personality routine: code,

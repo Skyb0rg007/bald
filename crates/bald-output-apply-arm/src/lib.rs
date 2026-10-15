@@ -22,6 +22,7 @@ use bald_elf_arm::{
     R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32,
     R_ARM_TLS_LDM32, R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX, load, store,
 };
+use bald_elf_arm::{R_ARM_ABS8, R_ARM_ABS16, R_ARM_THM_ALU_ABS_G0_NC, R_ARM_THM_ALU_ABS_G3_NC};
 use bald_elf_types::R_ARM_ABS32;
 
 const ARM_NOP: u32 = 0xe320_f000;
@@ -162,6 +163,19 @@ pub fn apply<const BE: bool>(
         R_ARM_MOVT_ABS | R_ARM_THM_MOVT_ABS => put(dst, (s + a) >> 16),
         R_ARM_MOVW_PREL_NC | R_ARM_THM_MOVW_PREL_NC => put(dst, s + a - p),
         R_ARM_MOVT_PREL | R_ARM_THM_MOVT_PREL => put(dst, (s + a - p) >> 16),
+        // Thumb-1 execute-only code builds an address a byte at a time.
+        R_ARM_THM_ALU_ABS_G0_NC..=R_ARM_THM_ALU_ABS_G3_NC => {
+            put(dst, (s + a) >> (8 * (rtype - R_ARM_THM_ALU_ABS_G0_NC)))
+        }
+        // Signed or unsigned, as GNU ld checks them.
+        R_ARM_ABS16 | R_ARM_ABS8 => {
+            let bits = if rtype == R_ARM_ABS16 { 16 } else { 8 };
+            let v = s + a;
+            if !(-(1 << (bits - 1))..1 << bits).contains(&v) {
+                return Err(err("is out of range"));
+            }
+            put(dst, v);
+        }
         R_ARM_TLS_GD32 | R_ARM_TLS_LDM32 | R_ARM_TLS_IE32 => put(dst, slot()? + a - p),
         R_ARM_TLS_LDO32 => put(dst, s + a - input.tls_block),
         R_ARM_TLS_LE32 => put(dst, s + a - input.thread_pointer),

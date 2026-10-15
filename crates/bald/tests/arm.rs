@@ -1193,6 +1193,78 @@ foo:
     }
 }
 
+/// Thumb-1 execute-only code (Cortex-M0's `-mexecute-only`) builds an
+/// address a byte at a time with `R_ARM_THM_ALU_ABS_G0_NC`..`G3_NC`, and
+/// `.short`/`.byte` of a symbol take `R_ARM_ABS16`/`R_ARM_ABS8`: carried out
+/// as GNU ld does, through `-r` too, and range-checked.
+#[test]
+fn thumb1_address_bytes_and_narrow_data_words() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "xo.s",
+        "\t.syntax unified\n\t.arch armv6s-m\n\t.thumb\n\t.text\n\t.globl _start\n\
+         \t.type _start, %function\n\t.thumb_func\n_start:\n\
+         \tmovs r1, #:upper8_15:value\n\tlsls r1, #8\n\tadds r1, #:upper0_7:value\n\
+         \tlsls r1, #8\n\tadds r1, #:lower8_15:value\n\tlsls r1, #8\n\
+         \tadds r1, #:lower0_7:value\n\tldr r0, [r1]\n\
+         \tldr r2, =half\n\tldrh r2, [r2]\n\tadds r0, r0, r2\n\
+         \tldr r2, =byte\n\tldrb r2, [r2]\n\tadds r0, r0, r2\n\tmovs r7, #1\n\tsvc 0\n\
+         \t.data\nhalf:\t.short v16\nbyte:\t.byte v8\n",
+    );
+    t.write(
+        "values.s",
+        "\t.syntax unified\n\t.arch armv6s-m\n\t.thumb\n\t.data\n\t.globl value, v16, v8\n\
+         \t.balign 4\n\t.space 0x1234\nvalue:\t.word 10\n\t.set v16, 12\n\t.set v8, 20\n",
+    );
+    t.tool("as", &["xo.s", "-o", "xo.o"]);
+    t.tool("as", &["values.s", "-o", "values.o"]);
+    let layout = ["-Ttext=0x10000", "-Tdata=0x12345678"];
+    let link = |out: &str, inputs: &[&str]| {
+        let mut args = vec!["--no-fork", "-o", out];
+        args.extend_from_slice(&layout);
+        args.extend_from_slice(inputs);
+        let result = t.bald(&args);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    link("xo", &["xo.o", "values.o"]);
+    assert_eq!(t.run("xo", &[]).1, Some(42));
+    let mut ld = vec!["-o", "xo.ld"];
+    ld.extend_from_slice(&layout);
+    ld.extend_from_slice(&["xo.o", "values.o"]);
+    t.tool("ld", &ld);
+    let text = |exe: &str| {
+        t.view("objdump", &["-d"], exe)
+            .lines()
+            .skip(2)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(text("xo"), text("xo.ld"));
+    // The addends survive `-r`.
+    assert!(
+        t.bald(&["--no-fork", "-r", "-o", "xo.r.o", "xo.o"])
+            .status
+            .success()
+    );
+    link("xo.r", &["xo.r.o", "values.o"]);
+    assert_eq!(t.run("xo.r", &[]).1, Some(42));
+    // A byte holds -128..255.
+    let values = std::fs::read_to_string(t.path("values.s")).unwrap();
+    t.write("far.s", &values.replace("v8, 20", "v8, 256"));
+    t.tool("as", &["far.s", "-o", "far.o"]);
+    let mut args = vec!["--no-fork", "-o", "far", "xo.o", "far.o"];
+    args.extend_from_slice(&layout);
+    let out = t.bald(&args);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("R_ARM_ABS8"), "{err}");
+}
+
 /// Run the big-endian `exe` under qemu-armeb: its exit status, or `None`
 /// when the host has no emulator for it.
 fn run_be(t: &Cross, exe: &str) -> Option<Option<i32>> {

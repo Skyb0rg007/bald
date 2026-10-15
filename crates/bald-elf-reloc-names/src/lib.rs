@@ -8,7 +8,7 @@ pub fn rtype_name(arch: Arch, rtype: u32) -> String {
     match arch {
         Arch::X86_64 => bald_elf_x86_64::rtype_name(rtype),
         Arch::X86 => bald_elf_i386::rtype_name(rtype),
-        Arch::Arm | Arch::ArmBe => bald_elf_arm::rtype_name(rtype),
+        Arch::Arm | Arch::ArmBe => bald_elf_arm::names::rtype_name(rtype),
         Arch::Sh4 | Arch::Sh4Be => bald_elf_sh4::rtype_name(rtype),
         Arch::S390x => bald_elf_s390x::rtype_name(rtype),
         Arch::M68k => bald_elf_m68k::rtype_name(rtype),

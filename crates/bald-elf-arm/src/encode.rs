@@ -59,6 +59,11 @@ pub(crate) fn read(field: Field, word: u32) -> i64 {
         }
         Field::ThumbBranch12 => sign_extend(lo & 0x7ff, 11) << 1,
         Field::ThumbBranch9 => sign_extend(lo & 0xff, 8) << 1,
+        // An address byte: the addend is the byte the assembler left, as
+        // lld reads it.
+        Field::ThumbImm8 => i64::from(lo & 0xff),
+        Field::Half => sign_extend(lo, 16),
+        Field::Byte => sign_extend(word & 0xff, 8),
     }
 }
 
@@ -91,6 +96,9 @@ pub fn write(field: Field, word: u32, val: u32) -> u32 {
         ),
         Field::ThumbBranch12 => (word & 0xffff_f800) | bits(val, 11, 1),
         Field::ThumbBranch9 => (word & 0xffff_ff00) | bits(val, 8, 1),
+        Field::ThumbImm8 => (word & 0xffff_ff00) | (val & 0xff),
+        Field::Half => val & 0xffff,
+        Field::Byte => val & 0xff,
     }
 }
 
@@ -121,6 +129,9 @@ mod tests {
             (Field::Prel31, 0x8000_0000, &[0, -4, 0x3fff_fffc]),
             (Field::ThumbBranch12, 0xe000, &[-4, 0x7fe]),
             (Field::ThumbBranch9, 0xd000, &[-4, 0xfe]),
+            (Field::ThumbImm8, 0x2000, &[0, 0x7f, 0xff]),
+            (Field::Half, 0, &[0, -1, 0x7fff, -0x8000]),
+            (Field::Byte, 0, &[0, -1, 0x7f, -0x80]),
         ];
         for &(field, base, values) in cases {
             for &v in values {

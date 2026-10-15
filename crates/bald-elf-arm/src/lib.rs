@@ -9,6 +9,7 @@
 
 pub mod branch;
 pub mod encode;
+pub mod names;
 
 use anyhow::Result;
 
@@ -52,6 +53,10 @@ pub const R_ARM_TLS_IE32: u32 = 107;
 pub const R_ARM_TLS_LE32: u32 = 108;
 pub const R_ARM_THM_TLS_DESCSEQ16: u32 = 129;
 pub const R_ARM_THM_TLS_DESCSEQ32: u32 = 130;
+pub const R_ARM_THM_ALU_ABS_G0_NC: u32 = 132;
+pub const R_ARM_THM_ALU_ABS_G1_NC: u32 = 133;
+pub const R_ARM_THM_ALU_ABS_G2_NC: u32 = 134;
+pub const R_ARM_THM_ALU_ABS_G3_NC: u32 = 135;
 
 /// The unwind index table: 8-byte (function, unwind) pairs, SHF_LINK_ORDER
 /// to the code they describe, found at run time through PT_ARM_EXIDX.
@@ -65,64 +70,6 @@ pub const EF_ARM_EABI_VER5: u32 = 0x0500_0000;
 pub const EF_ARM_ABI_FLOAT_SOFT: u32 = 0x200;
 pub const EF_ARM_ABI_FLOAT_HARD: u32 = 0x400;
 pub const EF_ARM_BE8: u32 = 0x80_0000;
-
-/// A relocation's name, for diagnostics.
-pub fn rtype_name(rtype: u32) -> String {
-    let name = match rtype {
-        R_ARM_NONE => "R_ARM_NONE",
-        R_ARM_PC24 => "R_ARM_PC24",
-        bald_elf_types::R_ARM_ABS32 => "R_ARM_ABS32",
-        R_ARM_REL32 => "R_ARM_REL32",
-        R_ARM_ABS16 => "R_ARM_ABS16",
-        R_ARM_ABS8 => "R_ARM_ABS8",
-        R_ARM_THM_CALL => "R_ARM_THM_CALL",
-        bald_elf_types::R_ARM_TLS_DESC => "R_ARM_TLS_DESC",
-        bald_elf_types::R_ARM_TLS_DTPMOD32 => "R_ARM_TLS_DTPMOD32",
-        bald_elf_types::R_ARM_TLS_DTPOFF32 => "R_ARM_TLS_DTPOFF32",
-        bald_elf_types::R_ARM_TLS_TPOFF32 => "R_ARM_TLS_TPOFF32",
-        bald_elf_types::R_ARM_COPY => "R_ARM_COPY",
-        bald_elf_types::R_ARM_GLOB_DAT => "R_ARM_GLOB_DAT",
-        bald_elf_types::R_ARM_JUMP_SLOT => "R_ARM_JUMP_SLOT",
-        bald_elf_types::R_ARM_RELATIVE => "R_ARM_RELATIVE",
-        bald_elf_types::R_ARM_IRELATIVE => "R_ARM_IRELATIVE",
-        R_ARM_GOTOFF32 => "R_ARM_GOTOFF32",
-        R_ARM_BASE_PREL => "R_ARM_BASE_PREL",
-        R_ARM_GOT_BREL => "R_ARM_GOT_BREL",
-        R_ARM_PLT32 => "R_ARM_PLT32",
-        R_ARM_CALL => "R_ARM_CALL",
-        R_ARM_JUMP24 => "R_ARM_JUMP24",
-        R_ARM_THM_JUMP24 => "R_ARM_THM_JUMP24",
-        R_ARM_TARGET1 => "R_ARM_TARGET1",
-        R_ARM_V4BX => "R_ARM_V4BX",
-        R_ARM_TARGET2 => "R_ARM_TARGET2",
-        R_ARM_PREL31 => "R_ARM_PREL31",
-        R_ARM_MOVW_ABS_NC => "R_ARM_MOVW_ABS_NC",
-        R_ARM_MOVT_ABS => "R_ARM_MOVT_ABS",
-        R_ARM_MOVW_PREL_NC => "R_ARM_MOVW_PREL_NC",
-        R_ARM_MOVT_PREL => "R_ARM_MOVT_PREL",
-        R_ARM_THM_MOVW_ABS_NC => "R_ARM_THM_MOVW_ABS_NC",
-        R_ARM_THM_MOVT_ABS => "R_ARM_THM_MOVT_ABS",
-        R_ARM_THM_MOVW_PREL_NC => "R_ARM_THM_MOVW_PREL_NC",
-        R_ARM_THM_MOVT_PREL => "R_ARM_THM_MOVT_PREL",
-        R_ARM_THM_JUMP19 => "R_ARM_THM_JUMP19",
-        R_ARM_TLS_GOTDESC => "R_ARM_TLS_GOTDESC",
-        R_ARM_TLS_CALL => "R_ARM_TLS_CALL",
-        R_ARM_TLS_DESCSEQ => "R_ARM_TLS_DESCSEQ",
-        R_ARM_THM_TLS_CALL => "R_ARM_THM_TLS_CALL",
-        R_ARM_GOT_PREL => "R_ARM_GOT_PREL",
-        R_ARM_THM_JUMP11 => "R_ARM_THM_JUMP11",
-        R_ARM_THM_JUMP8 => "R_ARM_THM_JUMP8",
-        R_ARM_TLS_GD32 => "R_ARM_TLS_GD32",
-        R_ARM_TLS_LDM32 => "R_ARM_TLS_LDM32",
-        R_ARM_TLS_LDO32 => "R_ARM_TLS_LDO32",
-        R_ARM_TLS_IE32 => "R_ARM_TLS_IE32",
-        R_ARM_TLS_LE32 => "R_ARM_TLS_LE32",
-        R_ARM_THM_TLS_DESCSEQ16 => "R_ARM_THM_TLS_DESCSEQ16",
-        R_ARM_THM_TLS_DESCSEQ32 => "R_ARM_THM_TLS_DESCSEQ32",
-        other => return format!("R_ARM_<{other}>"),
-    };
-    name.into()
-}
 
 /// The shape of the field a relocation patches.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -147,6 +94,13 @@ pub enum Field {
     ThumbBranch12,
     /// Thumb B<cond> (16-bit): imm8.
     ThumbBranch9,
+    /// Thumb-1 `movs`/`adds` (16-bit): imm8, one byte of an address
+    /// (execute-only code, `R_ARM_THM_ALU_ABS_G*`).
+    ThumbImm8,
+    /// A halfword of data (`R_ARM_ABS16`).
+    Half,
+    /// A byte of data (`R_ARM_ABS8`).
+    Byte,
 }
 
 /// Which field a relocation type patches, or `None` for a type bald does not
@@ -179,6 +133,9 @@ pub fn field(rtype: u32) -> Option<Field> {
         | R_ARM_THM_MOVT_PREL => Field::ThumbMov,
         R_ARM_THM_JUMP11 => Field::ThumbBranch12,
         R_ARM_THM_JUMP8 => Field::ThumbBranch9,
+        R_ARM_THM_ALU_ABS_G0_NC..=R_ARM_THM_ALU_ABS_G3_NC => Field::ThumbImm8,
+        R_ARM_ABS16 => Field::Half,
+        R_ARM_ABS8 => Field::Byte,
         _ => return None,
     })
 }
@@ -188,7 +145,8 @@ impl Field {
     pub const fn width(self) -> usize {
         match self {
             Field::None => 0,
-            Field::ThumbBranch12 | Field::ThumbBranch9 => 2,
+            Field::Byte => 1,
+            Field::ThumbBranch12 | Field::ThumbBranch9 | Field::ThumbImm8 | Field::Half => 2,
             _ => 4,
         }
     }
@@ -210,6 +168,7 @@ pub fn load<const BE: bool>(bytes: &[u8], field: Field) -> u32 {
     use bald_elf_byteorder::{get16, get32};
     match field.width() {
         0 => 0,
+        1 => u32::from(bytes[0]),
         2 => u32::from(get16::<BE>(bytes)),
         _ if BE && field.is_thumb32() => {
             u32::from(get16::<BE>(bytes)) | (u32::from(get16::<BE>(&bytes[2..])) << 16)
@@ -224,6 +183,7 @@ pub fn store<const BE: bool>(bytes: &mut [u8], field: Field, word: u32) {
     use bald_elf_byteorder::{put16, put32};
     match field.width() {
         0 => {}
+        1 => bytes[0] = word as u8,
         2 => put16::<BE>(bytes, word as u16),
         _ if BE && field.is_thumb32() => {
             put16::<BE>(bytes, word as u16);
@@ -258,7 +218,7 @@ pub fn icf_field(rtype: u32) -> (usize, u64) {
         return (0, 0);
     };
     let keep: u32 = match field {
-        Field::None | Field::Word => 0,
+        Field::None | Field::Word | Field::Half | Field::Byte => 0,
         Field::Prel31 => 0x8000_0000,
         // cond:op, except where BL and BLX differ, and the calls that may
         // be rewritten into NOPs whole.
@@ -268,7 +228,7 @@ pub fn icf_field(rtype: u32) -> (usize, u64) {
         Field::ThumbBranch21 => 0xfbc0 | (0xd000 << 16),
         Field::ThumbMov => 0xfbf0 | (0x8f00 << 16),
         Field::ThumbBranch12 => 0xf800,
-        Field::ThumbBranch9 => 0xff00,
+        Field::ThumbBranch9 | Field::ThumbImm8 => 0xff00,
     };
     (field.width(), keep as u64)
 }
