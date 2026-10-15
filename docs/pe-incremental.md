@@ -114,6 +114,9 @@ reference keeps its address:
     (pulled in for another name). A changed object's other weak alias of
     a member's name links in full, since a full link pulls no member for
     an aliased name;
+  * in lld-link links, each object referring to a local import (`__imp_X`
+    of the link's own X), which lld-link warns of (LNK4217): a patch that
+    adds such a reference links in full, which prints the warning;
   * in GNU-style links, the names the full link resolved to a weak
     external's default. A patch that strongly references one links in
     full when an archive member defines it, as GNU ld pulls that member

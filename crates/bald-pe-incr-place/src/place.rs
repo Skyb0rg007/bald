@@ -232,6 +232,23 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
             ));
         }
     }
+    if let Some(name) = (object.symbols.iter()).find_map(|s| {
+        let name = object.symbol_name(s);
+        let k = key(name);
+        (s.section_number == 0
+            && s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+            && (state.local_imports).binary_search(&(k, u32::MAX)).is_ok()
+            && (state.local_imports)
+                .binary_search(&(k, oi as u32))
+                .is_err())
+        .then_some(name)
+    }) {
+        return Err(format!(
+            "{} newly refers to `{}`, a local import a full link warns of (LNK4217)",
+            object.name,
+            String::from_utf8_lossy(name)
+        ));
+    }
     if let Some(entry) = state.missing_entry
         && (object.symbols.iter()).any(|s| {
             s.storage_class == IMAGE_SYM_CLASS_EXTERNAL

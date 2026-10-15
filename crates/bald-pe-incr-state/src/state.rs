@@ -233,6 +233,11 @@ pub struct State {
     /// optional) found it undefined: a patch that defines it links in
     /// full, since the image's header would have to point at it.
     pub missing_entry: Option<u128>,
+    /// Sorted, in lld-link links: (name, object) for each object the full
+    /// link warned refers to a local import (`__imp_X` of a defined X,
+    /// LNK4217). A patch that adds such a reference links in full, which
+    /// warns as lld-link does.
+    pub local_imports: Vec<(u128, u32)>,
     /// Sorted: (name key, object, bits) for the names whose own
     /// `/ALTERNATENAME` decides, as lld-link applies them, whether another
     /// alias to them applies, and the names of each archive member defining
@@ -619,6 +624,11 @@ impl State {
         if let Some(key) = self.missing_entry {
             fixed.extend_from_slice(&key.to_le_bytes());
         }
+        put(&mut fixed, self.local_imports.len());
+        for (key, object) in &self.local_imports {
+            fixed.extend_from_slice(&key.to_le_bytes());
+            fixed.extend_from_slice(&object.to_le_bytes());
+        }
         put(&mut fixed, self.chain_names.len());
         for (key, object, bits) in &self.chain_names {
             fixed.extend_from_slice(&key.to_le_bytes());
@@ -784,6 +794,12 @@ impl State {
             true => Some(u128::from_le_bytes(fixed.array::<16>()?)),
             false => None,
         };
+        let local_imports = (0..fixed.count(20)?)
+            .map(|_| {
+                let key = u128::from_le_bytes(fixed.array::<16>()?);
+                Some((key, u32::from_le_bytes(fixed.array::<4>()?)))
+            })
+            .collect::<Option<_>>()?;
         let mut chain_names = Vec::new();
         for _ in 0..fixed.count(21)? {
             let key = u128::from_le_bytes(fixed.array::<16>()?);
@@ -966,6 +982,7 @@ impl State {
             kept_aliases,
             weak_defaults,
             missing_entry,
+            local_imports,
             chain_names,
             exporters,
             guid_imports,

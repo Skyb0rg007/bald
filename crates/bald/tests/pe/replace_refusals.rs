@@ -734,3 +734,47 @@ fn weak_aliases_of_a_member_moved_by_the_same_patch_link_in_full() {
     );
     assert_full(&link(&t, &inputs), "alias", "gives `g` a weak alias");
 }
+
+/// lld-link warns of each object that imports a symbol the link defines
+/// (LNK4217): a patch that adds such a reference links in full, which
+/// warns of it; one that keeps a reference the full link warned of is
+/// patched.
+#[test]
+fn new_references_to_local_imports_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(
+        &t,
+        "m.c",
+        "int val=42;int f(int);int h(int);int entry(void){return f(1)+h(2);}",
+    );
+    let import = "__declspec(dllimport) extern int val;";
+    let a = cc(&t, "a.c", &format!("{import}int f(int x){{return val+x;}}"));
+    let c = cc(&t, "c.c", "int h(int x){return x+1;}");
+    let inputs: [&Path; 3] = [&main, &a, &c];
+    let warning = |file: &Path| {
+        format!(
+            "{}: locally defined symbol imported: val (defined in {}) [LNK4217]",
+            file.display(),
+            main.display()
+        )
+    };
+    let out = stderr(&link(&t, &inputs));
+    assert!(out.contains(&warning(&a)), "{out}");
+    cc(
+        &t,
+        "a.c",
+        &format!("{import}int f(int x){{return val+x+3;}}"),
+    );
+    assert_patched(&link(&t, &inputs), "kept reference");
+    cc(
+        &t,
+        "c.c",
+        &format!("{import}int h(int x){{return val+x+1;}}"),
+    );
+    let out = link(&t, &inputs);
+    assert_full(&out, "new reference", "LNK4217");
+    assert!(stderr(&out).contains(&warning(&c)), "{}", stderr(&out));
+}

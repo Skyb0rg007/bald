@@ -304,6 +304,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         referencer_objects,
         in_patch: Default::default(),
         kept_aliases: kept_aliases(inputs),
+        local_imports: local_imports(inputs),
         weak_defaults,
         missing_entry: (!inputs.entry.is_empty()
             && !inputs.definitions.contains_key(inputs.entry.as_bytes()))
@@ -428,6 +429,39 @@ fn kept_aliases(inputs: &Inputs<'_, '_>) -> Vec<(u32, u128)> {
         .collect();
     kept.sort_unstable();
     kept
+}
+
+/// `State::local_imports`: under lld-link, the objects referring to an
+/// `__imp_X` the link made a pointer to its own X for, and each such name
+/// (object `u32::MAX`).
+fn local_imports(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32)> {
+    if !inputs.prepared.one_hop_alternates {
+        return Vec::new();
+    }
+    let names: FxHashSet<&[u8]> = (inputs.definitions.par_iter())
+        .filter(|(name, def)| {
+            name.starts_with(b"__imp_")
+                && def.source().is_none()
+                && !(inputs.import_slots).contains_key(&*String::from_utf8_lossy(&name[6..]))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<(u128, u32)> = names.iter().map(|n| (name_key(n), u32::MAX)).collect();
+    for (oi, object) in inputs.objects.iter().enumerate() {
+        out.extend(
+            (object.symbols.iter())
+                .filter(|s| s.section_number == 0 && s.storage_class == IMAGE_SYM_CLASS_EXTERNAL)
+                .map(|s| object.symbol_name(s))
+                .filter(|name| names.contains(name))
+                .map(|name| (name_key(name), oi as u32)),
+        );
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// `State::chain_names`: under lld-link, the alias sources another
