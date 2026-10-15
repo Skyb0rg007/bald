@@ -95,10 +95,18 @@ pub struct Islands {
 }
 
 impl Islands {
-    /// How many groups hold thunks.
-    pub fn groups(&self) -> usize {
-        let counts = self.sections.iter().flat_map(|section| &section.counts);
-        counts.filter(|&&count| count > 0).count()
+    /// Each group that holds thunks: its output section and island-free
+    /// position.
+    pub fn groups(&self) -> Vec<(OutputSectionId, u64)> {
+        (self.sections.iter())
+            .flat_map(|s| {
+                s.positions
+                    .iter()
+                    .zip(&s.counts)
+                    .map(move |p| (s.output, p))
+            })
+            .filter_map(|(output, (&position, &count))| (count > 0).then_some((output, position)))
+            .collect()
     }
 
     /// Each of a group's thunks' offsets from the group at `base`, in slot

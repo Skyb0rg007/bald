@@ -2063,3 +2063,66 @@ fn a_thunks_unwind_entry_lies_within_the_scripts_bounds() {
         )],
     );
 }
+
+/// A range thunk after code no input describes needs no unwind entry of its
+/// own: GNU ld's walk drops its CANTUNWIND after the one that code gets, and
+/// its table holds no more. bald reserved an entry for every thunk group
+/// and filled the room by repeating the last entry, so the table between
+/// `__exidx_start` and `__exidx_end` ran one entry longer than ld.bfd's
+/// and ld.lld's.
+#[test]
+fn a_thunk_after_undescribed_code_takes_no_unwind_room() {
+    let ld = "arm-linux-gnueabihf-ld";
+    if !elf_tools::available("clang") || !elf_tools::available(ld) {
+        eprintln!("skipping: no clang or {ld}");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // `_start` is described, `plain` (which calls `far` 32 MiB away) is not.
+    let source = ".syntax unified\n.arm\n\
+        .section .text.start,\"ax\"\n.globl _start\n.type _start,%function\n_start:\n\
+        .fnstart\npush {r4, lr}\n.save {r4, lr}\nbl plain\npop {r4, pc}\n.fnend\n\
+        .section .text.plain,\"ax\"\n.globl plain\n.type plain,%function\nplain:\n\
+        push {lr}\nbl far\npop {pc}\n\
+        .section .text.c,\"ax\"\n.globl far\n.type far,%function\nfar:\n\
+        .fnstart\npush {r4, r5, lr}\n.save {r4, r5, lr}\npop {r4, r5, pc}\n.fnend\n\
+        .section .text.p,\"ax\"\n.globl __aeabi_unwind_cpp_pr0\n\
+        .type __aeabi_unwind_cpp_pr0,%function\n__aeabi_unwind_cpp_pr0:\nbx lr\n";
+    let object = elf_tools::clang_object(
+        &dir.path().join("plain.s"),
+        source,
+        &["--target=armv7a-none-eabi"],
+    );
+    let script = dir.path().join("plain.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text 0x08000000 : { *(.text.start) *(.text.p) *(.text.plain) }\n\
+         .ARM : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; }\n\
+         .after : { LONG(0x11223344) }\n.far 0x0a000000 : { *(.text.c) } }\n",
+    )
+    .unwrap();
+    let image = dir.path().join("plain.elf");
+    elf_tools::bald_ok(&image, &["-T", script.to_str().unwrap()], &[&object]);
+    let gnu = dir.path().join("plain-gnu.elf");
+    let out = Command::new(ld)
+        .arg("-T")
+        .arg(&script)
+        .arg(&object)
+        .arg("-o")
+        .arg(&gnu)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let span = |image: &Path| sym_addr(image, "__exidx_end") - sym_addr(image, "__exidx_start");
+    assert_searchable(&image, ".ARM", &["_start", "far"]);
+    assert_eq!(
+        span(&image),
+        span(&gnu),
+        "{:#x?}",
+        exidx_entries(&image, ".ARM")
+    );
+}

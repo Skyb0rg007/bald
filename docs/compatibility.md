@@ -2139,8 +2139,9 @@ including for `-r` and `--emit-relocs`.
   placement (`.ARM.exidx.ramfunc`) join `.ARM.exidx`, as in lld. A table a
   script places (`.ARM.exidx : { *(.ARM.exidx*) }`, or STM32CubeIDE's
   `.ARM`) is completed the same way, and what the script assigns after
-  its inputs (`__exidx_end = .`) lies past every entry, thunks' included.
-  `PT_ARM_EXIDX` and
+  its inputs (`__exidx_end = .`) lies past every entry, thunks' included;
+  a thunk's entry that merging drops (after undescribed code) takes no
+  room. `PT_ARM_EXIDX` and
   `__exidx_start`/`__exidx_end` are provided. Under `--gc-sections` index
   entries live with their code; `-r` keeps `sh_link`.
 - **Flags and attributes.** Inputs must be EABI5; BE8 inputs are refused

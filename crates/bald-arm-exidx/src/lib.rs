@@ -31,7 +31,7 @@ use bald_elf_arm::{EXIDX_CANTUNWIND, SHT_ARM_EXIDX};
 use bald_elf_types::{EM_ARM, SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_types::{ScriptItem, ScriptSecPlan};
 use rayon::prelude::*;
@@ -181,22 +181,18 @@ fn grow(
     }
 }
 
-/// Grow each table by the entries the link adds to it — for the first, a
-/// CANTUNWIND for each piece of undescribed code and the terminating one —
-/// less those ld's walk drops within each output section of code.
-pub fn reserve(
+/// Per table: (output section, offset, entry index, what it says) for
+/// every entry the table will hold, in no order.
+type Entries = Vec<(usize, u64, usize, Description)>;
+
+/// Each table's entries, with how many its inputs bring, and which table
+/// takes the entries the link adds; none when the link has no table.
+fn table_entries(
     files: &[FileRef],
     placements: &[&mut [Placement]],
-    outsecs: &mut [OutputSection],
-    plans: &mut [ScriptSecPlan],
-    merge: bool,
-) {
-    let Some(exidx) = exidx_section(outsecs).filter(|_| arm(files)) else {
-        return;
-    };
-    // Per table: (output section, offset, entry index, what it says) for
-    // every entry, and how many its inputs bring.
-    type Entries = Vec<(usize, u64, usize, Description)>;
+    outsecs: &[OutputSection],
+) -> Option<(usize, Vec<(Entries, u64)>)> {
+    let exidx = exidx_section(outsecs).filter(|_| arm(files))?;
     let mut tables: Vec<(Entries, u64)> = vec![(Vec::new(), 0); outsecs.len()];
     tables[exidx].0 = uncovered(files, placements, outsecs)
         .into_iter()
@@ -236,38 +232,92 @@ pub fn reserve(
             tables[table].0.push((output, offset, entry, kind));
         }
     }
+    Some((exidx, tables))
+}
+
+/// The entries a table needs room for: those ld's walk keeps within each
+/// output section of code, and the terminating CANTUNWIND in the table
+/// that takes it, but never less than the inputs' own entries, which are
+/// placed in the table at their offsets. Merging can only spare added
+/// entries.
+fn room(entries: &mut Entries, copied: u64, terminated: bool, merge: bool) -> u64 {
+    // Stable, so an entry listed first stays first at its offset.
+    entries.sort_by_key(|&(output, offset, entry, _)| (output, offset, entry));
+    let mut kept = u64::from(terminated);
+    let mut walk = Walk { last: None, merge };
+    let mut run = None;
+    for &(output, _, _, kind) in entries.iter() {
+        if run != Some(output) {
+            run = Some(output);
+            walk.last = None;
+        }
+        kept += u64::from(walk.keeps(kind));
+    }
+    kept.max(copied)
+}
+
+/// Grow each table by the entries the link adds to it — for the first, a
+/// CANTUNWIND for each piece of undescribed code and the terminating one —
+/// less those ld's walk drops within each output section of code.
+pub fn reserve(
+    files: &[FileRef],
+    placements: &[&mut [Placement]],
+    outsecs: &mut [OutputSection],
+    plans: &mut [ScriptSecPlan],
+    merge: bool,
+) {
+    let Some((exidx, tables)) = table_entries(files, placements, outsecs) else {
+        return;
+    };
     for (table, (mut entries, copied)) in tables.into_iter().enumerate() {
         if table != exidx && copied == 0 {
             continue;
         }
-        entries.sort_by_key(|&(output, offset, entry, _)| (output, offset, entry));
-        let mut kept = u64::from(table == exidx);
-        let mut walk = Walk { last: None, merge };
-        let mut run = None;
-        for &(output, _, _, kind) in &entries {
-            if run != Some(output) {
-                run = Some(output);
-                walk.last = None;
-            }
-            kept += u64::from(walk.keeps(kind));
-        }
-        // The inputs' own entries are placed in the table at their offsets,
-        // so it keeps at least their room; merging can only spare added
-        // entries.
-        let bytes = kept.saturating_sub(copied) * 8;
+        let bytes = (room(&mut entries, copied, table == exidx, merge) - copied) * 8;
         grow(placements, plans, outsecs, table, bytes);
     }
 }
 
-/// Grow the table by an entry for each of `groups` groups of thunks the
-/// link inserts between the code: [`finish`] says no thunk can be unwound
-/// through, which takes at most one entry a group.
-pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: usize) {
-    let outsecs = &mut bin.outsecs.secs;
-    if let Some(exidx) = exidx_section(outsecs).filter(|_| arm(files)) {
-        let plans = &mut bin.script_plans;
-        grow(&bin.placements, plans, outsecs, exidx, groups as u64 * 8);
+/// Grow the table by the entries the thunk groups at `groups` (output
+/// section, offset before the thunks go in) add: [`finish`] says no thunk
+/// can be unwound through, and ld's walk drops that CANTUNWIND after
+/// another, as for a group after code no input describes. A group can also
+/// keep an entry merging dropped, so the room is the walk's count with the
+/// groups less that without, under either merging, as [`reserve`] counts.
+pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: &[(OutputSectionId, u64)]) {
+    if groups.is_empty() {
+        return;
     }
+    let outsecs = &bin.outsecs.secs;
+    let Some((exidx, mut tables)) = table_entries(files, &bin.placements, outsecs) else {
+        return;
+    };
+    let (entries, copied) = std::mem::take(&mut tables[exidx]);
+    // A group goes before the input section at its offset.
+    let thunks = groups
+        .iter()
+        .map(|&(output, offset)| (output.index(), offset, 0, Description::CantUnwind));
+    let with: Entries = thunks.chain(entries.iter().copied()).collect();
+    let bytes = [false, true]
+        .into_iter()
+        .map(|merge| {
+            room(&mut with.clone(), copied, true, merge).saturating_sub(room(
+                &mut entries.clone(),
+                copied,
+                true,
+                merge,
+            ))
+        })
+        .max()
+        .unwrap_or(0)
+        * 8;
+    grow(
+        &bin.placements,
+        &mut bin.script_plans,
+        &mut bin.outsecs.secs,
+        exidx,
+        bytes,
+    );
 }
 
 fn prel31(word: u32, at: u64) -> u64 {
