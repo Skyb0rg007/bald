@@ -2198,6 +2198,20 @@ and data exports, rebasing).
   `--lto-O3` (`-lto-O0`…`-lto-O3` on Mach-O, `/OPT:LLDLTO=N` on PE). ThinLTO
   caches are namespaced by backend arguments. ELF uses `--plugin-opt`
   instead.
+- Mach-O takes ld64.lld's LTO options: `--thinlto-index-only[=FILE]` writes
+  each bitcode input's `.thinlto.bc` (and FILE, the native objects they
+  stand for) and no image; `--thinlto-emit-imports-files`,
+  `--thinlto-prefix-replace`, `--thinlto-object-suffix-replace`,
+  `--thinlto-jobs`, `--lto-partitions`, `--lto-debug-pass-manager` and
+  `--lto-CGO<level>` (in a command line with `-arch`) reach the helper.
+  `--thinlto-cache-policy` and ld64's `-prune_interval_lto`,
+  `-prune_after_lto` and `-max_relative_cache_size_lto` prune the
+  `-cache_path_lto` cache, combined in order as ld64.lld does, through the
+  helper or libLTO's C API. Options needing the helper fail without one.
+  Refused: `--lto-emit-llvm` and `--lto-emit-asm` (the helper writes only
+  native objects), `--lto-obj-path` and `--thinlto-cache-dir` (spelled
+  `-object_path_lto` and `-cache_path_lto`), `--lto-whole-program-visibility`
+  and the PGO and remarks options.
 - **LTO helper.** `cargo build` compiles and embeds the matching LLVM shared
   helper using an installed SDK (`LLVM_CONFIG` selects it, `CXX` overrides the
   compiler). For another SDK or packaging, build a separate helper with

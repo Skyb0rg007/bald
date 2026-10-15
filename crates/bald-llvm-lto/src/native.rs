@@ -10,6 +10,8 @@ use super::{
 pub struct NativeInput<'input> {
     bytes: &'input [u8],
     metadata: std::cell::OnceCell<ModuleMetadata>,
+    /// The input's path, which ThinLTO index files are named after.
+    name: Option<String>,
 }
 
 impl<'input> NativeInput<'input> {
@@ -17,6 +19,14 @@ impl<'input> NativeInput<'input> {
         Self {
             bytes,
             metadata: std::cell::OnceCell::new(),
+            name: None,
+        }
+    }
+
+    pub fn named(bytes: &'input [u8], name: String) -> Self {
+        Self {
+            name: Some(name),
+            ..Self::new(bytes)
         }
     }
 
@@ -55,7 +65,10 @@ impl<'input> NativeInput<'input> {
 pub struct NativeLink<'session, 'input> {
     session: &'session Session,
     modules: Vec<&'input [u8]>,
+    names: Vec<Option<&'input str>>,
     options: CompileOptions<'input>,
+    /// The helper's controls beyond `options`; see `with_adapter_options`.
+    adapter: adapter::Options,
 }
 
 impl<'session, 'input> NativeLink<'session, 'input> {
@@ -67,8 +80,17 @@ impl<'session, 'input> NativeLink<'session, 'input> {
         Self {
             session,
             modules: inputs.iter().map(|input| input.bytes).collect(),
+            names: inputs.iter().map(|input| input.name.as_deref()).collect(),
             options,
+            adapter: adapter::Options::default(),
         }
+    }
+
+    /// Code generation and ThinLTO index controls only the helper has. With
+    /// index files asked for, modules are named by their inputs' paths.
+    pub fn with_adapter_options(mut self, options: adapter::Options) -> Self {
+        self.adapter = options;
+        self
     }
 
     /// Record every discovery probe so installing an adapter defeats null reuse.
@@ -107,7 +129,7 @@ impl<'session, 'input> NativeLink<'session, 'input> {
     ) -> Result<Vec<Vec<u8>>> {
         self.session.compile_native(
             helper,
-            &self.modules,
+            (&self.modules, &self.names, &self.adapter),
             native_symbols,
             self.options,
             pic,
@@ -119,7 +141,14 @@ impl<'session, 'input> NativeLink<'session, 'input> {
     /// resolution helper can match, such as Xcode's.
     pub fn compile_liblto(&mut self, preserve: &[&[u8]]) -> Result<Vec<Vec<u8>>> {
         self.session.configure(self.options)?;
-        bald_llvm_lto_capi::compile(&self.session.lib, &self.modules, preserve, self.options)
+        let policy = self.adapter.cache_policy.as_deref();
+        bald_llvm_lto_capi::compile(
+            &self.session.lib,
+            &self.modules,
+            preserve,
+            self.options,
+            policy,
+        )
     }
     pub fn compile_adapter(
         &mut self,
@@ -129,7 +158,7 @@ impl<'session, 'input> NativeLink<'session, 'input> {
     ) -> Result<Vec<Vec<u8>>> {
         self.session.compile_native(
             helper,
-            &self.modules,
+            (&self.modules, &self.names, &self.adapter),
             native_symbols,
             self.options,
             pic,

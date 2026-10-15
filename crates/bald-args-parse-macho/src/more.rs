@@ -66,12 +66,6 @@ const UNSUPPORTED: &[(&str, &str)] = &[
         "LTO code generation follows the bitcode's own target",
     ),
     (
-        "-max_relative_cache_size_lto",
-        "the LTO cache is not pruned by size",
-    ),
-    ("-prune_after_lto", "the LTO cache is not pruned"),
-    ("-prune_interval_lto", "the LTO cache is not pruned"),
-    (
         "--cs-profile-generate",
         "context-sensitive PGO is not driven by the linker",
     ),
@@ -304,6 +298,22 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             "warning" | "error" | "suppress" => {}
             _ => bail!("-unaligned_pointers missing [ warning | error | suppress ]"),
         },
+        // ld64's LTO cache pruning, as ld64.lld spells it in a cache
+        // policy: -1 never prunes (every ten years).
+        "-prune_interval_lto" | "-prune_after_lto" | "-max_relative_cache_size_lto" => {
+            let given = value(name)?;
+            let policy = match name {
+                "-prune_interval_lto" if given == "-1" => "prune_interval=87600h".to_owned(),
+                "-prune_interval_lto" => format!("prune_interval={given}s"),
+                "-prune_after_lto" => format!("prune_after={given}s"),
+                _ => format!("cache_size={given}%"),
+            };
+            let policy = format!("--thinlto-cache-policy={policy}");
+            let options =
+                bald_lld_lto_options::plugin_options(&policy, &mut || bail!("missing value"))
+                    .map_err(|error| anyhow::anyhow!("{name} {given}: {error}"))?;
+            (macho.lld_lto).push((format!("{name} {given}"), options.unwrap_or_default()));
+        }
         "-ignore_auto_link" => macho.ignore_auto_link = true,
         "--ignore-auto-link-option" => macho.ignore_auto_link_options.push(value(name)?),
         "--strict-auto-link" => macho.strict_auto_link = true,

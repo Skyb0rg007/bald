@@ -256,6 +256,7 @@ dependencies = [
  "bald-args-macho",
  "bald-args-state",
  "bald-args-values",
+ "bald-lld-lto-options",
 ]
 
 [[package]]
@@ -3939,6 +3940,7 @@ dependencies = [
  "bald-macho-driver-dylibs",
  "bald-macho-driver-ld64",
  "bald-macho-driver-load",
+ "bald-macho-driver-lto",
  "bald-macho-dylib",
  "bald-macho-finish-emit",
  "bald-macho-incr",
@@ -4043,10 +4045,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-archive-providers",
+ "bald-args-macho",
  "bald-error",
  "bald-input-load",
  "bald-llvm-irsymtab",
  "bald-llvm-lto",
+ "bald-llvm-lto-adapter",
  "bald-llvm-lto-types",
  "bald-macho-core",
  "bald-macho-driver-archive",

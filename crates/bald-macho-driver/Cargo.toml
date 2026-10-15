@@ -28,6 +28,7 @@ bald-args-macho = { path = "../bald-args-macho" }
 bald-macho-driver-dylibs = { path = "../bald-macho-driver-dylibs" }
 bald-macho-driver-load = { path = "../bald-macho-driver-load" }
 bald-macho-driver-ld64 = { path = "../bald-macho-driver-ld64" }
+bald-macho-driver-lto = { path = "../bald-macho-driver-lto" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }

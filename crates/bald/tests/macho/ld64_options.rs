@@ -1328,6 +1328,10 @@ fn no_op_options_are_byte_identical_and_unsupported_ones_fail() {
         &["--no-warn-duplicate-rpath"],
         &["--read-workers=4"],
         &["-execute"],
+        // LTO cache pruning, with no bitcode to compile.
+        &["-max_relative_cache_size_lto", "10"],
+        &["-prune_after_lto", "10"],
+        &["-prune_interval_lto", "-1"],
     ] {
         let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], option);
         assert!(image == base, "{option:?} changed the output");
@@ -1340,8 +1344,6 @@ fn no_op_options_are_byte_identical_and_unsupported_ones_fail() {
         &["--tail-merge-strings"],
         &["--check-category-conflicts"],
         &["-mcpu", "apple-m1"],
-        &["-max_relative_cache_size_lto", "10"],
-        &["-prune_after_lto", "10"],
         &["--cs-profile-path=x"],
         &["--compression-sort=both"],
         &["-save-temps"],

@@ -39,6 +39,7 @@ type Compile = unsafe extern "C" fn(LtoCodeGen, *mut usize) -> *const c_void;
 type ThinAdd = unsafe extern "C" fn(LtoCodeGen, *const c_char, *const u8, c_int);
 type ThinSymbol = unsafe extern "C" fn(LtoCodeGen, *const u8, c_int);
 type ThinCache = unsafe extern "C" fn(LtoCodeGen, *const c_char);
+type ThinCacheSetting = unsafe extern "C" fn(LtoCodeGen, u32);
 type ThinProcess = unsafe extern "C" fn(LtoCodeGen);
 type ThinCount = unsafe extern "C" fn(LtoCodeGen) -> u32;
 type ThinObject = unsafe extern "C" fn(LtoCodeGen, u32) -> ObjectBuffer;
@@ -63,11 +64,14 @@ impl<T: Copy> Drop for Owned<T> {
 }
 
 /// Compile `modules` to native objects, keeping every symbol in `preserve`.
+/// `cache_policy`, in LLVM's `parseCachePruningPolicy` syntax, prunes the
+/// ThinLTO cache.
 pub fn compile(
     lib: &Lib,
     modules: &[&[u8]],
     preserve: &[&[u8]],
     options: CompileOptions<'_>,
+    cache_policy: Option<&str>,
 ) -> Result<Vec<Vec<u8>>> {
     let _operation = bald_llvm_lto_core::runtime::operation()?;
     let handle = lib.handle();
@@ -125,9 +129,9 @@ pub fn compile(
             lib,
             handle,
             thin,
-            &keep,
-            thin_undefined,
+            (&keep, thin_undefined),
             options,
+            cache_policy,
         )?);
     }
     if !full.is_empty() {
@@ -307,10 +311,11 @@ fn compile_thin(
     lib: &Lib,
     handle: &DynamicLibrary,
     modules: &[&[u8]],
-    preserve: &[CString],
-    cross_references: &[Vec<u8>],
+    (preserve, cross_references): (&[CString], &[Vec<u8>]),
     options: CompileOptions<'_>,
+    cache_policy: Option<&str>,
 ) -> Result<Vec<Vec<u8>>> {
+    let pruning = cache_policy.map(pruning).transpose()?.unwrap_or_default();
     let create = symbol!(handle, "thinlto_create_codegen", Create);
     let dispose = symbol!(handle, "thinlto_codegen_dispose", Dispose);
     let set_pic = symbol!(handle, "thinlto_codegen_set_pic_model", SetPic);
@@ -353,6 +358,28 @@ fn compile_thin(
         }
         if let Some(cache) = &cache {
             set_cache(generator.raw, cache.as_ptr());
+            let Pruning {
+                interval,
+                expiration,
+                percent,
+                bytes,
+                files,
+            } = pruning;
+            macro_rules! set {
+                ($value:expr, $name:literal) => {
+                    if let Some(value) = $value {
+                        symbol!(handle, $name, ThinCacheSetting)(generator.raw, value);
+                    }
+                };
+            }
+            set!(interval, "thinlto_codegen_set_cache_pruning_interval");
+            set!(expiration, "thinlto_codegen_set_cache_entry_expiration");
+            set!(
+                percent,
+                "thinlto_codegen_set_final_cache_size_relative_to_available_space"
+            );
+            set!(bytes, "thinlto_codegen_set_cache_size_bytes");
+            set!(files, "thinlto_codegen_set_cache_size_files");
         }
         for (module, identifier) in modules.iter().zip(&identifiers) {
             add(
@@ -387,6 +414,58 @@ fn compile_thin(
     }
 }
 
+/// What a cache policy (`key=value` pairs joined by `:`, as LLVM's
+/// `parseCachePruningPolicy` reads them) asks of libLTO's ThinLTO cache.
+#[derive(Default)]
+struct Pruning {
+    interval: Option<u32>,
+    expiration: Option<u32>,
+    percent: Option<u32>,
+    bytes: Option<u32>,
+    files: Option<u32>,
+}
+
+fn pruning(policy: &str) -> Result<Pruning> {
+    let number = |text: &str| -> Result<u32> {
+        (text.parse()).with_context(|| {
+            format!("cache policy {policy}: '{text}' is not a number libLTO takes")
+        })
+    };
+    let mut pruning = Pruning::default();
+    for pair in policy.split(':').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let seconds = || -> Result<u32> {
+            let (digits, unit) = value.split_at(value.len().saturating_sub(1));
+            let scale = match unit {
+                "s" => 1,
+                "m" => 60,
+                "h" => 3600,
+                _ => bail!("cache policy {policy}: '{value}' must end with one of 's', 'm' or 'h'"),
+            };
+            Ok(number(digits)?.saturating_mul(scale))
+        };
+        match key {
+            "prune_interval" => pruning.interval = Some(seconds()?.min(i32::MAX as u32)),
+            "prune_after" => pruning.expiration = Some(seconds()?),
+            "cache_size" => {
+                pruning.percent = Some(number(value.strip_suffix('%').unwrap_or(value))?)
+            }
+            "cache_size_bytes" => {
+                let (digits, scale) = match value.char_indices().last() {
+                    Some((at, 'k' | 'K')) => (&value[..at], 1 << 10),
+                    Some((at, 'm' | 'M')) => (&value[..at], 1 << 20),
+                    Some((at, 'g' | 'G')) => (&value[..at], 1 << 30),
+                    _ => (value, 1),
+                };
+                pruning.bytes = Some(number(digits)?.saturating_mul(scale));
+            }
+            "cache_size_files" => pruning.files = Some(number(value)?),
+            _ => bail!("cache policy {policy}: unknown key '{key}'"),
+        }
+    }
+    Ok(pruning)
+}
+
 /// libLTO's cache keys omit some backend options, and the resolution
 /// helper's entries must never be read back as libLTO's. Namespace the
 /// directory by this runtime and the backend arguments.
@@ -408,4 +487,21 @@ fn cache_path(
     std::fs::create_dir_all(&path)
         .with_context(|| format!("creating ThinLTO cache {}", path.display()))?;
     Ok(CString::new(path.as_os_str().as_encoded_bytes())?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pruning;
+
+    #[test]
+    fn cache_policies_become_liblto_pruning_settings() {
+        let settings = pruning("prune_interval=87600h:prune_after=2m:cache_size=50%").unwrap();
+        assert_eq!(settings.interval, Some(87600 * 3600));
+        assert_eq!(settings.expiration, Some(120));
+        assert_eq!(settings.percent, Some(50));
+        let settings = pruning("cache_size_bytes=4k:cache_size_files=3").unwrap();
+        assert_eq!((settings.bytes, settings.files), (Some(4096), Some(3)));
+        assert!(pruning("prune_after=5d").is_err());
+        assert!(pruning("bogus=1").is_err());
+    }
 }

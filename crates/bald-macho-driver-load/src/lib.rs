@@ -38,7 +38,7 @@ pub fn load<'link>(
         for ((path, _, _), input) in paths.iter().zip(&loaded) {
             if matches!(
                 input,
-                LoadedInput::Object(_) | LoadedInput::Bitcode(_) | LoadedInput::Dylib(..)
+                LoadedInput::Object(_) | LoadedInput::Bitcode(..) | LoadedInput::Dylib(..)
             ) {
                 continue;
             }
@@ -213,7 +213,7 @@ fn load_resolved_input<'link>(
     };
 
     if bald_llvm_lto::is_bitcode(data) {
-        return Ok(LoadedInput::Bitcode(data));
+        return Ok(LoadedInput::Bitcode(path.display().to_string(), data));
     }
     if bald_macho_dylib::is_tbd(data) {
         return Ok(LoadedInput::Dylib(
@@ -258,20 +258,22 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
         LoadedInput::Dylib(path, kind, weak, data) => {
             state.dylibs.push((path, kind, weak, data));
         }
-        LoadedInput::Bitcode(data) => state.bitcode.push(NativeInput::new(data)),
+        LoadedInput::Bitcode(name, data) => state.bitcode.push(NativeInput::named(data, name)),
         LoadedInput::ArchiveBitcode(members, bitcode, whole) => {
             state
                 .archive_members
                 .extend(members.into_iter().map(ArchiveMember::Parsed));
             if whole {
-                state
-                    .bitcode
-                    .extend(bitcode.into_iter().map(|(_, data)| NativeInput::new(data)));
+                state.bitcode.extend(
+                    bitcode
+                        .into_iter()
+                        .map(|(name, data)| NativeInput::named(data, name)),
+                );
             } else {
                 state.bitcode_members.extend(
                     bitcode
                         .into_iter()
-                        .map(|(name, data)| (name, NativeInput::new(data))),
+                        .map(|(name, data)| (name.clone(), NativeInput::named(data, name))),
                 );
             }
         }

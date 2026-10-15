@@ -1,3 +1,5 @@
+pub mod settings;
+
 use anyhow::{Context, Result};
 use bald_input_load::{InputContext, mmap_input};
 use bald_llvm_lto::native::{NativeInput, NativeLink};
@@ -19,6 +21,8 @@ pub fn run_lto<'link>(
     if state.bitcode.is_empty() && state.bitcode_members.is_empty() {
         return Ok(());
     }
+    let settings = settings::settings(request.options)?;
+    let index_only = settings.adapter.index_only;
     let library = match request.options.lto_library.clone() {
         Some(library) => Some(library),
         None => {
@@ -48,7 +52,8 @@ pub fn run_lto<'link>(
         anyhow::anyhow!("this link has LLVM bitcode inputs but no LTO library; pass -lto_library")
     })?;
     mmap_input(input_context, &library)?;
-    let lto = Session::open_with_options(&library, request.llvm_options)?;
+    let backend = [request.llvm_options, &settings.backend].concat();
+    let lto = Session::open_with_options(&library, &backend)?;
     mmap_input(input_context, lto.runtime().image())?;
 
     loop {
@@ -69,12 +74,14 @@ pub fn run_lto<'link>(
         }
         let bitcode_count = state.bitcode.len();
         let options = bald_llvm_lto_types::CompileOptions {
-            threads: rayon::current_num_threads(),
+            threads: settings.threads.unwrap_or_else(rayon::current_num_threads),
             cache_dir: request.options.lto_cache.as_deref(),
-            backend: request.llvm_options,
+            backend: &backend,
         };
         let bitcode: Vec<_> = state.bitcode.iter().collect();
-        let mut compilation = lto.native_link(&bitcode, options);
+        let mut compilation = lto
+            .native_link(&bitcode, options)
+            .with_adapter_options(settings.adapter.clone());
         let explicit = request.options.lto_adapter.as_deref();
         let found = request.options.lto_library.is_none();
         let worker = match compilation.adapter(explicit, found, input_context.verbose(), |path| {
@@ -83,7 +90,13 @@ pub fn run_lto<'link>(
             Ok(worker) => Some(worker),
             // No helper can be built for Xcode's libLTO (Apple ships its LLVM
             // without headers), so libLTO compiles on its own.
-            Err(error) if explicit.is_none() && NativeLink::no_matching_adapter(&error) => None,
+            Err(error)
+                if explicit.is_none()
+                    && !settings.need_helper()
+                    && NativeLink::no_matching_adapter(&error) =>
+            {
+                None
+            }
             Err(error) => return Err(error),
         };
         let objects = {
@@ -135,6 +148,10 @@ pub fn run_lto<'link>(
                 )?,
             }
         };
+        // --thinlto-index-only writes the index files and links nothing.
+        if index_only {
+            return Ok(());
+        }
         let multiple = objects.len() > 1;
         for (i, object) in objects.into_iter().enumerate() {
             let generated = input_context.storage().retain(object).as_slice();

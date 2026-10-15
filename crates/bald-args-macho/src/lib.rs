@@ -159,6 +159,12 @@ pub struct MachoArgs {
     pub max_default_common_align: Option<u8>,
     /// What to warn of about options accepted without their effect.
     pub warnings: Vec<String>,
+    /// ld.lld's LTO options and ld64's LTO cache pruning, in order: each
+    /// as given, with the LLVM gold plugin options it stands for.
+    pub lld_lto: Vec<(String, Vec<String>)>,
+    /// `--lto-CGO<level>` in an ld64 command line: LTO's code-generation
+    /// optimization level.
+    pub lto_cgo: Option<u8>,
 }
 
 impl Default for MachoArgs {
@@ -250,6 +256,8 @@ impl Default for MachoArgs {
             no_inits: false,
             max_default_common_align: None,
             warnings: Vec::new(),
+            lld_lto: Vec::new(),
+            lto_cgo: None,
         }
     }
 }

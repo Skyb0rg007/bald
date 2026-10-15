@@ -65,8 +65,23 @@ pub(super) fn handle<'a>(
         state.elf_link.plugin_opts.push(format!("O{level}"));
         return Ok(true);
     }
+    // ld64.lld's code-generation level, which Mach-O LTO passes on; the
+    // LLVM gold plugin ELF links use derives it from --lto-O.
+    if let Some(level) = arg.strip_prefix("--lto-CGO")
+        && state.macho.ld64_syntax
+    {
+        let level = level.strip_prefix('=').unwrap_or(level);
+        ensure!(
+            matches!(level, "0" | "1" | "2" | "3"),
+            "invalid codegen optimization level for LTO: {level}"
+        );
+        state.macho.lto_cgo = level.parse().ok();
+        return Ok(true);
+    }
     let mut next = || bald_args_values::required_value(argv, arg).map(str::to_owned);
     if let Some(options) = bald_lld_lto_options::plugin_options(arg, &mut next)? {
+        // Mach-O LTO reads them here, and refuses what it cannot do.
+        (state.macho.lld_lto).push((arg.to_owned(), options.clone()));
         state.elf_link.plugin_opts.extend(options);
         return Ok(true);
     }

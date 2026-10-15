@@ -76,7 +76,7 @@ impl Session {
     fn compile_native<'a>(
         &self,
         helper: &Path,
-        modules: &[&[u8]],
+        (modules, names, adapter_options): (&[&[u8]], &[Option<&str>], &adapter::Options),
         native_symbols: NativeSymbols<'_>,
         options: CompileOptions<'_>,
         pic: bool,
@@ -84,8 +84,15 @@ impl Session {
     ) -> Result<Vec<Vec<u8>>> {
         self.configure(options)?;
         let compiler = self.helper(helper)?;
+        // Index files are written beside the inputs they are named after.
+        let indexes = adapter_options.index_only
+            || adapter_options.emit_indexes
+            || adapter_options.emit_imports;
         let identifiers: Vec<_> = (0..modules.len())
-            .map(|i| format!("bald-module-{i}"))
+            .map(|i| match names.get(i).copied().flatten() {
+                Some(name) if indexes => name.to_owned(),
+                _ => format!("bald-module-{i}"),
+            })
             .collect();
         let modules: Vec<_> = modules
             .iter()
@@ -115,7 +122,7 @@ impl Session {
         adapter::compile_native(
             &compiler,
             adapter::Request {
-                options: &adapter::Options::default(),
+                options: adapter_options,
                 modules: &modules,
                 skipped: &[],
                 output: Path::new("bald-lto"),

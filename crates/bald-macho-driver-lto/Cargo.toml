@@ -10,6 +10,8 @@ bald-error = { path = "../bald-error" }
 bald-input-load = { path = "../bald-input-load" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+bald-llvm-lto-adapter = { path = "../bald-llvm-lto-adapter" }
+bald-args-macho = { path = "../bald-args-macho" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-driver-archive = { path = "../bald-macho-driver-archive" }
 bald-macho-driver-paths = { path = "../bald-macho-driver-paths" }

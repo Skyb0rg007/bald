@@ -596,3 +596,129 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
         }
     }
 }
+
+/// ld.lld's LTO options on a Mach-O link, as ld64.lld takes them:
+/// `--thinlto-index-only` writes each module's index file (and the list
+/// it names) and no image, `--lto-CGO` sets code generation's level, cache
+/// policies and ld64's `-prune_*_lto` prune the ThinLTO cache, and an
+/// option Mach-O LTO cannot honor is refused rather than dropped.
+#[test]
+fn macho_lld_lto_options_reach_the_helper() {
+    let Some(worker) = native_helper(Path::new(env!("CARGO_BIN_EXE_bald"))) else {
+        return;
+    };
+    let (bin, library) = llvm_toolchain();
+    let t = tempfile::tempdir().unwrap();
+    let path = |name: &str| t.path().join(name);
+    let stub = path("libSystem.tbd");
+    std::fs::write(
+        &stub,
+        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
+         install-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos ]\n\
+         \x20   symbols: [ dyld_stub_binder ]\n...\n",
+    )
+    .unwrap();
+    let compile = |name: &str, source: &str| {
+        let src = path(&format!("{name}.c"));
+        let obj = path(&format!("{name}.o"));
+        std::fs::write(&src, source).unwrap();
+        success(
+            Command::new(bin.join("clang"))
+                .args(["-target", "arm64-apple-macos11", "-O1", "-flto=thin"])
+                .args(["-fno-stack-protector", "-c"])
+                .arg(src)
+                .arg("-o")
+                .arg(&obj),
+        );
+        obj
+    };
+    let main = compile(
+        "main",
+        "int sum(int *, int);\nint main(int argc, char **argv) { int a[64];\n\
+         for (int i = 0; i < 64; i++) a[i] = argc + i; return sum(a, argc); }",
+    );
+    let sum = compile(
+        "sum",
+        "int sum(int *a, int n) { int s = 0; for (int i = 0; i < n; i++) s += a[i] * 3 + i;\n\
+         return s; }",
+    );
+    let link = |output: &str, flags: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        command
+            .env("BALD_CACHE", "0")
+            .args([
+                "--no-fork",
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "11.0",
+                "11.0",
+            ])
+            .arg("-lto_library")
+            .arg(&library)
+            .arg("--lto-adapter")
+            .arg(&worker)
+            .arg("-o")
+            .arg(path(output))
+            .args([&main, &sum, &stub])
+            .args(flags);
+        command.output().unwrap()
+    };
+    // Index files, and the list of the native objects they stand for.
+    let list = path("objects.txt");
+    let flag = format!("--thinlto-index-only={}", list.display());
+    let output = link("indexed", &[&flag, "--thinlto-emit-imports-files"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(!path("indexed").exists());
+    for object in [&main, &sum] {
+        for suffix in [".thinlto.bc", ".imports"] {
+            let file = format!("{}{suffix}", object.display());
+            assert!(Path::new(&file).is_file(), "{file}");
+        }
+    }
+    let listed = std::fs::read_to_string(&list).unwrap();
+    assert_eq!(listed.lines().count(), 2, "{listed}");
+    // Code generation's own optimization level.
+    let text = |output: &str, flags: &[&str]| {
+        let result = link(output, flags);
+        assert!(result.status.success(), "{flags:?}: {result:?}");
+        let image = std::fs::read(path(output)).unwrap();
+        bald_test_support_macho::image::section(&image, "__text")
+            .unwrap()
+            .size
+    };
+    assert!(text("cgo0", &["--lto-CGO0"]) > text("cgo3", &["--lto-CGO3"]));
+    // A one-file cache keeps one of the two modules' objects.
+    let cache = path("cache");
+    let cache_flag = ["-cache_path_lto", cache.to_str().unwrap()];
+    let entries = || {
+        let mut count = 0;
+        for namespace in std::fs::read_dir(&cache).unwrap().flatten() {
+            for entry in std::fs::read_dir(namespace.path()).unwrap().flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                count += usize::from(name.starts_with("llvmcache-"));
+            }
+        }
+        count
+    };
+    text("cached", &cache_flag);
+    assert_eq!(entries(), 2);
+    let policy = [&cache_flag[..], &["-prune_interval_lto", "0"]].concat();
+    let policy = [&policy[..], &["--thinlto-cache-policy=cache_size_files=1"]].concat();
+    text("pruned", &policy);
+    assert_eq!(entries(), 1);
+    for (flag, why) in [
+        ("--lto-emit-llvm", "writes only native objects"),
+        ("--lto-obj-path=x.o", "-object_path_lto"),
+        ("--lto-whole-program-visibility", "visibility"),
+    ] {
+        let output = link("refused", &[flag]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && stderr.contains(why),
+            "{flag}: {stderr}"
+        );
+    }
+}

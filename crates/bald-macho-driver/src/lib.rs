@@ -155,9 +155,12 @@ fn link_inner(
     } = request;
 
     let rpaths = &bald_macho_driver_ld64::rpaths(diagnostics, macho_args, rpaths)[..];
+    // LLD's LTO options are checked whether or not an input is bitcode.
+    let index_only = (bald_macho_driver_lto::settings::settings(macho_args)?.adapter).index_only;
     // The null-link proof covers the image, not the requested LTO side file
     // or diagnostics only a full link gives.
     if macho_args.object_path_lto.is_none()
+        && !index_only
         && macho_args.dependency_info.is_none()
         && !macho_args.warn_unused_dylibs
         && !macho_args.warn_duplicate_libraries
@@ -314,6 +317,10 @@ fn link_inner(
         &mut |phase| timer.phase(phase),
     )?;
 
+    // As ld64.lld: the index files are the output.
+    if index_only {
+        return Ok(());
+    }
     for warning in foreign_objects {
         diagnostics.warn(format_args!("{warning}"));
     }
