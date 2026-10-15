@@ -2762,6 +2762,14 @@ helper:
                 result=run(linker,'--no-entry',*flags,required,used,'-o',self.dir/'features.wasm',ok=False)
                 self.assertNotEqual(result.returncode,0,(linker,flags))
                 self.assertIn('unknown feature policy prefix',result.stderr,(linker,flags))
+                # The error names the input once.
+                self.assertEqual(result.stderr.count('required.o'),1,(linker,flags,result.stderr))
+            archive=self.dir/'required.a'
+            archive.unlink(missing_ok=True)
+            run(AR,'rcs',archive,required)
+            result=run(linker,'--no-entry','--whole-archive',archive,used,'-o',self.dir/'features.wasm',ok=False)
+            self.assertNotEqual(result.returncode,0,linker)
+            self.assertEqual(result.stderr.count('required.o'),1,(linker,result.stderr))
 
     def test_keep_synthesized_metadata_when_stripping(self):
         obj=self.obj('metadata', 'int result(void){return 42;}')

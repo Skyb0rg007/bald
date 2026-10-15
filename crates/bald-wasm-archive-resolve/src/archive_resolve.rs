@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_wasm_archive::archive::Lazy;
 use bald_wasm_archive::archive::pending::{Pending, scoped};
 use bald_wasm_definitions::definitions::Definitions;
@@ -379,14 +379,10 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 } else {
                     // A selected member can introduce an earlier dependency than
                     // another cached member. Consume errors only when selected.
-                    let mut object = parsed_members
-                        .remove(&index)
-                        .unwrap_or_else(|| {
-                            parse::parse_for_link(opts, member.name.to_owned(), member.bytes)
-                        })
-                        .with_context(|| {
-                            bald_input_archive::display_name(member.name).into_owned()
-                        })?;
+                    // The parse error already names the member.
+                    let mut object = parsed_members.remove(&index).unwrap_or_else(|| {
+                        parse::parse_for_link(opts, member.name.to_owned(), member.bytes)
+                    })?;
                     object.lazy = true;
                     reports::parsed(opts, &object);
                     if object.comdats.is_empty() && opts.wrap.is_empty() {

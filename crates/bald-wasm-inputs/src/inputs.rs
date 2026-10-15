@@ -233,10 +233,8 @@ impl<'a> EagerInputs<'a> {
                     jobs.into_par_iter()
                         .with_max_len(1)
                         .for_each(|((name, bytes), slot)| {
-                            *slot = Some(
-                                crate::parse::parse_for_link(opts, name.clone(), bytes)
-                                    .with_context(|| member(&name).into_owned()),
-                            );
+                            // The parse error already names the input.
+                            *slot = Some(crate::parse::parse_for_link(opts, name.clone(), bytes));
                         });
                 });
                 slots
@@ -249,7 +247,6 @@ impl<'a> EagerInputs<'a> {
                         .into_par_iter()
                         .map(|(name, bytes)| {
                             crate::parse::parse_for_link(opts, name.clone(), bytes)
-                                .with_context(|| member(&name).into_owned())
                         })
                         .collect()
                 })
@@ -265,10 +262,7 @@ impl<'a> EagerInputs<'a> {
         } else {
             self.0
                 .drain(..)
-                .map(|(name, bytes)| {
-                    crate::reports::parse(opts, name.clone(), bytes)
-                        .with_context(|| member(&name).into_owned())
-                })
+                .map(|(name, bytes)| crate::reports::parse(opts, name, bytes))
                 .collect()
         }
     }
