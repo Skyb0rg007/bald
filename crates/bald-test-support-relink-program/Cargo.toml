@@ -2,6 +2,8 @@
 name = "bald-test-support-relink-program"
 version.workspace = true
 edition.workspace = true
+# Development only: never published.
+publish = false
 
 [dependencies]
 

@@ -2,6 +2,8 @@
 name = "bald-test-support-dynamic"
 version.workspace = true
 edition.workspace = true
+# Development only: never published.
+publish = false
 
 [dependencies]
 bald-test-support-base = { path = "../bald-test-support-base" }

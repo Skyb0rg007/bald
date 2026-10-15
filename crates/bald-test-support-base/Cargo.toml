@@ -2,6 +2,8 @@
 name = "bald-test-support-base"
 version.workspace = true
 edition.workspace = true
+# Development only: never published.
+publish = false
 
 [dependencies]
 tempfile.workspace = true
