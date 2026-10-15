@@ -148,9 +148,9 @@ pub fn compute<'link>(
     let malformed = ErrorKind::MalformedInput;
     let mut layout =
         compute_impl(diagnostics, cache, inputs, resolution, pre, None).with_kind(malformed)?;
-    // x86-64 GOT loads relaxed out of reach keep their slots after all.
+    // GOT loads relaxed out of reach keep their slots after all.
     let mut far = rustc_hash::FxHashSet::default();
-    while bald_x86_got_reach::extend_far_targets(files, resolution, &layout, relax, &mut far)
+    while bald_got_reach::extend_far_targets(files, resolution, &layout, relax, &mut far)
         .with_kind(malformed)?
     {
         drop(layout);

@@ -226,13 +226,13 @@ pub struct X86ScanOptions<'a> {
     /// `-z noreloc-overflow`: R_X86_64_32 is an absolute word the loader
     /// relocates (R_X86_64_RELATIVE), not a refusal.
     pub no_reloc_overflow: bool,
-    /// GOT-load relaxation is on (no `--no-relax`).
+    /// GOT-load relaxation is on (no `--no-relax`); AArch64's too.
     pub relax: bool,
     /// A relaxable GOT load may keep its slot all the same: without
     /// `relax`, outside PIC (absolute targets), or with `far_got`.
     pub keep_slots: bool,
     /// Targets a relaxed GOT load cannot reach from some site in an earlier
-    /// layout (see bald-x86-got-reach): they keep their slots.
+    /// layout (see bald-got-reach): they keep their slots, on AArch64 too.
     pub far_got: Option<&'a FxHashSet<GotTarget>>,
 }
 

@@ -1547,6 +1547,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-got-reach"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
+ "bald-resolve-types",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-i386-tls"
 version = "0.1.0"
 dependencies = [
@@ -2173,6 +2188,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-types",
  "bald-error",
+ "bald-got-reach",
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
@@ -2199,7 +2215,6 @@ dependencies = [
  "bald-reloc",
  "bald-resolve-types",
  "bald-veneer-calls",
- "bald-x86-got-reach",
  "rayon",
  "rustc-hash",
 ]
@@ -7473,6 +7488,7 @@ dependencies = [
  "bald-layout-types",
  "bald-reloc-scan",
  "bald-reloc-scan-loop",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -9356,21 +9372,6 @@ name = "bald-x86-features"
 version = "0.1.0"
 dependencies = [
  "cc",
-]
-
-[[package]]
-name = "bald-x86-got-reach"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bald-elf-types",
- "bald-input-types",
- "bald-layout-placement",
- "bald-layout-types",
- "bald-reloc-scan",
- "bald-resolve-types",
- "rayon",
- "rustc-hash",
 ]
 
 [[package]]

@@ -1902,7 +1902,10 @@ past the script's end; the same holds for 32-bit ARM's thunks.
   instruction, same symbol, zero addends, same register) of a defined,
   non-preemptible, non-IFUNC, non-absolute symbol becomes `adrp`/`add` with
   no GOT slot. A symbol any other reference needs a slot for keeps it for all
-  references.
+  references. A target more than ±4 GiB of pages from a relaxed site (data
+  past a huge `.bss`) keeps its slot and every load of it, as in lld: the
+  layout is redone with slots for such targets. `--no-relax` keeps every GOT
+  load, as in lld (GNU ld never relaxes them).
 - **Undefined weak symbols.** A `b`/`bl` to one that no PLT entry stands
   in for (a static or static-pie link) becomes a NOP, as in GNU ld (lld
   branches to the next instruction); a dynamic executable (including a PIE

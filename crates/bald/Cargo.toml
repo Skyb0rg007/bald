@@ -104,6 +104,10 @@ name = "aarch64_features"
 path = "tests/aarch64/features.rs"
 
 [[test]]
+name = "aarch64_relocs"
+path = "tests/aarch64/relocs.rs"
+
+[[test]]
 name = "aarch64_runtime"
 path = "tests/aarch64/runtime.rs"
 

@@ -83,7 +83,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             // imports, undefined-weak symbols, and absolute values in a
             // position-independent image keep the GOT slot. So does a
             // relaxable load out of reach: the layout kept such a target's
-            // slot (see bald-x86-got-reach), as the scan keeps an absolute
+            // slot (see bald-got-reach), as the scan keeps an absolute
             // one's outside PIC.
             let global = (sym_idx >= obj.first_global).then(|| {
                 let file_globals = &resolution.file_globals[job.section.file().index()];

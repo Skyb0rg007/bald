@@ -28,6 +28,7 @@ pub fn scan_file(
         Arch::Aarch64 | Arch::Aarch64Be => bald_reloc_scan_aarch64::scan_file_aarch64(
             &context.inputs,
             context.x86.pie,
+            (context.x86.relax, context.x86.far_got),
             file_idx,
             obj,
             placements,

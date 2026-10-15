@@ -43,7 +43,7 @@ bald-layout-errata = { path = "../bald-layout-errata" }
 bald-layout-build-options = { path = "../bald-layout-build-options" }
 bald-branch-chain = { path = "../bald-branch-chain" }
 bald-bb-jumps = { path = "../bald-bb-jumps" }
-bald-x86-got-reach = { path = "../bald-x86-got-reach" }
+bald-got-reach = { path = "../bald-got-reach" }
 rustc-hash.workspace = true
 
 [lints]

@@ -1,5 +1,5 @@
 [package]
-name = "bald-x86-got-reach"
+name = "bald-got-reach"
 version.workspace = true
 edition.workspace = true
 

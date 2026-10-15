@@ -83,7 +83,7 @@ pub struct ScanOptions<'a> {
     pub pack_relative_relocs: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub x86_no_reloc_overflow: bool,
-    /// x86-64 GOT-load relaxation (off under `--no-relax`).
+    /// x86-64 and AArch64 GOT-load relaxation (off under `--no-relax`).
     pub x86_relax: bool,
     /// Targets whose relaxed GOT loads an earlier layout found out of reach.
     pub x86_far_got: Option<&'a rustc_hash::FxHashSet<bald_layout_types::GotTarget>>,

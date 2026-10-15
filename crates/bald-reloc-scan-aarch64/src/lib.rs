@@ -23,20 +23,25 @@ use bald_elf_types::{
 };
 use bald_input_types::{FileId, ObjectFile, SymbolId};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GotEntry, ImportKind};
+use bald_layout_types::{GotEntry, GotTarget, ImportKind};
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanInputs, ScanResult,
     absolute_global, pic_error, symbol_name, target_is_absolute,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
+use rustc_hash::FxHashSet;
 use std::cell::Cell;
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse
-/// references no dynamic relocation can fix up.
+/// references no dynamic relocation can fix up. `relax` turns GOT-load
+/// relaxation on (no `--no-relax`); `far_got` names the targets an earlier
+/// layout found a relaxed load of out of reach (see bald-got-reach), which
+/// keep their slots.
 pub fn scan_file_aarch64(
     context: &ScanInputs<'_>,
     pie: bool,
+    (relax, far_got): (bool, Option<&FxHashSet<GotTarget>>),
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
@@ -45,6 +50,8 @@ pub fn scan_file_aarch64(
     scan_file(
         &mut Aarch64 {
             pic,
+            relax,
+            far_got,
             first_global_info: (obj.first_global as u64) << 32,
             direct_symbol: Cell::new(u32::MAX),
             direct_needed: Cell::new(false),
@@ -70,9 +77,11 @@ fn rtype_name(rtype: u32) -> String {
 /// stub whose .igot slot the resolver fills (IRELATIVE). A reference to a
 /// symbol defined in a shared object becomes an import: a call routes
 /// through the PLT (JUMP_SLOT), a GOT load through a GLOB_DAT slot.
-struct Aarch64 {
+struct Aarch64<'a> {
     /// A PIE or a shared library: the image moves as a whole.
     pic: bool,
+    relax: bool,
+    far_got: Option<&'a FxHashSet<GotTarget>>,
     first_global_info: u64,
     // Relative words share the same binding requirements. Repeated fields
     // naming one label need only one check; IFUNC collection still runs.
@@ -80,7 +89,7 @@ struct Aarch64 {
     direct_needed: Cell<bool>,
 }
 
-impl RelocScan for Aarch64 {
+impl RelocScan for Aarch64<'_> {
     type Class = u32;
     /// Whether the section is writable: there an ABS64 to an import stays
     /// a symbolic dynamic relocation, as in lld and GNU ld.
@@ -305,15 +314,15 @@ impl RelocScan for Aarch64 {
             // loader fills — so the address can be interposed and stays
             // consistent process-wide. Keyed on interposable_gidx, not just
             // DSO imports, or the vtable's GOT slot goes unrelocated.
+            // `--no-relax`, or a target out of ADRP's reach from some
+            // relaxed site in an earlier layout, keeps every slot.
             R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
-                let direct = s.gidx().map(|_| {
-                    s.flags() & (GF_RELAXABLE | GF_BASE_REL | GF_IFUNC)
-                        == GF_RELAXABLE | GF_BASE_REL
-                });
-                let section = s.section_bytes()?;
-                let symbol = &s.cx.obj.symbols[s.si()];
-                if !bald_aarch64_got_relax::relaxed(s.relas, s.index, section, symbol, direct) {
-                    out.got.push(GotEntry::Addr(s.got_target()));
+                let target = s.got_target();
+                if !self.relax
+                    || self.far_got.is_some_and(|far| far.contains(&target))
+                    || !self.relaxed(s)?
+                {
+                    out.got.push(GotEntry::Addr(target));
                 }
                 out.import_if(s.interposable(), ImportKind::Got);
             }
@@ -333,6 +342,20 @@ impl RelocScan for Aarch64 {
             R_AARCH64_PREL64 | R_AARCH64_PREL32 => EhField::PcRelative,
             _ => EhField::Other,
         })
+    }
+}
+
+impl Aarch64<'_> {
+    /// Whether the scan relaxes this GOT load (bald-aarch64-got-relax).
+    fn relaxed(&self, s: &Site<'_>) -> Result<bool> {
+        let direct = s.gidx().map(|_| {
+            s.flags() & (GF_RELAXABLE | GF_BASE_REL | GF_IFUNC) == GF_RELAXABLE | GF_BASE_REL
+        });
+        let section = s.section_bytes()?;
+        let symbol = &s.cx.obj.symbols[s.si()];
+        Ok(bald_aarch64_got_relax::relaxed(
+            s.relas, s.index, section, symbol, direct,
+        ))
     }
 }
 
