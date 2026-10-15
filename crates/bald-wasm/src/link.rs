@@ -334,7 +334,7 @@ fn link_impl<'a>(
         &active,
         want_ctors || !constructors.is_empty(),
         &(weak_functions.iter())
-            .map(|&(r, _)| objects[r.0].symbols[r.1].name)
+            .map(|stub| objects[stub.symbol.0].symbols[stub.symbol.1].name)
             .collect(),
         |name| synthetic_global_ids.contains_key(name) || defs.contains_key(name),
         &collected_tls,

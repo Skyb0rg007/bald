@@ -23,7 +23,7 @@ pub struct Context<'ctx, 'a> {
     pub defs: &'ctx bald_wasm_definitions::definitions::Definitions<'a>,
     pub resolution_cache: &'ctx bald_wasm_values::values::FrozenResolution,
     pub weak_start: u32,
-    /// The end of the weak undefined functions' stubs, which have no table
+    /// The end of the stubs of missing functions that have no table
     /// slot (see bald-wasm-image-layout).
     pub weak_end: u32,
     pub signature_stub_ids: &'ctx hashbrown::HashSet<u64>,

@@ -4856,6 +4856,28 @@ value:
         self.assertIn('undefined_weak:wk', names)
         self.assertFalse(any(name.endswith(':x') for name in names))
 
+    def test_ignored_undefined_function_slot_follows_scan_order(self):
+        # wasm-ld gives an ignored strong reference a table slot only when
+        # the first live relocation it scans against the symbol (each input's
+        # code, then its data) takes its address. Any other reference marks
+        # it a stub first, and its address is then null everywhere.
+        one = self.obj('scan_one', 'int f(void); int cg(void){return f();} long pa(void){return (long)&f;}')
+        call = self.obj('scan_call', 'int f(void); int cc(void){return f();}')
+        weak = self.obj('scan_weak', '__attribute__((weak)) int f(void); int cw(void){return f?f():-1;}')
+        data = self.obj('scan_data', 'int f(void); int (*fp)(void)=&f; long pd(void){return (long)fp;}')
+        mixed = self.obj('scan_mixed', 'int f(void); int (*fp)(void)=&f; long pd(void){return (long)fp;} int cg(void){return f();}')
+        names = ('cg', 'pa', 'cc', 'cw', 'pd')
+        expression = '(()=>{const r={};for(const k of %s)if(e[k]){try{r[k]=e[k]()}catch(x){r[k]=x instanceof WebAssembly.RuntimeError?"trap":String(x)}}return r})()' % json.dumps(names)
+        flags = [f'--export-if-defined={name}' for name in names]
+        cases = [([one], {'pa': 0}), ([call, weak], {'cw': -1}), ([weak, call], {'cw': 'trap'}),
+                 ([call, data], {'pd': 0}), ([data, call], {}), ([mixed], {'pd': 0}), ([weak, one], {'pa': 1})]
+        for policy in ('--unresolved-symbols=ignore-all', '--warn-unresolved-symbols'):
+            for inputs, expected in cases:
+                results = {linker: self.execute(self.link(inputs, *flags, policy, linker=linker), expression) for linker in (BINARY, LLD)}
+                self.assertEqual(results[BINARY], results[LLD], (policy, inputs))
+                self.assertEqual({k: results[BINARY][k] for k in expected}, expected, (policy, inputs))
+        self.assertGreater(results[BINARY]['pa'], 0)
+
     def test_weak_reference_to_imported_function(self):
         # One strong reference makes a missing function strong, so a weak
         # reference elsewhere shares its import and its address, as in wasm-ld.

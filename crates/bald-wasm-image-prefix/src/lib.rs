@@ -48,7 +48,7 @@ pub struct Prefix<'ctx, 'a> {
     pub function_count: u32,
     pub functions: &'ctx [(usize, usize)],
     pub type_maps: &'ctx [Vec<u32>],
-    pub weak_functions: &'ctx [((usize, usize), u32)],
+    pub weak_functions: &'ctx [bald_wasm_object::object::Stub],
     /// The type of `__wasm_init_tls`, when the module has it.
     pub tls_type: Option<u32>,
     pub emit_ctors: bool,
@@ -251,7 +251,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     for &(i, ci) in functions {
         uint(&mut p, type_maps[i][objects[i].functions[ci] as usize]);
     }
-    for &(_, ty) in weak_functions {
+    for &bald_wasm_object::object::Stub { ty, .. } in weak_functions {
         uint(&mut p, ty);
     }
     if let Some(tls_type) = tls_type {

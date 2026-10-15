@@ -6,6 +6,19 @@ use relocations::{Relocations, Relocs};
 
 pub const TRAP_BODY: &[u8] = &[0, 0, 0x0b];
 
+/// A trap function that stands in for a missing function, one per symbol:
+/// what calls reach, and what a table slot holds when its address is not
+/// null (see bald-wasm-imports).
+#[derive(Clone, Copy, Debug)]
+pub struct Stub {
+    /// The reference that names it.
+    pub symbol: (usize, usize),
+    pub ty: u32,
+    /// Whether its address is a table slot rather than null. Stubs with
+    /// slots follow the rest.
+    pub slot: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Import<'a> {
     pub module: &'a str,

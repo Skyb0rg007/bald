@@ -2262,6 +2262,7 @@ dependencies = [
  "bald-wasm-options",
  "bald-wasm-resolution",
  "bald-wasm-select",
+ "bald-wasm-stubs",
  "bald-wasm-types",
  "bald-wasm-value-types",
  "bald-wasm-values",
@@ -2748,6 +2749,15 @@ dependencies = [
  "bald-wasm-object",
  "bald-wasm-options",
  "bald-wasm-segments",
+ "bald-wasm-values",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-stubs"
+version = "0.1.0"
+dependencies = [
+ "bald-wasm-object",
  "bald-wasm-values",
  "hashbrown 0.15.5",
 ]

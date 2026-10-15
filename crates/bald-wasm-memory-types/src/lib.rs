@@ -29,7 +29,7 @@ pub struct MemoryInputs<'ctx, 'a> {
     pub synthetic_object: usize,
     pub tag_imports: Vec<(Import<'a>, u32)>,
     pub values: bald_wasm_values::values::SymbolValues,
-    pub weak_functions: Vec<((usize, usize), u32)>,
+    pub weak_functions: Vec<bald_wasm_object::object::Stub>,
 }
 pub struct Memory<'ctx, 'a> {
     pub active: Vec<bool>,
@@ -68,7 +68,7 @@ pub struct Memory<'ctx, 'a> {
     pub tls_id: Option<u32>,
     pub tls_size: u64,
     pub values: bald_wasm_values::values::SymbolValues,
-    pub weak_functions: Vec<((usize, usize), u32)>,
+    pub weak_functions: Vec<bald_wasm_object::object::Stub>,
     pub weak_start: u32,
 }
 
@@ -108,7 +108,7 @@ pub struct LaidOut<'ctx, 'a> {
     pub tls_base: u64,
     pub tls_size: u64,
     pub values: bald_wasm_values::values::SymbolValues,
-    pub weak_functions: Vec<((usize, usize), u32)>,
+    pub weak_functions: Vec<bald_wasm_object::object::Stub>,
     pub opts: &'ctx bald_wasm_options::Options,
     pub objects: &'ctx Vec<bald_wasm_object::object::Object<'a>>,
     pub section_bounds: hashbrown::HashMap<String, &'a str>,

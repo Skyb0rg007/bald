@@ -39,7 +39,7 @@ pub struct Finish<'ctx, 'a> {
     pub timer: &'ctx mut bald_timing::Timer,
     pub tls_id: Option<u32>,
     pub values: bald_wasm_values::values::SymbolValues,
-    pub weak_functions: Vec<((usize, usize), u32)>,
+    pub weak_functions: Vec<bald_wasm_object::object::Stub>,
     pub weak_start: u32,
     pub wrapper_ids: hashbrown::HashMap<(usize, usize), u32>,
 }
@@ -161,8 +161,8 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             // wasm-ld names the stub of an ignored strong reference
             // undefined_stub, not after the symbol (it shares one per
             // signature).
-            for (index, (r, _)) in weak_functions.iter().enumerate() {
-                let symbol = &objects[r.0].symbols[r.1];
+            for (index, stub) in weak_functions.iter().enumerate() {
+                let symbol = &objects[stub.symbol.0].symbols[stub.symbol.1];
                 names[weak_start as usize + index] = Some(if symbol.weak() {
                     format!("undefined_weak:{}", symbol.name).into()
                 } else {

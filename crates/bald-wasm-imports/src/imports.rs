@@ -1,7 +1,7 @@
 use crate::definitions::Definitions;
 use crate::{
     Options,
-    object::{Import, Object, Symbol},
+    object::{Import, Object, Stub, Symbol},
 };
 use anyhow::{Result, ensure};
 use bald_input_archive::display_name as member;
@@ -60,7 +60,7 @@ pub struct Imports<'a> {
     pub type_maps: Vec<Vec<u32>>,
     pub values: bald_wasm_values::values::SymbolValues,
     pub want_ctors: bool,
-    pub weak_functions: Vec<((usize, usize), u32)>,
+    pub weak_functions: Vec<Stub>,
 }
 
 pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
@@ -802,9 +802,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     for (r, index) in synthetic_refs {
         values.insert(r, u64::from(global_imports.len() as u32 + index));
     }
-    if !weak_functions.is_empty() {
-        weak_functions = order_stubs(&objects, weak_functions);
-    }
+    let weak_functions = if weak_functions.is_empty() {
+        Vec::new()
+    } else {
+        bald_wasm_stubs::order_stubs(&objects, &live_code, &live_data, resolve, weak_functions)
+    };
     timer.phase("wasm-imports");
     Ok(Imports {
         active,
@@ -832,33 +834,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         want_ctors,
         weak_functions,
     })
-}
-
-/// Like wasm-ld, gives each missing function one stub, standing for all
-/// its references (bald-wasm-memory-values gives the rest its value), and
-/// takes any strong reference as making it strong: its address is then a
-/// table slot rather than null. Strong stubs follow the weak ones, so
-/// those that need no slot stay one range, and stand for a strong
-/// reference.
-fn order_stubs(
-    objects: &[bald_wasm_object::object::Object<'_>],
-    references: Vec<((usize, usize), u32)>,
-) -> Vec<((usize, usize), u32)> {
-    let symbol = |r: (usize, usize)| &objects[r.0].symbols[r.1];
-    let strong: HashSet<&str> = references
-        .iter()
-        .filter(|(r, _)| !symbol(*r).weak())
-        .map(|(r, _)| symbol(*r).name)
-        .collect();
-    let mut seen = HashSet::new();
-    let (strong, weak): (Vec<_>, Vec<_>) = references
-        .into_iter()
-        .filter(|(r, _)| {
-            let s = symbol(*r);
-            (!s.weak() || !strong.contains(s.name)) && seen.insert(s.name)
-        })
-        .partition(|(r, _)| !symbol(*r).weak());
-    weak.into_iter().chain(strong).collect()
 }
 
 /// The import module and explicit import name of each undefined function,
