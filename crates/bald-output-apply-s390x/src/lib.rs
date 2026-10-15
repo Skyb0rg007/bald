@@ -9,13 +9,15 @@
 //! general-dynamic literal becomes the TP-offset slot's GOT offset or the TP
 //! offset itself, and its `brasl __tls_get_offset` becomes a load through
 //! %r12 (the GOT pointer) or a no-op. The `R_390_PLT32DBL` that names
-//! `__tls_get_offset` two bytes later is then not applied: its field is
-//! part of the instruction that replaced the call.
+//! `__tls_get_offset` two bytes later is then not applied (`relaxed_call`):
+//! its field is part of the instruction that replaced the call, and nothing
+//! need define `__tls_get_offset` at all.
 
 pub mod site;
 
 use anyhow::Result;
 
+use bald_elf_abi::Rela;
 use bald_elf_s390x::{
     R_390_8, R_390_12, R_390_16, R_390_20, R_390_32, R_390_GOT12, R_390_GOT16, R_390_GOT20,
     R_390_GOT32, R_390_GOT64, R_390_GOTENT, R_390_GOTOFF16, R_390_GOTOFF32, R_390_GOTOFF64,
@@ -39,7 +41,7 @@ const NOP6: [u8; 6] = [0xc0, 0x04, 0x00, 0x00, 0x00, 0x00];
 /// Values used to apply one relocation: S, A and P, and what the scan
 /// decided about the symbol.
 #[derive(Clone, Copy)]
-pub struct ApplyInput<'a> {
+pub struct ApplyInput {
     offset: usize,
     rtype: u32,
     symbol: i64,
@@ -63,9 +65,23 @@ pub struct ApplyInput<'a> {
     pc_relative_const: bool,
     /// A weak reference nothing defines: a call to it is not range-checked.
     undef_weak: bool,
-    /// The section's input bytes, to recognize a call a TLS relaxation
-    /// has already replaced.
-    input: &'a [u8],
+}
+
+/// Whether `relas[index]` is the `R_390_PLT32DBL` field of a TLS call an
+/// executable relaxes: an `R_390_TLS_GDCALL` or `R_390_TLS_LDCALL` beside it
+/// (Clang writes the call's relocation first) marks the same `brasl` two
+/// bytes earlier. Its rewrite replaces the whole instruction, so the field
+/// is not applied and its `__tls_get_offset` need have no value.
+pub fn relaxed_call(relas: &[Rela], index: usize) -> bool {
+    let call = &relas[index];
+    call.rtype() == R_390_PLT32DBL
+        && [index.wrapping_sub(1), index + 1]
+            .into_iter()
+            .filter_map(|marker| relas.get(marker))
+            .any(|marker| {
+                matches!(marker.rtype(), R_390_TLS_GDCALL | R_390_TLS_LDCALL)
+                    && marker.r_offset + 2 == call.r_offset
+            })
 }
 
 #[inline]
@@ -105,7 +121,7 @@ fn put20(dst: &mut [u8], off: usize, value: i64) {
 /// Apply one relocation to `dst`, the section's output bytes.
 pub(crate) fn apply(
     dst: &mut [u8],
-    input: ApplyInput<'_>,
+    input: ApplyInput,
     err: &dyn Fn(&str) -> anyhow::Error,
 ) -> Result<()> {
     let ApplyInput {
@@ -189,10 +205,6 @@ pub(crate) fn apply(
         }
         R_390_PC32DBL => put(dst, off, 4, dbl(s + a - p, 32)? as u64),
         R_390_PLT32DBL => {
-            // The call a TLS relaxation replaced: its field is gone.
-            if off >= 2 && input.input.get(off - 2..off) != dst.get(off - 2..off) {
-                return Ok(());
-            }
             let v = s + a - p;
             let v = if input.undef_weak {
                 v >> 1
@@ -289,7 +301,7 @@ pub(crate) fn apply(
 mod tests {
     use super::*;
 
-    fn input(rtype: u32, symbol: i64, addend: i64, place: i64) -> ApplyInput<'static> {
+    fn input(rtype: u32, symbol: i64, addend: i64, place: i64) -> ApplyInput {
         ApplyInput {
             offset: 2,
             rtype,
@@ -304,7 +316,6 @@ mod tests {
             ld_relaxed: true,
             pc_relative_const: true,
             undef_weak: false,
-            input: &[0xc4, 0x18, 0, 0, 0, 0],
         }
     }
 

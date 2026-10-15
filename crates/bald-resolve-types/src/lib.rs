@@ -116,9 +116,9 @@ pub enum Definition {
     /// Weakly referenced but never defined; resolves to address 0.
     WeakUndef,
     /// Strongly referenced but undefined, where we expect every reference to
-    /// be consumed by relocation relaxation (__tls_get_addr when all
-    /// GD/LD TLS sequences relax to LE). Any surviving reference is an error
-    /// at relocation time.
+    /// be consumed by relocation relaxation (__tls_get_addr, or s390x's
+    /// __tls_get_offset, when all GD/LD TLS sequences relax). Any surviving
+    /// reference is an error at relocation time.
     DeferredUndef,
     /// Defined by a shared object; bound at runtime. The link-time value is
     /// the canonical PLT entry (functions) or the .bss copy (data with

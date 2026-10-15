@@ -365,6 +365,10 @@ fn apply_relocations_arch<
         if rtype == R_X86_64_NONE {
             continue;
         }
+        // A relaxed s390x TLS call's `__tls_get_offset` may have no value.
+        if S390 && !layout.shared && bald_output_apply_s390x::relaxed_call(relas, i - 1) {
+            continue;
+        }
         let sym_idx = bald_input_types::SymbolId::from_u32(rela.sym()).index();
         // Guard against `values.len()` (== `obj.symbols.len()` by construction).
         // `merge_sym` was resliced to the same length above, so this one check
@@ -578,7 +582,6 @@ fn apply_relocations_arch<
                     symbol: s,
                     addend: a,
                     place: p,
-                    input: src,
                 },
                 &|what| reloc_err(obj, rtype, sym_idx, what),
             )?;

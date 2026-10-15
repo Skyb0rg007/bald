@@ -2599,7 +2599,8 @@ from glibc C and C++, following mold's `arch-s390x.cc`.
   `--hash-style=sysv` with 8-byte `.hash` words.
 - **TLS**: variant 2. Executables relax GD to IE or LE and LD to LE (the
   literal-pool word becomes a GOT or TP offset; `brasl __tls_get_offset`
-  becomes `lg %r2,0(%r2,%r12)` or a no-op). Shared libraries keep them
+  becomes `lg %r2,0(%r2,%r12)` or a no-op, and the rewritten call needs no
+  `__tls_get_offset` definition, as in lld). Shared libraries keep them
   (`R_390_TLS_DTPMOD`/`DTPOFF`); IE uses `TLS_TPOFF`.
 - **Layout.** Non-PIE base 0x1000000; 4 KiB alignment; code padding `nopr`.
 - `.eh_frame` rebuild, `--gc-sections`, `--icf`, `--emit-relocs`,
@@ -2611,7 +2612,8 @@ Tests (`crates/bald/tests/s390x.rs`) run glibc C and C++ programs under
 `qemu-s390x`: static, static-PIE, non-PIE, PIE, eager and lazy
 (`LD_BIND_NOT`); a shared library with TLS, IFUNC, callbacks and written data
 paired with GNU ld both ways; dynamic relocations matching GNU ld; every TLS
-model; C++ exceptions across a library and through `--gc-sections`,
+model, and a freestanding static program whose relaxed calls name no
+`__tls_get_offset`; C++ exceptions across a library and through `--gc-sections`,
 `--icf=all` and `-r`; linker-script data.
 
 ## m68k ELF (big-endian, 32-bit)

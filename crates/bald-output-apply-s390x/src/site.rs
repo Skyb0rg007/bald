@@ -37,8 +37,6 @@ pub struct Site<'a, 'link> {
     pub symbol: i64,
     pub addend: i64,
     pub place: i64,
-    /// The section's input bytes.
-    pub input: &'a [u8],
 }
 
 /// Apply one relocation of a copy job.
@@ -60,7 +58,6 @@ pub fn apply_site(
         symbol,
         addend,
         place,
-        input,
     } = site;
     let rtype = rela.rtype();
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
@@ -141,7 +138,6 @@ pub fn apply_site(
             ld_relaxed,
             pc_relative_const,
             undef_weak,
-            input,
         },
         err,
     )

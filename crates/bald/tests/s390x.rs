@@ -357,3 +357,76 @@ fn non_pic_personality_pointers_reach_imported_routines() {
     ]);
     t.expect("unwind", "cleanup 7\nend of stack\n");
 }
+
+const FREESTANDING_TLS: &str = r#"
+extern __thread int v;
+static __thread int w = 2;
+static long block[8];
+__attribute__((noinline)) int *v_addr(void) { return &v; }
+__attribute__((noinline)) int *w_addr(void) { return &w; }
+void _start(void) {
+    unsigned long tp = (unsigned long)&block[8];
+    __asm__ volatile("sar %%a1, %0\n\tsrlg %0, %0, 32\n\tsar %%a0, %0" : "+r"(tp));
+    *v_addr() = 7;
+    *w_addr() = 5;
+    register long code __asm__("r2") = v + w + (block[7] >> 32) + (int)block[7];
+    register long nr __asm__("r1") = 1;
+    __asm__ volatile("svc 0" : : "r"(code), "r"(nr));
+    for (;;) {}
+}
+__thread int v = 1;
+"#;
+
+/// A freestanding static program's general- and local-dynamic calls relax,
+/// so no `__tls_get_offset` need exist, as in lld. Clang writes
+/// each call's `R_390_PLT32DBL` before its `R_390_TLS_GDCALL` marker. The
+/// program points the thread pointer past a block of its own and exits with
+/// what it stored there. Needs only Clang and qemu, not the glibc toolchain.
+#[test]
+fn relaxed_tls_calls_need_no_tls_get_offset() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    std::fs::write(path("free.c"), FREESTANDING_TLS).unwrap();
+    let compiled = std::process::Command::new("clang")
+        .args([
+            "--target=s390x-linux-gnu",
+            "-O2",
+            "-fPIC",
+            "-ffreestanding",
+            "-c",
+        ])
+        .arg(path("free.c"))
+        .arg("-o")
+        .arg(path("free.o"))
+        .output();
+    let Some(qemu) = ["qemu-s390x-static", "qemu-s390x"]
+        .into_iter()
+        .find(|qemu| {
+            std::process::Command::new(qemu)
+                .arg("--version")
+                .output()
+                .is_ok_and(|out| out.status.success())
+        })
+    else {
+        eprintln!("skipping: no qemu-s390x");
+        return;
+    };
+    if !compiled.is_ok_and(|out| out.status.success()) {
+        eprintln!("skipping: clang's s390x target unavailable");
+        return;
+    }
+    let linked = std::process::Command::new(env!("CARGO_BIN_EXE_bald"))
+        .env("BALD_CACHE", "0")
+        .args(["--no-fork", "-static", "-o"])
+        .arg(path("free"))
+        .arg(path("free.o"))
+        .output()
+        .unwrap();
+    assert!(linked.status.success(), "{linked:?}");
+    let ran = std::process::Command::new(qemu)
+        .arg(path("free"))
+        .output()
+        .unwrap();
+    // v and w fill the block's last eight bytes, below the thread pointer.
+    assert_eq!(ran.status.code(), Some(24), "{ran:?}");
+}

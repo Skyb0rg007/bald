@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_args_elf::{UndefAction, Unresolved};
-use bald_elf_types::{SHF_ALLOC, STT_TLS};
+use bald_elf_types::{Arch, SHF_ALLOC, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
@@ -456,9 +456,8 @@ fn classify_undefined<'link>(
     let mut tls_candidates = Vec::new();
     // The form of the target's relocation records, which names the bounds
     // of its IRELATIVE table (`__rel_iplt_*` or `__rela_iplt_*`).
-    let rela = (inputs.files.iter())
-        .find_map(|file| bald_elf_types::Arch::from_machine(file.e_machine))
-        .is_none_or(bald_elf_types::Arch::uses_rela);
+    let arch = (inputs.files.iter()).find_map(|file| Arch::from_machine(file.e_machine));
+    let rela = arch.is_none_or(Arch::uses_rela);
     // Undefined globals are sparse; resolution listed the candidates.
     let undefined: Vec<usize> = (candidates.iter())
         .map(|global| global.index())
@@ -510,8 +509,10 @@ fn classify_undefined<'link>(
                 strong_dynamic_references.push(index);
             }
         } else if (global.visibility == 0 || inputs.relocatable)
-            // i386 spells it with three underscores.
-            && matches!(global.name, b"__tls_get_addr" | b"___tls_get_addr")
+            // i386 spells it with three underscores; s390x calls
+            // `__tls_get_offset`.
+            && (matches!(global.name, b"__tls_get_addr" | b"___tls_get_addr")
+                || (global.name == b"__tls_get_offset" && arch == Some(Arch::S390x)))
             && !inputs.shared
         {
             global.def = Definition::DeferredUndef;
