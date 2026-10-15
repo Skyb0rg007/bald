@@ -155,6 +155,12 @@ impl RelocScan for S390x {
                 ));
             }
             R_390_TLS_LE32 | R_390_TLS_LE64 => s.local_exec(rtype_name)?,
+            // A local-dynamic variable's offset in its module's block. A
+            // library may name an import, as GNU ld lets it (the offset is
+            // then in the library's own block); an executable may not.
+            R_390_TLS_LDO32 | R_390_TLS_LDO64 if !shared => {
+                s.module_tls_offset(|| rtype_name(rtype))?;
+            }
             R_390_TLS_LDO32 | R_390_TLS_LDO64 => {}
             other => {
                 return Err(bald_error::unsupported(format!(

@@ -248,6 +248,28 @@ impl Site<'_> {
         self.cx.with_flag(self.gidx(), GF_DYNAMIC)
     }
 
+    /// Refuse a local-dynamic offset in this module's TLS block (DTPREL,
+    /// LDO) against a variable another module defines: it has no link-time
+    /// value, and GNU ld refuses it ("unresolvable ... relocation").
+    #[inline]
+    pub fn module_tls_offset(&self, rtype: impl FnOnce() -> String) -> anyhow::Result<()> {
+        match self.dso() {
+            None => Ok(()),
+            Some(_) => Err(self.unresolvable_tls(&rtype())),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unresolvable_tls(&self, rtype: &str) -> anyhow::Error {
+        anyhow::anyhow!(
+            "{}: unresolvable {rtype} relocation against symbol `{}`, a thread-local \
+             another module defines: local-dynamic access needs one of this module's own",
+            self.cx.obj.name,
+            self.symbol_name()
+        )
+    }
+
     /// The global, if it is imported or an export the loader may preempt.
     #[inline(always)]
     pub fn interposable(&self) -> Option<GlobalId> {
