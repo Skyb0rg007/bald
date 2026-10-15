@@ -756,7 +756,7 @@ fn complete_link(
             .finish(!args.common.relocatable)
             .with_kind(ErrorKind::Environment)?;
     }
-    bald_input_cache_store::settle_output_before_release(cache_commit);
+    bald_input_cache_store::settle_output_before_release(cache_commit, done_fd.is_some());
     if let Some(fd) = done_fd {
         subprocess::notify_parent(fd)
             .map_err(|error| anyhow::Error::new(error).context("cannot signal completed link"))

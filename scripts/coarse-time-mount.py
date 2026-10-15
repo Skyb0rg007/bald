@@ -7,11 +7,17 @@
 
 Every time the mount reports is rounded down to a whole second (or, with
 --tick 2, an even second, as FAT stores them), which is how HFS+, ext4 with
-128-byte inodes and many FUSE filesystems look to the relink cache. Writes,
+128-byte inodes and many FUSE filesystems look to the relink cache; --tick 0
+passes nanosecond times through unchanged, a plain FUSE mount. Writes,
 renames and time changes pass through to SOURCE unchanged, so a rewrite at
 the same size within one second leaves every reported time where it was.
 
-    scripts/coarse-time-mount.py SOURCE MOUNTPOINT [--tick 2]
+    scripts/coarse-time-mount.py SOURCE MOUNTPOINT [--tick 0|2] [--readdir-delay S]
+
+--readdir-delay makes every directory listing take S seconds longer, as a
+slow network server's can. A forked link lists the output's directory for
+leftovers after releasing the build and before recording the output in its
+cache, so the delay holds that window open for a test to edit the output in.
 
 It runs in the foreground until the mount is unmounted
 (`fusermount3 -u MOUNTPOINT`) or it is interrupted. It needs a FUSE device
@@ -23,6 +29,7 @@ import argparse
 import errno
 import os
 import sys
+import time
 
 STAT_FIELDS = ("st_mode", "st_nlink", "st_uid", "st_gid", "st_size", "st_ino", "st_blocks")
 STATVFS_FIELDS = (
@@ -35,7 +42,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("source")
     parser.add_argument("mountpoint")
-    parser.add_argument("--tick", type=int, default=1, choices=(1, 2))
+    parser.add_argument("--tick", type=int, default=1, choices=(0, 1, 2))
+    parser.add_argument("--readdir-delay", type=float, default=0.0)
     args = parser.parse_args()
     if not os.access("/dev/fuse", os.R_OK | os.W_OK):
         print("coarse-time-mount: /dev/fuse is unavailable", file=sys.stderr)
@@ -61,7 +69,8 @@ def main() -> int:
             st = os.fstat(fh) if fh is not None else os.lstat(real(path))
             attrs = {key: getattr(st, key) for key in STAT_FIELDS}
             for key in ("st_atime", "st_mtime", "st_ctime"):
-                attrs[key] = getattr(st, key + "_ns") // tick_ns * tick_ns
+                ns = getattr(st, key + "_ns")
+                attrs[key] = ns // tick_ns * tick_ns if tick_ns else ns
             return attrs
 
         def access(self, path, amode):
@@ -69,6 +78,8 @@ def main() -> int:
                 raise FuseOSError(errno.EACCES)
 
         def readdir(self, path, fh):
+            if args.readdir_delay:
+                time.sleep(args.readdir_delay)
             return [".", "..", *os.listdir(real(path))]
 
         def readlink(self, path):

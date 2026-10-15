@@ -1069,7 +1069,20 @@ their own sections below.
   of the output taken when its identity is recorded. A null link, patch or
   rename proof against such a record first rehashes the output, and a
   mismatch or a missing digest means a full link. Fine-grained filesystems
-  record and check no digest. Repeated warm invocations reuse the retained worker pool. A null
+  record and check no digest. A forked link records the output in its
+  teardown, after the build was released; it settles (touches) the output
+  and notes its identity before the release, so an edit after it
+  (`bald ... && patchelf ...`) moves that identity. Network and FUSE
+  filesystems, which stamp the mtime at writeback, settle in teardown
+  instead, so there the forked link takes the output's digest before the
+  release (reading a 20-byte content-hash build ID; otherwise hashing the
+  output, which a FUSE mount that drops a file's page cache at every open
+  serves again: about 11-22 ms for 25 MiB and 55-110 ms for 200 MiB on a
+  Python passthrough), and teardown records the output only if it still
+  matches that digest; an output rewritten in between is recorded under an
+  identity no file has, and the next link is full. `--no-fork` links and
+  null or patch links record before the release and need none of this.
+  Repeated warm invocations reuse the retained worker pool. A null
   link or patch writes `--dependency-file` from the inputs the cache
   recorded; options that report what reading the inputs finds
   (`--reproduce`, `--why-extract`, `--print-archive-stats`,

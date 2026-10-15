@@ -3,7 +3,7 @@
 //! every time the cache recorded.
 
 use bald_input_cache_format::{CacheOutputIdentity, OUTPUT_DIGEST_LEN};
-use bald_input_cache_io::output_digest::{matches, seal};
+use bald_input_cache_io::output_digest::{confirm, matches, seal, take};
 use bald_input_name::MetadataIdentity;
 use std::path::{Path, PathBuf};
 
@@ -96,5 +96,56 @@ fn a_content_hash_build_id_is_the_digest() {
     // A build ID past the end is no digest at all.
     let past = seal(identity_at(&path, COARSE), &path, Some(bytes.len() as u64));
     assert_eq!(past.digest(), None);
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// An output whose identity settles only after the build was released: the
+/// digest taken at release decides what teardown records.
+#[test]
+fn teardown_records_a_released_output_only_if_it_still_holds() {
+    let path = scratch("released", &vec![5u8; (1 << 20) + 77]);
+    let released = take(&std::fs::File::open(&path).unwrap(), None);
+    assert!(released.is_some());
+    // Untouched: fine times record no digest; coarse ones the released one,
+    // with no second pass needed to prove the next link.
+    let fine = confirm(identity_at(&path, FINE), &path, released);
+    assert_eq!(fine, identity_at(&path, FINE));
+    let coarse = confirm(identity_at(&path, COARSE), &path, released);
+    assert_eq!(coarse.digest(), released);
+    assert!(matches(coarse, &path));
+    // Rewritten after release: whatever the times, an identity no output has.
+    rewrite_last_byte(&path);
+    for time in [FINE, COARSE] {
+        let disowned = confirm(identity_at(&path, time), &path, released);
+        assert_eq!(disowned, identity_at(&path, time).disowned());
+        assert_eq!(disowned.identity().size, u64::MAX);
+        assert_eq!(disowned.digest(), None);
+    }
+    // No digest taken at release proves nothing either.
+    let untaken = confirm(identity_at(&path, FINE), &path, None);
+    assert_eq!(untaken.identity().size, u64::MAX);
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn a_released_build_id_is_checked_against_the_whole_output() {
+    let at = 4096;
+    let mut bytes: Vec<u8> = (0..3 * 4096).map(|i| (i % 241) as u8).collect();
+    bytes[at..at + OUTPUT_DIGEST_LEN].fill(0);
+    let id = bald_output_digest::build_id_digest(&bytes);
+    bytes[at..at + OUTPUT_DIGEST_LEN].copy_from_slice(&id);
+    let path = scratch("released-build-id", &bytes);
+    // Twenty bytes read at release.
+    let released = take(&std::fs::File::open(&path).unwrap(), Some(at as u64));
+    assert_eq!(
+        released.map(|digest| (digest.build_id_at(), digest.bytes())),
+        Some((Some(at as u64), id))
+    );
+    let coarse = confirm(identity_at(&path, COARSE), &path, released);
+    assert_eq!(coarse.digest(), released);
+    // An edit that leaves the build ID alone still disowns the output.
+    rewrite_last_byte(&path);
+    let edited = confirm(identity_at(&path, FINE), &path, released);
+    assert_eq!(edited.identity().size, u64::MAX);
     std::fs::remove_file(&path).unwrap();
 }

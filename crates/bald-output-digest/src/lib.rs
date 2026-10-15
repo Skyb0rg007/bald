@@ -236,6 +236,31 @@ pub fn digest_zeroing(data: &[u8], zeroed: std::ops::Range<usize>) -> [u8; DIGES
     digest_finish(&partials, data.len())
 }
 
+/// [`digest_zeroing`] of `len` bytes that `read_at` reads chunk by chunk
+/// (filling the buffer from the offset; false on failure), in parallel.
+/// For a file a mapping would fault in page by page from a user-space or
+/// network server, as a FUSE mount refetches a file at every open.
+pub fn digest_reading(
+    len: usize,
+    zeroed: std::ops::Range<usize>,
+    read_at: impl Fn(&mut [u8], u64) -> bool + Sync,
+) -> Option<[u8; DIGEST_LEN]> {
+    let partials = (0..len.div_ceil(DIGEST_CHUNK))
+        .into_par_iter()
+        .map_init(Vec::new, |buffer, k| {
+            let start = k * DIGEST_CHUNK;
+            let end = len.min(start + DIGEST_CHUNK);
+            buffer.resize(end - start, 0);
+            read_at(buffer, start as u64).then_some(())?;
+            if zeroed.start < end && start < zeroed.end {
+                buffer[zeroed.start.max(start) - start..zeroed.end.min(end) - start].fill(0);
+            }
+            Some(digest_chunk_partial(k, buffer))
+        })
+        .collect::<Option<Vec<DigestPartial>>>()?;
+    Some(digest_finish(&partials, len))
+}
+
 #[cfg(test)]
 mod digest_tests {
     use super::*;
@@ -302,5 +327,24 @@ mod digest_tests {
         let seen = digest_zeroing(&data, at.clone());
         data[at].fill(0);
         assert_eq!(seen, build_id_digest(&data));
+    }
+
+    #[test]
+    fn digest_reading_matches_the_mapped_digest() {
+        let len = DIGEST_CHUNK * 2 + 77;
+        let data: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(31)).collect();
+        let read_at = |buffer: &mut [u8], at: u64| {
+            let at = at as usize;
+            buffer.copy_from_slice(&data[at..at + buffer.len()]);
+            true
+        };
+        let at = DIGEST_CHUNK - 7..DIGEST_CHUNK + 13;
+        for zeroed in [0..0, at] {
+            let read = digest_reading(len, zeroed.clone(), read_at);
+            assert_eq!(read, Some(digest_zeroing(&data, zeroed)));
+        }
+        assert_eq!(digest_reading(0, 0..0, read_at), Some(build_id_digest(&[])));
+        // A failed read is no digest.
+        assert_eq!(digest_reading(len, 0..0, |_, at| at == 0), None);
     }
 }
