@@ -160,13 +160,14 @@ fn erratum_843419_moves_relocated_loads_to_stubs() {
 }
 
 #[test]
-fn erratum_843419_stubs_follow_linker_script_data() {
+fn erratum_843419_stubs_precede_linker_script_data() {
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
-    // Data a script places after the last input section keeps its bytes:
-    // the stubs go after it.
+    // The stubs follow the last input section, ahead of what the script
+    // places after it, as GNU ld's stub section and lld's patch section do:
+    // `tail` is assigned past them and its data keeps its bytes.
     let t = A::new();
     let o = assemble(&t, "e843419.s", SEQUENCES);
     let script = t.path("tail.ld");
@@ -191,7 +192,8 @@ fn erratum_843419_stubs_follow_linker_script_data() {
         sym_addr(&fixed, "site3"),
         ldr64(3, 1, sym_addr(&fixed, "value")),
     );
-    assert_eq!(stub, tail + 4);
+    // Two stubs, site3's then site4's.
+    assert_eq!(stub + 16, tail);
     if let Some(status) = run(&fixed) {
         assert_eq!(status, 42);
     }
@@ -508,6 +510,86 @@ value: .quad 40
     assert_patched(&fixed, site, ldr64(3, 1, sym_addr(&fixed, "value")));
     // `far` still opens with its own branch over the padding.
     assert_eq!(branch_target(&fixed, far), far + 0x6000);
+    if let Some(status) = run(&fixed) {
+        assert_eq!(status, 42);
+    }
+}
+
+/// A stub group after the last input section of a scripted section keeps
+/// its room when a BTI pad (or thunk group) also goes into the section: the
+/// pad's bytes were taken out of the stubs' room, so the stubs were dropped
+/// and the site left unpatched. The program reads its own site back.
+#[test]
+fn erratum_843419_end_stubs_survive_a_landing_pad_in_a_scripted_section() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let src = r#"
+    .section .text.a, "ax", %progbits
+    .globl site
+    .type site, %function
+site:
+    bti c
+    b 1f
+    .org 0xff8
+1:  adrp x0, sym
+    ldr x1, [sp]
+    .globl moved
+moved:
+    ldr x0, [x0, :lo12:sym]
+    ret
+
+    .section .text.g, "ax", %progbits
+    .globl g
+    .type g, %function
+g:  mov x0, #37
+    ret
+
+    .section .farcode, "ax", %progbits
+    .globl _start
+    .type _start, %function
+_start:
+    bl site
+    mov x19, x0
+    bl g
+    add x19, x19, x0
+    adrp x1, moved
+    ldr w1, [x1, :lo12:moved]
+    lsr w1, w1, #26
+    cmp w1, #5
+    mov x0, #1
+    csel x0, x19, x0, eq
+    mov x8, #93
+    svc #0
+
+    .data
+    .balign 8
+    .globl sym
+sym: .quad 5
+"#;
+    let t = A::new();
+    let o = assemble(&t, "pad.s", src);
+    let script = t.path("pad.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n  .text 0x400000 : { *(.text.a) *(.text.g) }\n  \
+         .rodata : { LONG(0xdeadbeef) }\n  .data 0x10000000 : { *(.data) }\n  \
+         .farcode 0x20000000 : { *(.farcode) }\n}\n",
+    )
+    .unwrap();
+    let args = [
+        "-z",
+        "force-bti",
+        "--fix-cortex-a53-843419=adrp",
+        "-T",
+        script.to_str().unwrap(),
+    ];
+    let fixed = link(&t, "fixed", &[&o], &args, None);
+    let (moved, g) = (sym_addr(&fixed, "moved"), sym_addr(&fixed, "g"));
+    let stub = assert_patched(&fixed, moved, ldr64(0, 0, sym_addr(&fixed, "sym")));
+    // The stubs follow `.text.g`, as lld places its patch section.
+    assert_eq!(stub, g + 8);
     if let Some(status) = run(&fixed) {
         assert_eq!(status, 42);
     }

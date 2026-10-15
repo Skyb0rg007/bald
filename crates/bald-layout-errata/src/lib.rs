@@ -2,10 +2,10 @@
 //! `--fix-cortex-a53-835769`).
 //!
 //! A finished layout is scanned for instructions to move; each one gets an
-//! 8-byte stub (see `bald_aarch64_errata`). Stubs are grouped at the end of
-//! their output section when every site reaches it, which moves no code of
-//! that section at all, and otherwise directly after the site's own input
-//! section. Groups shift the raw binning before
+//! 8-byte stub (see `bald_aarch64_errata`). Stubs are grouped after the
+//! last input section of their output section when every site reaches it,
+//! which moves no code of that section at all, and otherwise directly after
+//! the site's own input section. Groups shift the raw binning before
 //! range-extension islands are planned, so thunk planning sees them as
 //! ordinary code. Because inserting stubs moves later code, and erratum
 //! 843419 depends on page offsets, the caller relays out and scans again
@@ -93,21 +93,17 @@ impl Site {
     }
 }
 
-/// Stubs for `sites`, in order, `gap` bytes after the input section
-/// `anchor`. Only a group at the end of its output section has a gap: the
-/// linker-script data after the last input section, which moves with it.
-/// `bytes` opens with the padding that word-aligns the first stub after a
-/// Thumb section ending on a halfword (see `stub_padding`).
+/// Stubs for `sites`, in order, right after the input section `anchor`,
+/// ahead of anything a linker script places after it (`_etext = .`), as
+/// GNU ld's and lld's stub sections sit among the inputs. `bytes` opens with
+/// the padding that word-aligns the first stub after a Thumb section ending
+/// on a halfword (see `stub_padding`).
 #[derive(Clone)]
 struct Group {
     anchor: InputSectionId,
     output: OutputSectionId,
     sites: Vec<Site>,
-    gap: u64,
     bytes: u64,
-    /// The group at the end of its output section, appended to it; any
-    /// other sits between two input sections.
-    end: bool,
 }
 
 /// Every site found so far and where its stub goes.
@@ -222,11 +218,8 @@ impl Patches {
             let (file, section) = (anchor.file().index(), anchor.section().index());
             let binned_end =
                 binned.placements[file][section].offset + files[file].section_geometry(section).0;
-            let gap = binned.outsecs.secs[output.index()]
-                .size
-                .saturating_sub(binned_end);
-            let size = padding(binned_end + gap) + here.len() as u64 * self.stub_size;
-            let tail = osec.addr + anchor_end + gap + size;
+            let size = padding(binned_end) + here.len() as u64 * self.stub_size;
+            let tail = osec.addr + anchor_end + size;
             if here
                 .iter()
                 .all(|&(_, address, _)| tail.abs_diff(address) < reach)
@@ -235,9 +228,7 @@ impl Patches {
                     anchor,
                     output,
                     sites: here.iter().map(|&(.., site)| site).collect(),
-                    gap,
                     bytes: size,
-                    end: true,
                 });
                 continue;
             }
@@ -253,9 +244,7 @@ impl Patches {
                     anchor: InputSectionId::from_u32(site.file, site.section),
                     output,
                     sites: run.iter().map(|&(.., site)| site).collect(),
-                    gap: 0,
                     bytes: bytes(run.len(), end),
-                    end: false,
                 });
             }
         }
@@ -278,11 +267,11 @@ impl Patches {
                 let placement = bin.placements[file][section];
                 debug_assert_eq!(placement.out_sec.output_section(), Some(group.output));
                 let size = files[file].section_geometry(section).0;
-                let position = placement.offset + size + group.gap;
-                // A script body makes room for a group between two input
-                // sections, or replaying it puts the second on the stubs.
-                let scripted =
-                    !group.end && bin.insert_in_script(group.output, position, group.bytes);
+                let position = placement.offset + size;
+                // A script body makes room for the group, or replaying it
+                // puts the next input section or the trailing data on the
+                // stubs, and then sizes the section.
+                let scripted = bin.insert_in_script(group.output, position, group.bytes);
                 (group.output, position, group.bytes, scripted)
             })
             .collect();
@@ -330,8 +319,7 @@ impl Patches {
             let osec = &layout.outsecs[group.output.index()];
             let start = osec.addr
                 + layout.placements[file][section].offset
-                + files[file].section_geometry(section).0
-                + group.gap;
+                + files[file].section_geometry(section).0;
             let mut stub = bald_arithmetic::align_up_pow2(start, 4);
             if stub + group.sites.len() as u64 * self.stub_size > start + group.bytes {
                 return Err(bald_error::internal(format!(

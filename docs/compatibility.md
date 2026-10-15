@@ -1995,7 +1995,9 @@ past the script's end; the same holds for 32-bit ARM's thunks.
   Stub room is reserved for every site, so `=adr` does not shrink the image
   as ld's does; an unused stub reads as zeros, as in ld's stub section. Stubs follow the last input section of the output section, or the
   site's own section if out of range (under a linker script too, the next
-  input section moving past them; the same holds for 32-bit ARM's erratum
+  input section, or the data and assignments the script places after the
+  last one, moving past them, as GNU ld's stub sections and lld's patch
+  sections sit among the inputs; the same holds for 32-bit ARM's erratum
   stubs). Layout repeats until no new sites
   appear; patched sites stay patched. ADRP-to-ADR rewriting is not used; stubs
   have no `$x` or `__CortexA53843419_*` symbols.
