@@ -3112,6 +3112,20 @@ helper:
                 self.assertEqual(self.execute(out, 'e.result()'), 3, (flags, linker))
                 self.assertEqual(why.read_text().splitlines()[1:], [f'{main}\t{archive}(unreached_later.o)\tf'], (flags, linker))
 
+    def test_wrapped_definition_may_differ_from_the_wrapper_signature(self):
+        # wasm-ld accepts a wrapped function whose only definition has
+        # another signature than the wrapper. Calls whose signature does
+        # not match what they reach become trapping stubs, so the module
+        # stays valid.
+        main = self.obj('wrap_sig_main', 'int value(void); int result(void){return value();}')
+        wrapper = self.obj('wrap_sig_wrapper', 'int __real_value(void); int __wrap_value(void){return __real_value()+1000;}')
+        original = self.obj('wrap_sig_original', 'long long v(long long a) __asm__("value"); long long v(long long a){return a+90;} long long call_v(void){return v(5);}')
+        for inputs in ([main, wrapper, original], [original, wrapper, main]):
+            for linker in (BINARY, LLD):
+                run(linker, '--no-entry', '--export=result', '--export=call_v', '--wrap=value', *inputs, '-o', self.dir/'wrap_sig.wasm')
+            out = self.link(inputs, '--export=result', '--export=call_v', '--wrap=value')
+            self.assertEqual(self.execute(out, '[(()=>{try{return e.result()}catch(x){return x instanceof WebAssembly.RuntimeError?"trap":String(x)}})(),Number(e.call_v())]'), ['trap', 95])
+
     def test_wrapper_defined_in_selected_bitcode_extracts_no_other_member(self):
         # Once a bitcode member defines the wrapper, a second member that
         # also defines it is not selected (Bald used to select it, find

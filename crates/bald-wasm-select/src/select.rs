@@ -478,6 +478,11 @@ pub fn recover_signature_mismatches<'a>(
         let other = &objects[target.0].symbols[target.1];
         ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
         if s.kind == 0 && !same_function_type(objects, (i, si), target)? {
+            // --wrap renames the wrapped definition, whose body its __real_
+            // alias keeps, after the wrapper; its signature can differ.
+            if !s.undefined() && s.name.starts_with("__wrap_") {
+                return Ok(());
+            }
             ensure!(
                 s.undefined() && !other.undefined(),
                 "function signature mismatch for {}",
