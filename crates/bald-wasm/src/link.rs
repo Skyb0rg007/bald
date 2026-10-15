@@ -157,6 +157,7 @@ fn link_impl<'a>(
         mut roots,
         shared_definitions,
         variants,
+        wrapped,
     }) = bald_wasm_archive_resolve::archive_resolve::run(
         bald_wasm_archive_resolve::archive_resolve::ResolvedInputs {
             archive_pool,
@@ -183,12 +184,7 @@ fn link_impl<'a>(
         opts
     } else {
         effective_opts = opts.clone();
-        effective_opts.wrap.retain(|name| {
-            objects
-                .iter()
-                .enumerate()
-                .any(|(i, o)| active[i] && o.symbols.iter().any(|s| !s.local() && s.name == *name))
-        });
+        effective_opts.wrap.retain(|name| wrapped.contains(name));
         &effective_opts
     };
     reports::extracted(opts, &extraction_rows)?;

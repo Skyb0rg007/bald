@@ -2953,6 +2953,24 @@ helper:
             self.compare([original,wrapper,caller,direct],[*order,'--export=call_foo','--export=call_wrap','--allow-undefined'],
                          '[e.call_foo(),e.call_wrap()]',[17,100],imports)
 
+    def test_wrap_applies_only_to_names_present_when_reached(self):
+        # wasm-ld takes each --wrap in turn and wraps a name only if its
+        # symbol table holds it then: a name that only a later --wrap's
+        # extracted wrapper references stays unwrapped.
+        use=self.obj('wrap_late_use','int a(void); int call_a(void){return a();}')
+        real=self.obj('wrap_late_real','int a(void){return 9;}')
+        user=self.obj('wrap_late_user','int d(void); int __wrap_a(void){return d();}')
+        wrapper=self.obj('wrap_late_wrapper','int __wrap_d(void){return 3;}')
+        archive=self.dir/'wrap_late.a'
+        run(AR,'rcs',archive,user,wrapper)
+        imports='{env:{d:()=>100}}'
+        for order,expected in [(['--wrap=d','--wrap=a'],100),(['--wrap=a','--wrap=d'],3)]:
+            self.compare([use,real,archive],[*order,'--export=call_a','--allow-undefined'],'e.call_a()',expected,imports)
+        for linker in [BINARY,LLD]:
+            failed=run(linker,'--no-entry','--wrap=d','--wrap=a','--export=call_a',use,real,archive,'-o',self.dir/'late.wasm',ok=False)
+            self.assertNotEqual(failed.returncode,0,linker)
+            self.assertIn('undefined symbol: d',failed.stderr)
+
     def test_wrap_extracts_wrappers_in_command_line_order(self):
         # wasm-ld adds each --wrap's symbols in command-line order, so the
         # archive members defining the wrappers, and their data, follow it.

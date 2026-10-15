@@ -43,6 +43,8 @@ pub struct Resolved<'a> {
     pub roots: Vec<String>,
     pub shared_definitions: HashMap<String, usize>,
     pub variants: BTreeMap<String, bald_wasm_variants::variants::Resolution>,
+    /// The --wrap names wasm-ld wraps, in command-line order.
+    pub wrapped: Vec<String>,
 }
 
 pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<'a>>> {
@@ -174,6 +176,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let mut unselected: Vec<(usize, usize)> = Vec::new();
     // The name each selected member was selected for.
     let mut selected_for = vec![None; lazy.len()];
+    let mut wraps = wrap::Wraps::default();
 
     let resolved = scoped(parse_pool.map(|pool| &**pool), |scope| {
         // Keep resolution on the caller while scoped jobs fill ordered slots.
@@ -189,6 +192,10 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
             // into a second table used solely to discover additional inputs. Stub
             // dependencies and LTO still need the normal closure below.
             if lazy.is_empty() && !lto.dirty && stubs.is_empty() {
+                while wraps.next(opts, |name| {
+                    wrap::in_objects(&objects, &active, name)
+                        || shared_definitions.contains_key(name)
+                }) {}
                 let mut duplicate_warnings = Vec::new();
                 let (defs, variants) = definitions(
                     &objects,
@@ -285,7 +292,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 needed.extend(runtime.needed.iter().copied());
                 lto.extend_needed(&mut names, &mut needed, !incremental_needed)?;
                 if !incremental_needed {
-                    wrap::needed(opts, &objects, &active, &lto, &mut names, &mut needed);
+                    wrap::needed(&wraps.wrapped, &mut names, &mut needed);
                 }
                 needed.retain(|&n| unresolved(n, &names));
                 queue.rebuild(&extraction, &needed);
@@ -414,6 +421,13 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         lto.dirty = true;
                     }
                 }
+            } else if wraps.next(opts, |name| {
+                names.find(name).is_some_and(|id| {
+                    needed.contains(&id) || extraction.first_unselected_provider(&id).is_some()
+                }) || lto.has_symbol(name)
+                    || shared_definitions.contains_key(name)
+                    || wrap::in_objects(&objects, &active, name)
+            }) {
             } else if lto.dirty {
                 use bald_wasm_archive_lto::{Action, Round};
                 let (first_met, order) = first_met(Sources {
@@ -431,6 +445,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     selected_for: &selected_for,
                     lto: &lto,
                     shared: &shared_definitions,
+                    wrapped: &wraps.wrapped,
                 });
                 if !order.unselected.is_empty() {
                     unselected.extend(order.unselected.into_iter().rev());
@@ -524,6 +539,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         first_definitions: &mut first_definitions,
                         unselected: &mut unselected,
                         unreached: &mut unreached,
+                        wrapped: &wraps.wrapped,
                     })
                     && let Some(slots) = &mut retained_definitions
                     && replay_definitions(
@@ -584,6 +600,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         roots,
         shared_definitions,
         variants,
+        wrapped: wraps.wrapped,
     }))
 }
 
@@ -611,6 +628,7 @@ struct Reorder<'x, 'a> {
     unselected: &'x mut Vec<(usize, usize)>,
     /// Set to Order::unreached, whose objects are deactivated.
     unreached: &'x mut Vec<usize>,
+    wrapped: &'x [String],
 }
 
 /// What wasm-ld's load order replays, as archive resolution has it.
@@ -630,6 +648,7 @@ struct Sources<'x, 'a> {
     lto: &'x bald_wasm_lto::lto::Lto<'a>,
     /// Names shared libraries define, which the replay does not place.
     shared: &'x HashMap<String, usize>,
+    wrapped: &'x [String],
 }
 
 /// Replay wasm-ld's load order, with `generated` LTO objects last.
@@ -653,6 +672,7 @@ fn replay(
         selected_for,
         lto,
         shared,
+        wrapped,
     } = sources;
     // wasm-ld's references after the inputs: -u, --export-if-defined and
     // --export through a string set, the entry, the destructor dispatcher
@@ -680,10 +700,8 @@ fn replay(
             roots.push("__wasm_call_dtors");
         }
     }
-    let wrapped: Vec<_> = opts
-        .wrap_order
+    let wrapped: Vec<_> = wrapped
         .iter()
-        .filter(|name| names.find(name).is_some())
         .flat_map(|name| [format!("__real_{name}"), format!("__wrap_{name}")])
         .collect();
     roots.extend(wrapped.iter().map(String::as_str));
@@ -806,6 +824,7 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         first_definitions,
         unselected,
         unreached,
+        wrapped,
     } = input;
     let order = replay(
         &Sources {
@@ -823,6 +842,7 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
             selected_for,
             lto,
             shared,
+            wrapped,
         },
         &lto.generated,
         None,
