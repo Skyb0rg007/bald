@@ -2143,8 +2143,13 @@ helper:
         ctor=self.obj('gc_ctor','extern int x; __attribute__((constructor)) static void c(void){x=1;} int x; int f(void){return x;}')
         tls=self.obj('gc_tls','_Thread_local int t=3; int g(void){return t;} int f(void){return 1;}','-matomics','-mbulk-memory')
         pic=self.obj('gc_pic','int f(void){return 1;}','-fPIC')
+        # A strong reference, even from collected code, makes a weak one an
+        # import or a strong stub, which is not collected.
+        imported=self.obj('gc_imported','__attribute__((weak)) int m(void); int f(void){return &m ? m() : -1;}')
+        strong=self.obj('gc_strong','int m(void); int dead(void){return m();}')
         cases=[[plain],[weak],[stack],[ctor],[tls],[plain,'--export-all'],[plain,'--export=__stack_pointer'],
-               [pic,'-pie','--experimental-pic']]
+               [pic,'-pie','--experimental-pic'],[imported,strong,'--allow-undefined'],[strong,imported,'--allow-undefined'],
+               [imported,strong,'--unresolved-symbols=ignore-all'],[imported,'--allow-undefined']]
         for case in cases:
             reports=[run(linker,'--no-entry','--export=f','--print-gc-sections',*case,'-o',self.dir/'gc.wasm').stdout
                      for linker in [BINARY,LLD]]
