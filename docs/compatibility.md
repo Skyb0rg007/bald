@@ -1847,9 +1847,10 @@ ones, from COFF objects, import libraries and static archives.
   name and `__imp_`, as lld-link 23 does (also with `DATA`); GNU ld's
   import libraries have no such form and GNU-style links ignore it.
   `DESCRIPTION "text"` is ignored in GNU-style links, as GNU ld ignores
-  it, and an error under lld-link, which has no such directive. Bald does
-  not yet resolve the bare name of a CONST member it links against
-  (`__imp_` works).
+  it, and an error under lld-link, which has no such directive. A client
+  linked against a CONST member reads its bare name as the address slot,
+  as `__imp_`, in lld-link-style and GNU-style links alike (no auto-import),
+  as lld does.
   A comma in an export is an error under lld-link ("unknown directive"),
   as in lld-link 23; GNU-style links take commas after the ordinal and
   between exports, and refuse an ordinal after a comma or attribute, as

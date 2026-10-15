@@ -100,6 +100,28 @@ pub fn plan<'a>(
     })
 }
 
+/// An IMPORT_OBJECT_CONST member (a `.def` file's `CONSTANT` export)
+/// defines its bare name as the address slot, like `__imp_` (lld-link's
+/// DefinedImportData for both): the bare name of each such import nothing
+/// else defines is an alias of its `__imp_` name. Such members are rare,
+/// and these few names live as long as the link.
+pub fn constant_import_aliases<'a>(
+    imports: &[ShortImport],
+    defined: &NameMap<'a, ()>,
+    alternate_by_source: &mut FxHashMap<&'a [u8], &'a [u8]>,
+) {
+    for import in imports {
+        if import.import_type != bald_coff_archive::IMPORT_TYPE_CONST
+            || defined.contains_key(import.name.as_bytes())
+        {
+            continue;
+        }
+        let name: &'a [u8] = Box::leak(import.name.as_bytes().into());
+        let slot: &'a [u8] = Box::leak([b"__imp_", name].concat().into_boxed_slice());
+        alternate_by_source.insert(name, slot);
+    }
+}
+
 fn collect_definitions<'a>(
     objects: &'a [CoffObject<'a>],
     placements: &[Vec<Placement>],

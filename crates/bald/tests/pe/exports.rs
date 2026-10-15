@@ -188,6 +188,66 @@ fn definition_constant_and_description_match_the_references() {
     }
 }
 
+/// A client of an IMPORT_OBJECT_CONST member (`.def` CONSTANT) names it
+/// bare: as in lld-link (and lld's MinGW mode, with no auto-import), the
+/// bare name is the import's address slot, like `__imp_`.
+#[test]
+fn constant_imports_bind_their_bare_name_to_the_slot() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("constant.c", "int value = 42;\n");
+    let definition = t.path("constant.def");
+    fs::write(
+        &definition,
+        "LIBRARY constant.dll\nEXPORTS\n value CONSTANT\n",
+    )
+    .unwrap();
+    let implib = t.path("constant.lib");
+    run(reference_lld(Flavor::LldLink)
+        .args(["/dll", "/noentry", "/nodefaultlib"])
+        .arg(format!("/def:{}", definition.display()))
+        .arg(format!("/out:{}", t.path("constant.dll").display()))
+        .arg(format!("/implib:{}", implib.display()))
+        .arg(&object));
+    let client = t.cc(
+        "client.c",
+        "extern int value;\nint entry(void){ return value; }\n",
+    );
+    // `movl value(%rip), %eax`: the rel32 at .text+2 must reach the IAT.
+    let reads_the_slot = |image: &Path| {
+        let (rva, text) = bald_test_support_pe::pe::pe_section(image, b".text");
+        let displacement = i32::from_le_bytes(text[2..6].try_into().unwrap());
+        let target = (rva as i64 + 6 + displacement as i64) as u64;
+        assert_eq!(
+            target,
+            hex(&header_field(image, "IATRVA")),
+            "{}",
+            image.display()
+        );
+    };
+    let lld = t.path("lld.exe");
+    run(reference_lld(Flavor::LldLink)
+        .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", lld.display()))
+        .args([&client, &implib]));
+    reads_the_slot(&lld);
+    let bald = t.path("bald.exe");
+    run(bald_as_lld_link(t.dir.path())
+        .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", bald.display()))
+        .args([&client, &implib]));
+    reads_the_slot(&bald);
+    let gnu = t.path("gnu.exe");
+    run(Command::new(bald_executable())
+        .args(["--no-fork", "-m", "i386pep", "-e", "entry", "-o"])
+        .arg(&gnu)
+        .args([&client, &implib]));
+    reads_the_slot(&gnu);
+}
+
 /// Bald imports a function export as code when its output section is
 /// executable even without IMAGE_SCN_CNT_CODE: here a section flagged only
 /// MEM_EXECUTE | MEM_READ. It took CNT_CODE alone as code and gave the

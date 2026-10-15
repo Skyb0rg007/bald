@@ -184,7 +184,12 @@ pub fn prepare_timed<'a>(
         roots: &roots,
         imports: source_imports,
     });
-    let symbols = symbols::plan(objects, &mut sections, one_hop)?;
+    let mut symbols = symbols::plan(objects, &mut sections, one_hop)?;
+    symbols::constant_import_aliases(
+        source_imports,
+        &symbols.defined,
+        &mut symbols.alternate_by_source,
+    );
     phase("pe-symbol-plan");
     let imports = imports::plan(
         objects,

@@ -39,9 +39,10 @@ impl Aliases {
                 })
             }))
             .collect();
+        // A CONST import's bare name is its slot, which needs no fixup.
         let data_imports: FxHashSet<_> = imports
             .iter()
-            .filter(|i| i.import_type != coff_archive::IMPORT_TYPE_CODE)
+            .filter(|i| i.import_type == coff_archive::IMPORT_TYPE_DATA)
             .map(|i| i.name.as_bytes())
             .collect();
         let code_imports: FxHashSet<_> = imports
@@ -74,13 +75,19 @@ impl Aliases {
             if self.seen.contains(name) {
                 continue;
             }
+            // A name an archive defines, such as a CONST import's bare
+            // name (its slot), loads rather than auto-imports, as in lld.
+            let archived = |name: &[u8]| {
+                (cache.names.lookup(name))
+                    .is_some_and(|i| cache.definers.get(i).is_some_and(Option::is_some))
+            };
+            if archived(name.as_bytes()) && !data_imports.contains(name.as_bytes()) {
+                continue;
+            }
             let indirect = format!("__imp_{name}");
             let available = data_imports.contains(name.as_bytes())
                 || defined.contains(indirect.as_bytes())
-                || cache
-                    .names
-                    .lookup(indirect.as_bytes())
-                    .is_some_and(|i| cache.definers.get(i).is_some_and(Option::is_some));
+                || archived(indirect.as_bytes());
             if !available {
                 continue;
             }
