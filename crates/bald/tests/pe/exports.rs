@@ -1771,3 +1771,42 @@ fn module_definition_attributes_are_read_as_the_reference_spells_them() {
         assert_eq!(bald, reference, "{definition:?} gnu={gnu}");
     }
 }
+
+/// lld-link 23's `.def` ordinals: `@` takes the next token, even on the
+/// next line; a number it cannot read, 0 or none is no ordinal; an `@`
+/// word that is no number is the next export. GNU ld rejects these.
+#[test]
+fn module_definition_ordinals_are_read_as_the_reference_reads_them() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    for (index, (definition, gnu, expected)) in [
+        ("EXPORTS\n f1 @ \"3\"\n", false, Some(&["f1@3"][..])),
+        ("EXPORTS\n f1 @\n 3\n", false, Some(&["f1@3"])),
+        ("EXPORTS\n f1 @", false, Some(&["f1@1"])),
+        ("EXPORTS\n f1 @ NONAME\n", false, Some(&["f1@1"])),
+        ("EXPORTS\n f1 @ 70000\n", false, Some(&["f1@1"])),
+        ("EXPORTS\n f1 @1 @2\n", false, Some(&["f1@2"])),
+        ("EXPORTS\n f1 PRIVATE DATA @4\n", false, Some(&["f1@4"])),
+        ("EXPORTS\n f1 @70000\n", false, None),
+        ("EXPORTS\n f1 NONAME @3\n", false, None),
+        ("EXPORTS\n f1 @ \"3\"\n", true, None),
+        ("EXPORTS\n f1 @ NONAME\n", true, None),
+        ("EXPORTS\n f1 @ 70000\n", true, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Some([bald, reference]) =
+            definition_exports(&t, &format!("ordinals{index}"), definition, gnu)
+        else {
+            continue;
+        };
+        let expected: Option<Vec<String>> =
+            expected.map(|names| names.iter().map(|s| s.to_string()).collect());
+        assert_eq!(reference, expected, "{definition:?} gnu={gnu}");
+        assert_eq!(bald, reference, "{definition:?} gnu={gnu}");
+    }
+}

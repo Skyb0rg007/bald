@@ -1582,7 +1582,11 @@ ones, from COFF objects, import libraries and static archives.
   attributes `DATA`, `NONAME` and `PRIVATE` are keywords only in upper case
   under lld-link (as lld-link 23 reads them) and in upper or lower case in
   GNU-style links (as GNU ld does); any other spelling names the next
-  export.
+  export. Under lld-link, ordinals read as lld-link 23 reads them: `@`
+  takes the next token, even on the next line; one it cannot read as a
+  16-bit number, or 0, gives no ordinal; the last ordinal counts; an `@`
+  word that is no number names the next export; and `NONAME` must
+  follow the ordinal. GNU-style links reject these forms, as GNU ld does.
 - Module-definition `SECTIONS`/`SEGMENTS` apply `READ`, `WRITE`, `EXECUTE`
   and `SHARED` like `/SECTION`.
 

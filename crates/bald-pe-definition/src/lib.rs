@@ -281,7 +281,7 @@ fn export_spec(
         *at += 1;
     }
     let mut ordinal = None;
-    let mut noname = false;
+    let mut attributes = Vec::new();
     while let Some(next) = token(*at) {
         let line = tokens[*at].0;
         if matches!(next, Token::Comma) {
@@ -291,6 +291,34 @@ fn export_spec(
         let Some((option, quoted)) = next.word() else {
             bail!("{source}:{line}: unexpected `=` in export definition");
         };
+        if !gnu && option.starts_with('@') {
+            // lld-link reads `@N`, or `@` and whatever token follows, as
+            // an ordinal, keeping the last one; 0 or a number it cannot
+            // read is none. An `@` word that is no number is the next
+            // export.
+            let number = |text: &str| {
+                (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| text.parse::<u16>().ok())
+                    .flatten()
+            };
+            if option == "@" {
+                if let Some(value) = token(*at + 1) {
+                    *at += 1;
+                    ordinal = value.word().and_then(|(text, _)| number(text)).or(ordinal);
+                }
+            } else if let Some(value) = number(&option[1..]) {
+                ordinal = Some(value);
+            } else {
+                break;
+            }
+            *at += 1;
+            // NONAME only straight after the ordinal.
+            if token(*at).is_some_and(|next| is_attribute(next, "NONAME", false)) {
+                attributes.push("NONAME");
+                *at += 1;
+            }
+            continue;
+        }
         let keyword = ["NONAME", "DATA", "PRIVATE"]
             .into_iter()
             .find(|keyword| is_attribute(next, keyword, gnu));
@@ -302,6 +330,9 @@ fn export_spec(
             }
             // The next export.
             break;
+        }
+        if keyword == Some("NONAME") && !gnu {
+            bail!("{source}:{line}: NONAME must follow an export ordinal");
         }
         // `@ 7`, the ordinal apart from its `@`, is `@7`.
         let spaced = match (option, token(*at + 1).and_then(Token::word)) {
@@ -320,17 +351,21 @@ fn export_spec(
             if ordinal.replace(parsed).is_some() {
                 bail!("{source}:{line}: export specifies multiple ordinals");
             }
-            out.push(',');
-            out.push_str(option);
         } else if let Some(keyword) = keyword {
-            noname |= keyword == "NONAME";
-            out.push(',');
-            out.push_str(keyword);
+            attributes.push(keyword);
         }
         *at += 1;
     }
-    if noname && ordinal.is_none() {
+    let ordinal = ordinal.filter(|&ordinal| ordinal != 0);
+    if attributes.contains(&"NONAME") && ordinal.is_none() {
         bail!("{source}:{line}: a NONAME export requires an explicit ordinal");
+    }
+    if let Some(ordinal) = ordinal {
+        out.push_str(&format!(",@{ordinal}"));
+    }
+    for attribute in attributes {
+        out.push(',');
+        out.push_str(attribute);
     }
     Ok(out)
 }
@@ -583,23 +618,49 @@ mod tests {
 
     #[test]
     fn rejects_exports_the_shared_export_grammar_would_reject() {
-        for definition in [
-            "EXPORTS\nfoo @f1\n",
-            "EXPORTS\nfoo @0\n",
-            "EXPORTS\nfoo @1 @2\n",
-            "EXPORTS\nfoo NONAME\n",
-            "EXPORTS\nfoo=.target\n",
-            "EXPORTS\nfoo=target.\n",
-            "EXPORTS\n\"foo,bar\"\n",
-            "EXPORTS\n\"foo=bar\"\n",
-            "EXPORTS\nfoo=\"bar,baz\"\n",
+        for (definition, gnu) in [
+            ("EXPORTS\nfoo @f1\n", true),
+            ("EXPORTS\nfoo @0\n", true),
+            ("EXPORTS\nfoo @1 @2\n", true),
+            ("EXPORTS\nfoo @70000\n", true),
+            ("EXPORTS\nfoo NONAME\n", false),
+            ("EXPORTS\nfoo PRIVATE NONAME\n", false),
+            ("EXPORTS\nfoo=.target\n", false),
+            ("EXPORTS\nfoo=target.\n", false),
+            ("EXPORTS\n\"foo,bar\"\n", false),
+            ("EXPORTS\n\"foo=bar\"\n", false),
+            ("EXPORTS\nfoo=\"bar,baz\"\n", false),
         ] {
             assert!(
-                parse_module_definition("api.def", definition.as_bytes(), false).is_err(),
+                parse_module_definition("api.def", definition.as_bytes(), gnu).is_err(),
                 "accepted {definition:?}"
             );
         }
     }
+
+    /// lld-link 23's ordinals: `@` takes the next token whatever it is, a
+    /// number it cannot read or 0 is no ordinal, the last one counts, and
+    /// an `@` word that is no number is the next export.
+    #[test]
+    fn ordinals_read_as_lld_link_reads_them() {
+        for (definition, exports) in [
+            ("EXPORTS\nf1 @ \"3\"\n", &["f1,@3"][..]),
+            ("EXPORTS\nf1 @\n3\n", &["f1,@3"]),
+            ("EXPORTS\nf1 @", &["f1"]),
+            ("EXPORTS\nf1 @ NONAME\n", &["f1"]),
+            ("EXPORTS\nf1 @ 70000\n", &["f1"]),
+            ("EXPORTS\nf1 @0\n", &["f1"]),
+            ("EXPORTS\nf1 @1 @2\n", &["f1,@2"]),
+            ("EXPORTS\nf1 @\nf2\nf3\n", &["f1", "f3"]),
+            ("EXPORTS\nf1 @70000\n", &["f1", "@70000"]),
+            ("EXPORTS\nf1 PRIVATE DATA @4\n", &["f1,@4,PRIVATE,DATA"]),
+            ("EXPORTS\nf1 @3\nNONAME f2\n", &["f1,@3,NONAME", "f2"]),
+        ] {
+            let parsed = parse_module_definition("api.def", definition.as_bytes(), false).unwrap();
+            assert_eq!(parsed.exports, exports, "{definition:?}");
+        }
+    }
+
     #[test]
     fn trailing_comments_are_ignored_after_every_directive() {
         let parsed = parse_module_definition("comments.def", b"LIBRARY api ; module\nVERSION 2.3 ; version\nSTACKSIZE 4096,512 ; stack\nEXPORTS answer @1 ; export\nSECTIONS .data READ WRITE ; section\n", false).unwrap();
