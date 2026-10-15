@@ -44,6 +44,7 @@ pub fn load<'link>(
         wrap,
         defsyms,
         defsym_aliases,
+        allow_multiple_definition,
         ..
     } = *request;
     let mut search_dirs = lib_dirs.to_vec();
@@ -339,7 +340,10 @@ pub fn load<'link>(
         pe_args.lto_cache.clone(),
         llvm_options,
         pe_args.lto_adapter.clone(),
-        !pe_args.lld_link,
+        (
+            !pe_args.lld_link,
+            pe_args.force_multiple || allow_multiple_definition,
+        ),
     );
     let mut command_directives = pe_args.directives.clone();
     if let Some(definition) = &module_definition {
@@ -654,6 +658,10 @@ pub fn load<'link>(
         };
     drop(extraction_cache);
     let mut comdats = lto.take_comdats();
+    // The final selection sees these as decided: warn of them as it would.
+    if pe_args.force_multiple {
+        warnings.append(&mut comdats.duplicates);
+    }
     let thin_paths = lto.into_thin_paths();
     // Each live input is selected once. Releasing the metadata cache leaves
     // sole ownership in graph order, so no COFF headers/symbols need copying.
