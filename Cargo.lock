@@ -1514,6 +1514,11 @@ dependencies = [
 [[package]]
 name = "bald-gcc-lto-discovery"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-llvm-irsymtab",
+ "bald-llvm-locate",
+]
 
 [[package]]
 name = "bald-gcc-lto-policy"
@@ -3581,6 +3586,14 @@ name = "bald-llvm-irsymtab"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-ar",
+]
+
+[[package]]
+name = "bald-llvm-locate"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]
@@ -3604,9 +3617,12 @@ name = "bald-llvm-lto-adapter"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-llvm-irsymtab",
+ "bald-llvm-locate",
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
+ "bald-lto-build",
  "bald-lto-built",
  "bald-lto-request",
  "bald-sha256",
@@ -3967,6 +3983,7 @@ dependencies = [
  "bald-archive-providers",
  "bald-error",
  "bald-input-load",
+ "bald-llvm-irsymtab",
  "bald-llvm-lto",
  "bald-llvm-lto-types",
  "bald-macho-core",
@@ -3983,9 +4000,12 @@ dependencies = [
 name = "bald-macho-driver-paths"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-binary-read",
  "bald-input-cache-state",
  "bald-input-load",
+ "bald-llvm-irsymtab",
+ "bald-llvm-locate",
  "bald-lto-built",
  "bald-macho-core",
  "bald-macho-input",

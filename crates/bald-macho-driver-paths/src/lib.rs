@@ -8,11 +8,46 @@ use std::path::{Path, PathBuf};
 ///
 /// clang passes `-lto_library` on every link it drives, so this is only for a
 /// linker invoked directly. Prefer Cargo's installed build SDK; otherwise
-/// `xcrun -f clang` locates the active toolchain.
-pub fn default_lto_library() -> Option<PathBuf> {
+/// `xcrun -f clang` locates the active toolchain. LLVM reads bitcode only
+/// from its own release or an older one, so when the bitcode's `producer`
+/// is newer than either, the nearest installed LLVM at least as new supplies
+/// libLTO (Homebrew's `llvm@<major>`, `clang-<major>` on `PATH`), and failing
+/// that the link says what to install.
+pub fn default_lto_library(producer: Option<u32>) -> anyhow::Result<Option<PathBuf>> {
+    let reads = |major: Option<u32>| producer.is_none_or(|p| major.is_none_or(|m| m >= p));
+    let mut older = None;
     if let Some(path) = bald_lto_built::builtin::library() {
-        return Some(path);
+        let major = bald_lto_built::builtin::library_major();
+        if reads(major) {
+            return Ok(Some(path));
+        }
+        older = Some((major, path));
     }
+    if let Some(path) = xcode_lto_library() {
+        let major = bald_llvm_locate::major_of_file(&path);
+        if reads(major) {
+            return Ok(Some(path));
+        }
+        older.get_or_insert((major, path));
+    }
+    let Some(producer) = producer else {
+        return Ok(None);
+    };
+    if let Some(newer) = bald_llvm_locate::find(producer, &["lib/libLTO.dylib", "lib/libLTO.so"]) {
+        return Ok(Some(newer.path));
+    }
+    let found = match older {
+        Some((Some(major), path)) => format!("only LLVM {major}'s {} was found", path.display()),
+        _ => "none was found".to_owned(),
+    };
+    anyhow::bail!(
+        "LLVM {producer} wrote this bitcode, which needs libLTO from LLVM {producer} or newer, \
+         but {found}; install LLVM {producer} (with Homebrew, llvm@{producer}), put its \
+         clang-{producer} on PATH, or pass -lto_library"
+    )
+}
+
+fn xcode_lto_library() -> Option<PathBuf> {
     let out = std::process::Command::new("xcrun")
         .args(["-f", "clang"])
         .output()

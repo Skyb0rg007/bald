@@ -165,11 +165,12 @@ struct PluginSetup<'link> {
 /// when no plugin was named and every IR input also has machine code, or
 /// the plugin found for it declined to load.
 fn load_plugin<'link>(
-    storage: &'link LinkStorage,
+    input_context: &InputContext<'link>,
     raw: &[RawInput<'link>],
     config: PluginOptions<'_>,
     wrap: &[String],
 ) -> Result<Option<PluginSetup<'link>>> {
+    let storage = input_context.storage();
     // Without -plugin, GNU ld leaves a fat object to its machine code (only
     // slim IR needs a plugin there), and `gcc -fno-lto` or `-r` without
     // -flto rely on that. A plugin is found only for IR with nothing else.
@@ -186,12 +187,20 @@ fn load_plugin<'link>(
         .any(|unit| matches!(unit, RawInput::Lto(unit) if bald_input_scan::is_bitcode(unit.data)));
     let default = || {
         if llvm {
-            default_llvm_plugin()
+            let bitcode = raw.iter().filter_map(|unit| match unit {
+                RawInput::Lto(unit) => Some(unit.data),
+                _ => None,
+            });
+            default_llvm_plugin(bitcode, input_context.verbose())
         } else {
-            default_plugin()
+            Ok(default_plugin())
         }
     };
-    let Some(plugin_path) = config.path.map(str::to_owned).or_else(default) else {
+    let plugin_path = match config.path {
+        Some(path) => Some(path.to_owned()),
+        None => default()?,
+    };
+    let Some(plugin_path) = plugin_path else {
         bail!(
             "LTO input present but no linker plugin found (pass -plugin <liblto_plugin.so> \
              or -plugin <LLVMgold.so>, or recompile without -flto / with -ffat-lto-objects)"
@@ -663,7 +672,8 @@ pub fn run<'link: 'options, 'options>(
     if lto_count == 0 {
         return Ok(RunOutput::unchanged(raw));
     }
-    let Some(setup) = load_plugin(storage, &raw, options.plugin, options.symbols.wrap)? else {
+    let Some(setup) = load_plugin(input_context, &raw, options.plugin, options.symbols.wrap)?
+    else {
         return Ok(RunOutput::unchanged(raw));
     };
     // Declare the scoped resources before the plugin so error-path drop order

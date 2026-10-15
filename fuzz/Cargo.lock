@@ -1022,7 +1022,12 @@ name = "bald-llvm-irsymtab"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-ar",
 ]
+
+[[package]]
+name = "bald-llvm-locate"
+version = "0.1.0"
 
 [[package]]
 name = "bald-llvm-lto"
@@ -1044,13 +1049,17 @@ name = "bald-llvm-lto-adapter"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-llvm-irsymtab",
+ "bald-llvm-locate",
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
+ "bald-lto-build",
  "bald-lto-built",
  "bald-lto-request",
  "bald-sha256",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

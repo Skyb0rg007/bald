@@ -160,14 +160,21 @@ pub fn helper(
             command.arg("-fPIC");
         }
     }
-    let status = command
-        .arg("-o")
-        .arg(&temporary)
-        .status()
-        .with_context(|| format!("cannot run C++ compiler {compiler:?}"))?;
+    command.arg("-o").arg(&temporary);
+    let (status, diagnostics) = if options.quiet {
+        let result = command.output();
+        let result = result.with_context(|| format!("cannot run C++ compiler {compiler:?}"))?;
+        let text = String::from_utf8_lossy(&result.stderr).into_owned();
+        (result.status, text)
+    } else {
+        let status = command.status();
+        let status = status.with_context(|| format!("cannot run C++ compiler {compiler:?}"))?;
+        (status, String::new())
+    };
     ensure!(
         status.success(),
-        "C++ compiler {compiler:?} failed ({status})"
+        "C++ compiler {compiler:?} failed ({status}){}{diagnostics}",
+        if diagnostics.is_empty() { "" } else { ":\n" }
     );
     verify(&temporary, &version, &bindir)?;
     std::fs::rename(&temporary, &output)

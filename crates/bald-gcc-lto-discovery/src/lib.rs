@@ -31,9 +31,54 @@ pub fn default_lto_wrapper() -> Option<PathBuf> {
 
 /// The LLVM gold plugin, for LLVM bitcode when the driver passed no
 /// `-plugin` (as clang does for `-fuse-ld=lld`): the installed clang's own,
-/// else the newest LLVM's under `/usr/lib`. Bitcode reads forward, so the
-/// newest plugin reads what any older compiler wrote.
-pub fn default_llvm_plugin() -> Option<String> {
+/// else the newest LLVM's under `/usr/lib`. LLVM reads only bitcode from its
+/// own release or an older one, so when `bitcode` comes from a newer LLVM
+/// than that plugin's, the nearest installed release at least as new
+/// supplies it instead (see `bald_llvm_locate`), and failing that the link
+/// stops with what to install.
+pub fn default_llvm_plugin<'a>(
+    bitcode: impl Iterator<Item = &'a [u8]>,
+    verbose: bool,
+) -> anyhow::Result<Option<String>> {
+    let found = installed_llvm_plugin();
+    // Reading each file's producer is one block at its start.
+    let Some(producer) = bitcode.filter_map(bald_llvm_irsymtab::producer_major).max() else {
+        return Ok(found);
+    };
+    let found_major = found
+        .as_deref()
+        .and_then(|path| bald_llvm_locate::major_of_file(Path::new(path)));
+    if let Some(path) = found.as_deref()
+        && found_major.is_none_or(|major| major >= producer)
+    {
+        if verbose {
+            eprintln!("bald: LLVM {producer} bitcode: using {path}");
+        }
+        return Ok(found);
+    }
+    if let Some(newer) = bald_llvm_locate::find(producer, &["lib/LLVMgold.so"]) {
+        if verbose {
+            eprintln!(
+                "bald: LLVM {producer} bitcode: using LLVM {}'s {}",
+                newer.major,
+                newer.path.display()
+            );
+        }
+        return Ok(Some(newer.path.display().to_string()));
+    }
+    let found = match (found, found_major) {
+        (Some(path), Some(major)) => format!("only LLVM {major}'s {path} was found"),
+        _ => "none was found".to_owned(),
+    };
+    anyhow::bail!(
+        "LLVM {producer} wrote this bitcode, which needs LLVMgold.so from LLVM {producer} or \
+         newer, but {found}; install LLVM {producer}'s gold plugin (on Debian and Ubuntu, \
+         llvm-{producer}-linker-tools, which puts it in /usr/lib/llvm-{producer}/lib), put \
+         its clang-{producer} on PATH, or pass -plugin <LLVMgold.so>"
+    )
+}
+
+fn installed_llvm_plugin() -> Option<String> {
     let from_clang = ["clang", "cc"].into_iter().find_map(|driver| {
         let output = std::process::Command::new(driver)
             .arg("-print-file-name=LLVMgold.so")

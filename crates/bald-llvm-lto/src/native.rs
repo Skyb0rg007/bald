@@ -20,6 +20,10 @@ impl<'input> NativeInput<'input> {
         }
     }
 
+    pub fn bytes(&self) -> &'input [u8] {
+        self.bytes
+    }
+
     pub fn metadata(&self, session: &Session) -> Result<&ModuleMetadata> {
         if self.metadata.get().is_none() {
             let metadata = Module::parse_metadata(&session.lib, self.bytes)?.metadata();
@@ -68,13 +72,17 @@ impl<'session, 'input> NativeLink<'session, 'input> {
     }
 
     /// Record every discovery probe so installing an adapter defeats null reuse.
+    /// With `build_missing` (libLTO was found, not named), a missing helper
+    /// is built with libLTO's own LLVM when its development files allow.
     pub fn adapter(
         &mut self,
         explicit: Option<&Path>,
+        build_missing: bool,
         probe: impl FnMut(&Path) -> Result<()>,
     ) -> Result<std::path::PathBuf> {
         adapter::Options {
             helper: explicit.map(Path::to_owned),
+            build_missing,
             ..Default::default()
         }
         .discover(self.session.lib.path(), self.session.runtime(), probe)

@@ -539,6 +539,21 @@ fn remapped<'a>(context: &InputContext<'_>, path: &'a Path) -> Cow<'a, Path> {
     }
 }
 
+/// Map `path` only to look at it, neither recording nor reporting it as an
+/// input: for choosing a tool by what later inputs hold. `None` on any error,
+/// which reading it as an input reports.
+pub fn peek_input<R>(
+    context: &InputContext<'_>,
+    path: &Path,
+    look: impl FnOnce(&[u8]) -> R,
+) -> Option<R> {
+    let remapped = context.remap.as_ref().and_then(|remap| remap(path));
+    let file = File::open(context.resolve(remapped.as_deref().unwrap_or(path))).ok()?;
+    // SAFETY: as for inputs, the mapping is only read, and dropped here.
+    let map = unsafe { Mmap::map(&file) }.ok()?;
+    Some(look(&map))
+}
+
 pub fn mmap_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&'link [u8]> {
     if context.cache_recorder().is_enabled() {
         return mmap_input_meta(context, path).map(|(data, _)| data);

@@ -388,3 +388,196 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         }
     }
 }
+
+/// Wasm, PE and Mach-O bitcode from the newer LLVM `BALD_TEST_NEWER_LLVM`
+/// names, with that LLVM reachable only through `clang-<major>` on PATH.
+/// LLVM reads only bitcode from its own release or an older one: bald used
+/// to hand this to its build SDK's older libLTO, which refused it. That
+/// libLTO has no helper beside it, so bald builds one into its cache.
+#[cfg(unix)]
+#[test]
+fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
+    let Some(llvm) = bald_test_support_lto::newer::NewerLlvm::find() else {
+        return;
+    };
+    let t = tempfile::tempdir().unwrap();
+    let path = |name: &str| t.path().join(name);
+    let search = llvm.path_with_versioned_clang(&path("versioned"));
+    std::fs::write(
+        path("l.c"),
+        "__attribute__((noinline)) int helper(int x){ return x + 2; }\nint lib(int x){ return helper(x); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        path("m.c"),
+        "int lib(int); __attribute__((export_name(\"run\"))) int run(void){ return lib(40); }\nint main(void){ return run(); }\n",
+    )
+    .unwrap();
+    let library = std::fs::canonicalize(llvm.root.join("lib/libLTO.so")).unwrap();
+    // bald builds a helper only with that LLVM's development files.
+    let buildable = ["bin/llvm-config", "bin/clang++", "include/llvm/LTO/LTO.h"]
+        .iter()
+        .all(|file| llvm.root.join(file).is_file());
+    let mut built = false;
+    for (target, flags) in [
+        ("wasm32", &["--wasm", "--no-entry"][..]),
+        (
+            "x86_64-pc-windows-msvc",
+            &[
+                "--no-fork",
+                "/machine:x64",
+                "/entry:main",
+                "/nodefaultlib",
+                "/subsystem:console",
+            ][..],
+        ),
+        (
+            "arm64-apple-macos11",
+            &[
+                "--no-fork",
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "11.0",
+                "11.0",
+                "-static",
+                "-e",
+                "_main",
+            ][..],
+        ),
+    ] {
+        for mode in ["-flto=full", "-flto=thin"] {
+            let objects: Vec<_> = ["m", "l"]
+                .iter()
+                .map(|name| {
+                    let object = path(&format!("{name}-{target}{mode}.o"));
+                    success(
+                        Command::new(llvm.tool("clang"))
+                            .args(["-target", target, "-O2", mode, "-c"])
+                            .arg(path(&format!("{name}.c")))
+                            .arg("-o")
+                            .arg(&object),
+                    );
+                    object
+                })
+                .collect();
+            let output = path(&format!("out-{target}{mode}"));
+            let link_objects = |search: &std::ffi::OsStr, objects: &[std::path::PathBuf]| {
+                Command::new(env!("CARGO_BIN_EXE_bald"))
+                    .env_remove("BALD_LTO_ADAPTER")
+                    .env("BALD_CACHE", "0")
+                    .env("XDG_CACHE_HOME", path("xdg"))
+                    .env("PATH", search)
+                    .args(flags)
+                    .arg("--verbose")
+                    .arg("-o")
+                    .arg(&output)
+                    .args(objects)
+                    .output()
+                    .unwrap()
+            };
+            let link = |search: &std::ffi::OsStr| link_objects(search, &objects);
+            // The program returns 42, under node or wine where they run.
+            let check_run = || {
+                if target == "wasm32" {
+                    let script = "const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\
+                        console.log(new WebAssembly.Instance(m, {}).exports.run())";
+                    if let Ok(out) = Command::new("node")
+                        .args(["-e", script])
+                        .arg(&output)
+                        .output()
+                    {
+                        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
+                    }
+                } else if !target.contains("apple")
+                    && let Ok(out) = Command::new("wine").arg(&output).output()
+                {
+                    assert_eq!(out.status.code(), Some(42), "{out:?}");
+                }
+            };
+            // The first link builds the helper for that libLTO into the
+            // cache, once, however many links race for it.
+            let results: Vec<_> = std::thread::scope(|scope| {
+                let links: Vec<_> = (0..if built { 1 } else { 3 })
+                    .map(|_| scope.spawn(|| link(&search)))
+                    .collect();
+                links.into_iter().map(|l| l.join().unwrap()).collect()
+            });
+            let builds = results
+                .iter()
+                .filter(|r| String::from_utf8_lossy(&r.stderr).contains("building the LTO helper"))
+                .count();
+            let result = &results[0];
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            if target.contains("apple") || buildable {
+                for result in &results {
+                    assert!(result.status.success(), "{target}: {result:?}");
+                }
+                assert!(builds <= 1, "{target}: built the helper {builds} times");
+                built |= !target.contains("apple");
+                check_run();
+                // Bitcode from the system clang beside it, in either order,
+                // and from an archive member: the newest producer decides.
+                if Command::new("clang").arg("--version").output().is_ok() {
+                    let older = path(&format!("m-system-{target}{mode}.o"));
+                    success(
+                        Command::new("clang")
+                            .args(["-target", target, "-O2", mode, "-c"])
+                            .arg(path("m.c"))
+                            .arg("-o")
+                            .arg(&older),
+                    );
+                    let archive = path(&format!("l-{target}{mode}.a"));
+                    success(
+                        Command::new(llvm.tool("llvm-ar"))
+                            .arg("crs")
+                            .arg(&archive)
+                            .arg(&objects[1]),
+                    );
+                    for mixed in [
+                        vec![older.clone(), objects[1].clone()],
+                        vec![objects[1].clone(), older.clone()],
+                        vec![older.clone(), archive],
+                    ] {
+                        let result = link_objects(&search, &mixed);
+                        assert!(result.status.success(), "{target} {mixed:?}: {result:?}");
+                        check_run();
+                    }
+                }
+            } else {
+                // Without that LLVM's development files no helper can be
+                // built, and the error says how to get one.
+                assert!(!result.status.success(), "{target}: {stderr}");
+                assert!(
+                    stderr.contains(&format!(
+                        "LTO requires a shared helper matching libLTO {}",
+                        library.display()
+                    )) && stderr.contains("bald cannot build one itself"),
+                    "{target}: {stderr}"
+                );
+            }
+            assert!(
+                stderr.contains(&format!("using libLTO {}", llvm.root.join("lib").display()))
+                    || stderr.contains(&format!(
+                        "using libLTO {}",
+                        library.parent().unwrap().display()
+                    )),
+                "{target}: {stderr}"
+            );
+            // Where nothing that new is installed, the error says what to do.
+            if !llvm.installed_where_bald_looks() {
+                let result = link(&std::env::var_os("PATH").unwrap_or_default());
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                assert!(
+                    !result.status.success()
+                        && stderr.contains(&format!(
+                            "LLVM {0} wrote this bitcode, which needs libLTO from LLVM {0} or newer",
+                            llvm.major
+                        )),
+                    "{target}: {stderr}"
+                );
+            }
+        }
+    }
+}

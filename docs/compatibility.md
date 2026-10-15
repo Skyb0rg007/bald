@@ -917,7 +917,8 @@ their own sections below.
   `--lto-partitions`, `--lto-whole-program-visibility`, the
   `--opt-remarks-*` family and the rest LLVMgold can express) become the
   LLVM gold plugin's options, and LLVM bitcode with no `-plugin` (clang
-  `-fuse-ld=lld`) loads LLVMgold itself. `--lto-CGO`, `--lto-newpm-passes`,
+  `-fuse-ld=lld`) loads LLVMgold itself, from an LLVM at least as new as
+  the bitcode's (see [LTO](#lto)). `--lto-CGO`, `--lto-newpm-passes`,
   `--lto-aa-pipeline`, the vtable checks, `--thinlto-single-module`,
   `--load-pass-plugin` and `--lto=` have no plugin counterpart and are
   refused. `--lto-partitions` is read as ld.lld and wasm-ld 23 read it, a
@@ -1220,6 +1221,20 @@ GNU ld, so `gcc -fno-lto` and `-r` without `-flto` neither compile their IR
 nor turn them slim. If the plugin found declines to load (GCC's does under
 `-fno-use-linker-plugin`), the link goes on the same way. Slim IR without a
 plugin to compile it is an error.
+
+LLVM reads bitcode only from its own release or an older one, so for LLVM
+bitcode bald reads the release that wrote each file the link loads,
+extracted archive members included (from the block that starts it), and
+checks the plugin it found against the newest. If that
+plugin's LLVM is older, bald takes LLVMgold.so from the nearest installed
+LLVM at least as new: `clang` and `clang-<major>` on `PATH` (through their
+symlinks, to `../lib`), `/usr/lib/llvm-<major>` (Debian, Ubuntu,
+apt.llvm.org), `/usr/lib64/llvm<major>` (Fedora), and Homebrew's `llvm` and
+`llvm@<major>`. With none, the link fails naming the release to install
+(on Debian and Ubuntu, `llvm-<major>-linker-tools`). `-plugin` always wins,
+and `--verbose` reports the choice. So `clang-23 -flto -fuse-ld=lld` links
+with LLVM 23's plugin even where the system `clang` is LLVM 18; GNU-style
+drivers pass their own plugin anyway.
 
 - IR and native definitions compete as in GNU ld and lld: strong beats
   common beats weak, so a native weak or common definition no longer
@@ -1960,7 +1975,12 @@ and data exports, rebasing).
   `-ffat-lto-objects` objects link from their machine code.
 - PE and direct Mach-O links default to the installed libLTO selected by
   `cargo build`. PE falls back to the compiler's libLTO beside tools on `PATH`
-  if that SDK is no longer installed; `--lto-library PATH`
+  if that SDK is no longer installed. Bitcode from a newer LLVM than that
+  libLTO's takes libLTO from the nearest installed LLVM at least as new, found
+  as for ELF's LLVMgold (see [LTO](#lto)); the newest producer among the
+  bitcode inputs and archives' bitcode members decides (a release only a
+  member needs is passed over if not installed). With none, the link says
+  which release to install. `--lto-library PATH`
   selects it (and selects PE). For bitcode-only PE links, use `/MACHINE:x64`
   or `/MACHINE:arm64`. Bald's `--lto-library`, `--lto-adapter` and
   `--lto-cache-dir` are not GNU options: an lld-link command line keeps
@@ -1990,7 +2010,10 @@ and data exports, rebasing).
   helper together; put its `bin` first on `PATH`.
   It is searched beside libLTO, in its adjacent `bin`, beside bald and on
   `PATH`, then tries the Cargo-built embedded helper from a private content-hashed
-  cache; `--lto-adapter PATH` overrides. On PE a missing or incompatible
+  cache; `--lto-adapter PATH` overrides. For a libLTO bald found itself (such
+  as a newer LLVM's for newer bitcode) with none of these, bald builds the
+  helper once into that cache when the LLVM's development files and
+  `clang++` are installed, and otherwise says how to build it. On PE a missing or incompatible
   helper is an error. On Mach-O without a matching helper (always the case
   for Xcode's libLTO, which ships without the headers a helper needs), bald
   uses libLTO's C API as Apple's linker does: roots and names also defined

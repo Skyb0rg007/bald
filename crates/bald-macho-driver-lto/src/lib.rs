@@ -19,16 +19,34 @@ pub fn run_lto<'link>(
     if state.bitcode.is_empty() && state.bitcode_members.is_empty() {
         return Ok(());
     }
-    let library = request
-        .options
-        .lto_library
-        .clone()
-        .or_else(default_lto_library)
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "this link has LLVM bitcode inputs but no LTO library; pass -lto_library"
-            )
-        })?;
+    let library = match request.options.lto_library.clone() {
+        Some(library) => Some(library),
+        None => {
+            // Archive members count unless only they need a release that is
+            // not installed: the link may never extract them.
+            let producer =
+                |input: &NativeInput<'_>| bald_llvm_irsymtab::producer_major(input.bytes());
+            let inputs = state.bitcode.iter().filter_map(producer).max();
+            let members = state.bitcode_members.iter().map(|(_, input)| input);
+            let all = inputs.max(members.filter_map(producer).max());
+            let library = match default_lto_library(all) {
+                Err(error) if inputs < all => match default_lto_library(inputs) {
+                    Ok(Some(library)) => Some(library),
+                    _ => return Err(error),
+                },
+                found => found?,
+            };
+            if let Some(library) = &library
+                && input_context.verbose()
+            {
+                eprintln!("bald: using libLTO {}", library.display());
+            }
+            library
+        }
+    }
+    .ok_or_else(|| {
+        anyhow::anyhow!("this link has LLVM bitcode inputs but no LTO library; pass -lto_library")
+    })?;
     mmap_input(input_context, &library)?;
     let lto = Session::open_with_options(&library, request.llvm_options)?;
     mmap_input(input_context, lto.runtime().image())?;
@@ -58,7 +76,8 @@ pub fn run_lto<'link>(
         let bitcode: Vec<_> = state.bitcode.iter().collect();
         let mut compilation = lto.native_link(&bitcode, options);
         let explicit = request.options.lto_adapter.as_deref();
-        let worker = match compilation.adapter(explicit, |path| {
+        let found = request.options.lto_library.is_none();
+        let worker = match compilation.adapter(explicit, found, |path| {
             bald_input_load::record_file_probe(input_context, path)
         }) {
             Ok(worker) => Some(worker),

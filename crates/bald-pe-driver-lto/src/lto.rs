@@ -34,6 +34,8 @@ pub struct Lto<'ctx, 'link> {
     summaries: FxHashMap<usize, Key>,
     selected: Vec<Key>,
     thin_datas: FxHashMap<PathBuf, &'link [u8]>,
+    /// The link's inputs, whose bitcode decides which libLTO bald picks.
+    link_inputs: Vec<&'link [u8]>,
 }
 impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn take_comdats(&mut self) -> crate::comdat::Selection {
@@ -69,7 +71,16 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             summaries: FxHashMap::default(),
             selected: Vec::new(),
             thin_datas: FxHashMap::default(),
+            link_inputs: Vec::new(),
         }
+    }
+    /// The link's inputs, archives included, for choosing libLTO when the
+    /// link names none: it must read their newest bitcode.
+    pub fn with_inputs(mut self, inputs: &[&'link [u8]]) -> Self {
+        if self.library.is_none() {
+            self.link_inputs = inputs.to_vec();
+        }
+        self
     }
     pub fn load_thin(&mut self, path: &Path) -> Result<&'link [u8]> {
         if let Some(&bytes) = self.thin_datas.get(path) {
@@ -79,7 +90,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         self.thin_datas.insert(path.to_owned(), bytes);
         Ok(bytes)
     }
-    fn find_library(&self) -> Result<PathBuf> {
+    fn find_library(
+        &self,
+        producers: bald_llvm_lto_adapter::discovery::Producers,
+    ) -> Result<PathBuf> {
         let found = bald_llvm_lto_adapter::discovery::find_default(
             &std::env::var_os("PATH").unwrap_or_default(),
             &[
@@ -96,20 +110,30 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     None
                 }
             },
-        )
+            producers,
+        )?
         .context("libLTO was not found on PATH")?;
         if let Some(clang) = found.clang {
             mmap_input(self.context, &clang)?;
         }
+        if self.context.verbose() {
+            eprintln!("bald: using libLTO {}", found.path.display());
+        }
         Ok(found.path)
     }
 
-    fn session(&mut self) -> Result<&Session> {
+    /// Opens libLTO for the first bitcode file, `bytes` (perhaps a thin
+    /// archive member), and the rest of the link's inputs.
+    fn session(&mut self, bytes: &[u8]) -> Result<&Session> {
         if self.session.is_none() {
             let library = if let Some(path) = &self.library {
                 path.clone()
             } else {
-                self.find_library().context("LLVM bitcode requires libLTO; pass --lto-library with the compiler's LTO library")?
+                let mut producers = bald_llvm_lto_adapter::discovery::Producers::of(
+                    self.link_inputs.iter().copied(),
+                );
+                producers.add(bytes);
+                self.find_library(producers).context("LLVM bitcode requires libLTO; pass --lto-library with the compiler's LTO library")?
             };
             // The compiler library affects generated code and is a real cache dependency.
             mmap_input(self.context, &library)?;
@@ -128,9 +152,15 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         let key = (bytes.as_ptr() as usize, bytes.len());
         if !self.inputs.contains_key(&key) {
             let bitcode = bald_llvm_lto::native::NativeInput::new(bytes);
-            let metadata = bitcode
-                .metadata(self.session()?)
-                .with_context(|| format!("{name}: reading LLVM bitcode"))?;
+            let session = self.session(bytes)?;
+            let metadata = bitcode.metadata(session).map_err(|error| {
+                let version = session.runtime().version();
+                match bald_llvm_lto_adapter::discovery::too_new(version, bytes) {
+                    Some(why) => error.context(why),
+                    None => error,
+                }
+                .context(format!("{name}: reading LLVM bitcode"))
+            })?;
             let triple = std::str::from_utf8(&metadata.triple)?;
             ensure!(
                 triple
@@ -303,9 +333,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             backend: &self.backend,
         };
         let mut compilation = session.native_link(&modules, options);
-        let worker = compilation.adapter(self.worker.as_deref(), |path| {
-            bald_input_load::record_file_probe(self.context, path)
-        })?;
+        let worker =
+            compilation.adapter(self.worker.as_deref(), self.library.is_none(), |path| {
+                bald_input_load::record_file_probe(self.context, path)
+            })?;
         let generated = {
             let mut native = std::collections::BTreeSet::new();
             for object in objects {
