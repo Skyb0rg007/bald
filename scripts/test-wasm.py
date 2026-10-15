@@ -2931,6 +2931,20 @@ helper:
             out=self.link([original],'--wrap=absent','--export=value',linker=linker)
             self.assertEqual(self.execute(out,'e.value(41)'),42)
 
+    def test_wraps_map_the_symbols_before_any_wrapping(self):
+        # wasm-ld maps every --wrap from the unwrapped symbols at once: with
+        # --wrap=foo --wrap=__wrap_foo, foo reaches the __wrap_foo body and
+        # only references to __wrap_foo move on to __wrap___wrap_foo.
+        original=self.obj('chain_original','int foo(void){return 7;}')
+        wrapper=self.obj('chain_wrapper','int __real_foo(void); int __wrap_foo(void){return __real_foo()+10;}')
+        caller=self.obj('chain_caller','int foo(void); int call_foo(void){return foo();}')
+        direct=self.obj('chain_direct','int __wrap_foo(void); int call_wrap(void){return __wrap_foo();}')
+        imports='{env:{__wrap___wrap_foo:()=>100}}'
+        for order in [['--wrap=foo','--wrap=__wrap_foo'],['--wrap=__wrap_foo','--wrap=foo']]:
+            self.compare([original,wrapper,caller],[*order,'--export=call_foo'],'e.call_foo()',17)
+            self.compare([original,wrapper,caller,direct],[*order,'--export=call_foo','--export=call_wrap','--allow-undefined'],
+                         '[e.call_foo(),e.call_wrap()]',[17,100],imports)
+
     def test_wrap_extracts_wrappers_in_command_line_order(self):
         # wasm-ld adds each --wrap's symbols in command-line order, so the
         # archive members defining the wrappers, and their data, follow it.

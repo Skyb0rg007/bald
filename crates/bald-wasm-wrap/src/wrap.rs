@@ -65,7 +65,15 @@ pub fn apply<'a>(
     defs: &mut bald_wasm_definitions::definitions::Definitions<'a>,
     storage: &'a bald_input_storage::LinkStorage,
 ) -> Result<()> {
-    for name in &opts.wrap {
+    // As in wasm-ld, every --wrap maps the symbols as they were before any
+    // wrapping: with --wrap=foo --wrap=__wrap_foo, foo still reaches the
+    // __wrap_foo definition, and only __wrap_foo's own references move on.
+    let mut wrapped = Vec::new();
+    for name in opts
+        .wrap_order
+        .iter()
+        .filter(|name| opts.wrap.contains(*name))
+    {
         let original = defs
             .get(name.as_str())
             .copied()
@@ -75,12 +83,16 @@ pub fn apply<'a>(
             objects[original.0].symbols[original.1].kind == 0,
             "--wrap requires a function symbol: {name}"
         );
-        let real = format!("__real_{name}");
         let wrapper = format!("__wrap_{name}");
         let target = defs
             .get(wrapper.as_str())
             .copied()
             .or_else(|| find_global(objects, active, &wrapper));
+        wrapped.push((name, original, wrapper, target));
+    }
+    let mut renames = hashbrown::HashMap::new();
+    let mut targets = Vec::new();
+    for (name, original, wrapper, target) in wrapped {
         let target = if let Some(target) = target {
             target
         } else {
@@ -117,26 +129,34 @@ pub fn apply<'a>(
             objects[target.0].symbols[target.1].kind == 0,
             "wrapper is not a function: {wrapper}"
         );
-        let real = storage.retain(real).as_str();
+        let real = storage.retain(format!("__real_{name}")).as_str();
         let wrapper = storage.retain(wrapper).as_str();
         let mut alias = objects[original.0].symbols[original.1].clone();
         alias.name = real;
         let alias_ref = (original.0, objects[original.0].symbols.len());
         objects[original.0].initializer_symbols.take();
         objects[original.0].symbols.push(alias);
-        for (i, object) in objects.iter_mut().enumerate() {
-            if !active[i] {
-                continue;
-            }
-            for s in &mut object.symbols {
-                if !s.local() && s.name == *name {
-                    s.name = wrapper;
-                }
+        renames.insert(name.as_str(), wrapper);
+        defs.insert(real, alias_ref);
+        defs.insert(storage.retain(name.clone()), target);
+        targets.push((wrapper, target));
+    }
+    // The references a wrapper's name keys are those renamed from the
+    // wrapped name, so that key wins over a lookup of the wrapper itself.
+    for (wrapper, target) in targets {
+        defs.insert(wrapper, target);
+    }
+    for (i, object) in objects.iter_mut().enumerate() {
+        if !active[i] {
+            continue;
+        }
+        for s in &mut object.symbols {
+            if !s.local()
+                && let Some(&wrapper) = renames.get(s.name)
+            {
+                s.name = wrapper;
             }
         }
-        defs.insert(real, alias_ref);
-        defs.insert(wrapper, target);
-        defs.insert(storage.retain(name.clone()), target);
     }
     Ok(())
 }
