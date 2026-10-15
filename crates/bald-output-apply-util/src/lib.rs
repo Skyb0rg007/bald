@@ -2,8 +2,8 @@
 
 use bald_elf_types::{
     R_X86_64_8, R_X86_64_16, R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64,
-    R_X86_64_GOTPC64, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC64, R_X86_64_PLTOFF64,
-    R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL, R_X86_64_TPOFF64,
+    R_X86_64_GOTPC64, R_X86_64_GOTPCREL64, R_X86_64_GOTPLT64, R_X86_64_PC8, R_X86_64_PC16,
+    R_X86_64_PC64, R_X86_64_PLTOFF64, R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL, R_X86_64_TPOFF64,
 };
 
 /// Write width per relocation type, as a table so the apply loop's bounds
@@ -23,6 +23,8 @@ static RELOC_WIDTH: [u8; 256] = {
     // The large code model's GOT-relative words.
     w[R_X86_64_GOTOFF64 as usize] = 8;
     w[R_X86_64_GOT64 as usize] = 8;
+    w[R_X86_64_GOTPCREL64 as usize] = 8;
+    w[R_X86_64_GOTPLT64 as usize] = 8;
     w[R_X86_64_GOTPC64 as usize] = 8;
     w[R_X86_64_PLTOFF64 as usize] = 8;
     // The 2-byte `call *(%rax)` rewrite; a call at a section's very end
@@ -122,7 +124,8 @@ mod tests {
     use super::reloc_width;
     use bald_elf_types::{
         R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64, R_X86_64_GOTPC64,
-        R_X86_64_PC64, R_X86_64_PLTOFF64, R_X86_64_SIZE64, R_X86_64_TPOFF64,
+        R_X86_64_GOTPCREL64, R_X86_64_GOTPLT64, R_X86_64_PC64, R_X86_64_PLTOFF64, R_X86_64_SIZE64,
+        R_X86_64_TPOFF64,
     };
 
     #[test]
@@ -139,6 +142,8 @@ mod tests {
             R_X86_64_SIZE64,
             R_X86_64_GOTOFF64,
             R_X86_64_GOT64,
+            R_X86_64_GOTPCREL64,
+            R_X86_64_GOTPLT64,
             R_X86_64_GOTPC64,
             R_X86_64_PLTOFF64,
         ] {

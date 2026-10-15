@@ -13,10 +13,10 @@ use bald_elf_types::{
     R_X86_64_CODE_6_GOTPC32_TLSDESC, R_X86_64_CODE_6_GOTPCRELX, R_X86_64_CODE_6_GOTTPOFF,
     R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_GOT32, R_X86_64_GOT64, R_X86_64_GOTOFF64,
     R_X86_64_GOTPC32, R_X86_64_GOTPC32_TLSDESC, R_X86_64_GOTPC64, R_X86_64_GOTPCREL,
-    R_X86_64_GOTPCRELX, R_X86_64_GOTTPOFF, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32,
-    R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_PLTOFF64, R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32,
-    R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL, R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32,
-    R_X86_64_TPOFF64,
+    R_X86_64_GOTPCREL64, R_X86_64_GOTPCRELX, R_X86_64_GOTPLT64, R_X86_64_GOTTPOFF, R_X86_64_PC8,
+    R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_PLTOFF64,
+    R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32, R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL,
+    R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
 };
 use bald_elf_x86_64::rtype_name;
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile};
@@ -157,7 +157,8 @@ pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
         R_X86_64_GOTPC64 => apply_got(dst, input, Got::GotPc64)?,
         R_X86_64_GOTOFF64 => apply_got(dst, input, Got::GotOffset64)?,
         R_X86_64_GOT32 => apply_got(dst, input, Got::Got32)?,
-        R_X86_64_GOT64 => apply_got(dst, input, Got::Got64)?,
+        R_X86_64_GOT64 | R_X86_64_GOTPLT64 => apply_got(dst, input, Got::Got64)?,
+        R_X86_64_GOTPCREL64 => apply_got(dst, input, Got::GotPcRelative64)?,
         R_X86_64_SIZE32 => apply_basic(dst, input, Basic::Size32)?,
         R_X86_64_SIZE64 => apply_basic(dst, input, Basic::Size64)?,
         R_X86_64_PLTOFF64 => apply_got(dst, input, Got::PltOffset64)?,

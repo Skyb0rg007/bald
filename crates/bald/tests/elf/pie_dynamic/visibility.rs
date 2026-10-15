@@ -228,6 +228,29 @@ int main(void){
     assert_eq!(res.status.code(), Some(0));
 }
 
+/// `@GOTPCREL` and `@GOTPLT` in 8-byte words are R_X86_64_GOTPCREL64 (the
+/// slot's address relative to the place) and R_X86_64_GOTPLT64 (its offset
+/// from `_GLOBAL_OFFSET_TABLE_`, as GOT64), which GNU ld resolves. The
+/// program finds `loc` through both and exits 0.
+#[test]
+fn gotpcrel64_and_gotplt64_name_the_got_slot() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("gpr.s", GOT_WORDS, &[]);
+    for mode in [
+        &["-no-pie"][..],
+        &["-pie", "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2"][..],
+    ] {
+        let exe = t.link_ok(mode);
+        assert_eq!(run(&exe).status.code(), Some(0), "{mode:?}");
+    }
+}
+
+const GOT_WORDS: &str = ".globl _start\n_start:\n  lea w1(%rip), %rcx\n  mov w1(%rip), %rax\n  add %rcx, %rax\n  mov (%rax), %rax\n  lea loc(%rip), %rdx\n  mov $1, %edi\n  cmp %rax, %rdx\n  jne 9f\n  lea w0(%rip), %rcx\n  mov w0(%rip), %rax\n  add %rcx, %rax      # GOT base\n  add w3(%rip), %rax  # slot\n  mov (%rax), %rax\n  mov $2, %edi\n  cmp %rax, %rdx\n  jne 9f\n  xor %edi, %edi\n9: mov $60, %eax\n  syscall\n.data\nloc: .quad 0\nw0: .quad _GLOBAL_OFFSET_TABLE_ - .\nw1: .quad loc@GOTPCREL\nw3: .quad loc@GOTPLT\n";
+
 #[test]
 fn protected_visibility_symbols_are_exported() {
     if !elf_x86_64_host() {

@@ -19,6 +19,8 @@ pub(crate) enum Kind {
     Got64,
     PltOffset64,
     GotPcRelative,
+    /// G + GOT + A - P, never relaxed.
+    GotPcRelative64,
 }
 
 #[inline(always)]
@@ -62,6 +64,10 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         Kind::Got64 => {
             let slot = got_addr_offset(obj, resolution, layout, target)?;
             write64_at_off(dst, off, (slot as i64 + a) as u64);
+        }
+        Kind::GotPcRelative64 => {
+            let slot = layout.got_addr + got_addr_offset(obj, resolution, layout, target)?;
+            write64_at_off(dst, off, (slot as i64 + a - p) as u64);
         }
         Kind::PltOffset64 => {
             // L + A - GOT. L is the PLT entry; a preemptible export in a

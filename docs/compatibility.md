@@ -305,7 +305,9 @@ their own sections below.
   turns GOT-load relaxation off, as in GNU ld and lld (TLS relaxations
   stay). gcc's large-model TLS GD/LD sequences (`movabs
   $__tls_get_addr@PLTOFF`, `call *%rax`) relax to IE/LE as in GNU ld.
-- Large code model (`-mcmodel=large`): GOTPC64, GOTOFF64, GOT64, PLTOFF64.
+- Large code model (`-mcmodel=large`): GOTPC64, GOTOFF64, GOT64, PLTOFF64, and
+  GNU ld's GOTPCREL64 (the slot relative to the place) and GOTPLT64 (as GOT64),
+  which lld 23 and Mold refuse.
 - GOT32 (a slot's offset from `_GLOBAL_OFFSET_TABLE_`, signed 32-bit) and
   SIZE32/SIZE64 (the symbol's `st_size`). A size the loader binds — a shared
   library's symbol, or a library's preemptible export — becomes a dynamic
