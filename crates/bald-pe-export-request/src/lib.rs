@@ -45,6 +45,8 @@ pub struct AssignedExport {
     pub target: String,
     pub forwarder: bool,
     pub ordinal: u16,
+    /// Whether the request named `ordinal` rather than being numbered.
+    pub explicit_ordinal: bool,
     pub noname: bool,
     pub data: bool,
     pub private: bool,

@@ -1661,7 +1661,10 @@ ones, from COFF objects, import libraries and static archives.
   is an error, where lld-link writes its value less the image base. The
   import library is laid out
   like `llvm-lib`'s: both linker members, a `//` long-name table for DLL
-  names past 15 bytes, and no bare-name index entry for `DATA` imports.
+  names past 15 bytes, and no bare-name index entry for `DATA` imports. A
+  member's ordinal/hint field holds, under lld-link, the ordinal the export
+  named or 0, as lld-link 23 writes it, and in GNU-style links the
+  export's ordinal.
 - Under lld-link an import member's symbol and name type follow lld-link
   23. The member is named for the export's name, with i386's `_` added
   unless the name is decorated (has an `@` or starts with `?`) or comes

@@ -453,6 +453,10 @@ pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<E
         .export_requests
         .iter()
         .map(|request| {
+            // Deliberately unlike lld-link and GNU ld, which import such an
+            // export as code: a client naming it without dllimport would
+            // read its thunk's bytes. As DATA, MinGW auto-imports it and an
+            // MSVC-style link reports it undefined.
             let inferred_data = !request.forwarder
                 && symbols
                     .definitions
@@ -464,6 +468,7 @@ pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<E
                 name: request.name.clone(),
                 symbol: (!request.forwarder).then(|| request.target.clone()),
                 ordinal: request.ordinal,
+                explicit_ordinal: request.explicit_ordinal,
                 is_data: request.data || inferred_data,
                 noname: request.noname,
                 private: request.private,

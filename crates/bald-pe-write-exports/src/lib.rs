@@ -417,6 +417,7 @@ fn assign_ordinals(
                 target: request.target,
                 forwarder: request.forwarder,
                 ordinal,
+                explicit_ordinal: request.ordinal.is_some(),
                 noname: request.noname,
                 data: request.data,
                 private: request.private,

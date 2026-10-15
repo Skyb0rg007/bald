@@ -304,6 +304,7 @@ mod tests {
                 symbol: None,
                 name: format!("function_{i}"),
                 ordinal: i + 1,
+                explicit_ordinal: false,
                 is_data: i % 7 == 0,
                 noname: false,
                 private: false,

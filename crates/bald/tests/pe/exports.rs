@@ -65,6 +65,63 @@ fn assert_client_exits_42(t: &P, stem: &str, source: &str, implib: &Path) -> Opt
     Some(exe)
 }
 
+/// Each short import member of `implib` as `symbol hint`.
+fn short_import_hints(implib: &Path) -> Vec<String> {
+    let bytes = fs::read(implib).unwrap();
+    let mut members: Vec<String> = (0..bytes.len().saturating_sub(20))
+        .filter(|&at| bytes[at..at + 6] == [0, 0, 0xff, 0xff, 0, 0])
+        .map(|at| {
+            let hint = u16::from_le_bytes([bytes[at + 16], bytes[at + 17]]);
+            let name = &bytes[at + 20..];
+            let end = name.iter().position(|&b| b == 0).unwrap();
+            format!("{} {hint}", String::from_utf8_lossy(&name[..end]))
+        })
+        .collect();
+    members.sort();
+    members
+}
+
+/// lld-link 23 writes its import library before it numbers the exports:
+/// a member's ordinal/hint field holds the ordinal the export named, or 0.
+/// Bald wrote every export's assigned ordinal there.
+#[test]
+fn lld_link_import_hints_are_explicit_ordinals_or_zero() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "hints.c",
+        "int a(void){ return 1; }\nint b(void){ return 2; }\nint c(void){ return 3; }\n",
+    );
+    let definition = t.path("hints.def");
+    fs::write(
+        &definition,
+        "LIBRARY hints\nEXPORTS\n a\n b @7\n c @9 NONAME\n",
+    )
+    .unwrap();
+    let mut hints = Vec::new();
+    for (tag, mut linker) in [
+        ("bald", bald_as_lld_link(t.dir.path())),
+        ("lld", reference_lld(Flavor::LldLink)),
+    ] {
+        let implib = t.path(&format!("hints_{tag}.lib"));
+        run(linker
+            .args(["/dll", "/noentry", "/nodefaultlib"])
+            .arg(format!("/def:{}", definition.display()))
+            .arg(format!(
+                "/out:{}",
+                t.path(&format!("hints_{tag}.dll")).display()
+            ))
+            .arg(format!("/implib:{}", implib.display()))
+            .arg(&object));
+        hints.push(short_import_hints(&implib));
+    }
+    assert_eq!(hints[0], ["a 0", "b 7", "c 9"]);
+    assert_eq!(hints[0], hints[1]);
+}
+
 /// `-shared` builds a DLL: bald reads the `/EXPORT:` directives that
 /// `__declspec(dllexport)` puts in `.drectve` and synthesizes the export table
 /// (names sorted, ordinals assigned, IMAGE_FILE_DLL set). Verified vs lld-link.

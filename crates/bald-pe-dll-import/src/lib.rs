@@ -195,6 +195,7 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
             symbol: None,
             // The hint, which ld keeps to 16 bits.
             ordinal: i as u16,
+            explicit_ordinal: false,
             is_data: !forwarder && data_section,
             noname: false,
             private: false,

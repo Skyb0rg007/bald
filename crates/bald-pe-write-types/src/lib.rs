@@ -200,6 +200,9 @@ pub struct ExportSymbol {
     /// library names its import by it.
     pub symbol: Option<String>,
     pub ordinal: u16,
+    /// Whether the request named `ordinal`; lld-link's import library
+    /// gives others a hint of 0.
+    pub explicit_ordinal: bool,
     pub is_data: bool,
     /// Omit this export from the name-pointer table; consumers bind by ordinal.
     pub noname: bool,
