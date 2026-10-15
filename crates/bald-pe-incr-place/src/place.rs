@@ -239,6 +239,9 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
             && s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
             && (state.local_imports).binary_search(&(k, u32::MAX)).is_ok()
             && (state.local_imports)
+                .binary_search(&(k, u32::MAX - 1))
+                .is_err()
+            && (state.local_imports)
                 .binary_search(&(k, oi as u32))
                 .is_err())
         .then_some(name)

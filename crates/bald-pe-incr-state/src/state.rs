@@ -229,14 +229,13 @@ pub struct State {
     /// to a weak external's default. A strong reference makes GNU ld pull
     /// an archive member that defines one, whose definition then wins.
     pub weak_defaults: Vec<u128>,
-    /// The entry point's name when the full link (of a DLL, whose entry is
-    /// optional) found it undefined: a patch that defines it links in
-    /// full, since the image's header would have to point at it.
+    /// A DLL's entry point name the full link found undefined: a patch that
+    /// defines it links in full, as the image's header must point at it.
     pub missing_entry: Option<u128>,
     /// Sorted, in lld-link links: (name, object) for each object the full
     /// link warned refers to a local import (`__imp_X` of a defined X,
-    /// LNK4217). A patch that adds such a reference links in full, which
-    /// warns as lld-link does.
+    /// LNK4217), `u32::MAX` for each name, `u32::MAX - 1` if /IGNORE:4217.
+    /// A patch adding a reference that warns links in full, which warns.
     pub local_imports: Vec<(u128, u32)>,
     /// Sorted: (name key, object, bits) for the names whose own
     /// `/ALTERNATENAME` decides, as lld-link applies them, whether another
@@ -247,10 +246,10 @@ pub struct State {
     /// links in full.
     pub chain_names: Vec<(u128, u32, u8)>,
     /// For each archive member with export directives: (object, the names
-    /// it defines, the other objects that refer to any of them). A patch after which none refers to them links in
-    /// full, as a full link would no longer pull the member in, nor export
-    /// what it exports. Exports make names roots, so `referencers` lacks
-    /// these.
+    /// it defines, the other objects that refer to any of them). A patch
+    /// after which none refers to them links in full, as a full link would
+    /// no longer pull the member in, nor export what it exports. Exports
+    /// make names roots, so `referencers` lacks these.
     pub exporters: Vec<Exporter>,
     /// When the image's CodeView GUID is a hash of its inputs (no fixed
     /// `--build-id`): what the hash mixes after the objects' digests.

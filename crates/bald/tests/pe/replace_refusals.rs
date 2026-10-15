@@ -903,3 +903,40 @@ fn local_imports_left_unreferenced_link_in_full() {
     let app = fs::read(t.path("app.exe")).unwrap();
     assert!(app == fs::read(scratch(&t, &inputs, &[])).unwrap());
 }
+
+/// Under /IGNORE:4217 no local import warns, in a full link or a relink:
+/// a patch that adds such a reference is patched, and prints nothing.
+#[test]
+fn ignored_local_import_warnings_stay_ignored_on_relinks() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(
+        &t,
+        "m.c",
+        "int val=42;int f(int);int h(int);int entry(void){return f(1)+h(2);}",
+    );
+    let import = "__declspec(dllimport) extern int val;";
+    let a = cc(&t, "a.c", &format!("{import}int f(int x){{return val+x;}}"));
+    let c = cc(&t, "c.c", "int h(int x){return x+1;}");
+    let inputs: [&Path; 3] = [&main, &a, &c];
+    let link = || link_to(&t, "app", &inputs, &["/ignore:4217"]);
+    let quiet = |out: &Output, context: &str| {
+        assert!(
+            !stderr(out).contains("LNK4217"),
+            "{context}: {}",
+            stderr(out)
+        );
+    };
+    quiet(&link(), "full link");
+    quiet(&link(), "null link");
+    cc(
+        &t,
+        "c.c",
+        &format!("{import}int h(int x){{return val+x+1;}}"),
+    );
+    let out = link();
+    assert_patched(&out, "new reference");
+    quiet(&out, "new reference");
+}

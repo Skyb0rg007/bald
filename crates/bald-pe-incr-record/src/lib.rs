@@ -90,6 +90,8 @@ pub struct Inputs<'r, 'a> {
     pub image: &'r [u8],
     /// The entry point's name.
     pub entry: &'r str,
+    /// `/IGNORE:4217`: no local import warns.
+    pub ignore_local_imports: bool,
     /// The short imports a hashed CodeView GUID mixes, if it is one.
     pub guid_imports: Option<&'r [bald_coff_archive::ShortImport]>,
 }
@@ -452,7 +454,15 @@ fn local_imports(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32)> {
     if names.is_empty() {
         return Vec::new();
     }
-    let mut out: Vec<(u128, u32)> = names.iter().map(|n| (name_key(n), u32::MAX)).collect();
+    // `u32::MAX - 1`: /IGNORE:4217, which warns of none.
+    let marks: &[u32] = if inputs.ignore_local_imports {
+        &[u32::MAX, u32::MAX - 1]
+    } else {
+        &[u32::MAX]
+    };
+    let mut out: Vec<(u128, u32)> = (names.iter())
+        .flat_map(|n| marks.iter().map(|&m| (name_key(n), m)))
+        .collect();
     for (oi, object) in inputs.objects.iter().enumerate() {
         out.extend(
             (object.symbols.iter())
