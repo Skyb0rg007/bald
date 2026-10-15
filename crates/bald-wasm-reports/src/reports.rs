@@ -50,15 +50,31 @@ pub fn extracted(opts: &Options, rows: &[(String, String, String)]) -> Result<()
 /// each object's symbols are read once, as it joins the link, instead of
 /// every input's for each extracted member. Objects only join at the end
 /// while members are extracted; wasm-ld's order is applied after the last.
+/// Bitcode files take part too, each placed before the object that followed
+/// it on the command line, or after the objects that joined before it.
 #[derive(Default)]
 pub struct Referrers<'a> {
     scanned: usize,
     objects: std::collections::HashMap<&'a str, Vec<usize>>,
+    bitcode_scanned: usize,
+    bitcode: std::collections::HashMap<String, Vec<(usize, String)>>,
 }
 
+/// A bitcode file's name and its symbols with libLTO's flags.
+pub type Bitcode<'b, 'a> = (&'b str, &'b [(std::borrow::Cow<'a, [u8]>, u32)]);
+
 impl<'a> Referrers<'a> {
-    /// The first active input with an undefined reference to `symbol`.
-    pub fn first(&mut self, objects: &[Object<'a>], active: &[bool], symbol: &str) -> String {
+    /// The first active input with an undefined reference to `symbol`, or
+    /// else the option that asked for it, named as wasm-ld names it.
+    pub fn first(
+        &mut self,
+        objects: &[Object<'a>],
+        active: &[bool],
+        bitcode: &[Bitcode<'_, '_>],
+        bitcode_positions: &[(usize, usize)],
+        opts: &Options,
+        symbol: &str,
+    ) -> String {
         for (index, object) in objects.iter().enumerate().skip(self.scanned) {
             for s in object.symbols.iter().filter(|s| s.undefined()) {
                 let referrers = self.objects.entry(s.name).or_default();
@@ -67,10 +83,45 @@ impl<'a> Referrers<'a> {
                 }
             }
         }
+        // Unreached bitcode members go back to their archives; files that
+        // join later are scanned from where the inputs now end.
+        self.bitcode_scanned = self.bitcode_scanned.min(bitcode.len());
+        for (index, &(file, symbols)) in bitcode.iter().enumerate().skip(self.bitcode_scanned) {
+            let position = bitcode_positions.get(index).map_or(objects.len(), |p| p.0);
+            // libLTO's undefined and weak undefined definitions.
+            for (name, _) in symbols
+                .iter()
+                .filter(|(_, f)| matches!(f & 0x700, 0x400 | 0x500))
+            {
+                let name = String::from_utf8_lossy(name).into_owned();
+                self.bitcode
+                    .entry(name)
+                    .or_default()
+                    .push((position, file.to_owned()));
+            }
+        }
         self.scanned = objects.len();
-        let referrers = self.objects.get(symbol).map_or(&[][..], Vec::as_slice);
-        (referrers.iter().find(|&&index| active[index]))
-            .map_or_else(|| "<internal>".into(), |&index| objects[index].name.clone())
+        self.bitcode_scanned = bitcode.len();
+        let native = (self.objects.get(symbol).into_iter().flatten())
+            .find(|&&index| active[index])
+            .map(|&index| (2 * index + 1, objects[index].name.as_str()));
+        let file = (self.bitcode.get(symbol).into_iter().flatten())
+            .find(|(_, file)| bitcode.iter().any(|&(name, _)| name == file))
+            .map(|(position, file)| (2 * position, file.as_str()));
+        match native.into_iter().chain(file).min() {
+            Some((_, name)) => name.to_owned(),
+            // wasm-ld handles -u first, then --export and --export-if-defined,
+            // then the entry.
+            None if opts.undefined.iter().any(|name| name == symbol) => "<internal>".into(),
+            None if (opts.exports.iter())
+                .chain(&opts.export_if_defined)
+                .any(|name| name == symbol) =>
+            {
+                "--export".into()
+            }
+            None if opts.entry.as_deref() == Some(symbol) => "--entry".into(),
+            None => "<internal>".into(),
+        }
     }
 }
 

@@ -55,6 +55,9 @@ pub struct Resolution<'a> {
     pub visible: &'a hashbrown::HashSet<String>,
 }
 
+/// An LTO input's name and its symbols with libLTO's flags.
+pub type NamedInput<'b, 'a> = (&'b str, &'b [(Cow<'a, [u8]>, u32)]);
+
 #[derive(Default)]
 pub struct Lto<'a> {
     session: Option<Session>,
@@ -252,6 +255,12 @@ impl<'a> Lto<'a> {
         self.inputs
             .iter()
             .map(|(_, metadata)| metadata.symbols.as_slice())
+    }
+    /// Each LTO input's name and symbols, in input order.
+    pub fn named_inputs(&self) -> Vec<NamedInput<'_, 'a>> {
+        (self.names.iter().map(String::as_str))
+            .zip(self.inputs.iter().map(|(_, m)| m.symbols.as_slice()))
+            .collect()
     }
     pub fn input_count(&self) -> usize {
         self.inputs.len()

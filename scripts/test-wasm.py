@@ -2211,6 +2211,39 @@ helper:
         self.assertEqual(reports[0],reports[1])
         self.assertEqual(len(reports[0].splitlines()),402)
 
+    def test_why_extract_names_bitcode_referrers_and_roots(self):
+        # As wasm-ld does, a bitcode file that refers to a member is named
+        # like an object, and a member no input refers to is named after the
+        # option that asked for it: -u, then --export(-if-defined), then
+        # --entry.
+        solo=self.obj('why_solo','int solo(void){return 9;}')
+        main=self.obj('why_root','int main(void){return 0;}')
+        archive=self.dir/'why_solo.a'
+        run(AR,'rcs',archive,solo)
+        cases=[(['--export=solo'],'--export'),(['--export-if-defined=solo'],'--export'),
+               (['--entry=solo'],'--entry'),(['-u','solo'],'<internal>'),
+               (['--entry=solo','--export=solo'],'--export'),
+               (['--entry=solo','--export=solo','-u','solo'],'<internal>')]
+        for flags,reference in cases:
+            for linker in [BINARY,LLD]:
+                why=self.dir/'why_root.tsv'
+                run(linker,'--no-entry',*flags,f'--why-extract={why}',main,archive,'-o',self.dir/'why.wasm')
+                self.assertEqual(why.read_text().splitlines()[1:],[f'{reference}\t{archive}(why_solo.o)\tsolo'],(linker,flags))
+        if not LTO_HELPER.is_file():self.skipTest('requires LLVM resolution worker')
+        caller=self.obj('why_caller','int foo(void); int run(void){return foo();}','-flto')
+        foo=self.obj('why_foo','int bar(void); int foo(void){return bar()+1;}','-flto')
+        bar=self.obj('why_bar','int bar(void){return 2;}')
+        archive=self.dir/'why_bitcode.a'
+        run(AR,'rcs',archive,foo,bar)
+        reports=[]
+        for linker in [BINARY,LLD]:
+            why=self.dir/'why_bitcode.tsv'
+            run(linker,'--no-entry','--export=run',f'--why-extract={why}',caller,archive,'-o',self.dir/'why.wasm')
+            reports.append(why.read_text())
+        self.assertEqual(reports[0],reports[1])
+        self.assertIn(f'{caller}\t{archive}(why_foo.o)\tfoo',reports[0])
+        self.assertIn(f'{archive}(why_foo.o)\t{archive}(why_bar.o)\tbar',reports[0])
+
     def test_archive_member_names_match_wasm_ld(self):
         # As in wasm-ld, reports and errors name an archive member
         # `archive(member)`: by its stored name for a thin archive, and with

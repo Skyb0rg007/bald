@@ -369,7 +369,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                             .unwrap(),
                     }
                     .to_owned();
-                    let reference = referrers.first(&objects, &active, &symbol);
+                    let (inputs, positions) = (lto.named_inputs(), &bitcode_positions);
+                    let reference =
+                        referrers.first(&objects, &active, &inputs, positions, opts, &symbol);
                     extraction_rows.push((index, (reference, member.name.to_owned(), symbol)));
                 }
                 if bald_llvm_lto::is_bitcode(member.bytes) {
