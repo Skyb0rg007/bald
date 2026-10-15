@@ -1677,7 +1677,10 @@ ones, from COFF objects, import libraries and static archives.
   leaves an explicit `-export-all-symbols` on), `-lld-allow-duplicate-weak`
   (not `-l`) and `-wrap:`. Bald keeps the first of duplicate weak
   definitions in every PE link, so `-lld-allow-duplicate-weak:no` is
-  refused.
+  refused. After `-lldmingw` every lld-link option also takes a dash, as
+  lld's MinGW driver writes them (`-fat-lto-objects:no`,
+  `-includeoptional:`), so a line copied from `ld.lld -###` links with
+  Bald under its own name.
 - **COMDAT** selection `ANY`, `NODUPLICATES`, `SAME_SIZE`, `EXACT_MATCH`,
   `LARGEST`; associative `.pdata`/`.xdata` follow the leader. Mixed `ANY`
   and `LARGEST` copies merge as `LARGEST`, as lld-link merges them; a

@@ -2286,3 +2286,36 @@ fn link_exe_compatibility_options_are_ignored() {
         assert!(!error.is_empty(), "{wrong} was accepted");
     }
 }
+
+/// lld's MinGW driver writes its lld-link command line with dashes
+/// (`-lldmingw ... -fat-lto-objects:no -includeoptional:___register_frame_info`);
+/// after `-lldmingw` Bald takes them as lld-link options even when run under
+/// its own name, so a line copied from `ld.lld -###` links.
+#[test]
+fn dash_options_after_lldmingw_are_lld_links() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_target(
+        "x86_64-w64-mingw32",
+        "m.c",
+        "int mainCRTStartup(void){ return 42; }\n",
+    );
+    let image = t.path("m.exe");
+    run(Command::new(bald_executable())
+        .args([
+            "--no-fork",
+            "-lldmingw",
+            "-entry:mainCRTStartup",
+            "-subsystem:console",
+            "-fat-lto-objects:no",
+            "-includeoptional:___register_frame_info",
+            "-auto-import",
+            "-opt:noref",
+        ])
+        .arg(format!("-out:{}", image.display()))
+        .arg(&object));
+    assert_runs_42(&image);
+}

@@ -76,19 +76,17 @@ pub fn handle<'arg>(
     if !arg.starts_with(['/', '-']) {
         return Ok(false);
     }
-    let taken = if pe::handle(arg, state, diagnostics, flags.program_is_lld_link)? {
+    // After `-lldmingw`, as lld's MinGW driver writes the rest of its
+    // lld-link command line, a dash also starts an lld-link option.
+    let lld_link = flags.program_is_lld_link || state.pe.lld_mingw;
+    let taken = if pe::handle(arg, state, diagnostics, lld_link)? {
         let key = arg[1..].split(':').next().unwrap_or("");
         flags.native_subsystem |= key.eq_ignore_ascii_case("subsystem");
         flags.explicit_os_version |= key.eq_ignore_ascii_case("osversion");
         true
     } else {
-        lld::handle(
-            arg,
-            state,
-            diagnostics,
-            &mut flags.pending,
-            flags.program_is_lld_link,
-        )? || other(arg, state, flags)?
+        lld::handle(arg, state, diagnostics, &mut flags.pending, lld_link)?
+            || other(arg, state, flags)?
             || bald_args_pe_mingw::handle(arg, state, flags.program_is_lld_link)?
     };
     if taken && arg.starts_with('/') {
