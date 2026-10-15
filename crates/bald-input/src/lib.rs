@@ -95,6 +95,11 @@ struct ExpansionPath<'link> {
     rank: u32,
     /// Read in a group: a script's entries share `rank`.
     grouped: bool,
+    /// A `-T` script's (not a command-line token's): GNU ld knows its
+    /// INPUT and GROUP entries when it opens the output, and refuses one
+    /// that is the output. It reads an input that is a script only later,
+    /// so that script's entries are not checked.
+    checks_entries: bool,
 }
 
 struct ExpansionContext<'work, 'link> {
@@ -159,6 +164,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             link_static: input.link_static,
             rank,
             grouped: input.group != 0,
+            checks_entries: !input.direct,
         })
     };
 
@@ -761,6 +767,7 @@ fn expand_input_script<'link>(
         rank,
         grouped,
         lazy,
+        checks_entries,
         ..
     } = input;
     let Some(mut script) =
@@ -825,7 +832,9 @@ fn expand_input_script<'link>(
                         .unwrap_or(direct)
                 })
             };
-            context.input.check_not_output(&entry.path, &resolved)?;
+            if checks_entries {
+                context.input.check_not_output(&entry.path, &resolved)?;
+            }
             (retain_path(storage, resolved), None)
         };
         let group = expand_path(
@@ -839,6 +848,7 @@ fn expand_input_script<'link>(
                 link_static,
                 rank: at,
                 grouped: grouped || entry.group != 0,
+                checks_entries: false,
             },
             context,
             depth + 1,
@@ -870,7 +880,8 @@ fn expand_path<'link>(
         bail!("{path}: linker scripts nested too deeply");
     }
     // A command-line input (not a -l search, which GNU ld exempts) must not
-    // be the output; a script's are checked by the name it gives them.
+    // be the output; a script's entries are checked by the name it gives
+    // them, when GNU ld would (`checks_entries`).
     let named = depth == 0 && dso_name.is_none();
     let (data, time) = mmap_input_meta_mode(
         context.input,

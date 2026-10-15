@@ -247,8 +247,8 @@ their own sections below.
   ld.lld or lld-link, bald replaces the link with the output, as they do. The
   output keeps the name the command line gave it: a `--dependency-file`
   rule's target, a PE DLL's own name, and the relink cache's location.
-- An input named by path (on the command line, in a linker script, or by
-  `--just-symbols`) that is the existing output file, directly or through
+- An input named by path (on the command line, in a `-T` linker script, or
+  by `--just-symbols`) that is the existing output file, directly or through
   a symbolic link, is refused as GNU ld refuses it ("input file 'a.o' is
   the same as output file"), under the GNU-style drivers and for `-r` too.
   Run as ld.lld, lld-link or ld64.lld, bald links it as LLD 23 does: the
@@ -256,7 +256,8 @@ their own sections below.
   command-line input's own symbolic link of another name is caught in ELF
   links, by comparing the opened file's device and inode with the output's
   (no extra path lookups); other formats compare inputs named like the
-  output. As in GNU
+  output. The entries of a script that is itself an input are not checked:
+  GNU ld reads it only after opening the output. As in GNU
   ld, a `-l` search and a hard link to an input are not checked: the
   output replaces the name and leaves the input's bytes alone.
 

@@ -678,8 +678,8 @@ fn symbolic_link_outputs_keep_their_name() {
 /// An input that is the output file itself is refused, as GNU ld refuses it
 /// ("input file 'a.o' is the same as output file"): named directly, through
 /// an output that is a symbolic link to it, through an input's own symbolic
-/// link of any name, from a linker script, or in a relocatable link (checked
-/// against ld.bfd 2.42). bald overwrote the input with the output. Like GNU ld,
+/// link of any name, from a `-T` linker script, or in a relocatable link
+/// (checked against ld.bfd 2.42). bald overwrote the input with the output. Like GNU ld,
 /// a hard link to an input and a `-l` search are not checked: the output
 /// replaces the name, and the input keeps its bytes.
 #[test]
@@ -705,7 +705,6 @@ fn inputs_that_are_the_output_file_are_refused() {
         &["start.o", "-o", "link.out"],
         &["-r", "start.o", "-o", "link.out"],
         &["-T", "in.ld", "-o", "start.o"],
-        &["in.ld", "-o", "link.out"],
         &["copy.o", "--just-symbols=start.o", "-o", "start.o"],
     ] {
         let output = bald(&dir, args);
@@ -759,6 +758,27 @@ fn inputs_that_are_the_output_file_are_refused() {
         &dir,
         &["-u", "_start", "-L.", "-lstart", "-o", "libstart.a"],
     ));
+    // A script that is an input is read after GNU ld opens the output, so
+    // ld.bfd links its INPUT and GROUP entries though one is the output,
+    // as bald now does; the output replaces the name.
+    std::fs::write(t.path("group.ld"), "GROUP(alias)\n").unwrap();
+    for script in ["in.ld", "group.ld"] {
+        for linker in [PathBuf::from(BALD), PathBuf::from("ld.bfd")] {
+            std::fs::write(&object, &original).unwrap();
+            let output = Command::new(&linker)
+                .current_dir(&dir)
+                .args([script, "-o", "start.o"])
+                .output()
+                .unwrap();
+            assert_success(&output);
+            assert_eq!(
+                std::fs::read(&object).unwrap()[16],
+                2,
+                "{linker:?} {script}"
+            );
+        }
+    }
+    std::fs::write(&object, &original).unwrap();
     // An archive through a symbolic link.
     output_ok(
         Command::new("ar")
