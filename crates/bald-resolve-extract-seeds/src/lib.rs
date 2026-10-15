@@ -2,6 +2,8 @@
 //! settle archive names before the drain, the references that queue
 //! lookups, and the definitions that follow an archive's provider.
 
+pub mod shadows;
+
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 

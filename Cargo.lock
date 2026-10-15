@@ -7832,6 +7832,7 @@ dependencies = [
  "bald-resolve-extract-drain",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
+ "bald-resolve-scan-order",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
