@@ -129,14 +129,16 @@ fn cli_errors_expose_stable_categories() {
         "linker-script diagnostic was lost: {stderr}"
     );
 
-    let unsupported_script = t.path("unsupported-script.ld");
-    std::fs::write(&unsupported_script, "INCLUDE child.ld").unwrap();
-    let unsupported_script_error = run(&[
-        unsupported_script.as_os_str(),
+    // An input script's INCLUDE is read as a -T script's is, so a missing
+    // file is an environment error there too.
+    let including_script = t.path("including-script.ld");
+    std::fs::write(&including_script, "INCLUDE child.ld").unwrap();
+    let including_script_error = run(&[
+        including_script.as_os_str(),
         OsStr::new("-o"),
         output.as_os_str(),
     ]);
-    category(&unsupported_script_error, "unsupported-feature");
+    category(&including_script_error, "environment");
 
     let malformed_version = t.path("malformed.version");
     std::fs::write(&malformed_version, "VERSION { global:").unwrap();
