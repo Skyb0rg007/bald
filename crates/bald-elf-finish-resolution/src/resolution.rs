@@ -405,6 +405,12 @@ pub fn run<'link>(
     if let Some(script) = resolve.script {
         resolution.absolute_assigned =
             crate::absolute::absolute_assignments(script, files, &resolution);
+        resolution.script_symbols = bald_script_symbol_types::script_symbols(
+            script,
+            files,
+            &resolution,
+            resolve.symbols.ld_lld,
+        );
     }
     if resolve.warn_common {
         bald_elf_common_policy::warnings::warn_common(diagnostics, files, &resolution);

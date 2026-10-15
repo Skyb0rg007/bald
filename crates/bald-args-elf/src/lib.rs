@@ -938,6 +938,9 @@ pub struct SymbolPolicy {
     /// `-z start-stop-gc`: a `__start_`/`__stop_` reference does not keep
     /// the sections it brackets alive under `--gc-sections`.
     pub start_stop_gc: bool,
+    /// Run as ld.lld: a script assignment's symbol is typed and placed as
+    /// ld.lld does it, not as GNU ld does.
+    pub ld_lld: bool,
 }
 
 /// The `-z` requests that are not simple booleans: bits for the loader and

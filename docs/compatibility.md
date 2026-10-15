@@ -445,7 +445,13 @@ their own sections below.
   the loader relocates it, and an interposable one's GOT slot gets a
   GLOB_DAT; only a fixed value (`x = 0x1000;`) is `SHN_ABS`, as in lld.
   `--defsym name=value` (and a `--just-symbols` definition) is exported as
-  `SHN_ABS` the same way, as GNU ld does.
+  `SHN_ABS` the same way, as GNU ld does. An assignment outside SECTIONS
+  (`--defsym x=f+1` among them) gets the same type and section in `.symtab`
+  and `.dynsym`. Under the GNU drivers these follow ld.bfd: the type of the
+  one defined symbol the expression names, and absolute for arithmetic.
+  Run as ld.lld, they follow ld.lld: a type only for a bare symbol, and
+  `f + 1` placed in `f`'s section. Pointers to such a symbol are still
+  relocated when its value moves with the image, as in lld.
 - A `--defsym` alias may name a symbol the linker makes (`a=__start_foo`,
   `__stop_foo`, `__ehdr_start`, `_end`, ...) though nothing else names it,
   and takes its value, as in GNU ld; a shared library exports it, as GNU

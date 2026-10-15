@@ -403,6 +403,10 @@ pub struct Resolution<'link> {
     /// that does not move with the image (`x = 0x5000;`, `--defsym
     /// x=a-b`), ascending: nothing relocates a pointer to one.
     pub absolute_assigned: Vec<GlobalId>,
+    /// The type and section of the globals a script assigns outside
+    /// SECTIONS (`--defsym x=f+1` among them) where the reference linker
+    /// gives them other than a plain script symbol's, ascending by global.
+    pub script_symbols: Vec<ScriptSymbol>,
     /// The global each of `bald_dynamic::export_candidate_names` resolves
     /// to, when `--gc-sections` has already looked them all up; empty
     /// otherwise. The dynamic export scan reuses it.
@@ -432,6 +436,18 @@ impl<'link> Resolution<'link> {
         lookup_gidx(&self.shards, self.name_hash_keys, name)
     }
 
+    /// How the script assignment that defines `global` is typed and placed.
+    #[inline]
+    pub fn script_symbol(&self, global: GlobalId) -> Option<&ScriptSymbol> {
+        if self.script_symbols.is_empty() {
+            return None;
+        }
+        let at = self
+            .script_symbols
+            .binary_search_by_key(&global, |s| s.global);
+        at.ok().map(|at| &self.script_symbols[at])
+    }
+
     /// Whether `global` is a `--defsym` alias.
     #[inline]
     pub fn is_defsym_alias(&self, global: GlobalId) -> bool {
@@ -456,6 +472,30 @@ impl<'link> Resolution<'link> {
         }
         None
     }
+}
+
+/// `Resolution::script_sections`' entry for a symbol the script evaluation
+/// made absolute.
+pub const SCRIPT_ABSOLUTE: u32 = u32::MAX;
+
+/// A script assignment's symbol type and section (see
+/// `Resolution::script_symbols`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptSymbol {
+    pub global: GlobalId,
+    pub sym_type: u8,
+    pub section: ScriptSection,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptSection {
+    /// As the script evaluation places it.
+    Evaluated,
+    /// `SHN_ABS`.
+    Absolute,
+    /// The output section of this global's definition (ld.lld's
+    /// `f + 1`, which is relative to `f`'s section).
+    RelativeTo(GlobalId),
 }
 
 /// Look up a name's global index in the sharded table (post-resolution, when

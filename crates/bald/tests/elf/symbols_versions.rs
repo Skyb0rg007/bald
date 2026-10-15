@@ -3162,3 +3162,92 @@ fn defsym_aliases_have_size_zero_like_gnu_ld() {
         assert_eq!(outputs[0], outputs[1], "{mode:?}");
     }
 }
+
+/// A script assignment outside SECTIONS (`--defsym aln=f+1` among them) is
+/// typed and placed alike in .symtab and .dynsym, as the reference linker
+/// does it: under the GNU driver as ld.bfd (the type of the one symbol the
+/// expression names, absolute for arithmetic), run as ld.lld as ld.lld (a
+/// type only for a bare symbol, `f + 1` in `f`'s section). bald wrote
+/// NOTYPE, and .dynsym put `aln` in `.text` where .symtab had it absolute.
+#[test]
+fn script_assignments_are_typed_and_placed_like_the_reference_linker() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "assigned.s",
+        ".globl _start, f, w\n.type f,@function\n.type w,@object\n\
+         _start: ret\nf: .zero 15\n.size f, 15\n.data\nw: .long 1\n.size w, 4\n",
+        &[],
+    );
+    std::fs::write(
+        t.path("assign.ld"),
+        "x = f;\ny = f + 1;\nz = w;\nq = 0x10 + w;\nr = f - _start;\n",
+    )
+    .unwrap();
+    let script = t.path("assign.ld");
+    let defsyms = [
+        "--defsym=aln=f+1",
+        "--defsym=alw=w+2",
+        "--defsym=alm=f-_start",
+        "--defsym=alk=0x10+f",
+    ];
+    // Each assigned symbol's type and section name, in both tables.
+    let placed = |output: &Path| -> Vec<String> {
+        let headers = readelf_stdout(&["-SW"], output);
+        let section = |index: &str| -> String {
+            let Ok(index) = index.parse::<usize>() else {
+                return index.to_owned();
+            };
+            headers
+                .lines()
+                .find_map(|line| {
+                    let line = line.trim_start().strip_prefix('[')?;
+                    let (number, rest) = line.split_once(']')?;
+                    (number.trim().parse() == Ok(index))
+                        .then(|| rest.split_whitespace().next().unwrap_or("").to_owned())
+                })
+                .unwrap_or_default()
+        };
+        let mut placed: Vec<String> = readelf_stdout(&["-sW", "--dyn-syms"], output)
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                let named = ["x", "y", "z", "q", "r"].contains(fields.get(7)?)
+                    || fields[7].starts_with("al");
+                (fields.len() == 8 && named)
+                    .then(|| format!("{} {} {}", fields[7], fields[3], section(fields[6])))
+            })
+            .collect();
+        placed.sort();
+        placed
+    };
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    let reference = bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld);
+    for (bald, other) in [
+        (bald_executable(), PathBuf::from("ld.bfd")),
+        (lld, reference),
+    ] {
+        for mode in [&[][..], &["-pie", "--export-dynamic"], &["-shared"]] {
+            let mut outputs = Vec::new();
+            for (name, linker) in [("bald", &bald), ("reference", &other)] {
+                let output = t.path(&format!("assigned-{name}"));
+                output_ok(
+                    Command::new(linker)
+                        .args(mode)
+                        .args(defsyms)
+                        .arg(&object)
+                        .arg(&script)
+                        .arg("-o")
+                        .arg(&output),
+                    name,
+                );
+                outputs.push(placed(&output));
+            }
+            assert_eq!(outputs[0], outputs[1], "{other:?} {mode:?}");
+        }
+    }
+}

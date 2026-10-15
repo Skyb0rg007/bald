@@ -19,7 +19,7 @@ use bald_layout_assign_symbols::{
 use bald_layout_assign_values::{
     GlobalRecords, GlobalResolveContext, GlobalResolvePolicy, assign_bulk_copies,
     defined_in_folded, filter_global_records, is_local_record, localize_script_records,
-    zero_alias_sizes,
+    script_symbol_records, zero_alias_sizes,
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
@@ -249,6 +249,9 @@ pub fn assign_addresses<'link>(
         }
         GlobalRecords::General(Vec::new())
     };
+    if !resolution.script_symbols.is_empty() {
+        script_symbol_records(&mut global_records, resolution, &resolve_context);
+    }
     drop(resolve_context);
     // Preserve the evaluator's section even when the value lies outside it.
     // Only scripts exporting relative assignments allocate this side table.
@@ -261,6 +264,15 @@ pub fn assign_addresses<'link>(
             .filter_map(|(name, section)| {
                 let section = match section {
                     SymbolSection::Section(section) | SymbolSection::DotIn(section) => section,
+                    // Absolute in .dynsym as in .symtab, as GNU ld writes it.
+                    SymbolSection::Absolute => {
+                        let global = resolution.lookup_idx(name)?;
+                        return (matches!(
+                            resolution.globals[global.index()].def,
+                            bald_resolve_types::Definition::LinkerDefined
+                        ))
+                        .then_some((global, bald_resolve_types::SCRIPT_ABSOLUTE));
+                    }
                     _ => return None,
                 };
                 let index = match section {

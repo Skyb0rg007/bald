@@ -45,6 +45,7 @@ rayon.workspace = true
 rustc-hash.workspace = true
 
 bald-script-rejected = { path = "../bald-script-rejected" }
+bald-script-symbol-types = { path = "../bald-script-symbol-types" }
 
 [lints]
 workspace = true

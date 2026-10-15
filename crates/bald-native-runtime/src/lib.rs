@@ -120,6 +120,7 @@ fn run(
     };
     if invocation.program().is_some_and(names_ld_lld) {
         parsed.elf.linking.ld_lld = true;
+        parsed.elf.linking.z_flags.symbols.ld_lld = true;
         // The same arguments link differently under ld.lld: a cached link
         // the other driver made is no match.
         parsed.elf.dynamic.aux_hash ^= 0x6c64_2e6c_6c64;

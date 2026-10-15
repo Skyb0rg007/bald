@@ -1090,6 +1090,7 @@ dependencies = [
  "bald-script-expr",
  "bald-script-rejected",
  "bald-script-sections",
+ "bald-script-symbol-types",
  "bald-timing",
  "bald-version-script",
  "rayon",
@@ -8097,6 +8098,18 @@ name = "bald-script-spec-index"
 version = "0.1.0"
 dependencies = [
  "bald-symbol-pattern",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-script-symbol-types"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-resolve-types",
+ "bald-script-expr",
+ "bald-script-sections",
  "rustc-hash",
 ]
 
