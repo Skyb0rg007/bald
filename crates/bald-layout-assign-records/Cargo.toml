@@ -1,0 +1,19 @@
+[package]
+name = "bald-layout-assign-records"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-assign-values = { path = "../bald-layout-assign-values" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-version-script = { path = "../bald-version-script" }
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

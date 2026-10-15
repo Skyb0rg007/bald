@@ -8,6 +8,7 @@ bald-layout-script-merge = { path = "../bald-layout-script-merge" }
 bald-layout-assign-locals = { path = "../bald-layout-assign-locals" }
 bald-folded-sections = { path = "../bald-folded-sections" }
 bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-assign-records = { path = "../bald-layout-assign-records" }
 bald-layout-assign-values = { path = "../bald-layout-assign-values" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true

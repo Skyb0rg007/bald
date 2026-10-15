@@ -1,0 +1,175 @@
+//! The `.symtab` records of an image's globals, adjusted after they are
+//! built: kept by `--retain-symbols-file`, typed and placed as script
+//! assignments, defined at the copies a large COPY table placed, sized 0
+//! for `--defsym` aliases and localized by a version script.
+
+use bald_elf_abi::Sym;
+use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_LOCAL, STT_TLS};
+use bald_input_types::GlobalId;
+use bald_layout_assign_values::{GlobalRecords, GlobalResolveContext};
+use bald_layout_placement::symbol_section;
+use bald_layout_types::CopyRelocation;
+use bald_resolve_types::{Definition, Global, Resolution, ScriptSection};
+use rustc_hash::FxHashSet;
+
+/// Global `index`'s record, if it has one.
+fn record_mut<'r>(records: &'r mut GlobalRecords<'_>, index: usize) -> Option<&'r mut Sym> {
+    match records {
+        GlobalRecords::General(records) => records
+            .get_mut(index)
+            .and_then(Option::as_mut)
+            .map(|record| &mut record.symbol),
+        GlobalRecords::Fast(records) => records
+            .get_mut(index)
+            .and_then(Option::as_mut)
+            .map(|record| &mut record.symbol),
+    }
+}
+
+pub fn filter_global_records(
+    records: &mut GlobalRecords<'_>,
+    retain: &FxHashSet<&[u8]>,
+    needed: &[bool],
+) {
+    // Undefined ones too: the file lists the imports .symtab keeps, as in
+    // lld and Mold.
+    let keep = |index: usize, _: &Sym, name: &[u8]| {
+        retain.contains(name) || needed.get(index).copied().unwrap_or(false)
+    };
+    match records {
+        GlobalRecords::General(records) => {
+            for (index, record) in records.iter_mut().enumerate() {
+                if record
+                    .as_ref()
+                    .is_some_and(|record| !keep(index, &record.symbol, record.name))
+                {
+                    *record = None;
+                }
+            }
+        }
+        GlobalRecords::Fast(records) => {
+            for (index, record) in records.iter_mut().enumerate() {
+                if record
+                    .as_ref()
+                    .is_some_and(|record| !keep(index, &record.symbol, record.name))
+                {
+                    *record = None;
+                }
+            }
+        }
+    }
+}
+
+/// Give the `.symtab` records of script assignments outside SECTIONS the
+/// type and section the reference linker gives them (see
+/// `Resolution::script_symbols`); .dynsym reads the same table.
+pub fn script_symbol_records(
+    records: &mut GlobalRecords<'_>,
+    resolution: &Resolution<'_>,
+    context: &GlobalResolveContext<'_, '_>,
+) {
+    for symbol in &resolution.script_symbols {
+        let record = record_mut(records, symbol.global.index());
+        let Some(record) = record.filter(|record| record.st_shndx != SHN_UNDEF) else {
+            continue;
+        };
+        record.st_info = (record.st_info & 0xf0) | symbol.sym_type;
+        // A thread-local's value is its offset in the TLS segment, as for
+        // the thread-local it names.
+        if symbol.sym_type == STT_TLS {
+            record.st_value = record.st_value.wrapping_sub(context.tls_vaddr());
+        }
+        match symbol.section {
+            ScriptSection::Evaluated => {}
+            // `st_name` carries the extended section index until the
+            // records are written (see `symbol_section`).
+            ScriptSection::Absolute => (record.st_shndx, record.st_name) = (SHN_ABS, 0),
+            ScriptSection::RelativeTo(global) => {
+                let value = resolution.globals[global.index()].value.resolved_value();
+                if let Some(shndx) = context.section_of_value(value) {
+                    (record.st_shndx, record.st_name) = symbol_section(shndx);
+                }
+            }
+        }
+    }
+}
+
+/// Define in `.symtab` the imports a large COPY table placed, which the
+/// resolver left undefined (see `assign_bulk_copies`), as their copies are
+/// in `.dynsym`.
+pub fn bulk_copy_records(
+    records: &mut GlobalRecords<'_>,
+    resolution: &Resolution<'_>,
+    context: &GlobalResolveContext<'_, '_>,
+    copies: &[CopyRelocation],
+) {
+    let Some(dynamic) = &context.layout().synthetic.dyn_info else {
+        return;
+    };
+    let outsecs = &context.layout().sections.outsecs;
+    for copy in copies.iter().rev() {
+        let Definition::Dynamic { size, .. } = resolution.globals[copy.global.index()].def else {
+            continue;
+        };
+        if dynamic.plt_addr(outsecs, copy.global).is_some() {
+            continue;
+        }
+        let record = record_mut(records, copy.global.index());
+        if let Some(record) = record
+            && let Some(shndx) = context.section_of_value(copy.address)
+        {
+            (record.st_shndx, record.st_name) = symbol_section(shndx);
+            record.st_value = copy.address;
+            record.st_size = dynamic
+                .metadata
+                .dynsym_undef_overrides
+                .get(&copy.global)
+                .map_or(size, |&(_, size)| size);
+        }
+    }
+}
+
+/// A `--defsym` alias is a symbol of its own, of size 0 in `.symtab` as in
+/// ld.bfd and lld, rather than its target's size.
+pub fn zero_alias_sizes(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
+    for alias in aliases {
+        let symbol = record_mut(records, alias.index());
+        if let Some(symbol) = symbol {
+            symbol.st_size = 0;
+        }
+    }
+}
+
+/// Mark the definitions the version script localizes `STB_LOCAL`.
+pub fn localize_script_records(
+    records: &mut GlobalRecords<'_>,
+    globals: &[Global<'_>],
+    script: &bald_version_script::VersionScript,
+) {
+    use rayon::prelude::*;
+    let localize = |index: usize, symbol: &mut Sym, name: &[u8]| {
+        if !symbol.is_undef()
+            && script
+                .classify_global(globals, index, name, false)
+                .is_none()
+        {
+            symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
+        }
+    };
+    match records {
+        GlobalRecords::General(records) => {
+            (records.par_iter_mut().enumerate()).for_each(|(index, record)| {
+                if let Some(record) = record {
+                    localize(index, &mut record.symbol, record.name);
+                }
+            })
+        }
+        GlobalRecords::Fast(records) => {
+            (records.par_iter_mut().enumerate()).for_each(|(index, record)| {
+                if let Some(record) = record {
+                    localize(index, &mut record.symbol, record.name);
+                }
+            })
+        }
+    }
+}

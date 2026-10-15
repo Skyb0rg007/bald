@@ -427,10 +427,14 @@ fn dynamic_link_against_shared_library() {
             l.contains("\tadrp\t")
                 .then(|| {
                     u64::from_str_radix(
+                        // The page, without the `<sym+off>` llvm-objdump
+                        // may annotate it with.
                         l.rsplit(", ")
                             .next()
                             .unwrap()
-                            .trim()
+                            .split_whitespace()
+                            .next()
+                            .unwrap()
                             .trim_start_matches("0x"),
                         16,
                     )

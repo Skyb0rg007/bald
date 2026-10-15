@@ -4323,3 +4323,89 @@ fn script_assignments_of_thread_locals_and_commons_are_typed_as_them() {
         assert_eq!(outputs[0], outputs[1], "{other:?}");
     }
 }
+
+/// A linked image's `.symtab` lists its undefined globals, as lld (and GNU
+/// ld and Mold) list them: imports and the references a library leaves
+/// undefined, without a version; an import a copy relocation places
+/// defined at its copy; one with a canonical PLT entry valued at it; an
+/// undefined weak symbol weak, or local when hidden; and under
+/// `--retain-symbols-file` only the ones it names. bald left them all out.
+#[test]
+fn linked_images_list_undefined_globals_in_symtab_like_lld() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let lib = t.compile(
+        "lib.s",
+        ".globl lib_f, lib_d\n.type lib_f,@function\n.type lib_d,@object\n\
+         .weak from_exe\nlib_f: call undef_in_lib@PLT\n mov from_exe@GOTPCREL(%rip), %rax\n ret\n\
+         .data\nlib_d: .long 3\n.size lib_d, 4\n",
+        &[],
+    );
+    let main = t.compile(
+        "main.s",
+        ".globl _start\n.weak wk, hw\n.hidden hw\n_start: call lib_f@PLT\n\
+         mov lib_d(%rip), %eax\n mov $lib_f, %rax\n mov $wk, %rax\n mov $hw, %rax\n ret\n",
+        &[],
+    );
+    std::fs::write(t.path("keep.txt"), "lib_f\nwk\n").unwrap();
+    // Each listed symbol's binding, type, whether it is defined, its size
+    // and whether it has a value.
+    let symbols = |output: &Path| -> Vec<String> {
+        let text = readelf_stdout(&["-sW"], output);
+        let symtab = text.split("Symbol table '.symtab'").nth(1).unwrap_or("");
+        let mut symbols: Vec<String> = symtab
+            .lines()
+            .filter_map(|line| {
+                let f: Vec<&str> = line.split_whitespace().collect();
+                let named =
+                    ["lib_f", "lib_d", "wk", "hw", "undef_in_lib", "from_exe"].contains(f.get(7)?);
+                let defined = if f[6] == "UND" { "UND" } else { "def" };
+                let value = if u64::from_str_radix(f[1], 16) == Ok(0) {
+                    "0"
+                } else {
+                    "v"
+                };
+                named.then(|| format!("{} {} {} {defined} {} {value}", f[7], f[4], f[3], f[2]))
+            })
+            .collect();
+        symbols.sort();
+        symbols
+    };
+    let link = |linker: &Path, name: &str, args: &[&OsStr]| -> PathBuf {
+        let output = t.path(name);
+        output_ok(Command::new(linker).args(args).arg("-o").arg(&output), name);
+        output
+    };
+    let keep = t.path("keep.txt");
+    let mut tables = Vec::new();
+    for (name, linker) in [
+        ("bald", bald_executable()),
+        ("lld", reference_lld_path(Flavor::LdLld)),
+    ] {
+        let library = link(
+            &linker,
+            &format!("lib{name}.so"),
+            &[OsStr::new("-shared"), lib.as_os_str()],
+        );
+        let mut outputs = vec![symbols(&library)];
+        for retain in [
+            &[][..],
+            &[OsStr::new("--retain-symbols-file"), keep.as_os_str()],
+        ] {
+            let mut args = vec![
+                OsStr::new("-no-pie"),
+                OsStr::new("--allow-shlib-undefined"),
+                main.as_os_str(),
+                library.as_os_str(),
+            ];
+            args.extend_from_slice(retain);
+            outputs.push(symbols(&link(&linker, &format!("exe-{name}"), &args)));
+        }
+        tables.push(outputs);
+    }
+    assert_eq!(tables[0][1].len(), 4, "{:?}", tables[0]);
+    assert_eq!(tables[0], tables[1]);
+}

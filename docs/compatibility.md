@@ -466,11 +466,17 @@ their own sections below.
   visibility as lld does; GNU ld resets it to default, and keeps hidden
   symbols global unless they would have been dynamic). `-r` output keeps
   them global for the next link.
-- In executables and shared libraries, `.symtab` leaves out undefined
-  globals (imports and the undefined references a shared library keeps),
-  which GNU ld, lld and Mold list as `SHN_UNDEF`: the loader, debuggers
-  and `nm -D` read them from `.dynsym`, which has them. Under
-  `--emit-relocs` they are written, as a kept relocation names them.
+- In executables and shared libraries, `.symtab` lists undefined globals
+  (imports, the undefined references a shared library keeps, undefined
+  weak symbols and a relaxed-away `__tls_get_addr`) as `SHN_UNDEF`, as lld
+  and Mold do: without a version suffix (GNU ld appends `@VERSION`), an
+  import with a copy relocation defined at its copy and one with a
+  canonical PLT entry valued at it, and a hidden undefined weak symbol
+  local. `--retain-symbols-file` keeps only the imports it names, as in
+  lld and Mold. An import only `--gc-sections`-collected code named is
+  left out, as in GNU ld and lld; an undefined weak symbol only such code
+  named is still listed, as in Mold (GNU ld and lld leave it out). GNU ld
+  leaves undefined weak symbols out of static executables.
 - A copy relocation's slot holds the largest object the library defines at
   the copied address (an array and its first element share one), and the
   COPY record names that object, whichever name the executable referenced,

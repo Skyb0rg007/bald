@@ -9,6 +9,10 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
 use bald_layout_assign_locals::{FileSymbolContext, build_file_symbols};
+use bald_layout_assign_records::{
+    bulk_copy_records, filter_global_records, localize_script_records, script_symbol_records,
+    zero_alias_sizes,
+};
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::{SectionOptions, prepare};
 use bald_layout_assign_state::Prepared;
@@ -18,8 +22,7 @@ use bald_layout_assign_symbols::{
 };
 use bald_layout_assign_values::{
     GlobalRecords, GlobalResolveContext, GlobalResolvePolicy, assign_bulk_copies,
-    defined_in_folded, filter_global_records, is_local_record, localize_script_records,
-    script_symbol_records, zero_alias_sizes,
+    defined_in_folded, is_local_record,
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
@@ -162,7 +165,6 @@ pub fn assign_addresses<'link>(
             relocation_needed: &relocation_needed,
             script: options.sections.script,
             gnu_unique: options.finish.gnu_unique,
-            emit_relocs: options.emit_relocs,
             linker_aliases: &resolution.linker_aliases,
         },
         &deletions,
@@ -251,6 +253,9 @@ pub fn assign_addresses<'link>(
     };
     if !resolution.script_symbols.is_empty() {
         script_symbol_records(&mut global_records, resolution, &resolve_context);
+    }
+    if let Some(copies) = &bulk_copies {
+        bulk_copy_records(&mut global_records, resolution, &resolve_context, copies);
     }
     drop(resolve_context);
     // Preserve the evaluator's section even when the value lies outside it.

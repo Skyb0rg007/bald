@@ -2239,6 +2239,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-assign-finish",
  "bald-layout-assign-locals",
+ "bald-layout-assign-records",
  "bald-layout-assign-relocs",
  "bald-layout-assign-sections",
  "bald-layout-assign-state",
@@ -2296,6 +2297,22 @@ dependencies = [
  "bald-layout-types",
  "bald-parallel-write",
  "bald-resolve-types",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-assign-records"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-assign-values",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-resolve-types",
+ "bald-version-script",
  "rayon",
  "rustc-hash",
 ]

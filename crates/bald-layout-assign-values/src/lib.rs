@@ -14,7 +14,7 @@ use bald_layout_assign_symbols::{PrefetchStage, section_sym_value};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_section};
 use bald_layout_types::{CopyRelocation, GotTarget};
 use bald_parallel_write::prefetch_read;
-use bald_resolve_types::{Definition, Global, Resolution, ScriptSection};
+use bald_resolve_types::{Definition, Global, Resolution};
 
 /// Where a label inside an input .eh_frame landed in the rebuilt .eh_frame:
 /// the first record at or after `offset` in that section or, past its last
@@ -76,7 +76,6 @@ pub struct GlobalResolveContext<'a, 'link> {
     symbols: &'a PreparedSymbols,
     prep: &'a GlobalPrep,
     gnu_unique: bool,
-    emit_relocs: bool,
     deletions: &'a Deletions,
     by_addr: Vec<(u64, u64, u32)>,
     absolute_syms: FxHashSet<Vec<u8>>,
@@ -96,7 +95,6 @@ pub struct GlobalResolvePolicy<'a> {
     pub relocation_needed: &'a [bool],
     pub script: Option<&'a bald_script_sections::Sections>,
     pub gnu_unique: bool,
-    pub emit_relocs: bool,
     /// See `Resolution::linker_aliases`.
     pub linker_aliases: &'a [(&'a [u8], &'a [u8])],
 }
@@ -153,7 +151,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             symbols,
             prep,
             gnu_unique: policy.gnu_unique,
-            emit_relocs: policy.emit_relocs,
             deletions,
             by_addr,
             absolute_syms,
@@ -299,6 +296,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 (section.lma, section.lma + section.size)
             })
             .unwrap_or((0, 0))
+    }
+
+    /// The start of the TLS segment, a thread-local's `.symtab` value base.
+    pub fn tls_vaddr(&self) -> u64 {
+        self.prep.tls_vaddr
+    }
+
+    /// The layout the values are assigned in.
+    pub fn layout(&self) -> &'a PreparedLayout<'link> {
+        self.layout
     }
 
     pub fn section_of_value(&self, value: u64) -> Option<u32> {
@@ -540,12 +547,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
             Definition::WeakUndef => {
                 global.value = SymbolValue::ZERO;
-                // A kept relocation against it needs a name.
-                (self.prep.emit_symtab && self.emit_relocs).then_some(GlobalOut {
+                // Listed undefined, as lld and Mold list it: local when
+                // hidden (`is_local_record`).
+                self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
                         st_name: 0,
                         st_info: (STB_WEAK << 4) | STT_NOTYPE,
-                        st_other: 0,
+                        st_other: global.visibility(),
                         st_shndx: SHN_UNDEF,
                         st_value: 0,
                         st_size: 0,
@@ -556,14 +564,43 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
             Definition::DeferredUndef => {
                 global.value = SymbolValue::deferred_undefined();
-                None
+                // Undefined still, whether or not relaxation took every
+                // reference, as lld and Mold list `__tls_get_addr`.
+                self.prep.emit_symtab.then_some(GlobalOut {
+                    symbol: Sym {
+                        st_name: 0,
+                        st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
+                        st_other: global.visibility(),
+                        st_shndx: SHN_UNDEF,
+                        st_value: 0,
+                        st_size: 0,
+                    },
+                    name: global.name,
+                    origin: None,
+                })
             }
-            Definition::Dynamic { sym_type, weak, .. } => {
+            Definition::Dynamic {
+                sym_type,
+                size,
+                weak,
+                ..
+            } => {
                 // Canonical PLT entry for functions, .bss copy for data with
                 // direct references, 0 (GLOB_DAT slot) otherwise.
                 global.value = SymbolValue::ZERO;
+                // As .dynsym has it (and GNU ld, lld and Mold in .symtab): a
+                // copy is defined where it sits, a canonical PLT entry's
+                // address is the import's value, every other import is 0.
+                let (mut copied, mut canonical, mut sym_type, mut size) =
+                    (false, false, sym_type, size);
+                // Only an import live code names: one --gc-sections left
+                // with no reference is in neither table, as in GNU ld and
+                // lld (a relocation --emit-relocs keeps still names it).
+                let mut listed = true;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
                     let global_id = GlobalId::from_usize_unchecked(global_index);
+                    listed = dynamic.metadata.dynsym_map.get(global_id).is_some()
+                        || self.relocation_needed.get(global_index).copied() == Some(true);
                     // A weak import's plain x86 PLT entry in an executable
                     // is only for its calls (which route there as an undefined weak one's
                     // do); its address is the loader's answer, so 0 here,
@@ -577,6 +614,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         (dynamic.plt_addr(outsecs, global_id)).filter(|_| !calls_only)
                     {
                         global.value = SymbolValue::resolved(address);
+                        canonical = !dynamic.metadata.shared
+                            && dynamic.metadata.canonical_plts.contains(&global_id);
                     } else if let Some(copy) = dynamic
                         .metadata
                         .copies
@@ -584,23 +623,41 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .find(|copy| copy.global == global_id)
                     {
                         global.value = SymbolValue::resolved(copy.address);
+                        copied = true;
+                    }
+                    if !dynamic.metadata.dynsym_undef_overrides.is_empty()
+                        && let Some(&(t, s)) =
+                            dynamic.metadata.dynsym_undef_overrides.get(&global_id)
+                    {
+                        (sym_type, size) = (t, s);
                     }
                 }
-                // An import is not in the static symbol table of an ordinary
-                // link — it is in .dynsym, where the loader looks. Under
-                // --emit-relocs it has to be: a relocation the link keeps has
-                // to name the symbol it was against.
-                (self.prep.emit_symtab && self.emit_relocs).then_some(GlobalOut {
-                    symbol: Sym {
-                        st_name: 0,
-                        st_info: (if weak { STB_WEAK } else { STB_GLOBAL } << 4) | sym_type,
-                        st_other: 0,
-                        st_shndx: SHN_UNDEF,
-                        st_value: 0,
-                        st_size: 0,
-                    },
-                    name: global.name,
-                    origin: None,
+                // An import is listed in .symtab too, as GNU ld, lld and
+                // Mold list it (and a relocation --emit-relocs keeps names
+                // it), without a version.
+                (self.prep.emit_symtab && listed).then(|| {
+                    let value = global.value.resolved_value();
+                    let (st_shndx, st_name, st_value, st_size) =
+                        match copied.then(|| self.section_of_value(value)).flatten() {
+                            Some(shndx) => {
+                                let (shndx, index) = symbol_section(shndx);
+                                (shndx, index, value, size)
+                            }
+                            None if canonical => (SHN_UNDEF, 0, value, 0),
+                            None => (SHN_UNDEF, 0, 0, 0),
+                        };
+                    GlobalOut {
+                        symbol: Sym {
+                            st_name,
+                            st_info: (if weak { STB_WEAK } else { STB_GLOBAL } << 4) | sym_type,
+                            st_other: 0,
+                            st_shndx,
+                            st_value,
+                            st_size,
+                        },
+                        name: global.name,
+                        origin: None,
+                    }
                 })
             }
             Definition::LinkerDefined => {
@@ -744,101 +801,6 @@ pub fn defined_in_folded(
     defining_section(files, global).is_some_and(|section| folded.contains(&section))
 }
 
-pub fn filter_global_records(
-    records: &mut GlobalRecords<'_>,
-    retain: &FxHashSet<&[u8]>,
-    needed: &[bool],
-) {
-    let keep = |index: usize, symbol: &Sym, name: &[u8]| {
-        symbol.is_undef() || retain.contains(name) || needed.get(index).copied().unwrap_or(false)
-    };
-    match records {
-        GlobalRecords::General(records) => {
-            for (index, record) in records.iter_mut().enumerate() {
-                if record
-                    .as_ref()
-                    .is_some_and(|record| !keep(index, &record.symbol, record.name))
-                {
-                    *record = None;
-                }
-            }
-        }
-        GlobalRecords::Fast(records) => {
-            for (index, record) in records.iter_mut().enumerate() {
-                if record
-                    .as_ref()
-                    .is_some_and(|record| !keep(index, &record.symbol, record.name))
-                {
-                    *record = None;
-                }
-            }
-        }
-    }
-}
-
-/// Give the `.symtab` records of script assignments outside SECTIONS the
-/// type and section the reference linker gives them (see
-/// `Resolution::script_symbols`); .dynsym reads the same table.
-pub fn script_symbol_records(
-    records: &mut GlobalRecords<'_>,
-    resolution: &Resolution<'_>,
-    context: &GlobalResolveContext<'_, '_>,
-) {
-    for symbol in &resolution.script_symbols {
-        let record = match records {
-            GlobalRecords::General(records) => records
-                .get_mut(symbol.global.index())
-                .and_then(Option::as_mut)
-                .map(|record| &mut record.symbol),
-            GlobalRecords::Fast(records) => records
-                .get_mut(symbol.global.index())
-                .and_then(Option::as_mut)
-                .map(|record| &mut record.symbol),
-        };
-        let Some(record) = record.filter(|record| record.st_shndx != SHN_UNDEF) else {
-            continue;
-        };
-        record.st_info = (record.st_info & 0xf0) | symbol.sym_type;
-        // A thread-local's value is its offset in the TLS segment, as for
-        // the thread-local it names.
-        if symbol.sym_type == STT_TLS {
-            record.st_value = record.st_value.wrapping_sub(context.prep.tls_vaddr);
-        }
-        match symbol.section {
-            ScriptSection::Evaluated => {}
-            // `st_name` carries the extended section index until the
-            // records are written (see `symbol_section`).
-            ScriptSection::Absolute => (record.st_shndx, record.st_name) = (SHN_ABS, 0),
-            ScriptSection::RelativeTo(global) => {
-                let value = resolution.globals[global.index()].value.resolved_value();
-                if let Some(shndx) = context.section_of_value(value) {
-                    (record.st_shndx, record.st_name) = symbol_section(shndx);
-                }
-            }
-        }
-    }
-}
-
-/// A `--defsym` alias is a symbol of its own, of size 0 in `.symtab` as in
-/// ld.bfd and lld, rather than its target's size.
-pub fn zero_alias_sizes(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
-    for alias in aliases {
-        let symbol = match records {
-            GlobalRecords::General(records) => records
-                .get_mut(alias.index())
-                .and_then(Option::as_mut)
-                .map(|record| &mut record.symbol),
-            GlobalRecords::Fast(records) => records
-                .get_mut(alias.index())
-                .and_then(Option::as_mut)
-                .map(|record| &mut record.symbol),
-        };
-        if let Some(symbol) = symbol {
-            symbol.st_size = 0;
-        }
-    }
-}
-
 // The ordinary resolver retains its linear lookup for small COPY tables. Large
 // tables are detached during that pass, then assigned here in O(copies) time.
 // Imported static-symbol records carry zero, so only the resolved values need
@@ -885,51 +847,18 @@ fn reserved_value(name: &[u8], value: u64) -> anyhow::Error {
 
 /// Whether a global's `.symtab` record is written `STB_LOCAL`, as GNU ld
 /// and lld write it: a definition with hidden or internal visibility, the
-/// GOT symbol (which both define hidden), or one
-/// [`localize_script_records`] marked. Its visibility stays, as in lld (GNU
+/// GOT symbol (which both define hidden), a hidden undefined weak symbol
+/// (as in lld and Mold), or one bald-layout-assign-records'
+/// `localize_script_records` marked. Its visibility stays, as in lld (GNU
 /// ld writes it default). Relocatable output, which keeps such symbols
 /// global for the next link, never comes here.
 #[inline]
 pub fn is_local_record(symbol: &Sym, name: &[u8]) -> bool {
     // Cheapest tests first: this runs for every global record of a link.
     let visibility = symbol.st_other & 3;
-    (visibility == 1
+    visibility == 1
         || visibility == 2
-        || symbol.st_info >> 4 == STB_LOCAL
-        || (name.len() == 21 && name == b"_GLOBAL_OFFSET_TABLE_"))
-        && !symbol.is_undef()
-}
-
-/// Mark the definitions the version script localizes `STB_LOCAL`.
-pub fn localize_script_records(
-    records: &mut GlobalRecords<'_>,
-    globals: &[Global<'_>],
-    script: &bald_version_script::VersionScript,
-) {
-    use rayon::prelude::*;
-    let localize = |index: usize, symbol: &mut Sym, name: &[u8]| {
-        if !symbol.is_undef()
-            && script
-                .classify_global(globals, index, name, false)
-                .is_none()
-        {
-            symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
-        }
-    };
-    match records {
-        GlobalRecords::General(records) => {
-            (records.par_iter_mut().enumerate()).for_each(|(index, record)| {
-                if let Some(record) = record {
-                    localize(index, &mut record.symbol, record.name);
-                }
-            })
-        }
-        GlobalRecords::Fast(records) => {
-            (records.par_iter_mut().enumerate()).for_each(|(index, record)| {
-                if let Some(record) = record {
-                    localize(index, &mut record.symbol, record.name);
-                }
-            })
-        }
-    }
+        || ((symbol.st_info >> 4 == STB_LOCAL
+            || (name.len() == 21 && name == b"_GLOBAL_OFFSET_TABLE_"))
+            && !symbol.is_undef())
 }
