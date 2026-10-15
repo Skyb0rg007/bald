@@ -1784,7 +1784,9 @@ fn module_definition_attributes_are_read_as_the_reference_spells_them() {
 
 /// lld-link 23's `.def` ordinals: `@` takes the next token, even on the
 /// next line; a number it cannot read, 0 or none is no ordinal; an `@`
-/// word that is no number is the next export. GNU ld rejects these.
+/// word that is no number is the next export. GNU ld rejects these. A
+/// comma ends lld-link's export statement (an error); GNU ld takes commas
+/// after the ordinal and between exports.
 #[test]
 fn module_definition_ordinals_are_read_as_the_reference_reads_them() {
     if !tools() || !has("llvm-mc") {
@@ -1805,6 +1807,13 @@ fn module_definition_ordinals_are_read_as_the_reference_reads_them() {
         ("EXPORTS\n f1 @ \"3\"\n", true, None),
         ("EXPORTS\n f1 @ NONAME\n", true, None),
         ("EXPORTS\n f1 @ 70000\n", true, None),
+        ("EXPORTS\n f1, f2\n", false, None),
+        ("EXPORTS\n f1 @3, NONAME\n", false, None),
+        ("EXPORTS\n f1, f2\n", true, Some(&["f1@1", "f2@2"])),
+        ("EXPORTS\n f1,, f2\n", true, Some(&["f1@1", "f2@2"])),
+        ("EXPORTS\n f1 @3, NONAME\n", true, Some(&["@3"])),
+        ("EXPORTS\n f1 @3,\n", true, Some(&["f1@3"])),
+        ("EXPORTS\n f1 , @3\n", true, None),
     ]
     .into_iter()
     .enumerate()

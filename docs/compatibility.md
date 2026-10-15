@@ -1601,6 +1601,10 @@ ones, from COFF objects, import libraries and static archives.
   16-bit number, or 0, gives no ordinal; the last ordinal counts; an `@`
   word that is no number names the next export; and `NONAME` must
   follow the ordinal. GNU-style links reject these forms, as GNU ld does.
+  A comma in an export is an error under lld-link ("unknown directive"),
+  as in lld-link 23; GNU-style links take commas after the ordinal and
+  between exports, and refuse an ordinal after a comma or attribute, as
+  GNU ld does.
 - Module-definition `SECTIONS`/`SEGMENTS` apply `READ`, `WRITE`, `EXECUTE`
   and `SHARED` like `/SECTION`.
 

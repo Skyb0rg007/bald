@@ -282,9 +282,16 @@ fn export_spec(
     }
     let mut ordinal = None;
     let mut attributes = Vec::new();
+    // GNU ld's grammar: the ordinal comes before any attribute or comma.
+    let mut attributed = false;
     while let Some(next) = token(*at) {
         let line = tokens[*at].0;
         if matches!(next, Token::Comma) {
+            // lld-link reads no comma in an export statement.
+            if !gnu {
+                bail!("{source}:{line}: unknown directive `,`");
+            }
+            attributed = true;
             *at += 1;
             continue;
         }
@@ -342,6 +349,9 @@ fn export_spec(
         let option = spaced.as_deref().unwrap_or(option);
         *at += usize::from(spaced.is_some());
         if let Some(number) = option.strip_prefix('@') {
+            if attributed {
+                bail!("{source}:{line}: export ordinal `{option}` after an attribute");
+            }
             let parsed = number
                 .parse::<u16>()
                 .with_context(|| format!("{source}:{line}: invalid export ordinal `{option}`"))?;
@@ -352,6 +362,7 @@ fn export_spec(
                 bail!("{source}:{line}: export specifies multiple ordinals");
             }
         } else if let Some(keyword) = keyword {
+            attributed = true;
             attributes.push(keyword);
         }
         *at += 1;
@@ -624,6 +635,10 @@ mod tests {
             ("EXPORTS\nfoo @1 @2\n", true),
             ("EXPORTS\nfoo @70000\n", true),
             ("EXPORTS\nfoo NONAME\n", false),
+            ("EXPORTS\nfoo, bar\n", false),
+            ("EXPORTS\nfoo @3, NONAME\n", false),
+            ("EXPORTS\nfoo , @3\n", true),
+            ("EXPORTS\nfoo DATA @3\n", true),
             ("EXPORTS\nfoo PRIVATE NONAME\n", false),
             ("EXPORTS\nfoo=.target\n", false),
             ("EXPORTS\nfoo=target.\n", false),
