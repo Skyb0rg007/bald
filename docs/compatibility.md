@@ -2198,8 +2198,9 @@ and data exports, rebasing).
   bitcode inputs and archives' bitcode members decides (a release only a
   member needs is passed over if not installed). With none, the link says
   which release to install. `--lto-library PATH`
-  selects it (and selects PE). For bitcode-only PE links, use `/MACHINE:x64`
-  or `/MACHINE:arm64`. Bald's `--lto-library`, `--lto-adapter` and
+  selects it (and selects PE). A bitcode-only lld-link command line takes
+  the machine from the bitcode's triple, as lld-link does; a GNU-style
+  bitcode-only PE link needs `-m i386pep` (or `i386pe`, `arm64pe`). Bald's `--lto-library`, `--lto-adapter` and
   `--lto-cache-dir` are not GNU options: an lld-link command line keeps
   lld-link's rules with them (e.g. refusing a SAME_SIZE/ANY COMDAT mix).
 - ThinLTO compiles modules in parallel and honors `--threads=N` (on PE

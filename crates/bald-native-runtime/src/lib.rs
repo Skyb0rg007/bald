@@ -317,7 +317,9 @@ fn run(
                 target
             } else if parsed.macho.lto_library.is_some() || parsed.macho.arch.is_some() {
                 InputFormat::Macho
-            } else if !parsed.pe.definitions.is_empty() {
+            } else if !parsed.pe.definitions.is_empty() || parsed.pe.lld_link {
+                // An lld-link command line, which takes the machine from the
+                // bitcode's triple as lld-link does.
                 InputFormat::Coff
             } else if parsed.elf.linking.plugin.is_some()
                 // An ELF emulation, or ld.lld's name: ld.lld takes bitcode's

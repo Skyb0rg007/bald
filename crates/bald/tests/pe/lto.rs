@@ -850,3 +850,41 @@ fn i386_lto_links_keep_safeseh() {
         assert_runs_42(&t.path("app.exe"));
     }
 }
+
+/// An lld-link command line of bitcode alone, with no `/machine:`, takes
+/// the machine from the bitcode's triple, as lld-link does.
+#[test]
+fn bitcode_only_lld_link_links_infer_the_machine() {
+    if library().is_none() {
+        return;
+    }
+    let t = P::new();
+    for (target, machine) in [
+        ("x86_64-pc-windows-msvc", "AMD64"),
+        ("aarch64-pc-windows-msvc", "ARM64"),
+        ("i686-pc-windows-msvc", "I386"),
+    ] {
+        let bitcode = t.cc_flags(
+            target,
+            &format!("{machine}.c"),
+            "int entry(void){ return 42; }\n",
+            &["-flto", "-O2"],
+        );
+        let image = t.path(&format!("{machine}.exe"));
+        run(Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args([
+                "--no-fork",
+                "/entry:entry",
+                "/nodefaultlib",
+                "/subsystem:console",
+            ])
+            .arg(format!("/out:{}", image.display()))
+            .arg(&bitcode)
+            .env("BALD_CACHE", "0"));
+        let header = readobj(&["--file-headers"], &image);
+        assert!(
+            header.contains(&format!("IMAGE_FILE_MACHINE_{machine}")),
+            "{header}"
+        );
+    }
+}
