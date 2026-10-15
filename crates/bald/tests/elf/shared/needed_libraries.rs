@@ -592,6 +592,68 @@ fn a_missing_needed_library_is_warned_of_first_and_on_every_link() {
     }
 }
 
+/// The `.dynsym` names of `image` that `keep` accepts.
+fn dynamic_names(image: &Path, keep: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut names: Vec<String> = readelf_stdout(&["--dyn-syms", "-W"], image)
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(7))
+        .map(|name| name.split('@').next().unwrap().to_string())
+        .filter(|name| keep(name))
+        .collect();
+    names.sort();
+    names
+}
+
+/// An executable's general-dynamic TLS access relaxes to local-exec, which
+/// drops its `__tls_get_addr` call; the live section still referenced the
+/// name, so LLD 23 and GNU ld keep it in `.dynsym` under --gc-sections too,
+/// and so does bald.
+#[test]
+fn a_relaxed_tls_call_keeps_its_import_under_gc_sections() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::write(
+        t.path("tls.c"),
+        "__thread int tv;\nint get(void) { return tv; }\nint main(void) { return get(); }\n",
+    )
+    .unwrap();
+    let mut targets = vec![("-m64", "__tls_get_addr")];
+    let m32 = Command::new("gcc")
+        .current_dir(t.dir.path())
+        .args(["-m32", "-fPIC", "-c", "tls.c", "-o", "tls32.o"])
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if m32 {
+        targets.push(("-m32", "___tls_get_addr"));
+    }
+    for (bits, name) in targets {
+        for linker in [Linker::Bald, Linker::Bfd, Linker::BaldLld, Linker::Lld] {
+            if linker == Linker::Bfd && !installed("ld.bfd") {
+                continue;
+            }
+            let args = [
+                bits,
+                "-fPIC",
+                "-O2",
+                "tls.c",
+                "-pie",
+                "-Wl,--gc-sections",
+                "-o",
+                "out",
+            ];
+            let out = link(&t, linker, &args, &[]);
+            assert!(out.status.success(), "{linker:?} {bits}: {}", stderr(&out));
+            assert_eq!(
+                dynamic_names(&t.path("out"), |symbol| symbol == name),
+                [name],
+                "{linker:?} {bits}"
+            );
+        }
+    }
+}
+
 /// A cross link searches -rpath-link, -rpath and DT_RUNPATH but not the
 /// host's LD_LIBRARY_PATH, as a cross GNU ld does; the program then binds
 /// its callback under qemu.

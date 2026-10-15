@@ -80,8 +80,10 @@ pub fn collect(
         });
     let mut abs64_sites = Vec::with_capacity(files.len());
     let mut notoc_plt = false;
+    let mut relaxed_imports = Vec::new();
 
     for scan in per_file_got {
+        relaxed_imports.extend(scan.relaxed_imports);
         abs64_sites.push(scan.absolute_sites);
         notoc_plt |= scan.notoc_plt;
         for key in scan.got {
@@ -99,9 +101,15 @@ pub fn collect(
     // carrying concrete reference flags. Under --gc-sections only a live
     // section's relocation makes an import: a name only collected code
     // used leaves .dynsym, and needs no library, as in lld (GNU ld drops
-    // the symbol too, but keeps an --as-needed library).
-    let naked_dynamic_imports = match scan_options.prepare.gc_sections {
-        true => Vec::new(),
+    // the symbol too, but keeps an --as-needed library). A live call a TLS
+    // relaxation dropped still counts, as in lld and GNU ld.
+    let naked_dynamic_imports: Vec<GlobalId> = match scan_options.prepare.gc_sections {
+        true => {
+            let mut seen = rustc_hash::FxHashSet::default();
+            (relaxed_imports.into_iter())
+                .filter(|gidx| !import_flags.contains_key(gidx) && seen.insert(*gidx))
+                .collect()
+        }
         false => (resolution.strong_dynamic_references.iter())
             .copied()
             .filter(|gidx| !import_flags.contains_key(gidx))

@@ -492,6 +492,9 @@ their own sections below.
 - Under `--gc-sections` a name only collected code referenced is no import:
   it stays out of `.dynsym`, and an `--as-needed` library nothing live uses
   is not needed (lld; GNU ld drops the symbol but keeps the library).
+  A call a relaxation dropped from live code (an executable's
+  `__tls_get_addr` after general- or local-dynamic TLS relaxes to
+  local-exec) still counts, as in GNU ld and lld.
 - GNU-style, a kept shared library's strong reference makes an
   `--as-needed` library after it that defines the name needed, unless a
   kept library names it in DT_NEEDED; the referrer's own dependencies,

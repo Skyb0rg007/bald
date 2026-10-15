@@ -604,9 +604,28 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
             }
         }
         let consumed = arch.scan(class, &site, section, out)?;
+        if consumed != 0 {
+            note_consumed(cx, &relas[index + 1..][..consumed], out);
+        }
         index += 1 + consumed;
     }
     Ok(())
+}
+
+/// A relocation a relaxed sequence consumed (the `__tls_get_addr` call an
+/// executable's general- or local-dynamic TLS access drops) is still a
+/// live section's reference: an import it names stays in `.dynsym`, as
+/// LLD marks it used before relaxing and GNU ld keeps it too.
+#[cold]
+#[inline(never)]
+fn note_consumed(cx: &FileCx<'_>, relas: &[Rela], out: &mut Demands) {
+    for rela in relas {
+        if let Some(global) = cx.global(rela.sym() as usize)
+            && cx.global_flags[global.index()] & bald_reloc_scan::GF_DYNAMIC != 0
+        {
+            out.relaxed_imports.push(global);
+        }
+    }
 }
 
 #[cold]

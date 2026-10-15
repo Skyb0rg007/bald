@@ -34,6 +34,11 @@ pub struct ScanResult {
     /// Such a call enters with no TOC pointer in r2, so the loader must not
     /// bind it to a local entry point (`DT_PPC64_OPT`'s multi-TOC bit).
     pub notoc_plt: bool,
+    /// Imports a relaxation consumed: the `__tls_get_addr` call an
+    /// executable's general- or local-dynamic TLS sequence drops. The live
+    /// section still references them, so they stay in `.dynsym` (LLD marks
+    /// them used before relaxing, and GNU ld keeps them too).
+    pub relaxed_imports: Vec<GlobalId>,
 }
 
 impl ScanResult {
@@ -46,6 +51,7 @@ impl ScanResult {
         dedup(&mut self.got);
         dedup(&mut self.imports);
         dedup(&mut self.ifunc_targets);
+        dedup(&mut self.relaxed_imports);
         self
     }
 }
