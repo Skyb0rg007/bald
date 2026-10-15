@@ -2542,6 +2542,15 @@ helper:
         run(BINARY, a, '-o', out)
         self.assertEqual(self.execute(out, 'e._start()'), 42)
 
+    def test_empty_entry_means_no_entry(self):
+        # wasm-ld treats --entry= (empty) as --no-entry.
+        a = self.obj('no_start', 'int value(void) { return 42; }')
+        for linker in [BINARY, LLD]:
+            for flag in [['--entry='], ['-e', '']]:
+                out = self.dir / 'empty_entry.wasm'
+                run(linker, *flag, '--export=value', a, '-o', out)
+                self.assertEqual(self.execute(out, 'Object.keys(e).sort()'), ['memory', 'value'], (linker, flag))
+
     def test_allow_multiple_definitions(self):
         a = self.obj('first', 'int value=12; int result(void){return value;}')
         b = self.obj('second', 'int value=42; int result(void){return value+1;}')

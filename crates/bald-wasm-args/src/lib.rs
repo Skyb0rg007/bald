@@ -409,7 +409,8 @@ pub fn parse(
             "--growable-table" => opts.growable_table = true,
             "--entry" | "-e" => {
                 explicit_entry = true;
-                opts.entry = Some(value()?.to_owned());
+                // As in wasm-ld, an empty entry is no entry (--no-entry).
+                opts.entry = Some(value()?.to_owned()).filter(|entry| !entry.is_empty());
             }
             "--threads" => {
                 let n: usize = value()?.parse().context("invalid thread count")?;
