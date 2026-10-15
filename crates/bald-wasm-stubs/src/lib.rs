@@ -21,6 +21,42 @@ pub fn order_stubs(
     references: Vec<((usize, usize), u32, bool)>,
 ) -> Vec<Stub> {
     let symbol = |r: (usize, usize)| &objects[r.0].symbols[r.1];
+    let live_chunks = |oi: usize| {
+        let object = &objects[oi];
+        let code = (0..object.code.len())
+            .filter(move |&ci| live_code.contains(&(oi, ci)))
+            .map(|ci| &object.code[ci]);
+        let data = (0..object.data.len())
+            .filter(move |&di| live_data.contains(&(oi, di)))
+            .map(|di| &object.data[di]);
+        code.chain(data)
+    };
+    // wasm-ld collects a weak stub unless a live relocation other than a
+    // table index, which only takes its (null) address, reaches it.
+    let weak_names: HashSet<&str> = (references.iter())
+        .filter(|&&(_, _, weak)| weak)
+        .map(|&(r, _, _)| symbol(r).name)
+        .collect();
+    let mut called = HashSet::new();
+    for (oi, object) in objects.iter().enumerate() {
+        if weak_names.is_empty() {
+            break;
+        }
+        let referring: HashSet<usize> = (object.symbols.iter().enumerate())
+            .filter(|(_, s)| s.kind == 0 && s.undefined() && weak_names.contains(s.name))
+            .map(|(i, _)| i)
+            .collect();
+        if referring.is_empty() {
+            continue;
+        }
+        for chunk in live_chunks(oi) {
+            for rel in object.relocs(chunk) {
+                if !matches!(rel.kind, 1 | 2 | 6 | 18 | 19) && referring.contains(&rel.index()) {
+                    called.insert(object.symbols[rel.index()].name);
+                }
+            }
+        }
+    }
     let strong: HashSet<&str> = references
         .iter()
         .filter(|(r, _, _)| !symbol(*r).weak())
@@ -29,9 +65,11 @@ pub fn order_stubs(
     let mut seen = HashSet::new();
     let mut stubs: Vec<Stub> = references
         .into_iter()
-        .filter(|(r, _, _)| {
-            let s = symbol(*r);
-            (!s.weak() || !strong.contains(s.name)) && seen.insert(s.name)
+        .filter(|&(r, _, weak)| {
+            let s = symbol(r);
+            (!s.weak() || !strong.contains(s.name))
+                && (!weak || called.contains(s.name))
+                && seen.insert(s.name)
         })
         .map(|(symbol, ty, weak)| Stub {
             symbol,
@@ -48,13 +86,7 @@ pub fn order_stubs(
         if pending.is_empty() {
             break;
         }
-        let code = (0..object.code.len())
-            .filter(|&ci| live_code.contains(&(oi, ci)))
-            .map(|ci| &object.code[ci]);
-        let data = (0..object.data.len())
-            .filter(|&di| live_data.contains(&(oi, di)))
-            .map(|di| &object.data[di]);
-        for chunk in code.chain(data) {
+        for chunk in live_chunks(oi) {
             // R_WASM_TYPE_INDEX_LEB names a type, not a symbol.
             for rel in object.relocs(chunk).iter().filter(|rel| rel.kind != 6) {
                 let s = symbol(resolve((oi, rel.index())));

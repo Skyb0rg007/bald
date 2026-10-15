@@ -2150,6 +2150,16 @@ helper:
         cases=[[plain],[weak],[stack],[ctor],[tls],[plain,'--export-all'],[plain,'--export=__stack_pointer'],
                [pic,'-pie','--experimental-pic'],[imported,strong,'--allow-undefined'],[strong,imported,'--allow-undefined'],
                [imported,strong,'--unresolved-symbols=ignore-all'],[imported,'--allow-undefined']]
+        # A weak stub that nothing calls is collected; its address is null.
+        address=self.obj('gc_address','__attribute__((weak)) int m(void); int (*p)(void)=&m; long f(void){return (long)&m+(long)p;}')
+        for policy in ([],['--allow-undefined'],['--unresolved-symbols=ignore-all'],['--unresolved-symbols=import-dynamic']):
+            cases.append([address,*policy])
+            functions=[]
+            for linker in [BINARY,LLD]:
+                out=self.link([address],'--export=f',*policy,linker=linker)
+                self.assertEqual(self.execute(out,'e.f()'),0,(linker,policy))
+                functions.append([p for k,p in wasm_sections(out.read_bytes()) if k==3])
+            self.assertEqual(functions[0],functions[1],policy)
         for case in cases:
             reports=[run(linker,'--no-entry','--export=f','--print-gc-sections',*case,'-o',self.dir/'gc.wasm').stdout
                      for linker in [BINARY,LLD]]
