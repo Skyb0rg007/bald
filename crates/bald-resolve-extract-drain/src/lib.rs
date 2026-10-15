@@ -637,6 +637,11 @@ where
     // the reference was read after that provider's archive.
     let member = if entry.upgrade_common {
         if entry.entry.state_and_members().0 != COMMON_DEF {
+            // A member another upgrade took defines the name: GNU ld's scan
+            // may reach this one's archive first.
+            if entry.entry.multi() && entry.member.is_some_and(|m| !live[m.index()]) {
+                chosen.contest();
+            }
             return none;
         }
         entry.member

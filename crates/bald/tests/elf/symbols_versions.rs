@@ -3570,3 +3570,31 @@ fn ld_lld_extracts_the_first_provider_on_the_command_line() {
     // GNU ld has passed lib1.a when lib2.a's member calls foo.
     assert_eq!(link(&bald_executable(), &inputs), Some(3));
 }
+
+/// A member's commons are upgraded in GNU ld's scan order: its own
+/// archive's member upgrading one is extracted before a later archive's
+/// member upgrading another, even where that later member also defines the
+/// first name, so the two collide as in ld.bfd.
+#[test]
+fn member_commons_are_upgraded_in_scan_order() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let commons = t.obj("m0.s", ".data\n.comm a,8,8\n.comm b,8,8\n", &[]);
+    let strong_b = t.obj("m1.s", ".data\n.globl b\nb: .long 3\n", &[]);
+    t.archive("lib0.a", &[&commons, &strong_b], "rcs");
+    let both = t.obj(
+        "n.s",
+        ".data\n.globl a\na: .long 1\n.globl b\nb: .long 5\n",
+        &[],
+    );
+    t.archive("lib1.a", &[&both], "rcs");
+    t.obj(
+        "main.s",
+        ".text\n.globl _start\n_start:\n mov b(%rip), %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    exits_as_in_gnu_ld(&t, &[(&["main.o", "lib0.a", "lib1.a"], None)]);
+}
