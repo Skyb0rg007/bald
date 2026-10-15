@@ -257,19 +257,21 @@ fn export_specs(source: &str, tokens: &[(usize, Token)], gnu: bool) -> Result<Ve
     Ok(specs)
 }
 
-/// Only the next export follows GNU ld's `== name`: an ordinal (GNU ld's
-/// lexer reads `@` before a digit or alone as an ordinal's), attribute or
-/// comma is its syntax error.
+/// Whether GNU ld's lexer reads `word` as an ordinal's: `@` alone or before
+/// a digit. Any other `@` word, a fastcall `@name@N`, is a name.
+fn gnu_ordinal(word: &str) -> bool {
+    word.strip_prefix('@')
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Only the next export follows GNU ld's `== name`: an ordinal, attribute
+/// or comma is its syntax error.
 #[cold]
 fn follows_gnu_rename(source: &str, line: usize, next: &Token) -> Result<()> {
-    let ordinal = |word: &str| {
-        word.strip_prefix('@')
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_digit()))
-    };
     if matches!(next, Token::Comma)
         || next.word().is_some_and(|(word, quoted)| {
             !quoted
-                && (ordinal(word)
+                && (gnu_ordinal(word)
                     || ["NONAME", "DATA", "PRIVATE", "CONSTANT"]
                         .iter()
                         .any(|keyword| is_attribute(next, keyword, true)))
@@ -408,7 +410,9 @@ fn export_spec(
         let keyword = ["NONAME", "DATA", "PRIVATE"]
             .into_iter()
             .find(|keyword| is_attribute(next, keyword, gnu));
-        if quoted || !(option.starts_with('@') || keyword.is_some()) {
+        // An `@` word GNU ld reads as a name, a fastcall `@name@N`, starts
+        // the next export, as in lld-link.
+        if quoted || !(gnu_ordinal(option) || keyword.is_some()) {
             if is_attribute(next, "CONSTANT", gnu) {
                 return Err(bald_error::unsupported(format!(
                     "{source}:{line}: unsupported export attribute `{option}`"
@@ -720,7 +724,6 @@ mod tests {
     #[test]
     fn rejects_exports_the_shared_export_grammar_would_reject() {
         for (definition, gnu) in [
-            ("EXPORTS\nfoo @f1\n", true),
             ("EXPORTS\nfoo @0\n", true),
             ("EXPORTS\nfoo @1 @2\n", true),
             ("EXPORTS\nfoo @70000\n", true),
@@ -760,10 +763,33 @@ mod tests {
             ("EXPORTS\nf1 @70000\n", &["f1", "@70000"]),
             ("EXPORTS\nf1 PRIVATE DATA @4\n", &["f1,@4,PRIVATE,DATA"]),
             ("EXPORTS\nf1 @3\nNONAME f2\n", &["f1,@3,NONAME", "f2"]),
+            ("EXPORTS\n_std@4\n@fst@4\n", &["_std@4", "@fst@4"]),
+            ("EXPORTS\nf1 DATA @fst@4 @3\n", &["f1,DATA", "@fst@4,@3"]),
         ] {
             let parsed = parse_module_definition("api.def", definition.as_bytes(), false).unwrap();
             assert_eq!(parsed.exports, exports, "{definition:?}");
         }
+    }
+
+    /// GNU ld's lexer reads `@` alone or before a digit as an ordinal's,
+    /// and any other `@` word, a fastcall name, as the next export, as
+    /// ld.bfd and ld.lld both do.
+    #[test]
+    fn gnu_fastcall_exports_follow_other_exports() {
+        for (definition, exports) in [
+            ("EXPORTS\nstd@4\n@fst@4\n", &["std@4", "@fst@4"][..]),
+            ("EXPORTS\nfoo @f1\n", &["foo", "@f1"]),
+            ("EXPORTS\nf1 @fst@4=@fst@4\n", &["f1", "@fst@4=@fst@4"]),
+            ("EXPORTS\nf1 @5 @fst@4 @3\n", &["f1,@5", "@fst@4,@3"]),
+            ("EXPORTS\nf1 DATA\n@fst@4\n", &["f1,DATA", "@fst@4"]),
+            ("EXPORTS\nf1\n@5\n", &["f1,@5"]),
+            ("EXPORTS\nf1\n@ 5 NONAME\n", &["f1,@5,NONAME"]),
+        ] {
+            let parsed = parse_module_definition("api.def", definition.as_bytes(), true).unwrap();
+            assert_eq!(parsed.exports, exports, "{definition:?}");
+        }
+        let error = parse_module_definition("api.def", b"EXPORTS\nf1 DATA\n@5\n", true);
+        assert!(error.unwrap_err().to_string().contains("after an attribute"));
     }
 
     #[test]

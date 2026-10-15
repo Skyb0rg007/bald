@@ -835,6 +835,75 @@ fn gnu_style_double_equals_renames_the_export_as_gnu_ld_does() {
     }
 }
 
+/// In a GNU-style `.def` file a fastcall export after another export is the
+/// next export: GNU ld's and ld.lld's lexers read an `@` word as an
+/// ordinal only when it is `@` alone or `@` before a digit.
+#[test]
+fn gnu_style_fastcall_exports_follow_other_exports() {
+    if !lld_tools() {
+        return;
+    }
+    let t = P::new();
+    let object = library_object(&t, X86, "");
+    let definition = "LIBRARY t\nEXPORTS\n  std@4\n  @fast@8\n  foo\n  @7\n  bar DATA\n  \
+                      qux @fast@8=@fast@8\n";
+    let link = |linker: &str| {
+        let dll = t.path(&format!("fastcall_{linker}.dll"));
+        let def = t.path("fastcall.def");
+        fs::write(&def, definition).unwrap();
+        let mut command = match linker {
+            "bald" => {
+                let mut bald = Command::new(bald_test_support_base::bald_executable());
+                bald.arg("--no-fork");
+                bald
+            }
+            "ld.lld" => reference_lld(Flavor::LdLld),
+            _ => gnu_ld(X86)?,
+        };
+        if linker != "ld" {
+            command.args(["-m", X86.emulation]);
+        }
+        command
+            .args(["--shared", "-e", "_foo", "-o"])
+            .arg(&dll)
+            .arg(&object)
+            .arg(&def);
+        run(&mut command);
+        Some(exports(&dll, X86))
+    };
+    let table = link("bald").unwrap();
+    assert_eq!(
+        table,
+        [
+            "@fast@8@3 -> fast",
+            "bar@4 -> bar",
+            "qux@5 -> qux",
+            "std@4@6 -> std",
+            "foo@7 -> foo"
+        ]
+    );
+    if let Some(ld) = link("ld") {
+        assert_eq!(table, ld, "GNU ld");
+    }
+    // ld.lld numbers the exports without an ordinal after the highest.
+    let unnumbered = |table: Vec<String>| {
+        let mut rows: Vec<String> = table
+            .iter()
+            .map(|row| {
+                let (export, label) = row.split_once(" -> ").unwrap();
+                format!("{} -> {label}", export.rsplit_once('@').unwrap().0)
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(
+        unnumbered(link("ld.lld").unwrap()),
+        unnumbered(table),
+        "ld.lld"
+    );
+}
+
 /// A `.def` change forces a full incremental relink: the new EXPORTAS
 /// name reaches the export table and the import library.
 #[test]
