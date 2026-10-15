@@ -653,6 +653,39 @@ fn an_unassigned_noload_section_joins_no_phdrs_load() {
     assert_eq!(loads(&ours), loads(&theirs));
 }
 
+/// A FILEHDR PHDRS LOAD holding only NOBITS sections puts the headers on
+/// the page below them, as ld does. bald mapped the headers over the start
+/// of the NOBITS section, which then read as the ELF header, not zeros.
+#[test]
+fn a_header_load_of_nobits_alone_puts_the_headers_below_it() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "n.s",
+        ".text\n.globl _start\n_start:\n movzbl area(%rip), %edi\n mov $60, %eax\n syscall\n\
+         .section .area,\"aw\",@nobits\n.p2align 4\narea: .space 0x2000\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "n.ld",
+        "ENTRY(_start)\nPHDRS { headers PT_LOAD FILEHDR PHDRS; text PT_LOAD; }\n\
+         SECTIONS {\n  . = 0x500000;\n  .area (NOLOAD) : { *(.area) } :headers\n\
+         . = 0x600000;\n  .text : { *(.text) } :text\n  /DISCARD/ : { *(.note*) }\n}\n",
+    );
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    assert_eq!(run(&ours).status.code(), Some(0));
+    let theirs = t.path("gnu.out");
+    gnu_ld(ld, &[], &theirs, &script, &obj);
+    assert_eq!(loads(&ours), loads(&theirs));
+}
+
 /// A PHDRS LOAD that ends up with no sections keeps offset 0 and address 0,
 /// which are congruent modulo the page. bald deliberately differs from GNU
 /// ld here: ld.bfd keeps address 0 but writes its running file offset (the

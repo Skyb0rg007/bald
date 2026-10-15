@@ -178,6 +178,16 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         // breaks p_offset = p_vaddr (mod p_align) and the loader refuses it.
         let mut offset = match offset {
             Some(offset) => offset,
+            // With the headers, past them, which then go on the pages
+            // below its sections rather than over them, as in ld.
+            None if d.p_type == PT_LOAD && !secs.is_empty() && (d.filehdr || d.phdrs) => {
+                let headers_end = if d.phdrs {
+                    headers_size
+                } else {
+                    ehdr_size(arch)
+                };
+                congruent(headers_end, vaddr, page.max(1))
+            }
             None if d.p_type == PT_LOAD && !secs.is_empty() => vaddr % page.max(1),
             None => 0,
         };
