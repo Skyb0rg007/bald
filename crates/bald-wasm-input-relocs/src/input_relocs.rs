@@ -88,12 +88,12 @@ fn decode_relocations<R: relocations::Representation>(
         decoded.reserve(count.min((s.bytes.len() - s.pos) / 3));
         for _ in 0..count {
             let kind = s.byte()?;
-            ensure!(kind <= 26, "unsupported WebAssembly relocation {kind}");
+            ensure!(kind <= 27, "unsupported WebAssembly relocation {kind}");
             let offset = s.u32()? as usize;
             let index = s.u32()? as usize;
             let addend = if matches!(kind, 3..=5 | 8 | 9 | 11 | 21 | 23) {
                 i64::from(s.i32()?)
-            } else if matches!(kind, 14..=17 | 22 | 25) {
+            } else if matches!(kind, 14..=17 | 22 | 25 | 27) {
                 s.i64()?
             } else {
                 0
@@ -107,7 +107,7 @@ fn decode_relocations<R: relocations::Representation>(
                     .context("invalid relocation symbol index")?;
                 let expected = match kind {
                     0..=2 | 8 | 12 | 18 | 19 | 22 | 24 | 26 => 0,
-                    3..=5 | 11 | 14..=17 | 21 | 23 | 25 => 1,
+                    3..=5 | 11 | 14..=17 | 21 | 23 | 25 | 27 => 1,
                     7 | 13 => 2,
                     20 => 5,
                     10 => 4,

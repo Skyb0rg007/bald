@@ -84,7 +84,7 @@ def corpus(wide):
         'invalid-relocation-section': prefix+metadata+custom('reloc.DATA',u(0xffffffff)+u(1)+record),
         'invalid-relocation-symbol': prefix+metadata+custom('reloc.DATA',u(4)+u(1)+bytes([kind])+u(6)+u(0xffffffff)+u(0)),
         'invalid-relocation-offset': prefix+metadata+custom('reloc.DATA',u(4)+u(1)+bytes([kind])+u(0xffffffff)+u(1)+u(0)),
-        'invalid-relocation-kind': prefix+metadata+custom('reloc.DATA',u(4)+u(1)+bytes([27])+u(6)+u(1)+u(0)),
+        'invalid-relocation-kind': prefix+metadata+custom('reloc.DATA',u(4)+u(1)+bytes([28])+u(6)+u(1)+u(0)),
         'invalid-relocation-type': prefix+metadata+custom('reloc.DATA',u(4)+u(1)+bytes([6])+u(6)+u(0xffffffff)),
         'unpadded-relocation': prefix+metadata+custom('reloc.DATA',u(4)+u(1)+bytes([3])+u(6)+u(1)+u(0)),
         'overlapping-relocations': prefix+metadata+custom('reloc.DATA',u(4)+u(2)+record+record),

@@ -3027,6 +3027,31 @@ helper:
         self.assertNotEqual(result.returncode,0)
         self.assertIn('multiple input memories are unsupported',result.stderr)
 
+    def test_local_relative_64_bit_data_relocation(self):
+        # LLVM 23 writes R_WASM_MEMORY_ADDR_LOCREL_I64 (27) for `.int64 x-d`.
+        # Older assemblers cannot, so retype a LOCREL_I32 over 8 bytes. The
+        # field is the 64-bit distance to the target, negative here.
+        for wide in [False,True]:
+            target=f'--target=wasm{64 if wide else 32}-unknown-unknown'
+            source=self.dir/'locrel.s'
+            source.write_text('\t.section .data.x,"",@\n\t.globl x\n\t.p2align 2\nx:\n\t.int32 5\n\t.size x, 4\n'
+                              '\t.section .data.d,"",@\n\t.globl d\n\t.p2align 3\nd:\n\t.int32 x-d+4\n\t.int32 0\n\t.size d, 8\n')
+            obj=self.dir/'locrel.o'
+            run(CLANG,target,'-c',source,'-o',obj)
+            data=bytearray(obj.read_bytes())
+            record=data.index(b'reloc.DATA')+len(b'reloc.DATA')+2
+            self.assertEqual(data[record],23)
+            data[record]=27
+            obj.write_bytes(data)
+            reader=self.obj('locrel-reader','extern long long d; extern int x; '
+                            'long long distance(void){return d;} '
+                            'int follow(void){return *(int*)((char*)&d+d-4);}',target)
+            self.node_flags=MEMORY64_NODE_FLAGS if wide else []
+            for linker in differential_linkers(wide):
+                for inputs in [[obj,reader],[self.partial([obj],linker=BINARY),reader]]:
+                    out=self.link(inputs,'--export=distance','--export=follow',linker=linker)
+                    self.assertEqual(self.execute(out,'[String(e.distance()),e.follow()]'),['-4',5],(linker,wide))
+
     def test_keep_synthesized_metadata_when_stripping(self):
         obj=self.obj('metadata', 'int result(void){return 42;}')
         for linker in [BINARY,LLD]:

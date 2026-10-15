@@ -104,7 +104,7 @@ pub fn relocation_payload(section: u32, relocs: &[Reloc]) -> Result<Vec<u8>> {
         uint(&mut p, rel.index);
         if matches!(rel.kind, 3..=5 | 8 | 9 | 11 | 21 | 23) {
             sint(&mut p, rel.addend.try_into()?);
-        } else if matches!(rel.kind, 14..=17 | 22 | 25) {
+        } else if matches!(rel.kind, 14..=17 | 22 | 25 | 27) {
             bald_binary_write::write_sleb128(&mut p, rel.addend);
         }
     }

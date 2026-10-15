@@ -270,7 +270,7 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   destructors.
 - Functions, globals, exception tags and function pointer tables. PIC inputs
   link statically, including GOT globals. Static TLS and atomics. LLVM
-  relocation types 0–26, including the 64-bit variants.
+  relocation types 0–27, including the 64-bit variants.
 - Shared memory (`--shared-memory`, compiled with atomics and bulk memory):
   passive data segments, once-only startup, retained TLS templates,
   `__wasm_init_tls` and TLS size/alignment/base globals. The runtime allocates

@@ -105,7 +105,7 @@ impl Patcher<'_, '_> {
                         .get(&r.unwrap())
                         .context("missing index relocation value")?,
                 )),
-                3 | 4 | 5 | 11 | 14 | 15 | 16 | 17 | 21 | 23 | 25 => {
+                3 | 4 | 5 | 11 | 14 | 15 | 16 | 17 | 21 | 23 | 25 | 27 => {
                     Some(self.address(r.unwrap(), &rel, place + old_offset as u64)?)
                 }
                 _ => None,
@@ -146,7 +146,7 @@ impl Patcher<'_, '_> {
     /// The memory address that wasm-ld writes in -r output, where the data
     /// segments have addresses too: a defined symbol's address plus the
     /// addend (TLS relocations take the offset within the TLS segment, and
-    /// R_WASM_MEMORY_ADDR_LOCREL_I32 the distance from `place`), and zero
+    /// R_WASM_MEMORY_ADDR_LOCREL_I32/I64 the distance from `place`), and zero
     /// for an undefined or common symbol. Relinking recomputes these values;
     /// tools that read the object, like llvm-nm and llvm-dwarfdump, show them.
     fn address(&self, target: Ref, rel: &Reloc, place: u64) -> Result<u64> {
@@ -171,7 +171,7 @@ impl Patcher<'_, '_> {
                 + symbol.offset
         };
         let mut value = value.wrapping_add_signed(rel.addend);
-        if rel.kind == 23 {
+        if matches!(rel.kind, 23 | 27) {
             value = value.wrapping_sub(place);
         }
         Ok(if rel.width() <= 5 {

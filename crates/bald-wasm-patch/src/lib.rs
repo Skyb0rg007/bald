@@ -199,7 +199,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                     _ => 0,
                 };
             }
-            if matches!(r.kind, 3..=5 | 9 | 11 | 14..=17 | 21 | 23 | 25)
+            if matches!(r.kind, 3..=5 | 9 | 11 | 14..=17 | 21 | 23 | 25 | 27)
                 && !target.is_some_and(|target| {
                     let symbol = &objects[target.0].symbols[target.1];
                     symbol.kind == 1 && symbol.undefined()
@@ -274,7 +274,9 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             {
                 value = value.wrapping_sub(tls_base);
             }
-            if r.kind == 23 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined()) {
+            if matches!(r.kind, 23 | 27)
+                && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined())
+            {
                 let di = data_index.context("local-relative memory relocation outside data")?;
                 value = value.wrapping_sub(
                     data_addrs[oi][di].expect("missing data address") + r.offset as u64,
@@ -282,7 +284,8 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 // The field holds the distance to the target, so range-check
                 // that rather than the absolute address.
                 ensure!(
-                    address_limit <= u64::from(u32::MAX)
+                    r.kind == 27
+                        || address_limit <= u64::from(u32::MAX)
                         || (i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&(value as i64)),
                     "memory relocation overflow"
                 );
