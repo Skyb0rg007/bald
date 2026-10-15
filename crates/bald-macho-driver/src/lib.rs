@@ -192,21 +192,24 @@ fn link_inner(
         && !trace
         && !why_load
     {
-        match cached_foreign_relink(input_context.cache_read(), inputs) {
-            // A renamed input the debug map names needs its new path there.
-            #[cfg(unix)]
+        let verdict = cached_foreign_relink(input_context.cache_read(), inputs);
+        // A renamed input the debug map names needs its new path there, as
+        // rustc renames its objects every build: a patch with no changed
+        // bytes rewrites the debug map.
+        #[cfg(unix)]
+        let verdict = match verdict {
             ForeignVerdict::Null(plan)
                 if plan.rename.as_ref().is_some_and(|rename| {
                     bald_macho_patch::patch::debug_map_names(output, &rename.renamed)
                 }) =>
             {
-                if stats {
-                    eprintln!(
-                        "bald: fast relink fell back to full link: \
-                         the debug map names a renamed input"
-                    );
-                }
+                let files = Vec::new();
+                let changes = bald_fast_relink_plan::ForeignChanges { cache: plan, files };
+                ForeignVerdict::Changed(changes)
             }
+            verdict => verdict,
+        };
+        match verdict {
             ForeignVerdict::Null(plan) => {
                 // chmod changes ctime, not the output identity used by the
                 // null-link proof, so restore an accidentally cleared

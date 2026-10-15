@@ -1433,8 +1433,10 @@ its address.
   an ordinary dependency (LC_LOAD_DYLIB), not LC_LOAD_UPWARD_DYLIB as ld64
   writes it; ld64.lld ignores these options.
 - An input renamed with identical bytes null-links only when the debug map
-  does not name it; one whose `N_OSO` (or `N_SO`) path the output holds is
-  relinked so the debug map names the new path, as ld64 writes it.
+  does not name it; one whose `N_OSO` (or `N_SO`) path the output holds,
+  as rustc's renamed codegen units are, has the debug map patched in place
+  to name the new path, as a fresh link writes it (a full link if the image
+  cannot be patched).
 - `--icf=all` splits eligible sections into function atoms and folds
   equivalent content and relocation graphs, keeping unwind records and
   aliases. It can merge functions whose addresses the program compares.

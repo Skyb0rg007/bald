@@ -1732,10 +1732,11 @@ fn incremental_readded_got_data_patch_classic_images() {
     incremental_readded_got_data_patch(false);
 }
 
-/// An object renamed with identical bytes: the debug map names it by path,
-/// so a link that would leave the output as it is links in full and names
-/// the new path, as a fresh link does. An object the debug map does not
-/// name (no DWARF) still null-links when renamed.
+/// An object renamed with identical bytes, as rustc renames its codegen
+/// units every build: the debug map names it by path, so the relink patches
+/// the debug map to name the new path, as a fresh link does, rather than
+/// linking in full. An object the debug map does not name (no DWARF) still
+/// null-links when renamed.
 #[test]
 fn renamed_debug_objects_relink_their_debug_map() {
     let Some(p) = Project::new() else { return };
@@ -1762,9 +1763,16 @@ fn renamed_debug_objects_relink_their_debug_map() {
         let b = p.t.path("b_f.o");
         std::fs::rename(&a, &b).unwrap();
         let (out, stats) = link(&b);
-        assert!(!stats.contains("null-link"), "{stats}");
+        assert!(patched(&stats), "{stats}");
         let map = nm_with(&["-a"], &out);
         assert!(map.contains("b_f.o") && !map.contains("a_f.o"), "{map}");
+        if !incremental {
+            let (scratch, _) = p.link("scratch", &[&main, &b], false);
+            assert!(
+                std::fs::read(&out).unwrap() == std::fs::read(&scratch).unwrap(),
+                "the patched output differs from a scratch link"
+            );
+        }
         std::fs::remove_file(&b).unwrap();
         // No debug info: nothing in the output names it.
         let c = p.t.path("c_f.o");
