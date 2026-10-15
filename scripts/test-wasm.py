@@ -2151,7 +2151,7 @@ helper:
             self.assertNotEqual(result.returncode, 0)
             # The diagnostics are wasm-ld's (see
             # test_relocatable_option_diagnostics_match_wasm_ld).
-            self.assertTrue(re.search(r'^\S+: (-r|--relocatable) ', result.stderr), result.stderr)
+            self.assertTrue(re.search(r'^\S+( error\[[a-z-]+\])?: (-r|--relocatable) ', result.stderr), result.stderr)
             self.assertEqual(out.read_bytes(), b'previous output')
 
     def test_partial_ignores_final_memory_layout_options(self):
