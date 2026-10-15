@@ -187,6 +187,80 @@ jobs:
             exit 1
           fi
 
+  install-without-llvm:
+    # `cargo install` as a user without LLVM runs it: a bare Ubuntu container
+    # with only GCC and binutils (the hosted image ships clang and LLVM).
+    # Each linker must build, warn that it embeds no LTO helper, and link.
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 120
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../install-target
+    steps:
+      - name: GCC, binutils and rustup only
+        run: |
+          apt-get update
+          apt-get install --no-install-recommends -y ca-certificates curl git \
+            gcc libc6-dev binutils binutils-mingw-w64-x86-64 file
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+      - name: No LLVM, clang or LLD
+        run: |
+          rustup toolchain install
+          for tool in llvm-config llvm-config-18 clang clang++ ld.lld lld wasm-ld lld-link; do
+            if command -v "$tool"; then echo "$tool is installed" >&2; exit 1; fi
+          done
+          if ls -d /usr/lib/llvm-*; then exit 1; fi
+      - name: cargo install each linker and bald-lto-build
+        run: |
+          for package in bald bald-elf bald-macho bald-pe bald-wasm bald-lto-build; do
+            cargo install --locked --path "crates/$package" --root "$RUNNER_TEMP/bald" \
+              2>&1 | tee -a install.log
+          done
+          grep -q "no LLVM development SDK found" install.log
+          file "$RUNNER_TEMP/bald/bin/bald" | grep -q static-pie || \
+            { echo "bald is not a static PIE" >&2; exit 1; }
+      - name: Link with the installed linkers
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$GITHUB_WORKSPACE/scripts/test-installed-linkers.sh" "$RUNNER_TEMP/bald/bin"
+          # Without LLVM, a bitcode input (recognized by its magic) is an
+          # error that asks for libLTO.
+          printf 'BC\xc0\xde' >bitcode.o
+          if "$RUNNER_TEMP/bald/bin/bald-wasm" --no-entry bitcode.o -o out.wasm 2>lto.log; then
+            exit 1
+          fi
+          cat lto.log
+          grep -q "libLTO" lto.log
+
+  install-with-llvm:
+    # With an LLVM SDK, cargo install embeds the LTO helper that Wasm,
+    # Mach-O and PE LTO use, and ELF LTO loads LLVMgold.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: LLVM SDK and MinGW binutils
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang llvm-dev \
+            llvm-18-linker-tools binutils-mingw-w64-x86-64
+      - name: cargo install each linker
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/install-target
+        run: |
+          for package in bald bald-elf bald-macho bald-pe bald-wasm bald-lto-build; do
+            cargo install --locked --path "crates/$package" --root "$RUNNER_TEMP/bald" \
+              --profile ci-test 2>&1 | tee -a install.log
+          done
+          if grep -q "without an embedded LTO helper" install.log; then exit 1; fi
+      - name: Link and LTO with the installed linkers
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$GITHUB_WORKSPACE/scripts/test-installed-linkers.sh" "$RUNNER_TEMP/bald/bin" --lto
+
   macos:
     # The unsuffixed macos-15 GitHub runner is Apple silicon. Pinning the OS
     # keeps the Xcode/SDK baseline deliberate while still executing Bald's
