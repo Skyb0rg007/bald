@@ -9,7 +9,7 @@ use bald_fast_relink_plan::ForeignVerdict;
 use bald_fast_relink_probe::cached_foreign_relink;
 use bald_input_load::InputContext;
 use bald_macho_atoms::IcfMode;
-use bald_macho_core::{Arch, DylibUse, HeaderOptions, MachoOpts, OutputKind};
+use bald_macho_core::{Arch, HeaderOptions, MachoOpts, OutputKind};
 use bald_macho_driver_dylibs::{DylibRequest, parse as parse_dylibs};
 use bald_macho_driver_load::load;
 use bald_macho_link as macho_layout;
@@ -593,30 +593,14 @@ fn link_inner(
             }
         }
     }
-    // -needed_* and -reexport_* name inputs; a dylib is either by its path.
-    let named = |indices: &[usize]| -> Vec<&Path> {
-        (indices.iter())
-            .filter_map(|&index| paths.get(index).map(|path| path.as_path()))
-            .collect()
-    };
-    let (needed, mut reexported) = (
-        named(&macho_args.needed_inputs),
-        named(&macho_args.reexport_inputs),
-    );
-    let sub_reexports = bald_macho_driver_ld64::sub_reexports(
+    let dylib_uses = bald_macho_driver_ld64::dylib_uses(
+        diagnostics,
         macho_args,
-        dylib_paths.iter().map(|(path, ..)| path.as_path()),
+        output_kind(shared, macho_args.bundle),
+        &paths,
+        (dylib_paths.iter()).map(|(path, _, weak, _)| (path.as_path(), *weak)),
+        explicit_dylibs,
     )?;
-    reexported.extend(sub_reexports.iter().map(PathBuf::as_path));
-    // Those after the explicit ones are auto-linked.
-    let dylib_uses: Vec<DylibUse> = (dylib_paths.iter().enumerate())
-        .map(|(index, (path, _, weak, _))| DylibUse {
-            weak: *weak,
-            reexport: reexported.contains(&path.as_path()),
-            needed: needed.contains(&path.as_path()),
-            autolinked: index >= explicit_dylibs,
-        })
-        .collect();
     // The default pool keeps to the performance cores, which suits small
     // links: on all ten cores of an M4, ripgrep (414,000 relocations) loses
     // 8% and llvm-tblgen 14%, an efficiency core straggling on per-object

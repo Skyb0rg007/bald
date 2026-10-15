@@ -78,6 +78,7 @@ pub const LC_LOAD_DYLINKER: u32 = 0xe;
 /// and binds every symbol from it to zero, which is what lets a program test
 /// `if (&some_api)` for a framework that does not exist on older systems.
 pub const LC_LOAD_WEAK_DYLIB: u32 = 0x18 | LC_REQ_DYLD;
+pub const LC_LOAD_UPWARD_DYLIB: u32 = 0x23 | LC_REQ_DYLD;
 /// `-rpath`: a directory dyld searches when a dependency's install name
 /// starts with `@rpath`. Required by anything that ships its libraries beside
 /// itself, which on macOS is most of it.

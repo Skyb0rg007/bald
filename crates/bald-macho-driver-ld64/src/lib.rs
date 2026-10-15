@@ -4,7 +4,7 @@
 use anyhow::{Result, bail};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_macho::MachoArgs;
-use bald_macho_core::{Arch, OutputKind};
+use bald_macho_core::{Arch, DylibUse, OutputKind};
 use std::path::{Path, PathBuf};
 
 /// `-rpath`s, each once: dyld rejects an image that repeats one. lld drops
@@ -79,10 +79,57 @@ pub fn apply(
     })
 }
 
+/// How the output loads each dylib input (`dylibs`: path, weak), from the
+/// options naming inputs by their index in `paths`. Those past the
+/// `explicit` ones are auto-linked.
+pub fn dylib_uses<'p>(
+    diagnostics: &Diagnostics,
+    args: &MachoArgs,
+    kind: OutputKind,
+    paths: &[PathBuf],
+    dylibs: impl Iterator<Item = (&'p Path, bool)> + Clone,
+    explicit: usize,
+) -> Result<Vec<DylibUse>> {
+    // -needed_*, -reexport_* and -upward_* name inputs; a dylib is each by
+    // its path.
+    let named = |indices: &[usize]| -> Vec<&Path> {
+        (indices.iter())
+            .filter_map(|&index| paths.get(index).map(PathBuf::as_path))
+            .collect()
+    };
+    let (needed, mut reexported, upward) = (
+        named(&args.needed_inputs),
+        named(&args.reexport_inputs),
+        named(&args.upward_inputs),
+    );
+    let sub_reexports = sub_reexports(args, dylibs.clone().map(|(path, _)| path))?;
+    reexported.extend(sub_reexports.iter().map(PathBuf::as_path));
+    // ld64 makes an upward link (LC_LOAD_UPWARD_DYLIB) only from a dylib.
+    let dylib = matches!(kind, OutputKind::Dylib);
+    Ok((dylibs.enumerate())
+        .map(|(index, (path, weak))| {
+            let upward = upward.contains(&path);
+            if upward && !dylib {
+                diagnostics.warn(format_args!(
+                    "ignoring upward dylib option for {}",
+                    path.display()
+                ));
+            }
+            DylibUse {
+                weak,
+                reexport: reexported.contains(&path),
+                needed: needed.contains(&path),
+                upward: upward && dylib,
+                autolinked: index >= explicit,
+            }
+        })
+        .collect())
+}
+
 /// The dylib inputs `-sub_library` and `-sub_umbrella` re-export, as lld
 /// finds them: the file named `<name>` plus `.dylib` or `.tbd` (a library),
 /// or `<name>` or `<name>.tbd` (a framework).
-pub fn sub_reexports<'p>(
+fn sub_reexports<'p>(
     args: &MachoArgs,
     dylibs: impl Iterator<Item = &'p Path> + Clone,
 ) -> Result<Vec<PathBuf>> {

@@ -1638,10 +1638,12 @@ fn json_text_stubs_link() {
     }
 }
 
-/// `-upward_library`, `-upward-l` and `-upward_framework` name ordinary
-/// dependencies, not `-u` with a joined symbol.
+/// `-upward_library`, `-upward-l` and `-upward_framework` name dependencies
+/// (not `-u` with a joined symbol) that a dylib loads with
+/// LC_LOAD_UPWARD_DYLIB, as ld64 writes it. ld64 ignores them, warning,
+/// for any other output.
 #[test]
-fn upward_libraries_are_dependencies() {
+fn upward_libraries_are_upward_dependencies() {
     let Some((t, stub)) = stub_libsystem() else {
         return;
     };
@@ -1652,24 +1654,33 @@ fn upward_libraries_are_dependencies() {
         "int up1_fn(void), up2_fn(void);\nint main(void) { return up1_fn() + up2_fn(); }",
     );
     let lib_dir = t.path("");
-    let (path, output) = ld64_link(
-        &t,
-        "arm64",
-        "a.out",
-        &[&main, &stub],
-        &[
-            "-upward_library",
-            dylibs[0].to_str().unwrap(),
-            "-L",
-            lib_dir.to_str().unwrap(),
-            "-upward-lup2",
-        ],
-    );
+    let upward = [
+        "-upward_library",
+        dylibs[0].to_str().unwrap(),
+        "-L",
+        lib_dir.to_str().unwrap(),
+        "-upward-lup2",
+    ];
+    let (path, output) = ld64_link(&t, "arm64", "a.out", &[&main, &stub], &upward);
     assert_success(&output, "bald");
-    let headers = private_headers(&path);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("ignoring upward dylib option"), "{stderr}");
+    let image = std::fs::read(&path).unwrap();
+    let loads = command_strings(&image, 0xc);
     for name in ["/x/libup1.dylib", "/x/libup2.dylib"] {
-        assert!(headers.contains(name), "{name}: {headers}");
+        assert!(loads.iter().any(|load| load == name), "{name}: {loads:?}");
     }
+    let flags = [
+        &["-dylib", "-install_name", "/x/libmain.dylib"][..],
+        &upward,
+    ]
+    .concat();
+    let image = ld64_link_ok(&t, "arm64", "libmain.dylib", &[&main, &stub], &flags);
+    assert_eq!(
+        command_strings(&image, 0x8000_0023),
+        ["/x/libup1.dylib", "/x/libup2.dylib"]
+    );
+    assert_eq!(command_strings(&image, 0xc), ["/usr/lib/libSystem.B.dylib"]);
 }
 
 /// `_objc_msgSend$<selector>` calls on x86-64 get ld64.lld's 13-byte

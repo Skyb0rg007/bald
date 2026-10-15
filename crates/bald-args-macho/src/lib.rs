@@ -81,6 +81,8 @@ pub struct MachoArgs {
     /// Indices into the inputs of the `-needed_*` and `-reexport_*` ones.
     pub needed_inputs: Vec<usize>,
     pub reexport_inputs: Vec<usize>,
+    /// Indices into the inputs of the `-upward_*` ones.
+    pub upward_inputs: Vec<usize>,
     /// Indices into the inputs of the `-hidden-l` archives.
     pub hidden_inputs: Vec<usize>,
     /// `-bundle_loader`: the executable that loads the bundle, whose
@@ -202,6 +204,7 @@ impl Default for MachoArgs {
             dead_strip_dylibs: false,
             needed_inputs: Vec::new(),
             reexport_inputs: Vec::new(),
+            upward_inputs: Vec::new(),
             hidden_inputs: Vec::new(),
             bundle_loader: None,
             no_adhoc_codesign: false,

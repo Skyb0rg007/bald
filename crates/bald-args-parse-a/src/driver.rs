@@ -154,8 +154,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // re-exports: each an input like -l, -framework or a path, whose
         // index says which.
         // -hidden-l is -l for an archive whose globals become private
-        // externs. An -upward_* library is an ordinary dependency here:
-        // ld64.lld writes no LC_LOAD_UPWARD_DYLIB either.
+        // externs. An -upward_* dylib gets LC_LOAD_UPWARD_DYLIB.
         s if s.starts_with("-needed")
             || s.starts_with("-reexport")
             || s.starts_with("-hidden-l")
@@ -166,7 +165,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             } else if let Some(rest) = s.strip_prefix("-reexport") {
                 (Some(&mut state.macho.reexport_inputs), rest)
             } else if let Some(rest) = s.strip_prefix("-upward") {
-                (None, rest)
+                (Some(&mut state.macho.upward_inputs), rest)
             } else {
                 (Some(&mut state.macho.hidden_inputs), &s["-hidden".len()..])
             };

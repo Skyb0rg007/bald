@@ -11,8 +11,8 @@ use bald_macho_types::{
     ARM64_RELOC_BRANCH26, ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12,
     ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12,
     CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_X86_64_ALL, CPU_TYPE_ARM64, CPU_TYPE_X86_64, DylibCommand,
-    LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, X86_64_RELOC_BRANCH,
-    X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_TLV,
+    LC_LOAD_DYLIB, LC_LOAD_UPWARD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH,
+    X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_TLV,
 };
 
 const PAGEZERO_SIZE: u64 = 0x1_0000_0000;
@@ -208,6 +208,9 @@ pub struct DylibUse {
     /// `-reexport_library`, `-reexport-l`, `-reexport_framework`:
     /// LC_REEXPORT_DYLIB, so clients see its exports as the output's.
     pub reexport: bool,
+    /// `-upward_library`, `-upward-l`, `-upward_framework` in a dylib:
+    /// LC_LOAD_UPWARD_DYLIB, a dependency that may also depend on it.
+    pub upward: bool,
     /// `-needed_library`, `-needed-l`, `-needed_framework`: kept even when
     /// `-dead_strip_dylibs` finds nothing used from it.
     pub needed: bool,
@@ -835,7 +838,8 @@ pub fn check_i32(v: i64) -> Result<()> {
 }
 
 /// One LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB (the dependency may be missing at
-/// runtime, and dyld binds its symbols to zero) or LC_REEXPORT_DYLIB.
+/// runtime, and dyld binds its symbols to zero), LC_LOAD_UPWARD_DYLIB or
+/// LC_REEXPORT_DYLIB.
 pub fn put_load_dylib_kind(
     out: &mut [u8],
     off: &mut usize,
@@ -850,6 +854,8 @@ pub fn put_load_dylib_kind(
     let dc = DylibCommand {
         cmd: if dylib_use.reexport {
             LC_REEXPORT_DYLIB
+        } else if dylib_use.upward {
+            LC_LOAD_UPWARD_DYLIB
         } else if dylib_use.weak {
             LC_LOAD_WEAK_DYLIB
         } else {
