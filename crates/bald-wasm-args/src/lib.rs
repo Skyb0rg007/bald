@@ -581,7 +581,12 @@ pub fn parse(
     if opts.pic() {
         ensure!(
             !opts.relocatable,
-            "PIC output does not support partial links"
+            "{}",
+            if opts.pie {
+                "-r and -pie may not be used together"
+            } else {
+                "PIC output does not support partial links"
+            }
         );
         ensure!(
             opts.global_base.is_none_or(|base| base == 0) && matches!(opts.table_base, 0 | 1),
@@ -630,18 +635,54 @@ pub fn parse(
         opts.pic() || !(opts.import_table && opts.export_table),
         "--import-table and --export-table may not be used together"
     );
-    ensure!(
-        !opts.relocatable
-            || (!opts.gc
-                && !opts.compress_relocations
-                && !opts.shared_memory
-                && !opts.import_dynamic
-                && opts.global_base.is_none_or(|base| base == 0)
-                && !opts.export_table
-                && opts.entry.is_none()
-                && !opts.growable_table),
-        "relocatable output does not support GC, compression or final memory/table layout options"
-    );
+    if opts.relocatable {
+        // wasm-ld's diagnostics; it stops after the table ones.
+        let table = [
+            (
+                opts.export_table,
+                "--relocatable is incompatible with --export-table",
+            ),
+            (
+                opts.growable_table,
+                "--relocatable is incompatible with --growable-table",
+            ),
+        ];
+        let others = [
+            (
+                opts.entry.is_some(),
+                "entry point specified for relocatable output file",
+            ),
+            (opts.gc, "-r and --gc-sections may not be used together"),
+            (
+                opts.compress_relocations,
+                "-r -and --compress-relocations may not be used together",
+            ),
+            (
+                opts.shared_memory,
+                "-r and --shared-memory may not be used together",
+            ),
+            (
+                opts.global_base.is_some_and(|base| base != 0),
+                "-r and --global-base may not by used together",
+            ),
+            (
+                opts.import_dynamic,
+                "relocatable output does not support --unresolved-symbols=import-dynamic",
+            ),
+        ];
+        let errors = |checks: &[(bool, &str)]| {
+            (checks
+                .iter()
+                .filter(|(failed, _)| *failed)
+                .map(|(_, error)| *error))
+            .collect::<Vec<_>>()
+            .join("\n")
+        };
+        let errors = Some(errors(&table))
+            .filter(|errors| !errors.is_empty())
+            .unwrap_or_else(|| errors(&others));
+        ensure!(errors.is_empty(), "{errors}");
+    }
     ensure!(!opts.inputs.is_empty(), "no WebAssembly input files");
     let diagnostics = bald_args_diagnostics::Diagnostics::default();
     diagnostics.set_color(opts.color_diagnostics);

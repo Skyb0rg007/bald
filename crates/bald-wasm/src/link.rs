@@ -226,6 +226,19 @@ fn link_impl<'a>(
             None,
             None,
         )?;
+        // As in wasm-ld, a partial link holds --export to the same
+        // unresolved-symbol policy as a final link.
+        for name in roots.iter().filter(|name| opts.exports.contains(name)) {
+            let defined = defs
+                .get(name)
+                .is_some_and(|&(o, s)| !objects[o].symbols[s].undefined());
+            if defined || opts.ignore_undefined || opts.import_dynamic {
+                continue;
+            }
+            let message = format!("symbol exported via --export not found: {name}");
+            anyhow::ensure!(opts.warn_unresolved, "{message}");
+            diagnostics.warn(format_args!("{message}"));
+        }
         timer.phase("wasm-partial-prepare");
         let result = partial::link(opts, &objects, &active, &defs, &roots);
         timer.phase("wasm-partial-link");

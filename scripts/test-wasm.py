@@ -2059,7 +2059,9 @@ helper:
         for option in ['--gc-sections', '--shared-memory', '--global-base=1024', '--export-table', '--growable-table']:
             result = run(BINARY, '-r', option, obj, '-o', out, ok=False)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn('relocatable output', result.stderr)
+            # The diagnostics are wasm-ld's (see
+            # test_relocatable_option_diagnostics_match_wasm_ld).
+            self.assertTrue(re.search(r'^\S+: (-r|--relocatable) ', result.stderr), result.stderr)
             self.assertEqual(out.read_bytes(), b'previous output')
 
     def test_partial_ignores_final_memory_layout_options(self):
@@ -3097,6 +3099,33 @@ helper:
                 for inputs in [[obj,reader],[self.partial([obj],linker=BINARY),reader]]:
                     out=self.link(inputs,'--export=distance','--export=follow',linker=linker)
                     self.assertEqual(self.execute(out,'[String(e.distance()),e.follow()]'),['-4',5],(linker,wide))
+
+    def test_relocatable_option_diagnostics_match_wasm_ld(self):
+        obj=self.obj('partial_options','int result(void){return 42;}')
+        for flags,message in [
+            (['--entry=result'],'entry point specified for relocatable output file'),
+            (['--gc-sections'],'-r and --gc-sections may not be used together'),
+            (['--compress-relocations','--strip-debug'],'-r -and --compress-relocations may not be used together'),
+            (['--shared-memory'],'-r and --shared-memory may not be used together'),
+            (['--global-base=1024'],'-r and --global-base may not by used together'),
+            (['-pie'],'-r and -pie may not be used together'),
+            (['--export-table','--entry=result'],'--relocatable is incompatible with --export-table'),
+            (['--growable-table'],'--relocatable is incompatible with --growable-table'),
+            (['--export=missing'],'symbol exported via --export not found: missing'),
+        ]:
+            for linker in [BINARY,LLD]:
+                result=run(linker,'-r',*flags,obj,'-o',self.dir/'partial.o',ok=False)
+                self.assertNotEqual(result.returncode,0,(linker,flags))
+                self.assertIn(message,result.stderr,(linker,flags))
+                # Only the table diagnostics are reported when they apply.
+                if '--export-table' in flags:
+                    self.assertNotIn('entry point',result.stderr,linker)
+        # Like a final link, a partial one leaves a missing export to the
+        # unresolved-symbol policy.
+        for linker in [BINARY,LLD]:
+            run(linker,'-r','--export=missing','--allow-undefined',obj,'-o',self.dir/'partial.o')
+            result=run(linker,'-r','--export=missing','--warn-unresolved-symbols',obj,'-o',self.dir/'partial.o')
+            self.assertIn('warning: symbol exported via --export not found: missing',result.stderr,linker)
 
     def test_keep_synthesized_metadata_when_stripping(self):
         obj=self.obj('metadata', 'int result(void){return 42;}')

@@ -147,7 +147,11 @@ target/release/bald-wasm --no-entry --export=answer combined.o third.o -o app.wa
 
 The linking symbol table is kept even with `--strip-all`. Garbage collection,
 relocation compression and final memory/table layout options are rejected;
-apply them at the final link. Undefined references stay undefined rather than
+apply them at the final link; the errors are wasm-ld's. As there, `--export`
+of a name no input defines is an error unless the unresolved-symbol policy
+ignores or warns about it. Unlike wasm-ld, which rejects `-r` with
+`--undefined`, Bald extracts the archive members `-u` names, as GNU ld does.
+Undefined references stay undefined rather than
 becoming imports. Compatible data merges, but COMDAT inputs remain
 independently discardable.
 
