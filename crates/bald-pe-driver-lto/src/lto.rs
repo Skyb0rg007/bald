@@ -479,9 +479,22 @@ fn summary_object(
     out.extend_from_slice(directives);
     let symoff = u32::try_from(out.len())?;
     out[8..12].copy_from_slice(&symoff.to_le_bytes());
-    out[12..16].copy_from_slice(&u32::try_from(symbols.len())?.to_le_bytes());
+    // An i386 view stays in the link (for its directives) once compiled: an
+    // absolute @feat.00 with bit 0 marks it, which has no code, as
+    // /SAFESEH-compatible, as LLVM marks the object it generates.
+    let feature = (machine == bald_coff_types::IMAGE_FILE_MACHINE_I386).then_some((
+        &b"@feat.00"[..],
+        -1i16,
+        1u32,
+        3u8,
+    ));
+    let symbols = symbols
+        .iter()
+        .map(|&(name, section, value)| (name, section, value, IMAGE_SYM_CLASS_EXTERNAL))
+        .chain(feature);
+    let mut count = 0u32;
     let mut strings = vec![0; 4];
-    for (name, section, value) in symbols {
+    for (name, section, value, class) in symbols {
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&u32::try_from(strings.len())?.to_le_bytes());
         strings.extend_from_slice(name);
@@ -489,8 +502,10 @@ fn summary_object(
         out.extend_from_slice(&value.to_le_bytes());
         out.extend_from_slice(&section.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&[IMAGE_SYM_CLASS_EXTERNAL, 0]);
+        out.extend_from_slice(&[class, 0]);
+        count += 1;
     }
+    out[12..16].copy_from_slice(&count.to_le_bytes());
     let len = u32::try_from(strings.len())?;
     strings[..4].copy_from_slice(&len.to_le_bytes());
     out.extend_from_slice(&strings);

@@ -810,3 +810,43 @@ fn mingw_links_take_ld_lld_lto_options() {
     );
     assert!(error.contains("bald-nonexistent-backend-option"), "{error}");
 }
+
+/// lld-link's i386 default `/SAFESEH` holds for LTO links: the generated
+/// object carries LLVM's @feat.00, and the compiled bitcode's directive
+/// view, which stays in the link, marks itself compatible too. Every i386
+/// link with bitcode failed "is not compatible with SEH".
+#[test]
+fn i386_lto_links_keep_safeseh() {
+    let Some(library) = library() else {
+        return;
+    };
+    let t = P::new();
+    let bitcode = t.cc_flags(
+        "i686-pc-windows-msvc",
+        "code.c",
+        "__declspec(noinline) int value(int x){ return x + 1; }\nint entry(void){ return value(41); }\n",
+        &["-flto", "-O2"],
+    );
+    let native = t.cc_target(
+        "i686-pc-windows-msvc",
+        "native.c",
+        "int helper(void){ return 1; }\n",
+    );
+    for inputs in [&[&bitcode][..], &[&bitcode, &native]] {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
+        c.args([
+            "--no-fork",
+            "/entry:entry",
+            "/nodefaultlib",
+            "/subsystem:console",
+        ])
+        .arg("--lto-library")
+        .arg(&library)
+        .arg("/machine:x86")
+        .arg(format!("/out:{}", t.path("app.exe").display()))
+        .args(inputs)
+        .env("BALD_CACHE", "0");
+        run(&mut c);
+        assert_runs_42(&t.path("app.exe"));
+    }
+}
