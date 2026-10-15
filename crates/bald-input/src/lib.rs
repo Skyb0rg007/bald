@@ -868,8 +868,15 @@ fn expand_path<'link>(
     if depth > 8 {
         bail!("{path}: linker scripts nested too deeply");
     }
-    let (data, time) =
-        mmap_input_meta_mode(context.input, Path::new(path), context.prefer_known_len)?;
+    // A command-line input (not a -l search, which GNU ld exempts) must not
+    // be the output; a script's are checked by the name it gives them.
+    let named = depth == 0 && dso_name.is_none();
+    let (data, time) = mmap_input_meta_mode(
+        context.input,
+        Path::new(path),
+        context.prefer_known_len,
+        named,
+    )?;
     match detect_kind(data) {
         Kind::Object | Kind::Bitcode if lazy => {
             lazy_object(context.input.storage(), path, data, rank)

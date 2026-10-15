@@ -596,8 +596,9 @@ fn symbolic_link_outputs_keep_their_name() {
 
 /// An input that is the output file itself is refused, as GNU ld refuses it
 /// ("input file 'a.o' is the same as output file"): named directly, through
-/// an output that is a symbolic link to it, from a linker script, or in a
-/// relocatable link. bald overwrote the input with the output. Like GNU ld,
+/// an output that is a symbolic link to it, through an input's own symbolic
+/// link of any name, from a linker script, or in a relocatable link (checked
+/// against ld.bfd 2.42). bald overwrote the input with the output. Like GNU ld,
 /// a hard link to an input and a `-l` search are not checked: the output
 /// replaces the name, and the input keeps its bytes.
 #[test]
@@ -635,6 +636,30 @@ fn inputs_that_are_the_output_file_are_refused() {
         );
         assert_eq!(std::fs::read(&object).unwrap(), original, "{args:?}");
     }
+    // Through an input's own symbolic link of another name, which bald
+    // skipped by its name; ld.bfd compares real paths.
+    std::os::unix::fs::symlink("start.o", t.path("alias")).unwrap();
+    std::fs::create_dir(t.path("sub")).unwrap();
+    std::os::unix::fs::symlink("..", t.path("sub/up")).unwrap();
+    std::fs::write(t.path("alias.ld"), "GROUP(alias)\n").unwrap();
+    for (args, name) in [
+        (&["alias", "-o", "start.o"][..], "alias"),
+        (&["-r", "sub/up/alias", "-o", "start.o"], "sub/up/alias"),
+        (
+            &["copy.o", "--just-symbols=alias", "-o", "start.o"],
+            "alias",
+        ),
+        (&["-T", "alias.ld", "-o", "start.o"], "alias"),
+    ] {
+        let output = bald(&dir, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            stderr.contains(&format!("input file '{name}' is the same as output file")),
+            "{args:?}: {stderr}"
+        );
+        assert_eq!(std::fs::read(&object).unwrap(), original, "{args:?}");
+    }
     std::fs::hard_link(&object, t.path("peer.o")).unwrap();
     assert_success(&bald(&dir, &["start.o", "-o", "peer.o"]));
     assert_eq!(std::fs::read(&object).unwrap(), original);
@@ -648,6 +673,20 @@ fn inputs_that_are_the_output_file_are_refused() {
         &dir,
         &["-u", "_start", "-L.", "-lstart", "-o", "libstart.a"],
     ));
+    // An archive through a symbolic link.
+    output_ok(
+        Command::new("ar")
+            .current_dir(&dir)
+            .args(["rcs", "libpeer.a", "copy.o"]),
+        "ar",
+    );
+    std::os::unix::fs::symlink("libpeer.a", t.path("archive")).unwrap();
+    let output = bald(&dir, &["-u", "_start", "archive", "-o", "libpeer.a"]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("input file 'archive' is the same as output file")
+    );
 }
 
 #[test]

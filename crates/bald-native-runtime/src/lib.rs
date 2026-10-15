@@ -72,10 +72,17 @@ fn input_named_as_output(
             bald_args_common::InputKind::File(path) => Some(path.as_ref()),
             _ => None,
         });
-    let mut files = files.chain(parsed.elf.linking.just_symbols.iter().map(String::as_str));
-    files
-        .find(|name| output.is(&bald_chroot::resolve(root, std::path::Path::new(name))))
-        .map(str::to_owned)
+    let resolve = |name| bald_chroot::resolve(root, std::path::Path::new(name));
+    // An input through a symbolic link of another name is caught as the ELF
+    // link opens it (`bald_input_load`), without a lookup of every input
+    // here; --just-symbols names few.
+    let mut files = files
+        .filter(|&name| output.is_named_like(&resolve(name)))
+        .chain(
+            (parsed.elf.linking.just_symbols.iter().map(String::as_str))
+                .filter(|&name| output.is(&resolve(name))),
+        );
+    files.next().map(str::to_owned)
 }
 
 fn run(

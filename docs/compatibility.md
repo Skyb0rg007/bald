@@ -249,7 +249,11 @@ their own sections below.
 - An input named by path (on the command line, in a linker script, or by
   `--just-symbols`) that is the existing output file, directly or through
   a symbolic link, is refused as GNU ld refuses it ("input file 'a.o' is
-  the same as output file"), in every driver and for `-r` too. As in GNU
+  the same as output file"), in every driver and for `-r` too. A
+  command-line input's own symbolic link of another name is caught in ELF
+  links, by comparing the opened file's device and inode with the output's
+  (no extra path lookups); other formats compare inputs named like the
+  output. As in GNU
   ld, a `-l` search and a hard link to an input are not checked: the
   output replaces the name and leaves the input's bytes alone.
 

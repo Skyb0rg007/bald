@@ -56,7 +56,7 @@ pub struct InputContext<'a> {
     sysroot: Option<PathBuf>,
     /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
     chroot: Option<PathBuf>,
-    /// The existing output file, which no script may name as an input.
+    /// The existing output file, which no input named by path may be.
     output: Option<bald_special_output::OutputFile>,
     cleanup_pool: Mutex<Option<&'a rayon::ThreadPool>>,
     // Both tables are touched once per mapped input by every loading worker;
@@ -441,7 +441,7 @@ pub fn mmap_input_meta<'link>(
     context: &InputContext<'link>,
     path: &Path,
 ) -> Result<(&'link [u8], NoteTime)> {
-    mmap_input_meta_mode(context, path, false)
+    mmap_input_meta_impl(context, path, false, None, false)
 }
 
 /// Like `mmap_input_meta`, with an expected size (a thin archive member's
@@ -452,15 +452,18 @@ pub fn mmap_input_meta_hinted<'link>(
     path: &Path,
     size_hint: usize,
 ) -> Result<(&'link [u8], NoteTime)> {
-    mmap_input_meta_impl(context, path, false, Some(size_hint))
+    mmap_input_meta_impl(context, path, false, Some(size_hint), false)
 }
 
+/// `named`: the command line names `path`, which must not be the existing
+/// output file (see `bald_special_output::OutputFile`).
 pub fn mmap_input_meta_mode<'link>(
     context: &InputContext<'link>,
     path: &Path,
     prefer_known_len: bool,
+    named: bool,
 ) -> Result<(&'link [u8], NoteTime)> {
-    mmap_input_meta_impl(context, path, prefer_known_len, None)
+    mmap_input_meta_impl(context, path, prefer_known_len, None, named)
 }
 
 fn mmap_input_meta_impl<'link>(
@@ -468,6 +471,7 @@ fn mmap_input_meta_impl<'link>(
     path: &Path,
     prefer_known_len: bool,
     size_hint: Option<usize>,
+    named: bool,
 ) -> Result<(&'link [u8], NoteTime)> {
     let path = &*remapped(context, path);
     let file = File::open(context.resolve(path))
@@ -479,6 +483,13 @@ fn mmap_input_meta_impl<'link>(
     let meta = (context.cache_recorder().is_enabled() || prefer_known_len)
         .then(|| file.metadata().ok())
         .flatten();
+    if let Some(output) = context.output.as_ref().filter(|_| named)
+        && output.is_opened(&context.resolve(path), &file, meta.as_ref())
+    {
+        return Err(bald_special_output::OutputFile::error(
+            &path.to_string_lossy(),
+        ));
+    }
     let (time, racy) = match meta.as_ref() {
         Some(metadata) if context.cache_recorder().is_enabled() => {
             (note_time(metadata), changed_recently(metadata))
