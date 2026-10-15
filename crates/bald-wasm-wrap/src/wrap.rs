@@ -23,6 +23,55 @@ pub fn needed(
     }
 }
 
+/// What [`needed`] does for a frontier kept incrementally: each decided
+/// wrap's `__real_` name stands for the wrapped name, and its `__wrap_`
+/// name is needed from the decision on.
+#[derive(Default)]
+pub struct RealNames(hashbrown::HashMap<usize, usize>, usize);
+
+impl RealNames {
+    /// The name a reference to `id` needs.
+    pub fn map(&self, id: usize) -> usize {
+        self.0.get(&id).copied().unwrap_or(id)
+    }
+
+    /// Map the `__real_` names in `needed`, for references added to it
+    /// without [`Self::map`].
+    pub fn apply(&self, needed: &mut HashSet<usize>) {
+        for (real, &original) in &self.0 {
+            if needed.remove(real) {
+                needed.insert(original);
+            }
+        }
+    }
+
+    /// Record the wraps decided since the last call, taking their `__real_`
+    /// names out of `needed` and adding the names they need instead, where
+    /// `unresolved`; returns the names added.
+    pub fn decide(
+        &mut self,
+        wrapped: &[String],
+        names: &mut crate::names::Names<'_>,
+        needed: &mut HashSet<usize>,
+        unresolved: impl Fn(usize, &crate::names::Names<'_>) -> bool,
+    ) -> Vec<usize> {
+        let mut added = Vec::new();
+        for name in &wrapped[std::mem::replace(&mut self.1, wrapped.len())..] {
+            let real = names.intern(&format!("__real_{name}"));
+            let original = names.intern(name);
+            self.0.insert(real, original);
+            let wrapper = names.intern(&format!("__wrap_{name}"));
+            let original = needed.remove(&real).then_some(original);
+            for id in original.into_iter().chain([wrapper]) {
+                if unresolved(id, names) && needed.insert(id) {
+                    added.push(id);
+                }
+            }
+        }
+        added
+    }
+}
+
 /// wasm-ld takes each --wrap in turn once the inputs are loaded, and wraps a
 /// name only if its symbol table then holds it; the members that wrapping
 /// extracts can add names for the next --wrap only.
@@ -195,4 +244,39 @@ pub fn apply<'a>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RealNames, needed};
+    use hashbrown::HashSet;
+
+    #[test]
+    fn real_names_match_the_full_mapping() {
+        // An incrementally kept frontier, with each wrap mapped when it is
+        // decided, holds what the full mapping gives the same references.
+        let mut names = crate::names::Names::default();
+        let ids: Vec<usize> = ["a", "__real_a", "b", "__real_b", "__wrap_b", "c"]
+            .iter()
+            .map(|n| names.intern(n))
+            .collect();
+        let (real_a, real_b, wrap_b) = (ids[1], ids[3], ids[4]);
+        let mut real_names = RealNames::default();
+        // __real_a and __real_b are referenced before any wrap is decided;
+        // b's wrapper is already defined.
+        let mut kept: HashSet<usize> = [real_a, real_b, ids[5]].into();
+        let mut wrapped = vec!["a".to_owned()];
+        let unresolved = |id: usize, _: &crate::names::Names<'_>| id != wrap_b;
+        let added = real_names.decide(&wrapped, &mut names, &mut kept, unresolved);
+        assert_eq!(added, [ids[0], names.find("__wrap_a").unwrap()]);
+        wrapped.push("b".to_owned());
+        let added = real_names.decide(&wrapped, &mut names, &mut kept, unresolved);
+        assert_eq!(added, [ids[2]]);
+        // A later reference to __real_a needs a.
+        assert_eq!(real_names.map(real_a), ids[0]);
+        let mut full: HashSet<usize> = [real_a, real_b, ids[5]].into();
+        needed(&wrapped, &mut names, &mut full);
+        full.remove(&wrap_b);
+        assert_eq!(kept, full);
+    }
 }

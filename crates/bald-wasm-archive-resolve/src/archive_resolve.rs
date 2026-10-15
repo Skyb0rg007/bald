@@ -140,20 +140,18 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     // Whether a name was defined twice, so that its winner can depend on order.
     let mut duplicate_definitions = false;
     let mut referenced = Vec::new();
-    // Before code generation, unwrapped definitions only accumulate until closure.
-    // Preserve the unresolved frontier instead of rebuilding it from every
-    // historical reference after each single-member archive extraction. LTO
-    // retirement and wrapping keep their full recomputation policy.
-    let mut incremental_needed = opts.wrap.is_empty();
-    let mut needed = HashSet::new();
+    // Before code generation, definitions only accumulate until closure. Keep
+    // the unresolved frontier instead of rebuilding it from every historical
+    // reference after each member, mapping each wrap's names when it is
+    // decided. LTO retirement keeps its full recomputation policy.
+    let mut incremental_needed = true;
+    let mut real_names = wrap::RealNames::default();
+    let mut needed: HashSet<_> = opts.undefined.iter().map(|n| names.intern(n)).collect();
+    needed.extend(optional_roots.iter().copied());
     let mut queue = bald_archive_providers::IdProviderQueue::default();
     let mut referenced_cursor = 0;
     let mut roots_cursor = 0;
     let mut runtime = bald_wasm_archive_lto::Runtime::default();
-    if incremental_needed {
-        needed.extend(opts.undefined.iter().map(|n| names.intern(n)));
-        needed.extend(optional_roots.iter().copied());
-    }
     // Native, unwrapped extraction only accumulates references/definitions.
     // Parse a bounded batch from its current frontier on the existing pool,
     // but keep selection, diagnostics and reports in their serial order.
@@ -275,6 +273,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     .collect();
                 roots_cursor = roots.len();
                 for &id in referenced[referenced_cursor..].iter().chain(&fresh) {
+                    let id = real_names.map(id);
                     if unresolved(id, &names) && needed.insert(id) {
                         queue.push(&extraction, id);
                     }
@@ -294,14 +293,17 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 }
                 needed.extend(runtime.needed.iter().copied());
                 lto.extend_needed(&mut names, &mut needed, !incremental_needed)?;
-                if !incremental_needed {
+                if incremental_needed {
+                    real_names.apply(&mut needed);
+                } else {
                     wrap::needed(&wraps.wrapped, &mut names, &mut needed);
-                    // Selected bitcode can define what wrapping references,
-                    // as it can any other name above; another member must
-                    // not be selected for it.
-                    needed.retain(|&n| !lto.has_extraction_definition(n));
                 }
-                needed.retain(|&n| unresolved(n, &names));
+                // Selected bitcode can define what wrapping references, as it
+                // can any other name above; no member is selected for it.
+                let wrapping = !wraps.wrapped.is_empty();
+                needed.retain(|&n| {
+                    unresolved(n, &names) && !(wrapping && lto.has_extraction_definition(n))
+                });
                 queue.rebuild(&extraction, &needed);
             }
             // Empty stub tables cannot activate dependencies. Do not rescan the
@@ -429,6 +431,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     || shared_definitions.contains_key(name)
                     || wrap::in_objects(&objects, &active, name)
             }) {
+                for id in real_names.decide(&wraps.wrapped, &mut names, &mut needed, unresolved) {
+                    queue.push(&extraction, id);
+                }
             } else if lto.dirty {
                 use bald_wasm_archive_lto::{Action, Round};
                 let (first_met, order) = first_met(Sources {
