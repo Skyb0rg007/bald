@@ -3011,6 +3011,22 @@ helper:
             self.assertNotEqual(result.returncode,0,linker)
             self.assertEqual(result.stderr.count('required.o'),1,(linker,result.stderr))
 
+    def test_multimemory_feature_marking(self):
+        # -mcpu=bleeding-edge marks +multimemory on objects with one memory;
+        # wasm-ld links them, and keeps the marking in the output.
+        obj=self.obj('multimemory','int result(void){return 42;}','-mmultimemory')
+        for linker in [BINARY,LLD]:
+            out=self.link([obj],'--export=result',linker=linker)
+            self.assertEqual(self.execute(out,'e.result()'),42,linker)
+            self.assertIn(b'+\x0bmultimemory',out.read_bytes(),linker)
+        # A second memory is still refused.
+        imports=section(2,uleb(2)+b''.join(blob(b'env')+blob(name)+b'\x02\x00\x01' for name in [b'm0',b'm1']))
+        two=self.dir/'two-memories.o'
+        two.write_bytes(b'\0asm\1\0\0\0'+imports+section(0,blob(b'linking')+b'\2'))
+        result=run(BINARY,'--no-entry',two,'-o',self.dir/'two.wasm',ok=False)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('multiple input memories are unsupported',result.stderr)
+
     def test_keep_synthesized_metadata_when_stripping(self):
         obj=self.obj('metadata', 'int result(void){return 42;}')
         for linker in [BINARY,LLD]:

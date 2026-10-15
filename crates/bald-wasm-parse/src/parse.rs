@@ -133,11 +133,11 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                 matches!(prefix, b'+' | b'-'),
                                 "unknown feature policy prefix"
                             );
+                            // As in wasm-ld, a feature only marks what the
+                            // compiler may use: `+multimemory` objects
+                            // (`-mcpu=bleeding-edge`) still have one memory,
+                            // and a second one is refused where it is read.
                             let feature = s.name()?;
-                            ensure!(
-                                prefix != b'+' || feature != "multimemory",
-                                "unsupported WebAssembly feature: {feature}"
-                            );
                             if feature == "memory64" && prefix == b'+' {
                                 o.memory64 = true;
                             }
