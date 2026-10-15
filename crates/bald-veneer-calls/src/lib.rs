@@ -2,6 +2,7 @@
 //! may serve: each one's site and target, found again in another layout.
 
 use bald_elf_arm::branch::thunk_target;
+use bald_elf_arm::{R_ARM_CALL, R_ARM_JUMP24, R_ARM_PLT32};
 use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
 use bald_input_types::{FileRef, GlobalId, SymbolId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -267,12 +268,17 @@ pub fn file_calls(
                     else {
                         continue;
                     };
+                    let wide = matches!(rela.rtype(), R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32);
                     calls(Call {
                         index: 0,
                         out_sec,
                         site,
                         target,
-                        origin: Origin::UNKNOWN,
+                        origin: if wide {
+                            Origin::UNKNOWN_WIDE
+                        } else {
+                            Origin::UNKNOWN
+                        },
                     });
                 }
             }

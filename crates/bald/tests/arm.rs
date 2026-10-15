@@ -2175,3 +2175,54 @@ fn thunks_open_at_boundaries_off_a_word() {
         "{err}"
     );
 }
+
+/// An ARM-state `bl` reaches ±32 MiB, twice as far as a Thumb one: bald
+/// planned every branch by the Thumb reach and sent a `bl` just under 32
+/// MiB through a thunk where GNU ld and lld branch directly. At the edge
+/// (32 MiB + 4 ahead) the call is still direct; 4 bytes more needs a thunk.
+#[test]
+fn arm_state_calls_reach_thirty_two_megabytes() {
+    let Some(t) = setup() else {
+        return;
+    };
+    for (name, gap, direct) in [("edge", 0x1ff_fff8, true), ("beyond", 0x200_0000, false)] {
+        t.write(
+            &format!("{name}.s"),
+            &format!(
+                ".syntax unified\n.arm\n\
+                 .section .text.start,\"ax\"\n.globl _start\n.type _start,%function\n\
+                 _start:\n bl plain\n mov r7, #1\n svc 0\n\
+                 .section .text.plain,\"ax\"\n.globl plain\n.type plain,%function\n\
+                 plain:\n push {{lr}}\n bl far\n pop {{pc}}\n\
+                 .section .text.big,\"ax\"\n.space {gap:#x}\n\
+                 .section .text.c,\"ax\"\n.globl far\n.type far,%function\n\
+                 far:\n mov r0, #42\n bx lr\n"
+            ),
+        );
+        t.tool("as", &[&format!("{name}.s"), "-o", &format!("{name}.o")]);
+        t.write(
+            "big.ld",
+            "SECTIONS { .text 0x10000 : { *(.text.start) *(.text.plain) *(.text.big) \
+             *(.text.c) } }\n",
+        );
+        t.bald_ok(&[
+            "--no-fork",
+            "-T",
+            "big.ld",
+            "-o",
+            name,
+            &format!("{name}.o"),
+        ]);
+        assert_eq!(t.run(name, &[]).1, Some(42), "{name}");
+        let plain = t.symbol(name, "plain").unwrap();
+        let far = t.symbol(name, "far").unwrap();
+        let word = text_word(&t, name, plain + 4);
+        let to = (plain + 4 + 8).wrapping_add_signed(i64::from(((word << 8) as i32) >> 6));
+        assert_eq!(
+            to == far,
+            direct,
+            "{name}: bl at {:#x} goes to {to:#x}",
+            plain + 4
+        );
+    }
+}

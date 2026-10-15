@@ -2156,7 +2156,9 @@ including for `-r` and `--emit-relocs`.
   and `TLS_LE32` in shared libraries. `R_ARM_TLS_DESCSEQ`-style relaxation
   hints and pre-EABI relocations are refused.
 - **Interworking.** Calls become BL or BLX to match the target state. State-
-  changing B/B.W and branches beyond ±16 MiB go through 16-byte thunks (Thumb
+  changing B/B.W and branches beyond their reach (±16 MiB for Thumb, ±32 MiB
+  for ARM-state BL/BLX/B, checked exactly as in GNU ld and lld) go through
+  16-byte thunks (Thumb
   and ARM entries) in islands planned like aarch64's. An M-profile core
   (Cortex-M) has no ARM state, so its thunks are lld's Thumb-only ones:
   `movw`/`movt`/`bx ip` for ARMv7-M and ARMv8-M, and the `push`/`ldr`/`pop

@@ -384,7 +384,7 @@ pub fn plan(
                 outputs: Vec::new(),
             };
             file_calls(files, layout, file_idx, |mut call| {
-                walk.out_of_range |= !in_range(call.site, call.target, range);
+                walk.out_of_range |= !call.in_reach(range);
                 if call.target.abs_diff(call.site) >= near_limit {
                     call.index = walk.count as u32;
                     walk.exact &= call.origin.known();
@@ -677,7 +677,7 @@ fn walk_parts(
                 file_calls(files, layout, file_idx, |call| {
                     let index = next;
                     next += 1;
-                    if failure.is_some() || in_range(call.site, call.target, range) {
+                    if failure.is_some() || call.in_reach(range) {
                         return;
                     }
                     let Some(&planned) = plan.routes[..end].get(index) else {
@@ -803,7 +803,7 @@ fn far_parts(
                         target,
                         ..*planned_call
                     };
-                    if in_range(call.site, call.target, range) {
+                    if call.in_reach(range) {
                         continue;
                     }
                     let planned = plan.routes[call.index as usize];
