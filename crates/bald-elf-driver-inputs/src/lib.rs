@@ -8,19 +8,28 @@ use bald_resolve_types as resolve;
 pub fn load_just_symbols(
     input_context: &InputContext<'_>,
     paths: &[String],
-) -> Result<Vec<(Vec<u8>, u64)>> {
+) -> Result<Vec<(Vec<u8>, u64, bool)>> {
     use std::path::Path;
     let mut out = Vec::new();
     for path in paths {
         let p = Path::new(path);
         let data =
             mmap_input(input_context, p).with_context(|| format!("--just-symbols {path}"))?;
+        // ELF32 and big-endian files are read as the 64-bit little-endian
+        // form every other input is turned into.
+        let data = if bald_input_elf32::needs_transcoding(data) {
+            bald_input_elf32::transcode(input_context.storage(), path, data)
+                .with_context(|| format!("--just-symbols {path}"))?
+        } else {
+            data
+        };
         out.extend(parse_just_symbols(path, data)?);
     }
     Ok(out)
 }
 
-fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<(Vec<u8>, u64)>> {
+/// Each global's name, value, and whether it is absolute (`SHN_ABS`).
+fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<(Vec<u8>, u64, bool)>> {
     use bald_elf_abi::{Ehdr, Shdr, Sym};
     use bald_elf_types::{
         ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHT_DYNSYM, SHT_SYMTAB, STB_LOCAL,
@@ -85,7 +94,7 @@ fn parse_just_symbols(path: &str, data: &[u8]) -> Result<Vec<(Vec<u8>, u64)>> {
             .position(|&byte| byte == 0)
             .with_context(|| format!("--just-symbols {path}: unterminated symbol name"))?;
         if end != 0 {
-            out.push((tail[..end].to_vec(), symbol.st_value));
+            out.push((tail[..end].to_vec(), symbol.st_value, symbol.is_abs()));
         }
     }
     Ok(out)
@@ -478,7 +487,7 @@ mod just_symbols_tests {
     fn preserves_non_utf8_symbol_names() {
         assert_eq!(
             parse_just_symbols("symbols", &symbols_elf()).unwrap(),
-            [(b"_\xff".to_vec(), 42)]
+            [(b"_\xff".to_vec(), 42, true)]
         );
     }
 

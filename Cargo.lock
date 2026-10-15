@@ -997,6 +997,7 @@ dependencies = [
  "bald-elf-types",
  "bald-input",
  "bald-input-cache-state",
+ "bald-input-elf32",
  "bald-input-load",
  "bald-input-types",
  "bald-output-io",

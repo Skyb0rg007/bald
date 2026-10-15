@@ -376,6 +376,84 @@ fn just_symbols_borrows_another_programs_addresses() {
     );
 }
 
+/// GNU ld reads a `--just-symbols` name as a strong definition: it replaces
+/// a weak or common one, and an absolute one beside an object's strong
+/// definition of another value is a multiple definition (an equal absolute
+/// value is not). A symbol of a section in the file leaves the object's
+/// definition in place. Run as ld.lld, the object's definition always wins.
+/// The file may be ELF32 or big-endian.
+#[test]
+fn just_symbols_collide_with_the_links_definitions_as_in_gnu_ld() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let start = t.obj("s.s", ".globl _start\n_start: ret\n", &[]);
+    let abs5 = t.obj("abs5.s", ".globl x\n.set x, 5\n", &[]);
+    let data = t.obj("data.s", ".data\n.long 0\n.globl x\nx: .long 2\n", &[]);
+    let strong = t.obj("strong.s", ".data\n.globl x\nx: .long 1\n", &[]);
+    let weak = t.obj("weak.s", ".data\n.weak x\nx: .long 1\n", &[]);
+    let common = t.obj("common.s", ".comm x,4\n", &[]);
+    let reader = t.obj("reader.s", ".data\n.quad x\n", &[]);
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    let link = |object: &Path, symbols: &Path, as_lld: bool| {
+        let out = t.path("out");
+        let linker = if as_lld {
+            lld.clone()
+        } else {
+            env!("CARGO_BIN_EXE_bald").into()
+        };
+        let output = Command::new(linker)
+            .arg("-o")
+            .arg(&out)
+            .arg(&start)
+            .arg(object)
+            .arg("-R")
+            .arg(symbols)
+            .output()
+            .unwrap();
+        (output, out)
+    };
+    let (out, _) = link(&strong, &abs5, false);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("duplicate symbol: x"),
+        "{stderr}"
+    );
+    let (out, exe) = link(&strong, &abs5, true);
+    assert_success(&out);
+    assert!(symbol_value(&exe, "x").unwrap() > 0x1000);
+    for (object, symbols, value) in [
+        (&weak, &abs5, Some(5)),
+        (&common, &abs5, Some(5)),
+        (&abs5, &abs5, Some(5)),
+        (&weak, &data, Some(4)),
+        (&strong, &data, None),
+    ] {
+        let (out, exe) = link(object, symbols, false);
+        assert_success(&out);
+        let x = symbol_value(&exe, "x").unwrap();
+        match value {
+            Some(value) => assert_eq!(x, value, "{object:?} -R {symbols:?}"),
+            None => assert!(x > 0x1000, "{object:?} -R {symbols:?}: {x:#x}"),
+        }
+    }
+    // A big-endian ELF32 file's symbols are read as well.
+    let be_src = write_file(&t, "be.s", ".globl x\n.set x, 0x1234\n");
+    let be = t.path("be.o");
+    let assembled = Command::new("powerpc-linux-gnu-as")
+        .arg("-o")
+        .arg(&be)
+        .arg(&be_src)
+        .output();
+    if assembled.is_ok_and(|out| out.status.success()) {
+        let (out, exe) = link(&reader, &be, false);
+        assert_success(&out);
+        assert_eq!(symbol_value(&exe, "x"), Some(0x1234));
+    }
+}
+
 /// `--print-gc-sections` names what garbage collection removed, the way ld
 /// names it — the same sections, in the same words.
 #[test]

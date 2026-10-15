@@ -177,7 +177,7 @@ pub fn run<'link>(
                     no_undefined: resolve.no_undefined,
                     unresolved: resolve.unresolved,
                     symbols: resolve.symbols,
-                    just_symbols: &just_symbols,
+                    just_symbols: (&just_symbols, !resolve.lld_duplicates),
                     script_symbols: &script_symbols,
                     script_reads: &script_reads,
                     phys_start_stop: resolve.layout_control.physical_image_base.is_some(),

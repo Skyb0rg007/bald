@@ -263,8 +263,14 @@ their own sections below.
   default keeps them.
 - `--remap-inputs=<glob>=<file>` and `--remap-inputs-file=` rewrite input
   paths before opening (lld glob syntax).
-- `--just-symbols`/`-R` imports another image's symbols as absolute addresses
-  without displacing this link's definitions. Little-endian files only.
+- `--just-symbols`/`-R` imports another image's symbols (ELF32 or ELF64,
+  either byte order) as absolute addresses. As in GNU ld they are strong
+  definitions: one replaces a weak or common definition, and the file's
+  absolute (`SHN_ABS`) symbol beside an object's strong definition of another
+  value is a multiple definition. A symbol of one of the file's sections
+  leaves an object's strong definition in place (GNU ld lets the first on
+  the command line win; bald always keeps the object's). Run as ld.lld,
+  they only fill names the link leaves undefined, as lld does.
 - Non-regular outputs (`-o /dev/null`, FIFOs, character devices) are written
   through a private temporary file and streamed into the path, never renamed
   over it; so is a path whose symbolic links pass through `/proc`

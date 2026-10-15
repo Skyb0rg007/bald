@@ -103,3 +103,36 @@ pub fn resolve_defsym_aliases<'link>(
     alias_ids.dedup();
     (linker_aliases, alias_ids)
 }
+
+/// Bind a `--just-symbols` name to `value`. Run as ld.lld it only fills a
+/// name the link leaves undefined, as lld does. GNU ld reads it as a strong
+/// definition: it replaces a weak or common one, and an `absolute` one (the
+/// file's `SHN_ABS` symbol) beside a strong one is a multiple definition,
+/// unless that one is absolute with the same value. Returns the error.
+pub fn bind_just_symbol(
+    global: &mut Global<'_>,
+    (value, absolute): (u64, bool),
+    files: &[bald_input_types::FileRef<'_>],
+    gnu: bool,
+) -> Option<String> {
+    let replace = global.rank == RANK_UNDEF || gnu && global.rank < RANK_STRONG;
+    if !replace {
+        let Definition::Section(reference) = global.def else {
+            return None;
+        };
+        let file = &files[reference.file.index()];
+        let symbol = &file.symbols[reference.sym.index()];
+        let same = symbol.is_abs() && symbol.st_value == value;
+        return (gnu && absolute && !same).then(|| {
+            format!(
+                "duplicate symbol: {} defined in both {} and a --just-symbols file",
+                String::from_utf8_lossy(global.name),
+                file.name
+            )
+        });
+    }
+    global.def = Definition::Absolute(value);
+    global.value = bald_input_types::SymbolValue::resolved(value);
+    global.rank = RANK_STRONG;
+    None
+}

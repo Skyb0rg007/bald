@@ -19,6 +19,10 @@ use bald_resolve_types::{
 
 use bald_resolve_shards::{ResolveMid, ShardOut};
 
+/// `--just-symbols` names, values and whether each is absolute, and
+/// whether they collide with the link's definitions (GNU ld).
+pub type JustSymbols<'a> = (&'a [(Vec<u8>, u64, bool)], bool);
+
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
 #[derive(Clone, Copy)]
 pub struct ResolveInputs<'a, 'link> {
@@ -38,8 +42,9 @@ pub struct ResolveInputs<'a, 'link> {
     pub no_undefined: bool,
     pub unresolved: Unresolved,
     pub symbols: bald_args_elf::SymbolPolicy,
-    /// `--just-symbols` names and addresses borrowed from another program.
-    pub just_symbols: &'a [(Vec<u8>, u64)],
+    /// `--just-symbols` names and addresses borrowed from another program,
+    /// and whether they collide with the link's own as in GNU ld.
+    pub just_symbols: JustSymbols<'a>,
     /// Names assigned by a linker script: `(name, PROVIDE, HIDDEN)`.
     pub script_symbols: &'a [(&'a str, bool, bool)],
     /// The names the script's own expressions read.
@@ -56,7 +61,8 @@ pub struct ResolveInputs<'a, 'link> {
 struct ExplicitDefinitionInputs<'a, 'link> {
     storage: &'link LinkStorage,
     defsyms: &'a [(String, u64)],
-    just_symbols: &'a [(Vec<u8>, u64)],
+    just_symbols: JustSymbols<'a>,
+    files: &'a [FileRef<'link>],
     script_symbols: &'a [(&'a str, bool, bool)],
     script_reads: &'a ScriptReads<'a>,
     undefined: &'a [String],
@@ -223,6 +229,7 @@ fn inject_explicit_definitions<'link>(
     globals: &mut Vec<Global<'link>>,
     name_hash_keys: &NameHashKeys,
     inputs: ExplicitDefinitionInputs<'_, 'link>,
+    errors: &mut Vec<String>,
 ) {
     inputs.storage.with_arena(|arena| {
         for (name, value) in inputs.defsyms {
@@ -233,17 +240,18 @@ fn inject_explicit_definitions<'link>(
             global.value = SymbolValue::resolved(*value);
             global.rank = RANK_STRONG;
         }
-        // --just-symbols is a reference rather than an override: keep definitions
-        // supplied by this link and fill only names that remain undefined.
-        for (name, value) in inputs.just_symbols {
+        let (just_symbols, gnu) = inputs.just_symbols;
+        for (name, value, absolute) in just_symbols {
             let name = arena.aligned_copy(name);
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
-            if global.rank == RANK_UNDEF {
-                global.def = Definition::Absolute(*value);
-                global.value = SymbolValue::resolved(*value);
-                global.rank = RANK_STRONG;
-            }
+            let files = inputs.files;
+            errors.extend(bald_resolve_defsym::bind_just_symbol(
+                global,
+                (*value, *absolute),
+                files,
+                gnu,
+            ));
         }
         let mut taken = FxHashSet::default();
         for &(name, provide, _hidden) in inputs.script_symbols {
@@ -796,7 +804,7 @@ pub fn resolve_finish<'link>(
     // Names from objects carry a version only if parsing saw `@` in them;
     // COMMONs are object names too. Explicit definitions are the rest.
     let may_version = !defsyms.is_empty()
-        || !just_symbols.is_empty()
+        || !just_symbols.0.is_empty()
         || !script_symbols.is_empty()
         || files.iter().any(|file| file.versioned_globals);
     inject_explicit_definitions(
@@ -807,10 +815,12 @@ pub fn resolve_finish<'link>(
             storage,
             defsyms,
             just_symbols,
+            files,
             script_symbols,
             script_reads,
             undefined: undefined_names,
         },
+        &mut errors,
     );
     // A name the linker makes (`__start_foo`, `_end`) exists once named; an
     // alias names its target, which then binds like a reference.
