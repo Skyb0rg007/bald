@@ -448,127 +448,270 @@ fn lld_link_exportas_matches_lld_link() {
     }
 }
 
+/// A consumer that takes each `__imp_` slot `library` offers.
+fn slot_consumer(t: &P, arch: Arch, name: &str, library: &Path) -> PathBuf {
+    let nm = run(Command::new("llvm-nm")
+        .args(["--defined-only", "--format=just-symbols"])
+        .arg(library));
+    let mut slots: Vec<&str> = nm.lines().filter(|s| s.starts_with("__imp_")).collect();
+    slots.sort_unstable();
+    slots.dedup();
+    let start = c(arch, "start");
+    let mut source = format!("  .text\n  .globl {start}\n{start}:\n");
+    for slot in slots {
+        source.push_str(&match arch.tag {
+            "x86" => format!("  call *\"{slot}\"\n"),
+            _ => format!("  call *\"{slot}\"(%rip)\n"),
+        });
+    }
+    source.push_str("  ret\n");
+    assemble(t, arch, name, &source)
+}
+
 /// lld-link 23 names an import member for the export's name as a symbol
 /// (`ExtName`): a `.def` or `/EXPORT` rename gets the i386 `_`, a
 /// `.drectve` one keeps the name as written. Only a symbol findMangle()
 /// found from an undecorated target (`b2=std` of `_std@4`) has the name
 /// put in its place instead (`_b2@4`, UNDECORATE). The name type follows
 /// the target symbol: a `_x@N` imports the member's symbol as it is, any
-/// other `_x` (on i386) without its `_`. So a rename of a decorated
-/// symbol, `baz=_std@4`, imports `_baz` where the export table lists
-/// `baz`, through lld-link's own import library too; Bald's does the same.
+/// other `_x` (on i386) without its `_`. Bald's import library matches
+/// lld-link's wherever that imports the name the export table lists. Where
+/// it does not, lld-link's binds no export and a program linked against it
+/// fails to load: an i386 rename of a decorated symbol, `baz=_std@4`,
+/// imports `_baz` where the table lists `baz`; a decorated name for a
+/// symbol findMangle() found, `@b21@8=std`, imports `b21`; a decorated
+/// name for a C symbol, `_b20@4=foo`, imports `b20@4`. Bald's members
+/// import the listed name, by the symbol callers use: the target's
+/// decoration around the name (`_baz@4`, `@b3@8`, `b5@@8`, `?b8@@YAXXZ`,
+/// UNDECORATE), else a decorated name as it is (`_b20@4`), else `_` and
+/// NOPREFIX (`__b22` for `_b22=vec@@8`).
 #[test]
-fn lld_link_renames_of_decorated_symbols_match_lld_link() {
+fn lld_link_renames_of_decorated_symbols_bind_their_exports() {
     if !lld_tools() {
         return;
     }
     let t = P::new();
-    let cases: [(Arch, &str, &str, &[&str]); 2] = [
+    type Case<'a> = (
+        Arch,
+        &'a str,
+        &'a str,
+        &'a [&'a str],
+        &'a [(&'a str, &'a str)],
+    );
+    let cases: [Case; 2] = [
         (
             X86,
             "LIBRARY t\nEXPORTS\n  baz=_std@4\n  b2=std\n  b3=@fast@8\n  b4=fast\n  b5=vec@@8\n  \
              b6=vec\n  b7=foo\n  b8=?cpp@@YAXXZ\n  b9=cpp\n  _b10@4=_std@4\n  @b11@8=@fast@8\n  \
              _std@4\n  vec@@8\n  bar\n  b12=_std@4 DATA\n  b13=_std@4 @20\n  \
              b14=_std@4 @21 NONAME\n  b15=_std@4 PRIVATE\n  b16=_std@4 == zz\n  \
-             b17=_std@4 == bar\n  b18=_std@4 EXPORTAS e18\n  b19=std == b19\n",
+             b17=_std@4 == bar\n  b18=_std@4 EXPORTAS e18\n  b19=std == b19\n  _b20@4=foo\n  \
+             @b21@8=std\n  _b22=vec@@8\n  _b23=@fast@8\n  b24=_std@4 == b24\n",
             "/EXPORT:d1=_std@4 /EXPORT:_d2=_std@4 /EXPORT:d3=_foo /EXPORT:_d4=_foo \
              /EXPORT:d5=@fast@8 /EXPORT:d6=?cpp@@YAXXZ /EXPORT:d7=vec@@8 /EXPORT:d8=_var,DATA \
-             /EXPORT:d9=_std@4,@40,NONAME /EXPORT:d10=_std@4,EXPORTAS,e10 /EXPORT:_qux",
+             /EXPORT:d9=_std@4,@40,NONAME /EXPORT:d10=_std@4,EXPORTAS,e10 /EXPORT:_qux \
+             /EXPORT:@d11@8=_foo",
             &[
                 "/export:c1=_std@4",
                 "/export:c2=std",
                 "/export:_c3@4=_std@4",
                 "/export:c4=_std@4,DATA",
                 "/export:c5=@fast@8,EXPORTAS,e5",
+                "/export:?c6@@YAXXZ=foo",
+            ],
+            // lld-link 23's member, then Bald's.
+            &[
+                (
+                    "code name `_baz` __imp__baz _baz",
+                    "code undecorate `baz` __imp__baz@4 _baz@4",
+                ),
+                (
+                    "code name `_b3` __imp__b3 _b3",
+                    "code undecorate `b3` __imp_@b3@8 @b3@8",
+                ),
+                (
+                    "code name `_b5` __imp__b5 _b5",
+                    "code undecorate `b5` __imp_b5@@8 b5@@8",
+                ),
+                (
+                    "code name `_b8` __imp__b8 _b8",
+                    "code undecorate `b8` __imp_?b8@@YAXXZ ?b8@@YAXXZ",
+                ),
+                (
+                    "data name `_b12` __imp__b12",
+                    "data undecorate `b12` __imp__b12@4",
+                ),
+                (
+                    "code name `_b13` __imp__b13 _b13",
+                    "code undecorate `b13` __imp__b13@4 _b13@4",
+                ),
+                (
+                    "code noprefix `b20@4` __imp__b20@4 _b20@4",
+                    "code name `_b20@4` __imp__b20@4 _b20@4",
+                ),
+                (
+                    "code undecorate `b21` __imp_@b21@8@4 @b21@8@4",
+                    "code name `@b21@8` __imp_@b21@8 @b21@8",
+                ),
+                (
+                    "code name `__b22` __imp___b22 __b22",
+                    "code noprefix `_b22` __imp___b22 __b22",
+                ),
+                (
+                    "code name `__b23` __imp___b23 __b23",
+                    "code undecorate `_b23` __imp_@_b23@8 @_b23@8",
+                ),
+                (
+                    "code name `_d2` __imp__d2 _d2",
+                    "code undecorate `d2` __imp__d2@4 _d2@4",
+                ),
+                (
+                    "code noprefix `d11@8` __imp_@d11@8 @d11@8",
+                    "code name `@d11@8` __imp_@d11@8 @d11@8",
+                ),
+                (
+                    "code name `_c1` __imp__c1 _c1",
+                    "code undecorate `c1` __imp__c1@4 _c1@4",
+                ),
+                (
+                    "data name `_c4` __imp__c4",
+                    "data undecorate `c4` __imp__c4@4",
+                ),
+                (
+                    "code noprefix `c6@@YAXXZ` __imp_?c6@@YAXXZ ?c6@@YAXXZ",
+                    "code name `?c6@@YAXXZ` __imp_?c6@@YAXXZ ?c6@@YAXXZ",
+                ),
             ],
         ),
         (
             X64,
-            "LIBRARY t\nEXPORTS\n  baz=?cpp@@YAXXZ\n  b2=cpp\n  b3=foo\n  b4=?cpp@@YAXXZ == bar\n  bar\n",
+            "LIBRARY t\nEXPORTS\n  baz=?cpp@@YAXXZ\n  b2=cpp\n  b3=foo\n  b4=?cpp@@YAXXZ == bar\n  \
+             bar\n  ?b5@@YAXXZ=cpp\n  b6@@8=cpp\n",
             "/EXPORT:d1=?cpp@@YAXXZ /EXPORT:d2=qux",
             &["/export:c1=?cpp@@YAXXZ", "/export:c2=cpp"],
+            &[
+                (
+                    "code undecorate `?b5` __imp_??b5@@YAXXZ@@YAXXZ ??b5@@YAXXZ@@YAXXZ",
+                    "code name `?b5@@YAXXZ` __imp_?b5@@YAXXZ ?b5@@YAXXZ",
+                ),
+                (
+                    "code undecorate `b6` __imp_?b6@@8@@YAXXZ ?b6@@8@@YAXXZ",
+                    "code name `b6@@8` __imp_b6@@8 b6@@8",
+                ),
+            ],
         ),
     ];
-    for (arch, definition, directives, extra) in cases {
+    for (arch, definition, directives, extra, differences) in cases {
         let object = library_object(&t, arch, directives);
         let [(bald_dll, bald_lib), (lld_dll, lld_lib)] = [true, false]
             .map(|bald| lld_link_dll(&t, arch, "decorated", &object, definition, extra, bald));
         let table = exports(&bald_dll, arch);
         assert_eq!(table, exports(&lld_dll, arch), "{}", arch.tag);
-        let members = implib(&bald_lib);
-        assert_eq!(members, implib(&lld_lib), "{}", arch.tag);
-        let (expected, calls, slots): (&[&str], &[&str], &[&str]) = if arch.tag == "x86" {
-            assert!(has_export(&table, "baz", "std"), "{table:?}");
-            for member in [
-                "code name `_baz` __imp__baz _baz",
-                "code undecorate `b2` __imp__b2@4 _b2@4",
-                "code name `_b3` __imp__b3 _b3",
-                "code undecorate `b4` __imp_@b4@8 @b4@8",
-                "code noprefix `b7` __imp__b7 _b7",
-                "code name `_b10@4` __imp__b10@4 _b10@4",
-                "code name `d1` __imp_d1 d1",
-                "code noprefix `d3` __imp_d3 d3",
-                "data noprefix `d8` __imp_d8",
-            ] {
-                assert!(members.iter().any(|m| m == member), "{member}: {members:?}");
-            }
+        // Bald's members are lld-link's but for the ones that bind nothing.
+        let mut members = implib(&lld_lib);
+        for (lld, bald) in differences {
+            let at = members.iter().position(|m| m == lld);
+            let at = at.unwrap_or_else(|| panic!("lld-link: {lld}: {members:?}"));
+            members[at] = (*bald).to_owned();
+        }
+        assert_eq!(implib(&bald_lib), members, "{}", arch.tag);
+        // A consumer of every import slot binds each export it was made
+        // for through Bald's import library; lld-link's binds nothing for
+        // those it names otherwise.
+        let bound = |library: &Path| {
+            let user = slot_consumer(&t, arch, "decorated_user", library);
+            bindings(&t, arch, &user, library, &bald_dll)
+        };
+        // (`zz`, which `b16 == zz` asks for, is not the DLL's either way.)
+        let (bald, lld): (&[&str], &[&str]) = if arch.tag == "x86" {
             (
                 &[
+                    "?c6@@YAXXZ -> foo",
                     "@21 -> std",
+                    "@40 -> std",
                     "@b11@8 -> fast",
+                    "@b21@8 -> std",
+                    "@d11@8 -> foo",
                     "_b10@4 -> std",
-                    "_baz -> unbound",
-                    "_d2 -> unbound",
+                    "_b20@4 -> foo",
+                    "_b22 -> vec",
+                    "_b23 -> fast",
+                    "_c3@4 -> std",
                     "_std@4 -> std",
+                    "b12 -> std",
+                    "b13 -> std",
+                    "b19 -> std",
                     "b2 -> std",
+                    "b24 -> std",
+                    "b3 -> fast",
+                    "b4 -> fast",
+                    "b5 -> vec",
+                    "b6 -> vec",
                     "b7 -> foo",
+                    "b8 -> cpp",
                     "b9 -> cpp",
+                    "bar -> bar",
+                    "baz -> std",
+                    "c1 -> std",
+                    "c2 -> std",
+                    "c4 -> std",
                     "d1 -> std",
+                    "d2 -> std",
                     "d3 -> foo",
+                    "d4 -> foo",
+                    "d5 -> fast",
+                    "d6 -> cpp",
+                    "d7 -> vec",
                     "d8 -> var",
                     "e10 -> std",
+                    "e18 -> std",
+                    "e5 -> fast",
+                    "qux -> qux",
+                    "vec@@8 -> vec",
+                    "zz -> unbound",
                 ],
                 &[
-                    "_baz", "_b2@4", "_b7", "_b10@4", "@b11@8", "_std@4", "?b9@@YAXXZ", "_b14",
-                    "d1", "_d2", "d3", "d10",
+                    "__b22",
+                    "__b23",
+                    "_b12",
+                    "_b13",
+                    "_b3",
+                    "_b5",
+                    "_b8",
+                    "_baz",
+                    "_c1",
+                    "_c4",
+                    "_d2",
+                    "b20@4",
+                    "b21",
+                    "c6@@YAXXZ",
+                    "d11@8",
+                    "zz",
                 ],
-                &["d8"],
             )
         } else {
-            assert!(
-                members.iter().any(|m| m == "code name `baz` __imp_baz baz"),
-                "{members:?}"
-            );
             (
-                &["b2 -> cpp", "baz -> cpp", "c1 -> cpp", "d1 -> cpp"],
-                &["baz", "?b2@@YAXXZ", "d1", "c1"],
-                &[],
+                &[
+                    "?b5@@YAXXZ -> cpp",
+                    "b2 -> cpp",
+                    "b3 -> foo",
+                    "b6@@8 -> cpp",
+                    "bar -> bar",
+                    "baz -> cpp",
+                    "c1 -> cpp",
+                    "c2 -> cpp",
+                    "d1 -> cpp",
+                    "d2 -> qux",
+                ],
+                &["?b5", "b6"],
             )
         };
-        // Symbols called as written: `start` calls each thunk, then each
-        // `__imp_` slot.
-        let start = c(arch, "start");
-        let mut source = format!("  .text\n  .globl {start}\n{start}:\n");
-        for call in calls {
-            source.push_str(&format!("  call \"{call}\"\n"));
-        }
-        for slot in slots {
-            source.push_str(&match arch.tag {
-                "x86" => format!("  call *__imp_{slot}\n"),
-                _ => format!("  call *__imp_{slot}(%rip)\n"),
-            });
-        }
-        source.push_str("  ret\n");
-        let user = assemble(&t, arch, "decorated_user", &source);
-        for library in [&bald_lib, &lld_lib] {
-            assert_eq!(
-                bindings(&t, arch, &user, library, &bald_dll),
-                expected,
-                "{} {}",
-                arch.tag,
-                library.display()
-            );
-        }
+        assert_eq!(bound(&bald_lib), bald, "{}", arch.tag);
+        let unbound: Vec<String> = bound(&lld_lib)
+            .into_iter()
+            .filter_map(|row| Some(row.strip_suffix(" -> unbound")?.to_owned()))
+            .collect();
+        assert_eq!(unbound, lld, "{} lld-link", arch.tag);
     }
 }
 

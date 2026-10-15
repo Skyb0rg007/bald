@@ -1667,11 +1667,36 @@ ones, from COFF objects, import libraries and static archives.
   symbol with the name in its place (`_ren@4`), imported UNDECORATE.
   Otherwise the target decides the name type: a `_x@N` symbol imports the
   member's name as it is, any other i386 `_x` imports it without its
-  `_`, and the rest import it as it is. So, as in lld-link 23, an i386
-  rename of a symbol written decorated, `baz=_std@4` (or `@fast@8`, `vec@@8`, a C++
-  name, or `/EXPORT:_baz=_std@4` in `.drectve`), imports `_baz` where the
-  export table lists `baz`, and binds no export; `/EXPORT:baz=_std@4` in
-  `.drectve`, or a `.def` `_baz@4=_std@4`, imports a name the table lists.
+  `_`, and the rest import it as it is.
+- Bald does not copy lld-link 23's import members that import a name the
+  DLL's export table does not list. lld-link 23 writes such a member, which
+  binds to no export (a program linked against it fails to load), for a
+  `.def` file's, `/EXPORT`'s or `.drectve`'s:
+  - i386 rename of a symbol written decorated: `baz=_std@4`, `@fast@8`,
+    `vec@@8` or `?cpp@@YAXXZ` imports `_baz` where the table lists `baz`
+    (`_baz=_std@4` imports `__baz`, and `.drectve`'s
+    `/EXPORT:_baz=_std@4` imports `_baz`), with or without `DATA` or an
+    ordinal;
+  - decorated name for a symbol findMangle() found, which lld-link puts
+    into that symbol: `_ren@4=std` imports `ren` (`_ren@4@4`, UNDECORATE)
+    where the table lists `_ren@4`, and likewise `@ren@8=std`,
+    `ren@@8=std`, `?ren@@YAXXZ=std`, `ren@4=std`, `_ren@4=fast`,
+    `_ren=vec`, `_ren@4=vec` and `_ren@4=cpp`, and on x64 `ren@@8=cpp`
+    and `?ren@@YAXXZ=cpp`;
+  - i386 decorated name for a C symbol: `_ren@4=foo`, `@ren@8=foo` or
+    `?ren@@YAXXZ=foo` imports `ren@4` (NOPREFIX) where the table lists
+    `_ren@4`.
+
+  Bald's member there imports the listed name, by the symbol callers use
+  for the target's calling convention: the target's decoration around the
+  name, imported UNDECORATE, as lld-link names a symbol findMangle() found
+  (`baz=_std@4` offers `_baz@4`, `@fast@8` `@baz@8`, `vec@@8` `baz@@8`,
+  `?cpp@@YAXXZ` `?baz@@YAXXZ`; `/EXPORT:_baz=_std@4` in `.drectve`
+  `_baz@4`); else a decorated name as it is, by name (`_ren@4`,
+  `?ren@@YAXXZ`); else, on i386, the name with a `_`, NOPREFIX
+  (`_ren=vec@@8` offers `__ren`). Members lld-link's binds (`NONAME`,
+  `EXPORTAS`, `==`, `.drectve`'s `/EXPORT:baz=_std@4`, the x64 C++
+  renames) are lld-link's.
 - A name exported more than once resolves as in lld-link 23 under the
   lld-link driver. A later request for another target, or an identical
   one, is ignored; a command-line or `.def` request of the same target

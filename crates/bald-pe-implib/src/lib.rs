@@ -70,17 +70,34 @@ fn import_symbol(machine: u16, export: &ExportSymbol, names: &HashSet<&str>) -> 
 }
 
 /// The symbol lld-link's import library offers for `export`, and its name
-/// type: llvm's writeImportLibrary() and getNameType() given lld-link's
-/// export `Name` (the target, as a symbol), `ExtName` (the export's name,
-/// as one) and `SymbolName` (what findMangle() found for `Name`). The
-/// member is named for `ExtName` (`/EXPORT:baz=_std@4` offers `_baz`)
-/// unless findMangle() found the symbol, when it is the symbol with
+/// type: lld-link 23's (see [`lld_link_naming`]) wherever the name it
+/// imports is the one the export table lists, or else one that is. Bald
+/// does not copy lld-link's imports that bind to no export.
+fn lld_link_import_symbol(machine: u16, export: &ExportSymbol) -> (String, u16) {
+    let (symbol, name_type) = lld_link_naming(machine, export);
+    // NONAME imports by ordinal, and EXPORTAS and `==` name the import.
+    if export.noname
+        || export.export_as().is_some()
+        || export.import_name().is_some()
+        || renames::applied(name_type, &symbol) == export.name
+    {
+        return (symbol, name_type);
+    }
+    bound_import_symbol(machine, export)
+}
+
+/// The symbol lld-link 23's import library offers for `export`, and its
+/// name type: llvm's writeImportLibrary() and getNameType() given
+/// lld-link's export `Name` (the target, as a symbol), `ExtName` (the
+/// export's name, as one) and `SymbolName` (what findMangle() found for
+/// `Name`). The member is named for `ExtName` (`/EXPORT:d1=_std@4` offers
+/// `d1`) unless findMangle() found the symbol, when it is the symbol with
 /// `ExtName` in place of `Name` (`/EXPORT:ren=std` of `_std@4` offers
 /// `_ren@4`) and the loader undecorates it. Otherwise a symbol `_x@N` is
 /// imported as it is, any other `_x` without its `_`, and the rest as they
-/// are, so a renamed i386 export of a decorated symbol imports `_baz`
-/// where the export table lists `baz`, as lld-link 23's does.
-fn lld_link_import_symbol(machine: u16, export: &ExportSymbol) -> (String, u16) {
+/// are. So an i386 rename of a decorated symbol, `baz=_std@4`, imports
+/// `_baz` where the export table lists `baz`, and lld-link's binds nothing.
+fn lld_link_naming(machine: u16, export: &ExportSymbol) -> (String, u16) {
     let name = &export.name;
     let i386 = machine == IMAGE_FILE_MACHINE_I386;
     let external = if i386 && !export.unprefixed() && !msvc_decorated(name.as_bytes()) {
@@ -101,12 +118,58 @@ fn lld_link_import_symbol(machine: u16, export: &ExportSymbol) -> (String, u16) 
     (external, name_type)
 }
 
+/// A symbol and name type that import `export`'s name as the table lists
+/// it, for an export lld-link 23 names otherwise: the decorated target with
+/// the name in place of its C name, undecorated by the loader, as lld-link
+/// names a target findMangle() found (`baz=_std@4` offers `_baz@4`,
+/// `baz=@fast@8` `@baz@8`), else a name decorated already as it is
+/// (`_ren@4=foo` offers `_ren@4`), else i386's `_` and NOPREFIX.
+fn bound_import_symbol(machine: u16, export: &ExportSymbol) -> (String, u16) {
+    let name = &export.name;
+    let i386 = machine == IMAGE_FILE_MACHINE_I386;
+    if let Some(symbol) = &export.symbol
+        && let Some((start, end)) = decorated_base(symbol, i386)
+    {
+        let offered = format!("{}{name}{}", &symbol[..start], &symbol[end..]);
+        if renames::applied(IMPORT_NAME_UNDECORATE, &offered) == name {
+            return (offered, IMPORT_NAME_UNDECORATE);
+        }
+    }
+    if i386 && !msvc_decorated(name.as_bytes()) {
+        (format!("_{name}"), IMPORT_NAME_NOPREFIX)
+    } else {
+        (name.clone(), IMPORT_NAME_NAME)
+    }
+}
+
+/// Where the C name sits in a decorated symbol: C++ `?x@@...` anywhere,
+/// and on i386 stdcall `_x@N`, fastcall `@x@N` and vectorcall `x@@N`.
+fn decorated_base(symbol: &str, i386: bool) -> Option<(usize, usize)> {
+    let digits = |size: &str| !size.is_empty() && size.bytes().all(|b| b.is_ascii_digit());
+    if let Some(rest) = symbol.strip_prefix('?') {
+        return rest.find("@@").map(|end| (1, end + 1));
+    }
+    if !i386 {
+        return None;
+    }
+    if let Some((base, size)) = symbol.split_once("@@") {
+        return digits(size).then_some((0, base.len()));
+    }
+    let rest = symbol.strip_prefix(['@', '_'])?;
+    let (base, size) = rest.rsplit_once('@')?;
+    (!base.is_empty() && digits(size)).then_some((1, 1 + base.len()))
+}
+
 /// `symbol` with its first `from` replaced by `to`, or, if it has none and
 /// both start with `_`, `from`'s rest by `to`'s (llvm's replace()).
 fn replace(symbol: &str, from: &str, to: &str) -> Option<String> {
     let found = |from: &str, to: &str| {
         let at = symbol.find(from)?;
-        Some(format!("{}{to}{}", &symbol[..at], &symbol[at + from.len()..]))
+        Some(format!(
+            "{}{to}{}",
+            &symbol[..at],
+            &symbol[at + from.len()..]
+        ))
     };
     found(from, to).or_else(|| found(from.strip_prefix('_')?, to.strip_prefix('_')?))
 }
@@ -505,6 +568,42 @@ mod tests {
         assert!(index.contains(&b"run".as_slice()));
         assert!(index.contains(&b"__imp_value".as_slice()));
         assert!(!index.contains(&b"value".as_slice()));
+    }
+
+    #[test]
+    fn lld_link_members_import_the_listed_name() {
+        let import = |name: &str, target: &str, unprefixed: bool| {
+            let mut export = symbol(name);
+            export.symbol = Some(target.to_owned());
+            if unprefixed {
+                export.renames = Some(Box::new(bald_pe_write_types::ExportRenames {
+                    unprefixed,
+                    ..Default::default()
+                }));
+            }
+            let (symbol, name_type) = lld_link_import_symbol(IMAGE_FILE_MACHINE_I386, &export);
+            assert_eq!(renames::applied(name_type, &symbol), name, "{symbol}");
+            (symbol, name_type)
+        };
+        // lld-link 23 offers `_baz`, `_b20@4` NOPREFIX and `__b22`.
+        let undecorate = |symbol: &str| (symbol.to_owned(), IMPORT_NAME_UNDECORATE);
+        assert_eq!(import("baz", "_std@4", false), undecorate("_baz@4"));
+        assert_eq!(import("baz", "@fast@8", false), undecorate("@baz@8"));
+        assert_eq!(
+            import("baz", "?cpp@@YAXXZ", false),
+            undecorate("?baz@@YAXXZ")
+        );
+        let named = ("_b20@4".to_owned(), IMPORT_NAME_NAME);
+        assert_eq!(import("_b20@4", "_foo", false), named);
+        let prefixed = ("__b22".to_owned(), IMPORT_NAME_NOPREFIX);
+        assert_eq!(import("_b22", "vec@@8", false), prefixed);
+        // Where lld-link's binds, Bald's is the same.
+        assert_eq!(
+            import("d1", "_std@4", true),
+            ("d1".to_owned(), IMPORT_NAME_NAME)
+        );
+        let cdecl = ("_b7".to_owned(), IMPORT_NAME_NOPREFIX);
+        assert_eq!(import("b7", "_foo", false), cdecl);
     }
 
     #[test]
