@@ -7,22 +7,124 @@
 //! cost one branch.
 
 use bald_input_cache_format::{CacheOutputIdentity, OUTPUT_DIGEST_LEN, OutputDigest};
+use bald_output_digest::DigestPartial;
 use std::path::Path;
+use std::sync::OnceLock;
 
 const _: () = assert!(OUTPUT_DIGEST_LEN == bald_output_digest::DIGEST_LEN);
+
+/// What one link learns of its output's digest, kept in its cache session.
+#[derive(Default)]
+pub struct OutputDigests {
+    /// The size and digest of the output as this link wrote or patched it,
+    /// taken from its bytes in memory rather than read back.
+    written: OnceLock<(u64, [u8; OUTPUT_DIGEST_LEN])>,
+    /// The digest taken as the build was released (see `take`).
+    released: OnceLock<Option<OutputDigest>>,
+    /// The size and chunk partials of the output `matches` proved.
+    verified: OnceLock<(u64, Vec<DigestPartial>)>,
+}
+
+impl OutputDigests {
+    /// Note the digest of the `size`-byte output this link just wrote.
+    pub fn record_written(&self, size: u64, digest: [u8; OUTPUT_DIGEST_LEN]) {
+        let _ = self.written.set((size, digest));
+    }
+
+    /// Note the digest of an output written from `parts` (in order, the
+    /// whole file) for `path`, where the cache will need it (see
+    /// `needed_at`). Hashes memory just written, not the file.
+    pub fn note_written(&self, path: &Path, parts: &[&[u8]]) {
+        if needed_at(path) {
+            let size = parts.iter().map(|part| part.len() as u64).sum();
+            self.record_written(size, bald_output_digest::digest_parts(parts));
+        }
+    }
+
+    /// After a patch rewrote the byte ranges `dirty` of the output at
+    /// `path`, which `matches` proved just before, note its digest: the
+    /// proof's chunks, with only those the patch touched read again.
+    /// Nothing without such a proof (fine times need no digest).
+    pub fn note_patched(&self, path: &Path, dirty: &[std::ops::Range<usize>]) {
+        let Some((size, partials)) = self.verified.get() else {
+            return;
+        };
+        let digest = std::fs::File::open(path).ok().and_then(|file| {
+            let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+            let old = usize::try_from(*size).ok()?;
+            let digest = bald_output_digest::digest_updating(
+                &mut partials.clone(),
+                old,
+                len,
+                dirty,
+                |buffer, at| crate::read_exact_at(&file, buffer, at).is_ok(),
+            )?;
+            Some((len as u64, digest))
+        });
+        if let Some((size, digest)) = digest {
+            self.record_written(size, digest);
+        }
+    }
+
+    /// Note the digest taken as the build was released (see `take`).
+    pub fn release(&self, digest: Option<OutputDigest>) {
+        let _ = self.released.set(digest);
+    }
+
+    /// The digest `release` noted, if the build was released before the
+    /// output's identity settled: teardown records it only if it holds.
+    pub fn released(&self) -> Option<Option<OutputDigest>> {
+        self.released.get().copied()
+    }
+
+    /// The digest noted for a `size`-byte output, if any.
+    fn written(&self, size: u64) -> Option<OutputDigest> {
+        let &(written, bytes) = self.written.get()?;
+        (written == size).then(|| OutputDigest::new(None, bytes))
+    }
+}
+
+/// Whether the cache will need a digest of `file`, the output being
+/// written: where its mtime moves at writeback, for a forked link's release
+/// (see `take`), or its times are coarse (see `seal`). One `fstatfs` and
+/// one `fstat`.
+pub fn needed(file: &std::fs::File) -> bool {
+    crate::mtime_moves_at_writeback(file) || file.metadata().is_ok_and(|md| coarse(&md))
+}
+
+/// `needed` for an output to be published at `path`, told by the directory
+/// that will hold it (the file may still be at its working name), without
+/// opening anything.
+pub fn needed_at(path: &Path) -> bool {
+    let dir = (path.parent())
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    crate::mtime_moves_at_writeback_at(dir) || std::fs::metadata(dir).is_ok_and(|md| coarse(&md))
+}
+
+fn coarse(md: &std::fs::Metadata) -> bool {
+    CacheOutputIdentity::of(md, crate::stat_id(md)).coarse()
+}
 
 /// `identity`, the output at `path` as just settled, with a digest of its
 /// bytes if its times are coarse. `build_id_at` is where this link wrote a
 /// content-hash build ID of the digest's length: that ID is the digest of
 /// the rest of the output, so recording it reads twenty bytes, not the
-/// output.
+/// output. Without one, a digest `digests` noted from the bytes this link
+/// wrote serves, and otherwise the output is hashed.
 pub fn seal(
     identity: CacheOutputIdentity,
     path: &Path,
     build_id_at: Option<u64>,
+    digests: Option<&OutputDigests>,
 ) -> CacheOutputIdentity {
     if !identity.coarse() {
         return identity;
+    }
+    let size = identity.identity().size;
+    let written = digests.filter(|_| build_id_at.is_none());
+    if let Some(digest) = written.and_then(|digests| digests.written(size)) {
+        return identity.with_digest(Some(digest));
     }
     identity.with_digest(digest(path, identity, build_id_at))
 }
@@ -36,7 +138,7 @@ fn digest(
     digest_sized(&file, identity.identity().size, build_id_at, false)
 }
 
-/// `read`: read the output rather than map it (see `digest_of`).
+/// `read`: read the output rather than map it (see `partials_of`).
 fn digest_sized(
     file: &std::fs::File,
     size: u64,
@@ -44,7 +146,8 @@ fn digest_sized(
     read: bool,
 ) -> Option<OutputDigest> {
     let Some(at) = build_id_at else {
-        let bytes = digest_of(file, size, 0..0, read)?;
+        let partials = partials_of(file, size, 0..0, read)?;
+        let bytes = bald_output_digest::digest_finish(&partials, usize::try_from(size).ok()?);
         return Some(OutputDigest::new(None, bytes));
     };
     let mut bytes = [0; OUTPUT_DIGEST_LEN];
@@ -53,13 +156,25 @@ fn digest_sized(
     Some(OutputDigest::new(Some(at), bytes))
 }
 
-/// The digest of `file`, an output about to be released to a build that may
-/// rewrite it before its identity settles (where mtime moves at writeback):
-/// `confirm` later proves the settled output still holds these bytes.
-/// `build_id_at` is as for `seal`; with it this reads twenty bytes, and
-/// otherwise hashes the output, through the descriptor the caller holds.
-pub fn take(file: &std::fs::File, build_id_at: Option<u64>) -> Option<OutputDigest> {
-    digest_sized(file, file.metadata().ok()?.len(), build_id_at, true)
+/// The digest of the output at `path`, about to be released to a build that
+/// may rewrite it before its identity settles (where mtime moves at
+/// writeback): `confirm` later proves the settled output still holds these
+/// bytes. `build_id_at` and `digests` are as for `seal`. A digest noted from
+/// the bytes written costs nothing: no open and not even a `stat`, either
+/// of which can make a FUSE mount write back and drop the file's pages, and
+/// `confirm` checks the size with the bytes. A build ID reads twenty bytes,
+/// and otherwise the output is hashed by reading it.
+pub fn take(
+    path: &Path,
+    build_id_at: Option<u64>,
+    digests: Option<&OutputDigests>,
+) -> Option<OutputDigest> {
+    let written = digests.filter(|_| build_id_at.is_none());
+    if let Some(&(_, bytes)) = written.and_then(|digests| digests.written.get()) {
+        return Some(OutputDigest::new(None, bytes));
+    }
+    let file = std::fs::File::open(path).ok()?;
+    digest_sized(&file, file.metadata().ok()?.len(), build_id_at, true)
 }
 
 /// `identity`, the output at `path` as settled after its release, if it
@@ -72,7 +187,7 @@ pub fn confirm(
     released: Option<OutputDigest>,
 ) -> CacheOutputIdentity {
     match released {
-        Some(digest) if holds(path, identity.identity().size, digest, true) => {
+        Some(digest) if holds(path, identity.identity().size, digest, true, None) => {
             identity.with_digest(identity.coarse().then_some(digest))
         }
         _ => identity.disowned(),
@@ -82,55 +197,78 @@ pub fn confirm(
 /// Whether the output at `path` still holds the bytes `recorded` describes:
 /// always, as far as this check goes, where its times are fine-grained; on
 /// coarse ones only if its digest matches. A coarse record without one (an
-/// older cache, a failed read) proves nothing.
-pub fn matches(recorded: CacheOutputIdentity, path: &Path) -> bool {
+/// older cache, a failed read) proves nothing. `digests` keeps the chunks
+/// hashed, for a patch to update (see `OutputDigests::note_patched`).
+pub fn matches(
+    recorded: CacheOutputIdentity,
+    path: &Path,
+    digests: Option<&OutputDigests>,
+) -> bool {
     if !recorded.coarse() {
         return true;
     }
     recorded
         .digest()
-        .is_some_and(|digest| holds(path, recorded.identity().size, digest, false))
+        .is_some_and(|digest| holds(path, recorded.identity().size, digest, false, digests))
 }
 
-/// Whether the file at `path` is `size` bytes whose digest is `digest`.
-fn holds(path: &Path, size: u64, digest: OutputDigest, read: bool) -> bool {
+/// Whether the file at `path` is `size` bytes whose digest is `digest`
+/// (`read`: see `partials_of`); `keep` notes the chunks of a digest taken
+/// over the whole file.
+fn holds(
+    path: &Path,
+    size: u64,
+    digest: OutputDigest,
+    read: bool,
+    keep: Option<&OutputDigests>,
+) -> bool {
     let zeroed = match digest.build_id_at().map(usize::try_from) {
         None => 0..0,
         Some(Ok(at)) => at..at.saturating_add(OUTPUT_DIGEST_LEN),
         Some(Err(_)) => return false,
     };
-    std::fs::File::open(path)
-        .ok()
-        .and_then(|file| digest_of(&file, size, zeroed, read))
-        .is_some_and(|bytes| bytes == digest.bytes())
+    let (Ok(file), Ok(len)) = (std::fs::File::open(path), usize::try_from(size)) else {
+        return false;
+    };
+    let whole = zeroed.is_empty();
+    let Some(partials) = partials_of(&file, size, zeroed, read) else {
+        return false;
+    };
+    if bald_output_digest::digest_finish(&partials, len) != digest.bytes() {
+        return false;
+    }
+    if let Some(digests) = keep.filter(|_| whole) {
+        let _ = digests.verified.set((size, partials));
+    }
+    true
 }
 
-/// The digest of `file`, which must be `size` bytes, with `zeroed` read as
-/// zeros. Hashed in parallel, in the build ID's chunks, through a mapping
-/// or, with `read`, by reading it: where mtime moves at writeback, FUSE
-/// drops a file's page cache at every open, and faulting a mapping in page
-/// by page from the server took three times as long as reading it.
-fn digest_of(
+/// The digest chunks of `file`, which must be `size` bytes, with `zeroed`
+/// read as zeros. Hashed in parallel, in the build ID's chunks, through a
+/// mapping or, with `read`, by reading it: where mtime moves at writeback,
+/// FUSE drops a file's page cache at every open, and faulting a mapping in
+/// page by page from the server took three times as long as reading it.
+fn partials_of(
     file: &std::fs::File,
     size: u64,
     zeroed: std::ops::Range<usize>,
     read: bool,
-) -> Option<[u8; OUTPUT_DIGEST_LEN]> {
+) -> Option<Vec<DigestPartial>> {
     if file.metadata().ok()?.len() != size || zeroed.end as u64 > size {
         return None;
     }
     if read {
         let len = usize::try_from(size).ok()?;
-        return bald_output_digest::digest_reading(len, zeroed, |buffer, at| {
+        return bald_output_digest::partials_reading(len, zeroed, |buffer, at| {
             crate::read_exact_at(file, buffer, at).is_ok()
         });
     }
     if size == 0 {
-        return Some(bald_output_digest::digest_zeroing(&[], zeroed));
+        return Some(Vec::new());
     }
     // SAFETY: a read-only view of the output, dropped before this returns.
     // A concurrent truncation is the hazard every reader of a mapped output
     // accepts.
     let map = unsafe { memmap2::Mmap::map(file) }.ok()?;
-    (map.len() as u64 == size).then(|| bald_output_digest::digest_zeroing(&map, zeroed))
+    (map.len() as u64 == size).then(|| bald_output_digest::partials_zeroing(&map, zeroed))
 }

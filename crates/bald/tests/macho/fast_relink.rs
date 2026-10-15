@@ -7,6 +7,7 @@
 use bald_test_support_macho::macho::{
     Md, Sdk, assert_success, can_execute_macho, exports_text, have_tools, nm_with, objdump, run,
 };
+use bald_test_support_relink::coarse_mount::CoarseMount;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -2385,4 +2386,73 @@ fn rapid_forked_relinks_do_not_record_new_inputs_against_old_outputs() {
             String::from_utf8_lossy(&linked.stderr)
         );
     }
+}
+
+/// On a filesystem with coarse times the cache records the output's digest,
+/// which full links and patches take from the bytes they wrote rather than
+/// read back: the untouched output null-links against it, and an edit
+/// within the tick, which moves no time, relinks. Skipped without FUSE.
+#[test]
+#[cfg(unix)]
+fn coarse_times_prove_the_output_by_the_digest_it_was_written_with() {
+    if Project::new().is_none() {
+        return;
+    }
+    let Some(mount) = CoarseMount::new() else {
+        return;
+    };
+    let p = Project {
+        t: Md {
+            dir: tempfile::tempdir_in(mount.path()).unwrap(),
+        },
+        sdk: Sdk::or_stand_in(),
+    };
+    let main = p.object("main.c", MAIN);
+    let offset_o = p.object("offset.c", &offset(2));
+    let output = p.t.path("cached/app");
+    let flip_middle_byte = || {
+        let bytes = std::fs::read(&output).unwrap();
+        let middle = bytes.len() / 2;
+        let file = std::fs::File::options().write(true).open(&output).unwrap();
+        std::os::unix::fs::FileExt::write_all_at(&file, &[bytes[middle] ^ 1], middle as u64)
+            .unwrap();
+    };
+    let verdict = |stats: &str| {
+        if stats.contains("null-link") {
+            "null"
+        } else if patched(stats) {
+            "patch"
+        } else {
+            "full"
+        }
+    };
+    let scale_o = p.object("scale.c", &scale(1));
+    CoarseMount::start_of_second();
+    p.relink(&[&main, &scale_o, &offset_o], "122\n");
+    flip_middle_byte();
+    let stats = p.relink(&[&main, &scale_o, &offset_o], "122\n");
+    assert_eq!(
+        verdict(&stats),
+        "full",
+        "edited after a full link:\n{stats}"
+    );
+    let stats = p.relink(&[&main, &scale_o, &offset_o], "122\n");
+    assert_eq!(
+        verdict(&stats),
+        "null",
+        "the written digest proves it:\n{stats}"
+    );
+    CoarseMount::start_of_second();
+    let scale_o = p.object("scale.c", &scale(5));
+    let stats = p.relink(&[&main, &scale_o, &offset_o], "126\n");
+    assert_eq!(verdict(&stats), "patch", "{stats}");
+    let stats = p.relink(&[&main, &scale_o, &offset_o], "126\n");
+    assert_eq!(
+        verdict(&stats),
+        "null",
+        "the patched digest proves it:\n{stats}"
+    );
+    flip_middle_byte();
+    let stats = p.relink(&[&main, &scale_o, &offset_o], "126\n");
+    assert_eq!(verdict(&stats), "full", "edited after a patch:\n{stats}");
 }

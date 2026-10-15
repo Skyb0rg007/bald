@@ -15,7 +15,7 @@ use bald_fast_relink_plan::{
 use bald_input_cache_format::Loaded;
 use bald_input_cache_io::stat_path;
 use bald_input_cache_patch::{BuildIdDescriptor, PatchPlan};
-use bald_input_cache_state::{CacheRead, args_identity};
+use bald_input_cache_state::{CacheRead, args_identity, output_digests};
 use bald_input_name::MetadataIdentity;
 use bald_performance_policy::fast_relink::PRODUCTION as FAST_RELINK_POLICY;
 
@@ -160,7 +160,8 @@ fn prove<'arg, P: Send>(
     }
     // Coarse timestamps leave an in-place rewrite within their tick
     // invisible to the identity: there the recorded digest decides.
-    if !bald_input_cache_io::output_digest::matches(loaded.output(), output) {
+    let digests = output_digests(cache);
+    if !bald_input_cache_io::output_digest::matches(loaded.output(), output, digests) {
         return Err(FastRelinkMiss::OutputChanged);
     }
     let manifest = manifest::decode(

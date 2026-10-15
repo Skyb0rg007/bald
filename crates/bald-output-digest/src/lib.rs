@@ -221,7 +221,12 @@ pub fn build_id_digest(data: &[u8]) -> [u8; DIGEST_LEN] {
 /// [`build_id_digest`] of `data` with the bytes in `zeroed` read as zero:
 /// what a content-hash build ID stored there was computed as.
 pub fn digest_zeroing(data: &[u8], zeroed: std::ops::Range<usize>) -> [u8; DIGEST_LEN] {
-    let partials: Vec<DigestPartial> = (data.par_chunks(DIGEST_CHUNK).enumerate())
+    digest_finish(&partials_zeroing(data, zeroed), data.len())
+}
+
+/// The chunk partials behind [`digest_zeroing`].
+pub fn partials_zeroing(data: &[u8], zeroed: std::ops::Range<usize>) -> Vec<DigestPartial> {
+    (data.par_chunks(DIGEST_CHUNK).enumerate())
         .map(|(k, chunk)| {
             let start = k * DIGEST_CHUNK;
             let end = start + chunk.len();
@@ -232,8 +237,7 @@ pub fn digest_zeroing(data: &[u8], zeroed: std::ops::Range<usize>) -> [u8; DIGES
             owned[zeroed.start.max(start) - start..zeroed.end.min(end) - start].fill(0);
             digest_chunk_partial(k, &owned)
         })
-        .collect();
-    digest_finish(&partials, data.len())
+        .collect()
 }
 
 /// [`digest_zeroing`] of `len` bytes that `read_at` reads chunk by chunk
@@ -245,9 +249,30 @@ pub fn digest_reading(
     zeroed: std::ops::Range<usize>,
     read_at: impl Fn(&mut [u8], u64) -> bool + Sync,
 ) -> Option<[u8; DIGEST_LEN]> {
-    let partials = (0..len.div_ceil(DIGEST_CHUNK))
-        .into_par_iter()
-        .map_init(Vec::new, |buffer, k| {
+    let partials = partials_reading(len, zeroed, read_at)?;
+    Some(digest_finish(&partials, len))
+}
+
+/// The chunk partials behind [`digest_reading`].
+pub fn partials_reading(
+    len: usize,
+    zeroed: std::ops::Range<usize>,
+    read_at: impl Fn(&mut [u8], u64) -> bool + Sync,
+) -> Option<Vec<DigestPartial>> {
+    let chunks: Vec<usize> = (0..len.div_ceil(DIGEST_CHUNK)).collect();
+    read_partials(len, &zeroed, &chunks, &read_at)
+}
+
+/// The partials of `chunks` of `len` bytes that `read_at` reads.
+fn read_partials(
+    len: usize,
+    zeroed: &std::ops::Range<usize>,
+    chunks: &[usize],
+    read_at: &(impl Fn(&mut [u8], u64) -> bool + Sync),
+) -> Option<Vec<DigestPartial>> {
+    chunks
+        .par_iter()
+        .map_init(Vec::new, |buffer, &k| {
             let start = k * DIGEST_CHUNK;
             let end = len.min(start + DIGEST_CHUNK);
             buffer.resize(end - start, 0);
@@ -257,8 +282,84 @@ pub fn digest_reading(
             }
             Some(digest_chunk_partial(k, buffer))
         })
-        .collect::<Option<Vec<DigestPartial>>>()?;
-    Some(digest_finish(&partials, len))
+        .collect()
+}
+
+/// [`build_id_digest`] of the concatenation of `parts`, an output held in
+/// pieces, without assembling it: only a chunk that straddles two parts is
+/// copied.
+pub fn digest_parts(parts: &[&[u8]]) -> [u8; DIGEST_LEN] {
+    let len: usize = parts.iter().map(|part| part.len()).sum();
+    let partials: Vec<DigestPartial> = (0..len.div_ceil(DIGEST_CHUNK))
+        .into_par_iter()
+        .map(|k| {
+            let (start, end) = (k * DIGEST_CHUNK, len.min((k + 1) * DIGEST_CHUNK));
+            let mut owned = Vec::new();
+            let mut at = 0;
+            for part in parts {
+                let (from, to) = (start.max(at), end.min(at + part.len()));
+                if from < to {
+                    if to - from == end - start {
+                        return digest_chunk_partial(k, &part[from - at..to - at]);
+                    }
+                    owned.extend_from_slice(&part[from - at..to - at]);
+                }
+                at += part.len();
+            }
+            digest_chunk_partial(k, &owned)
+        })
+        .collect();
+    digest_finish(&partials, len)
+}
+
+/// The digest of `data`, whose chunk `partials` were taken before the bytes
+/// in `rewritten` changed: those chunks are hashed again.
+pub fn digest_rewritten(
+    partials: &mut [DigestPartial],
+    data: &[u8],
+    rewritten: std::ops::Range<usize>,
+) -> [u8; DIGEST_LEN] {
+    if rewritten.start < rewritten.end {
+        for k in rewritten.start / DIGEST_CHUNK..rewritten.end.div_ceil(DIGEST_CHUNK) {
+            let chunk = &data[k * DIGEST_CHUNK..data.len().min((k + 1) * DIGEST_CHUNK)];
+            partials[k] = digest_chunk_partial(k, chunk);
+        }
+    }
+    digest_finish(partials, data.len())
+}
+
+/// The digest of a file once `old_len` bytes whose chunk `partials` these
+/// are, now `len` bytes with the bytes in `dirty` rewritten: only the chunks
+/// they touch, and those from where the lengths part, are read again (see
+/// [`digest_reading`]). `partials` becomes the new file's.
+pub fn digest_updating(
+    partials: &mut Vec<DigestPartial>,
+    old_len: usize,
+    len: usize,
+    dirty: &[std::ops::Range<usize>],
+    read_at: impl Fn(&mut [u8], u64) -> bool + Sync,
+) -> Option<[u8; DIGEST_LEN]> {
+    (partials.len() == old_len.div_ceil(DIGEST_CHUNK)).then_some(())?;
+    let count = len.div_ceil(DIGEST_CHUNK);
+    let resized = if old_len == len {
+        count
+    } else {
+        old_len.min(len) / DIGEST_CHUNK
+    };
+    let mut chunks: Vec<usize> = (dirty.iter())
+        .filter(|range| range.start < range.end)
+        .flat_map(|range| range.start / DIGEST_CHUNK..range.end.div_ceil(DIGEST_CHUNK))
+        .filter(|&k| k < resized)
+        .chain(resized..count)
+        .collect();
+    chunks.sort_unstable();
+    chunks.dedup();
+    let fresh = read_partials(len, &(0..0), &chunks, &read_at)?;
+    partials.resize(count, [[0; 16]; DIGEST_LANES]);
+    for (k, partial) in chunks.into_iter().zip(fresh) {
+        partials[k] = partial;
+    }
+    Some(digest_finish(partials, len))
 }
 
 #[cfg(test)]
@@ -346,5 +447,95 @@ mod digest_tests {
         assert_eq!(digest_reading(0, 0..0, read_at), Some(build_id_digest(&[])));
         // A failed read is no digest.
         assert_eq!(digest_reading(len, 0..0, |_, at| at == 0), None);
+    }
+
+    fn sample(len: usize, salt: u8) -> Vec<u8> {
+        (0..len)
+            .map(|i| (i as u8).wrapping_mul(31) ^ salt)
+            .collect()
+    }
+
+    #[test]
+    fn digest_parts_is_the_digest_of_their_concatenation() {
+        let data = sample(DIGEST_CHUNK * 3 + 77, 5);
+        for cuts in [
+            vec![],
+            vec![0],
+            vec![10, DIGEST_CHUNK],
+            vec![DIGEST_CHUNK * 2, DIGEST_CHUNK * 3 + 77],
+        ] {
+            let mut parts = Vec::new();
+            let mut at = 0;
+            for cut in cuts {
+                parts.push(&data[at..cut]);
+                at = cut;
+            }
+            parts.push(&data[at..]);
+            assert_eq!(digest_parts(&parts), build_id_digest(&data));
+        }
+        assert_eq!(digest_parts(&[]), build_id_digest(&[]));
+    }
+
+    #[test]
+    fn a_rewritten_range_is_rehashed_in_place() {
+        let mut data = sample(DIGEST_CHUNK * 2 + 9, 1);
+        let at = DIGEST_CHUNK - 4..DIGEST_CHUNK + 12;
+        data[at.clone()].fill(0);
+        let mut partials = partials_zeroing(&data, 0..0);
+        data[at.clone()].fill(0xa5);
+        assert_eq!(
+            digest_rewritten(&mut partials, &data, at),
+            build_id_digest(&data)
+        );
+    }
+
+    #[test]
+    fn digest_updating_rereads_only_what_changed() {
+        let old = sample(DIGEST_CHUNK * 4 + 100, 2);
+        for (len, dirty) in [
+            (
+                old.len(),
+                vec![5..9, DIGEST_CHUNK * 3..DIGEST_CHUNK * 3 + 1],
+            ),
+            (
+                old.len() + DIGEST_CHUNK + 3,
+                vec![3..4, DIGEST_CHUNK + 1..DIGEST_CHUNK + 2],
+            ),
+            (DIGEST_CHUNK * 2 + 5, vec![]),
+            (old.len(), vec![]),
+        ] {
+            let mut new = old.clone();
+            new.resize(len, 7);
+            for range in &dirty {
+                new[range.clone()].iter_mut().for_each(|b| *b ^= 0xff);
+            }
+            let reads = std::sync::atomic::AtomicUsize::new(0);
+            let read_at = |buffer: &mut [u8], at: u64| {
+                reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let at = at as usize;
+                buffer.copy_from_slice(&new[at..at + buffer.len()]);
+                true
+            };
+            let mut partials = partials_zeroing(&old, 0..0);
+            let digest = digest_updating(&mut partials, old.len(), len, &dirty, read_at);
+            assert_eq!(digest, Some(build_id_digest(&new)));
+            assert_eq!(partials, partials_zeroing(&new, 0..0));
+            let unchanged = old.len().min(len) / DIGEST_CHUNK;
+            let at_most = dirty.len() * 2 + len.div_ceil(DIGEST_CHUNK)
+                - unchanged.min(len.div_ceil(DIGEST_CHUNK));
+            assert!(reads.into_inner() <= at_most.min(len.div_ceil(DIGEST_CHUNK)));
+        }
+        // Partials of some other length prove nothing.
+        let mut partials = partials_zeroing(&old, 0..0);
+        assert_eq!(
+            digest_updating(
+                &mut partials,
+                old.len() + DIGEST_CHUNK,
+                old.len(),
+                &[],
+                |_, _| true
+            ),
+            None
+        );
     }
 }

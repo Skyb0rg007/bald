@@ -40,6 +40,15 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
         )
 }
 
+/// Whether the image the writer maps is the final output: no raw
+/// `--oformat` conversion and no `--gdb-index` or separate-debug pass
+/// rewrites it afterwards.
+pub fn output_final_at_write(args: &LinkArgs<'_, '_>) -> bool {
+    args.elf.optimization.oformat.is_none()
+        && !args.elf.diagnostics.gdb_index
+        && args.elf.diagnostics.separate_debug_file.is_none()
+}
+
 /// `--[no-]apply-dynamic-relocs`: whether a place a RELA dynamic relocation
 /// fills also holds its link-time value. Yes by default, except on riscv64,
 /// where GNU ld and mold both leave it zero: mold found static PIEs that

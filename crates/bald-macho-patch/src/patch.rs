@@ -120,7 +120,10 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
         .map_err(|error| format!("the output cannot be published: {error}"))?;
     bald_input_cache_io::touch_modified(request.output)
         .map_err(|_| String::from("the output cannot be touched"))?;
-    bald_fast_relink_commit::commit_foreign(request.cache, changes);
+    let dirty: Vec<_> = (writes.iter())
+        .map(|(at, bytes)| *at..at + bytes.len())
+        .collect();
+    bald_fast_relink_commit::commit_foreign(request.cache, changes, &dirty);
     snapshot.uuid = uuid;
     request.context.defer(move |_| {
         if snapshot.save(&snapshot_path).is_none() {

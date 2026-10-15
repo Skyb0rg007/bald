@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-args-common = { path = "../bald-args-common" }
 bald-args-pe = { path = "../bald-args-pe" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-pe-section-order = { path = "../bald-pe-section-order" }
 bald-input-name = { path = "../bald-input-name" }
 rustc-hash.workspace = true

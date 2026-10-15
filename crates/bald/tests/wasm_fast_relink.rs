@@ -632,3 +632,43 @@ fn outputs_take_executable_mode_less_umask() {
         }
     }
 }
+
+/// On a filesystem with coarse times the cache records the output's digest,
+/// which full links and patches take from the bytes they wrote rather than
+/// read back: the untouched output null-links against it, and an edit
+/// within the tick, which moves no time, relinks. Skipped without FUSE.
+#[cfg(unix)]
+#[test]
+fn coarse_times_prove_the_output_by_the_digest_it_was_written_with() {
+    if skip() {
+        return;
+    }
+    let Some(mount) = bald_test_support_relink::coarse_mount::CoarseMount::new() else {
+        return;
+    };
+    let mut t = Relink {
+        dir: tempfile::tempdir_in(mount.path()).unwrap(),
+        inputs: Vec::new(),
+        flags: Vec::new(),
+    };
+    t.add("value.c", VALUE_C, &["-O1", "-DVALUE=42"]);
+    t.add("main.c", MAIN_C, &["-O1"]);
+    let output = t.path("out.wasm");
+    let flip_last_byte = || {
+        let bytes = std::fs::read(&output).unwrap();
+        let last = bytes.len() - 1;
+        let file = std::fs::File::options().write(true).open(&output).unwrap();
+        std::os::unix::fs::FileExt::write_all_at(&file, &[bytes[last] ^ 1], last as u64).unwrap();
+    };
+    bald_test_support_relink::coarse_mount::CoarseMount::start_of_second();
+    relink(&t, &[], "full");
+    flip_last_byte();
+    relink(&t, &[], "full");
+    relink(&t, &[], "null");
+    bald_test_support_relink::coarse_mount::CoarseMount::start_of_second();
+    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=7"]);
+    relink(&t, &[], "patch");
+    relink(&t, &[], "null");
+    flip_last_byte();
+    relink(&t, &[], "full");
+}

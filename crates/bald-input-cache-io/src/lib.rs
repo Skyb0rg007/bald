@@ -10,9 +10,50 @@ pub mod output_digest;
 /// let the server stamp it when the data arrives. Unknown platforms are
 /// assumed to behave like the latter.
 pub fn mtime_moves_at_writeback(file: &std::fs::File) -> bool {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::os::fd::AsRawFd;
+        // SAFETY: the descriptor is open for the call and `stat` is writable.
+        statfs_moves(|stat| unsafe { libc::fstatfs(file.as_raw_fd(), stat) })
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = file;
+        true
+    }
+}
+
+/// [`mtime_moves_at_writeback`] for the file at `path`, without opening it:
+/// an open is a round trip to a FUSE server, which drops the file's page
+/// cache there.
+pub fn mtime_moves_at_writeback_at(path: &std::path::Path) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+            return true;
+        };
+        // SAFETY: `path` is NUL-terminated and `stat` is writable.
+        statfs_moves(|stat| unsafe { libc::statfs(path.as_ptr(), stat) })
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = path;
+        true
+    }
+}
+
+/// Whether the filesystem that `statfs` (`fstatfs` or `statfs`, 0 on
+/// success) describes moves mtime at writeback; true if it fails.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn statfs_moves(statfs: impl FnOnce(&mut libc::statfs) -> libc::c_int) -> bool {
+    // SAFETY: `stat` is a plain C struct the kernel fills on success.
+    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+    if statfs(&mut stat) != 0 {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
         const REMOTE: [u32; 10] = [
             0x6969,      // NFS
             0xFF53_4D42, // CIFS
@@ -25,37 +66,19 @@ pub fn mtime_moves_at_writeback(file: &std::fs::File) -> bool {
             0x0BD0_0BD0, // Lustre
             0x4750_4653, // GPFS
         ];
-        // SAFETY: `stat` is a plain C struct the kernel fills on success.
-        let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
-        // SAFETY: the descriptor is open for the call and `stat` is writable.
-        if unsafe { libc::fstatfs(file.as_raw_fd(), &mut stat) } != 0 {
-            return true;
-        }
         // Every magic fits in 32 bits; `f_type`'s width varies by target.
         REMOTE.contains(&(stat.f_type as u32))
     }
     #[cfg(target_os = "macos")]
     {
-        use std::os::fd::AsRawFd;
         // APFS and HFS+ set a file's mtime when it is written, so only a
         // network or user-space filesystem can move it later.
         const LOCAL: [&[u8]; 2] = [b"apfs", b"hfs"];
-        // SAFETY: `stat` is a plain C struct the kernel fills on success.
-        let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
-        // SAFETY: the descriptor is open for the call and `stat` is writable.
-        if unsafe { libc::fstatfs(file.as_raw_fd(), &mut stat) } != 0 {
-            return true;
-        }
         let name: Vec<u8> = (stat.f_fstypename.iter())
             .take_while(|&&byte| byte != 0)
             .map(|&byte| byte as u8)
             .collect();
         !LOCAL.contains(&name.as_slice())
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        let _ = file;
-        true
     }
 }
 

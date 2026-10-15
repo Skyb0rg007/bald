@@ -513,6 +513,10 @@ pub fn finish<'link>(
             bald_output_io::OutputMode::Executable,
         )?;
     }
+    // The image is final: where the cache needs its digest, hash it here.
+    if let Some(digests) = bald_input_cache_state::output_digests(input_context.cache_read()) {
+        digests.note_written(output, &[&linked.image]);
+    }
     if let Some(bytes) = &linked.incremental_state
         && let Err(why) = relink::save_state(input_context, bytes, linked.incremental_uses.as_ref())
     {

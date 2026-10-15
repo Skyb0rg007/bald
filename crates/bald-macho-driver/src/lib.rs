@@ -688,7 +688,8 @@ fn link_inner(
     }
     let patch = linked.patch.take();
     #[cfg(unix)]
-    let uuid = write_signed(output, &output_file, linked)?;
+    let digests = bald_input_cache_state::output_digests(input_context.cache_read());
+    let uuid = write_signed(output, &output_file, linked, digests)?;
     #[cfg(not(unix))]
     let uuid = write_signed(output, linked, output_transaction)?;
     if let Some(source) = patch {
@@ -786,6 +787,7 @@ fn write_signed(
     path: &Path,
     file: &std::fs::File,
     linked: macho_layout::LinkedImage,
+    digests: Option<&bald_input_cache_io::output_digest::OutputDigests>,
 ) -> Result<Option<[u8; 16]>> {
     use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
     let macho_layout::LinkedImage {
@@ -833,6 +835,10 @@ fn write_signed(
             )
         })
         .with_context(|| format!("cannot write {}", path.display()))?;
+    // The file is the image, then its link-edit data, all final now.
+    if let Some(digests) = digests.filter(|_| base == image.len()) {
+        digests.note_written(path, &[&image, &linkedit]);
+    }
     file.set_permissions(std::fs::Permissions::from_mode(
         bald_output_stage::output_mode(true),
     ))

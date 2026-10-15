@@ -431,8 +431,10 @@ pub fn patch(
     // Runs of adjacent pages go out in one write each.
     let mut run: Vec<u8> = Vec::new();
     let mut run_start = 0;
+    let mut dirty = Vec::new();
     for (index, page) in overlay.changed() {
         let at = index * bald_macho_incr_image::overlay::PAGE;
+        dirty.push(at as usize..at as usize + page.len());
         if run.is_empty() || run_start + run.len() as u64 != at || run.len() >= 8 << 20 {
             if !run.is_empty() {
                 io(write_all_at(&file, &run, run_start))?;
@@ -446,6 +448,8 @@ pub fn patch(
         io(write_all_at(&file, &run, run_start))?;
     }
     io(write_all_at(&file, &signature, tail.code_limit))?;
+    let signed = tail.code_limit as usize;
+    dirty.push(signed..signed + signature.len());
     io(file.set_len(tail.code_limit + signature.len() as u64))?;
     request
         .transaction
@@ -453,7 +457,7 @@ pub fn patch(
         .map_err(|error| format!("the output cannot be published: {error}"))?;
     bald_input_cache_io::touch_modified(request.output)
         .map_err(|_| "the output cannot be touched")?;
-    bald_fast_relink_commit::commit_foreign(request.cache, changes);
+    bald_fast_relink_commit::commit_foreign(request.cache, changes, &dirty);
 
     // The state and snapshot the next patch reads, written after the link.
     let new_uuid: [u8; 16] = OutputImage::read_at(&file, image.uuid_field as u64, 16)

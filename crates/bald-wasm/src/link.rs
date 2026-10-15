@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_input_cache_io::output_digest::OutputDigests;
 use bald_wasm_features::features;
 use bald_wasm_options::Options;
 use bald_wasm_output::output::Linked;
@@ -20,7 +21,7 @@ pub fn link(
     opts: &Options,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     argv: &[&str],
-    publish: impl FnOnce(Linked) -> Result<()>,
+    publish: impl FnOnce(Linked, Option<&OutputDigests>) -> Result<()>,
 ) -> Result<()> {
     let storage = bald_input_storage::LinkStorage::new();
     // Reuse the workers' compact first block on the calling thread too. Tiny
@@ -64,7 +65,8 @@ pub fn link(
         })
         .and_then(|mut linked| {
             let placed = linked.placed.take();
-            publish(linked).map(|()| placed)
+            let digests = bald_input_cache_state::output_digests(cache.commit().read());
+            publish(linked, digests).map(|()| placed)
         });
     let result = result.map(|placed| {
         timer.phase("wasm-write");

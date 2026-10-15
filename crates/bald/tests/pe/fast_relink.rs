@@ -4,6 +4,7 @@ use bald_test_support_pe::pe::{
     pdb_streams_without_invocation, pe_data_directory, pe_section_bytes, read_at_rva, read_u32,
     readobj, run_arm64_pe_payload, stderr, tools,
 };
+use bald_test_support_relink::coarse_mount::CoarseMount;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -3433,4 +3434,48 @@ fn a_weak_alias_an_archive_member_already_overrides_still_patches() {
         assert!(file_has_u64(&t.path("app.exe"), 0x5a17_e0c3_d2b1_f48e));
         assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix"), 35 + other as i32);
     }
+}
+
+/// Flip `path`'s last byte in place, keeping its size.
+#[cfg(unix)]
+fn flip_last_byte(path: &Path) {
+    let bytes = fs::read(path).unwrap();
+    let last = bytes.len() - 1;
+    let file = fs::File::options().write(true).open(path).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &[bytes[last] ^ 1], last as u64).unwrap();
+}
+
+/// On a filesystem with coarse times the cache records the image's digest,
+/// which full links and patches take from the bytes they wrote rather than
+/// read back: the untouched image null-links against it, and an edit within
+/// the tick, which moves no time, relinks. Skipped without FUSE.
+#[cfg(unix)]
+#[test]
+fn coarse_times_prove_the_image_by_the_digest_it_was_written_with() {
+    if !tools() {
+        return;
+    }
+    let Some(mount) = CoarseMount::new() else {
+        return;
+    };
+    let t = P {
+        dir: tempfile::tempdir_in(mount.path()).unwrap(),
+    };
+    let o = t.cc("entry.c", "int entry(void){return 42;}");
+    let output = t.path("app.exe");
+    CoarseMount::start_of_second();
+    assert_full(&link(&t, &o, &[]), "first link");
+    let image = read(&t, "app.exe");
+    flip_last_byte(&output);
+    assert_full(&link(&t, &o, &[]), "edited after a full link");
+    assert_eq!(read(&t, "app.exe"), image);
+    assert!(null(&link(&t, &o, &[])), "the written digest proves it");
+    CoarseMount::start_of_second();
+    t.cc("entry.c", "int entry(void){return 43;}");
+    assert_patched(&link(&t, &o, &[]), "patch");
+    let patched = read(&t, "app.exe");
+    assert!(null(&link(&t, &o, &[])), "the patched digest proves it");
+    flip_last_byte(&output);
+    assert_full(&link(&t, &o, &[]), "edited after a patch");
+    assert_eq!(read(&t, "app.exe"), patched);
 }

@@ -1065,20 +1065,26 @@ their own sections below.
   the trailing zeros of the output's times), a same-size edit later in the
   second the output was recorded in moves none of them, so there the cache
   also records a digest of the output: the content-hash build ID when the
-  link wrote a 20-byte one (`--build-id`, `sha1`), otherwise a parallel hash
-  of the output taken when its identity is recorded. A null link, patch or
-  rename proof against such a record first rehashes the output, and a
-  mismatch or a missing digest means a full link. Fine-grained filesystems
-  record and check no digest. A forked link records the output in its
+  link wrote a 20-byte one (`--build-id`, `sha1`), otherwise the same
+  chunked hash of the bytes the link wrote, taken from memory as it writes
+  them (the ELF mapping before it is unmapped, the PE, Mach-O and Wasm
+  images before or as they are written), not read back. A patch updates the
+  digest the proof computed, rehashing only the chunks it rewrote. Outputs
+  a later step rewrites (`--oformat binary`, `--gdb-index`, a separate debug
+  file), ELF `-r` outputs and Wasm images streamed to disk are hashed when
+  their identity is recorded. A null link, patch or rename proof against
+  such a record first rehashes the output, and a mismatch or a missing
+  digest means a full link. Fine-grained filesystems record and check no
+  digest, and the writers take none (one `fstatfs` and `fstat`, or `statfs`
+  and `stat`, tell). A forked link records the output in its
   teardown, after the build was released; it settles (touches) the output
   and notes its identity before the release, so an edit after it
   (`bald ... && patchelf ...`) moves that identity. Network and FUSE
   filesystems, which stamp the mtime at writeback, settle in teardown
-  instead, so there the forked link takes the output's digest before the
-  release (reading a 20-byte content-hash build ID; otherwise hashing the
-  output, which a FUSE mount that drops a file's page cache at every open
-  serves again: about 11-22 ms for 25 MiB and 55-110 ms for 200 MiB on a
-  Python passthrough), and teardown records the output only if it still
+  instead, so there the forked link notes the output's digest before the
+  release (the one it wrote, without opening the output: about 0.1 ms on a
+  Python FUSE passthrough at 25 and 200 MiB, where reading it back took
+  13-20 ms and 90-150 ms), and teardown records the output only if it still
   matches that digest; an output rewritten in between is recorded under an
   identity no file has, and the next link is full. `--no-fork` links and
   null or patch links record before the release and need none of this.

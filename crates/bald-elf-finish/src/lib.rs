@@ -785,6 +785,7 @@ pub fn finish_link_expanded<'link>(
             prepared_output: layout_prepopulate,
             tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),
             retained_build_id: Some(&retained_build_id),
+            final_bytes: bald_elf_link_options::output_final_at_write(args),
             // Closing a large mapped output on macOS writes it back first;
             // a fork parent need not wait for that. Without one, exit would
             // pay it later and slower.

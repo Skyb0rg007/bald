@@ -8,7 +8,7 @@ use bald_input_cache_io::output_digest::seal;
 use bald_input_cache_io::{open_loaded_cache, stat_id, stat_path, touch_modified, write_at};
 use bald_input_cache_notes::note_stamp_field_offset;
 use bald_input_cache_patch::{BuildIdDescriptor, PatchMode, PatchPlan};
-use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed};
+use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed, output_digests};
 use bald_input_cache_store::settle_output_best_effort;
 use bald_input_name::NoteTime;
 
@@ -76,7 +76,7 @@ pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
         return;
     }
     settle_output_best_effort(cache);
-    if let Some(identity) = patched_identity(out, plan.output.build_id) {
+    if let Some(identity) = patched_identity(cache, out, plan.output.build_id) {
         // The output identity is the final commit marker. A failed write
         // leaves the previous identity in place and forces a safe miss.
         write_commit_marker_best_effort(&file, CacheHeader::output_identity_patch(identity));
@@ -84,9 +84,14 @@ pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
 }
 
 /// Commit cache metadata after a format patched its own output from a
-/// [`ForeignChanges`] proof. The output identity is written last, so a torn
-/// update can only force a later full link.
-pub fn commit_foreign(cache: CacheCommit<'_>, plan: &ForeignChanges) {
+/// [`ForeignChanges`] proof, rewriting the byte ranges `dirty` of it. The
+/// output identity is written last, so a torn update can only force a later
+/// full link.
+pub fn commit_foreign(
+    cache: CacheCommit<'_>,
+    plan: &ForeignChanges,
+    dirty: &[std::ops::Range<usize>],
+) {
     mark_fast_relink_committed(cache);
     let Some(out) = cache.output_path() else {
         return;
@@ -114,16 +119,21 @@ pub fn commit_foreign(cache: CacheCommit<'_>, plan: &ForeignChanges) {
     if !fields_valid || !reseal_notes(&file) {
         return;
     }
+    if let Some(digests) = output_digests(cache.read()) {
+        digests.note_patched(out, dirty);
+    }
     settle_output_best_effort(cache);
-    if let Some(identity) = patched_identity(out, None) {
+    if let Some(identity) = patched_identity(cache, out, None) {
         write_commit_marker_best_effort(&file, CacheHeader::output_identity_patch(identity));
     }
 }
 
 /// The patched output's identity, with the digest a coarse filesystem's
 /// times need (see `output_digest::seal`): the build ID the patch rewrote,
-/// if it is one, or else a hash of the output.
+/// if it is one, or else the digest noted as it patched, or a hash of the
+/// output.
 fn patched_identity(
+    cache: CacheCommit<'_>,
     out: &std::path::Path,
     build_id: Option<BuildIdDescriptor>,
 ) -> Option<CacheOutputIdentity> {
@@ -135,6 +145,7 @@ fn patched_identity(
         CacheOutputIdentity::of(&md, identity),
         out,
         build_id_at,
+        output_digests(cache.read()),
     ))
 }
 
@@ -298,7 +309,9 @@ fn commit_patch_mapped(
     }
     fields_valid &= bald_input_cache_format::seal_notes(&mut cache).is_some();
     settle_output_best_effort(cache_session);
-    if fields_valid && let Some(identity) = patched_identity(out, plan.output.build_id) {
+    if fields_valid
+        && let Some(identity) = patched_identity(cache_session, out, plan.output.build_id)
+    {
         // The output identity is the commit marker. Write it after every
         // per-input field so a rejected/truncated cache mapping leaves the
         // old identity behind and forces a safe full link next time.

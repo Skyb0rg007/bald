@@ -845,6 +845,10 @@ fn commit(
             write_mapped(pdb, &writes.writes, Some(writes.len as u64))?;
         }
         request.output_transaction.publish()?;
+        if let Some(digests) = bald_input_cache_state::output_digests(c.cache.read()) {
+            let dirty: Vec<_> = (c.writes.iter()).map(|(at, b)| *at..at + b.len()).collect();
+            digests.note_patched(request.output, &dirty);
+        }
         // No fsync, as full links write without one: the next link proves the
         // outputs by identity and hash. Syncing flushed every page a recent
         // full link left dirty, over a second for a 1 GiB PDB.
@@ -889,6 +893,7 @@ fn commit(
                     bald_input_cache_format::CacheOutputIdentity::of(&md, id),
                     request.output,
                     None,
+                    bald_input_cache_state::output_digests(c.cache.read()),
                 ));
             write_all_at(
                 &cache_file,

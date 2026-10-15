@@ -30,13 +30,16 @@ pub fn complete_fast_relink(
         FastVerdict::Patch(plan) => {
             // Published before the cache commit stats the output by name.
             let patched = patch_output(output_path, &plan.output, output_transaction)
-                .and_then(|()| output_transaction.publish());
+                .and_then(|dirty| output_transaction.publish().map(|()| dirty));
             if patched.is_err() {
                 // Staged and possibly torn: a full link starts it afresh.
                 let _ = output_transaction.discard(output_path);
             }
             match patched {
-                Ok(()) => {
+                Ok(dirty) => {
+                    if let Some(digests) = bald_input_cache_state::output_digests(cache.read()) {
+                        digests.note_patched(output_path, &dirty);
+                    }
                     commit::commit_patch(cache, &plan);
                     bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);
                     timer.phase("patch-link");
