@@ -1943,8 +1943,9 @@ ones, from COFF objects, import libraries and static archives.
   disables ASLR. ARM64 requires ASLR. `/NXCOMPAT:NO`, `/ALIGN`, `/FILEALIGN`
   set the corresponding header fields. `/CETCOMPAT` emits extended DLL
   characteristics.
-- `/DELAYLOAD` (x64 and ARM64) builds delay-import descriptors, lazy thunks
-  and unwind records using `__delayLoadHelper2`.
+- `/DELAYLOAD` (x64, ARM64 and i386) builds delay-import descriptors and
+  lazy thunks using `__delayLoadHelper2` (`___delayLoadHelper2@8` on
+  i386), with unwind records on x64 and ARM64.
 - `/GUARD:CF` emits function, IAT and longjmp target tables and the
   load-configuration directory; `/GUARD:EHCONT` adds exception-continuation
   targets (x64 and ARM64). Modes combine; `NOEHCONT`, `NOLONGJMP` and `NO`
