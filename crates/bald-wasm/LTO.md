@@ -74,9 +74,11 @@ Without those files the link fails naming libLTO, the reason, and the
 ## Building from source
 
 `cargo build` compiles the helper automatically using `LLVM_CONFIG` (or a
-detected `llvm-config`) and the SDK's `clang++` (`CXX` overrides). It requires a
-shared LLVM development SDK and fails with prerequisite instructions if one is
-unavailable. All Bald code, including the embedded helper, is compiled locally.
+detected `llvm-config`) and the SDK's `clang++` (`CXX` overrides). Without a
+shared LLVM development SDK, or when the helper cannot be built against the one
+found, the build warns and embeds no helper; with `LLVM_CONFIG` or `CXX` set it
+fails with prerequisite instructions instead. All Bald code, including the
+embedded helper, is compiled locally.
 The build SDK becomes the default runtime; explicit library options and packaged
 backends still take precedence. LLVM itself remains external and must be installed
 on the machine running Bald. Moving the binary or using `cargo install` does not

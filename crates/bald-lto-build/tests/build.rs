@@ -254,3 +254,112 @@ fn cargo_reports_missing_sdk_with_installation_instructions() {
         assert!(error.contains(text), "missing {text}: {error}");
     }
 }
+
+/// `cargo check -p bald-lto-built` with only Rust, a C toolchain for build
+/// scripts and `extra` on PATH (no host LLVM), in `target`.
+#[cfg(unix)]
+fn check_without_host_llvm(target: &Path, extra: Option<&Path>, cxx: Option<&Path>) -> Output {
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let sysroot = Command::new(rustc).arg("--print=sysroot").output().unwrap();
+    assert!(sysroot.status.success(), "{sysroot:?}");
+    let bin = PathBuf::from(String::from_utf8(sysroot.stdout).unwrap().trim()).join("bin");
+    let tools = target.join("tools");
+    if !tools.exists() {
+        std::fs::create_dir_all(&tools).unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        for name in ["cc", "ld", "as"] {
+            if let Some(found) = std::env::split_paths(&path)
+                .map(|dir| dir.join(name))
+                .find(|path| path.is_file())
+            {
+                std::os::unix::fs::symlink(found, tools.join(name)).unwrap();
+            }
+        }
+    }
+    let path = std::env::join_paths(
+        [tools, bin.clone()]
+            .into_iter()
+            .chain(extra.map(Into::into)),
+    )
+    .unwrap();
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut command = Command::new(cargo);
+    command
+        .args([
+            "check",
+            "--locked",
+            "--offline",
+            "-p",
+            "bald-lto-built",
+            "--manifest-path",
+        ])
+        .arg(manifest)
+        .arg("--target-dir")
+        .arg(target.join("target"))
+        .env("PATH", path)
+        .env("RUSTC", bin.join("rustc"))
+        .env_remove("LLVM_CONFIG")
+        .env_remove("CXX")
+        .env_remove("BALD_PE_LTO_SDK")
+        .env("BALD_MOCK_SHARED", "static");
+    if let Some(cxx) = cxx {
+        command.env("CXX", cxx);
+    }
+    command.output().unwrap()
+}
+
+/// `cargo install` must work where LLVM is not installed, or only as a static
+/// SDK (LLVM's release tarballs), as the helper only serves non-ELF LTO.
+#[cfg(unix)]
+#[test]
+fn cargo_builds_without_a_usable_sdk_unless_one_is_named() {
+    let directory = TempDir::new().unwrap();
+    let output = check_without_host_llvm(directory.path(), None, None);
+    assert!(output.status.success(), "{output:?}");
+    let warnings = String::from_utf8_lossy(&output.stderr);
+    for text in [
+        "no LLVM development SDK found",
+        "without an embedded LTO helper",
+        "bald-lto-build",
+    ] {
+        assert!(warnings.contains(text), "missing {text}: {warnings}");
+    }
+
+    // An SDK on PATH whose helper cannot be built: a static LLVM.
+    let sdk = Sdk::new();
+    let bin = sdk.config.parent().unwrap();
+    std::fs::write(
+        bin.parent().unwrap().join("lib").join(format!(
+            "{}LTO{}",
+            std::env::consts::DLL_PREFIX,
+            std::env::consts::DLL_SUFFIX
+        )),
+        b"",
+    )
+    .unwrap();
+    let output = check_without_host_llvm(directory.path(), Some(bin), None);
+    assert!(output.status.success(), "{output:?}");
+    let warnings = String::from_utf8_lossy(&output.stderr);
+    for text in [
+        "cannot build the LTO helper",
+        "use a shared LLVM SDK",
+        "without an embedded LTO helper",
+    ] {
+        assert!(warnings.contains(text), "missing {text}: {warnings}");
+    }
+
+    // Naming the compiler makes the same failure an error.
+    let output = check_without_host_llvm(
+        directory.path(),
+        Some(bin),
+        Some(&bin.join(format!("clang++{}", std::env::consts::EXE_SUFFIX))),
+    );
+    assert!(!output.status.success(), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("use a shared LLVM SDK"), "{error}");
+    assert!(
+        error.contains("cannot build Bald's LLVM LTO helper"),
+        "{error}"
+    );
+}

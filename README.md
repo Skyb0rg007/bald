@@ -37,8 +37,9 @@ Bald uses ordinary pages.
 
 ## Development
 
-`cargo build` builds all Bald code from source, including the LLVM LTO helper.
-Install Rust and a shared LLVM development SDK with a C++17 compiler first:
+`cargo build` builds all Bald code from source, including the LLVM LTO helper
+that Wasm, PE and Mach-O LTO use. To embed that helper, install a shared LLVM
+development SDK with a C++17 compiler first:
 
 - Debian/Ubuntu: `sudo apt-get install clang llvm-dev`.
 - macOS: `brew install llvm` (Cargo also detects Homebrew's keg-only LLVM).
@@ -47,8 +48,11 @@ Install Rust and a shared LLVM development SDK with a C++17 compiler first:
   by our helper; setup builds a suitable SDK.
 
 Set `LLVM_CONFIG=/path/to/llvm-config` to select an SDK and `CXX=/path/to/clang++`
-to override its compiler. A missing or incompatible SDK fails the build with
-installation instructions. Cargo compiles the helper automatically and embeds
+to override its compiler. Without an SDK, or with one the helper cannot be
+built against (a static LLVM such as LLVM's release archives, or no clang++),
+the build warns and embeds no helper; ELF LTO, which loads the compiler's
+plugin, is unaffected. Setting `LLVM_CONFIG` or `CXX` makes such a failure an
+error with installation instructions instead. Cargo compiles the helper automatically and embeds
 it in the linker; no separate helper build command is needed. LLVM's shared
 libraries remain runtime dependencies. Build Bald natively on its host; it can
 still link programs for other supported targets. A cross build (or a
