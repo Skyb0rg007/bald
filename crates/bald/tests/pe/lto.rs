@@ -748,3 +748,65 @@ fn lld_link_lto_tuning_options_take_effect() {
         1
     );
 }
+
+/// clang's MinGW driver passes ld.lld's LTO options (`-plugin-opt=O0`,
+/// `-plugin-opt=mcpu=`, `-plugin-opt=jobs=`, `--thinlto-cache-dir=`), which
+/// ld.lld's MinGW driver hands to lld-link: a GNU-style PE link takes them.
+#[test]
+fn mingw_links_take_ld_lld_lto_options() {
+    let Some(library) = library() else {
+        return;
+    };
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-w64-mingw32",
+        "code.c",
+        "volatile int seed = 3;\nint value(int x){ return x * x + 1; }\nint entry(void){ return value(seed); }\n",
+        &["-flto=thin", "-O0", "-Xclang", "-disable-O0-optnone"],
+    );
+    let link = |options: &[&str]| {
+        let image = t.path("app.exe");
+        run(Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "i386pep", "-e", "entry", "--lto-library"])
+            .arg(&library)
+            .arg("-o")
+            .arg(&image)
+            .arg(&object)
+            .args(options)
+            .env("BALD_CACHE", "0"));
+        pe_section_bytes(&image, b".text")
+    };
+    let unoptimized = link(&["-plugin-opt=O0", "-plugin-opt=thinlto"]);
+    assert_eq!(unoptimized, link(&["--lto-O0"]));
+    assert_ne!(
+        unoptimized,
+        link(&["-plugin-opt=O3", "-plugin-opt=mcpu=x86-64"])
+    );
+    let cache = t.path("thin-cache");
+    link(&[
+        &format!("--thinlto-cache-dir={}", cache.display()),
+        "--thinlto-jobs=2",
+        "--thinlto-cache-policy=cache_size=50%",
+    ]);
+    let entries = cache_snapshot(&cache);
+    assert!(!entries.is_empty(), "--thinlto-cache-dir wrote no cache");
+    let error = run_err(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "i386pep", "-e", "entry", "-o"])
+            .arg(t.path("bad.exe"))
+            .arg(&object)
+            .arg("--thinlto-cache-policy=bogus=1"),
+    );
+    assert!(error.contains("Unknown key: 'bogus'"), "{error}");
+    let error = run_err(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "i386pep", "-e", "entry", "--lto-library"])
+            .arg(&library)
+            .arg("-o")
+            .arg(t.path("bad.exe"))
+            .arg(&object)
+            .arg("-plugin-opt=-bald-nonexistent-backend-option")
+            .env("BALD_CACHE", "0"),
+    );
+    assert!(error.contains("bald-nonexistent-backend-option"), "{error}");
+}

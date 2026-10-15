@@ -881,6 +881,8 @@ fn finish_parse<'arg>(
         no_section_headers,
         allow_multiple_def,
     );
+    let (gcc_plugin, llvm_options) = (elf_link.plugin.is_some(), &common.llvm_options);
+    bald_args_pe_compat::mingw_lto(gcc_plugin, &elf_link.plugin_opts, llvm_options, &mut pe)?;
     pe.excluded_libraries = elf_dynamic.exclude_libs.clone();
     pe.call_graph_profile_sort = optimization.call_graph_profile_sort.enabled();
     pe.call_graph_order = optimization.call_graph_order.clone();

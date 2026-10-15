@@ -2198,7 +2198,12 @@ and data exports, rebasing).
   also lld-link's `/opt:lldltojobs=N|all`). Object caching:
   `--lto-cache-dir PATH` or `/lldltocache:PATH` (PE), `-cache_path_lto
   PATH` (Mach-O); on PE `/lldltocachepolicy:` prunes the cache as in
-  lld-link. Changed modules and dependents recompile.
+  lld-link. Changed modules and dependents recompile. A GNU-style (MinGW)
+  PE link takes ld.lld's spellings of these as ld.lld's MinGW driver
+  passes them to lld-link: `--thinlto-cache-dir=`,
+  `--thinlto-cache-policy=`, `--thinlto-jobs=` and clang's
+  `-plugin-opt=O<n>`, `-plugin-opt=mcpu=`, `-plugin-opt=jobs=` and
+  `-plugin-opt=-<llvm option>`.
 - Mixed full-LTO/ThinLTO inputs use separate pipelines with coordinated
   prevailing definitions, so module flags need not match. Native references,
   exports, interposition and selected archive members decide which

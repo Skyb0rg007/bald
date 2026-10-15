@@ -70,7 +70,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         Self {
             context,
             library,
-            backend: backend.to_vec(),
+            backend: backend.iter().chain(&tuning.backend).cloned().collect(),
             cache,
             tuning,
             worker,

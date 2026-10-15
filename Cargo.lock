@@ -150,6 +150,7 @@ dependencies = [
  "bald-args-parse-a",
  "bald-args-parse-b",
  "bald-args-parse-c",
+ "bald-args-pe-compat",
  "bald-args-pe-gnu",
  "bald-args-pe-options",
  "bald-args-script",
@@ -274,6 +275,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-pe",
  "bald-args-state",
 ]
 

@@ -45,6 +45,10 @@ pub struct Tuning {
     pub codegen_level: Option<u8>,
     pub partitions: Option<usize>,
     pub cache_policy: Option<String>,
+    /// LLVM options from the GNU spellings ld.lld's MinGW driver turns into
+    /// lld-link's `-mllvm:` and `/opt:lldlto=` (`-plugin-opt=O2`,
+    /// `-plugin-opt=mcpu=`), after the link's own.
+    pub backend: Vec<String>,
 }
 
 impl Tuning {

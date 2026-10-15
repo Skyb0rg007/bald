@@ -10,6 +10,7 @@ bald-script-sort-section = { path = "../bald-script-sort-section" }
 bald-chroot = { path = "../bald-chroot" }
 bald-args-pe-gnu = { path = "../bald-args-pe-gnu" }
 bald-args-pe-options = { path = "../bald-args-pe-options" }
+bald-args-pe-compat = { path = "../bald-args-pe-compat" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-args-common = { path = "../bald-args-common" }

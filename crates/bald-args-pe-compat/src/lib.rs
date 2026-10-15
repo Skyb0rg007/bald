@@ -3,6 +3,7 @@
 //! recognises but refuses by name, and lld-link's `/OPT:` list.
 use anyhow::{Result, bail, ensure};
 use bald_args_common::IcfArg;
+use bald_args_pe::PeArgs;
 use bald_args_state::ParseState;
 
 /// Which settings a `/OPT:` list named, which decide lld-link's defaults
@@ -63,17 +64,7 @@ pub fn opt(options: &str, state: &mut ParseState<'_>) -> Result<OptNamed> {
             // lld's thread-pool strategy: `all` is every hardware thread,
             // and 0 or nothing its default, the link's thread count.
             _ if lower.starts_with("lldltojobs=") => {
-                let jobs = &lower["lldltojobs=".len()..];
-                state.pe.lto_tuning.jobs = match jobs {
-                    "all" => Some(0),
-                    "" => None,
-                    _ if number(jobs) => match jobs.parse::<u32>() {
-                        Ok(0) => None,
-                        Ok(jobs) => Some(jobs as usize),
-                        Err(_) => bail!("/opt:lldltojobs: invalid job count: {jobs}"),
-                    },
-                    _ => bail!("/opt:lldltojobs: invalid job count: {jobs}"),
-                };
+                state.pe.lto_tuning.jobs = jobs(&lower["lldltojobs=".len()..], "/opt:lldltojobs")?;
             }
             _ if lower.starts_with("lldltopartitions=") => {
                 let count = &lower["lldltopartitions=".len()..];
@@ -94,6 +85,69 @@ pub fn opt(options: &str, state: &mut ParseState<'_>) -> Result<OptNamed> {
         }
     }
     Ok(named)
+}
+
+/// An lld job count, as LLVM's get_threadpool_strategy reads it: `all` is
+/// every hardware thread (`Some(0)`), and 0 or nothing the default.
+fn jobs(text: &str, option: &str) -> Result<Option<usize>> {
+    Ok(match text {
+        "all" => Some(0),
+        "" => None,
+        _ => match text
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| text.parse::<u32>())
+        {
+            Some(Ok(0)) => None,
+            Some(Ok(jobs)) => Some(jobs as usize),
+            _ => bail!("{option}: invalid job count: {text}"),
+        },
+    })
+}
+
+/// In a GNU-style link, ld.lld's LTO options, which reach Bald as the
+/// LLVMgold `-plugin-opt=` spellings (`--thinlto-cache-dir=DIR` is
+/// `cache-dir=DIR`), and which a PE link takes as ld.lld's MinGW driver
+/// passes them to lld-link. Those for GCC's plugin (`gcc_plugin`) are
+/// GCC's.
+/// `-mllvm` options are among `plugin_opts` too, and are in `llvm_options`
+/// already.
+pub fn mingw_lto(
+    gcc_plugin: bool,
+    plugin_opts: &[String],
+    llvm_options: &[String],
+    pe: &mut PeArgs,
+) -> Result<()> {
+    if gcc_plugin {
+        return Ok(());
+    }
+    let mut from_mllvm = llvm_options.to_vec();
+    let tuning = &mut pe.lto_tuning;
+    for option in plugin_opts {
+        if option.starts_with('-') {
+            match from_mllvm.iter().position(|taken| taken == option) {
+                Some(at) => _ = from_mllvm.remove(at),
+                None => tuning.backend.push(option.clone()),
+            }
+        } else if let Some(level) = option
+            .strip_prefix('O')
+            .filter(|level| matches!(*level, "0" | "1" | "2" | "3"))
+        {
+            tuning.backend.push(format!("-O{level}"));
+        } else if let Some(cpu) = option.strip_prefix("mcpu=") {
+            tuning.backend.push(format!("-mcpu={cpu}"));
+        } else if let Some(count) = option.strip_prefix("jobs=") {
+            tuning.jobs = jobs(count, "--thinlto-jobs")?;
+        } else if let Some(directory) = option.strip_prefix("cache-dir=") {
+            pe.lto_cache = Some(directory.into());
+        } else if let Some(policy) = option.strip_prefix("cache-policy=") {
+            cache_policy(policy)?;
+            tuning.cache_policy = Some(policy.to_owned());
+        } else if let Some(count) = option.strip_prefix("lto-partitions=") {
+            tuning.partitions = count.parse().ok().filter(|count| *count != 0);
+        }
+    }
+    Ok(())
 }
 
 /// Check a ThinLTO cache pruning policy (`/lldltocachepolicy:`) as LLVM's
