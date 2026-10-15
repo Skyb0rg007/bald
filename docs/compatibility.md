@@ -105,7 +105,8 @@ their own sections below.
   as in GNU ld and lld. An `--as-needed` library's undefined references
   extract members only once an input before it (an extracted member, or a
   shared library the link keeps that does not list it in DT_NEEDED,
-  included) needs a name it defines: GNU ld drops a library nothing needed
+  included, even one whose own dependencies are missing) needs a name it
+  defines: GNU ld drops a library nothing needed
   at its position together with its references (lld instead keeps the
   library when such a member binds to it).
 - `--start-lib`/`--end-lib` treat objects like archive members (rustc's rlib
@@ -488,6 +489,10 @@ their own sections below.
 - Under `--gc-sections` a name only collected code referenced is no import:
   it stays out of `.dynsym`, and an `--as-needed` library nothing live uses
   is not needed (lld; GNU ld drops the symbol but keeps the library).
+- GNU-style, a kept shared library's strong reference makes an
+  `--as-needed` library after it that defines the name needed, unless a
+  kept library names it in DT_NEEDED; the referrer's own dependencies,
+  missing or found only through its runpath, do not matter (GNU ld).
 - Weak references alone do not make an `--as-needed` library needed; when
   nothing else does, they stay unbound as if nothing defined them, and a
   weak `name@VER` only that library provides is an error (GNU ld and lld).

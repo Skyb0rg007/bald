@@ -426,6 +426,90 @@ fn a_needed_library_nowhere_to_be_found_is_warned_of() {
     }
 }
 
+/// GNU ld keeps an --as-needed library that defines what a kept library
+/// strongly references unless a kept library names it in DT_NEEDED; the
+/// referrer's own dependencies do not matter. liba.so calls b and needs a
+/// libbx.so nowhere to be found, or a libb.so its `$ORIGIN` runpath finds
+/// but the line does not hold: the line's libb.so.1 is kept either way
+/// (and its reference to z extracts z.o from libz.a).
+#[test]
+fn a_referrer_with_unseen_dependencies_keeps_an_as_needed_library() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    let libb = "extern int z(void);\nint b(void) { return z() + 1; }\n";
+    library(&t, "sub", "b", libb, &["-Wl,-soname,libb.so.1"]);
+    library(&t, "stub", "bx", "int b(void) { return 0; }\n", &[]);
+    library(&t, "alt", "b", "int b(void) { return 0; }\n", &[]);
+    let liba = "extern int b(void);\nint afun(void) { return b(); }\n";
+    library(
+        &t,
+        "dep",
+        "a",
+        liba,
+        &["-Wl,--no-as-needed", "-Lstub", "-lbx"],
+    );
+    library(
+        &t,
+        "alt-dep",
+        "a",
+        liba,
+        &[
+            "-Wl,--no-as-needed",
+            "-Lalt",
+            "-lb",
+            "-Wl,-rpath,$ORIGIN/../alt",
+        ],
+    );
+    std::fs::create_dir_all(t.path("z")).unwrap();
+    std::fs::write(t.path("z/z.c"), "int z(void) { return 41; }\n").unwrap();
+    checked(
+        Command::new("gcc")
+            .current_dir(t.dir.path())
+            .args(["-c", "-fPIC", "z/z.c", "-o", "z/z.o"]),
+    );
+    checked(
+        Command::new("ar")
+            .current_dir(t.dir.path())
+            .args(["rcs", "z/libz.a", "z/z.o"]),
+    );
+    std::fs::write(
+        t.path("main.c"),
+        "extern int afun(void);\nint main(void) { return afun(); }\n",
+    )
+    .unwrap();
+    // (where liba.so is, the warning GNU ld gives)
+    let cases = [
+        ("dep", Some("libbx.so, needed by dep/liba.so, not found")),
+        ("alt-dep", None),
+    ];
+    for (dir, warning) in cases {
+        let ldir = format!("-L{dir}");
+        let args = [
+            "main.c", "-o", "out", &ldir, "-la", "-Lsub", "-lb", "z/libz.a",
+        ];
+        for linker in gnu_linkers() {
+            let out = link(&t, linker, &args, &[]);
+            assert!(out.status.success(), "{linker:?} {dir}: {}", stderr(&out));
+            assert_eq!(
+                stderr(&out).contains("needed by"),
+                warning.is_some(),
+                "{linker:?} {dir}: {}",
+                stderr(&out)
+            );
+            if let Some(warning) = warning {
+                assert!(stderr(&out).contains(warning), "{linker:?}");
+            }
+            let dynamic = readelf_stdout(&["-d", "-W"], &t.path("out"));
+            assert!(
+                dynamic.contains("[liba.so]") && dynamic.contains("[libb.so.1]"),
+                "{linker:?} {dir}: {dynamic}"
+            );
+        }
+    }
+}
+
 /// A cross link searches -rpath-link, -rpath and DT_RUNPATH but not the
 /// host's LD_LIBRARY_PATH, as a cross GNU ld does; the program then binds
 /// its callback under qemu.

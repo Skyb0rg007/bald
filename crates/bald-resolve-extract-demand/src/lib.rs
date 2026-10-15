@@ -8,7 +8,7 @@
 //! only members extracted since are read again.
 
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use bald_dynamic::{DsoRef, DsoRefKind, SharedObject};
 use bald_elf_types::STB_WEAK;
@@ -40,16 +40,7 @@ pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
         shared: (0..files.len())
             .filter(|&index| matches!(files[index].extraction_view(), ExtractionView::Dso(_)))
             .collect(),
-        sonames: FxHashSet::default(),
     };
-    demand.sonames = demand
-        .shared
-        .iter()
-        .filter_map(|&index| match files[index].extraction_view() {
-            ExtractionView::Dso(dso) => Some(dso.soname.as_bytes()),
-            _ => None,
-        })
-        .collect();
     demand.evaluate(libraries, Some(cache));
     if let Some(scan) = cache {
         // A library kept once stays kept: later questions see it as such.
@@ -264,7 +255,6 @@ struct Demand<'a, T> {
     known: FxHashMap<usize, bool>,
     /// The shared libraries' input indices, ascending.
     shared: Vec<usize>,
-    sonames: FxHashSet<&'a [u8]>,
 }
 
 impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
@@ -400,15 +390,13 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         dso: &SharedObject<'link>,
     ) -> bool {
         let soname = dso.soname.as_bytes();
-        // A library that needs this one by DT_NEEDED, or one the link
-        // cannot follow, does not make it needed (GNU ld's rule).
+        // A library that needs this one by DT_NEEDED does not make it
+        // needed; one whose own dependencies are missing still does (GNU
+        // ld's rule).
         let referrers: Vec<(usize, &'a SharedObject<'link>)> = self
             .shared_before(library)
             .filter(|(_, other)| {
-                !other
-                    .needed
-                    .iter()
-                    .any(|needed| *needed == soname || !self.sonames.contains(needed))
+                !other.needed.contains(&soname)
                     && other
                         .refs
                         .iter()
