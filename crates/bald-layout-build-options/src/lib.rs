@@ -154,6 +154,7 @@ where
                 unresolved: opts.dynamic.unresolved,
                 allow_shlib_undefined: opts.dynamic.allow_shlib_undefined,
             },
+            lld: opts.dynamic.lld_exports,
         },
         info: bald_layout_dyn_info::DynInfoOptions {
             arch: opts.target.arch,

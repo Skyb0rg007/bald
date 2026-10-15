@@ -493,6 +493,8 @@ their own sections below.
   `--as-needed` library after it that defines the name needed, unless a
   kept library names it in DT_NEEDED; the referrer's own dependencies,
   missing or found only through its runpath, do not matter (GNU ld).
+  Run as ld.lld, only the link's own references make one needed, as in
+  LLD 23.
 - Weak references alone do not make an `--as-needed` library needed; when
   nothing else does, they stay unbound as if nothing defined them, and a
   weak `name@VER` only that library provides is an error (GNU ld and lld).

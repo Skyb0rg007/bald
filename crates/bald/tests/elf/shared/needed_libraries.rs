@@ -431,7 +431,9 @@ fn a_needed_library_nowhere_to_be_found_is_warned_of() {
 /// referrer's own dependencies do not matter. liba.so calls b and needs a
 /// libbx.so nowhere to be found, or a libb.so its `$ORIGIN` runpath finds
 /// but the line does not hold: the line's libb.so.1 is kept either way
-/// (and its reference to z extracts z.o from libz.a).
+/// (and its reference to z extracts z.o from libz.a). LLD 23 keeps an
+/// --as-needed library only for the link's own references, so it drops
+/// libb.so.1 whatever liba.so needs, and so does bald run as ld.lld.
 #[test]
 fn a_referrer_with_unseen_dependencies_keeps_an_as_needed_library() {
     if skip() {
@@ -479,10 +481,12 @@ fn a_referrer_with_unseen_dependencies_keeps_an_as_needed_library() {
         "extern int afun(void);\nint main(void) { return afun(); }\n",
     )
     .unwrap();
+    library(&t, "plain-dep", "a", liba, &[]);
     // (where liba.so is, the warning GNU ld gives)
     let cases = [
         ("dep", Some("libbx.so, needed by dep/liba.so, not found")),
         ("alt-dep", None),
+        ("plain-dep", None),
     ];
     for (dir, warning) in cases {
         let ldir = format!("-L{dir}");
@@ -504,6 +508,15 @@ fn a_referrer_with_unseen_dependencies_keeps_an_as_needed_library() {
             let dynamic = readelf_stdout(&["-d", "-W"], &t.path("out"));
             assert!(
                 dynamic.contains("[liba.so]") && dynamic.contains("[libb.so.1]"),
+                "{linker:?} {dir}: {dynamic}"
+            );
+        }
+        for linker in [Linker::BaldLld, Linker::Lld] {
+            let out = link(&t, linker, &args, &[]);
+            assert!(out.status.success(), "{linker:?} {dir}: {}", stderr(&out));
+            let dynamic = readelf_stdout(&["-d", "-W"], &t.path("out"));
+            assert!(
+                dynamic.contains("[liba.so]") && !dynamic.contains("[libb.so.1]"),
                 "{linker:?} {dir}: {dynamic}"
             );
         }

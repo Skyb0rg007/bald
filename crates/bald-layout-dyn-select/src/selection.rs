@@ -89,7 +89,7 @@ pub(super) fn select_needed<'link>(
     walk_occurrences(
         dsos,
         resolution,
-        options.order,
+        (options.order, options.lld),
         &identities,
         &mut state,
         &mut schedule,
@@ -413,7 +413,7 @@ fn collect_nonpositional_common<'link>(
 fn walk_occurrences<'link>(
     dsos: &[SharedObject<'link>],
     resolution: &Resolution<'link>,
-    order: InputOrder<'_>,
+    (order, lld): (InputOrder<'_>, bool),
     identities: &[DsoId],
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
@@ -449,7 +449,9 @@ fn walk_occurrences<'link>(
             continue;
         }
         retain_direct_dso(index, dsos, identities, state);
-        record_strong_references((index, position), dsos, resolution, order, state, schedule);
+        if !lld {
+            record_strong_references((index, position), dsos, resolution, order, state, schedule);
+        }
     }
 }
 
