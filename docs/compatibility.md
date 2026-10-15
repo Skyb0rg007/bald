@@ -384,8 +384,10 @@ their own sections below.
   and definitions once a kept library needs it. An entry found nowhere
   gets GNU ld's warning (`libl.so, needed by liba.so, not found (try using
   -rpath or -rpath-link)`), and the references only it could answer are
-  then reported. The files read and the paths probed are inputs of the
-  relink cache, and the two variables part of its argument identity. Run
+  then reported. The files read, the paths probed and the directories an
+  ld.so.conf `include` glob lists are inputs of the relink cache (a file
+  added there sends the next link to a full one), and the two variables
+  part of its argument identity. Run
   as ld.lld, bald loads none, as lld does.
 - Past 65,279 output sections, `-r` and final links alike use extended
   section numbering: a `.symtab` symbol in a higher section says

@@ -1796,3 +1796,84 @@ fn a_library_loaded_for_dt_needed_is_an_input_of_the_relink_cache() {
     let (_, out) = t.link(&flags);
     assert_eq!(callbacks(&out, "full"), (true, false));
 }
+
+/// GNU ld searches the directories ld.so.conf lists for a DT_NEEDED entry,
+/// expanding its `include` globs. A conf file the glob matches only later
+/// changes what the link finds (ld.bfd then exports cb1 for libl.so), so
+/// the globbed directory is an input of the relink cache, while a link
+/// with nothing changed stays a null one.
+#[test]
+fn an_ld_so_conf_include_glob_is_an_input_of_the_relink_cache() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    for dir in ["sr/etc/ld.so.conf.d", "sr/opt/x"] {
+        std::fs::create_dir_all(t.path(dir)).unwrap();
+    }
+    std::fs::write(t.path("sr/etc/ld.so.conf"), "include ld.so.conf.d/*.conf\n").unwrap();
+    let object = t.obj(
+        "libl.s",
+        ".text\n.globl lfun\n.type lfun,@function\nlfun:\n jmp cb1@PLT\n",
+        &[],
+    );
+    let libl = t.path("sr/opt/x/libl.so");
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["-shared", "-soname=libl.so", "-o"])
+            .arg(&libl)
+            .arg(object),
+        "bald -shared libl.so",
+    );
+    let object = t.obj(
+        "liba.s",
+        ".text\n.globl afun\n.type afun,@function\nafun:\n jmp lfun@PLT\n",
+        &[],
+    );
+    let liba = t.path("liba.so");
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["-shared", "-soname=liba.so", "-o"])
+            .arg(&liba)
+            .arg(object)
+            .arg(&libl),
+        "bald -shared liba.so",
+    );
+    t.compile(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call afun@PLT\n mov $60, %eax\n syscall\n\
+         .globl cb1\n.type cb1,@function\ncb1:\n ret\n",
+        &[],
+    );
+    let sysroot = format!("--sysroot={}", t.path("sr").display());
+    let liba = liba.display().to_string();
+    let flags = [
+        "--no-fork",
+        "--stats",
+        "-pie",
+        "--warn-unresolved-symbols",
+        &sysroot,
+        &liba,
+    ];
+    let out_path = t.path("out");
+    let exports_cb1 = |out: &std::process::Output, verdict: &str| {
+        assert_verdict(out, verdict);
+        readelf_stdout(&["--dyn-syms", "-W"], &out_path)
+            .lines()
+            .any(|line| line.ends_with(" cb1") && !line.contains(" UND "))
+    };
+    // A directory changed within a timestamp tick is racy: it would send
+    // every link to a full one until it settles.
+    let settle = || std::thread::sleep(std::time::Duration::from_millis(50));
+    settle();
+    let (_, out) = t.link(&flags);
+    assert!(!exports_cb1(&out, "full"));
+    let (_, out) = t.link(&flags);
+    assert!(!exports_cb1(&out, "null"));
+    std::fs::write(t.path("sr/etc/ld.so.conf.d/x.conf"), "/opt/x\n").unwrap();
+    settle();
+    let (_, out) = t.link(&flags);
+    assert!(exports_cb1(&out, "full"));
+    let (_, out) = t.link(&flags);
+    assert!(exports_cb1(&out, "null"));
+}

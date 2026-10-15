@@ -1172,6 +1172,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-elf32",
  "bald-input-load",
+ "bald-input-name",
  "bald-layout-dyn-common",
  "rustc-hash",
 ]

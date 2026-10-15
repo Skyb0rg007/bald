@@ -11,6 +11,7 @@ bald-elf-types = { path = "../bald-elf-types" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-elf32 = { path = "../bald-input-elf32" }
 bald-input-load = { path = "../bald-input-load" }
+bald-input-name = { path = "../bald-input-name" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 rustc-hash.workspace = true
 
