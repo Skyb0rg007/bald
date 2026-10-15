@@ -830,6 +830,7 @@ their own sections below.
 - A script given as an input file rather than with `-T` (an implicit
   script) adds to the link as in ld: `INPUT`/`GROUP` files, `ENTRY` (unless
   `-e` names one), `EXTERN` as `-u`, `SEARCH_DIR` for the libraries it names,
+  `INCLUDE` (found next to it, then in the `-L` directories),
   and its assignments outside `SECTIONS`, `PROVIDE` and expressions over the
   link's symbols included, as top-level script assignments: like a `-T`
   script's, an absolute one may be reached PC-relative from a PIE.

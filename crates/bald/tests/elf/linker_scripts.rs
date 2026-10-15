@@ -3671,6 +3671,34 @@ fn implicit_script_commands_apply_like_ld() {
     assert_eq!(symbol_value(&exe, "derived"), Some(pulled + 1));
 }
 
+/// An implicit script may `INCLUDE` another, found next to it or in a `-L`
+/// directory, as GNU ld reads it; editing the included file relinks.
+#[test]
+fn implicit_script_includes_files() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.s",
+        ".globl _start\n_start: ret\n.data\n.quad near, far\n",
+        &[],
+    );
+    let dir = t.path("inc");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("far.ld"), "far = 0x200;\n").unwrap();
+    let near = write_file(&t, "near.ld", "near = 0x100;\n");
+    let script = write_file(&t, "top.ld", "INCLUDE near.ld\nINCLUDE far.ld\n");
+    let dir_arg = format!("-L{}", dir.display());
+    let args = [dir_arg.as_str(), script.to_str().unwrap()];
+    let exe = t.link_ok(&args);
+    assert_eq!(symbol_value(&exe, "near"), Some(0x100));
+    assert_eq!(symbol_value(&exe, "far"), Some(0x200));
+    std::fs::write(&near, "near = 0x300;\n").unwrap();
+    let exe = t.link_ok(&args);
+    assert_eq!(symbol_value(&exe, "near"), Some(0x300));
+}
+
 /// In a PIE, code may reach an implicit script's absolute symbol relative
 /// to the PC, as it may a `-T` script's or a `--defsym`'s: ld and lld
 /// accept it.

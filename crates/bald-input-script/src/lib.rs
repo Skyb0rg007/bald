@@ -9,7 +9,7 @@
 use anyhow::Result;
 use bald_script_expr::Assign;
 use bald_script_sections::Sections;
-use bald_script_types::Script;
+use bald_script_types::{IncludeLoader, Script};
 
 /// What an implicit script asks of the link besides its files.
 pub struct ImplicitScript {
@@ -30,14 +30,15 @@ pub struct ImplicitScript {
 /// cannot be one, or for a script that asks nothing of the link: such a
 /// file is no input of any kind. Syntax errors stay errors so their precise
 /// diagnostics are not replaced by a generic "unrecognized file type".
-pub fn parse(data: &[u8]) -> Result<Option<Script>> {
+/// `load` reads the files its `INCLUDE`s name.
+pub fn parse(data: &[u8], load: Option<&IncludeLoader<'_>>) -> Result<Option<Script>> {
     // Scripts are text and small; the bound keeps a stray binary out of the
     // parser rather than describing any real script.
     if data.len() > (1 << 20) || !data.is_ascii() {
         return Ok(None);
     }
     let text = std::str::from_utf8(data).expect("ASCII input is valid UTF-8");
-    let script = bald_script::parse(text).map_err(bald_error::Error::into_anyhow)?;
+    let script = bald_script::parse_with(text, load).map_err(bald_error::Error::into_anyhow)?;
     let empty = script.inputs.is_empty()
         && script.sections.is_none()
         && script.entry.is_none()
@@ -81,6 +82,7 @@ mod tests {
     fn input_script_preserves_as_needed_scope() {
         let script = parse(
             b"OUTPUT_FORMAT(\"elf64-x86-64\") GROUP(\"a path.o\" AS_NEEDED(libx.so liby.so) elf-helper.o)",
+            None,
         )
         .unwrap()
         .unwrap();
@@ -103,7 +105,7 @@ mod tests {
     #[test]
     fn input_script_preserves_syntax_errors() {
         for malformed in [&b"GROUP(a.o AS_NEEDED(libx.so)"[..], &b"GROUP a.o"[..]] {
-            let error = parse(malformed).unwrap_err().to_string();
+            let error = parse(malformed, None).unwrap_err().to_string();
             assert!(
                 error.contains("expected"),
                 "parser diagnostic was lost: {error}"
@@ -113,7 +115,7 @@ mod tests {
 
     #[test]
     fn directives_without_files_make_a_script() {
-        let mut script = parse(b"ENTRY(go) EXTERN(a b) PROVIDE(p = 1); q = a + 1;")
+        let mut script = parse(b"ENTRY(go) EXTERN(a b) PROVIDE(p = 1); q = a + 1;", None)
             .unwrap()
             .unwrap();
         let found = directives("s.ld", &mut script).unwrap();
@@ -123,9 +125,9 @@ mod tests {
             .map(|a| (a.name.as_str(), a.provide))
             .collect();
         assert_eq!(names, [("p", true), ("q", false)]);
-        assert!(parse(b"OUTPUT_ARCH(i386:x86-64)").unwrap().is_some());
-        assert!(parse(b"/* nothing */").unwrap().is_none());
-        let mut layout = parse(b"SECTIONS { .text : { *(.text) } }")
+        assert!(parse(b"OUTPUT_ARCH(i386:x86-64)", None).unwrap().is_some());
+        assert!(parse(b"/* nothing */", None).unwrap().is_none());
+        let mut layout = parse(b"SECTIONS { .text : { *(.text) } }", None)
             .unwrap()
             .unwrap();
         let found = directives("l.ld", &mut layout).unwrap();

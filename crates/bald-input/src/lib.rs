@@ -770,8 +770,22 @@ fn expand_input_script<'link>(
         checks_entries,
         ..
     } = input;
-    let Some(mut script) =
-        bald_input_script::parse(data).with_context(|| format!("{path}: invalid linker script"))?
+    let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
+    // `INCLUDE "file"`: next to the script, then in the -L directories, as
+    // a `-T` script's; the file read is an input of the relink cache.
+    let load = |name: &str| -> bald_error::Result<String> {
+        let found = std::iter::once(parent.join(name))
+            .chain(context.libraries.dirs().iter().map(|dir| dir.join(name)))
+            .find_map(|candidate| probe(context.input, candidate).ok())
+            .unwrap_or_else(|| PathBuf::from(name));
+        let text = mmap_input(context.input, &found)
+            .and_then(|data| Ok(std::str::from_utf8(data)?.to_owned()))
+            .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
+            .with_kind(ErrorKind::Environment)?;
+        Ok(text)
+    };
+    let Some(mut script) = bald_input_script::parse(data, Some(&load))
+        .with_context(|| format!("{path}: invalid linker script"))?
     else {
         bail!("{path}: unrecognized file type");
     };
@@ -796,7 +810,6 @@ fn expand_input_script<'link>(
             &searched
         }
     };
-    let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
     // GNU ld reads INPUT's entries in turn but rescans a GROUP whole: each
     // INPUT entry and each GROUP takes the next rank, and the entries of a
     // script it names take theirs before the next entry. A script read in a
