@@ -125,8 +125,11 @@ pub fn load<'link>(
                     let data = mmap_input(input_context, &path).with_context(|| {
                         format!("cannot read module-definition file {}", path.display())
                     })?;
-                    module_definition =
-                        Some(parse_module_definition(&path.display().to_string(), data)?);
+                    module_definition = Some(parse_module_definition(
+                        &path.display().to_string(),
+                        data,
+                        !pe_args.lld_link,
+                    )?);
                 } else if path
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("res"))

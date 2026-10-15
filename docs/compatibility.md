@@ -1577,6 +1577,12 @@ ones, from COFF objects, import libraries and static archives.
   `/INCLUDE` or as a plain object. lld-link alone takes the command line's
   target when that export is the only thing pulling the member in, as it
   reads such a member's directives after the command line's exports.
+- Module-definition `EXPORTS` read as a token stream, as lld-link and GNU
+  ld read them: an export may span lines and a line may hold several. The
+  attributes `DATA`, `NONAME` and `PRIVATE` are keywords only in upper case
+  under lld-link (as lld-link 23 reads them) and in upper or lower case in
+  GNU-style links (as GNU ld does); any other spelling names the next
+  export.
 - Module-definition `SECTIONS`/`SEGMENTS` apply `READ`, `WRITE`, `EXECUTE`
   and `SHARED` like `/SECTION`.
 

@@ -1650,3 +1650,124 @@ fn export_identity(image: &Path, implib: &Path) -> (Vec<String>, Vec<String>) {
     symbols.sort();
     (targets, symbols)
 }
+
+/// Each export of `image` as `name@ordinal` (`@ordinal` without a name).
+fn export_table(image: &Path) -> Vec<String> {
+    let mut table = Vec::new();
+    let mut ordinal = String::new();
+    for line in readobj(&["--coff-exports"], image).lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("Ordinal: ") {
+            ordinal = value.to_owned();
+        } else if let Some(name) = line.strip_prefix("Name:") {
+            table.push(format!("{}@{ordinal}", name.trim()));
+        }
+    }
+    table
+}
+
+/// Link a DLL of `definition` over functions named like export attributes,
+/// with Bald and the reference linker: lld-link 23, or with `gnu`, GNU ld.
+/// The export tables, or `None` for each that fails.
+fn definition_exports(
+    t: &P,
+    name: &str,
+    definition: &str,
+    gnu: bool,
+) -> Option<[Option<Vec<String>>; 2]> {
+    let source = t.path("attribute_names.s");
+    let names = "f1, f2, f3, data, Data, noname, private, NONAME, Private";
+    fs::write(
+        &source,
+        format!(
+            "  .text\n  .globl {names}\n{}",
+            names
+                .split(", ")
+                .map(|n| format!("{n}: ret\n"))
+                .collect::<String>()
+        ),
+    )
+    .unwrap();
+    let object = t.path("attribute_names.obj");
+    run(Command::new("llvm-mc")
+        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
+        .arg(&object)
+        .arg(&source));
+    let def = t.path(&format!("{name}.def"));
+    fs::write(&def, definition).unwrap();
+    let links: [(&str, Command); 2] = if gnu {
+        if !has("x86_64-w64-mingw32-ld") {
+            return None;
+        }
+        let mut bald = Command::new(bald_executable());
+        bald.args(["--no-fork", "-m", "i386pep", "--shared"]);
+        let mut ld = Command::new("x86_64-w64-mingw32-ld");
+        ld.arg("--shared");
+        [("bald", bald), ("ld", ld)]
+    } else {
+        [
+            ("bald", bald_as_lld_link(t.dir.path())),
+            ("lld", reference_lld(Flavor::LldLink)),
+        ]
+    };
+    Some(links.map(|(tag, mut command)| {
+        let out = t.path(&format!("{name}_{tag}.dll"));
+        if gnu {
+            command.arg("-o").arg(&out);
+        } else {
+            command.args(["/dll", "/noentry", "/nodefaultlib"]);
+            command.arg(format!("/out:{}", out.display()));
+            command.arg(format!("/def:{}", def.display()));
+        }
+        command.arg(&object);
+        if gnu {
+            command.arg(&def);
+        }
+        let output = command.output().unwrap();
+        output.status.success().then(|| export_table(&out))
+    }))
+}
+
+/// `.def` export attributes are keywords only in the spellings the
+/// reference reads: lld-link 23 the upper-case one, GNU ld also the
+/// lower-case one. Any other spelling is the next export.
+#[test]
+fn module_definition_attributes_are_read_as_the_reference_spells_them() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    for (index, (definition, gnu, expected)) in [
+        ("EXPORTS\n f1 data\n", false, &["data@1", "f1@2"][..]),
+        ("EXPORTS\n f1 Data\n", false, &["Data@1", "f1@2"]),
+        ("EXPORTS\n f1 @3 noname\n", false, &["f1@3", "noname@4"]),
+        ("EXPORTS\n f1 private\n", false, &["f1@1", "private@2"]),
+        ("EXPORTS\n f1 DATA\n", false, &["f1@1"]),
+        ("EXPORTS\n f1\n DATA\n f2\n", false, &["f1@1", "f2@2"]),
+        ("EXPORTS f1 f2 f3\n", false, &["f1@1", "f2@2", "f3@3"]),
+        ("EXPORTS\n f1 data\n", true, &["f1@1"]),
+        ("EXPORTS\n f1 Data\n", true, &["Data@1", "f1@2"]),
+        ("EXPORTS\n f1 @3 noname\n", true, &["@3"]),
+        ("EXPORTS\n f1 private\n", true, &["f1@1"]),
+        ("EXPORTS\n f1 Private\n", true, &["Private@1", "f1@2"]),
+        ("EXPORTS\n f1\n data\n f2\n", true, &["f1@1", "f2@2"]),
+        ("EXPORTS\n f1 f2 f3\n", true, &["f1@1", "f2@2", "f3@3"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Some([bald, reference]) =
+            definition_exports(&t, &format!("attributes{index}"), definition, gnu)
+        else {
+            continue;
+        };
+        let expected: Vec<String> = expected.iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            reference.as_ref(),
+            Some(&expected),
+            "{definition:?} gnu={gnu}"
+        );
+        assert_eq!(bald, reference, "{definition:?} gnu={gnu}");
+    }
+}
