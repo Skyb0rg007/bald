@@ -789,7 +789,12 @@ mod tests {
             assert_eq!(parsed.exports, exports, "{definition:?}");
         }
         let error = parse_module_definition("api.def", b"EXPORTS\nf1 DATA\n@5\n", true);
-        assert!(error.unwrap_err().to_string().contains("after an attribute"));
+        assert!(
+            error
+                .unwrap_err()
+                .to_string()
+                .contains("after an attribute")
+        );
     }
 
     #[test]
