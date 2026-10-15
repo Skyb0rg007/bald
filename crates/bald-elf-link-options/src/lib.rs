@@ -178,7 +178,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     }
     // A REL target keeps its addends in the relocated places, so there is
     // nothing to leave out; mold refuses the request there too.
-    if args.elf.layout.content.apply_dynamic_relocs == Some(false) && !arch.uses_rela() {
+    // SH writes RELA, but glibc's SH loader still reads in-place addends.
+    if args.elf.layout.content.apply_dynamic_relocs == Some(false)
+        && (!arch.uses_rela() || matches!(arch, Arch::Sh4 | Arch::Sh4Be))
+    {
         return Err(bald_error::unsupported(format!(
             "--no-apply-dynamic-relocs may not be used on {arch:?}: its dynamic relocations keep their addends in place"
         )));

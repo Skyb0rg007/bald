@@ -967,7 +967,8 @@ their own sections below.
   place (not JUMP_SLOT lazy targets or RELR places), matching mold.
   `--apply-dynamic-relocs` is the default except on riscv64 and sparc64. The
   former is refused on the REL targets (i386 and 32-bit ARM), as by mold, and
-  works on every RELA one, 32-bit included; the latter is refused on sparc64.
+  on SH-4, whose glibc loader still reads addends in place; it works on every
+  other RELA target, 32-bit included. The latter is refused on sparc64.
 - `--zero-to-bss` and `--no-apply-dynamic-relocs` disable the incremental
   patch path.
 - `--package-metadata` writes a validated JSON `.note.package`.
