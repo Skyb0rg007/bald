@@ -150,6 +150,83 @@ pub fn mingw_lto(
     Ok(())
 }
 
+/// ld.lld's MinGW driver options that are lld-link's under other names:
+/// `--delayload=X` is `/delayload:X`, `--Xlink=X` passes `X` on. Returns
+/// the lld-link options to take (none for `--guard-cf`, which waits for
+/// the whole command line). One dash works too in a PE emulation
+/// (`pe_gnu`).
+pub fn mingw_option<'a>(
+    arg: &'a str,
+    pe_gnu: bool,
+    mut next: impl FnMut() -> Option<&'a str>,
+    pe: &mut PeArgs,
+) -> Result<Option<Vec<String>>> {
+    let Some(name) = arg
+        .strip_prefix("--")
+        .or_else(|| arg.strip_prefix('-').filter(|_| pe_gnu))
+    else {
+        return Ok(None);
+    };
+    let (name, joined) = name
+        .split_once('=')
+        .map_or((name, None), |(n, v)| (n, Some(v)));
+    let guard = match (name, joined) {
+        ("guard-cf", None) => Some((Some(true), None)),
+        ("no-guard-cf", None) => Some((Some(false), None)),
+        ("guard-longjmp", None) => Some((None, Some(true))),
+        ("no-guard-longjmp", None) => Some((None, Some(false))),
+        _ => None,
+    };
+    let lld_link = match name {
+        _ if guard.is_some() => "",
+        "delayload" => "delayload",
+        "dependent-load-flag" => "dependentloadflag",
+        "Xlink" => "",
+        "functionpadmin" => "functionpadmin",
+        _ => return Ok(None),
+    };
+    pe.gnu_pe_option.get_or_insert_with(|| format!("--{name}"));
+    if let Some((cf, longjmp)) = guard {
+        pe.mingw_guard.0 = cf.or(pe.mingw_guard.0);
+        pe.mingw_guard.1 = longjmp.or(pe.mingw_guard.1);
+        return Ok(Some(Vec::new()));
+    }
+    // `--functionpadmin` alone is the machine's default padding.
+    let value = match joined {
+        Some(value) => value,
+        None if name == "functionpadmin" => return Ok(Some(vec!["/functionpadmin".into()])),
+        None => match next() {
+            Some(value) => value,
+            None => bail!("--{name}: missing argument"),
+        },
+    };
+    Ok(Some(vec![if lld_link.is_empty() {
+        // lld-link takes `-option` and `/option` alike.
+        match value.strip_prefix('-') {
+            Some(option) => format!("/{option}"),
+            None => value.to_owned(),
+        }
+    } else {
+        format!("/{lld_link}:{value}")
+    }]))
+}
+
+/// What only the whole command line decides for ld.lld's MinGW options:
+/// `--guard-cf` is lld-link's `/guard:cf,longjmp` unless
+/// `--no-guard-longjmp` says `nolongjmp`; `--guard-longjmp` alone warns.
+pub fn mingw_guard(pe: &mut PeArgs, warn: impl FnOnce(&str)) {
+    match pe.mingw_guard {
+        (Some(true), longjmp) => {
+            pe.guard_cf = true;
+            pe.guard_longjmp = longjmp.unwrap_or(true);
+        }
+        (_, Some(true)) => {
+            warn("parameter --guard-longjmp only takes effect when used with --guard-cf")
+        }
+        _ => {}
+    }
+}
+
 /// Check a ThinLTO cache pruning policy (`/lldltocachepolicy:`) as LLVM's
 /// parseCachePruningPolicy reads it, so a bad one fails as in lld-link,
 /// whether or not the link compiles bitcode.

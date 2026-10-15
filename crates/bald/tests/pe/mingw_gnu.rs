@@ -1,7 +1,7 @@
 //! MinGW (GNU ld-style) links driven by gcc, checked against GNU ld.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::{P, pe_command, run};
+use bald_test_support_pe::pe::{P, has, pe_command, run};
 use std::{path::Path, process::Command};
 
 /// Whether `tool` runs, and a PE runner is at hand.
@@ -495,4 +495,93 @@ fn default_entries_are_gnu_lds() {
             assert_eq!(bald, gnu, "{arch} {subsystem}");
         }
     }
+}
+
+/// ld.lld's MinGW driver options, which clang passes (`-mguard=cf` is
+/// `--guard-cf`) and llvm-mingw users write: `--delayload=` delay-loads a
+/// DLL, `--guard-cf`, `--dependent-load-flag=`, `--functionpadmin` and
+/// `--Xlink=` (an lld-link option) are lld-link's.
+#[test]
+fn ld_lld_mingw_options_apply() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    if !have(gcc) || !has("llvm-dlltool") {
+        return;
+    }
+    let t = P::new();
+    // A DLL of ours, delay-loaded through mingwex's __delayLoadHelper2. As
+    // in lld, only short import members (llvm-dlltool's, not GNU ld's) can
+    // be delay-loaded.
+    compile(&t, gcc, "d.c", "int dfunc(int x) { return x * 11; }\n", &[]);
+    run(Command::new(gcc)
+        .current_dir(t.dir.path())
+        .args(["-shared", "d.o", "-o", "d.dll"]));
+    std::fs::write(t.path("d.def"), "LIBRARY d.dll\nEXPORTS\n  dfunc\n").unwrap();
+    run(Command::new("llvm-dlltool")
+        .current_dir(t.dir.path())
+        .args(["-m", "i386:x86-64", "-d", "d.def", "-l", "libd.dll.a"]));
+    compile(
+        &t,
+        gcc,
+        "m.c",
+        "#include <stdio.h>\nint dfunc(int);\n\
+         int main() { printf(\"%d\\n\", dfunc(2)); return 0; }\n",
+        &[],
+    );
+    let link = |image: &str, options: &[&str]| {
+        let mut command = gcc_bald(gcc, t.dir.path(), &["m.o", "-L.", "-ld", "-o", image]);
+        let output = command.args(options).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{options:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    for (image, options) in [
+        ("d1.exe", &["--delayload=d.dll"][..]),
+        ("d2.exe", &["-delayload", "d.dll"]),
+        ("d3.exe", &["--Xlink=-delayload:d.dll"]),
+    ] {
+        link(image, options);
+        let imports = run(Command::new("llvm-readobj")
+            .arg("--coff-imports")
+            .arg(t.path(image)));
+        assert!(imports.contains("DelayImport {"), "{options:?}: {imports}");
+        let o = pe_command(&t.path(image))
+            .unwrap()
+            .env("WINEPREFIX", t.path("wineprefix"))
+            .current_dir(t.dir.path())
+            .output()
+            .unwrap();
+        eprintln!(
+            "DEBUG {:?} {}",
+            o.status,
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(output(&t, image), "22\r\n", "{options:?}");
+    }
+    // Without a load configuration, lld-link warns for each as it applies.
+    let guard = "Control Flow Guard is enabled but '_load_config_used' is missing";
+    assert!(link("g1.exe", &["--guard-cf"]).contains(guard));
+    assert!(link("g2.exe", &["--no-guard-longjmp", "--guard-cf"]).contains(guard));
+    assert!(!link("g3.exe", &["--guard-cf", "--no-guard-cf"]).contains(guard));
+    assert!(
+        link("g4.exe", &["--guard-longjmp"])
+            .contains("parameter --guard-longjmp only takes effect when used with --guard-cf")
+    );
+    assert!(
+        link("l.exe", &["--dependent-load-flag=0x800"])
+            .contains("/dependentloadflag will have no effect")
+    );
+    // `--functionpadmin` is lld-link's `/functionpadmin`, which pads no
+    // function of GCC's objects there either.
+    link("p0.exe", &[]);
+    link("p1.exe", &["--functionpadmin"]);
+    link(
+        "p2.exe",
+        &["--functionpadmin=16", "--Xlink=/functionpadmin:5"],
+    );
+    let text = |image: &str| bald_test_support_pe::pe::pe_section_bytes(&t.path(image), b".text");
+    assert_eq!(text("p0.exe"), text("p1.exe"));
+    assert_eq!(text("p0.exe"), text("p2.exe"));
 }

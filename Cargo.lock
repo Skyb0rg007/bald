@@ -147,6 +147,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-args-lto",
  "bald-args-parse-a",
  "bald-args-parse-b",
  "bald-args-parse-c",
@@ -162,7 +163,6 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-layout-control",
- "bald-lld-lto-options",
  "bald-script-sort-section",
  "bald-version-script",
 ]
@@ -190,6 +190,16 @@ dependencies = [
  "bald-script-sections",
  "bald-symbol-pattern",
  "bald-version-script",
+]
+
+[[package]]
+name = "bald-args-lto"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-state",
+ "bald-args-values",
+ "bald-lld-lto-options",
 ]
 
 [[package]]

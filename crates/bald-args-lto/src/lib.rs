@@ -1,7 +1,11 @@
+//! The LLVM LTO options every output format's command line takes.
 use anyhow::{Result, ensure};
 use bald_args_state::ParseState;
 
-pub(super) fn handle<'a>(
+/// Take an LLVM LTO option every format shares: `-mllvm` (and lld-link's
+/// `/mllvm:`), `--lto-O<n>`, `--lto-adapter` and ld.lld's LTO options as
+/// LLVMgold plugin options.
+pub fn handle<'a>(
     arg: &str,
     argv: &mut impl Iterator<Item = &'a str>,
     state: &mut ParseState<'_>,

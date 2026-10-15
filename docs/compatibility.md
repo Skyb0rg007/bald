@@ -1614,6 +1614,13 @@ ones, from COFF objects, import libraries and static archives.
   lists debug sections' absolute relocations). `--base_file`, the spelling
   GNU ld's `--help` shows, is rejected as GNU ld rejects it. `--compat-implib` is
   refused: its `___imp_` aliases need GNU ld's long-format import members.
+- ld.lld's MinGW driver options work in GNU-style links as that driver
+  passes them to lld-link: `--guard-cf`/`--no-guard-cf` (clang's
+  `-mguard=cf`) with `--[no-]guard-longjmp` (on by default with
+  `--guard-cf`; alone it warns as ld.lld does), `--delayload=DLL` (for
+  short import members, as in lld), `--dependent-load-flag=`,
+  `--functionpadmin[=N]` and `--Xlink=OPTION`, which takes an lld-link
+  option.
 - **Direct linking to a DLL** (MinGW links only; lld-link mode refuses a
   `.dll` input as lld-link and link.exe do). A `.dll` named on the command
   line or found by `-l` links as the import library GNU ld makes of it

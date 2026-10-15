@@ -4,7 +4,6 @@
 //! requested behavior is already an invariant. Output- or diagnostic-changing
 //! options are rejected explicitly instead of being silently consumed.
 
-mod lto;
 use bald_args_pe_options::slash;
 
 use anyhow::{Context, Result, bail};
@@ -124,7 +123,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             diagnostics.set_demangle(on);
             continue;
         }
-        if lto::handle(arg, argv, &mut state)? {
+        if bald_args_lto::handle(arg, argv, &mut state)? {
             state.pe.lld_link |= arg.starts_with('/');
             continue;
         }
@@ -132,6 +131,18 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
         if arg.eq_ignore_ascii_case("-lldmingw") || arg.eq_ignore_ascii_case("/lldmingw") {
             (state.pe.lld_link, state.pe.lld_mingw, state.pe.auto_import) = (true, true, true);
             state.pe.stdcall.mingw = true;
+            continue;
+        }
+        if let Some(options) =
+            bald_args_pe_compat::mingw_option(arg, pe_gnu, || argv.next(), &mut state.pe)?
+        {
+            // A few short strings, which the parse state borrows for good.
+            for option in options.into_iter().map(|o| &*Box::leak(o.into_boxed_str())) {
+                if !slash::handle(option, &mut state, diagnostics, &mut pe_flags)? {
+                    slash::check_input(option)?;
+                    state.input.push_file(option);
+                }
+            }
             continue;
         }
         if slash::handle(arg, &mut state, diagnostics, &mut pe_flags)? {
@@ -816,6 +827,8 @@ fn finish_parse<'arg>(
     diagnostics: &Diagnostics,
     mut state: ParseState<'arg>,
 ) -> Result<Args<'arg>> {
+    let warn = |warning: &str| diagnostics.warn(format_args!("{warning}"));
+    bald_args_pe_compat::mingw_guard(&mut state.pe, warn);
     let bp = &state.optimization.balanced_order;
     if (bp.startup || bp.startup_compression) && bp.traces.is_none() {
         bail!("startup section ordering requires --irpgo-profile");
