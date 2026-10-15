@@ -164,7 +164,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // lld's -z rel and -z rela choose the dynamic relocation format; bald
     // writes the target's own (REL on i386 and ARM, RELA elsewhere), so a
     // request for the other is refused rather than ignored. ld.bfd ignores
-    // both with a warning.
+    // both with a warning, and so does bald run as GNU ld (the driver drops
+    // them).
     if let Some(rela) = args.elf.linking.z_flags.dynamic_rela
         && rela != arch.uses_rela()
         && !relocatable

@@ -132,6 +132,11 @@ fn run(
             let hash = &mut parsed.elf.dynamic.aux_hash;
             *hash = hash.rotate_left(17) ^ value.map_or(0, |value| bald_args_values::fnv1a(&value));
         }
+        // lld's dynamic relocation format, which GNU ld knows nothing of.
+        if let Some(rela) = parsed.elf.linking.z_flags.dynamic_rela.take() {
+            let keyword = if rela { "rela" } else { "rel" };
+            diagnostics.warn(format_args!("-z {keyword} ignored"));
+        }
     }
     if !one_shot {
         // Only a one-shot process may fork or leave through a quick exit.
