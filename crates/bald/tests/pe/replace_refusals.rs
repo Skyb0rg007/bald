@@ -778,3 +778,53 @@ fn new_references_to_local_imports_link_in_full() {
     assert_full(&out, "new reference", "LNK4217");
     assert!(stderr(&out).contains(&warning(&c)), "{}", stderr(&out));
 }
+
+/// A fresh link imports only what something refers to: a patch after
+/// which nothing refers to an import any more links in full, rather than
+/// keep the import (and its thunk) in the image. The last references may
+/// go in separate patches, and there may be many.
+#[test]
+fn imports_left_unreferenced_link_in_full() {
+    if !tools() {
+        return;
+    }
+    for callers in [2, 17] {
+        let context = format!("{callers} callers");
+        let t = P::new();
+        let Some(lib) = t.import_lib("other", &["ext_a", "ext_b"]) else {
+            return;
+        };
+        let calls: String = (0..callers).map(|i| format!("+f{i}(3)")).collect();
+        let decls: String = (0..callers).map(|i| format!("int f{i}(int);")).collect();
+        let main = cc(
+            &t,
+            "m.c",
+            &format!("{decls}int entry(void){{return 0{calls};}}"),
+        );
+        let caller = |i: usize, body: &str| {
+            let decls =
+                "__declspec(dllimport) int ext_a(int);__declspec(dllimport) int ext_b(int);";
+            cc(
+                &t,
+                &format!("a{i}.c"),
+                &format!("{decls}int f{i}(int x){{{body}}}"),
+            )
+        };
+        let mut inputs: Vec<PathBuf> = vec![main];
+        inputs.extend((0..callers).map(|i| caller(i, "return ext_a(x)*ext_b(x);")));
+        inputs.push(lib);
+        let inputs: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
+        link(&t, &inputs);
+        let drop_b = "return ext_a(x)*3;";
+        if callers == 2 {
+            caller(0, drop_b);
+            assert_patched(&link(&t, &inputs), &context);
+            caller(1, drop_b);
+        } else {
+            (0..callers).for_each(|i| drop(caller(i, drop_b)));
+        }
+        assert_full(&link(&t, &inputs), &context, "import would no longer");
+        let imports = readobj(&["--coff-imports"], &t.path("app.exe"));
+        assert!(!imports.contains("ext_b"), "{context}: {imports}");
+    }
+}

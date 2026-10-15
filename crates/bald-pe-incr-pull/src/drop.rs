@@ -116,6 +116,13 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
             Err(_) => !used,
         }
     };
+    // An import nothing refers to any more: a full link would not import
+    // it (nor make its thunk).
+    if keys.iter().any(|&key| {
+        matches!(state.resolve_key(key), Some(Resolved::Address(_))) && unreferenced(key)
+    }) {
+        return Some("an import would no longer be referenced".into());
+    }
     // Most names something else still refers to; only the rest need their
     // definer looked up.
     let owner = keys.into_iter().find_map(|key| {

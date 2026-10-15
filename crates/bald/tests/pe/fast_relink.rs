@@ -2031,7 +2031,9 @@ fn re_placed_objects_may_add_imports() {
     helper(
         "__declspec(dllimport) unsigned long GetCurrentThreadId(void);\
          __declspec(dllimport) unsigned long RtlGetCurrentProcessorNumber(void);\
-         int helper(void){return 42+(GetCurrentThreadId()!=0)+(RtlGetCurrentProcessorNumber()<4096);}",
+         unsigned long GetCurrentProcessId(void);\
+         int helper(void){return 42+(GetCurrentThreadId()!=0)+(RtlGetCurrentProcessorNumber()<4096)\
+         +(GetCurrentProcessId()==0);}",
     );
     assert_patched(&link(&t, &object, &extra), "new slot imports and DLL");
     assert_exit(&t, 44);

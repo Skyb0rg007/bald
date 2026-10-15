@@ -53,7 +53,9 @@ reference keeps its address:
   nothing refers to a member that exports what it defines (the full link
   records such members' other users, since exports make names roots).
   An object a patch laid out counts by what it refers to now, so the
-  member's last references may go in separate patches.
+  member's last references may go in separate patches. Likewise a patch
+  after which nothing refers to an import links in full: a fresh link
+  would not import it (the full link records every user of an import).
 * Sections whose place in their output section is their meaning
   (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`, GNU-style `.ctors`,
   `.dtors`, `.init_array` and `.fini_array` lists, and any data section

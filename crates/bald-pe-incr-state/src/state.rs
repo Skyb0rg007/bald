@@ -175,7 +175,7 @@ pub struct State {
     /// is here, not in `referencers` or `exporters`.
     pub referenced: Vec<(u128, u32)>,
     /// For names (`names[i]`) up to sixteen objects, or any number for an
-    /// archive member's name, refer to: (i, where its objects start). Names
+    /// archive member's name or an import, refer to: (i, where its objects start). Names
     /// more objects or the entry point, an export or an alias use are not
     /// here.
     pub referencers: Vec<(u32, u32)>,

@@ -121,7 +121,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         .collect();
     // Each name with what uses it other than its definer: the objects that
     // refer to it, up to sixteen (all of them for an archive member's
-    // name), or many (roots count as many), as a range of `refs`.
+    // name or an import), or many (roots count as many), as a range of `refs`.
     let refs = referenced(inputs);
     let used_by = |name: &[u8], member: bool| -> Users {
         let hash = fx(name);
@@ -164,14 +164,14 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         (
             name_key(name.as_bytes()),
             Resolved::Address(rva),
-            used(name.as_bytes()),
+            used_by(name.as_bytes(), true),
         )
     }));
     names.extend(inputs.import_thunks.iter().map(|(name, &rva)| {
         (
             name_key(name.as_bytes()),
             Resolved::Address(rva),
-            used(name.as_bytes()),
+            used_by(name.as_bytes(), true),
         )
     }));
     // Aliases resolve as the full link resolved them, ahead of time: each
