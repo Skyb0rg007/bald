@@ -392,10 +392,11 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
 /// Wasm, PE and Mach-O bitcode from the newer LLVM `BALD_TEST_NEWER_LLVM`
 /// names, with that LLVM reachable only through `clang-<major>` on PATH.
 /// LLVM reads only bitcode from its own release or an older one: bald used
-/// to hand this to its build SDK's older libLTO, which refused it.
+/// to hand this to its build SDK's older libLTO, which refused it. That
+/// libLTO has no helper beside it, so bald builds one into its cache.
 #[cfg(unix)]
 #[test]
-fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto() {
+fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
     let Some(llvm) = bald_test_support_lto::newer::NewerLlvm::find() else {
         return;
     };
@@ -413,6 +414,11 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto() {
     )
     .unwrap();
     let library = std::fs::canonicalize(llvm.root.join("lib/libLTO.so")).unwrap();
+    // bald builds a helper only with that LLVM's development files.
+    let buildable = ["bin/llvm-config", "bin/clang++", "include/llvm/LTO/LTO.h"]
+        .iter()
+        .all(|file| llvm.root.join(file).is_file());
+    let mut built = false;
     for (target, flags) in [
         ("wasm32", &["--wasm", "--no-entry"][..]),
         (
@@ -471,20 +477,50 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto() {
                     .output()
                     .unwrap()
             };
-            let result = link(&search);
+            // The first link builds the helper for that libLTO into the
+            // cache, once, however many links race for it.
+            let results: Vec<_> = std::thread::scope(|scope| {
+                let links: Vec<_> = (0..if built { 1 } else { 3 })
+                    .map(|_| scope.spawn(|| link(&search)))
+                    .collect();
+                links.into_iter().map(|l| l.join().unwrap()).collect()
+            });
+            let builds = results
+                .iter()
+                .filter(|r| String::from_utf8_lossy(&r.stderr).contains("building the LTO helper"))
+                .count();
+            let result = &results[0];
             let stderr = String::from_utf8_lossy(&result.stderr);
-            if target.contains("apple") {
-                // Mach-O compiles through libLTO alone without a helper.
-                assert!(result.status.success(), "{target}: {stderr}");
+            if target.contains("apple") || buildable {
+                for result in &results {
+                    assert!(result.status.success(), "{target}: {result:?}");
+                }
+                assert!(builds <= 1, "{target}: built the helper {builds} times");
+                built |= !target.contains("apple");
+                if target == "wasm32" {
+                    let script = "const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\
+                        console.log(new WebAssembly.Instance(m, {}).exports.run())";
+                    if let Ok(out) = Command::new("node")
+                        .args(["-e", script])
+                        .arg(&output)
+                        .output()
+                    {
+                        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
+                    }
+                } else if !target.contains("apple")
+                    && let Ok(out) = Command::new("wine").arg(&output).output()
+                {
+                    assert_eq!(out.status.code(), Some(42), "{out:?}");
+                }
             } else {
-                // No helper exists for that libLTO, and the error says how
-                // to build one beside it.
+                // Without that LLVM's development files no helper can be
+                // built, and the error says how to get one.
                 assert!(!result.status.success(), "{target}: {stderr}");
                 assert!(
                     stderr.contains(&format!(
                         "LTO requires a shared helper matching libLTO {}",
                         library.display()
-                    )) && stderr.contains("bald-lto-build -- --llvm-config"),
+                    )) && stderr.contains("bald cannot build one itself"),
                     "{target}: {stderr}"
                 );
             }

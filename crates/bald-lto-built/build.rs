@@ -51,6 +51,7 @@ fn run() -> Result<()> {
         output: None,
         install_dir: Some(out.clone()),
         sources: Some(sources),
+        quiet: false,
     };
     // Cargo runs this script in a dedicated process; LLVM globals stay here.
     let built = build::helper(&options, |path, version, bindir| {

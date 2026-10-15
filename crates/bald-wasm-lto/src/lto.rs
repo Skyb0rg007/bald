@@ -88,11 +88,13 @@ impl<'a> Lto<'a> {
                 opts.lto_backend.as_deref(),
                 explicit_override,
             )?;
+            let mut found = false;
             let path = if let Some(backend) = &backend {
                 backend.library.clone()
             } else if let Some(path) = &opts.lto_library {
                 path.clone()
             } else {
+                found = true;
                 let library = bald_llvm_lto_adapter::discovery::find_default(
                     &std::env::var_os("PATH").unwrap_or_default(),
                     &["LTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"],
@@ -122,7 +124,11 @@ impl<'a> Lto<'a> {
                 }
                 backend.helper
             } else {
-                let helper = opts.lto_adapter.helper(&path, runtime)?;
+                let helper = bald_llvm_lto_adapter::adapter::Options {
+                    build_missing: found,
+                    ..opts.lto_adapter.clone()
+                }
+                .helper(&path, runtime)?;
                 if opts.verbose {
                     eprintln!("bald-wasm: using LTO helper {}", helper.display());
                 }

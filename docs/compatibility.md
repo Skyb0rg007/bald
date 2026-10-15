@@ -2007,7 +2007,10 @@ and data exports, rebasing).
   helper together; put its `bin` first on `PATH`.
   It is searched beside libLTO, in its adjacent `bin`, beside bald and on
   `PATH`, then tries the Cargo-built embedded helper from a private content-hashed
-  cache; `--lto-adapter PATH` overrides. On PE a missing or incompatible
+  cache; `--lto-adapter PATH` overrides. For a libLTO bald found itself (such
+  as a newer LLVM's for newer bitcode) with none of these, bald builds the
+  helper once into that cache when the LLVM's development files and
+  `clang++` are installed, and otherwise says how to build it. On PE a missing or incompatible
   helper is an error. On Mach-O without a matching helper (always the case
   for Xcode's libLTO, which ships without the headers a helper needs), bald
   uses libLTO's C API as Apple's linker does: roots and names also defined

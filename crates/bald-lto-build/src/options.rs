@@ -8,6 +8,8 @@ pub struct Options {
     pub install_dir: Option<PathBuf>,
     /// Cargo supplies its current checkout, rather than a cached build path.
     pub sources: Option<PathBuf>,
+    /// Keep the compiler's output for the error instead of passing it on.
+    pub quiet: bool,
 }
 
 pub enum Action {
@@ -23,6 +25,7 @@ impl Options {
             output: None,
             install_dir: None,
             sources: None,
+            quiet: false,
         };
         let mut args = args.into_iter();
         while let Some(argument) = args.next() {

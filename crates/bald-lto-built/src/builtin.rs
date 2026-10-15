@@ -62,7 +62,9 @@ fn materialize(directory: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn private_directory() -> Result<PathBuf> {
+/// `$XDG_CACHE_HOME/bald/lto` (or its platform equivalent), private to
+/// this user.
+pub fn private_directory() -> Result<PathBuf> {
     #[cfg(unix)]
     let root = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
@@ -80,7 +82,7 @@ fn private_directory() -> Result<PathBuf> {
     Ok(root)
 }
 
-fn create_private(path: &Path) -> Result<()> {
+pub fn create_private(path: &Path) -> Result<()> {
     #[cfg_attr(not(unix), expect(unused_mut))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]

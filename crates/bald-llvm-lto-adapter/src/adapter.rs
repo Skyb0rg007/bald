@@ -109,6 +109,9 @@ impl Backend {
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub helper: Option<PathBuf>,
+    /// libLTO was found rather than named: when no helper matches it, build
+    /// one with its LLVM's development files (see `build`).
+    pub build_missing: bool,
     /// Only for a one-shot process: let exit reclaim a completed compiler graph.
     pub process_lifetime: bool,
     pub codegen_level: Option<u8>,
@@ -212,9 +215,18 @@ impl Options {
                 }
             }
         }
-        let message = helper_message(version, library, &rejected);
+        let mut message = helper_message(version, library, &rejected);
         if broken {
             anyhow::bail!(message);
+        }
+        if self.build_missing {
+            match crate::build::helper(library, runtime)? {
+                Ok(path) => {
+                    probe(&path)?;
+                    return Ok(path);
+                }
+                Err(why) => message.push_str(&format!("; bald cannot build one itself: {why}")),
+            }
         }
         Err(NoMatchingHelper(message).into())
     }

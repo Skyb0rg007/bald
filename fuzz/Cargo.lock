@@ -1053,10 +1053,12 @@ dependencies = [
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
+ "bald-lto-build",
  "bald-lto-built",
  "bald-lto-request",
  "bald-sha256",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
