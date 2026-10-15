@@ -69,11 +69,20 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
             .take_while(|r| r.0 == key)
             .any(|r| !patched(r.1))
     };
+    // Whether a patched object referred to the name before, as an earlier
+    // patch recorded.
+    let referred = |key: u128| {
+        let start = state.referenced.partition_point(|r| r.0 < key);
+        (state.referenced[start..].iter())
+            .take_while(|r| r.0 == key)
+            .any(|r| patched(r.1))
+    };
     // A member that exports what it defines: its own exports make its names
-    // roots, so only its recorded users say whether a full link pulls it.
+    // roots, so only its recorded users, and the objects patches laid out,
+    // say whether a full link pulls it.
     for (object, names, users) in &state.exporters {
         let Some(users) = users else { continue };
-        if users.iter().any(|&user| patched(user))
+        if (users.iter().any(|&user| patched(user)) || names.iter().any(|&key| referred(key)))
             && users.iter().all(|&user| gone(user))
             && !names.iter().any(|&key| now.contains(&key) || outside(key))
         {

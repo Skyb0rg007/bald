@@ -975,3 +975,40 @@ fn symbols_behind_local_imports_keep_their_address() {
     let app = fs::read(t.path("app.exe")).unwrap();
     assert!(app == fs::read(scratch(&t, &inputs, &[])).unwrap());
 }
+
+/// An exporting member's last reference may come from an object a patch
+/// gave it: the patch that drops that reference links in full too, though
+/// the full link recorded no such user.
+#[test]
+fn exporting_members_left_unneeded_by_a_patchs_new_user_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(
+        &t,
+        "m.c",
+        "int f(int);int h(int);int entry(void){return f(3)+h(1);}",
+    );
+    let a = |body: &str| cc(&t, "a.c", &format!("int g(int);int f(int x){{{body}}}"));
+    let c = |body: &str| cc(&t, "c.c", &format!("int g(int);int h(int x){{{body}}}"));
+    let lib = t.llvm_ar(
+        "lib.a",
+        &[&cc(
+            &t,
+            "b.c",
+            "__declspec(dllexport) int g(int x){return x+2;}",
+        )],
+    );
+    let inputs = [a("return g(x)+1;"), c("return x+1;"), main, lib];
+    let inputs: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
+    link(&t, &inputs);
+    c("return g(x)+1;");
+    assert_patched(&link(&t, &inputs), "new user");
+    a("return x+7;");
+    assert_patched(&link(&t, &inputs), "first user gone");
+    c("return x+9;");
+    assert_full(&link(&t, &inputs), "last user gone", "no longer");
+    let exports = readobj(&["--coff-exports"], &t.path("app.exe"));
+    assert!(!exports.contains("Name: g"), "{exports}");
+}
