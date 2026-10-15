@@ -17,14 +17,16 @@ use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 
 /// Write the export table. A target resolves as an undefined reference to
 /// it would: to a definition, the image base (RVA 0), or an import's thunk
-/// or `__imp_` slot, as lld-link exports them. An absolute target has no
-/// RVA and is an error (lld-link writes its value less the image base).
+/// or `__imp_` slot, as lld-link exports them. An absolute target exports
+/// its value less `image_base`, truncated to 32 bits, as lld-link and GNU
+/// ld write it.
 /// The other target of a duplicate export lld-link ignored must resolve too.
 pub fn write_exports(
     file: &mut [u8],
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
+    image_base: u64,
 ) -> Result<[u64; 2]> {
     let (Some(section_index), Some(plan)) = (prepared.edata_idx, &prepared.edata_plan) else {
         return Ok([0, 0]);
@@ -53,7 +55,10 @@ pub fn write_exports(
             )
         };
         match resolve_name(request.target.as_bytes(), &context, || None) {
-            Ok(target) if target.absolute => bail!("{which} is absolute and has no RVA"),
+            Ok(target) if target.absolute => {
+                let rva = target.rva.wrapping_sub(image_base) & u64::from(u32::MAX);
+                rvas.insert(request.target.clone(), rva);
+            }
             Ok(target) => {
                 rvas.insert(request.target.clone(), target.rva);
             }

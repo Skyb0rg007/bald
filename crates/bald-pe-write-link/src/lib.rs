@@ -287,8 +287,13 @@ fn link_output<'a>(
     security.write(&mut file, &prepared)?;
     pseudo_relocs.write(&mut file, &prepared, &symbols, &import_addresses)?;
     let load_config = security::load_config(&file, objects, &prepared, &symbols)?;
-    let export_directory =
-        metadata::write_exports(&mut file, &prepared, &symbols, &import_addresses)?;
+    let export_directory = metadata::write_exports(
+        &mut file,
+        &prepared,
+        &symbols,
+        &import_addresses,
+        opts.image_base,
+    )?;
     let base_file = opts.base_file.then(|| {
         let mut rvas: Vec<u64> = base_relocations.iter().map(|&(rva, _)| rva).collect();
         rvas.sort_unstable();

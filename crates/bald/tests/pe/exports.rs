@@ -854,16 +854,31 @@ fn exports_of_imports_and_the_image_base_match_lld() {
         .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
         .arg(&absolute_object)
         .arg(&absolute));
-    let error = run_err(
-        bald_as_lld_link(t.dir.path())
+    // An absolute target exports its value less the image base, truncated
+    // to 32 bits, as lld-link (and GNU ld) write it.
+    let mut exported = Vec::new();
+    for (linker, mut command) in [
+        ("bald", bald_as_lld_link(t.dir.path())),
+        ("lld", reference_lld(Flavor::LldLink)),
+    ] {
+        let dll = t.path(&format!("absolute_{linker}.dll"));
+        run(command
             .args(["/dll", "/noentry", "/nodefaultlib", "/export:absval"])
-            .arg(format!("/out:{}", t.path("absolute.dll").display()))
-            .args([&object, &absolute_object]),
+            .arg(format!("/out:{}", dll.display()))
+            .args([&object, &absolute_object]));
+        let table = readobj(&["--coff-exports"], &dll);
+        let rva = table
+            .split("Name: absval")
+            .nth(1)
+            .and_then(|rest| rest.lines().find(|line| line.contains("RVA:")))
+            .map(str::to_owned);
+        exported.push(rva);
+    }
+    assert_eq!(
+        exported[0].as_deref().map(str::trim),
+        Some("RVA: 0x80001234")
     );
-    assert!(
-        error.contains("exported symbol `absval` is absolute and has no RVA"),
-        "{error}"
-    );
+    assert_eq!(exported[0], exported[1]);
 
     // GNU style: a `.def` export of an import from a short import library.
     let definition = t.path("export_import.def");
