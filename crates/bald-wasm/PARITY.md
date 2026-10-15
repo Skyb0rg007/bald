@@ -118,6 +118,14 @@ release or loader works.
   refers to its members, wasm-ld lists a member a nested extraction pulled in
   before the extraction that caused it; Bald lists them in the order they
   were caused. The rows themselves are the same.
+- **wasm64 function tables.** wasm-ld 23 makes the function table 64-bit
+  (and imports it so in PIC output) for every wasm64 link. Objects from Clang
+  releases with the table32 ABI (Clang 18 here) still index it with an `i32`
+  in `call_indirect`, where a table64 takes an `i64`, so that output is not
+  valid. Bald keeps a table32
+  for such objects (with the `__table_base32` import in PIC output) and makes
+  a table64 when any input uses the table64 ABI, which is where the two
+  agree.
 - **`__rodata_start` at address 0.** wasm-ld 23 (LLD 23.1.1) takes a
   `.rodata` segment that starts at address 0 as no start yet, so when the
   output has more than one `.rodata` segment it sets `__rodata_start` to the
