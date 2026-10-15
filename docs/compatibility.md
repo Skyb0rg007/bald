@@ -63,8 +63,9 @@ their own sections below.
   reading on; lld extracts depth-first), and each such reference settles
   before the next is looked at. Its common symbol does not pull in a member
   defining the name, while one read before the archive does, as in GNU ld,
-  and so does one followed by an archive defining the name (the same one
-  repeated, or another) or inside the archive's `--start-group` or
+  and so does one followed by an archive whose member defines the name
+  strongly (the same one repeated, or another; that member, as a weak
+  definition never replaces a common) or inside the archive's `--start-group` or
   linker-script `GROUP(...)` (GNU ld rescans the group's archives after the
   group's later inputs; a script read inside `--start-group` belongs to
   that group), or when the archive comes after the first file a linker

@@ -3327,3 +3327,74 @@ fn member_common_keeps_other_providers_of_its_name_out() {
         ],
     );
 }
+
+/// A weak definition never replaces a common in GNU ld, so an archive whose
+/// member defines the name only weakly does not upgrade a common read after
+/// the name's first provider, even where it is scanned after the common;
+/// nor does it move a reference read before the common off that member.
+#[test]
+fn weak_member_does_not_upgrade_a_late_common() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let data = |binding: &str, value: u8| {
+        format!(".data\n{binding} x\n.type x,@object\n.size x,4\nx: .long {value}\n")
+    };
+    let first = t.obj("first.s", &data(".globl", 2), &[]);
+    t.archive("first.a", &[&first], "rcs");
+    let weak = t.obj(
+        "weak.s",
+        &(data(".weak", 5) + ".globl mark\nmark = 7\n"),
+        &[],
+    );
+    t.archive("weak.a", &[&weak], "rcs");
+    let strong = t.obj("strong.s", &data(".globl", 9), &[]);
+    t.archive("strong.a", &[&strong], "rcs");
+    const EXIT: &str = " mov $60, %eax\n syscall\n";
+    // The common's own object reads it.
+    t.obj(
+        "late.s",
+        &format!(".text\n.globl _start\n_start:\n mov x(%rip), %edi\n{EXIT}.comm x,4,4\n"),
+        &[],
+    );
+    // A reference read before the common, which extracts the weak member.
+    t.obj(
+        "main.s",
+        &format!(
+            ".text\n.globl _start\n_start:\n mov x(%rip), %edi\n.weak mark\n add $mark, %edi\n\
+             {EXIT}"
+        ),
+        &[],
+    );
+    t.obj("common.s", ".comm x,4,4\n", &[]);
+    // In a group, a member the common's reference pulls in on the next pass
+    // finds x defined, so the weak member stays out.
+    let user = t.obj(
+        "user.s",
+        ".text\n.globl y\ny:\n mov x(%rip), %eax\n ret\n",
+        &[],
+    );
+    t.archive("group.a", &[&weak, &user], "rcs");
+    t.obj(
+        "grouped.s",
+        &format!(
+            ".text\n.globl _start\n_start:\n call y\n mov %eax, %edi\n.weak mark\n \
+             add $mark, %edi\n{EXIT}.comm x,4,4\n"
+        ),
+        &[],
+    );
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (&["first.a", "late.o", "weak.a"], Some(0)),
+            (&["first.a", "late.o", "strong.a"], Some(9)),
+            (&["main.o", "weak.a", "common.o", "weak.a"], Some(7)),
+            (
+                &["--start-group", "group.a", "grouped.o", "--end-group"],
+                Some(0),
+            ),
+        ],
+    );
+}
