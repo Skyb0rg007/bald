@@ -174,6 +174,17 @@ impl Demands {
         }
     }
 
+    /// A word the loader fills with a record of its own type, naming
+    /// `global` (an i386 PIE's R_386_PC32 to a library's function).
+    #[cold]
+    pub fn loader_word(&mut self, site: &Site<'_>, global: GlobalId) {
+        self.absolute
+            .push(SectionRelocationId::from_usize_unchecked(
+                site.shndx, site.index,
+            ));
+        self.import(global, ImportKind::AbsRef);
+    }
+
     /// A call, or a PLT-relative word: through the PLT to an import or to
     /// an export the loader may interpose.
     #[inline(always)]

@@ -129,6 +129,18 @@ impl RelocScan for I386 {
                 return Err(relative_ifunc_error(*s, rtype));
             }
             R_386_SIZE32 => out.size_word(s),
+            // Non-PIC code's call to, or address of, a library's function in
+            // a PIE: the PLT entry jumps through %ebx, which such code does
+            // not set up, so the loader fills the word (a dynamic
+            // R_386_PC32, a text relocation in code), as GNU ld and lld do.
+            R_386_PC32
+                if s.cx.common.pic
+                    && !shared
+                    && let Some(g) = s.dso()
+                    && bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, g) =>
+            {
+                out.loader_word(s, g);
+            }
             // Relative to the PC, or to the GOT, which moves with the image
             // the same way. A PIC image cannot reach an absolute symbol
             // like this, nor a shared library a preemptible one (lld

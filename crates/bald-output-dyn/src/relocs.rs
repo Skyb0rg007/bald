@@ -401,9 +401,9 @@ type Irelative = (u64, i64);
 
 /// The record type for an absolute site bound by the loader: the word
 /// relocation, except that a SIZE relocation stays one (the loader stores
-/// the definition's `st_size`).
+/// the definition's `st_size`), and so does an i386 PIE's R_386_PC32.
 fn symbolic_type(arch: Arch, rtype: u32) -> u32 {
-    if bald_reloc::size_site(arch, rtype) {
+    if bald_reloc::loader_type_site(arch, rtype) {
         rtype
     } else {
         r_abs64(arch)

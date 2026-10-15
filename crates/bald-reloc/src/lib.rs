@@ -6,8 +6,8 @@
 
 use anyhow::{Result, bail};
 use bald_elf_types::{
-    Arch, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, R_X86_64_SIZE32,
-    R_X86_64_SIZE64, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC, STT_SECTION,
+    Arch, R_386_PC32, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32,
+    R_X86_64_SIZE32, R_X86_64_SIZE64, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC, STT_SECTION,
 };
 use bald_input_types::{
     DynamicSymbolId, FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId,
@@ -236,7 +236,7 @@ pub fn base_relative_site(
     if i >= obj.first_global {
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];
-        flags & GF_BASE_REL != 0 && (flags & GF_DYNAMIC == 0 || !size_site(arch, rtype))
+        flags & GF_BASE_REL != 0 && (flags & GF_DYNAMIC == 0 || !loader_type_site(arch, rtype))
     } else {
         let sym = &obj.symbols[i];
         !sym.is_undef() && !sym.is_abs()
@@ -350,6 +350,14 @@ pub fn size_site(arch: Arch, rtype: u32) -> bool {
         Arch::X86 => rtype == R_386_SIZE32,
         _ => false,
     }
+}
+
+/// A site the loader fills with a record of its own type, rather than a
+/// word relocation: a SIZE one ([`size_site`]), and an i386 PIE's
+/// R_386_PC32 naming a library's function ([`bald_reloc_scan::dynamic_pc32`]).
+#[inline]
+pub fn loader_type_site(arch: Arch, rtype: u32) -> bool {
+    size_site(arch, rtype) || arch == Arch::X86 && rtype == R_386_PC32
 }
 
 /// The `Z` a SIZE relocation writes in place, or `None` where a symbolic

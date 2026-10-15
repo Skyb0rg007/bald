@@ -3,7 +3,7 @@
 use anyhow::Result;
 use bald_elf_types::{
     Arch, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF, R_X86_64_GOTPCREL,
-    R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, STT_GNU_IFUNC,
+    R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, STT_FUNC, STT_GNU_IFUNC,
 };
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
@@ -619,4 +619,20 @@ pub fn absolute_pc_error(
         name(rtype),
         symbol_name(obj, si),
     ))
+}
+
+/// Whether an i386 PIE's R_386_PC32 naming `global` is the loader's to
+/// fill: non-PIC code's call to, or address of, a shared library's
+/// function, whose PLT entry jumps through %ebx, which such code does not
+/// set up. GNU ld and lld emit a dynamic R_386_PC32 (a text relocation, so
+/// only under `-z notext` in code).
+#[inline]
+pub fn dynamic_pc32(resolution: &Resolution, global: GlobalId) -> bool {
+    matches!(
+        resolution.globals[global.index()].def,
+        Definition::Dynamic {
+            sym_type: STT_FUNC | STT_GNU_IFUNC,
+            ..
+        }
+    )
 }

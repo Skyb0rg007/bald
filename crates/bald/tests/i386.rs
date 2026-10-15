@@ -2218,11 +2218,13 @@ fn i386_pc_relative_references_to_ifuncs_are_refused_in_pic() {
 
 /// Non-PIC code calls an import with a plain R_386_PC32, which in an
 /// executable lands on a PLT entry. A PIE's PLT entries jump through %ebx,
-/// which only PIC callers set up, so the program would crash (bald used to
-/// link it silently): refused as lld does. The same code links and runs as a
-/// position-dependent executable, and -fPIE code as a PIE.
+/// which only PIC callers set up, so the call cannot go there (bald once
+/// linked it silently, and the program crashed). As GNU ld and lld do, the
+/// loader fills the call instead, with a dynamic R_386_PC32: a text
+/// relocation, refused unless `-z notext`. The same code links and runs as
+/// a position-dependent executable, and -fPIE code as a PIE.
 #[test]
-fn i386_non_pic_calls_into_a_shared_library_are_refused_in_a_pie() {
+fn i386_non_pic_calls_into_a_shared_library_are_text_relocations_in_a_pie() {
     if !tools() {
         eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
         return;
@@ -2247,9 +2249,21 @@ fn i386_non_pic_calls_into_a_shared_library_are_refused_in_a_pie() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         !out.status.success()
-            && stderr.contains("symbol 'getenv' cannot be preempted; recompile with -fPIE"),
+            && stderr.contains("read-only section")
+            && stderr.contains("-z notext"),
         "{stderr}"
     );
+    let textrel = t.path("textrel");
+    let out = try_link_glibc32(&glibc, &textrel, true, &["-z", "notext"], &[&nopie]);
+    assert!(out.status.success(), "{out:?}");
+    let ran = run(&textrel);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "ok\n");
+    let relocations = readelf_clean(&["-rW", "-d"], &textrel);
+    assert!(
+        relocations.contains("R_386_PC32") && relocations.contains("getenv"),
+        "{relocations}"
+    );
+    assert!(relocations.contains("TEXTREL"), "{relocations}");
     for (exe, is_pie, obj) in [("fixed", false, &nopie), ("pie", true, &pie)] {
         let exe = t.path(exe);
         link_glibc32(&glibc, &exe, is_pie, &[], &[obj]);

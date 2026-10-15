@@ -174,8 +174,13 @@ fn imported_relative_words_publish_a_canonical_address() {
         for mode in ["--no-pie", "-pie"] {
             let out = t.link("exe", &object, &library, &[mode, "--no-dynamic-linker"]);
             if target == "i386" && mode == "-pie" {
+                // A PIE's PLT entry jumps through %ebx: the loader fills
+                // the word instead, a text relocation (GNU ld, lld).
                 assert!(!out.status.success());
-                assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be preempted"));
+                assert!(String::from_utf8_lossy(&out.stderr).contains("-z notext"));
+                let notext = ["-pie", "--no-dynamic-linker", "-z", "notext"];
+                let out = t.link("exe", &object, &library, &notext);
+                assert!(out.status.success(), "{out:?}");
                 continue;
             }
             assert!(out.status.success(), "{target} {mode}: {out:?}");
@@ -209,9 +214,11 @@ fn protected_relative_addresses_keep_target_policy() {
                 continue;
             }
             assert!(!out.status.success(), "{target} {mode}: {out:?}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(
-                String::from_utf8_lossy(&out.stderr).contains("cannot preempt")
-                    || String::from_utf8_lossy(&out.stderr).contains("cannot be preempted"),
+                stderr.contains("cannot preempt")
+                    || stderr.contains("cannot be preempted")
+                    || target == "i386" && mode == "-pie" && stderr.contains("-z notext"),
                 "{out:?}"
             );
         }

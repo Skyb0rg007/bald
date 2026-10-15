@@ -5,9 +5,9 @@
 
 use anyhow::Result;
 use bald_elf_types::{
-    R_386_32, R_386_GOT32, R_386_GOT32X, R_386_PLT32, R_386_SIZE32, R_386_TLS_GD, R_386_TLS_GD_32,
-    R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM,
-    R_386_TLS_LDM_32, SHF_ALLOC,
+    R_386_32, R_386_GOT32, R_386_GOT32X, R_386_PC32, R_386_PLT32, R_386_SIZE32, R_386_TLS_GD,
+    R_386_TLS_GD_32, R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32,
+    R_386_TLS_LDM, R_386_TLS_LDM_32, SHF_ALLOC,
 };
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
@@ -111,6 +111,9 @@ pub fn apply_site(
         layout
             .size_in_place(obj, resolution, section, target)
             .unwrap_or(0) as i64
+    } else if rtype == R_386_PC32 && layout.pie && !layout.shared && loader_pc32(&site, target) {
+        // The loader adds S - P to the addend kept in place.
+        (job.addr + offset as u64) as i64
     } else if rtype == R_386_PLT32 && site.shared_dyn.is_some() {
         // A call to a preemptible export of this library goes through its
         // PLT entry, where the loader can interpose it.
@@ -136,6 +139,19 @@ pub fn apply_site(
         },
         err,
     )
+}
+
+/// Whether a PIE's R_386_PC32 is the loader's dynamic record, as the scan
+/// decided: one naming a library's function.
+#[cold]
+fn loader_pc32(site: &Site<'_, '_>, target: InputSymbolId) -> bool {
+    let (obj, index) = (site.obj, target.sym.index());
+    index >= obj.first_global
+        && obj.sections[site.job.section.section().index()].sh_flags & SHF_ALLOC != 0
+        && bald_reloc_scan::dynamic_pc32(
+            site.resolution,
+            site.resolution.file_globals[target.file.index()][index - obj.first_global],
+        )
 }
 
 /// An IFUNC's `.igot` slot, which an R_386_IRELATIVE record fills, and its

@@ -1354,12 +1354,13 @@ to its own IFUNC, in data or in a GOT slot, is the resolver's answer
 (`R_386_IRELATIVE` at the word; a GOT load reuses the `.igot` slot), as with
 GNU ld, rather than the canonical `.iplt` stub; an `R_386_GOTOFF` or
 `R_386_PC32`/`PC16`/`PC8` to it, which only the stub could satisfy, is
-refused there, as by GNU ld (lld makes the stub the address everywhere). Non-PIC code's PC-relative
-(`R_386_PC32`/`PC16`/`PC8`) or `R_386_GOTOFF` reference to a shared library's
-function is refused in a PIE ("symbol 'f' cannot be preempted; recompile with
--fPIE", as by lld), since the PLT entry it would land on needs %ebx; GNU ld,
-and lld under `-z notext`, emit a dynamic `R_386_PC32` text relocation
-instead, which bald does not (`-z notext` does not lift this refusal). A PIC
+refused there, as by GNU ld (lld makes the stub the address everywhere). Non-PIC code's
+`R_386_PC32` call to (or address of) a shared library's function in a PIE
+cannot land on its PLT entry, which needs %ebx: as in GNU ld and lld, the
+loader fills it with a dynamic `R_386_PC32`, a text relocation in code, so
+refused unless `-z notext` (GNU ld's default). Its `R_386_PC16`/`PC8` or
+`R_386_GOTOFF`, which no dynamic relocation fills, is refused there ("symbol
+'f' cannot be preempted; recompile with -fPIE", as by lld). A PIC
 output refuses `R_386_16`/`R_386_8` against anything that moves, as lld does.
 `R_386_32` in read-only sections of a PIC output is refused by default, as
 in lld, and becomes a DT_TEXTREL relocation under `-z notext` (GNU ld's
