@@ -136,6 +136,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
         if let Some(options) =
             bald_args_pe_compat::mingw_option(arg, pe_gnu, || argv.next(), &mut state.pe)?
         {
+            pe_flags.gnu_option(arg);
             // A few short strings, which the parse state borrows for good.
             for option in options.into_iter().map(|o| &*Box::leak(o.into_boxed_str())) {
                 if !slash::handle(option, &mut state, diagnostics, &mut pe_flags)? {
