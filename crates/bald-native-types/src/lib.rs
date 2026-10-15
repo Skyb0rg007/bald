@@ -9,6 +9,8 @@ pub struct CliFailure {
     error: bald_error::Error,
     exit_code: i32,
     color: bool,
+    /// A line printed after the error, once.
+    note: Option<&'static str>,
 }
 
 impl CliFailure {
@@ -17,6 +19,7 @@ impl CliFailure {
             error,
             exit_code: 1,
             color: false,
+            note: None,
         }
     }
 
@@ -40,9 +43,24 @@ impl CliFailure {
         Self { color, ..self }
     }
 
+    /// Add `note` after the error.
+    pub fn with_note(self, note: &'static str) -> Self {
+        Self {
+            note: Some(note),
+            ..self
+        }
+    }
+
     /// Print the error to stderr, as the command line reports it.
     pub fn report(&self) {
         report_error(self.color, &self.error);
+        if let Some(note) = self.note {
+            if self.color {
+                eprintln!("bald: \x1b[1;36mnote:\x1b[0m {note}");
+            } else {
+                eprintln!("bald: note: {note}");
+            }
+        }
     }
 }
 

@@ -642,6 +642,74 @@ fn a_collected_hidden_definition_is_not_referenced_by_a_library() {
     }
 }
 
+/// A GNU-style link that fails with options only ld.lld takes on its
+/// command line (`-mllvm`, as clang passes ld.lld) says, once, how to run
+/// bald as ld.lld; a plain failing link and a successful one say nothing
+/// more. The failure is Chrome's on a sysroot without libgbm.so's
+/// libwayland-server: its hidden `wl_buffer_interface`.
+#[test]
+fn a_failed_link_with_ld_lld_options_suggests_ld_lld() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    library(&t, "stub", "gone", "int cb = 1;\n", &[]);
+    library(
+        &t,
+        "dep",
+        "n",
+        "extern int cb;\nint nfun(void) { return cb; }\n",
+        &["-Wl,--no-as-needed", "-Lstub", "-lgone"],
+    );
+    std::fs::write(
+        t.path("main.c"),
+        "extern int nfun(void);\n__attribute__((visibility(\"hidden\"))) int cb = 7;\n\
+         int main(void) { return nfun() + cb; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        t.path("ok.c"),
+        "extern int nfun(void);\nint main(void) { return nfun(); }\n",
+    )
+    .unwrap();
+    for source in ["main", "ok"] {
+        checked(Command::new("gcc").current_dir(t.dir.path()).args([
+            "-c",
+            "-fPIC",
+            &format!("{source}.c"),
+            "-o",
+            &format!("{source}.o"),
+        ]));
+    }
+    let note = "looks written for ld.lld";
+    let lld_options = ["-Wl,-mllvm,-x86-asm-syntax=att", "-Wl,--lto-O2"];
+    let base = ["-o", "out", "-Wl,--as-needed", "-Ldep", "-ln", "-Lstub"];
+    let failed = link(
+        &t,
+        Linker::Bald,
+        &[&["main.o"][..], &base, &lld_options].concat(),
+        &[],
+    );
+    assert!(!failed.status.success());
+    assert_eq!(
+        stderr(&failed).matches(note).count(),
+        1,
+        "{}",
+        stderr(&failed)
+    );
+    let plain = link(&t, Linker::Bald, &[&["main.o"][..], &base].concat(), &[]);
+    assert!(!plain.status.success());
+    assert!(!stderr(&plain).contains(note), "{}", stderr(&plain));
+    let linked = link(
+        &t,
+        Linker::Bald,
+        &[&["ok.o", "-Wl,-rpath-link,stub"][..], &base, &lld_options].concat(),
+        &[],
+    );
+    assert!(linked.status.success(), "{}", stderr(&linked));
+    assert!(!stderr(&linked).contains("note"), "{}", stderr(&linked));
+}
+
 /// `-w` silences the missing-library warning on every link: a null relink
 /// from bald's cache does not repeat what the full link left unsaid.
 #[test]

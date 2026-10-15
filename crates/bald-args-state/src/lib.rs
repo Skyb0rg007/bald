@@ -123,6 +123,9 @@ pub struct InputState<'arg> {
     pub lld_in_lib: bool,
     pub lld_in_group: bool,
     pub lld_bracket_error: Option<&'static str>,
+    /// An option only ld.lld (of the ELF linkers' drivers) takes was given:
+    /// a failed GNU-style link suggests running bald as ld.lld.
+    pub lld_options: bool,
 }
 
 impl InputState<'_> {

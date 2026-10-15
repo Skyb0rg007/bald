@@ -426,6 +426,8 @@ pub struct LinkingArgs {
     /// The first misuse of `--start-group`/`--start-lib` brackets ld.lld
     /// refuses (GNU-style drivers ignore it).
     pub lld_bracket_error: Option<&'static str>,
+    /// An option only ld.lld takes was given (`lld_only_option`).
+    pub lld_options: bool,
     /// `--retain-symbols-file=FILE`: the only names `.symtab` keeps. The
     /// file is read at parse time so a missing one fails the command line,
     /// not the link.

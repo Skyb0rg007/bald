@@ -106,6 +106,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
         } else {
             arg
         };
+        state.input.lld_options |= bald_args_spelling::lld_only_option(arg);
         if matches!(arg, "--color-diagnostics" | "--no-color-diagnostics") {
             diagnostics.set_color(arg == "--color-diagnostics");
             continue;
@@ -706,6 +707,7 @@ fn build_elf_args(
             report_shlib_undefined,
             ld_lld: false,
             lld_bracket_error: None,
+            lld_options: false,
             retain_symbols,
             sysroot,
             export_dynamic,
@@ -859,6 +861,7 @@ fn finish_parse<'arg>(
         lld_in_lib: _,
         lld_in_group: _,
         lld_bracket_error,
+        lld_options,
     } = input;
 
     let no_section_headers = elf_link.z.no_section_headers;
@@ -893,6 +896,7 @@ fn finish_parse<'arg>(
     );
     let mut elf = elf;
     elf.linking.lld_bracket_error = lld_bracket_error;
+    elf.linking.lld_options = lld_options;
     if elf.linking.cmse_implib {
         elf.linking.out_implib = pe.out_implib.clone();
     }

@@ -401,3 +401,37 @@ impl<'arg, I: Iterator<Item = &'arg str>> Iterator for JoinedValues<'_, 'arg, I>
         self.value.take().or_else(|| self.rest.next())
     }
 }
+
+/// Whether `arg` is an option ld.lld takes and neither GNU ld nor gold
+/// does: a command line written for ld.lld (Chrome's, from clang).
+pub fn lld_only_option(arg: &str) -> bool {
+    let Some(long) = arg.strip_prefix('-') else {
+        return false;
+    };
+    let name = long.split_once('=').map_or(long, |(name, _)| name);
+    if let Some(name) = name.strip_prefix('-')
+        && ["lto-", "no-lto-", "thinlto-"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+    {
+        return true;
+    }
+    matches!(
+        name.trim_start_matches('-'),
+        "mllvm"
+            | "pack-dyn-relocs"
+            | "color-diagnostics"
+            | "no-color-diagnostics"
+            | "ignore-function-address-equality"
+            | "ignore-data-address-equality"
+            | "warn-backrefs"
+            | "warn-backrefs-exclude"
+            | "why-extract"
+            | "symbol-ordering-file"
+            | "fortran-common"
+            | "no-fortran-common"
+            | "shuffle-sections"
+            | "use-android-relr-tags"
+            | "save-temps"
+    )
+}

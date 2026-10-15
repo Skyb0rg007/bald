@@ -348,267 +348,291 @@ fn run(
         ));
     }
     let elf_input = input_format == InputFormat::Elf;
-    let pe_route = (cfg!(windows) && input_format == InputFormat::Coff)
-        .then(|| {
-            pool::pe_route(
-                worker_environment,
-                parsed.common.threads,
-                parsed.common.inputs.len(),
-            )
-        })
-        .flatten();
-    let defer_pool = defer_pool && pe_route.is_none();
-    let layout_tuning = if elf_input {
-        let environment = bald_env::layout();
-        bald_layout_options::Tuning {
-            aarch64_branch_range: environment.aarch64_branch_range,
-        }
-    } else {
-        bald_layout_options::Tuning::default()
-    };
-    // Mach-O uses the estimate only to size the initial pool; when the width
-    // is fixed, skip the up to 64 stats it costs.
-    let fixed_macho_pool = input_format == InputFormat::Macho
-        && (!pool::allows_automatic_route(worker_environment, parsed.common.threads)
-            || pool::threads(worker_environment, parsed.common.threads) <= 4);
-    let allow_automatic_route =
-        elf_input && pool::allows_automatic_route(worker_environment, parsed.common.threads);
-    let input_estimate = if defer_pool || fixed_macho_pool || pe_route.is_some() {
-        None
-    } else {
-        Some(bald_elf_estimate::input_bytes_estimate(
-            &parsed.common.inputs,
-            allow_automatic_route,
-        ))
-    };
-    // Large links retain enough metadata to repay huge-page backing; small
-    // links stay on ordinary magazines.
-    let mut full_input_bytes = None;
-    let mut primed_sizes = None;
-    if elf_input
-        && parsed.common.inputs.len() >= 64
-        && input_estimate
-            .and_then(|estimate| estimate.bytes)
-            .is_some_and(|bytes| bytes >= 16 << 20)
-    {
-        // The sampled estimate above stats at most 64 inputs; price them all.
-        primed_sizes = bald_elf_estimate::prime_input_sizes(&parsed.common.inputs);
-        let input_bytes = parsed
-            .common
-            .inputs
-            .iter()
-            .map(|input| bald_elf_estimate::input_size_estimate(primed_sizes.as_ref(), input))
-            .fold(0u64, u64::saturating_add);
-        full_input_bytes = Some(input_bytes);
-        // CPU placement, memory advice and the allocator are the process's:
-        // only a one-shot link sets their policy.
-        if allow_automatic_route && one_shot {
-            pool::prefer_output_placement(
-                input_bytes,
-                parsed.common.inputs.len(),
-                &parsed.common.output,
-            );
-        }
-        if one_shot {
-            bald_memory_advice::configure(input_bytes);
-            bald_bumpalloc::prefer_huge_pages();
-        }
-    }
-    let sized_threads = parsed.common.threads.or_else(|| {
-        #[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
-        {
-            pool::full_input_single_workers_for_output(
-                worker_environment,
-                None,
-                full_input_bytes,
-                parsed.common.inputs.len(),
-                &parsed.common.output,
-            )
-        }
-        #[cfg(not(all(target_os = "linux", target_arch = "aarch64", target_endian = "little")))]
-        {
-            pool::full_input_single_workers(
-                worker_environment,
-                None,
-                full_input_bytes,
-                parsed.common.inputs.len(),
-            )
-        }
-    });
-    let automatic_route = input_estimate.and_then(|estimate| {
-        elf_input
+    // A GNU-style ELF link that fails with options only ld.lld takes may
+    // have been meant for ld.lld: say how to run bald as one.
+    let lld_hint = elf_input && !parsed.elf.linking.ld_lld && parsed.elf.linking.lld_options;
+    let linked = (move || -> Result<Completion, CliFailure> {
+        let pe_route = (cfg!(windows) && input_format == InputFormat::Coff)
             .then(|| {
-                (allow_automatic_route && !estimate.small_dynamic_link)
-                    .then(|| {
-                        pool::automatic_route(
-                            worker_environment,
-                            sized_threads,
-                            parsed.common.inputs.len(),
-                            estimate.bytes,
-                            &parsed.common.output,
-                        )
-                    })
-                    .flatten()
-                    .or_else(|| {
-                        pool::explicit_wide_route(
-                            worker_environment,
-                            sized_threads,
-                            parsed.common.inputs.len(),
-                            estimate.bytes,
-                        )
-                    })
+                pool::pe_route(
+                    worker_environment,
+                    parsed.common.threads,
+                    parsed.common.inputs.len(),
+                )
             })
-            .flatten()
-    });
-    let storage = if one_shot {
-        bald_input_storage::LinkStorage::new_one_shot()
-    } else {
-        bald_input_storage::LinkStorage::new()
-    };
-    let link_storage = LinkLifetime::new(
-        match arena_counter {
-            Some(counter) => storage.with_arena_counter(counter),
-            None => storage,
-        },
-        one_shot,
-    );
-    let link_storage = link_storage.value();
-    let initial_pool = if let Some(route) = pe_route {
-        pool::build(worker_environment, Some(route.bootstrap_workers)).map(Some)
-    } else if fixed_macho_pool && !defer_pool {
-        pool::build(worker_environment, parsed.common.threads).map(Some)
-    } else if let Some(estimate) = input_estimate.filter(|_| automatic_route.is_none()) {
-        let builder = pool::sized_builder(
-            worker_environment,
-            sized_threads,
-            parsed.common.inputs.len(),
-            estimate.bytes,
-            estimate.two_direct_files,
-            estimate.small_dynamic_link,
-        );
-        let short_search = riscv64_input
-            && pool::short_direct_search(
-                estimate.two_direct_files,
-                estimate.bytes,
-                builder.get_num_threads(),
-            );
-        let builder = builder
-            .short_idle_search(short_search)
-            .skip_empty_stealers(riscv64_input);
-        if riscv64_input {
-            let seed = bald_input_arena_seed::riscv_arena_seed(
-                link_storage,
-                &parsed.common.inputs,
-                estimate,
-                builder.get_num_threads(),
-            );
-            let startup_wait = pool::direct_startup_wait(short_search, builder.get_num_threads());
-            pool::build_seeded(builder, seed, true, startup_wait).map(Some)
+            .flatten();
+        let defer_pool = defer_pool && pe_route.is_none();
+        let layout_tuning = if elf_input {
+            let environment = bald_env::layout();
+            bald_layout_options::Tuning {
+                aarch64_branch_range: environment.aarch64_branch_range,
+            }
         } else {
-            #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-            let builder = if one_shot
-                && elf_input
-                && full_input_bytes.is_some_and(|bytes| (1 << 30..2 << 30).contains(&bytes))
-                && (512..16384).contains(&parsed.common.inputs.len())
-                && matches!(builder.get_num_threads(), 16 | 32)
-            {
-                arm_seeded_builder(builder, link_storage)
-            } else {
-                builder
-            };
-            pool::build_for_link(builder, one_shot && elf_input, estimate.bytes).map(Some)
+            bald_layout_options::Tuning::default()
+        };
+        // Mach-O uses the estimate only to size the initial pool; when the width
+        // is fixed, skip the up to 64 stats it costs.
+        let fixed_macho_pool = input_format == InputFormat::Macho
+            && (!pool::allows_automatic_route(worker_environment, parsed.common.threads)
+                || pool::threads(worker_environment, parsed.common.threads) <= 4);
+        let allow_automatic_route =
+            elf_input && pool::allows_automatic_route(worker_environment, parsed.common.threads);
+        let input_estimate = if defer_pool || fixed_macho_pool || pe_route.is_some() {
+            None
+        } else {
+            Some(bald_elf_estimate::input_bytes_estimate(
+                &parsed.common.inputs,
+                allow_automatic_route,
+            ))
+        };
+        // Large links retain enough metadata to repay huge-page backing; small
+        // links stay on ordinary magazines.
+        let mut full_input_bytes = None;
+        let mut primed_sizes = None;
+        if elf_input
+            && parsed.common.inputs.len() >= 64
+            && input_estimate
+                .and_then(|estimate| estimate.bytes)
+                .is_some_and(|bytes| bytes >= 16 << 20)
+        {
+            // The sampled estimate above stats at most 64 inputs; price them all.
+            primed_sizes = bald_elf_estimate::prime_input_sizes(&parsed.common.inputs);
+            let input_bytes = parsed
+                .common
+                .inputs
+                .iter()
+                .map(|input| bald_elf_estimate::input_size_estimate(primed_sizes.as_ref(), input))
+                .fold(0u64, u64::saturating_add);
+            full_input_bytes = Some(input_bytes);
+            // CPU placement, memory advice and the allocator are the process's:
+            // only a one-shot link sets their policy.
+            if allow_automatic_route && one_shot {
+                pool::prefer_output_placement(
+                    input_bytes,
+                    parsed.common.inputs.len(),
+                    &parsed.common.output,
+                );
+            }
+            if one_shot {
+                bald_memory_advice::configure(input_bytes);
+                bald_bumpalloc::prefer_huge_pages();
+            }
         }
-    } else {
-        Ok(None)
-    };
-    let initial_pool = initial_pool.map_err(|error| {
-        CliFailure::categorized(
-            ErrorKind::Environment,
-            anyhow::Error::new(error).context("cannot create worker pool"),
-            1,
-        )
-    })?;
-    let pe_or_macho = matches!(input_format, InputFormat::Coff | InputFormat::Macho);
-    let hashes = if hash_arguments {
-        bald_relink_args::argument_hashes(
-            argv,
-            direct_input_paths(&parsed.common.inputs),
-            exe_arg_identity,
-            parsed.elf.dynamic.aux_hash,
-            pe_or_macho,
-        )
-    } else {
-        bald_relink_args::ArgumentHashes::default()
-    };
-    let [args_hash, rename_args_hash, churn_args_hash] = if pe_or_macho {
-        let coff = input_format == InputFormat::Coff;
-        bald_relink_args::native_relink_hashes(
-            hashes,
-            coff,
-            !parsed.pe.ignore_env,
-            if coff { parsed.pe.timestamp } else { 0 },
-        )
-    } else if bald_fast_relink_probe::elf_input_names_matter(
-        parsed.elf.script.script_sections.as_deref(),
-        &parsed.elf.dynamic.exclude_libs,
-        &parsed.elf.optimization.remap_inputs,
-        &parsed.common.inputs,
-    ) {
-        [hashes.strict, hashes.strict, 0]
-    } else {
-        [hashes.strict, hashes.rename, 0]
-    };
-    let cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
-        bald_input_cache_state::open_for_output(
+        let sized_threads = parsed.common.threads.or_else(|| {
+            #[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
+            {
+                pool::full_input_single_workers_for_output(
+                    worker_environment,
+                    None,
+                    full_input_bytes,
+                    parsed.common.inputs.len(),
+                    &parsed.common.output,
+                )
+            }
+            #[cfg(not(all(
+                target_os = "linux",
+                target_arch = "aarch64",
+                target_endian = "little"
+            )))]
+            {
+                pool::full_input_single_workers(
+                    worker_environment,
+                    None,
+                    full_input_bytes,
+                    parsed.common.inputs.len(),
+                )
+            }
+        });
+        let automatic_route = input_estimate.and_then(|estimate| {
+            elf_input
+                .then(|| {
+                    (allow_automatic_route && !estimate.small_dynamic_link)
+                        .then(|| {
+                            pool::automatic_route(
+                                worker_environment,
+                                sized_threads,
+                                parsed.common.inputs.len(),
+                                estimate.bytes,
+                                &parsed.common.output,
+                            )
+                        })
+                        .flatten()
+                        .or_else(|| {
+                            pool::explicit_wide_route(
+                                worker_environment,
+                                sized_threads,
+                                parsed.common.inputs.len(),
+                                estimate.bytes,
+                            )
+                        })
+                })
+                .flatten()
+        });
+        let storage = if one_shot {
+            bald_input_storage::LinkStorage::new_one_shot()
+        } else {
+            bald_input_storage::LinkStorage::new()
+        };
+        let link_storage = LinkLifetime::new(
+            match arena_counter {
+                Some(counter) => storage.with_arena_counter(counter),
+                None => storage,
+            },
+            one_shot,
+        );
+        let link_storage = link_storage.value();
+        let initial_pool = if let Some(route) = pe_route {
+            pool::build(worker_environment, Some(route.bootstrap_workers)).map(Some)
+        } else if fixed_macho_pool && !defer_pool {
+            pool::build(worker_environment, parsed.common.threads).map(Some)
+        } else if let Some(estimate) = input_estimate.filter(|_| automatic_route.is_none()) {
+            let builder = pool::sized_builder(
+                worker_environment,
+                sized_threads,
+                parsed.common.inputs.len(),
+                estimate.bytes,
+                estimate.two_direct_files,
+                estimate.small_dynamic_link,
+            );
+            let short_search = riscv64_input
+                && pool::short_direct_search(
+                    estimate.two_direct_files,
+                    estimate.bytes,
+                    builder.get_num_threads(),
+                );
+            let builder = builder
+                .short_idle_search(short_search)
+                .skip_empty_stealers(riscv64_input);
+            if riscv64_input {
+                let seed = bald_input_arena_seed::riscv_arena_seed(
+                    link_storage,
+                    &parsed.common.inputs,
+                    estimate,
+                    builder.get_num_threads(),
+                );
+                let startup_wait =
+                    pool::direct_startup_wait(short_search, builder.get_num_threads());
+                pool::build_seeded(builder, seed, true, startup_wait).map(Some)
+            } else {
+                #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+                let builder = if one_shot
+                    && elf_input
+                    && full_input_bytes.is_some_and(|bytes| (1 << 30..2 << 30).contains(&bytes))
+                    && (512..16384).contains(&parsed.common.inputs.len())
+                    && matches!(builder.get_num_threads(), 16 | 32)
+                {
+                    arm_seeded_builder(builder, link_storage)
+                } else {
+                    builder
+                };
+                pool::build_for_link(builder, one_shot && elf_input, estimate.bytes).map(Some)
+            }
+        } else {
+            Ok(None)
+        };
+        let initial_pool = initial_pool.map_err(|error| {
+            CliFailure::categorized(
+                ErrorKind::Environment,
+                anyhow::Error::new(error).context("cannot create worker pool"),
+                1,
+            )
+        })?;
+        let pe_or_macho = matches!(input_format, InputFormat::Coff | InputFormat::Macho);
+        let hashes = if hash_arguments {
+            bald_relink_args::argument_hashes(
+                argv,
+                direct_input_paths(&parsed.common.inputs),
+                exe_arg_identity,
+                parsed.elf.dynamic.aux_hash,
+                pe_or_macho,
+            )
+        } else {
+            bald_relink_args::ArgumentHashes::default()
+        };
+        let [args_hash, rename_args_hash, churn_args_hash] = if pe_or_macho {
+            let coff = input_format == InputFormat::Coff;
+            bald_relink_args::native_relink_hashes(
+                hashes,
+                coff,
+                !parsed.pe.ignore_env,
+                if coff { parsed.pe.timestamp } else { 0 },
+            )
+        } else if bald_fast_relink_probe::elf_input_names_matter(
+            parsed.elf.script.script_sections.as_deref(),
+            &parsed.elf.dynamic.exclude_libs,
+            &parsed.elf.optimization.remap_inputs,
+            &parsed.common.inputs,
+        ) {
+            [hashes.strict, hashes.strict, 0]
+        } else {
+            [hashes.strict, hashes.rename, 0]
+        };
+        let cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
+            bald_input_cache_state::open_for_output(
+                link_storage,
+                &cache_mode,
+                &parsed.common.output,
+                args_hash,
+                rename_args_hash,
+                churn_args_hash,
+                input_format == InputFormat::Elf
+                    && parsed.elf.linking.incremental
+                    && !parsed.common.relocatable
+                    && parsed.common.icf == Default::default(),
+            )
+        } else {
+            None
+        };
+        let cache_handles = bald_input_cache_state::CacheHandles::new(cache_session.as_ref());
+        if bald_driver_reports::reports_reading_inputs(&parsed) {
+            bald_input_cache_state::veto_null(cache_handles.recorder());
+        }
+        let input_context = bald_input_load::InputContext::new(
             link_storage,
-            &cache_mode,
-            &parsed.common.output,
-            args_hash,
-            rename_args_hash,
-            churn_args_hash,
-            input_format == InputFormat::Elf
-                && parsed.elf.linking.incremental
-                && !parsed.common.relocatable
-                && parsed.common.icf == Default::default(),
+            cache_handles.recorder(),
+            record_dependencies,
+            parsed.elf.linking.verbose,
+            input_remap,
         )
-    } else {
-        None
-    };
-    let cache_handles = bald_input_cache_state::CacheHandles::new(cache_session.as_ref());
-    if bald_driver_reports::reports_reading_inputs(&parsed) {
-        bald_input_cache_state::veto_null(cache_handles.recorder());
-    }
-    let input_context = bald_input_load::InputContext::new(
-        link_storage,
-        cache_handles.recorder(),
-        record_dependencies,
-        parsed.elf.linking.verbose,
-        input_remap,
-    )
-    .with_sysroot(parsed.elf.linking.sysroot.as_deref())
-    .with_chroot(parsed.common.chroot.as_deref())
-    .with_output(existing_output)
-    .with_read_cutoff(
-        full_input_bytes,
-        initial_pool
-            .as_ref()
-            .map(rayon::ThreadPool::current_num_threads),
-    );
-    let output_transaction = OutputTransaction::default();
-    let execution = LinkExecution {
-        runtime: LinkRuntime {
-            workers: worker_environment,
-            riscv64: riscv64_input,
-            primed_sizes: primed_sizes.as_ref(),
-        },
-        layout_tuning,
-        defer_pool,
-        input_estimate,
-        automatic_route,
-    };
-    let link_result = match initial_pool {
-        Some(pool) => input_context.retain_executor(pool).install(|| {
-            dispatch(
+        .with_sysroot(parsed.elf.linking.sysroot.as_deref())
+        .with_chroot(parsed.common.chroot.as_deref())
+        .with_output(existing_output)
+        .with_read_cutoff(
+            full_input_bytes,
+            initial_pool
+                .as_ref()
+                .map(rayon::ThreadPool::current_num_threads),
+        );
+        let output_transaction = OutputTransaction::default();
+        let execution = LinkExecution {
+            runtime: LinkRuntime {
+                workers: worker_environment,
+                riscv64: riscv64_input,
+                primed_sizes: primed_sizes.as_ref(),
+            },
+            layout_tuning,
+            defer_pool,
+            input_estimate,
+            automatic_route,
+        };
+        let link_result = match initial_pool {
+            Some(pool) => input_context.retain_executor(pool).install(|| {
+                dispatch(
+                    backend,
+                    LinkRequest {
+                        input_context: &input_context,
+                        diagnostics: &diagnostics,
+                        output_transaction: &output_transaction,
+                        args: &parsed,
+                        timer: &mut timer,
+                        input_format,
+                        pe_route,
+                        execution,
+                        cache_commit: cache_handles.commit(),
+                    },
+                )
+            }),
+            None => dispatch(
                 backend,
                 LinkRequest {
                     input_context: &input_context,
@@ -621,135 +645,129 @@ fn run(
                     execution,
                     cache_commit: cache_handles.commit(),
                 },
-            )
-        }),
-        None => dispatch(
-            backend,
-            LinkRequest {
-                input_context: &input_context,
-                diagnostics: &diagnostics,
-                output_transaction: &output_transaction,
-                args: &parsed,
-                timer: &mut timer,
-                input_format,
-                pe_route,
-                execution,
-                cache_commit: cache_handles.commit(),
-            },
-        ),
-    };
-    #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
-    let mut handoff = Completion::default();
-    match link_result {
-        Ok(()) => {
-            // A null link or patch read none of the inputs it depends on.
-            if bald_input_cache_state::fast_relink_committed(input_context.cache_read()) {
-                input_context.record_cached_dependencies();
+            ),
+        };
+        #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
+        let mut handoff = Completion::default();
+        match link_result {
+            Ok(()) => {
+                // A null link or patch read none of the inputs it depends on.
+                if bald_input_cache_state::fast_relink_committed(input_context.cache_read()) {
+                    input_context.record_cached_dependencies();
+                }
+                let dependencies = input_context.dependencies();
+                let completion = complete_link(
+                    cache_handles.commit(),
+                    &diagnostics,
+                    &output_transaction,
+                    &parsed,
+                    &named_output,
+                    argv,
+                    &dependencies,
+                    timer.samples(),
+                    done_fd,
+                    redirect.as_ref(),
+                    elf_input,
+                );
+                if let Err(error) = completion {
+                    rollback_output_reporting(color, &output_transaction, redirect.as_ref());
+                    return Err(error.into());
+                }
+                let outputs = output_transaction.paths();
+                if let Err(error) = output_transaction.commit() {
+                    report_boundary_error(color, ErrorKind::Environment, error);
+                }
+                // Working files of earlier links of these outputs killed outright.
+                // Off the caller's path in the forked child; Windows asks the file
+                // system for matching names only.
+                if done_fd.is_some() || cfg!(windows) {
+                    bald_output_stage::cleanup::sweep_leftovers(&outputs);
+                }
+                // Delete the renamed-aside previous output only after the parent
+                // is released: freeing its pages is expensive on kernels with
+                // init_on_free, and here it runs in the lingering child.
+                for p in output_transaction.take_superseded() {
+                    remove_file_after_success(&p);
+                }
+                let cache_commit = cache_handles.commit();
+                let direct_inputs = if bald_input_cache_state::needs_direct_inputs(cache_commit) {
+                    direct_input_paths(&parsed.common.inputs).collect()
+                } else {
+                    Vec::new()
+                };
+                // Refresh the relink cache, also off the critical path.
+                // Persistence is best-effort.
+                input_context.run_before_cache();
+                match bald_input_cache_state::finish_recording(cache_commit, direct_inputs) {
+                    Ok(finalized) => {
+                        bald_input_cache_store::persist_best_effort(finalized, done_fd.is_none());
+                    }
+                    Err(error) => {
+                        bald_input_cache_store::disown_output_best_effort(cache_commit);
+                        report_boundary_error(color, ErrorKind::InternalInvariant, error);
+                    }
+                }
+                bald_input_cache_store::finalize_output_best_effort(cache_commit);
+                input_context.run_deferred();
+                if elf_input {
+                    let workers = pool::threads(worker_environment, parsed.common.threads);
+                    // A quick exit discards the inputs' pages together with its
+                    // arenas: one parallel pass instead of two in a row.
+                    #[cfg(target_os = "linux")]
+                    if parsed.common.quick_exit {
+                        handoff.quick_exit = Some((
+                            link_storage.clone(),
+                            workers,
+                            input_context.exit_input_chunks(),
+                        ));
+                    }
+                    #[cfg(target_os = "linux")]
+                    let handed_off = handoff.quick_exit.is_some();
+                    #[cfg(not(target_os = "linux"))]
+                    let handed_off = false;
+                    if !handed_off {
+                        input_context.discard_input_pages(workers);
+                    }
+                }
             }
-            let dependencies = input_context.dependencies();
-            let completion = complete_link(
-                cache_handles.commit(),
-                &diagnostics,
-                &output_transaction,
-                &parsed,
-                &named_output,
-                argv,
-                &dependencies,
-                timer.samples(),
-                done_fd,
-                redirect.as_ref(),
-                elf_input,
-            );
-            if let Err(error) = completion {
+            Err(error) => {
                 rollback_output_reporting(color, &output_transaction, redirect.as_ref());
+                // A failed link is the one worth reproducing, so side reports
+                // are still written.
+                let dependencies = input_context.dependencies();
+                let report_transaction = OutputTransaction::default();
+                if let Err(side) = bald_driver_reports::write_side_reports(
+                    &diagnostics,
+                    &report_transaction,
+                    &parsed,
+                    argv,
+                    &dependencies,
+                    timer.samples(),
+                    elf_input,
+                ) {
+                    report_boundary_error(color, ErrorKind::Environment, side);
+                    rollback_output_reporting(color, &report_transaction, None);
+                } else if let Err(error) = report_transaction.commit() {
+                    report_boundary_error(color, ErrorKind::Environment, error);
+                } else {
+                    for path in report_transaction.take_superseded() {
+                        remove_file_after_success(&path);
+                    }
+                }
                 return Err(error.into());
             }
-            let outputs = output_transaction.paths();
-            if let Err(error) = output_transaction.commit() {
-                report_boundary_error(color, ErrorKind::Environment, error);
-            }
-            // Working files of earlier links of these outputs killed outright.
-            // Off the caller's path in the forked child; Windows asks the file
-            // system for matching names only.
-            if done_fd.is_some() || cfg!(windows) {
-                bald_output_stage::cleanup::sweep_leftovers(&outputs);
-            }
-            // Delete the renamed-aside previous output only after the parent
-            // is released: freeing its pages is expensive on kernels with
-            // init_on_free, and here it runs in the lingering child.
-            for p in output_transaction.take_superseded() {
-                remove_file_after_success(&p);
-            }
-            let cache_commit = cache_handles.commit();
-            let direct_inputs = if bald_input_cache_state::needs_direct_inputs(cache_commit) {
-                direct_input_paths(&parsed.common.inputs).collect()
-            } else {
-                Vec::new()
-            };
-            // Refresh the relink cache, also off the critical path.
-            // Persistence is best-effort.
-            input_context.run_before_cache();
-            match bald_input_cache_state::finish_recording(cache_commit, direct_inputs) {
-                Ok(finalized) => {
-                    bald_input_cache_store::persist_best_effort(finalized, done_fd.is_none());
-                }
-                Err(error) => {
-                    bald_input_cache_store::disown_output_best_effort(cache_commit);
-                    report_boundary_error(color, ErrorKind::InternalInvariant, error);
-                }
-            }
-            bald_input_cache_store::finalize_output_best_effort(cache_commit);
-            input_context.run_deferred();
-            if elf_input {
-                let workers = pool::threads(worker_environment, parsed.common.threads);
-                // A quick exit discards the inputs' pages together with its
-                // arenas: one parallel pass instead of two in a row.
-                #[cfg(target_os = "linux")]
-                if parsed.common.quick_exit {
-                    handoff.quick_exit = Some((
-                        link_storage.clone(),
-                        workers,
-                        input_context.exit_input_chunks(),
-                    ));
-                }
-                #[cfg(target_os = "linux")]
-                let handed_off = handoff.quick_exit.is_some();
-                #[cfg(not(target_os = "linux"))]
-                let handed_off = false;
-                if !handed_off {
-                    input_context.discard_input_pages(workers);
-                }
-            }
         }
-        Err(error) => {
-            rollback_output_reporting(color, &output_transaction, redirect.as_ref());
-            // A failed link is the one worth reproducing, so side reports
-            // are still written.
-            let dependencies = input_context.dependencies();
-            let report_transaction = OutputTransaction::default();
-            if let Err(side) = bald_driver_reports::write_side_reports(
-                &diagnostics,
-                &report_transaction,
-                &parsed,
-                argv,
-                &dependencies,
-                timer.samples(),
-                elf_input,
-            ) {
-                report_boundary_error(color, ErrorKind::Environment, side);
-                rollback_output_reporting(color, &report_transaction, None);
-            } else if let Err(error) = report_transaction.commit() {
-                report_boundary_error(color, ErrorKind::Environment, error);
-            } else {
-                for path in report_transaction.take_superseded() {
-                    remove_file_after_success(&path);
-                }
-            }
-            return Err(error.into());
-        }
-    }
-    Ok(handoff)
+        Ok(handoff)
+    })();
+    linked.map_err(|failure| match lld_hint {
+        true => failure.with_note(LLD_HINT),
+        false => failure,
+    })
 }
+
+/// The note a failed GNU-style link with ld.lld's options gives.
+const LLD_HINT: &str = "this command line looks written for ld.lld; run bald through a \
+                        symbolic link named ld.lld to follow ld.lld's rules";
 
 #[cold]
 #[inline(never)]
