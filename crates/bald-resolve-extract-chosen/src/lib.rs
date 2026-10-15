@@ -46,9 +46,10 @@ pub struct Chosen {
     /// the same, which `settle_unproved` checks once the drain is done:
     /// extracted for a name another member of their archive had defined
     /// (`note_redefined`), or picked for a member's reference to a name
-    /// several members of its own archive provide (`note_dup`), unless no
-    /// member after the referrer in its archive provides the name, with
-    /// the name's table key and the referrer.
+    /// several members of its own archive provide (`note_dup`), unless the
+    /// next member after the referrer in its archive to provide the name
+    /// is extracted (or there is none), with the name's table key and the
+    /// referrer.
     redefined: Vec<usize>,
     unproved: Mutex<Vec<Unproved>>,
     /// Each archive's first sweep, as far as the queue has shown it.
@@ -269,7 +270,9 @@ impl Chosen {
     /// where the walk extracts the pick all the same, which
     /// `settle_unproved` checks: then it defines the name before reaching
     /// `referrer`, or is the next provider after it. So they do where the
-    /// pick is extracted already and no provider follows `referrer`.
+    /// pick is extracted already and the next provider after `referrer`, if
+    /// there is one, is extracted too: the walk extracts nothing else for
+    /// the name, whether it goes on to that provider or not.
     #[cold]
     #[inline(never)]
     pub fn note_dup(
@@ -310,12 +313,14 @@ impl Chosen {
     /// Contest unless GNU ld's scan extracts every member `note_redefined`
     /// and `note_dup` noted all the same, in the first sweep of its
     /// archive's visit (see `FirstSweep`), as `queue` shows once the drain
-    /// is done.
+    /// is done, or its walk extracts no other member for the reference
+    /// `note_dup` noted (`live` shows the members extracted).
     #[inline]
     pub fn settle_unproved<'a, 'link, 'table, M>(
         &mut self,
         (lazy, members): (&LazyTable, &M),
         queue: &[QueueEntry<'_>],
+        live: &[bool],
     ) where
         'link: 'a,
         'table: 'a,
@@ -330,7 +335,7 @@ impl Chosen {
             Err(_) => self.contest(),
         }
         if !noted.is_empty() {
-            self.settle_noted((lazy, members), queue, noted);
+            self.settle_noted((lazy, members), (queue, live), noted);
         }
     }
 
@@ -339,7 +344,7 @@ impl Chosen {
     fn settle_noted<'a, 'link, 'table, M>(
         &mut self,
         (lazy, members): (&LazyTable, &M),
-        queue: &[QueueEntry<'_>],
+        (queue, live): (&[QueueEntry<'_>], &[bool]),
         mut noted: Vec<Unproved>,
     ) where
         'link: 'a,
@@ -353,8 +358,13 @@ impl Chosen {
             if self.contested() {
                 return;
             }
-            let followed = |(key, referrer)| followed(members, order, key, referrer);
-            if !self.first_swept((lazy, members), queue, member) && unless.is_none_or(followed) {
+            // GNU ld's walk takes the next provider after the referrer, if
+            // it takes any: where that one is extracted all the same, the
+            // walk extracts the members the drain did.
+            let walked_on = |(key, referrer)| {
+                next_provider(members, order, key, referrer).is_some_and(|next| !live[next])
+            };
+            if !self.first_swept((lazy, members), queue, member) && unless.is_none_or(walked_on) {
                 self.contest();
             }
         }
@@ -551,15 +561,15 @@ fn leads(entry: EntryRef<'_>, member: usize) -> bool {
     !entry.multi() && entry.as_match().member.index() == member
 }
 
-/// Whether a member after `referrer` in its archive provides the name with
-/// table key `key`.
+/// The first member after `referrer` in its archive that provides the name
+/// with table key `key`.
 #[cold]
-fn followed<'a, 'link, 'table, M>(
+fn next_provider<'a, 'link, 'table, M>(
     members: &M,
     order: &ScanOrder,
     key: usize,
     referrer: usize,
-) -> bool
+) -> Option<usize>
 where
     'link: 'a,
     'table: 'a,
@@ -568,7 +578,7 @@ where
     let archive = order.archive_start(referrer);
     (referrer + 1..order.inputs())
         .take_while(|&member| order.archive_start(member) == archive)
-        .any(|member| defines(members, member, key, false))
+        .find(|&member| defines(members, member, key, false))
 }
 
 /// Whether `member` defines the name `entry` refers to (with a real

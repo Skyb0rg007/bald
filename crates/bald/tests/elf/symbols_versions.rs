@@ -2546,6 +2546,40 @@ fn a_provider_the_walk_reaches_on_a_later_sweep_does_not_settle_the_name() {
     }
 }
 
+/// As above, with `main` also calling `y`, which the later member defining
+/// `x` defines too: whether GNU ld's walk goes on to that member for `r`'s
+/// `x` or not, it extracts the same members as bald, which needs no second
+/// drain in GNU ld's scan order to tell (a static clang link drained twice
+/// for such inline functions, +11% instructions).
+#[test]
+fn a_later_provider_extracted_anyway_settles_the_walk() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let s = ".text\n.globl s\ns:\n jmp r\n";
+    let r = ".text\n.globl r\nr:\n jmp x\n";
+    let m = ".text\n.globl m\nm:\n jmp u\n";
+    for (first_bind, late_bind, want) in [
+        (".weak", ".globl", Some(2)),
+        (".globl", ".weak", Some(1)),
+        (".globl", ".globl", None),
+    ] {
+        let first = format!(".text\n.globl u\nu:\n ret\n{first_bind} x\nx:\n mov $1, %eax\n ret\n");
+        let late = format!(".text\n.globl y\ny:\n ret\n{late_bind} x\nx:\n mov $2, %eax\n ret\n");
+        let line: [(&str, &[&str]); 2] = [("liba.a", &[s]), ("libb.a", &[&first, r, &late, m])];
+        for count in [0, 300] {
+            let main = " call y\n call m\n call s\n";
+            let codes = gnu_and_bald_line_exit_codes(main, &line, count);
+            assert_eq!(
+                codes,
+                (want, want),
+                "{first_bind} {late_bind} {count} references"
+            );
+        }
+    }
+}
+
 /// An object inside a group defines `x` and needs `b`, from an archive
 /// before it in the group. GNU ld extracts `b`'s member on the group's
 /// second pass, after reading the object, so the member's `x` is defined

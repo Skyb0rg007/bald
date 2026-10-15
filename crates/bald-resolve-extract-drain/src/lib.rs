@@ -166,7 +166,7 @@ where
             speculation_min,
         )?;
     }
-    chosen.settle_unproved((lazy, members), queue);
+    chosen.settle_unproved((lazy, members), queue, live);
     Ok(())
 }
 
