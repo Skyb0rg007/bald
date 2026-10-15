@@ -664,7 +664,9 @@ their own sections below.
   error (ld.lld, and bald run as `ld.lld`, lay it out);
   `BYTE`/`SHORT`/`LONG`/`QUAD`
   and `=fill`; `DATA_SEGMENT_ALIGN`/`DATA_SEGMENT_RELRO_END`/`DATA_SEGMENT_END`.
-- `OVERLAY` with `__load_start_*`/`__load_stop_*`.
+- `OVERLAY` with `__load_start_*`/`__load_stop_*`. Each member that needs
+  range-extension thunks gets its own, as in GNU ld, and its branches go to
+  them though the members share addresses.
 - lld's `OVERWRITE_SECTIONS`: each description replaces the `SECTIONS`
   description of its name, in place, or joins the built-in layout when there
   is no `SECTIONS` command. One that replaces nothing in a `SECTIONS` script

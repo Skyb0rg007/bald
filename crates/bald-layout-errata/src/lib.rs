@@ -623,13 +623,15 @@ fn scan_file_a8(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Resu
         let Some(output) = placement.out_sec.output_section() else {
             continue;
         };
-        let base = layout.outsecs[output.index()].addr + placement.offset;
+        let osec = &layout.outsecs[output.index()];
+        let base = osec.addr + placement.offset;
         let bytes = obj.section_bytes(section)?;
         let relocations = obj.relas_for(section)?;
         let big = layout.big_endian;
         bald_arm_a8::scan(bytes, base, (start, end), big, |offset| {
             let site = base + offset as u64;
-            if layout.veneer_route.get(site).is_some() {
+            let at = || osec.offset + placement.offset + offset as u64;
+            if layout.veneer_route.get_at(site, at).is_some() {
                 return;
             }
             let insn = bald_arm_a8::thumb32(bytes, offset, big);

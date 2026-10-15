@@ -15,7 +15,14 @@ const PARALLEL_MIN: usize = 1 << 16;
 #[derive(Clone, Debug, Default)]
 pub struct VeneerRoutes {
     shards: Vec<FxHashMap<u64, u64>>,
+    /// The routes of sites whose address OVERLAY members share, by the
+    /// site's file offset; the address maps to `ALIASED`.
+    aliased: FxHashMap<u64, u64>,
 }
+
+/// What a site's address maps to when OVERLAY members share it: its route
+/// is under its file offset (see [`VeneerRoutes::get_at`]).
+pub const ALIASED: u64 = u64::MAX;
 
 #[inline]
 fn shard_of(site: u64) -> usize {
@@ -39,7 +46,10 @@ impl VeneerRoutes {
             for &(site, veneer) in parts.iter().flat_map(|part| part.as_ref()) {
                 shards[shard_of(site)].insert(site, veneer);
             }
-            return Self { shards };
+            return Self {
+                shards,
+                aliased: FxHashMap::default(),
+            };
         }
         // Bucket fixed-size chunks by shard, then fill each shard from the
         // chunks in order.
@@ -68,7 +78,30 @@ impl VeneerRoutes {
                 map
             })
             .collect();
-        Self { shards }
+        Self {
+            shards,
+            aliased: FxHashMap::default(),
+        }
+    }
+
+    /// These routes, with (file offset, veneer) routes of sites whose
+    /// address OVERLAY members share (their addresses map to `ALIASED`).
+    #[must_use]
+    pub fn with_aliased(self, aliased: impl IntoIterator<Item = (u64, u64)>) -> Self {
+        Self {
+            aliased: aliased.into_iter().collect(),
+            ..self
+        }
+    }
+
+    /// The route of the site at address `site`, whose file offset `offset`
+    /// gives is asked for only where OVERLAY members share the address.
+    #[inline]
+    pub fn get_at(&self, site: u64, offset: impl FnOnce() -> u64) -> Option<u64> {
+        match self.get(site) {
+            Some(ALIASED) => self.aliased.get(&offset()).copied(),
+            route => route,
+        }
     }
 
     #[inline]
@@ -95,9 +128,11 @@ impl VeneerRoutes {
     }
 
     /// Each site's value replaced by `f(site, value)`, dropping the sites it
-    /// maps to `None`; the shards are rebuilt in parallel.
+    /// maps to `None`; the shards are rebuilt in parallel. Aliased routes
+    /// are dropped: only branch chains, which have none, are filtered.
     pub fn filter_map(&self, f: impl Fn(u64, u64) -> Option<u64> + Sync) -> Self {
         Self {
+            aliased: FxHashMap::default(),
             shards: self
                 .shards
                 .par_iter()

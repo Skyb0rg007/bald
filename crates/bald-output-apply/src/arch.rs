@@ -53,6 +53,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         thread_pointer,
     } = input;
     let err_ctx = |what: &str| reloc_err(obj, rtype, sym_idx, what);
+    let at = || (job.output.start() + off) as u64; // a site's file offset
     // TARGET1 and TARGET2 apply as the type they read as.
     let rtype = layout.arm.effective(rtype);
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
@@ -147,7 +148,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             // Only a branch or TLS call has a route; a lookup per data word
             // would cost a hash probe each.
             thunk: (branch || matches!(rtype, R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL))
-                .then(|| layout.veneer_route.get(place as u64))
+                .then(|| layout.veneer_route.get_at(place as u64, at))
                 .flatten(),
             symbolic,
             fix_v4bx: layout.arm.fix_v4bx == bald_args_elf::FixV4bx::Rewrite,

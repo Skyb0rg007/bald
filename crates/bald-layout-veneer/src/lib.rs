@@ -28,7 +28,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_records::Veneer;
 use bald_reloc_scan_ppc64::calls::{thunk_slots, thunk_slots_bound};
 use bald_veneer_bins::{Call, Origin, call_chunks};
-use bald_veneer_calls::{VeneerLayout, aarch64_target, file_calls, in_range};
+use bald_veneer_calls::{VeneerLayout, aarch64_target, file_calls, in_range, shares_addresses};
 use bald_veneer_pads::{PAD_SIZE, PAD_TAG, Pads};
 use bald_veneer_routes::{VeneerRoutes, first_use_targets, merge_keys};
 use rayon::prelude::*;
@@ -911,10 +911,25 @@ pub fn finalize(
         .map(|group| group_routes(outsecs, islands, group, range, &pads))
         .collect::<Vec<_>>();
     let mut redirects = Vec::with_capacity(groups.len());
-    for group in groups {
-        let (group_redirects, group_veneers) = group?;
+    let mut aliased = Vec::new();
+    for (group, routed) in groups.into_iter().zip(&route.groups) {
+        let (mut group_redirects, group_veneers) = group?;
+        let output = islands.sections[routed.island.section].output;
+        let osec = &outsecs[output.index()];
+        // OVERLAY members share addresses: a site there is found by its
+        // file offset, as each member has its own veneers (GNU ld's too).
+        if shares_addresses(outsecs, osec) {
+            for (site, veneer) in &mut group_redirects {
+                aliased.push((osec.offset + (*site - osec.addr), *veneer));
+                *veneer = bald_veneer_routes::ALIASED;
+            }
+        }
         redirects.push(group_redirects);
-        veneers.extend(group_veneers);
+        veneers.extend(
+            group_veneers
+                .into_iter()
+                .map(|v| v.in_section(output.index())),
+        );
     }
     // Each pad, `bti c; b target`, is a stub tagged in its target.
     let mut pad_stubs: Vec<Veneer> = Vec::with_capacity(pads.len());
@@ -928,7 +943,7 @@ pub fn finalize(
     }
     pad_stubs.sort_unstable_by_key(|pad| pad.address);
     veneers.extend(pad_stubs);
-    *veneer_route = VeneerRoutes::from_parts(&redirects);
+    *veneer_route = VeneerRoutes::from_parts(&redirects).with_aliased(aliased);
     Ok(())
 }
 

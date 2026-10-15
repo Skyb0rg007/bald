@@ -537,3 +537,113 @@ fn trailing_alignment_absorbs_veneers() {
     assert_eq!(line(" .text "), (0x40_0000, 0x20_1000), "{sections}");
     assert_eq!(line(" .rodata ").0, etext, "{sections}");
 }
+
+/// OVERLAY members share their addresses, and each gets its own veneers,
+/// as in GNU ld: a member's branches were routed by address, so `.ov2`
+/// called into `.ov1`'s veneer slot and `.ov1`'s veneer overwrote `o1b`'s
+/// code. Each member runs on its own, with the other's segment dropped as
+/// an overlay manager would leave it unloaded.
+#[test]
+fn overlay_members_have_their_own_veneers() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let src = r#"
+    .section .text.start, "ax", %progbits
+    .globl _start
+_start:
+    bl o1
+    mov x8, #93
+    svc #0
+    .section .ov1.a, "ax", %progbits
+    .globl o1
+o1: stp x29, x30, [sp, #-16]!
+    bl far
+    bl o1b
+    ldp x29, x30, [sp], #16
+    ret
+    .section .ov1.b, "ax", %progbits
+o1b: stp x29, x30, [sp, #-16]!
+    mov x9, x0
+    bl far
+    add x0, x0, x9
+    ldp x29, x30, [sp], #16
+    ret
+    .section .ov2.a, "ax", %progbits
+    .globl o2
+o2: stp x29, x30, [sp, #-16]!
+    bl far
+    bl far2
+    ldp x29, x30, [sp], #16
+    ret
+    .section .text.far, "ax", %progbits
+    .globl far, far2
+far: mov x0, #10
+    ret
+far2: add x0, x0, #12
+    ret
+"#;
+    let o = clang_object(&t.path("ov.s"), src, &["-target", "aarch64-linux-gnu"]);
+    let script = t.path("ov.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n  .text 0x100000 : { *(.text.start) }\n  \
+         OVERLAY 0x200000 : AT(0x300000) {\n    .ov1 { *(.ov1.a) *(.ov1.b) }\n    \
+         .ov2 { *(.ov2.a) }\n  }\n  .far 0x40000000 : { *(.text.far) }\n}\n",
+    )
+    .unwrap();
+    let exe = t.path("ov.elf");
+    bald_ok(
+        &exe,
+        &["-e", "_start", "-T", script.to_str().unwrap()],
+        &[&o],
+    );
+    let Some(qemu) = ["qemu-aarch64-static", "qemu-aarch64"]
+        .into_iter()
+        .find(|qemu| Command::new(qemu).arg("--version").output().is_ok())
+    else {
+        eprintln!("skipping the run: qemu unavailable");
+        return;
+    };
+    // `.ov1` computes 10 + 10, `.ov2` 10 + 12.
+    for (loaded, dropped, status) in [(".ov1", ".ov2", 20), (".ov2", ".ov1", 22)] {
+        let image = t.path(&format!("ov{loaded}.elf"));
+        // A copy keeps the executable's mode.
+        std::fs::copy(&exe, &image).unwrap();
+        std::fs::write(
+            &image,
+            without_segment(&std::fs::read(&exe).unwrap(), dropped),
+        )
+        .unwrap();
+        let run = Command::new(qemu).arg(&image).status().unwrap();
+        assert_eq!(run.code(), Some(status), "{loaded} alone: {run}");
+    }
+}
+
+/// `elf` with the PT_LOAD holding section `name` turned into PT_NULL.
+fn without_segment(elf: &[u8], name: &str) -> Vec<u8> {
+    let u16_at = |at: usize| u16::from_le_bytes(elf[at..at + 2].try_into().unwrap()) as usize;
+    let u32_at = |at: usize| u32::from_le_bytes(elf[at..at + 4].try_into().unwrap());
+    let u64_at = |at: usize| u64::from_le_bytes(elf[at..at + 8].try_into().unwrap());
+    let (phoff, shoff) = (u64_at(0x20) as usize, u64_at(0x28) as usize);
+    let (phentsize, phnum) = (u16_at(0x36), u16_at(0x38));
+    let (shentsize, shnum, shstrndx) = (u16_at(0x3a), u16_at(0x3c), u16_at(0x3e));
+    let names = u64_at(shoff + shstrndx * shentsize + 0x18) as usize;
+    let offset = (0..shnum)
+        .map(|i| shoff + i * shentsize)
+        .find(|&sh| {
+            let at = names + u32_at(sh) as usize;
+            elf[at..].split(|&b| b == 0).next() == Some(name.as_bytes())
+        })
+        .map(|sh| u64_at(sh + 0x18))
+        .unwrap_or_else(|| panic!("no {name}"));
+    let mut out = elf.to_vec();
+    let ph = (0..phnum)
+        .map(|i| phoff + i * phentsize)
+        .find(|&ph| u32_at(ph) == 1 && u64_at(ph + 8) == offset)
+        .unwrap_or_else(|| panic!("no segment for {name}"));
+    out[ph..ph + 4].copy_from_slice(&0u32.to_le_bytes());
+    out
+}

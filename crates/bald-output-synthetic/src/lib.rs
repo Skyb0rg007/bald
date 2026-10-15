@@ -96,6 +96,19 @@ fn code_offset(outsecs: &[OutputSection], addr: u64) -> Option<usize> {
     Some((sec.offset + (addr - sec.addr)) as usize)
 }
 
+/// File offset of `veneer`, in its own output section when it names one:
+/// OVERLAY members share addresses.
+pub fn veneer_offset(outsecs: &[OutputSection], veneer: &Veneer) -> Option<usize> {
+    let Some(sec) = outsecs.get(veneer.section as usize) else {
+        return code_offset(outsecs, veneer.address);
+    };
+    let at = veneer
+        .address
+        .checked_sub(sec.addr)
+        .filter(|&at| at < sec.size);
+    Some((sec.offset + at.filter(|_| !sec.is_nobits())?) as usize)
+}
+
 #[derive(Clone, Copy)]
 pub struct SectionValue<T> {
     section: OutputSectionId,
@@ -379,7 +392,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
         .map_or(0x8000, |got| got.addr + 0x8000);
     for veneer in layout.veneers {
         let (addr, target) = (veneer.address, veneer.target);
-        let Some(o) = code_offset(layout.outsecs, addr) else {
+        let Some(o) = veneer_offset(layout.outsecs, veneer) else {
             continue;
         };
         if layout.arch.is_arm() {

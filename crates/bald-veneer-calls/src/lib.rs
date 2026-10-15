@@ -72,6 +72,18 @@ impl VeneerLayout<'_, '_> {
     }
 }
 
+/// Whether another code section shares addresses with `section`, as the
+/// members of an OVERLAY do.
+#[must_use]
+pub fn shares_addresses(outsecs: &[OutputSection], section: &OutputSection) -> bool {
+    let code = |s: &&OutputSection| s.flags & SHF_EXECINSTR != 0 && s.size > 0 && !s.is_nobits();
+    (outsecs.iter().filter(code)).any(|other| {
+        !std::ptr::eq(other, section)
+            && other.addr < section.addr + section.size
+            && section.addr < other.addr + other.size
+    })
+}
+
 #[derive(Clone, Copy)]
 pub struct SharedPlt<'view, 'link> {
     file_globals: &'view [&'link mut [GlobalId]],
