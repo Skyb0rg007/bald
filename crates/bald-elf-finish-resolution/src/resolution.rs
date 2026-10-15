@@ -15,6 +15,8 @@ pub struct ResolveOptions<'a> {
     pub allocate_common: bool,
     pub archive_visibility: Option<&'a bald_elf_common_policy::ArchiveVisibility<'a>>,
     pub allow_multiple_definitions: bool,
+    /// ld.lld's duplicate-symbol rules rather than GNU ld's.
+    pub lld_duplicates: bool,
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
     pub no_undefined: bool,
@@ -204,6 +206,7 @@ pub fn run<'link>(
                 &discarded,
                 phase1,
                 resolve.allow_multiple_definitions,
+                resolve.lld_duplicates,
                 diagnostics.demangles(),
             );
             match gc_work {
