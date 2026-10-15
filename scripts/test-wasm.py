@@ -2216,6 +2216,32 @@ helper:
                       'removing unused section <internal>:(wb)\n'
                       'removing unused section <internal>:(__stack_pointer)\n',report)
 
+    def test_no_gc_sections_keeps_wasm_ld_synthetics(self):
+        # Without garbage collection wasm-ld 23 keeps every synthetic it
+        # makes: __wasm_call_ctors, and the stack pointer, defined, or
+        # imported in PIC output, even when nothing uses them.
+        plain=self.obj('nogc_plain','int counter=3; int f(int x){return x+counter;}')
+        entry=self.obj('nogc_entry','int _start(void){return 0;}')
+        pic=self.obj('nogc_pic','int counter=3; int f(int x){return x+counter;}','-fPIC')
+        tls=self.obj('nogc_tls','int counter=3; int f(int x){return x+counter;}','-matomics','-mbulk-memory')
+        def names(path):
+            yaml=run('obj2yaml',path).stdout
+            imports=re.findall(r'Field:\s+(\S+)',yaml.split('Type:            IMPORT')[-1].split('  - Type:')[0]) \
+                if 'Type:            IMPORT' in yaml else []
+            return sorted(imports),sorted(re.findall(r'Name:\s+(__\w+)',yaml.split('FunctionNames:')[-1]))
+        for case in [[plain,'--no-entry'],[entry],[plain,'--no-entry','--export=f'],
+                     [pic,'--no-entry','--experimental-pic','--pie','--import-memory'],
+                     [pic,'--no-entry','--experimental-pic','--shared'],
+                     [tls,'--no-entry','--shared-memory','--max-memory=131072']]:
+            results=[]
+            for linker in [BINARY,LLD]:
+                out=self.dir/'nogc.wasm'
+                run(linker,'--no-gc-sections',*case,'-o',out)
+                results.append(names(out))
+            self.assertEqual(results[0],results[1],case)
+            self.assertIn('__wasm_call_ctors',results[0][1],case)
+            self.assertIn('__stack_pointer',results[0][0]+results[0][1],case)
+
     def test_shared_memory_tls_synthetics_are_collected(self):
         # As in wasm-ld, garbage collection drops shared memory's
         # __wasm_init_tls, __tls_size and __tls_align unless something uses
@@ -5325,8 +5351,10 @@ delta:
                     out=self.link(inputs,'--export=result',*strip)
                     self.assertEqual(self.execute(out,'e.result()'),42)
                     self.assertEqual(functions(out),2 if flags&0x80 else 1)
+                # Without garbage collection, __wasm_call_ctors stays too, as
+                # in wasm-ld.
                 out=self.link(inputs,'--export=result','--no-gc-sections')
-                self.assertEqual(functions(out),3)
+                self.assertEqual(functions(out),4)
             # Global NO_STRIP agrees with LLD. Local NO_STRIP deliberately
             # retains in bald even though wasm-ld drops it.
             out=self.link([obj],'--export=result',linker=LLD)

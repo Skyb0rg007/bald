@@ -133,7 +133,9 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     } = input;
     let resolve =
         |r| resolution_cache.resolve(r, || bald_wasm_resolution::link::resolve(objects, defs, r));
-    let emit_ctors = want_ctors || !constructors.is_empty();
+    // wasm-ld always defines __wasm_call_ctors, and keeps it without
+    // garbage collection.
+    let emit_ctors = want_ctors || !constructors.is_empty() || (!opts.gc && !opts.relocatable);
     let mut wrappers = Vec::new();
     let mut wrapper_ids = HashMap::new();
     if !want_ctors && (!constructors.is_empty() || dtors.is_some()) {

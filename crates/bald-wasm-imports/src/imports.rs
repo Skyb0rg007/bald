@@ -160,12 +160,14 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut global_symbols = HashMap::<&str, u32>::new();
     let mut dynamic_got = BTreeMap::new();
     let mut synthetic_refs = Vec::new();
-    // Like wasm-ld, the stack pointer is imported only when code uses it.
+    // Like wasm-ld, the stack pointer is imported only when code uses it,
+    // or always without garbage collection, which keeps every synthetic.
     let stack_pointer = || {
-        symbols.iter().any(|r| {
-            let s = &objects[r.0].symbols[r.1];
-            s.kind == 2 && s.undefined() && s.name == "__stack_pointer"
-        })
+        !opts.gc
+            || symbols.iter().any(|r| {
+                let s = &objects[r.0].symbols[r.1];
+                s.kind == 2 && s.undefined() && s.name == "__stack_pointer"
+            })
     };
     if opts.pic() {
         for (name, mutable) in [
@@ -735,11 +737,12 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     }
     // An export can name the non-PIC stack pointer even when no code uses
     // it, and --export-all and --export-dynamic export it, as in wasm-ld
-    // (see bald-wasm-gc-roots).
+    // (see bald-wasm-gc-roots). Without garbage collection wasm-ld keeps it
+    // anyway.
     let named = |name| (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == name);
     if !opts.pic()
         && !opts.relocatable
-        && (named("__stack_pointer") || opts.export_all || opts.export_dynamic)
+        && (named("__stack_pointer") || opts.export_all || opts.export_dynamic || !opts.gc)
         && !defs.contains_key("__stack_pointer")
         && !synthetic_global_ids.contains_key("__stack_pointer")
     {

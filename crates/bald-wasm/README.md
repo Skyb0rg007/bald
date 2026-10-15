@@ -285,7 +285,9 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   bounds; linker-defined layout and section boundary symbols. As in wasm-ld
   23, a non-PIC `__memory_base` (0) and `__table_base` are immutable globals
   that `--export-all`, an export naming them or a reference defines, after
-  the stack pointer.
+  the stack pointer. Without garbage collection (`--no-gc-sections`),
+  `__wasm_call_ctors` and the stack pointer (imported in PIC output) stay
+  even when nothing uses them.
 - Explicit, conditional and dynamic exports; forced archive references (`-u`
   extracts a member but, as in wasm-ld, does not keep the symbol alive);
   Emscripten JS stub dependencies and `EM_JS`; Rust `.rlib` metadata; Clang
