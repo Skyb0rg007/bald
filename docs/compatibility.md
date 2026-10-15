@@ -65,7 +65,8 @@ their own sections below.
   defining the name, while one read before the archive does, as in GNU ld,
   and so does one followed by an archive whose member defines the name
   strongly (the same one repeated, or another; that member, as a weak
-  definition never replaces a common) or inside the archive's `--start-group` or
+  definition never replaces a common), unless an object read before that
+  scan defines the name strongly (GNU ld then finds it defined), or inside the archive's `--start-group` or
   linker-script `GROUP(...)` (GNU ld rescans the group's archives after the
   group's later inputs; a script read inside `--start-group` belongs to
   that group), or when the archive comes after the first file a linker

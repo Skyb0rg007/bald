@@ -3398,3 +3398,44 @@ fn weak_member_does_not_upgrade_a_late_common() {
         ],
     );
 }
+
+/// An object that defines a name strongly after a late common and before
+/// an archive defining it is scanned again leaves the name defined, so GNU
+/// ld's rescan extracts nothing for it; one read after the rescan collides
+/// with the member the rescan extracted.
+#[test]
+fn strong_object_before_the_rescan_keeps_a_late_common_from_upgrading() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let data =
+        |value: u8| format!(".data\n.globl x\n.type x,@object\n.size x,4\nx: .long {value}\n");
+    let member = t.obj("m.s", &data(9), &[]);
+    t.archive("lib.a", &[&member], "rcs");
+    t.obj("strong.s", &data(3), &[]);
+    t.obj(
+        "late.s",
+        ".text\n.globl _start\n_start:\n mov x(%rip), %edi\n mov $60, %eax\n syscall\n\
+         .comm x,4,4\n",
+        &[],
+    );
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (&["lib.a", "late.o", "strong.o", "lib.a"], Some(3)),
+            (
+                &[
+                    "--start-group",
+                    "lib.a",
+                    "late.o",
+                    "strong.o",
+                    "--end-group",
+                ],
+                Some(3),
+            ),
+            (&["lib.a", "late.o", "lib.a", "strong.o"], None),
+        ],
+    );
+}

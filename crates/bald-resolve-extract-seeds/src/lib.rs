@@ -183,7 +183,7 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
     seeds: &mut [FileSeed<'link, 'table>],
     want_why: bool,
 ) {
-    let mut late = Vec::new();
+    let mut late: Vec<LateCommon<'link, 'table>> = Vec::new();
     for (file, seed) in seeds.iter_mut().enumerate() {
         let rank = files[file].rank();
         for (target, name) in std::mem::take(&mut seed.late_commons) {
@@ -233,6 +233,7 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
             }
         }
     }
+    drop_overridden_upgrades(files, seeds, &mut late);
     for ((file, _, target, name, upgrade), grouped) in late.into_iter().zip(grouped) {
         if let Some((_, member)) = upgrade {
             // The archive's first member to define the name strongly.
@@ -247,6 +248,74 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
                 seeds[file].deferred_commons.push(common);
             }
         }
+    }
+}
+
+/// A late common (input, rank, entry, name, upgrade) and the first rescan
+/// that upgrades it, with the member it extracts.
+type LateCommon<'link, 'table> = (
+    usize,
+    u32,
+    EntryRef<'table>,
+    &'link [u8],
+    Option<((u8, u32, usize), usize)>,
+);
+
+/// Drop the upgrade of a late common where an object read before the rescan
+/// defines the name strongly: GNU ld then finds it defined, not common, and
+/// extracts nothing. Such an object defines the name after its first
+/// provider, so it is among the inputs' shadows.
+#[cold]
+fn drop_overridden_upgrades<'link, 'table, T: ExtractionInput<'link>>(
+    files: &[T],
+    seeds: &[FileSeed<'link, 'table>],
+    late: &mut [LateCommon<'link, 'table>],
+) {
+    let mut upgraded: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+    for (index, late) in late.iter().enumerate() {
+        if late.4.is_some() {
+            upgraded.entry(late.2.key()).or_default().push(index);
+        }
+    }
+    if upgraded.is_empty() {
+        return;
+    }
+    for (definer, seed) in seeds.iter().enumerate() {
+        if seed.dso {
+            continue;
+        }
+        for shadow in &seed.shadows {
+            for &index in upgraded.get(&shadow.key()).into_iter().flatten() {
+                let (file, common, _, name, upgrade) = &mut late[index];
+                let Some((visit, _)) = *upgrade else {
+                    continue;
+                };
+                let rank = files[definer].rank();
+                let read = (u8::from(rank != *common) * 2, rank, definer);
+                let first = definer < *file || (rank >= *common && read < visit);
+                if first && defines_strongly(&files[definer], name) {
+                    *upgrade = None;
+                }
+            }
+        }
+    }
+}
+
+/// Whether an object or LTO input defines `name` strongly (not as a common).
+fn defines_strongly<'link, T: ExtractionInput<'link>>(file: &T, name: &[u8]) -> bool {
+    match file.extraction_view() {
+        ExtractionView::Object(object) => {
+            let first_global = object.first_global.min(object.symbols.len());
+            object.symbols[first_global..].iter().any(|symbol| {
+                !symbol.is_undef()
+                    && !symbol.is_common()
+                    && symbol.binding() != STB_WEAK
+                    && object.sym_name(symbol) == name
+            })
+        }
+        ExtractionView::Summary { syms, .. } => (syms.iter())
+            .any(|symbol| matches!(*symbol, LazySym::StrongDef(defined) if defined == name)),
+        ExtractionView::Dso(_) => false,
     }
 }
 
