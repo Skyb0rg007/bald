@@ -1284,6 +1284,61 @@ fn a_section_phdrs_puts_in_no_load_goes_past_the_loaded_image() {
     }
 }
 
+/// ld lays the declared LOADs out in the file by load address (its
+/// `elf_sort_segments`), whatever order PHDRS declares them in; the program
+/// header table keeps the declaration order. bald laid them out as declared.
+#[test]
+fn phdrs_loads_go_in_the_file_by_load_address() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 1\n.data\n.long 9\n",
+        &[],
+    );
+    let scripts = [
+        "PHDRS { data PT_LOAD; text PT_LOAD; }\nSECTIONS {\n\
+         .text 0x400000 : { *(.text) } :text\n.foo : { *(.foo) }\n\
+         .data 0x600000 : { *(.data) } :data\n.bss : { *(.bss) . += 0x100; } :data }\n",
+        "PHDRS { c PT_LOAD; b PT_LOAD; a PT_LOAD; }\nSECTIONS {\n\
+         .text 0x500000 : { *(.text) } :a\n.foo 0x300000 : { *(.foo) } :b\n\
+         .data 0x400000 : { *(.data) } :c }\n",
+    ];
+    let layout = |exe: &Path| -> String {
+        let phdrs = readelf_stdout(&["-lW"], exe)
+            .lines()
+            .filter(|l| l.contains("LOAD"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let sections: Vec<String> = readelf_stdout(&["-SW"], exe)
+            .lines()
+            .filter(|l| [".text ", ".foo ", ".data "].iter().any(|n| l.contains(n)))
+            .map(|l| {
+                l.split_whitespace()
+                    .skip(1)
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        format!("{phdrs}\n{}", sections.join("\n"))
+    };
+    for (i, text) in scripts.iter().enumerate() {
+        let script = write_file(&t, &format!("s{i}.ld"), text);
+        let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+        let theirs = t.path("gnu.out");
+        gnu_ld(ld, &[], &theirs, &script, &obj);
+        assert_eq!(layout(&ours), layout(&theirs), "{text}");
+    }
+}
+
 #[test]
 fn linker_script_top_level_commands_are_applied() {
     if !x86_64_host() {

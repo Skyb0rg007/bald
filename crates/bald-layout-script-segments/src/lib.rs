@@ -255,11 +255,11 @@ pub fn layout(
     Ok((segments, offset, image_end))
 }
 
-/// The sections of each `PHDRS` LOAD, in declaration order, each by load
-/// address: ld gives a declared segment its sections whatever their
-/// addresses, where the built-in mapping splits at a page skipped or a
-/// changed address-to-load-address difference. A section in two LOADs
-/// goes in the first.
+/// The sections of each `PHDRS` LOAD, the LOADs in the order ld lays them
+/// out in the file, each by load address: ld gives a declared segment its
+/// sections whatever their addresses, where the built-in mapping splits at
+/// a page skipped or a changed address-to-load-address difference. A
+/// section in two LOADs goes in the first.
 fn declared_groups(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
@@ -282,8 +282,12 @@ fn declared_groups(
             .collect();
         group.sort_by_key(|&(at, s)| (outsecs[s].lma, at));
         if !group.is_empty() {
-            groups.push(group);
+            groups.push((decl.filehdr, group));
         }
     }
-    Ok(groups)
+    // The file holds the segments as ld's `elf_sort_segments` orders them:
+    // the one with the file header first, then by load address, then as
+    // declared — the table itself keeps the declaration order.
+    groups.sort_by_key(|(filehdr, group)| (!filehdr, outsecs[group[0].1].lma));
+    Ok(groups.into_iter().map(|(_, group)| group).collect())
 }

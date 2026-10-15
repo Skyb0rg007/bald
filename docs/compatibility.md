@@ -655,7 +655,9 @@ their own sections below.
   declared LOAD lays its sections out in the file by load address
   (offset = p_offset + lma - p_paddr) whatever their addresses, so one may
   span a gap or hold `OVERLAY` members, and its memory size runs by load
-  address too. An allocated section in no LOAD (`:NONE`, or only a
+  address too; the LOADs go in the file by load address (the one holding
+  the file header first), whatever order `PHDRS` declares them in. An
+  allocated section in no LOAD (`:NONE`, or only a
   PT_NOTE) goes in the file past the loaded image, at an offset congruent
   to its address, with ld's "allocated section not in segment" warning;
   `BYTE`/`SHORT`/`LONG`/`QUAD`
