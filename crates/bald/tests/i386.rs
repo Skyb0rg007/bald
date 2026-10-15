@@ -1787,6 +1787,7 @@ fn i386_tls_offsets_take_the_sign_the_code_expects() {
 
 /// Stores 7 with `@ntpoff` and reads it back with `@tpoff` and `@gottpoff`,
 /// then reads a local with `@gotntpoff`; exits with the failing check.
+#[cfg(unix)]
 const TLS_OFFSETS: &str = r#"
 	.section .tbss,"awT",@nobits
 	.globl x
@@ -1832,6 +1833,7 @@ bad3: movl $3,%eax; popl %ebx; ret
 "#;
 
 /// Reads a thread-local through its `@indntpoff` slot address.
+#[cfg(unix)]
 const TLS_INDNTPOFF: &str = r#"
 	.section .tdata,"awT",@progbits
 	.globl tz
@@ -1850,6 +1852,7 @@ main:
 
 /// The base-register general-dynamic form (`leal x@tlsgd(%ebx)`, the call
 /// and a `nop`) and a local-dynamic one.
+#[cfg(unix)]
 const TLS_GD_BASE: &str = r#"
 	.section .tdata,"awT",@progbits
 	.globl tx
@@ -1884,6 +1887,7 @@ main:
 
 /// A library reading its own thread-local through a `@gottpoff` slot and a
 /// `@gotntpoff` one: 42 if they agree.
+#[cfg(unix)]
 const TLS_LIBRARY_IE: &str = r#"
 	.section .tdata,"awT",@progbits
 	.align 4
