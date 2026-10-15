@@ -569,6 +569,47 @@ fn a_phdrs_load_of_nobits_alone_keeps_its_offset_congruent() {
     }
 }
 
+/// A PHDRS LOAD whose lowest section is NOBITS (`.stack (NOLOAD)` ahead of
+/// `.data`) starts in the file where that section sits, ld holding its
+/// zeros there. bald started the LOAD at `.data`'s offset but at
+/// `.stack`'s address, which the kernel refuses to map.
+#[test]
+fn a_phdrs_load_led_by_nobits_starts_at_its_address() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "n.s",
+        ".text\n.globl _start\n_start:\n mov value(%rip), %edi\n mov $60, %eax\n syscall\n\
+         .data\nvalue: .long 7\n.section .stack,\"aw\",@nobits\n.p2align 5\n.space 64\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "n.ld",
+        "ENTRY(_start)\nPHDRS { text PT_LOAD FILEHDR PHDRS; ram PT_LOAD; }\n\
+         SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) } :text\n\
+         . = 0x600000;\n  .stack (NOLOAD) : { *(.stack) } :ram\n\
+         .data : { *(.data) } :ram\n  /DISCARD/ : { *(.note*) }\n}\n",
+    );
+    let layout = |exe: &Path| -> String {
+        let text = readelf_stdout(&["-lSW"], exe);
+        let loads = text.lines().filter(|l| l.contains("LOAD"));
+        let sections = (text.lines()).filter(|l| l.contains(".stack ") || l.contains(".data "));
+        loads.chain(sections).collect::<Vec<_>>().join("\n")
+    };
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    assert_eq!(run(&ours).status.code(), Some(7));
+    let theirs = t.path("gnu.out");
+    gnu_ld(ld, &[], &theirs, &script, &obj);
+    assert_eq!(layout(&ours), layout(&theirs));
+}
+
 /// A PHDRS LOAD that ends up with no sections keeps offset 0 and address 0,
 /// which are congruent modulo the page. bald deliberately differs from GNU
 /// ld here: ld.bfd keeps address 0 but writes its running file offset (the

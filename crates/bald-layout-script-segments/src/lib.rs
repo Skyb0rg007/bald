@@ -201,7 +201,10 @@ pub fn layout(
             memsz: 0,
             align: 0,
         };
-        for &(position, s) in group {
+        // A declared LOAD holds the zeros of a NOBITS section ahead of a
+        // loaded one in the file, where ld puts the section too.
+        let last_loaded = (group.iter()).rposition(|&(_, s)| !outsecs[s].is_nobits());
+        for (at, &(position, s)) in group.iter().enumerate() {
             let o = &mut outsecs[s];
             segment.first = segment.first.min(position);
             segment.last = segment.last.max(position);
@@ -212,7 +215,8 @@ pub fn layout(
                 segment.offset + (o.addr - segment.vaddr)
             };
             if o.is_nobits() {
-                o.offset = offset;
+                let held = declared && !is_tbss(o) && last_loaded.is_some_and(|last| at < last);
+                o.offset = if held { section_offset } else { offset };
             } else {
                 o.offset = section_offset;
                 let filesz = section_offset + o.size - segment.offset;

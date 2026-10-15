@@ -149,6 +149,19 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         }
         let mut vaddr = vaddr.unwrap_or(0);
         let mut paddr = paddr.unwrap_or(0);
+        // A LOAD whose lowest section is NOBITS (`.stack (NOLOAD)` ahead of
+        // `.data`) starts in the file where that section would sit, the file
+        // holding its zeros, as ld lays a segment out (offset = p_offset +
+        // lma - p_paddr): p_offset then matches p_vaddr, not the first
+        // loaded section's address.
+        if d.p_type == PT_LOAD
+            && let Some(start) = (secs.iter().map(|&si| &outsecs[si]))
+                .filter(|o| !o.is_nobits())
+                .map(|o| o.offset.saturating_sub(o.lma - paddr))
+                .min()
+        {
+            offset = Some(start);
+        }
         // A LOAD with nothing in the file (NOBITS alone) still names an
         // offset congruent to its address, the lowest, as GNU ld does: 0
         // breaks p_offset = p_vaddr (mod p_align) and the loader refuses it.
