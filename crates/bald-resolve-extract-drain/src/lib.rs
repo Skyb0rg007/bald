@@ -716,9 +716,12 @@ where
             }
             LazySym::Common(name) => {
                 // raise_definitions already proved the entry exists.
+                // GNU ld scans no archive it has passed for the upgrade.
                 if let Some(entry) = entry {
+                    let upgrade = lazy.pick_strong(entry, member);
                     entries.push(QueueEntry {
-                        member: lazy.pick_strong(entry, member),
+                        member: upgrade
+                            .filter(|upgrade| !lazy.order().backward(upgrade.index(), member)),
                         ..QueueEntry::new(entry, true)
                     });
                     if want_why {

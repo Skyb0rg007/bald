@@ -3439,3 +3439,40 @@ fn strong_object_before_the_rescan_keeps_a_late_common_from_upgrading() {
         ],
     );
 }
+
+/// A member's common is upgraded only by an archive GNU ld scans after the
+/// member is extracted (its own, its group's or a later one), never by one
+/// it has passed for good, as in lld too.
+#[test]
+fn member_common_takes_no_definition_from_a_passed_archive() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let strong = t.obj("m1.s", ".data\n.globl y\ny: .long 1\n", &[]);
+    t.archive("lib1.a", &[&strong], "rcs");
+    // Only the member reads y, after main.o pulled it in for f.
+    let common = t.obj(
+        "m2.s",
+        ".text\n.globl f\nf:\n mov y(%rip), %eax\n add $2, %eax\n ret\n.comm y,4,4\n",
+        &[],
+    );
+    t.archive("lib2.a", &[&common], "rcs");
+    t.obj(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call f\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (&["main.o", "lib1.a", "lib2.a"], Some(2)),
+            (&["main.o", "lib2.a", "lib1.a"], Some(3)),
+            (
+                &["main.o", "--start-group", "lib1.a", "lib2.a", "--end-group"],
+                Some(3),
+            ),
+        ],
+    );
+}
