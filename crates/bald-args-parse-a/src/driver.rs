@@ -150,6 +150,31 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 ..state.input.input(kind, false)
             });
         }
+        // Deprecated in ld64, which links these as -l, a path and
+        // -framework would, warning.
+        "-lazy_library" => {
+            state
+                .macho
+                .warnings
+                .push(format!("{arg} is deprecated, changing to regular link"));
+            state.input.push(InputKind::File(next(arg)?.into()));
+        }
+        "-lazy_framework" => {
+            state
+                .macho
+                .warnings
+                .push(format!("{arg} is deprecated, changing to regular link"));
+            state
+                .input
+                .push(InputKind::Framework(next(arg)?.to_string()));
+        }
+        s if s.starts_with("-lazy-l") && s.len() > 7 => {
+            state
+                .macho
+                .warnings
+                .push("-lazy-l is deprecated, changing to regular link".into());
+            state.input.push(InputKind::Lib(s[7..].to_string()));
+        }
         // Libraries the output keeps whatever -dead_strip_dylibs finds, or
         // re-exports: each an input like -l, -framework or a path, whose
         // index says which.

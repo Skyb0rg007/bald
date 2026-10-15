@@ -4008,6 +4008,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-macho",
  "bald-macho-core",
+ "bald-macho-input",
  "bald-macho-types",
 ]
 
@@ -4552,6 +4553,7 @@ dependencies = [
  "bald-macho-layout",
  "bald-macho-link-image",
  "bald-macho-link-synthetics",
+ "bald-macho-names",
  "bald-macho-patch-snapshot",
  "bald-macho-prepare",
  "bald-macho-thunks",

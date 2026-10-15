@@ -2032,3 +2032,185 @@ fn bind_at_load_commons_and_alias_list() {
     assert!(address("_other_main").is_some());
     assert_eq!(address("_other_main"), address("_main"));
 }
+
+/// ld64 options ld64.lld accepts with a warning: Bald accepts them too,
+/// warning that it ignores them, and links the same image; `-lazy-l` and
+/// `-lazy_library` are plain dependencies, `-multiply_defined` takes any
+/// treatment, and `-unaligned_pointers` is not `-u naligned_pointers`.
+#[test]
+fn ignored_ld64_options_warn_and_link_the_same_image() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let main = t.cc("main.c", POINTERS);
+    let list = t.path("list.txt");
+    std::fs::write(&list, "_main\n").unwrap();
+    let list = list.to_str().unwrap();
+    let base = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &[]);
+    for option in [
+        &["-random_uuid"][..],
+        &["-bitcode_bundle"],
+        &["-keep_dwarf_unwind"],
+        &["-no_keep_dwarf_unwind"],
+        &["-warn_compact_unwind"],
+        &["-no_eh_labels"],
+        &["-merge_zero_fill_sections"],
+        &["-dirty_data_list", list],
+        &["-order_file_statistics"],
+        &["-exported_symbols_order", list],
+        &["-allow_dead_duplicates"],
+        &["-sectobjectsymbols", "__TEXT", "__text"],
+    ] {
+        let (path, output) = ld64_link(&t, "arm64", "a.out", &[&main, &stub], option);
+        assert_success(&output, &format!("bald {option:?}"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("is ignored by bald"),
+            "{option:?}: {stderr}"
+        );
+        assert!(
+            std::fs::read(path).unwrap() == base,
+            "{option:?} changed the output"
+        );
+    }
+    for option in [
+        &["-not_for_dyld_shared_cache"][..],
+        &["-debug_variant"],
+        &["-no_warn_inits"],
+        &["-no_weak_imports"],
+        &["-no_inits"],
+        &["-multiply_defined", "warning"],
+        &["-multiply_defined_unused", "error"],
+        &["-unaligned_pointers", "warning"],
+        &["-weak_reference_mismatches", "non-weak"],
+    ] {
+        let (path, output) = ld64_link(&t, "arm64", "a.out", &[&main, &stub], option);
+        assert_success(&output, &format!("bald {option:?}"));
+        assert!(output.stderr.is_empty(), "{option:?}");
+        assert!(
+            std::fs::read(path).unwrap() == base,
+            "{option:?} changed the output"
+        );
+    }
+    let stub = stub.to_str().unwrap();
+    let dir = Path::new(stub).parent().unwrap().to_str().unwrap();
+    for option in [&["-lazy_library", stub][..], &["-L", dir, "-lazy-lSystem"]] {
+        let (path, output) = ld64_link(&t, "arm64", "a.out", &[&main], option);
+        assert_success(&output, &format!("bald {option:?}"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("deprecated"), "{option:?}: {stderr}");
+        assert!(
+            std::fs::read(path).unwrap() == base,
+            "{option:?} changed the output"
+        );
+    }
+    let stderr = ld64_link_err(&t, &[&main, Path::new(stub)], &["-ubogus"]);
+    assert!(stderr.contains("unknown flag: -ubogus"), "{stderr}");
+    let stderr = ld64_link_err(
+        &t,
+        &[&main, Path::new(stub)],
+        &["-reexported_symbols_list", list],
+    );
+    assert!(stderr.contains("not supported"), "{stderr}");
+}
+
+/// `-no_weak_imports` refuses a weak import and `-no_inits` a static
+/// initializer, with ld64's messages.
+#[test]
+fn no_weak_imports_and_no_inits_refuse_what_they_name() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let weak = t.cc(
+        "weak.c",
+        "extern int printf(const char *, ...) __attribute__((weak_import));\n\
+         int main(void) { return printf ? printf(\"x\") : 0; }",
+    );
+    ld64_link_ok(&t, "arm64", "a.out", &[&weak, &stub], &[]);
+    let stderr = ld64_link_err(&t, &[&weak, &stub], &["-no_weak_imports"]);
+    assert!(
+        stderr.contains(
+            "weak import of symbol '_printf' not supported because of option: -no_weak_imports"
+        ),
+        "{stderr}"
+    );
+    let init = t.cc(
+        "init.c",
+        "__attribute__((constructor)) static void f(void) {}\nint main(void) { return 0; }",
+    );
+    ld64_link_ok(&t, "arm64", "a.out", &[&init, &stub], &["-no_warn_inits"]);
+    let stderr = ld64_link_err(&t, &[&init, &stub], &["-no_inits"]);
+    assert!(stderr.contains("static initializer found in"), "{stderr}");
+}
+
+/// `-image_base`/`-seg1addr` move a dylib with classic fixups, as ld64
+/// does: its segments, symbols and rebased pointers. ld64 ignores them,
+/// warning, for a PIE executable and with chained fixups.
+#[test]
+fn image_base_moves_a_dylib_with_classic_fixups() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let lib = t.cc("lib.c", "int local = 5;\nint *ptr = &local;");
+    let dylib = ["-dylib", "-install_name", "/x/libb.dylib"];
+    let moved = |base: &str| {
+        let flags = [&dylib[..], &["-image_base", base]].concat();
+        ld64_link_ok(&t, "arm64", "libb.dylib", &[&lib, &stub], &flags)
+    };
+    for image in [moved("0x20000000"), moved("0x1fffc001")] {
+        let symbols = symbol_table(&image);
+        let address = |name: &str| symbols.iter().find(|s| s.name == name).unwrap().n_value;
+        assert_eq!(address("__mh_dylib_header"), 0x2000_0000);
+        let data = section(&image, "__data").unwrap();
+        let slot = (address("_ptr") - data.address + u64::from(data.file_offset)) as usize;
+        let pointer = u64::from_le_bytes(image[slot..slot + 8].try_into().unwrap());
+        assert_eq!(pointer, address("_local"));
+        assert!(
+            segments(&image)
+                .iter()
+                .any(|s| s.name == "__TEXT" && s.vmaddr == 0x2000_0000)
+        );
+    }
+    let (_, output) = ld64_link(
+        &t,
+        "arm64",
+        "libb.dylib",
+        &[&lib, &stub],
+        &[&dylib[..], &["-seg1addr", "0x20000000", "-fixup_chains"]].concat(),
+    );
+    assert_success(&output, "bald -fixup_chains");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("disabled with chained fixups"));
+    let main = t.cc("main.c", POINTERS);
+    let (_, output) = ld64_link(
+        &t,
+        "arm64",
+        "a.out",
+        &[&main, &stub],
+        &["-image_base", "0x20000000"],
+    );
+    assert_success(&output, "bald");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("-image_base will be ignored"));
+}
+
+/// A common symbol without an alignment of its own is aligned to its size,
+/// up to `-max_default_common_align` (ld64's default 0x8000).
+#[test]
+fn commons_without_alignment_align_to_their_size() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let commons = t.cc(
+        "commons.s",
+        ".comm _odd, 0x101\n.comm _big, 0x100\n.globl _main\n_main:\n  ret\n",
+    );
+    let address = |flags: &[&str]| {
+        let image = ld64_link_ok(&t, "arm64", "a.out", &[&commons, &stub], flags);
+        let symbols = symbol_table(&image);
+        ["_odd", "_big"].map(|name| symbols.iter().find(|s| s.name == name).unwrap().n_value)
+    };
+    let [odd, big] = address(&[]);
+    assert_eq!((odd % 0x200, big % 0x100), (0, 0), "{odd:#x} {big:#x}");
+    let [odd, big] = address(&["-max_default_common_align", "0x2"]);
+    assert_eq!((odd % 2, big % 2), (0, 0), "{odd:#x} {big:#x}");
+    assert!(odd % 0x200 != 0 || big % 0x100 != 0, "{odd:#x} {big:#x}");
+}

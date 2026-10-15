@@ -93,12 +93,25 @@ pub fn link<'link>(
             static_executable: opts.static_executable,
             aliases: opts.aliases,
             init: opts.init,
+            max_default_common_align: opts.max_default_common_align,
         },
         objects,
         dylibs,
         dylib_uses,
         phase,
     )?;
+    // As ld64, which names the first in its own order.
+    if opts.no_weak_imports
+        && let Some(name) = (weak_imports.iter())
+            .filter(|name| import_ordinal.contains_key(name))
+            .map(|&name| &names[name])
+            .min()
+    {
+        let name = bald_macho_names::diagnostic_symbol(name, opts.demangle);
+        anyhow::bail!(
+            "weak import of symbol '{name}' not supported because of option: -no_weak_imports"
+        );
+    }
     let dylib = mode.is_dylib_like();
     let base = opts.header.base(mode);
     let dylib_weak_exports: FxHashSet<&[u8]> = (dylibs.iter())

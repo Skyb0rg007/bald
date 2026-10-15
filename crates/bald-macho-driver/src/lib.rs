@@ -327,6 +327,7 @@ fn link_inner(
         Arch::from_cputype(target_cputype),
         soname,
         &missing_autolinks,
+        &objects,
     )?;
 
     for (path, bytes) in &lto_objects {
@@ -536,6 +537,7 @@ fn link_inner(
             no_function_starts: macho_args.no_function_starts,
             no_code_signature: macho_args.no_adhoc_codesign,
             pagezero_size,
+            image_base: ld64.image_base,
             source_version: macho_args.source_version,
             incremental,
             no_pie: ld64.no_pie,
@@ -554,6 +556,8 @@ fn link_inner(
         },
         oso_prefix: oso_prefix.as_deref(),
         dynamic_lookup: &macho_args.dynamic_lookup,
+        no_weak_imports: macho_args.no_weak_imports,
+        max_default_common_align: macho_args.max_default_common_align.unwrap_or(15),
         dead_strip_dylibs: macho_args.dead_strip_dylibs,
         loader_exports: &loader_exports,
         why_live: &macho_args.why_live,

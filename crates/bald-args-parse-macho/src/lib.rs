@@ -25,15 +25,33 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         // Mach-O flags beginning with `-m` must be claimed here, ahead of
         // the generic `-m<emulation>` prefix rule.
-        "-multiply_defined" => match next(arg)? {
-            "suppress" => {}
-            policy => bail!(
-                "-multiply_defined {policy} is not implemented: Bald only has suppress behavior"
-            ),
-        },
-        "-max_default_common_align" => bail!(
-            "-max_default_common_align is not implemented: an alignment cap changes Mach-O layout"
-        ),
+        // Obsolete: ld64 reads and ignores the treatment.
+        "-multiply_defined" | "-multiply_defined_unused" => drop(next(arg)?),
+        // The alignment a common symbol without one of its own gets: its
+        // size's, up to this (hexadecimal, a power of two up to 0x8000).
+        "-max_default_common_align" => {
+            let value = next(arg)?;
+            let digits = (value.strip_prefix("0x").or(value.strip_prefix("0X"))).unwrap_or(value);
+            let align = u64::from_str_radix(digits, 16)
+                .ok()
+                .filter(|&align| align <= 0x8000)
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "-max_default_common_align {value}: expected a hexadecimal number \
+                         up to 0x8000"
+                    )
+                })?;
+            if align == 0 {
+                (state.macho.warnings).push("zero is not a valid -max_default_common_align".into());
+            } else if !align.is_power_of_two() {
+                let used = 1u64 << align.max(1).trailing_zeros();
+                state.macho.warnings.push(format!(
+                    "alignment for -max_default_common_align is not a power of two, using \
+                     {used:#x}"
+                ));
+            }
+            state.macho.max_default_common_align = Some(align.max(1).trailing_zeros() as u8);
+        }
         // ld64 spells the link map `-map <file>`; GNU spells it `-Map`.
         "-map" => state.common.map_file = Some(PathBuf::from(next(arg)?)),
         "-dylib" | "--dylib" => state.common.shared = true,

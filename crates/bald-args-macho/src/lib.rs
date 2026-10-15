@@ -148,6 +148,17 @@ pub struct MachoArgs {
     pub export_dynamic: bool,
     /// `--deduplicate-strings` / `--no-deduplicate-strings`, when given.
     pub deduplicate_strings: Option<bool>,
+    /// `-image_base` / `-seg1addr`: the preferred load address.
+    pub image_base: Option<u64>,
+    /// `-no_weak_imports`: a weak import is an error.
+    pub no_weak_imports: bool,
+    /// `-no_inits`: a static initializer is an error.
+    pub no_inits: bool,
+    /// `-max_default_common_align`, as a power of two: the most a common
+    /// symbol without an alignment of its own is aligned to its size.
+    pub max_default_common_align: Option<u8>,
+    /// What to warn of about options accepted without their effect.
+    pub warnings: Vec<String>,
 }
 
 impl Default for MachoArgs {
@@ -234,6 +245,11 @@ impl Default for MachoArgs {
             print_dylib_search: false,
             export_dynamic: false,
             deduplicate_strings: None,
+            image_base: None,
+            no_weak_imports: false,
+            no_inits: false,
+            max_default_common_align: None,
+            warnings: Vec::new(),
         }
     }
 }

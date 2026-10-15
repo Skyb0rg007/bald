@@ -142,6 +142,8 @@ pub const S_CSTRING_LITERALS: u32 = 0x2;
 pub const S_LITERAL_POINTERS: u32 = 0x5;
 pub const S_NON_LAZY_SYMBOL_POINTERS: u32 = 0x6;
 pub const S_SYMBOL_STUBS: u32 = 0x8;
+/// `__DATA,__mod_init_func`: pointers to static initializers.
+pub const S_MOD_INIT_FUNC_POINTERS: u32 = 0x9;
 /// `__TEXT,__init_offsets`: initialisers as 32-bit offsets from the mach
 /// header rather than pointers. What ld64 emits today for both
 /// `__attribute__((constructor))` and `-init` — being offsets rather than

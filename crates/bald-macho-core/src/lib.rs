@@ -239,6 +239,8 @@ pub struct HeaderOptions {
     /// `-pagezero_size`, page-aligned: an executable's __PAGEZERO, and so
     /// its __TEXT address. Zero leaves the segment out.
     pub pagezero_size: Option<u64>,
+    /// `-image_base`: a dylib's or bundle's preferred load address.
+    pub image_base: u64,
     /// `-source_version`, packed A.B.C.D.E as 24.10.10.10.10 bits.
     pub source_version: u64,
     /// `--incremental`: lay the image out with room for a later link to
@@ -282,6 +284,7 @@ impl HeaderOptions {
     /// lay it out or encode it in ways the patcher does not reproduce.
     pub fn patchable(&self) -> bool {
         !self.no_pie
+            && self.image_base == 0
             && !self.no_data_in_code
             && !self.export_dynamic
             && self.data_const.is_none()
@@ -294,7 +297,7 @@ impl HeaderOptions {
     /// The image's base address: an executable's starts after __PAGEZERO.
     pub fn base(&self, mode: OutputMode) -> u64 {
         if mode.is_dylib_like() {
-            0
+            self.image_base
         } else {
             self.pagezero_size.unwrap_or(PAGEZERO_SIZE)
         }
@@ -395,6 +398,11 @@ pub struct MachoOpts<'a> {
     pub no_compact_unwind: bool,
     /// `-oso_prefix`: removed from the front of each debug-map object path.
     pub oso_prefix: Option<&'a str>,
+    /// `-no_weak_imports`: a weak import is an error.
+    pub no_weak_imports: bool,
+    /// `-max_default_common_align` as a power of two (ld64's default 15):
+    /// a common symbol without an alignment is aligned to its size, to this.
+    pub max_default_common_align: u8,
 }
 
 /// One output segment: a named, page-aligned span holding some of the output

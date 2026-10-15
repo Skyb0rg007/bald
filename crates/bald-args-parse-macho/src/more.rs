@@ -30,6 +30,10 @@ const UNSUPPORTED: &[(&str, &str)] = &[
         "Objective-C stubs are the fast form only",
     ),
     ("-encryptable", "no LC_ENCRYPTION_INFO_64 is emitted"),
+    (
+        "-reexported_symbols_list",
+        "the export trie does not re-export single dylib symbols",
+    ),
     ("-save-temps", "Mach-O LTO keeps no intermediate files"),
     (
         "--check-category-conflicts",
@@ -99,6 +103,43 @@ const UNSUPPORTED: &[(&str, &str)] = &[
     ),
 ];
 
+/// ld64 options Bald accepts without doing what they ask, as ld64.lld
+/// does, warning: each with how many values it takes and why.
+const IGNORED: &[(&str, usize, &str)] = &[
+    ("-random_uuid", 0, "the UUID hashes the output"),
+    ("-bitcode_bundle", 0, "bitcode bundles are obsolete"),
+    (
+        "-keep_dwarf_unwind",
+        0,
+        "__eh_frame keeps what compact unwind needs",
+    ),
+    (
+        "-no_keep_dwarf_unwind",
+        0,
+        "__eh_frame keeps what compact unwind needs",
+    ),
+    ("-warn_compact_unwind", 0, "compact unwind is not diagnosed"),
+    ("-no_eh_labels", 0, "`.eh` labels are kept"),
+    (
+        "-merge_zero_fill_sections",
+        0,
+        "zero-fill sections stay separate",
+    ),
+    ("-dirty_data_list", 1, "no data moves to __DATA_DIRTY"),
+    (
+        "-order_file_statistics",
+        0,
+        "order files are not reported on",
+    ),
+    ("-exported_symbols_order", 1, "it is obsolete"),
+    (
+        "-allow_dead_duplicates",
+        0,
+        "duplicate definitions are rejected before dead stripping",
+    ),
+    ("-sectobjectsymbols", 2, "it is obsolete"),
+];
+
 /// Options whose effect is what Bald already does, each with why.
 const ALREADY: &[&str] = &[
     // Bald never adds a load command for a dylib that another one re-exports.
@@ -126,6 +167,12 @@ const ALREADY: &[&str] = &[
     // there is one Bald. (`-ld_classic` is not `-l d_classic`.)
     "-ld_classic",
     "-ld_new",
+    // No split-segment info is written, so no image is cache-eligible.
+    "-not_for_dyld_shared_cache",
+    // Only quiets ld64 diagnostics Bald does not give.
+    "-debug_variant",
+    // A static initializer is never warned of.
+    "-no_warn_inits",
 ];
 
 pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
@@ -145,6 +192,13 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         return Ok(false);
     }
     if ALREADY.contains(&arg) {
+        return Ok(true);
+    }
+    if let Some(&(_, count, why)) = IGNORED.iter().find(|(option, ..)| *option == arg) {
+        for _ in 0..count {
+            bald_args_values::required_value(argv, arg)?;
+        }
+        (state.macho.warnings).push(format!("option {arg} is ignored by bald: {why}"));
         return Ok(true);
     }
     let mut value = |flag: &str| -> Result<String> {
@@ -223,6 +277,33 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .extend(patterns);
         }
         "-arch_errors_fatal" => macho.arch_errors_fatal = true,
+        "-no_weak_imports" => macho.no_weak_imports = true,
+        "-no_inits" => macho.no_inits = true,
+        // The preferred load address, which ld64 drops for a PIE or with
+        // chained fixups; see the Mach-O driver.
+        "-image_base" | "-seg1addr" => {
+            let address = value(name)?;
+            let digits =
+                (address.strip_prefix("0x").or(address.strip_prefix("0X"))).unwrap_or(&address);
+            let base = u64::from_str_radix(digits, 16)
+                .map_err(|_| anyhow::anyhow!("{name} {address}: not a hexadecimal address"))?;
+            macho.image_base = Some(base);
+        }
+        // How a symbol some objects reference weakly and others strongly
+        // is imported: strongly, as Bald does and ld64 does by default.
+        "-weak_reference_mismatches" => match value(name)?.as_str() {
+            "non-weak" => {}
+            "weak" | "error" => bail!(
+                "-weak_reference_mismatches: only non-weak is supported by bald, which imports \
+                 a symbol strongly if any reference is strong"
+            ),
+            other => bail!("-weak_reference_mismatches: unknown treatment {other}"),
+        },
+        // Diagnostics for misaligned pointers, which Bald does not give.
+        "-unaligned_pointers" => match value(name)?.as_str() {
+            "warning" | "error" | "suppress" => {}
+            _ => bail!("-unaligned_pointers missing [ warning | error | suppress ]"),
+        },
         "-ignore_auto_link" => macho.ignore_auto_link = true,
         "--ignore-auto-link-option" => macho.ignore_auto_link_options.push(value(name)?),
         "--strict-auto-link" => macho.strict_auto_link = true,
@@ -249,16 +330,20 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 
 /// In an ld64 command line, an unknown option that one of the GNU parser's
 /// joined-value prefixes would claim (`-bogus` as `-b ogus`, `-mfoo` as an
-/// `-m` emulation, `-execute` as `-e xecute`) is unknown, not misread. The
+/// `-m` emulation, `-execute` as `-e xecute`, `-unknown` as `-u nknown`) is
+/// unknown, not misread. The
 /// prefixes ld64 itself joins (`-l`, `-L`, `-F`, `-y`) are left alone, and
 /// so are the options the later parsers know by name.
 pub(crate) fn reject_misread_prefix(arg: &str, ld64_syntax: bool) -> Result<()> {
-    const KNOWN: &[&str] = &["-bundle", "-mllvm", "-hidden"];
+    const KNOWN: &[&str] = &["-bundle", "-mllvm", "-hidden", "-upward"];
     let bytes = arg.as_bytes();
     if ld64_syntax
         && bytes.len() > 2
         && bytes[0] == b'-'
-        && matches!(bytes[1], b'b' | b'm' | b'o' | b'e' | b'h' | b'z' | b'I')
+        && matches!(
+            bytes[1],
+            b'b' | b'm' | b'o' | b'e' | b'h' | b'z' | b'I' | b'u'
+        )
         && !KNOWN.iter().any(|known| arg.starts_with(known))
         && !arg.starts_with("-hash-style=")
     {

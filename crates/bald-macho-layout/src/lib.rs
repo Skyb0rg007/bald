@@ -590,6 +590,7 @@ mod tests {
         no_function_starts: false,
         no_code_signature: false,
         pagezero_size: None,
+        image_base: 0,
         source_version: 0,
         incremental: false,
         no_pie: false,

@@ -31,6 +31,8 @@ pub struct Ld64 {
     pub no_pie: bool,
     /// LC_SUB_CLIENT and LC_DYLD_ENVIRONMENT, as (cmd, string).
     pub string_commands: Vec<(u32, String)>,
+    /// `-image_base` for a dylib or bundle with classic fixups; else 0.
+    pub image_base: u64,
 }
 
 pub fn apply(
@@ -40,7 +42,11 @@ pub fn apply(
     arch: Option<Arch>,
     soname: Option<&str>,
     missing_autolinks: &[String],
+    objects: &[bald_macho_input::MachoObject<'_>],
 ) -> Result<Ld64> {
+    for warning in &args.warnings {
+        diagnostics.warn(format_args!("{warning}"));
+    }
     let executable = matches!(kind, OutputKind::Executable);
     // As lld: ld64 ignores -no_pie for arm64, which is always PIE, and a
     // dylib or bundle is position-independent whatever is asked.
@@ -50,6 +56,22 @@ pub fn apply(
     }
     if no_pie && args.fixup_chains == Some(true) {
         bail!("-fixup_chains with -no_pie is not supported by bald: chained fixups need a PIE");
+    }
+    let image_base = match args.image_base {
+        Some(base) => image_base(diagnostics, args, kind, no_pie, arch, base)?,
+        None => 0,
+    };
+    // ld64 checks every loaded object, live or not.
+    if args.no_inits
+        && let Some(object) = objects.iter().find(|object| {
+            (object.sections.iter()).any(|section| {
+                section.flags & bald_macho_types::SECTION_TYPE
+                    == bald_macho_types::S_MOD_INIT_FUNC_POINTERS
+                    && section.size != 0
+            })
+        })
+    {
+        bail!("static initializer found in '{}'", object.name);
     }
     if !args.dyld_env.is_empty() && !executable {
         bail!("-dyld_env can only be used when creating executable output");
@@ -76,7 +98,49 @@ pub fn apply(
     Ok(Ld64 {
         no_pie,
         string_commands: clients.chain(environment).collect(),
+        image_base,
     })
+}
+
+/// `-image_base`/`-seg1addr`: where a dylib or bundle prefers to load,
+/// rounded up to a page as ld64 rounds it. ld64 drops it, warning, for a
+/// PIE executable and for an image dyld loads through chained fixups;
+/// Bald lays out no executable at a chosen address.
+fn image_base(
+    diagnostics: &Diagnostics,
+    args: &MachoArgs,
+    kind: OutputKind,
+    no_pie: bool,
+    arch: Option<Arch>,
+    base: u64,
+) -> Result<u64> {
+    let chained = args.fixup_chains.unwrap_or_else(|| {
+        arch.is_some_and(|arch| {
+            bald_macho_core::chained_fixups_by_default(arch, args.platform_version)
+        })
+    });
+    let executable = matches!(kind, OutputKind::Executable);
+    if executable && !no_pie && !args.static_executable {
+        diagnostics.warn(format_args!(
+            "Linking with PIE, -image_base will be ignored"
+        ));
+    } else if chained && !args.static_executable {
+        diagnostics.warn(format_args!(
+            "prefered load addresses (-seg1addr) are disabled with chained fixups"
+        ));
+    } else if executable {
+        bail!("-image_base is not supported by bald for an executable");
+    } else {
+        let page = arch.map_or(0x4000, Arch::page);
+        let aligned = base.checked_next_multiple_of(page).unwrap_or(base);
+        if aligned != base {
+            diagnostics.warn(format_args!(
+                "base address {base:#X} is not properly aligned. Changing it to {aligned:#X}"
+            ));
+        }
+        return Ok(aligned);
+    }
+    Ok(0)
 }
 
 /// How the output loads each dylib input (`dylibs`: path, weak), from the

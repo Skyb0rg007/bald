@@ -1429,6 +1429,23 @@ its address.
 - `-ld_classic` and `-ld_new`, which pick Xcode 15's linker
   implementation, are accepted and ignored in an ld64 command line (one
   with `-arch`), not read as `-l` libraries.
+- Of ld64's other options: `-no_weak_imports` refuses a weak import and
+  `-no_inits` a static initializer, with ld64's messages.
+  `-image_base`/`-seg1addr` moves a dylib or bundle with classic fixups;
+  as in ld64 it is ignored, with a warning, for a PIE executable and with
+  chained fixups (an executable linked `-no_pie` or `-static` is refused).
+  A common symbol without an alignment of its own is aligned to its size, up
+  to `-max_default_common_align` (0x8000 by default), as in ld64.
+  `-lazy-l`, `-lazy_library` and `-lazy_framework` link as plain
+  dependencies with ld64's deprecation warning; `-multiply_defined` takes
+  any treatment, as ld64 ignores it. `-random_uuid`, `-bitcode_bundle`,
+  `-keep_dwarf_unwind`, `-no_keep_dwarf_unwind`, `-warn_compact_unwind`,
+  `-no_eh_labels`, `-merge_zero_fill_sections`, `-dirty_data_list`,
+  `-order_file_statistics`, `-exported_symbols_order`,
+  `-allow_dead_duplicates` and `-sectobjectsymbols` are accepted and
+  ignored with a warning, as ld64.lld does. `-weak_reference_mismatches`
+  takes only `non-weak`, Bald's behaviour; `-reexported_symbols_list` is
+  refused: the export trie does not re-export single dylib symbols.
 - `-warn_duplicate_libraries` reports repeated archives and dylib install
   names; `-warn_unused_dylibs` reports explicit dylibs supplying no live
   symbols. `-no_warn_*` disables them. Unchanged links repeat requested

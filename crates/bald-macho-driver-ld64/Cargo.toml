@@ -8,6 +8,7 @@ anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-macho = { path = "../bald-args-macho" }
 bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-types = { path = "../bald-macho-types" }
 
 [lints]

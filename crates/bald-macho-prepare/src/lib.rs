@@ -58,6 +58,8 @@ pub struct PrepareOptions<'a> {
     pub static_executable: bool,
     pub aliases: &'a [(String, String)],
     pub init: Option<&'a str>,
+    /// See `MachoOpts::max_default_common_align`.
+    pub max_default_common_align: u8,
 }
 
 pub fn prepare<'link>(
@@ -213,6 +215,7 @@ pub fn prepare<'link>(
         object_names: &object_names,
         demangle: opts.demangle,
         live: live.as_ref(),
+        max_default_common_align: opts.max_default_common_align,
     })?;
     // ld64 fails a `-u` name nothing defines, as an initial undefine.
     for name in opts.undefined {

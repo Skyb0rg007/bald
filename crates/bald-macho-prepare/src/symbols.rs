@@ -31,6 +31,8 @@ pub struct ResolveInputs<'a, 'n> {
     pub demangle: bool,
     /// Dead-strip liveness, which drops commons nothing live names.
     pub live: Option<&'a bald_macho_live::LiveSections>,
+    /// See `MachoOpts::max_default_common_align`.
+    pub max_default_common_align: u8,
 }
 
 pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
@@ -45,6 +47,7 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
         object_names,
         demangle,
         live,
+        max_default_common_align,
     } = input;
     // Weak imports read only the objects' references, so they are found
     // while definitions resolve.
@@ -58,7 +61,7 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
         .or_insert(Def::Common { addr: base });
     let header = names.intern_unchecked(header_symbol);
     globals.entry(header).or_insert(Def::Common { addr: base });
-    let mut commons = common_symbols(objects, &globals, object_names);
+    let mut commons = common_symbols(objects, &globals, object_names, max_default_common_align);
     if let Some(live) = live {
         commons.retain(|name, _| live.name_is_referenced(name.index()));
     }
@@ -156,6 +159,7 @@ fn common_symbols(
     objects: &[MachoObject],
     globals: &FxHashMap<NameId, Def>,
     object_names: &ObjectNames,
+    max_default_align: u8,
 ) -> FxHashMap<NameId, CommonDefinition> {
     use rayon::prelude::*;
     // Each name keeps its largest size and alignment, whatever the order,
@@ -177,7 +181,14 @@ fn common_symbols(
                         (
                             name,
                             symbol.n_value,
-                            symbol.comm_align() as u8,
+                            // As ld64: one without an alignment of its
+                            // own is aligned to its size, up to a cap.
+                            match symbol.comm_align() {
+                                0 => (symbol.n_value.checked_next_power_of_two())
+                                    .map_or(64, |size| size.trailing_zeros() as u8)
+                                    .min(max_default_align),
+                                align => align as u8,
+                            },
                             symbol.is_private_ext(),
                         )
                     })
