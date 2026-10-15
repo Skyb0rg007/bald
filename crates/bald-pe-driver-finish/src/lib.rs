@@ -319,7 +319,7 @@ pub fn finish<'link>(
         call_graph_order: pe_args.call_graph_order.clone(),
         guard_cf: pe_args.guard_cf,
         // lld-link's: on for x86 unless MinGW (GNU ld writes no table).
-        safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(true),
+        safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(!pe_args.lld_mingw),
         gnu_symbols: !pe_args.lld_link,
         // GNU ld's unless `-s`; lld-link's with /DEBUG:DWARF or SYMTAB.
         coff_symbols: if pe_args.lld_link {

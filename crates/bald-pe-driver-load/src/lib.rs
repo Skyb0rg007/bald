@@ -74,8 +74,11 @@ pub fn load<'link>(
     // lld-link's /DRIVER:WDM implies its entry; GNU ld's --wdmdriver only
     // marks the image.
     let wdm = pe_args.driver_wdm && pe_args.lld_link;
+    // lld-link's MSVC CRT entries; under -lldmingw lld-link takes MinGW's,
+    // as GNU ld does.
+    let msvc_entries = pe_args.lld_link && !pe_args.lld_mingw;
     // GNU ld's DLL entry is `DllMainCRTStartup` (x86's `_..@12`, below).
-    let default_entry = if dll && !pe_args.lld_link {
+    let default_entry = if dll && !msvc_entries {
         "DllMainCRTStartup"
     } else if dll {
         "_DllMainCRTStartup"
@@ -311,7 +314,13 @@ pub fn load<'link>(
                 && library_data_machine(data) == Some(bald_coff_types::IMAGE_FILE_MACHINE_I386)
         });
     if i386 && !pe_args.no_entry {
-        entry = i386_entry(&entry, requested_entry == "_start", dll, pe_args.lld_link);
+        entry = i386_entry(
+            &entry,
+            requested_entry == "_start",
+            dll,
+            msvc_entries,
+            pe_args.lld_link,
+        );
     }
     let mut lazy = inputs::expand_whole_archives(&mut paths, &mut datas, object_modes, |path| {
         mmap_input(input_context, path)
@@ -475,7 +484,7 @@ pub fn load<'link>(
             && directive_entries.insert(name.clone())
         {
             entry = if i386 {
-                i386_entry(&name, false, dll, pe_args.lld_link)
+                i386_entry(&name, false, dll, msvc_entries, pe_args.lld_link)
             } else {
                 name.clone()
             };
@@ -483,7 +492,7 @@ pub fn load<'link>(
             continue;
         }
         let subsystem = settings.subsystem(pe_args.subsystem.as_deref());
-        let lld_link_inference = pe_args.lld_link && subsystem.is_none();
+        let lld_link_inference = msvc_entries && subsystem.is_none();
         // Only LLVM bitcode named no machine before: its objects do now.
         if !i386
             && objects
@@ -492,7 +501,13 @@ pub fn load<'link>(
         {
             i386 = true;
             if !pe_args.no_entry {
-                entry = i386_entry(&entry, requested_entry == "_start", dll, pe_args.lld_link);
+                entry = i386_entry(
+                    &entry,
+                    requested_entry == "_start",
+                    dll,
+                    msvc_entries,
+                    pe_args.lld_link,
+                );
                 continue;
             }
         }
@@ -526,12 +541,12 @@ pub fn load<'link>(
             {
                 // GNU ld takes its entry from the subsystem alone: mingw's
                 // startup code calls `wmain` or `wWinMain` itself.
-                if pe_args.lld_link && !mains[2] && mains[3] {
+                if msvc_entries && !mains[2] && mains[3] {
                     "wWinMainCRTStartup"
                 } else {
                     "WinMainCRTStartup"
                 }
-            } else if pe_args.lld_link && !mains[0] && mains[1] {
+            } else if msvc_entries && !mains[0] && mains[1] {
                 "wmainCRTStartup"
             } else {
                 "mainCRTStartup"
@@ -654,9 +669,15 @@ pub fn load<'link>(
     };
 
     // lld-link infers a missing /SUBSYSTEM from the entry functions defined,
-    // lazily or not.
+    // lazily or not; under -lldmingw, a DLL's is GUI and a program's console.
     let subsystem =
-        if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
+        if pe_args.lld_mingw && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
+            Some(if dll {
+                SUBSYSTEM_GUI
+            } else {
+                SUBSYSTEM_CONSOLE
+            })
+        } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
             let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, i386);
             infer_subsystem(dll, mains)
         } else {
@@ -871,12 +892,12 @@ fn infer_subsystem(dll: bool, [main, wmain, win_main, w_win_main]: [bool; 4]) ->
 /// The entry of a 32-bit x86 link, which decorates C names with `_`. A
 /// default entry (`defaulted`) is the CRT's: GNU ld's `_` plus its name, with
 /// `@12` for a DLL's stdcall entry; lld-link's MSVC CRT names its DLL entry
-/// `__DllMainCRTStartup@12`. A named entry is GNU ld's verbatim and
-/// lld-link's decorated.
-fn i386_entry(entry: &str, defaulted: bool, dll: bool, lld_link: bool) -> String {
+/// `__DllMainCRTStartup@12` (MinGW's under -lldmingw). A named entry is
+/// GNU ld's verbatim and lld-link's decorated.
+fn i386_entry(entry: &str, defaulted: bool, dll: bool, msvc: bool, lld_link: bool) -> String {
     match (defaulted, dll, lld_link) {
-        (true, true, true) => "__DllMainCRTStartup@12".to_owned(),
-        (true, true, false) => "_DllMainCRTStartup@12".to_owned(),
+        (true, true, _) if msvc => "__DllMainCRTStartup@12".to_owned(),
+        (true, true, _) => "_DllMainCRTStartup@12".to_owned(),
         (false, _, false) => entry.to_owned(),
         _ if entry.starts_with('?') => entry.to_owned(),
         _ => format!("_{entry}"),

@@ -1570,9 +1570,12 @@ ones, from COFF objects, import libraries and static archives.
   after input changes.
 - **`-lldmingw`** (or `/lldmingw`), which lld's MinGW driver passes to
   lld-link, is taken as lld-link takes it rather than as `-l ldmingw`: the
-  link auto-imports, and a DLL without exports exports every symbol. Its
-  other MinGW rules (lld-link's COMDAT, `.drectve` and naming differences)
-  are not modelled.
+  link auto-imports, a DLL without exports exports every symbol, a DLL
+  enters at `DllMainCRTStartup` (i386 `_DllMainCRTStartup@12`), a program
+  without `/subsystem` is a console one entered at `mainCRTStartup`, and
+  i386 SafeSEH is off by default. Its other MinGW rules (lld-link's
+  COMDAT, `.drectve` and naming differences, such as i386's `foo@4`
+  export naming `_foo@4`) are not modelled.
 - **COMDAT** selection `ANY`, `NODUPLICATES`, `SAME_SIZE`, `EXACT_MATCH`,
   `LARGEST`; associative `.pdata`/`.xdata` follow the leader. Mixed `ANY`
   and `LARGEST` copies merge as `LARGEST`, as lld-link merges them; a

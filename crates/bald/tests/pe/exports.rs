@@ -2060,3 +2060,87 @@ fn lldmingw_selects_mingw_semantics() {
         assert_eq!(tables[0], tables[1], "{flag}");
     }
 }
+
+/// Under -lldmingw, lld-link 23 takes MinGW's entries and subsystems: a
+/// DLL enters at `DllMainCRTStartup` (i386 `_DllMainCRTStartup@12`), a
+/// program at `mainCRTStartup` with the console subsystem even beside
+/// `WinMain`, and i386 needs no SafeSEH. Bald took the MSVC CRT's, so a
+/// DLL failed on the undefined `_DllMainCRTStartup`.
+#[test]
+fn lldmingw_takes_mingw_entries_and_subsystems() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let assemble = |name: &str, triple: &str, source: &str| {
+        let path = t.path(&format!("{name}.s"));
+        fs::write(&path, source).unwrap();
+        let object = t.path(&format!("{name}.obj"));
+        run(Command::new("llvm-mc")
+            .args(["-triple", triple, "-filetype=obj", "-o"])
+            .arg(&object)
+            .arg(&path));
+        object
+    };
+    let x64 = assemble(
+        "mingw_entries64",
+        "x86_64-w64-windows-gnu",
+        "  .text
+  .globl DllMainCRTStartup, mainCRTStartup, WinMain, WinMainCRTStartup
+         WinMainCRTStartup: ret
+WinMain: ret
+DllMainCRTStartup: ret
+mainCRTStartup: ret
+",
+    );
+    let x86 = assemble(
+        "mingw_entries32",
+        "i686-w64-windows-gnu",
+        "  .text
+  .globl _DllMainCRTStartup@12
+_DllMainCRTStartup@12: ret $12
+",
+    );
+    for (name, object, dll) in [
+        ("dll64", &x64, true),
+        ("exe64", &x64, false),
+        ("dll32", &x86, true),
+    ] {
+        let mut headers = Vec::new();
+        for (tag, mut command) in [
+            ("bald", bald_as_lld_link(t.dir.path())),
+            ("lld", reference_lld(Flavor::LldLink)),
+        ] {
+            let image = t.path(&format!("{name}_{tag}.{}", if dll { "dll" } else { "exe" }));
+            if dll {
+                command.args(["/dll", "/export:DllMainCRTStartup"]);
+            }
+            run(command
+                .args(["-lldmingw", "/nodefaultlib"])
+                .arg(format!("/out:{}", image.display()))
+                .arg(object));
+            let header = readobj(&["--file-headers"], &image);
+            let fields: Vec<String> = header
+                .lines()
+                .map(str::trim)
+                .filter(|line| {
+                    line.starts_with("AddressOfEntryPoint:")
+                        || line.starts_with("Subsystem:")
+                        || line.starts_with("IMAGE_DLL_CHARACTERISTICS_NO_SEH")
+                })
+                .map(str::to_owned)
+                .collect();
+            headers.push(fields);
+        }
+        assert_eq!(headers[0], headers[1], "{name}");
+        let entry = &headers[1][0];
+        assert_ne!(entry, "AddressOfEntryPoint: 0x0", "{name}");
+        if name == "exe64" {
+            assert!(
+                headers[1].iter().any(|f| f.contains("WINDOWS_CUI")),
+                "{headers:?}"
+            );
+        }
+    }
+}
