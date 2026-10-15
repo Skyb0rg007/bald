@@ -776,6 +776,26 @@ pub fn filter_global_records(
     }
 }
 
+/// A `--defsym` alias is a symbol of its own, of size 0 in `.symtab` as in
+/// ld.bfd and lld, rather than its target's size.
+pub fn zero_alias_sizes(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
+    for alias in aliases {
+        let symbol = match records {
+            GlobalRecords::General(records) => records
+                .get_mut(alias.index())
+                .and_then(Option::as_mut)
+                .map(|record| &mut record.symbol),
+            GlobalRecords::Fast(records) => records
+                .get_mut(alias.index())
+                .and_then(Option::as_mut)
+                .map(|record| &mut record.symbol),
+        };
+        if let Some(symbol) = symbol {
+            symbol.st_size = 0;
+        }
+    }
+}
+
 // The ordinary resolver retains its linear lookup for small COPY tables. Large
 // tables are detached during that pass, then assigned here in O(copies) time.
 // Imported static-symbol records carry zero, so only the resolved values need

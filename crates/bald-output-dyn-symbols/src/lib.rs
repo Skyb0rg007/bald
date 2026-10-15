@@ -266,6 +266,11 @@ pub fn write_symbols<'link>(
                 {
                     info = (info & 0xf0) | STT_FUNC;
                 }
+                // A --defsym alias is a symbol of its own: size 0, as in
+                // ld.bfd and lld.
+                if resolution.is_defsym_alias(gidx) {
+                    size = 0;
+                }
                 (info, shndx, size, value)
             }
             Definition::Common { size, .. } => (

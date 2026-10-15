@@ -855,7 +855,7 @@ pub fn resolve_finish<'link>(
             phys_start_stop,
         },
     );
-    let linker_aliases = bald_resolve_defsym::resolve_defsym_aliases(
+    let (linker_aliases, alias_globals) = bald_resolve_defsym::resolve_defsym_aliases(
         storage,
         name_hash_keys,
         bald_resolve_defsym::DefsymAliases {
@@ -899,6 +899,7 @@ pub fn resolve_finish<'link>(
         start_stop_defined,
         start_stop_renamed,
         linker_aliases,
+        defsym_aliases: alias_globals,
         has_common,
         undefined_tail: globals.len(),
         undefined,

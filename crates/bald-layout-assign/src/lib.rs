@@ -19,6 +19,7 @@ use bald_layout_assign_symbols::{
 use bald_layout_assign_values::{
     GlobalRecords, GlobalResolveContext, GlobalResolvePolicy, assign_bulk_copies,
     defined_in_folded, filter_global_records, is_local_record, localize_script_records,
+    zero_alias_sizes,
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
@@ -284,6 +285,7 @@ pub fn assign_addresses<'link>(
         assign_bulk_copies(&mut layout, resolution, copies);
     }
 
+    zero_alias_sizes(&mut global_records, &resolution.defsym_aliases);
     // --retain-symbols-file: the file lists the only names `.symtab` keeps.
     let retain_set: Option<FxHashSet<&[u8]>> = options
         .retain_symbols

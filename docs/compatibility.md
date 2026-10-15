@@ -454,7 +454,10 @@ their own sections below.
   script assignment) is not supported yet. An alias of a COMMON is the
   COMMON's one slot (under `-r`, the one `-d` gives it) and an OBJECT in
   `.symtab` and `.dynsym`, and an alias of a weak definition is GLOBAL,
-  under `-r` too (GNU ld and lld).
+  under `-r` too (GNU ld and lld). Every alias has size 0 there, as in GNU
+  ld and lld, not its target's size. An alias that replaces an input's own
+  definition of its name also gets size 0, as in lld (GNU ld keeps that
+  definition's size).
 - `-z relro`, `-z now` (PT_GNU_RELRO, in static executables too, with the TLS
   template `.tdata` leading the region as in GNU ld and lld), `--build-id`
   (`sha1`/`tree` 20 bytes, `md5` and `uuid` 16, `fast` 8 as in lld, `0x...`,

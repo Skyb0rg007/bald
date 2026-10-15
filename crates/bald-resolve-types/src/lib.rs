@@ -380,6 +380,9 @@ pub struct Resolution<'link> {
     /// `--defsym` aliases of a name the linker makes (`a=__start_foo`),
     /// with that name: each is worth its target's value once laid out.
     pub linker_aliases: Vec<(&'link [u8], &'link [u8])>,
+    /// Every `--defsym` alias, sorted. An alias is a symbol of its own, of
+    /// size 0 in .symtab and .dynsym, as GNU ld and lld write it.
+    pub defsym_aliases: Vec<GlobalId>,
     /// True when at least one regular definition is tentative COMMON. Dynamic
     /// dependency selection uses this to keep its uncommon positional-common
     /// scan completely off ordinary links.
@@ -427,6 +430,12 @@ impl<'link> Resolution<'link> {
     /// Index form of `lookup`, for callers that key side tables by gidx.
     pub fn lookup_idx(&self, name: &[u8]) -> Option<GlobalId> {
         lookup_gidx(&self.shards, self.name_hash_keys, name)
+    }
+
+    /// Whether `global` is a `--defsym` alias.
+    #[inline]
+    pub fn is_defsym_alias(&self, global: GlobalId) -> bool {
+        !self.defsym_aliases.is_empty() && self.defsym_aliases.binary_search(&global).is_ok()
     }
 
     /// The COMMON a chain of `--defsym` aliases starting at `name` ends at.

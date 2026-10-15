@@ -3102,3 +3102,63 @@ fn archives_after_a_claimed_file_upgrade_a_later_common() {
         }
     }
 }
+
+/// A --defsym alias of a regular or weak definition is a symbol of its own
+/// with size 0 in .symtab, .dynsym and `-r` output, as ld.bfd writes it
+/// (and lld); bald copied its target's size.
+#[test]
+fn defsym_aliases_have_size_zero_like_gnu_ld() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "sizes.s",
+        ".globl _start, f, w\n.weak w\n.type f,@function\n.type w,@object\n\
+         _start: ret\nf: .zero 15\n.size f, 15\n.data\nw: .long 1\n.size w, 4\n",
+        &[],
+    );
+    let aliases = ["--defsym=alf=f", "--defsym=alw=w", "--defsym=alf2=alf"];
+    let sizes = |output: &Path| -> Vec<String> {
+        let mut sizes: Vec<String> = readelf_stdout(&["-sW", "--dyn-syms"], output)
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                (fields.len() == 8 && fields[7].starts_with("al"))
+                    .then(|| format!("{} {} {}", fields[7], fields[2], fields[3]))
+            })
+            .collect();
+        sizes.sort();
+        sizes
+    };
+    for mode in [
+        &[][..],
+        &["-shared"],
+        &["-pie", "--export-dynamic"],
+        &["-r"],
+    ] {
+        let mut outputs = Vec::new();
+        for (name, linker) in [
+            ("bald", bald_executable()),
+            ("bfd", PathBuf::from("ld.bfd")),
+        ] {
+            let output = t.path(&format!("sizes-{name}"));
+            output_ok(
+                Command::new(linker)
+                    .args(mode)
+                    .args(aliases)
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&output),
+                name,
+            );
+            outputs.push(sizes(&output));
+        }
+        assert!(
+            outputs[0].iter().all(|line| line.contains(" 0 ")),
+            "{mode:?}: {outputs:?}"
+        );
+        assert_eq!(outputs[0], outputs[1], "{mode:?}");
+    }
+}
