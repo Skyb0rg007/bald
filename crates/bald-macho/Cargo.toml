@@ -2,6 +2,7 @@
 name = "bald-macho"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 bald-native-runtime = { path = "../bald-native-runtime" }

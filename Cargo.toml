@@ -6,6 +6,8 @@ exclude = ["fuzz", "third-party/rayon-core", "third-party/wasmparser"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+# bald-run-wrapper's shim uses C-variadic functions, stable since Rust 1.99.
+rust-version = "1.99"
 
 [workspace.dependencies]
 anyhow = "1.0.103"
