@@ -545,7 +545,21 @@ fn apply_relocations_arch<
         };
 
         if A64 {
-            arch::apply_aarch64::<BE>(dst, input)?;
+            let site = bald_output_apply_types::site::Site {
+                job,
+                obj,
+                resolution,
+                layout,
+                rela,
+                shared_dyn,
+                symbol: s,
+                addend: a,
+            };
+            let err = |what: &str| reloc_err(obj, rtype, sym_idx, what);
+            // A rewritten general-dynamic call's relocation is consumed.
+            i += usize::from(bald_output_apply_aarch64_site::apply_site::<BE>(
+                dst, site, &err,
+            )?);
             continue;
         }
 

@@ -25,6 +25,7 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }
+bald-output-apply-aarch64-site = { path = "../bald-output-apply-aarch64-site" }
 bald-output-apply-i386 = { path = "../bald-output-apply-i386" }
 bald-output-apply-sh4 = { path = "../bald-output-apply-sh4" }
 bald-output-apply-ppc64 = { path = "../bald-output-apply-ppc64" }

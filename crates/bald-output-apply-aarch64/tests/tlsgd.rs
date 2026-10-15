@@ -7,11 +7,12 @@ use bald_output_apply_aarch64::{ApplyInput, apply, tlsgd};
 /// `adrp x0, :tlsgd:v; add x0, x0, :tlsgd_lo12:v; bl __tls_get_addr; nop`
 /// at 0x10000, with v at TP offset 0x12345, its slot at 0x20ff0 and
 /// `__tls_get_addr` at 0x10108; the relocations in order, the call's
-/// through the generic path.
+/// through the generic path unless the sequence's rewrite consumed it.
 fn small(shared: bool, slot: Option<u64>) -> [u32; 4] {
     let mut words = [0x9000_0000u32, 0x9100_0000, 0x9400_0000, 0xd503_201f];
     let mut bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
     let err = |message: &str| anyhow::anyhow!("{message}");
+    let mut consumed = false;
     for (offset, rtype, symbol) in [
         (0, R_AARCH64_TLSGD_ADR_PAGE21, 0x2_2345),
         (4, R_AARCH64_TLSGD_ADD_LO12_NC, 0x2_2345),
@@ -28,10 +29,10 @@ fn small(shared: bool, slot: Option<u64>) -> [u32; 4] {
             got_slot: slot,
             got_addr: 0x2_0000,
         };
-        if rtype == R_AARCH64_CALL26 {
+        if rtype != R_AARCH64_CALL26 {
+            consumed = tlsgd::apply(&mut bytes, input, &err).unwrap();
+        } else if !consumed {
             apply::<false>(&mut bytes, input, &err).unwrap();
-        } else {
-            tlsgd::apply(&mut bytes, input, &err).unwrap();
         }
     }
     for (word, chunk) in words.iter_mut().zip(bytes.chunks(4)) {

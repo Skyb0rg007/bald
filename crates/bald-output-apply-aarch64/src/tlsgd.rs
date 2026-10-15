@@ -14,10 +14,10 @@
 //! initial-exec (load the offset from the GOT), without one to local-exec
 //! (the offset inline), and either way the call and the nop after it become
 //! `mrs x1, tpidr_el0; add x0, x1, x0`, so x0 still ends up holding the
-//! variable's address. The scan checked that the call sits where the
-//! rewrite expects it, and dropped its symbol's PLT need; the call's own
-//! relocation finds the instruction rewritten (`replaced_call`) and leaves
-//! it.
+//! variable's address. The scan checked that the call's relocation follows
+//! the sequence's last one, where the rewrite expects it, and dropped its
+//! symbol's PLT need; the writer skips that relocation, so the rewrite
+//! needs no `__tls_get_addr` (GNU ld links a static program without one).
 
 use crate::{ApplyInput, patch_at};
 use anyhow::{Error, Result};
@@ -54,24 +54,18 @@ fn call_distance(rtype: u32) -> Option<u64> {
     }
 }
 
-/// Whether `insn`, at a branch's relocation, is no longer a B or BL: a
-/// `bl __tls_get_addr` a rewrite replaced, with `mrs x1, tpidr_el0` or the
-/// tiny local-exec form's `add x0, x1, #hi, lsl #12`.
-#[inline(always)]
-pub fn replaced_call(insn: u32) -> bool {
-    insn & 0x7c00_0000 != 0x1400_0000
-}
-
 /// The value `v` as a 16-bit move-wide immediate at bits 20:5.
 fn imm16(v: i64) -> u32 {
     ((v & 0xffff) as u32) << 5
 }
 
-/// Apply one relocation of a sequence. Out of line, and reached apart from
-/// [`apply`](crate::apply), where an arm would cost every relocation.
+/// Apply one relocation of a sequence; whether it rewrote the call, whose
+/// relocation (the next one) the caller then skips. Out of line, and
+/// reached apart from [`apply`](crate::apply), where an arm would cost
+/// every relocation.
 #[cold]
 #[inline(never)]
-pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> Result<()> {
+pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> Result<bool> {
     let ApplyInput {
         offset: off,
         rtype,
@@ -146,7 +140,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
                 ADD_X0_X1_HI12 | (((tprel >> 12) & 0xfff) as u32) << 10,
             );
             write32(dst, off + 8, ADD_X0_X0_IMM | ((tprel & 0xfff) as u32) << 10);
-            return Ok(());
+            return Ok(true);
         }
         (R_AARCH64_TLSGD_MOVW_G1, slot) => {
             if off + 12 > dst.len() {
@@ -192,5 +186,5 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
         write32(dst, call, MRS_X1_TPIDR_EL0);
         write32(dst, call + 4, ADD_X0_X1_X0);
     }
-    Ok(())
+    Ok(call.is_some())
 }

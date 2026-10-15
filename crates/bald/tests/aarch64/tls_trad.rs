@@ -336,3 +336,35 @@ fn trad_sequence_without_its_call_is_refused_in_an_executable() {
     // A shared library keeps the sequence and needs no call to rewrite.
     t.cc(&["-shared", "bad.o", "-o", "libbad.so"]);
 }
+
+/// A freestanding static program: the rewrite replaces the call, so no
+/// `__tls_get_addr` need exist, as in GNU ld. The program points the thread
+/// pointer at a block of its own and exits with what it stored there.
+#[test]
+fn relaxed_sequence_needs_no_tls_get_addr() {
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write(
+        "free.c",
+        r#"
+extern __thread int v;
+static long block[8];
+__attribute__((noinline)) int *v_addr(void) { return &v; }
+void _start(void) {
+    __asm__ volatile("msr tpidr_el0, %0" : : "r"(block));
+    *v_addr() = 7;
+    register long code __asm__("x0") = v + block[2];
+    __asm__ volatile("mov x8, #93\n\tsvc #0" : : "r"(code));
+    for (;;) {}
+}
+__thread int v = 1;
+"#,
+    );
+    t.cc(&args(&["-fpic", "-ffreestanding", "-c", "free.c"]));
+    t.bald_ok(&["-static", "free.o", "-o", "free"]);
+    t.tool("ld", &["-static", "free.o", "-o", "free-gnu"]);
+    // v is the block's first word after the 16-byte TCB.
+    assert_eq!(t.run("free", &[]).1, Some(14));
+    assert_eq!(code(&t, "free", "v_addr"), code(&t, "free-gnu", "v_addr"));
+}

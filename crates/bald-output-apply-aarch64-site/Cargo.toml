@@ -1,0 +1,19 @@
+[package]
+name = "bald-output-apply-aarch64-site"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }
+bald-output-apply-routing = { path = "../bald-output-apply-routing" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-reloc = { path = "../bald-reloc" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

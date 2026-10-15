@@ -1889,7 +1889,9 @@ and data exports, rebasing).
 
 Static, `-fpic` and PIE executables; dynamic linking (PLT/GOT, JUMP_SLOT,
 GLOB_DAT, RELATIVE); shared objects; TLS variant 1 (LE, IE, and GD via
-TLSDESC, kept in shared objects and relaxed to LE/IE in executables); IFUNC
+TLSDESC or `-mtls-dialect=trad`'s `__tls_get_addr` call, kept in shared
+objects and relaxed to LE/IE in executables, where the rewritten call needs
+no `__tls_get_addr` definition, as in GNU ld); IFUNC
 (`.iplt`, IRELATIVE); range-extension veneers for calls beyond ±128 MB in
 thunk islands distributed through `.text`, so `.text` size is unbounded.
 An island after a script's last input section goes before the section's

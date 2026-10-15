@@ -5069,6 +5069,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-output-apply-aarch64",
+ "bald-output-apply-aarch64-site",
  "bald-output-apply-arm",
  "bald-output-apply-i386",
  "bald-output-apply-loongarch64",
@@ -5099,6 +5100,22 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-output-apply-util",
+]
+
+[[package]]
+name = "bald-output-apply-aarch64-site"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-output-apply-aarch64",
+ "bald-output-apply-routing",
+ "bald-output-apply-types",
+ "bald-reloc",
+ "bald-resolve-types",
 ]
 
 [[package]]

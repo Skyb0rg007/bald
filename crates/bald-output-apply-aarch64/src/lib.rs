@@ -93,8 +93,7 @@ fn signed_movw(insn: u32, v: i64, shift: u32) -> u32 {
 
 /// A B/BL to an undefined weak symbol that no PLT entry stands in for
 /// becomes a NOP, as in GNU ld (AAELF64 lets the linker treat it as one, or
-/// as a branch to the next instruction, which is what lld writes). A call a
-/// general-dynamic rewrite replaced is left as it wrote it.
+/// as a branch to the next instruction, which is what lld writes).
 pub fn unresolved_weak_branch(
     dst: &mut [u8],
     off: usize,
@@ -103,9 +102,7 @@ pub fn unresolved_weak_branch(
     if off.checked_add(4).is_none_or(|end| end > dst.len()) {
         return Err(err("has out-of-bounds offset"));
     }
-    if !tlsgd::replaced_call(read32(dst, off)) {
-        write32(dst, off, 0xd503_201f); // nop
-    }
+    write32(dst, off, 0xd503_201f); // nop
     Ok(())
 }
 
@@ -414,19 +411,13 @@ pub fn apply<const BE: bool>(
             }
             patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 4) as u32);
         }
-        // B / BL: 26-bit word offset from P (±128MB). A `bl __tls_get_addr`
-        // that a general-dynamic rewrite replaced is left as it wrote it;
-        // the instruction is read once for both, so a branch pays only the
-        // compare.
+        // B / BL: 26-bit word offset from P (±128MB).
         R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
-            let insn = read32(dst, off);
             let v = sa - p;
-            if !tlsgd::replaced_call(insn) {
-                if v & 0x3 != 0 || !(-(1 << 27)..(1 << 27)).contains(&v) {
-                    return Err(err("branch target out of ±128MB range"));
-                }
-                write32(dst, off, patch(insn, 0, 26, (v >> 2) as u32));
+            if v & 0x3 != 0 || !(-(1 << 27)..(1 << 27)).contains(&v) {
+                return Err(err("branch target out of ±128MB range"));
             }
+            patch_at(dst, off, 0, 26, (v >> 2) as u32);
         }
         // Both short branches start their word-scaled immediate at bit 5.
         // One dispatch path keeps mixed CONDBR19/TSTBR14 streams predictable.

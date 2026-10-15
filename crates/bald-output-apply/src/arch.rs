@@ -3,22 +3,12 @@
 use anyhow::Result;
 
 use bald_elf_abi::Rela;
-use bald_elf_types::{
-    R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
-    R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19,
-    R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_PREL16, R_AARCH64_PREL64,
-    R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL,
-    R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21,
-    R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1,
-    R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
-};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::GotEntry;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
-use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
 
-use crate::{aarch64, reloc_err};
+use crate::reloc_err;
 
 pub(super) struct ApplyInput<'a, 'link> {
     pub job: &'a Job,
@@ -34,151 +24,6 @@ pub(super) struct ApplyInput<'a, 'link> {
     pub addend: i64,
     pub place: i64,
     pub thread_pointer: i64,
-}
-
-/// Apply one AArch64 relocation. Inlining retains the compile-time removal of
-/// this entire path from both x86 instantiations of the outer loop.
-#[inline(always)]
-pub(super) fn apply_aarch64<const BE: bool>(
-    dst: &mut [u8],
-    input: ApplyInput<'_, '_>,
-) -> Result<()> {
-    let ApplyInput {
-        job,
-        obj,
-        resolution,
-        layout,
-        rela,
-        shared_dyn: _,
-        off,
-        rtype,
-        sym_idx,
-        symbol,
-        addend,
-        place,
-        thread_pointer,
-    } = input;
-    let err_ctx = |what: &str| reloc_err(obj, rtype, sym_idx, what);
-    let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
-    // GOT-relative forms reference a GOT slot's address, not the symbol's.
-    // Address loads use an Addr slot, TLS initial-exec a TpOff slot, and a
-    // kept TLSDESC descriptor a 16-byte TlsDesc slot.
-    let got_slot = match rtype {
-        // The scan keeps no slot for a target it relaxed every pair of.
-        R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
-            let target = got_target(obj, resolution, target_id)?;
-            let offset = layout.got.offsets.get(&GotEntry::Addr(target));
-            offset.map(|offset| layout.got_addr + offset)
-        }
-        R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
-            Some(layout.got_slot(obj, resolution, target_id, GotEntry::TpOff)?)
-        }
-        R_AARCH64_TLSDESC_ADR_PAGE21
-        | R_AARCH64_TLSDESC_LD64_LO12
-        | R_AARCH64_TLSDESC_ADD_LO12
-        | R_AARCH64_TLSDESC_CALL => {
-            layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsDesc)?
-        }
-        R_AARCH64_TLSGD_ADR_PREL21
-        | R_AARCH64_TLSGD_ADR_PAGE21
-        | R_AARCH64_TLSGD_ADD_LO12_NC
-        | R_AARCH64_TLSGD_MOVW_G1
-        | R_AARCH64_TLSGD_MOVW_G0_NC => {
-            let values = (symbol, addend, thread_pointer);
-            return aarch64_general_dynamic(dst, job, obj, resolution, layout, rela, values);
-        }
-        _ => None,
-    };
-
-    // The caller has resolved preemptible PLT targets. Calls beyond the
-    // architectural branch range route through a layout-created veneer.
-    let branch = matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26);
-    let page = matches!(
-        rtype,
-        R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC
-    );
-    let relative = matches!(
-        rtype,
-        R_AARCH64_ADR_PREL_LO21 | R_AARCH64_LD_PREL_LO19 | R_AARCH64_PREL64..=R_AARCH64_PREL16
-    );
-    let (mut branch_symbol, mut branch_addend) = (symbol, addend);
-    // An undefined weak symbol nothing bound — no PLT entry took it, so it
-    // is still zero — as GNU ld and lld have it: a branch to it goes
-    // nowhere, ADRP addresses its own page, in reach from anywhere, and
-    // ADR, a literal load or a relative word reach the place plus addend.
-    if (branch || page || relative)
-        && symbol == 0
-        && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some()
-    {
-        if branch {
-            return aarch64::unresolved_weak_branch(dst, off, &err_ctx);
-        }
-        branch_symbol = if page { place & !0xfff } else { place };
-    }
-    let in_branch_range = |target: u64| {
-        let distance = (target as i64).wrapping_sub(place);
-        (-(1 << 27)..(1 << 27)).contains(&distance) && distance & 3 == 0
-    };
-    if branch
-        && let Some(routes) = layout.branch_routes
-        && let Some(target) = routes.get(branch_symbol.wrapping_add(branch_addend) as u64)
-        && in_branch_range(target)
-    {
-        // A direct in-range destination supersedes a veneer for the old chain.
-        branch_symbol = target as i64;
-        branch_addend = 0;
-    } else if branch && let Some(veneer) = layout.veneer_route.get(place as u64) {
-        branch_symbol = veneer as i64;
-        branch_addend = 0;
-    }
-    aarch64::apply::<BE>(
-        dst,
-        aarch64::ApplyInput {
-            offset: off,
-            rtype,
-            symbol: branch_symbol,
-            addend: branch_addend,
-            place,
-            thread_pointer,
-            shared: layout.shared,
-            got_slot,
-            got_addr: layout.got_addr,
-        },
-        &err_ctx,
-    )
-}
-
-/// Apply a traditional general-dynamic TLS relocation (`aarch64::tlsgd`):
-/// kept in a shared library on a tls_index pair, relaxed in an executable
-/// as a TLSDESC sequence is. Out of line, and given `ApplyInput`'s parts
-/// rather than the struct, which the section loop would otherwise build in
-/// memory for every relocation.
-#[inline(never)]
-fn aarch64_general_dynamic(
-    dst: &mut [u8],
-    job: &Job,
-    obj: &ObjectFile<'_>,
-    resolution: &Resolution<'_>,
-    layout: &RelocationLayout<'_, '_>,
-    rela: &Rela,
-    (symbol, addend, thread_pointer): (i64, i64, i64),
-) -> Result<()> {
-    let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
-    let got_slot = layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsIndex)?;
-    let input = aarch64::ApplyInput {
-        offset: rela.r_offset as usize,
-        rtype: rela.rtype(),
-        symbol,
-        addend,
-        place: (job.addr + rela.r_offset) as i64,
-        thread_pointer,
-        shared: layout.shared,
-        got_slot,
-        got_addr: layout.got_addr,
-    };
-    let sym_idx = SymbolId::from_u32(rela.sym()).index();
-    let err = |what: &str| reloc_err(obj, input.rtype, sym_idx, what);
-    aarch64::tlsgd::apply(dst, input, &err)
 }
 
 /// Apply one 32-bit ARM relocation: find its GOT slot, TLS descriptor mode,
