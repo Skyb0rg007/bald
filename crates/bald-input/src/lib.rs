@@ -152,9 +152,10 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             as_needed: input.as_needed,
             whole_archive: input.whole_archive,
             binary: input.binary,
-            // --whole-archive over --start-lib: an object the link line
-            // says to take unconditionally is not a candidate.
-            lazy: input.lazy && !input.whole_archive,
+            // --whole-archive takes an archive's members, not objects
+            // between --start-lib and --end-lib, which stay lazy as in
+            // ld.lld and gold.
+            lazy: input.lazy,
             link_static: input.link_static,
             rank,
             grouped: input.group != 0,
