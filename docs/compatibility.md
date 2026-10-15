@@ -1550,7 +1550,11 @@ ones, from COFF objects, import libraries and static archives.
 - `--output-def` and `--out-implib` write a definition file and a
   short-import library. `/EXPORT:public=target,@ordinal` keeps sparse
   ordinals; `NONAME` exports bind by ordinal; `DATA`/`PRIVATE` carry into the
-  side outputs. `/EXPORT:public=DLL.symbol` writes a forwarded export. Local
+  side outputs. Exports without an ordinal are numbered in name order after
+  the highest explicit one, as lld-link does, or in GNU-style links from
+  the table's base, as GNU ld does: 1, or the lower of the lowest explicit
+  ordinal and the highest less the export count plus one when the highest
+  exceeds that count. `/EXPORT:public=DLL.symbol` writes a forwarded export. Local
   export targets pull lazy archive members. A target an import library
   supplies exports its jump thunk (`/EXPORT:myexit=ExitProcess`) or, named
   `__imp_X`, its address slot, and `__ImageBase` exports RVA 0, as lld-link

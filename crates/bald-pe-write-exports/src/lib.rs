@@ -95,7 +95,7 @@ pub fn plan(
     if i386 {
         stdcall_names(&mut requests, opts.stdcall);
     }
-    let requests = assign_ordinals(requests)?;
+    let requests = assign_ordinals(requests, !opts.stdcall.msvc)?;
     let entries = requests
         .iter()
         .map(|request| export::Entry {
@@ -284,11 +284,15 @@ fn add_all_symbols(
     }
 }
 
-fn assign_ordinals(requests: FxHashMap<String, ExportRequest>) -> Result<Vec<AssignedExport>> {
+/// `gnu`: number as GNU ld does rather than lld-link.
+fn assign_ordinals(
+    requests: FxHashMap<String, ExportRequest>,
+    gnu: bool,
+) -> Result<Vec<AssignedExport>> {
     let mut requests: Vec<_> = requests.into_values().collect();
     requests.sort_by(|left, right| left.name.cmp(&right.name));
     let mut claimed = FxHashMap::default();
-    let mut next_ordinal = 0u16;
+    let (mut lowest, mut highest) = (u16::MAX, 0u16);
     for request in &requests {
         let Some(ordinal) = request.ordinal else {
             continue;
@@ -299,21 +303,34 @@ fn assign_ordinals(requests: FxHashMap<String, ExportRequest>) -> Result<Vec<Ass
                 request.name
             );
         }
-        next_ordinal = next_ordinal.max(ordinal);
+        (lowest, highest) = (lowest.min(ordinal), highest.max(ordinal));
     }
-    // Explicit ordinals establish the upper bound; implicit exports follow in
-    // lexical order, matching link.exe and LLD.
+    // lld-link and link.exe number the implicit exports, in lexical order,
+    // after the highest explicit ordinal. GNU ld (pe-dll.c generate_edata)
+    // fills the free ordinals from the table's base: 1, or, when the
+    // highest explicit ordinal exceeds the export count, the lower of the
+    // lowest explicit one and the highest less the count plus one.
+    let count = u16::try_from(requests.len()).unwrap_or(u16::MAX);
+    let mut next_ordinal = if !gnu {
+        highest
+    } else if highest > count {
+        lowest.min(highest - count + 1) - 1
+    } else {
+        0
+    };
     requests
         .into_iter()
         .map(|request| {
             let ordinal = match request.ordinal {
                 Some(ordinal) => ordinal,
-                None => {
+                None => loop {
                     next_ordinal = next_ordinal
                         .checked_add(1)
                         .context("no PE export ordinals remain after explicit assignments")?;
-                    next_ordinal
-                }
+                    if !claimed.contains_key(&next_ordinal) {
+                        break next_ordinal;
+                    }
+                },
             };
             Ok(AssignedExport {
                 name: request.name,

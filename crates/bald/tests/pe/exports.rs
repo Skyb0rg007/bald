@@ -17,6 +17,16 @@ fn bald_dll(dll: &Path) -> Command {
     command
 }
 
+/// Bald run as lld-link with [`lld_dll`]'s options, ready for flags and
+/// inputs.
+fn bald_lld_dll(t: &P, dll: &Path) -> Command {
+    let mut command = bald_as_lld_link(t.dir.path());
+    command
+        .args(["/dll", "/noentry", "/nodefaultlib"])
+        .arg(format!("/out:{}", dll.display()));
+    command
+}
+
 /// `lld-link /dll /noentry /nodefaultlib /out:<dll>`, ready for flags and inputs.
 fn lld_dll(dll: &Path) -> Command {
     let mut command = reference_lld(Flavor::LldLink);
@@ -181,9 +191,8 @@ int internal_data = 9;
     let dll = t.path("ordinal_options.dll");
     let implib = t.path("ordinal_options.lib");
     let definition = t.path("ordinal_options.def");
-    run(bald_dll(&dll)
-        .arg("--out-implib")
-        .arg(&implib)
+    run(bald_lld_dll(&t, &dll)
+        .arg(format!("/implib:{}", implib.display()))
         .arg("--output-def")
         .arg(&definition)
         .arg(&object));
@@ -1506,9 +1515,8 @@ int three(void){ return 3; }
     for (case, extra, warns) in cases {
         let dll = t.path(&format!("duplicate_{case}.dll"));
         let implib = t.path(&format!("duplicate_{case}.lib"));
-        let output = bald_dll(&dll)
-            .arg("--out-implib")
-            .arg(&implib)
+        let output = bald_lld_dll(&t, &dll)
+            .arg(format!("/implib:{}", implib.display()))
             .arg(&first)
             .args(&extra)
             .output()
@@ -1541,7 +1549,9 @@ int three(void){ return 3; }
     // request fails.
     let repeated = ["/export:baz=two,@9", "/export:baz=two,@9"];
     let dll = t.path("duplicate_ordinal.dll");
-    let output = bald_dll(&dll).arg(&first).args(repeated).output().unwrap();
+    let output = (bald_lld_dll(&t, &dll).arg(&first).args(repeated))
+        .output()
+        .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(
@@ -1808,5 +1818,45 @@ fn module_definition_ordinals_are_read_as_the_reference_reads_them() {
             expected.map(|names| names.iter().map(|s| s.to_string()).collect());
         assert_eq!(reference, expected, "{definition:?} gnu={gnu}");
         assert_eq!(bald, reference, "{definition:?} gnu={gnu}");
+    }
+}
+
+/// GNU ld numbers the exports without an ordinal from its table's base: 1,
+/// or below the explicit ordinals when the highest exceeds the export
+/// count, where lld-link numbers them after the highest.
+#[test]
+fn gnu_style_implicit_ordinals_fill_from_the_table_base() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    for (index, (definition, expected)) in [
+        (
+            "EXPORTS\n f1 @10\n f2\n f3\n",
+            &["f2@8", "f3@9", "f1@10"][..],
+        ),
+        ("EXPORTS\n f1 @2\n f2\n f3\n", &["f2@1", "f1@2", "f3@3"]),
+        (
+            "EXPORTS\n f1 @5\n f2 @1\n f3\n Data\n",
+            &["f2@1", "Data@2", "f3@3", "@4", "f1@5"],
+        ),
+        (
+            "EXPORTS\n f1 @3\n f2 @4\n f3\n Data\n",
+            &["Data@1", "f3@2", "f1@3", "f2@4"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Some([bald, reference]) =
+            definition_exports(&t, &format!("gnu_ordinals{index}"), definition, true)
+        else {
+            eprintln!("skipping: x86_64-w64-mingw32-ld unavailable");
+            return;
+        };
+        let expected: Vec<String> = expected.iter().map(|s| s.to_string()).collect();
+        assert_eq!(reference.as_ref(), Some(&expected), "{definition:?}");
+        assert_eq!(bald, reference, "{definition:?}");
     }
 }
