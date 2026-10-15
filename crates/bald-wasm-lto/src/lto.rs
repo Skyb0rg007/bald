@@ -48,6 +48,10 @@ pub struct NativeDefinition {
 pub struct Resolution<'a> {
     pub native: &'a hashbrown::HashMap<String, NativeDefinition>,
     pub input_order: &'a hashbrown::HashMap<String, usize>,
+    /// For a name defined more than once, a bitcode file taking part, the
+    /// input wasm-ld meets defining it first: Some LTO input, or None for a
+    /// native object. Equally weak definitions keep that one.
+    pub first_met: &'a hashbrown::HashMap<String, Option<usize>>,
     pub visible: &'a hashbrown::HashSet<String>,
 }
 
@@ -291,6 +295,13 @@ impl<'a> Lto<'a> {
                         continue;
                     }
                     let weak = kind != 0x100;
+                    // As in wasm-ld, the weak definition met first wins.
+                    let met = |input| {
+                        kind == 0x300
+                            && std::str::from_utf8(name).is_ok_and(|name| {
+                                resolution.first_met.get(name) == Some(&Some(input))
+                            })
+                    };
                     if let Some(&(previous, was_weak)) = selected.get(name.as_ref()) {
                         ensure!(
                             weak || was_weak
@@ -315,6 +326,7 @@ impl<'a> Lto<'a> {
                         }
                         if (!weak && was_weak)
                             || (!weak && opts.no_inhibit_exec && !opts.allow_multiple_definition)
+                            || (was_weak && met(i))
                         {
                             selected.insert(name, (i, weak));
                         }
@@ -354,15 +366,20 @@ impl<'a> Lto<'a> {
                             diagnostics.warn(format_args!("duplicate native/LTO symbol {name}"));
                         }
                         let order = resolution.input_order[&self.names[i]];
+                        let met = (resolution.first_met.get(name)).filter(|_| rank == 0);
                         prevailing = rank > native.rank
                             || (rank == native.rank
-                                && if duplicate
-                                    && opts.no_inhibit_exec
-                                    && !opts.allow_multiple_definition
-                                {
-                                    order > native.order
-                                } else {
-                                    order < native.order
+                                && match met {
+                                    // As in wasm-ld, the weak definition met
+                                    // first wins.
+                                    Some(&met) => met == Some(i),
+                                    None if duplicate
+                                        && opts.no_inhibit_exec
+                                        && !opts.allow_multiple_definition =>
+                                    {
+                                        order > native.order
+                                    }
+                                    None => order < native.order,
                                 });
                         if prevailing {
                             self.winning_bitcode.insert(name.to_owned());

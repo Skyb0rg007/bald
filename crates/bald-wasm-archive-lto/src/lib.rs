@@ -39,6 +39,8 @@ pub struct Round<'view, 'ctx, 'a> {
     pub extraction: &'view bald_archive_providers::IdMemberOrder,
     pub shared_definitions: &'view HashMap<String, usize>,
     pub input_order: &'view HashMap<String, usize>,
+    /// See bald_wasm_lto::lto::Resolution::first_met.
+    pub first_met: &'view HashMap<String, Option<usize>>,
     pub roots: &'view [String],
     pub runtime: &'view mut Runtime,
 }
@@ -62,6 +64,7 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         extraction,
         shared_definitions,
         input_order,
+        first_met,
         roots,
         runtime,
     } = round;
@@ -217,6 +220,7 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         bald_wasm_lto::lto::Resolution {
             native: &native,
             input_order,
+            first_met,
             visible: &visible,
         },
         &skipped,

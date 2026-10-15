@@ -112,6 +112,10 @@ pub struct Order {
     /// defined the name again. Between equally strong definitions, wasm-ld
     /// keeps the one it met first.
     pub first_definitions: Vec<(usize, usize)>,
+    /// Names defined again after a definition in a bitcode file, or in a
+    /// bitcode file after another definition: the name and the file that
+    /// defined it first (an object, or the bitcode file after the objects).
+    pub contested: Vec<(usize, usize)>,
 }
 
 struct Replay<'x> {
@@ -129,6 +133,8 @@ struct Replay<'x> {
     open: Vec<bool>,
     /// The file that first defined each name, if any.
     first_file: Vec<u32>,
+    /// Names in Order::contested.
+    contested: Vec<bool>,
     order: Order,
 }
 
@@ -169,12 +175,16 @@ impl Replay<'_> {
                 if self.state[id] != DEFINED {
                     self.state[id] = DEFINED;
                     self.first_file[id] = file as u32;
-                } else if let Some(&first) = self.open.get(self.first_file[id] as usize)
-                    && first
-                {
-                    self.order
-                        .first_definitions
-                        .push((id, self.first_file[id] as usize));
+                } else {
+                    let first = self.first_file[id] as usize;
+                    if self.open.get(first).is_some_and(|&open| open) {
+                        self.order.first_definitions.push((id, first));
+                    }
+                    if (file >= objects || (objects..u32::MAX as usize).contains(&first))
+                        && !std::mem::replace(&mut self.contested[id], true)
+                    {
+                        self.order.contested.push((id, first));
+                    }
                 }
             } else {
                 self.reference(id as usize);
@@ -237,10 +247,12 @@ pub fn order(input: &Input<'_>) -> Order {
         stack: Vec::new(),
         open: vec![false; objects],
         first_file: vec![u32::MAX; input.names],
+        contested: vec![false; input.names],
         order: Order {
             parse: Vec::with_capacity(objects),
             list: Vec::with_capacity(objects),
             first_definitions: Vec::new(),
+            contested: Vec::new(),
         },
     };
     let mut members = 0;

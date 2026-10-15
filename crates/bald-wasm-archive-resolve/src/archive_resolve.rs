@@ -376,6 +376,20 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 }
             } else if lto.dirty {
                 use bald_wasm_archive_lto::{Action, Round};
+                let first_met = first_met(Sources {
+                    opts,
+                    active: &active,
+                    names: &names,
+                    eager,
+                    positions: &lazy_positions,
+                    definitions: &member_definitions,
+                    providers: &extraction,
+                    members: &member_objects,
+                    symbols: &symbol_ids,
+                    bitcode_positions: &bitcode_positions,
+                    bitcode_members: &member_bitcode,
+                    lto: &lto,
+                });
                 match bald_wasm_archive_lto::compile(Round {
                     opts,
                     environment,
@@ -395,6 +409,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     extraction: &extraction,
                     shared_definitions: &shared_definitions,
                     input_order: &input_order,
+                    first_met: &first_met,
                     roots: &roots,
                     runtime: &mut runtime,
                 })? {
@@ -493,13 +508,30 @@ struct Reorder<'x, 'a> {
     first_definitions: &'x mut Vec<(usize, usize)>,
 }
 
-/// Put the objects in the order wasm-ld lists them, with COMDATs selected in
-/// its parse order. Returns the old index of each object when the order
-/// changed.
-fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
-    let Reorder {
+/// What wasm-ld's load order replays, as archive resolution has it.
+struct Sources<'x, 'a> {
+    opts: &'x Options,
+    active: &'x [bool],
+    names: &'x bald_wasm_names::names::Names<'a>,
+    eager: usize,
+    positions: &'x [usize],
+    definitions: &'x [&'x [usize]],
+    providers: &'x bald_archive_providers::IdMemberOrder,
+    members: &'x [Option<usize>],
+    symbols: &'x load_order::Symbols,
+    bitcode_positions: &'x [(usize, usize)],
+    bitcode_members: &'x [Option<usize>],
+    lto: &'x bald_wasm_lto::lto::Lto<'a>,
+}
+
+/// Replay wasm-ld's load order, with `generated` LTO objects last.
+fn replay(
+    sources: &Sources<'_, '_>,
+    generated: &[usize],
+    mut spelled: Option<&mut Vec<String>>,
+) -> load_order::Order {
+    let &Sources {
         opts,
-        objects,
         active,
         names,
         eager,
@@ -511,8 +543,7 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         bitcode_positions,
         bitcode_members,
         lto,
-        first_definitions,
-    } = input;
+    } = sources;
     // wasm-ld's references after the inputs: -u, --export-if-defined and
     // --export through a string set, the entry, the destructor dispatcher
     // when nothing uses the constructors, then wrapping, in command-line
@@ -550,22 +581,33 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         .into_iter()
         .filter_map(|name| names.find(name))
         .collect();
-    let generated = lto.generated.clone();
     // Bitcode symbols in libLTO's order; names nothing else spells cannot
-    // extract a member.
+    // extract a member. `spelled` collects bitcode definitions of such names,
+    // given IDs after the interned ones, when asked.
     let mut bitcode = load_order::Symbols::default();
+    let mut spelled_ids = HashMap::new();
     for (file, symbols) in lto.input_symbols().enumerate() {
         bitcode.start(file);
         for (name, flags) in symbols.iter().filter(|(_, flags)| flags & 0x700 != 0x500) {
-            if let Some(id) = std::str::from_utf8(name)
+            let definition = flags & 0x700 != 0x400;
+            let id = match std::str::from_utf8(name)
                 .ok()
                 .and_then(|name| names.find(name))
             {
-                bitcode.push(file, load_order::Symbol::new(id, 0, flags & 0x700 != 0x400));
-            }
+                Some(id) => id,
+                None if definition && let Some(spelled) = spelled.as_deref_mut() => {
+                    let next = names.symbol_count() + spelled.len();
+                    *spelled_ids.entry(name.as_ref()).or_insert_with(|| {
+                        spelled.push(String::from_utf8_lossy(name).into_owned());
+                        next
+                    })
+                }
+                None => continue,
+            };
+            bitcode.push(file, load_order::Symbol::new(id, 0, definition));
         }
     }
-    let order = load_order::order(&load_order::Input {
+    load_order::order(&load_order::Input {
         eager,
         positions,
         definitions,
@@ -584,10 +626,71 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         bitcode_positions,
         bitcode_members,
         roots: &roots,
-        generated: &generated,
+        generated,
         active,
-        names: names.symbol_count(),
-    });
+        names: names.symbol_count() + spelled.map_or(0, |spelled| spelled.len()),
+    })
+}
+
+/// For each name that wasm-ld meets defined more than once, a bitcode file
+/// taking part, the file defining it first: an LTO input, or None for an
+/// object. Between equally weak definitions LTO keeps that one, as wasm-ld
+/// does.
+fn first_met(sources: Sources<'_, '_>) -> HashMap<String, Option<usize>> {
+    let mut spelled = Vec::new();
+    let order = replay(&sources, &[], Some(&mut spelled));
+    let objects = sources.active.len();
+    let interned = sources.names.symbol_count();
+    (order.contested.into_iter())
+        .filter(|&(_, first)| first < objects + sources.lto.input_count())
+        .map(|(id, first)| {
+            let name = match id.checked_sub(interned) {
+                Some(index) => spelled[index].clone(),
+                None => sources.names.get(id).to_owned(),
+            };
+            (name, first.checked_sub(objects))
+        })
+        .collect()
+}
+
+/// Put the objects in the order wasm-ld lists them, with COMDATs selected in
+/// its parse order. Returns the old index of each object when the order
+/// changed.
+fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
+    let Reorder {
+        opts,
+        objects,
+        active,
+        names,
+        eager,
+        positions,
+        definitions,
+        providers,
+        members,
+        symbols,
+        bitcode_positions,
+        bitcode_members,
+        lto,
+        first_definitions,
+    } = input;
+    let order = replay(
+        &Sources {
+            opts,
+            active,
+            names,
+            eager,
+            positions,
+            definitions,
+            providers,
+            members,
+            symbols,
+            bitcode_positions,
+            bitcode_members,
+            lto,
+        },
+        &lto.generated,
+        None,
+    );
     let first = |position: &dyn Fn(usize) -> usize| {
         (order.first_definitions.iter())
             .filter_map(|&(id, object)| {

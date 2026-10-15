@@ -249,6 +249,10 @@ are rejected. Dynamic TLS requires `--shared-memory`.
 
 - Strong, weak, local, common and absolute symbols; common size/alignment
   merging; function/global/tag type checks; lazy native and bitcode archives.
+  As in wasm-ld, of equally weak definitions, native or bitcode, the one met
+  first wins: each file's symbols are processed in order (a bitcode module's
+  functions before its variables), and a reference extracts its member at
+  once, so a weak definition before that reference wins over the member's.
 - COMDAT selection for functions, data, globals and tags; garbage collection;
   retained sections; ordered constructors; command export wrappers and
   destructors.
