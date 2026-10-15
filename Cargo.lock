@@ -769,6 +769,7 @@ dependencies = [
  "bald-native-process",
  "bald-native-runtime",
  "bald-native-types",
+ "bald-script-decls",
 ]
 
 [[package]]

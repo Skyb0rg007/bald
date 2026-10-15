@@ -660,6 +660,8 @@ their own sections below.
   allocated section in no LOAD (`:NONE`, or only a
   PT_NOTE) goes in the file past the loaded image, at an offset congruent
   to its address, with ld's "allocated section not in segment" warning;
+  a PT_LOAD with `FILEHDR` or `PHDRS` after one without is GNU ld's
+  error (ld.lld, and bald run as `ld.lld`, lay it out);
   `BYTE`/`SHORT`/`LONG`/`QUAD`
   and `=fill`; `DATA_SEGMENT_ALIGN`/`DATA_SEGMENT_RELRO_END`/`DATA_SEGMENT_END`.
 - `OVERLAY` with `__load_start_*`/`__load_stop_*`.

@@ -136,6 +136,20 @@ pub struct PhdrDecl {
     pub at: Option<Expr>,
 }
 
+/// The first PT_LOAD declared with `FILEHDR` or `PHDRS` after a PT_LOAD
+/// without either, which GNU ld refuses ("PHDRS and FILEHDR are not
+/// supported when prior PT_LOAD headers lack them"); ld.lld lays it out.
+pub fn late_header_load(phdrs: &[PhdrDecl]) -> Option<&PhdrDecl> {
+    const PT_LOAD: u32 = 1;
+    let mut bare = false;
+    phdrs.iter().filter(|d| d.p_type == PT_LOAD).find(|d| {
+        let headers = d.filehdr || d.phdrs;
+        let late = headers && bare;
+        bare |= !headers;
+        late
+    })
+}
+
 /// Addresses the command line imposes on a script's layout: `-Ttext=`,
 /// `-Tdata=`, `-Tbss=` and `--section-start` place an output section, as
 /// ld's address statements do, and `-Ttext-segment=` and the others name
