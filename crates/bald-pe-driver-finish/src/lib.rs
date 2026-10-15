@@ -340,7 +340,9 @@ pub fn finish<'link>(
         collect_export_metadata: pe_args.out_implib.is_some() || pe_args.output_def.is_some(),
         base_file: pe_args.base_file.is_some(),
         export_all_symbols: pe_args.export_all_symbols,
-        auto_export_all: dll && !pe_args.lld_link && !pe_args.exclude_all_symbols,
+        auto_export_all: dll
+            && (!pe_args.lld_link || pe_args.lld_mingw)
+            && !pe_args.exclude_all_symbols,
         stdcall: bald_pe_write_types::StdcallExports {
             msvc: pe_args.lld_link,
             ..pe_args.stdcall

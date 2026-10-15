@@ -1909,3 +1909,70 @@ fn gnu_style_duplicate_exports_merge_as_gnu_ld_merges_them() {
             .any(|row| row.starts_with("Ordinal: 4") && row.ends_with(&rva("f3")))
     );
 }
+
+/// lld-link's `-lldmingw` (as lld's MinGW driver passes it) is no `-l`:
+/// it selects MinGW semantics, under which a DLL without exports exports
+/// every symbol and a reference to DLL data is auto-imported.
+#[test]
+fn lldmingw_selects_mingw_semantics() {
+    if !tools() || !has("llvm-mc") || !has("llvm-dlltool") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let assemble = |name: &str, source: &str| {
+        let path = t.path(&format!("{name}.s"));
+        fs::write(&path, source).unwrap();
+        let object = t.path(&format!("{name}.obj"));
+        run(Command::new("llvm-mc")
+            .args(["-triple", "x86_64-w64-windows-gnu", "-filetype=obj", "-o"])
+            .arg(&object)
+            .arg(&path));
+        object
+    };
+    let functions = assemble(
+        "mingw_functions",
+        "  .text\n  .globl f1, f2\nf1: ret\nf2: ret\n",
+    );
+    let user = assemble(
+        "mingw_user",
+        "  .text\n  .globl entry, _pei386_runtime_relocator\n\
+         entry: movl var(%rip), %eax\n  ret\n_pei386_runtime_relocator: ret\n",
+    );
+    let def = t.path("mingw_data.def");
+    fs::write(&def, "LIBRARY data.dll\nEXPORTS\n var DATA\n").unwrap();
+    let library = t.path("mingw_data.lib");
+    run(Command::new("llvm-dlltool")
+        .args(["-m", "i386:x86-64", "-d"])
+        .arg(&def)
+        .arg("-l")
+        .arg(&library));
+    for flag in ["-lldmingw", "/lldmingw"] {
+        let mut tables = Vec::new();
+        for (tag, mut command) in [
+            ("bald", bald_as_lld_link(t.dir.path())),
+            ("lld", reference_lld(Flavor::LldLink)),
+        ] {
+            let dll = t.path(&format!("mingw_{tag}.dll"));
+            run(command
+                .args([flag, "/dll", "/noentry", "/nodefaultlib"])
+                .arg(format!("/out:{}", dll.display()))
+                .arg(&functions));
+            tables.push(export_table(&dll));
+            let exe = t.path(&format!("mingw_{tag}.exe"));
+            let mut command = if tag == "bald" {
+                bald_as_lld_link(t.dir.path())
+            } else {
+                reference_lld(Flavor::LldLink)
+            };
+            run(command
+                .args([flag, "/entry:entry", "/subsystem:console", "/nodefaultlib"])
+                .arg(format!("/out:{}", exe.display()))
+                .args([&user, &library]));
+            let imports = readobj(&["--coff-imports"], &exe);
+            assert!(imports.contains("Symbol: var"), "{tag} {flag}: {imports}");
+        }
+        assert_eq!(tables[0], ["f1@1", "f2@2"], "{flag}");
+        assert_eq!(tables[0], tables[1], "{flag}");
+    }
+}

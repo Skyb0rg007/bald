@@ -1481,6 +1481,11 @@ ones, from COFF objects, import libraries and static archives.
   the MinGW protocol and are diagnosed (use `__declspec(dllimport)` or
   `.refptr` pointers). Auto-import links reuse unchanged outputs and rebuild
   after input changes.
+- **`-lldmingw`** (or `/lldmingw`), which lld's MinGW driver passes to
+  lld-link, is taken as lld-link takes it rather than as `-l ldmingw`: the
+  link auto-imports, and a DLL without exports exports every symbol. Its
+  other MinGW rules (lld-link's COMDAT, `.drectve` and naming differences)
+  are not modelled.
 - **COMDAT** selection `ANY`, `NODUPLICATES`, `SAME_SIZE`, `EXACT_MATCH`,
   `LARGEST`; associative `.pdata`/`.xdata` follow the leader. Mixed `ANY`
   and `LARGEST` copies merge as `LARGEST`, as lld-link merges them; a
