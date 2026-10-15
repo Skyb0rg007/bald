@@ -226,7 +226,9 @@ impl ExportSymbol {
     }
 
     pub fn unprefixed(&self) -> bool {
-        self.renames.as_ref().is_some_and(|renames| renames.unprefixed)
+        self.renames
+            .as_ref()
+            .is_some_and(|renames| renames.unprefixed)
     }
 }
 
