@@ -174,9 +174,8 @@ fn run(
     if matches!(cache_mode, bald_env::CacheMode::Default)
         && parsed.common.output != parsed.common.output_name
     {
-        let mut path = parsed.common.output_name.clone().into_os_string();
-        path.push(".bald-cache");
-        cache_mode = bald_env::CacheMode::Path(path.into());
+        cache_mode = bald_env::default_cache_path(&parsed.common.output_name)
+            .map_or(bald_env::CacheMode::Disabled, bald_env::CacheMode::Path);
     }
     let hash_arguments = !matches!(cache_mode, bald_env::CacheMode::Disabled);
     let exe_arg_identity = hash_arguments

@@ -37,13 +37,14 @@ pub fn patch(
     let cache_path = request.cache.cache_path().ok_or("no relink cache")?;
     let state_path = bald_macho_incr_state::path_beside(cache_path);
     let snapshot_path = bald_macho_patch_snapshot::path_beside(cache_path);
-    let state_file = std::fs::File::open(&state_path).map_err(|_| "no incremental state")?;
+    let state_file = bald_input_cache_io::open_regular(&state_path, false)
+        .map_err(|_| "no incremental state")?;
     // SAFETY: a read-only view of a state file that is only ever replaced
     // by renaming a new one over it, which leaves this mapping intact.
     let state_map =
         unsafe { memmap2::Mmap::map(&state_file) }.map_err(|_| "no incremental state")?;
     let state = StateView::parse(&state_map).ok_or("the incremental state is unreadable")?;
-    let mut snapshot = std::fs::read(&snapshot_path)
+    let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
         .ok()
         .and_then(|bytes| Snapshot::decode(&bytes))
         .ok_or("no patch snapshot")?;

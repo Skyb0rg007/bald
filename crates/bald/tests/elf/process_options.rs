@@ -356,6 +356,62 @@ fn outputs_that_are_not_regular_files_are_written_through() {
     assert_eq!(received, expected);
 }
 
+/// A FIFO where the relink cache would go beside the output, named directly
+/// or through a symbolic link to it, holds no cache: the link runs without
+/// one and leaves the FIFO alone. Opening it for the cache waited forever
+/// for a writer. ld.lld and GNU ld keep no cache, so they finish too.
+#[test]
+fn a_fifo_beside_the_output_holds_no_relink_cache() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        "void _start(void) { __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }",
+        &["-ffreestanding", "-fno-pic"],
+    );
+    std::os::unix::fs::symlink("target.bin", t.path("link")).unwrap();
+    for (output, fifo) in [("out", "out.bald-cache"), ("link", "link.bald-cache")] {
+        let made = Command::new("mkfifo")
+            .arg(t.path(fifo))
+            .status()
+            .is_ok_and(|status| status.success());
+        if !made {
+            eprintln!("skipping: mkfifo unavailable");
+            return;
+        }
+        let mut child = Command::new(BALD)
+            .arg("-o")
+            .arg(t.path(output))
+            .args(&t.objects)
+            .env_remove("BALD_CACHE")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert!(
+            status.is_some_and(|status| status.success()),
+            "-o {output} with a FIFO at {fifo}: {status:?}"
+        );
+        let file_type = std::fs::symlink_metadata(t.path(fifo)).unwrap().file_type();
+        assert!(file_type.is_fifo(), "{fifo} was replaced");
+    }
+}
+
 /// An output that is a symbolic link is written through, as GNU ld does: to
 /// `/proc/self/fd/1` (what `/dev/stdout` names) the bytes reach the
 /// linker's standard output, even when that is a regular file; to a regular

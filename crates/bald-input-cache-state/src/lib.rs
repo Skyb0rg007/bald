@@ -841,11 +841,7 @@ pub fn open_for_output<'link>(
     let path = match mode {
         CacheMode::Disabled => return None,
         CacheMode::Path(path) => path.clone(),
-        CacheMode::Default => {
-            let mut s = output.as_os_str().to_owned();
-            s.push(".bald-cache");
-            PathBuf::from(s)
-        }
+        CacheMode::Default => bald_env::default_cache_path(output)?,
     };
     let loaded = load(storage, &path);
     let name_hash_keys = storage.name_hash().keys();

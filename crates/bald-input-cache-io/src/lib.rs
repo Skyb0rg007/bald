@@ -144,6 +144,30 @@ pub fn stat_path(path: &std::path::Path) -> Option<(std::fs::Metadata, MetadataI
     }
 }
 
+/// Open a file kept beside the relink cache for reading (and writing, if
+/// `write`), if it is a regular file. Opening or reading a FIFO there would
+/// wait for a writer that never comes, so the open does not wait and
+/// anything but a file is refused.
+pub fn open_regular(path: &std::path::Path, write: bool) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(write);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(path)?;
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(std::io::Error::other("not a regular file"))
+    }
+}
+
+/// [`open_regular`]'s file, read whole.
+pub fn read_regular(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut open_regular(path, false)?, &mut bytes)?;
+    Ok(bytes)
+}
+
 #[inline]
 pub fn write_at(file: &std::fs::File, bytes: &[u8], offset: u64) -> std::io::Result<usize> {
     #[cfg(unix)]
@@ -414,5 +438,33 @@ mod stable_read_tests {
         assert_eq!(settled, super::note_time(&file.metadata().unwrap()));
         assert_eq!(settled.mtime_ns, racy.mtime_ns);
         let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod regular_tests {
+    use super::{open_regular, read_regular};
+
+    /// A FIFO beside the cache is refused at once, for reading or for
+    /// writing, rather than waited on; a regular file reads as usual.
+    #[test]
+    fn a_fifo_beside_the_cache_is_refused_without_waiting() {
+        let dir = std::env::temp_dir().join(format!("bald-cache-io-fifo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("file");
+        std::fs::write(&file, b"state").unwrap();
+        assert_eq!(read_regular(&file).unwrap(), b"state");
+        assert!(open_regular(&file, true).is_ok());
+        let fifo = dir.join("fifo");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|status| status.success());
+        if made {
+            assert!(read_regular(&fifo).is_err());
+            assert!(open_regular(&fifo, true).is_err());
+        }
+        assert!(read_regular(std::path::Path::new("/dev/null")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

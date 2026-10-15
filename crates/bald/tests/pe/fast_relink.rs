@@ -295,6 +295,66 @@ fn code_edit_patches_image_and_pdb_identically_to_full_link() {
     assert_exit(&t, 43);
 }
 
+/// A FIFO among the files an incremental link keeps beside its cache holds
+/// nothing: each link runs, as lld-link (which keeps none) does, instead of
+/// waiting on the FIFO for a writer that never comes.
+#[cfg(unix)]
+#[test]
+fn fifos_beside_the_cache_hold_no_relink_state() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let mut value = 42;
+    for suffix in [
+        ".pe-churn",
+        ".pe-incr",
+        ".pe-outputs",
+        ".pe-patch",
+        ".pe-hot",
+    ] {
+        let o = t.cc("entry.c", &format!("int entry(void){{return {value};}}"));
+        link(&t, &o, &[]);
+        let fifo = t.path(&format!("app.exe.bald-cache{suffix}"));
+        let _ = fs::remove_file(&fifo);
+        if !Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return;
+        }
+        value += 1;
+        let o = t.cc("entry.c", &format!("int entry(void){{return {value};}}"));
+        for attempt in ["edited", "unchanged"] {
+            let mut child = incremental(&t, "app")
+                .arg(&o)
+                .env_remove("BALD_CACHE")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break Some(status);
+                }
+                if std::time::Instant::now() > deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            };
+            assert!(
+                status.is_some_and(|status| status.success()),
+                "{attempt} link with a FIFO at {suffix}: {status:?}"
+            );
+        }
+        let _ = fs::remove_file(&fifo);
+    }
+}
+
 #[test]
 fn file_scope_type_records_patch_or_rebuild_like_a_fresh_pdb() {
     if !tools() {

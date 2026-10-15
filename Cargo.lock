@@ -5954,6 +5954,7 @@ dependencies = [
 name = "bald-output-retain"
 version = "0.1.0"
 dependencies = [
+ "bald-input-cache-io",
  "bald-input-name",
  "libc",
 ]

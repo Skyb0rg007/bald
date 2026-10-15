@@ -32,7 +32,7 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
         .cache_path()
         .ok_or_else(|| String::from("no relink cache"))?;
     let snapshot_path = path_beside(cache_path);
-    let mut snapshot = std::fs::read(&snapshot_path)
+    let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
         .ok()
         .and_then(|bytes| Snapshot::decode(&bytes))
         .ok_or_else(|| String::from("no patch snapshot"))?;

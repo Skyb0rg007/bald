@@ -684,7 +684,7 @@ fn replace(
     // Mapped: a patch reads only the counts it changes.
     let uses: Option<Vec<memmap2::Mmap>> = (uses_paths.iter().flatten())
         .map(|path| {
-            let file = std::fs::File::open(path).ok()?;
+            let file = bald_input_cache_io::open_regular(path, false).ok()?;
             // SAFETY: a read-only map of a state file only Bald writes; it
             // closes before the commit rewrites the file.
             unsafe { memmap2::Mmap::map(&file) }.ok()
@@ -963,7 +963,7 @@ fn write_mapped(
 
 fn read_bounded(path: &Path, maximum: usize) -> Option<Vec<u8>> {
     use std::io::Read;
-    let file = std::fs::File::open(path).ok()?;
+    let file = bald_input_cache_io::open_regular(path, false).ok()?;
     if file.metadata().ok()?.len() > maximum as u64 {
         return None;
     }
