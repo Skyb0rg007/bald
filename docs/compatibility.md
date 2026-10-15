@@ -1073,8 +1073,10 @@ their own sections below.
   a later step rewrites (`--oformat binary`, `--gdb-index`, a separate debug
   file), ELF `-r` outputs and Wasm images streamed to disk are hashed when
   their identity is recorded. A null link, patch or rename proof against
-  such a record first rehashes the output, and a mismatch or a missing
-  digest means a full link. Fine-grained filesystems record and check no
+  such a record first rehashes the output, reading it in parallel (on a
+  whole-second FUSE passthrough about 27 ms for 31 MB and 140 ms for
+  226 MB, where faulting in a mapping took 37 and 210 ms), and a mismatch
+  or a missing digest means a full link. Fine-grained filesystems record and check no
   digest, and the writers take none (one `fstatfs` and `fstat`, or `statfs`
   and `stat`, tell). A forked link records the output in its
   teardown, after the build was released; it settles (touches) the output

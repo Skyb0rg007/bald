@@ -135,18 +135,12 @@ fn digest(
     build_id_at: Option<u64>,
 ) -> Option<OutputDigest> {
     let file = std::fs::File::open(path).ok()?;
-    digest_sized(&file, identity.identity().size, build_id_at, false)
+    digest_sized(&file, identity.identity().size, build_id_at)
 }
 
-/// `read`: read the output rather than map it (see `partials_of`).
-fn digest_sized(
-    file: &std::fs::File,
-    size: u64,
-    build_id_at: Option<u64>,
-    read: bool,
-) -> Option<OutputDigest> {
+fn digest_sized(file: &std::fs::File, size: u64, build_id_at: Option<u64>) -> Option<OutputDigest> {
     let Some(at) = build_id_at else {
-        let partials = partials_of(file, size, 0..0, read)?;
+        let partials = partials_of(file, size, 0..0)?;
         let bytes = bald_output_digest::digest_finish(&partials, usize::try_from(size).ok()?);
         return Some(OutputDigest::new(None, bytes));
     };
@@ -174,7 +168,7 @@ pub fn take(
         return Some(OutputDigest::new(None, bytes));
     }
     let file = std::fs::File::open(path).ok()?;
-    digest_sized(&file, file.metadata().ok()?.len(), build_id_at, true)
+    digest_sized(&file, file.metadata().ok()?.len(), build_id_at)
 }
 
 /// `identity`, the output at `path` as settled after its release, if it
@@ -187,7 +181,7 @@ pub fn confirm(
     released: Option<OutputDigest>,
 ) -> CacheOutputIdentity {
     match released {
-        Some(digest) if holds(path, identity.identity().size, digest, true, None) => {
+        Some(digest) if holds(path, identity.identity().size, digest, None) => {
             identity.with_digest(identity.coarse().then_some(digest))
         }
         _ => identity.disowned(),
@@ -209,19 +203,12 @@ pub fn matches(
     }
     recorded
         .digest()
-        .is_some_and(|digest| holds(path, recorded.identity().size, digest, false, digests))
+        .is_some_and(|digest| holds(path, recorded.identity().size, digest, digests))
 }
 
-/// Whether the file at `path` is `size` bytes whose digest is `digest`
-/// (`read`: see `partials_of`); `keep` notes the chunks of a digest taken
-/// over the whole file.
-fn holds(
-    path: &Path,
-    size: u64,
-    digest: OutputDigest,
-    read: bool,
-    keep: Option<&OutputDigests>,
-) -> bool {
+/// Whether the file at `path` is `size` bytes whose digest is `digest`;
+/// `keep` notes the chunks of a digest taken over the whole file.
+fn holds(path: &Path, size: u64, digest: OutputDigest, keep: Option<&OutputDigests>) -> bool {
     let zeroed = match digest.build_id_at().map(usize::try_from) {
         None => 0..0,
         Some(Ok(at)) => at..at.saturating_add(OUTPUT_DIGEST_LEN),
@@ -231,7 +218,7 @@ fn holds(
         return false;
     };
     let whole = zeroed.is_empty();
-    let Some(partials) = partials_of(&file, size, zeroed, read) else {
+    let Some(partials) = partials_of(&file, size, zeroed) else {
         return false;
     };
     if bald_output_digest::digest_finish(&partials, len) != digest.bytes() {
@@ -244,31 +231,22 @@ fn holds(
 }
 
 /// The digest chunks of `file`, which must be `size` bytes, with `zeroed`
-/// read as zeros. Hashed in parallel, in the build ID's chunks, through a
-/// mapping or, with `read`, by reading it: where mtime moves at writeback,
-/// FUSE drops a file's page cache at every open, and faulting a mapping in
-/// page by page from the server took three times as long as reading it.
+/// read as zeros: hashed in parallel, in the build ID's chunks, read through
+/// the descriptor. Reading was never slower than faulting in a mapping: on
+/// ext4, from the page cache, 1.8 against 2.1 ms for 31 MB and 7.7 against
+/// 9.5 ms for 226 MB (median); on a FUSE mount, which drops a file's page
+/// cache at every open and serves a mapping page by page, 26 against 36 ms
+/// and 84-114 against 163-177 ms.
 fn partials_of(
     file: &std::fs::File,
     size: u64,
     zeroed: std::ops::Range<usize>,
-    read: bool,
 ) -> Option<Vec<DigestPartial>> {
     if file.metadata().ok()?.len() != size || zeroed.end as u64 > size {
         return None;
     }
-    if read {
-        let len = usize::try_from(size).ok()?;
-        return bald_output_digest::partials_reading(len, zeroed, |buffer, at| {
-            crate::read_exact_at(file, buffer, at).is_ok()
-        });
-    }
-    if size == 0 {
-        return Some(Vec::new());
-    }
-    // SAFETY: a read-only view of the output, dropped before this returns.
-    // A concurrent truncation is the hazard every reader of a mapped output
-    // accepts.
-    let map = unsafe { memmap2::Mmap::map(file) }.ok()?;
-    (map.len() as u64 == size).then(|| bald_output_digest::partials_zeroing(&map, zeroed))
+    let len = usize::try_from(size).ok()?;
+    bald_output_digest::partials_reading(len, zeroed, |buffer, at| {
+        crate::read_exact_at(file, buffer, at).is_ok()
+    })
 }

@@ -1770,7 +1770,6 @@ dependencies = [
  "bald-input-name",
  "bald-output-digest",
  "libc",
- "memmap2",
 ]
 
 [[package]]

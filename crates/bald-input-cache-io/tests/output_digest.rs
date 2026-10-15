@@ -249,3 +249,44 @@ fn a_patched_digest_rereads_only_the_patched_chunks() {
     assert_eq!(hashed, read_back(&path));
     std::fs::remove_file(&path).unwrap();
 }
+
+/// `matches` reads the output through its descriptor; its answer is the one
+/// the digest of the whole file in memory (as a mapping gives it) gives,
+/// with and without a build ID, across chunk boundaries and edits.
+#[test]
+fn reading_the_output_proves_what_mapping_it_did() {
+    let chunk = bald_output_digest::DIGEST_CHUNK;
+    for len in [0, 1, chunk - 1, chunk, 3 * chunk + 17] {
+        let mut bytes: Vec<u8> = (0..len).map(|i| (i % 247) as u8).collect();
+        let at = len.saturating_sub(OUTPUT_DIGEST_LEN) / 2;
+        let build_id = (len >= OUTPUT_DIGEST_LEN).then_some(at);
+        if let Some(at) = build_id {
+            bytes[at..at + OUTPUT_DIGEST_LEN].fill(0);
+            let id = bald_output_digest::build_id_digest(&bytes);
+            bytes[at..at + OUTPUT_DIGEST_LEN].copy_from_slice(&id);
+        }
+        let path = scratch(&format!("read-{len}"), &bytes);
+        for build_id_at in [None, build_id.map(|at| at as u64)] {
+            let recorded = seal(identity_at(&path, COARSE), &path, build_id_at, None);
+            let mapped = |path: &Path| {
+                let digest = recorded.digest().unwrap();
+                let zeroed = digest
+                    .build_id_at()
+                    .map_or(0..0, |at| at as usize..at as usize + OUTPUT_DIGEST_LEN);
+                let bytes = std::fs::read(path).unwrap();
+                bytes.len() as u64 == recorded.identity().size
+                    && bald_output_digest::digest_zeroing(&bytes, zeroed) == digest.bytes()
+            };
+            assert!(mapped(&path));
+            assert_eq!(matches(recorded, &path, None), mapped(&path));
+            if len > 0 {
+                let mut edited = bytes.clone();
+                edited[len - 1] ^= 1;
+                std::fs::write(&path, &edited).unwrap();
+                assert_eq!(matches(recorded, &path, None), mapped(&path));
+                std::fs::write(&path, &bytes).unwrap();
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+}
