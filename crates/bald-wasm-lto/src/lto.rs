@@ -436,7 +436,6 @@ impl<'a> Lto<'a> {
                     let public = !matches!(flags & 0x3800, 0x800 | 0x1000);
                     let visible = opts.relocatable
                         || opts.export_all
-                        || !opts.gc
                         || resolution.visible.contains(name)
                         || ((opts.export_dynamic || (opts.pic() && kind == 0x300)) && public)
                         || opts.wrap.iter().any(|wrapped| {

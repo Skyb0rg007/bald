@@ -2328,6 +2328,17 @@ helper:
             self.assertIn('__wasm_call_ctors',results[0][1],case)
             self.assertIn('__stack_pointer',results[0][0]+results[0][1],case)
 
+    def test_no_gc_sections_lets_lto_drop_unused_bitcode(self):
+        # Without garbage collection, wasm-ld still lets LTO internalize
+        # and drop bitcode definitions nothing outside the bitcode uses, so
+        # their references to missing symbols are no error.
+        for mode in ['full', 'thin']:
+            obj=self.obj('nogc_lto','int missing(void); int unused(void){return missing();} int result(void){return 1;}','-flto='+mode)
+            for linker in [BINARY,LLD]:
+                out=self.link([obj],'--export=result','--no-gc-sections',linker=linker)
+                self.assertEqual(self.execute(out,'[e.result(),"unused" in e]'),[1,False],(mode,linker))
+                self.assertNotIn('unused',run('obj2yaml',out).stdout,(mode,linker))
+
     def test_shared_memory_tls_synthetics_are_collected(self):
         # As in wasm-ld, garbage collection drops shared memory's
         # __wasm_init_tls, __tls_size and __tls_align unless something uses
