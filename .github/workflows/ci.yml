@@ -117,6 +117,46 @@ jobs:
           QEMU_CPU: max
         run: cargo test --locked -p bald-sha256 --target aarch64-unknown-linux-gnu
 
+  newer-llvm:
+    # bald is built against Ubuntu's LLVM 18, and links bitcode from the
+    # newest LLVM release on apt.llvm.org: ELF through that LLVM's LLVMgold
+    # (GNU-style and as ld.lld), Wasm, PE and Mach-O through its libLTO and
+    # a helper bald builds for it on first use. Skips are failures here.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the build SDK and the newest apt.llvm.org LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang llvm-dev nodejs wine
+          wget -q https://apt.llvm.org/llvm.sh
+          newest="$(sed -n 's/^CURRENT_LLVM_STABLE=//p' llvm.sh)"
+          sudo bash llvm.sh "$newest"
+          sudo apt-get install --no-install-recommends -y \
+            "llvm-$newest-dev" "llvm-$newest-linker-tools" "clang-$newest"
+          echo "BALD_TEST_NEWER_LLVM=/usr/lib/llvm-$newest" >> "$GITHUB_ENV"
+      - name: Toolchain preflight
+        run: |
+          llvm-config-18 --version
+          "$BALD_TEST_NEWER_LLVM/bin/clang" --version
+          "$BALD_TEST_NEWER_LLVM/bin/llvm-config" --version
+          ls "$BALD_TEST_NEWER_LLVM/lib/LLVMgold.so" "$BALD_TEST_NEWER_LLVM/lib/libLTO.so"
+      - name: Newer-LLVM LTO tests
+        env:
+          LLVM_CONFIG: /usr/lib/llvm-18/bin/llvm-config
+          BALD_REQUIRE_NEWER_LLVM: "1"
+          XDG_CACHE_HOME: ${{ runner.temp }}/xdg
+        run: |
+          set -o pipefail
+          cargo test --profile ci-test --locked -p bald \
+            --test elf_shared --test native_lto_adapter \
+            -- newer_llvm --nocapture 2>&1 | tee newer-llvm.log
+          if grep -q "skipping:" newer-llvm.log; then
+            echo "A newer-LLVM test skip-passed" >&2
+            exit 1
+          fi
+
   linux-compat:
     # The hosted image does not promise either musl or 32-bit glibc. Install
     # both explicitly and reject skips in the tests assigned to this lane.
