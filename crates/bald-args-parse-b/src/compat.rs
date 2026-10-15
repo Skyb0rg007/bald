@@ -36,11 +36,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             || s.starts_with("-flto")
             || s.starts_with("-fuse-ld=")
             => {}
-        "--warn-alternate-em"
-        | "--warn-section-align" | "--warn-multiple-gp"
-        | "--ctf-share-types" | "--ctf-variables"
+        "--ctf-share-types" | "--ctf-variables"
         | "--print-map-locals" | "--print-map-discarded"
-        | "-qmagic" | "--support-old-code" | "--traditional-format" => bail!(
+        | "-qmagic" | "--support-old-code" => bail!(
             "{arg} is not implemented: silently accepting it would change output layout or requested diagnostics"
         ),
         "--error-handling-script" => bail!(
@@ -72,7 +70,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             "{arg} is not implemented: MRI is a second script language, \
              and bald speaks ld's"
         ),
-        "--embedded-relocs" | "--task-link" | "-Ur" => bail!(
+        "--embedded-relocs" | "--task-link" => bail!(
             "{arg} is not implemented: an a.out-era feature with no ELF meaning"
         ),
         "--force-group-allocation" => bail!(

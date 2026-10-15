@@ -34,16 +34,30 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {
             state.optimization.opt_level = Some(opt_level(&s[2..])?);
         }
-        "--no-accept-unknown-input-arch" => {}
-        "--accept-unknown-input-arch" => bail!(
-            "--accept-unknown-input-arch is not implemented: Bald validates every input architecture"
-        ),
+        // Leave an input of a machine no backend knows to be linked: bald
+        // still names such an input as unsupported, a known machine other
+        // than the link's as a mismatch, as ld does with the option.
+        "--no-accept-unknown-input-arch" | "--accept-unknown-input-arch" => {}
         "--enable-non-contiguous-regions-warnings" => bail!(
             "--enable-non-contiguous-regions-warnings is not implemented: Bald does not implement non-contiguous MEMORY-region placement"
         ),
-        "--disable-multiple-abs-defs" => bail!(
-            "--disable-multiple-abs-defs is not implemented: it changes duplicate absolute-symbol handling"
-        ),
+        // GNU ld 2.42 links the same ELF objects with and without it: two
+        // equal absolute definitions stay one, unequal ones collide.
+        "--disable-multiple-abs-defs" => {}
+        // GNU ld's warning for each output section an input's alignment
+        // moved: a report on its own layout, which bald does not write.
+        "--warn-section-align" => diagnostics.warn(format_args!(
+            "--warn-section-align is ignored: bald does not report sections moved for alignment"
+        )),
+        // An older output format for tools that cannot read the usual
+        // one: GNU ld then merges no stabs strings and writes no
+        // .eh_frame_hdr. bald writes its usual output.
+        "--traditional-format" => diagnostics.warn(format_args!(
+            "--traditional-format is ignored: bald writes its usual .eh_frame_hdr and merged tables"
+        )),
+        // Warnings that cannot arise on bald's targets: no MIPS or Alpha GP
+        // values, and an input of another machine is an error.
+        "--warn-multiple-gp" | "--warn-alternate-em" => {}
         "--target-help" => {
             return Ok(ParseAction::Print(PrintRequest::TargetHelp));
         }
@@ -188,7 +202,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-t" | "--trace" => state.common.trace = state.common.trace.saturating_add(1),
         // ld64: name the symbol that pulled each archive member in.
         "-why_load" | "-whyload" => state.macho.why_load = true,
-        "-r" | "--relocatable" | "-i" => state.common.relocatable = true,
+        // `-Ur` resolves a.out's constructor lists too; on ELF its default
+        // script differs from `-r`'s only by CONSTRUCTORS, which places
+        // nothing, so GNU ld writes the same object.
+        "-r" | "--relocatable" | "-i" | "-Ur" => state.common.relocatable = true,
         "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
         "--defsym" => push_defsym(state.elf_dynamic, next(arg)?)?,
         "-plugin" => state.elf_link.plugin = Some(next("-plugin")?.to_string()),

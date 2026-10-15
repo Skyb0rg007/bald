@@ -601,7 +601,21 @@ fn emulation_and_unknown_flags() {
         None
     );
     // Output- and diagnostic-changing requests bald lacks are explicit errors.
-    assert!(p(&["--warn-alternate-em", "o.o"]).is_err());
+    assert!(p(&["--support-old-code", "o.o"]).is_err());
+    // Requests that change nothing bald writes are accepted, as GNU ld and
+    // gold take them; -Ur is -r on ELF.
+    for flag in [
+        "--warn-alternate-em",
+        "--warn-multiple-gp",
+        "--warn-section-align",
+        "--traditional-format",
+        "--accept-unknown-input-arch",
+        "--disable-multiple-abs-defs",
+        "--no-mmap-output-file",
+    ] {
+        assert!(p(&[flag, "o.o"]).is_ok(), "{flag}");
+    }
+    assert!(ok(&["-Ur", "o.o"]).common.relocatable);
     assert!(p(&["-X", "-x", "--discard-locals", "--discard-all", "o.o"]).is_ok());
 }
 

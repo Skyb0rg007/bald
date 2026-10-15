@@ -130,8 +130,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // `--mmap-output-file`: bald always writes through a mapping.
         // `--fat-lto-objects`: a fat object's IR is what bald's plugin
         // claims.
+        // `--no-mmap-output-file`: gold's way of writing the same bytes.
         "--ignore-function-address-equality"
         | "--mmap-output-file"
+        | "--no-mmap-output-file"
         | "--fat-lto-objects"
         | "--no-warn-ifunc-textrel" => {}
         "--warn-ifunc-textrel" => {
@@ -146,10 +148,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--rsp-quoting=posix" => {}
         // ---- refused by name, with the reason
-        "--no-mmap-output-file" => bail!(
-            "--no-mmap-output-file is not implemented: bald writes every output \
-                 through a mapping, and the copy path it asks for does not exist"
-        ),
         "--no-fat-lto-objects" => bail!(
             "--no-fat-lto-objects is not implemented: bald's plugin claims a fat \
                  object's IR, and linking its machine code instead would be a \

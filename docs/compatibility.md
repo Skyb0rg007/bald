@@ -1009,7 +1009,7 @@ their own sections below.
 - Every value-taking long option accepts `--name=value`.
 - Every option in GNU ld's, gold's and lld's `--help` is implemented,
   accepted as a no-op description of bald's behavior, or refused by name
-  with a reason (MRI scripts, `--split-by-reloc`, `-Ur`, remaining PE
+  with a reason (MRI scripts, `--split-by-reloc`, remaining PE
   export-renaming modes, options for architectures bald does not target). A
   test (`crates/bald/tests/elf/metadata_diagnostics.rs`) walks all three help
   texts and fails on any unknown flag, covering one- and two-dash spellings
@@ -1051,6 +1051,12 @@ their own sections below.
 - mold spellings `--nopie`, `--no-build-id`, `--dc`, `--dp` work.
   `--warn-once`, `--warn-constructors`, `-nodefaultlibs` and `-z nocombreloc`
   are accepted as no-ops.
+- `-Ur` is `-r`, as GNU ld's ELF output makes it. `--no-mmap-output-file`
+  (gold), `--accept-unknown-input-arch`, `--disable-multiple-abs-defs`
+  (GNU ld 2.42 links ELF objects the same with it), `--warn-multiple-gp` and
+  `--warn-alternate-em` (whose cases cannot arise on bald's targets) are
+  accepted as no-ops; `--warn-section-align` and `--traditional-format` are
+  accepted with a warning that bald ignores them.
 
 ### Process and wrapper options
 
