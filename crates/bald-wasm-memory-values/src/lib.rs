@@ -19,6 +19,7 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
         global_imports,
         imports,
         init_flag,
+        init_tls,
         initial,
         live_globals,
         live_tags,
@@ -74,8 +75,9 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
             }
         }
     }
-    let tls_id = weak_start + weak_functions.len() as u32;
-    let ctors_id = tls_id + u32::from(opts.shared_memory);
+    let tls_start = weak_start + weak_functions.len() as u32;
+    let tls_id = init_tls.then_some(tls_start);
+    let ctors_id = tls_start + u32::from(init_tls);
     let linker_value = |name: &str| match name {
         "__heap_base" => Some(heap_base),
         "__heap_end" => Some(initial.wrapping_mul(opts.page_size) & address_limit),
@@ -130,7 +132,7 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
                 (0, "__wasm_call_ctors") => Some(u64::from(ctors_id)),
                 // image-layout assigns __wasm_apply_data_relocs, whose id
                 // depends on the synthetic functions before it.
-                (0, "__wasm_init_tls") if opts.shared_memory => Some(u64::from(tls_id)),
+                (0, "__wasm_init_tls") => tls_id.map(u64::from),
                 (1, _) if opts.pic() => None,
                 (1, name) => linker_value(name),
                 _ => None,

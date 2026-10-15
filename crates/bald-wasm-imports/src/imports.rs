@@ -36,11 +36,15 @@ pub struct ImportsInputs<'ctx, 'a> {
 }
 pub struct Imports<'a> {
     pub active: Vec<bool>,
+    /// Shared memory's TLS synthetics that garbage collection dropped, as
+    /// wasm-ld's --print-gc-sections names them.
+    pub collected_tls: Vec<&'static str>,
     pub defs: Definitions<'a>,
     pub dynamic_got: BTreeMap<(usize, usize), u32>,
     pub exports: BTreeMap<String, (usize, usize)>,
     pub global_imports: Vec<bald_wasm_object::object::Import<'a>>,
     pub imports: Vec<(bald_wasm_object::object::Import<'a>, u32)>,
+    pub init_tls: bool,
     pub libraries: Vec<bald_wasm_dso::dso::Library>,
     pub live_code: bald_wasm_values::reachable::Reachable,
     pub live_data: bald_wasm_values::reachable::Reachable,
@@ -132,6 +136,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut synthetic_globals = Vec::new();
     let mut synthetic_global_ids = HashMap::new();
     let mut weak_functions = Vec::new();
+    // Whether live code uses __wasm_init_tls.
+    let mut init_tls = false;
     // References that share an import but not its type, reported after
     // signature conflicts, which wasm-ld words as such.
     let mut import_mismatches = Vec::new();
@@ -285,6 +291,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     function_signature_is(&objects, *r, &[if memory64 { 0x7e } else { 0x7f }])?,
                     "invalid __wasm_init_tls signature"
                 );
+                init_tls = true;
             }
             (
                 2,
@@ -757,16 +764,39 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             synthetic_globals[id as usize].1 = startup;
         }
     }
-    if opts.shared_memory {
+    // As in wasm-ld, garbage collection drops shared memory's TLS
+    // synthetics that nothing uses or exports. wasm-ld still keeps
+    // __tls_base for __wasm_init_memory, when there is one, although
+    // --print-gc-sections lists it.
+    let mut collected_tls = Vec::new();
+    if opts.shared_memory && !opts.relocatable {
+        let kept = |name| {
+            !opts.gc || opts.export_all || named(name) || opts.entry.as_deref() == Some(name)
+        };
+        init_tls |= kept("__wasm_init_tls");
+        if !init_tls {
+            collected_tls.push("__wasm_init_tls");
+        }
+        let init_memory = live_data
+            .iter()
+            .any(|(oi, di)| !objects[oi].runtime_data(di))
+            || (symbols.iter()).any(|r| objects[r.0].symbols[r.1].common());
         for (name, mutable) in [
             ("__tls_base", true),
             ("__tls_size", false),
             ("__tls_align", false),
         ] {
-            if !synthetic_global_ids.contains_key(name) {
-                synthetic_global_ids.insert(name.to_owned(), synthetic_globals.len() as u32);
-                synthetic_globals.push((name.to_owned(), mutable));
+            if synthetic_global_ids.contains_key(name) {
+                continue;
             }
+            if !kept(name) {
+                collected_tls.push(name);
+                if !(name == "__tls_base" && init_memory) {
+                    continue;
+                }
+            }
+            synthetic_global_ids.insert(name.to_owned(), synthetic_globals.len() as u32);
+            synthetic_globals.push((name.to_owned(), mutable));
         }
     }
     for (r, index) in synthetic_refs {
@@ -778,11 +808,13 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     timer.phase("wasm-imports");
     Ok(Imports {
         active,
+        collected_tls,
         defs,
         dynamic_got,
         exports,
         global_imports,
         imports,
+        init_tls,
         libraries,
         live_code,
         live_data,

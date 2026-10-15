@@ -2149,6 +2149,45 @@ helper:
                       'removing unused section <internal>:(wb)\n'
                       'removing unused section <internal>:(__stack_pointer)\n',report)
 
+    def test_shared_memory_tls_synthetics_are_collected(self):
+        # As in wasm-ld, garbage collection drops shared memory's
+        # __wasm_init_tls, __tls_size and __tls_align unless something uses
+        # or exports them, and lists them; it lists an unused __tls_base too
+        # but keeps it whenever __wasm_init_memory exists.
+        def obj(name, source, *flags):
+            return self.obj('tls_gc_' + name, source, '-matomics', '-mbulk-memory', *flags)
+        data = obj('data', 'int used = 1; int f(void) { return used; }')
+        empty = obj('empty', 'int f(void) { return 1; }')
+        tls = obj('tls', '_Thread_local int t = 3; int f(void) { return t; }')
+        size = obj('size', 'int f(void) { return __builtin_wasm_tls_size(); }')
+        weak = obj('weak', '__attribute__((weak)) int w(void); int f(void) { return 1; } int dead(void) { return w(); }',
+                   '-ffunction-sections')
+        calls = obj('calls', 'void __wasm_init_tls(void *); _Thread_local int t = 3; '
+                    'void init(void *p) { __wasm_init_tls(p); } int f(void) { return t; }')
+        pic = obj('pic', 'int used = 1; int f(void) { return used; }', '-fPIC')
+        shared = ['--shared-memory', '--max-memory=131072']
+        def names(path):
+            yaml = run('obj2yaml', path).stdout
+            return sorted(re.findall(r'Name:\s+(__wasm_\w+|__tls_\w+)', yaml.split('FunctionNames:')[-1]))
+        for case in [[data], [empty], [tls], [size], [weak], [calls], [calls, '--export=init'],
+                     [data, '--export=__wasm_init_tls'], [empty, '--export=__wasm_init_tls'],
+                     [empty, '--export-if-defined=__tls_align'], [empty, '--export=__tls_base'],
+                     [data, '--import-memory'], [empty, '--export-all'],
+                     [pic, '--experimental-pic', '--shared'], [pic, '--experimental-pic', '--pie', '--import-memory']]:
+            results = []
+            for linker in [BINARY, LLD]:
+                out = self.dir/'tls_gc.wasm'
+                report = run(linker, '--no-entry', '--export=f', '--print-gc-sections', *shared, *case, '-o', out).stdout
+                run(NODE, '-e', 'new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))', out)
+                results.append((report, names(out)))
+            self.assertEqual(results[0], results[1], case)
+        report = run(BINARY, '--no-entry', '--export=f', '--print-gc-sections', *shared, data, '-o', self.dir/'tls_gc.wasm').stdout
+        self.assertTrue(report.endswith('removing unused section <internal>:(__wasm_init_tls)\n'
+                                        'removing unused section <internal>:(__stack_pointer)\n'
+                                        'removing unused section <internal>:(__tls_base)\n'
+                                        'removing unused section <internal>:(__tls_size)\n'
+                                        'removing unused section <internal>:(__tls_align)\n'), report)
+
     def test_start_lib_lazy_native_and_bitcode(self):
         for mode in [None,'full','thin']:
             flags=['-flto='+mode] if mode else []

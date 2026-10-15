@@ -259,7 +259,10 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   passive data segments, once-only startup, retained TLS templates,
   `__wasm_init_tls` and TLS size/alignment/base globals. The runtime allocates
   aligned TLS per worker and calls `__wasm_init_tls` for each instance. As in
-  wasm-ld, `__wasm_init_memory` and `__wasm_init_memory_flag` exist only when
+  wasm-ld, garbage collection drops `__wasm_init_tls`, `__tls_size` and
+  `__tls_align` when nothing uses or exports them, and `__tls_base` too when
+  there is no `__wasm_init_memory` to set it; `--print-gc-sections` lists
+  all four as collected. Also as in wasm-ld, `__wasm_init_memory` and `__wasm_init_memory_flag` exist only when
   there is data, BSS or TLS to initialize. When `__wasm_apply_global_relocs`
   exists too, the start function is `__wasm_start`, which calls it and then
   `__wasm_init_memory`. `--export-all` exports these functions and the flag.

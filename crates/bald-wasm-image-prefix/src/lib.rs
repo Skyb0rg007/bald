@@ -49,7 +49,8 @@ pub struct Prefix<'ctx, 'a> {
     pub functions: &'ctx [(usize, usize)],
     pub type_maps: &'ctx [Vec<u32>],
     pub weak_functions: &'ctx [((usize, usize), u32)],
-    pub tls_type: u32,
+    /// The type of `__wasm_init_tls`, when the module has it.
+    pub tls_type: Option<u32>,
     pub emit_ctors: bool,
     pub void_type: u32,
     pub wrappers: &'ctx [(u32, Vec<u8>)],
@@ -253,7 +254,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     for &(_, ty) in weak_functions {
         uint(&mut p, ty);
     }
-    if opts.shared_memory {
+    if let Some(tls_type) = tls_type {
         uint(&mut p, tls_type);
     }
     if emit_ctors {

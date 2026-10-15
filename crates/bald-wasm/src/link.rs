@@ -284,11 +284,13 @@ fn link_impl<'a>(
     );
     let bald_wasm_imports::imports::Imports {
         active,
+        collected_tls,
         defs,
         dynamic_got,
         exports,
         global_imports,
         imports,
+        init_tls,
         libraries,
         live_code,
         live_data,
@@ -336,6 +338,7 @@ fn link_impl<'a>(
             .map(|&(r, _)| objects[r.0].symbols[r.1].name)
             .collect(),
         |name| synthetic_global_ids.contains_key(name) || defs.contains_key(name),
+        &collected_tls,
     );
     let bald_wasm_memory_types::Memory {
         active,
@@ -383,6 +386,7 @@ fn link_impl<'a>(
         defs,
         global_imports,
         imports,
+        init_tls,
         live_code,
         live_data,
         live_globals,

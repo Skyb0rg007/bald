@@ -59,7 +59,7 @@ pub struct Image<'ctx, 'a> {
     pub timer: &'ctx mut bald_timing::Timer,
     pub tls_alignment: u32,
     pub tls_base: u64,
-    pub tls_id: u32,
+    pub tls_id: Option<u32>,
     pub tls_size: u64,
     pub tls_type: u32,
     pub type_maps: Vec<Vec<u32>>,
@@ -123,6 +123,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         ref synthetic_globals,
         table64,
         ref mut timer,
+        tls_id,
         ref type_maps,
         ref mut values,
         want_ctors,
@@ -353,7 +354,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     let function_count = u32::from(emit_global_relocs) * (1 + u32::from(emit_memory_init))
         + u32::from(emit_data_relocs)
         + functions.len() as u32
-        + u32::from(opts.shared_memory)
+        + u32::from(tls_id.is_some())
         + u32::from(emit_memory_init)
         + weak_functions.len() as u32
         + u32::from(emit_ctors)

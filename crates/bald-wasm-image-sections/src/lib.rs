@@ -23,7 +23,7 @@ pub struct Input<'ctx, 'a> {
     pub want_ctors: bool,
     pub ctors_id: u32,
     pub runtime_exports: BTreeSet<String>,
-    pub tls_id: u32,
+    pub tls_id: Option<u32>,
     pub synthetic_global_ids: &'ctx hashbrown::HashMap<String, u32>,
     pub emit_memory_init: bool,
     pub init_memory_id: u32,
@@ -248,7 +248,10 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     }
     for name in runtime_exports {
         let (kind, index) = if name == "__wasm_init_tls" {
-            (0, tls_id)
+            (
+                0,
+                tls_id.context("__wasm_init_tls is exported but not defined")?,
+            )
         } else if name == "__indirect_function_table" {
             // As in wasm-ld, only a module with a table can export it.
             let Some(table) = tables.indirect else {

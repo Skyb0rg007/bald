@@ -37,7 +37,7 @@ pub struct Finish<'ctx, 'a> {
     pub synthetic_global_ids: hashbrown::HashMap<String, u32>,
     pub tables: bald_wasm_tables::tables::Tables<'a>,
     pub timer: &'ctx mut bald_timing::Timer,
-    pub tls_id: u32,
+    pub tls_id: Option<u32>,
     pub values: bald_wasm_values::values::SymbolValues,
     pub weak_functions: Vec<((usize, usize), u32)>,
     pub weak_start: u32,
@@ -169,7 +169,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     Cow::Borrowed("undefined_stub")
                 });
             }
-            if opts.shared_memory {
+            if let Some(tls_id) = tls_id {
                 names[tls_id as usize] = Some("__wasm_init_tls".into());
             }
             if emit_memory_init {

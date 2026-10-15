@@ -211,7 +211,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         functions: &functions,
         type_maps: &type_maps,
         weak_functions: &weak_functions,
-        tls_type,
+        tls_type: tls_id.map(|_| tls_type),
         emit_ctors,
         void_type,
         wrappers: &wrappers,
@@ -395,7 +395,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         for _ in &weak_functions {
             blob(&mut tail, TRAP_BODY);
         }
-        if opts.shared_memory {
+        if tls_id.is_some() {
             blob(
                 &mut tail,
                 &crate::runtime::init_tls(&segments, &tls, memory64),

@@ -105,10 +105,11 @@ pub fn garbage_collection(
 
 /// After the input sections, wasm-ld lists the functions and globals it
 /// synthesized for a final link and then collected, as `<internal>:(name)`:
-/// `__wasm_call_ctors`, the stub that stands in for each weak undefined
-/// function without PIC, then the non-PIC `__stack_pointer` and, without
-/// shared memory, the `__tls_base` an input refers to. The shared-memory TLS
-/// synthetics are not listed because Bald always provides them.
+/// `__wasm_call_ctors`, shared memory's `__wasm_init_tls`, the stub that
+/// stands in for each weak undefined function without PIC, then the non-PIC
+/// `__stack_pointer`, and shared memory's TLS globals or, without it, the
+/// `__tls_base` an input refers to. `collected_tls` names the shared-memory
+/// ones, in that order.
 pub fn synthetic_garbage_collection<'a>(
     opts: &Options,
     objects: &[Object<'a>],
@@ -116,6 +117,7 @@ pub fn synthetic_garbage_collection<'a>(
     call_ctors: bool,
     stubbed: &std::collections::HashSet<&str>,
     provided: impl Fn(&str) -> bool,
+    collected_tls: &[&'a str],
 ) {
     if !opts.print_gc || !opts.gc || opts.relocatable {
         return;
@@ -130,6 +132,10 @@ pub fn synthetic_garbage_collection<'a>(
     if !call_ctors {
         collected.push("__wasm_call_ctors");
     }
+    let (tls_function, tls_globals) = collected_tls.split_at(usize::from(
+        collected_tls.first() == Some(&"__wasm_init_tls"),
+    ));
+    collected.extend(tls_function);
     if !opts.pic() {
         let weak = undefined().filter(|s| s.kind == 0 && s.weak() && !stubbed.contains(s.name));
         for s in weak {
@@ -141,6 +147,7 @@ pub fn synthetic_garbage_collection<'a>(
             collected.push("__stack_pointer");
         }
     }
+    collected.extend(tls_globals);
     if !opts.shared_memory
         && !provided("__tls_base")
         && undefined().any(|s| s.kind == 2 && s.name == "__tls_base")
