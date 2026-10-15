@@ -694,9 +694,6 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
             }
         }
     }
-    if noname && ordinal.is_none() {
-        bail!("{source}: a NONAME export requires an explicit ordinal");
-    }
     Ok(ExportRequest {
         name: String::from_utf8_lossy(name).into_owned(),
         target: String::from_utf8_lossy(target).into_owned(),

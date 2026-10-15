@@ -368,7 +368,7 @@ fn export_spec(
         *at += 1;
     }
     let ordinal = ordinal.filter(|&ordinal| ordinal != 0);
-    if attributes.contains(&"NONAME") && ordinal.is_none() {
+    if !gnu && attributes.contains(&"NONAME") && ordinal.is_none() {
         bail!("{source}:{line}: a NONAME export requires an explicit ordinal");
     }
     if let Some(ordinal) = ordinal {

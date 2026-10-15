@@ -1555,7 +1555,9 @@ ones, from COFF objects, import libraries and static archives.
   symbols, and `--output-def` lists them without a `LIBRARY` line.
 - `--output-def` and `--out-implib` write a definition file and a
   short-import library. `/EXPORT:public=target,@ordinal` keeps sparse
-  ordinals; `NONAME` exports bind by ordinal; `DATA`/`PRIVATE` carry into the
+  ordinals; `NONAME` exports bind by ordinal (one without an ordinal is
+  refused under lld-link, as lld-link does, and numbered like any other
+  in GNU-style links, as GNU ld does); `DATA`/`PRIVATE` carry into the
   side outputs. Exports without an ordinal are numbered in name order after
   the highest explicit one, as lld-link does, or in GNU-style links from
   the table's base, as GNU ld does: 1, or the lower of the lowest explicit

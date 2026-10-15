@@ -265,12 +265,6 @@ fn invalid_export_requests_are_diagnosed() {
             "both request ordinal 3",
         ),
         (
-            "noname",
-            "#pragma comment(linker, \"/export:a,NONAME\")\n\
-             int a(void){return 1;}\n",
-            "NONAME export requires an explicit ordinal",
-        ),
-        (
             "zero",
             "#pragma comment(linker, \"/export:a,@0\")\n\
              int a(void){return 1;}\n",
@@ -287,6 +281,16 @@ fn invalid_export_requests_are_diagnosed() {
         let stderr = run_err(bald_dll(&t.path(&format!("bad_export_{tag}.dll"))).arg(&object));
         assert!(stderr.contains(expected), "{tag}: {stderr}");
     }
+    // lld-link refuses NONAME without an ordinal; GNU ld numbers it.
+    let object = t.cc(
+        "bad_export_noname.c",
+        "#pragma comment(linker, \"/export:a,NONAME\")\nint a(void){return 1;}\n",
+    );
+    let stderr = run_err(bald_lld_dll(&t, &t.path("bad_export_noname.dll")).arg(&object));
+    assert!(
+        stderr.contains("NONAME export requires an explicit ordinal"),
+        "{stderr}"
+    );
 }
 
 /// An EAT entry that points at a string inside the export directory is a PE
@@ -1814,6 +1818,8 @@ fn module_definition_ordinals_are_read_as_the_reference_reads_them() {
         ("EXPORTS\n f1 @3, NONAME\n", true, Some(&["@3"])),
         ("EXPORTS\n f1 @3,\n", true, Some(&["f1@3"])),
         ("EXPORTS\n f1 , @3\n", true, None),
+        ("EXPORTS\n f1 noname\n f2\n", true, Some(&["@1", "f2@2"])),
+        ("EXPORTS\n f1 NONAME\n", false, None),
     ]
     .into_iter()
     .enumerate()

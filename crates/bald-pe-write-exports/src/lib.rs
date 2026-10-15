@@ -45,6 +45,15 @@ pub fn collect(
     i386: bool,
 ) -> Result<Vec<ExportRequest>> {
     let mut requests = collect_exports(objects, opts.requests)?;
+    // GNU ld numbers a NONAME export without an ordinal; lld-link refuses it.
+    if opts.stdcall.msvc
+        && let Some(request) = requests.iter().find(|r| r.noname && r.ordinal.is_none())
+    {
+        bail!(
+            "export `{}`: a NONAME export requires an explicit ordinal",
+            request.name
+        );
+    }
     if i386 {
         // Directives come first. lld-link takes MSVC's as symbols and
         // exports their undecorated names; the rest name C symbols.
