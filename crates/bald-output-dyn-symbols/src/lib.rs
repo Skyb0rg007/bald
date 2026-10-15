@@ -207,12 +207,20 @@ pub fn write_symbols<'link>(
                 let sym = obj.symbols.get(r.sym.index()).internal_context(
                     "internal error: dynamic symbol references missing input symbol",
                 )?;
+                // The size shrinks with the bytes relaxation deleted inside
+                // the symbol, as in `.symtab` (GNU ld shrinks both).
+                let mut size = sym.st_size;
                 let shndx = if sym.is_abs() {
                     SHN_ABS
                 } else {
                     let section = obj.sym_real_section(r.sym.index()).internal_context(
                         "internal error: dynamic symbol definition has no input section",
                     )?;
+                    size = layout.deletions.remap_size(
+                        InputSectionId::new(r.file, section),
+                        sym.st_value,
+                        sym.st_size,
+                    );
                     let p = layout
                         .placements
                         .get(file_index)
@@ -258,7 +266,7 @@ pub fn write_symbols<'link>(
                 {
                     info = (info & 0xf0) | STT_FUNC;
                 }
-                (info, shndx, sym.st_size, value)
+                (info, shndx, size, value)
             }
             Definition::Common { size, .. } => (
                 (STB_GLOBAL << 4) | STT_OBJECT,

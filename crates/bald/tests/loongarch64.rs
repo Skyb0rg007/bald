@@ -544,6 +544,41 @@ unsigned ifn(unsigned x) __attribute__((ifunc("res")));
     la.check(&exe, "ifn=21");
 }
 
+/// A relaxed export's `.dynsym` size shrinks with the bytes relaxation
+/// deleted inside it, as its `.symtab` size does and as GNU ld gives both.
+#[test]
+fn a_relaxed_exports_dynamic_symbol_size_shrinks() {
+    if !tools() {
+        return;
+    }
+    let la = La::new();
+    let lib = la.write(
+        "relaxsize.c",
+        "extern int ext(int);\n\
+         static int __attribute__((noinline)) h(int x){return x*7;}\n\
+         int glob(int x){ return h(x)+h(x+1)+ext(x+2); }\n\
+         int g2(int x){ static int v; v += x; return v + glob(x); }\n",
+    );
+    let size = |so: &Path, table: &str| -> u64 {
+        let syms = readelf(&[table, "-W"], so);
+        syms.lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>())
+            .find(|fields| fields.len() == 8 && fields[7] == "g2")
+            .unwrap_or_else(|| panic!("no g2 in {table}:\n{syms}"))[2]
+            .parse()
+            .unwrap()
+    };
+    let flags = ["-shared", "-fPIC", "-O2", "-nostdlib"];
+    let ours = la.gcc("bald", "librelaxsize.so", &flags, &[&lib]);
+    let theirs = la.gcc("gnu", "librelaxsize-gnu.so", &flags, &[&lib]);
+    let gnu = size(&theirs, "--dyn-syms");
+    assert_eq!(size(&ours, "--dyn-syms"), gnu, ".dynsym against GNU ld");
+    assert_eq!(size(&ours, "-s"), gnu, ".symtab against GNU ld");
+    let object = la.path("relaxsize.o");
+    la.object(&lib, &object, &["-fPIC", "-O2"]);
+    assert!(gnu < size(&object, "-s"), "nothing relaxed in g2");
+}
+
 /// Forced unwinding (`pthread_exit`) runs cleanups in a library's frames and
 /// the executable's: `.eh_frame` rebuilt with LoongArch's ADD/SUB label
 /// differences, `.gcc_except_table` with its ULEB128 ones, and the
