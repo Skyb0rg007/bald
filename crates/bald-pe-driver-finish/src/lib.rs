@@ -110,6 +110,16 @@ pub fn finish<'link>(
         }
     }
     lld_options::discard_sections(&mut objects, &pe_args.discard_sections);
+    if !pe_args.lld_link {
+        for object in &mut objects {
+            let machine = object.header.machine;
+            for section in &mut object.sections {
+                let ch = section.characteristics;
+                section.characteristics =
+                    bald_coff_types::gnu_default_alignment(ch, machine).unwrap_or(ch);
+            }
+        }
+    }
     // Target machine comes from the objects (x86-64 or ARM64).
     let machine = objects
         .iter()

@@ -62,6 +62,16 @@ pub fn align_of_characteristics(ch: u32) -> u64 {
     }
 }
 
+/// GNU ld's (BFD's) default for a section without an alignment nibble is
+/// the target's COFF_DEFAULT_SECTION_ALIGNMENT_POWER: 4 bytes for i386,
+/// where LLVM gives 16. The characteristics of an i386 input section
+/// spelled with that default, or `None` where nothing changes.
+pub fn gnu_default_alignment(ch: u32, machine: u16) -> Option<u32> {
+    const IMAGE_SCN_ALIGN_4BYTES: u32 = 0x0030_0000;
+    (machine == IMAGE_FILE_MACHINE_I386 && ch & (IMAGE_SCN_ALIGN_MASK | IMAGE_SCN_TYPE_NO_PAD) == 0)
+        .then_some(ch | IMAGE_SCN_ALIGN_4BYTES)
+}
+
 /// Whether a symbol's type is a function's (base type NULL, complex type
 /// FUNCTION: 0x20), as LLVM's isFunctionDefinition() tests it.
 pub fn is_function_type(sym_type: u16) -> bool {

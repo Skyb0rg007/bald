@@ -307,3 +307,72 @@ fn sections_without_an_alignment_take_the_coff_default() {
     assert_eq!(address("aligned") % 16, 0, "{text}");
     assert_eq!(address("packed"), address("aligned") + 8, "{text}");
 }
+
+/// GNU ld gives an input section without an alignment BFD's target
+/// default instead: 4 bytes for i386 PE, 16 for x86-64. GNU-style links
+/// place such a section where i686- or x86_64-w64-mingw32-ld does.
+#[test]
+fn gnu_style_sections_without_an_alignment_take_bfds_default() {
+    let t = P::new();
+    for (arch, emulation) in [("i686", "i386pe"), ("x86_64", "i386pep")] {
+        let [as_, ld, nm] = ["as", "ld", "nm"].map(|tool| format!("{arch}-w64-mingw32-{tool}"));
+        if !has(&as_) || !has(&ld) {
+            eprintln!("skipping: {arch} mingw binutils unavailable");
+            continue;
+        }
+        let source = t.path(&format!("gnu_align_{arch}.s"));
+        fs::write(
+            &source,
+            ".section .rdata$a,\"dr\"\n.byte 1\n\
+             .section .rdata$b,\"dr\"\n.globl blob\nblob: .long 0x11223344\n\
+             .text\n.globl mainCRTStartup, _mainCRTStartup\n\
+             mainCRTStartup:\n_mainCRTStartup:\nret\n",
+        )
+        .unwrap();
+        let object = t.path(&format!("gnu_align_{arch}.o"));
+        assert_ok(
+            &Command::new(&as_)
+                .arg("-o")
+                .arg(&object)
+                .arg(&source)
+                .output()
+                .unwrap(),
+        );
+        let mut bytes = fs::read(&object).unwrap();
+        for (index, (name, ..)) in coff_sections(&bytes).into_iter().enumerate() {
+            if name.starts_with(".rdata") {
+                let at = 20 + 40 * index + 36;
+                let flags = read_u32(&bytes, at) & !0x00f0_0000;
+                bytes[at..at + 4].copy_from_slice(&flags.to_le_bytes());
+            }
+        }
+        fs::write(&object, bytes).unwrap();
+        let blob = |image: &Path| {
+            let symbols = Command::new(&nm).arg(image).output().unwrap();
+            String::from_utf8_lossy(&symbols.stdout)
+                .lines()
+                .find(|line| line.ends_with(" blob"))
+                .map(str::to_owned)
+                .unwrap_or_else(|| panic!("no blob in {}", image.display()))
+        };
+        let gnu = t.path(&format!("gnu_align_{arch}_ld.exe"));
+        assert_ok(
+            &Command::new(&ld)
+                .arg("-o")
+                .arg(&gnu)
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        let ours = t.path(&format!("gnu_align_{arch}_bald.exe"));
+        assert_ok(
+            &Command::new(bald_test_support_base::bald_executable())
+                .args(["--no-fork", "-m", emulation, "-o"])
+                .arg(&ours)
+                .arg(&object)
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(blob(&ours), blob(&gnu), "{arch}");
+    }
+}
