@@ -2551,6 +2551,15 @@ helper:
                 run(linker, *flag, '--export=value', a, '-o', out)
                 self.assertEqual(self.execute(out, 'Object.keys(e).sort()'), ['memory', 'value'], (linker, flag))
 
+    def test_missing_entry_is_reported_before_missing_exports(self):
+        # wasm-ld stops at a missing entry before it checks the exports.
+        a = self.obj('entry_missing', 'int value(void) { return 42; }')
+        for linker in [BINARY, LLD]:
+            failed = run(linker, '--entry=foo', '--export=bar', a, '-o', self.dir/'missing.wasm', ok=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn('entry symbol not defined (pass --no-entry to suppress): foo', failed.stderr)
+            self.assertNotIn('bar', failed.stderr, linker)
+
     def test_allow_multiple_definitions(self):
         a = self.obj('first', 'int value=12; int result(void){return value;}')
         b = self.obj('second', 'int value=42; int result(void){return value+1;}')

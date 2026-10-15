@@ -284,6 +284,17 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     // A --wrap'ed name looks up its wrapper, which wasm-ld does not find
     // when no input defines it.
     let defined = |(object, symbol): Ref| !objects[object].symbols[symbol].undefined();
+    // wasm-ld stops at a missing entry before it checks the exports.
+    if let Some(entry) = opts
+        .entry
+        .as_deref()
+        .filter(|entry| roots.iter().any(|n| n == entry))
+    {
+        ensure!(
+            synthesized(entry) || defs.get(entry).is_some_and(|&r| defined(r)),
+            "entry symbol not defined (pass --no-entry to suppress): {entry}"
+        );
+    }
     for name in roots {
         if synthesized(&name) {
             continue;
