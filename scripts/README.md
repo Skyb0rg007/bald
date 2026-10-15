@@ -108,11 +108,13 @@ which are undone).
 
 `coarse-time-mount.py SOURCE MOUNTPOINT` mounts a directory through FUSE,
 without root, with every timestamp rounded down to a whole second (`--tick
-2` for FAT's even seconds), so the relink cache's handling of coarse
-filesystems can be exercised on any Linux host; it exits 77 where FUSE is
-unavailable. Point `TMPDIR` into the mount to run `fuzz-incremental.py` or
+2` for FAT's even seconds, `--tick 0` to pass nanosecond times through),
+so the relink cache's handling of coarse and network-like filesystems can be
+exercised on any Linux host; it exits 77 where FUSE is unavailable.
+`--readdir-delay S` slows directory listings, which holds a forked link's
+teardown open after it releases the build. Point `TMPDIR` into the mount to run `fuzz-incremental.py` or
 `soak-incremental.py` there; `elf_fast_relink_safety` mounts one itself
-for its coarse-timestamp test and skips without FUSE.
+for its coarse-timestamp and forked-teardown tests and skips without FUSE.
 
 ## PGO profiles
 

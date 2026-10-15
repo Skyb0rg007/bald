@@ -6,7 +6,7 @@ use bald_input_cache_fingerprint::{PatchBlobInputs, PatchBlobPlan, decode_patch_
 use bald_input_cache_format::{
     CacheEntryRecord, CacheHeader, CacheOutputIdentity, Key, MergeScanSec, OUTPUT_DIGEST_LEN,
 };
-use bald_input_cache_io::output_digest::seal;
+use bald_input_cache_io::output_digest::{confirm, seal, take};
 use bald_input_cache_io::{
     mtime_moves_at_writeback, open_loaded_cache, stat_path, touch_modified, write_at,
 };
@@ -14,8 +14,9 @@ use bald_input_cache_notes::{CacheNoteRecord, cache_notes_encoded_len, encode_ca
 use bald_input_cache_state::{
     CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
     append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
-    incremental_enabled, mark_cache_stale, null_allowed, push_record, record_settled_output,
-    recorded_build_id, set_recent_fast_relink_best_effort, set_record_gcpre, settled_output,
+    incremental_enabled, mark_cache_stale, null_allowed, push_record, record_released_digest,
+    record_settled_output, recorded_build_id, released_digest, set_recent_fast_relink_best_effort,
+    set_record_gcpre, settled_output,
 };
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_cache, probe_hash};
 use bald_input_name::{NoteTime, note_time};
@@ -64,9 +65,10 @@ fn cache_range_mut(data: &mut [u8], offset: usize, len: usize) -> std::io::Resul
 /// still waits on the link. Once released, the build may rewrite the output
 /// in place (patchelf, strip): teardown must then record the output this
 /// link wrote, which the next link will see has changed, not the rewrite.
-/// Filesystems whose mtime moves at writeback settle in teardown instead,
-/// after the sync they need there.
-pub fn settle_output_before_release(cache: CacheCommit<'_>) {
+/// Filesystems whose mtime moves at writeback settle in teardown, after the
+/// sync they need; if `releasing` frees the build first, teardown holds the
+/// output to the digest taken here (see `output_digest::confirm`).
+pub fn settle_output_before_release(cache: CacheCommit<'_>, releasing: bool) {
     if fast_relink_committed(cache.read()) {
         return;
     }
@@ -76,35 +78,40 @@ pub fn settle_output_before_release(cache: CacheCommit<'_>) {
     let Ok(file) = std::fs::File::open(out) else {
         return;
     };
-    if mtime_moves_at_writeback(&file) || touch_modified(out).is_err() {
-        return;
-    }
-    if let Some((md, identity)) = stat_path(out)
+    if mtime_moves_at_writeback(&file) {
+        if releasing {
+            record_released_digest(cache, take(&file, build_id_at(cache)));
+        }
+    } else if touch_modified(out).is_ok()
+        && let Some((md, identity)) = stat_path(out)
         && md.is_file()
     {
-        record_settled_output(
-            cache,
-            sealed(cache, out, CacheOutputIdentity::of(&md, identity)),
-        );
+        let identity = sealed(cache, out, CacheOutputIdentity::of(&md, identity));
+        record_settled_output(cache, identity);
     }
 }
 
 /// `identity` with the digest a coarse filesystem's times need (see
 /// `output_digest::seal`): this link's content-hash build ID, if it wrote
 /// one of the digest's length, or else a hash of the output. Taken where the
-/// identity is settled, before a build released by then could rewrite it.
+/// identity settles, or the digest taken at an earlier release if it holds.
 fn sealed(
     cache: CacheCommit<'_>,
     out: &Path,
     identity: CacheOutputIdentity,
 ) -> CacheOutputIdentity {
-    if !identity.coarse() {
-        return identity;
+    match released_digest(cache.read()) {
+        Some(released) => confirm(identity, out, released),
+        None if identity.coarse() => seal(identity, out, build_id_at(cache)),
+        None => identity,
     }
-    let build_id_at = recorded_build_id(cache.read())
+}
+
+/// Where this link wrote a content-hash build ID of the digest's length.
+fn build_id_at(cache: CacheCommit<'_>) -> Option<u64> {
+    recorded_build_id(cache.read())
         .filter(|id| id.wire_kind() == 1 && id.descriptor_len() as usize == OUTPUT_DIGEST_LEN)
-        .map(|id| id.descriptor_offset());
-    seal(identity, out, build_id_at)
+        .map(|id| id.descriptor_offset())
 }
 
 /// Make the output's mtime final BEFORE recording its stat. Where the

@@ -699,3 +699,72 @@ fn output_edits_within_a_coarse_timestamp_tick_relink() {
     );
     link(&t, "null");
 }
+
+/// Where an output's identity settles only in teardown (FUSE, NFS), a forked
+/// link releases the build before recording it, and the build may rewrite
+/// it in that window (`bald ... && patchelf ...`). The cache must not take
+/// the rewrite for this link's output, with fine or coarse times and with
+/// or without a build ID; a forked patch link commits before its release.
+/// The mount holds teardown open half a second. Skipped without FUSE.
+#[test]
+fn output_edits_before_a_forked_teardown_relink() {
+    if !x86_64_host() {
+        return;
+    }
+    for tick in ["0", "1"] {
+        let options = ["--tick", tick, "--readdir-delay", "0.5"];
+        let Some(mount) = CoarseMount::with_options(&options) else {
+            return;
+        };
+        for build_id in [None, Some("--build-id")] {
+            let case = format!("tick {tick}, {build_id:?}");
+            let mut t = TestDir {
+                dir: tempfile::tempdir_in(mount.path()).unwrap(),
+                objects: Vec::new(),
+            };
+            t.compile("a.s", FAST_A_ASM, &[]);
+            t.compile("start.s", FAST_START_ASM, &[]);
+            let args = |extra: &[&'static str]| -> Vec<&str> {
+                extra.iter().copied().chain(build_id).collect()
+            };
+            // A forked link, the output it released, and that output edited
+            // in place at its size before teardown records it.
+            let forked_then_edited = |t: &TestDir| {
+                let (exe, out) = t.link(&args(&[]));
+                assert!(out.status.success(), "{case}");
+                let linked = std::fs::read(&exe).unwrap();
+                let last = linked.len() - 1;
+                let file = std::fs::File::options().write(true).open(&exe).unwrap();
+                std::os::unix::fs::FileExt::write_all_at(&file, &[linked[last] ^ 1], last as u64)
+                    .unwrap();
+                linked
+            };
+            let relink = |t: &TestDir, want: &str| {
+                // Past the forked link's teardown.
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                let (exe, out) = t.link(&args(&["--no-fork", "--stats"]));
+                assert_eq!(relink_verdict(&out), want, "{case}");
+                std::fs::read(exe).unwrap()
+            };
+            // Untouched, the output a forked link released still null-links.
+            let (exe, out) = t.link(&args(&[]));
+            assert!(out.status.success(), "{case}");
+            let linked = std::fs::read(&exe).unwrap();
+            assert!(relink(&t, "null") == linked, "{case}");
+            std::fs::remove_file(&exe).unwrap();
+            let linked = forked_then_edited(&t);
+            assert!(
+                relink(&t, "full") == linked,
+                "kept the edited output: {case}"
+            );
+            relink(&t, "null");
+            edit_value(&t, 0x2a, 0x2b);
+            let patched = forked_then_edited(&t);
+            assert!(
+                relink(&t, "full") == patched,
+                "kept an edit after a forked patch link: {case}"
+            );
+            edit_value(&t, 0x2b, 0x2a);
+        }
+    }
+}

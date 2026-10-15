@@ -184,6 +184,17 @@ impl CacheOutputIdentity {
         Self { digest, ..self }
     }
 
+    /// An identity no file has (no size reaches `u64::MAX`), for an output
+    /// the cache must not vouch for: every proof's identity check misses,
+    /// while the input tables recorded with it stay usable.
+    pub fn disowned(self) -> Self {
+        Self {
+            size: u64::MAX,
+            digest: None,
+            ..self
+        }
+    }
+
     /// The output at `metadata` (see `bald_input_cache_io::stat_path`).
     pub fn of(metadata: &std::fs::Metadata, identity: MetadataIdentity) -> Self {
         Self::new(identity, bald_input_name::change_time_ns(metadata))

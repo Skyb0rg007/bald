@@ -1,6 +1,8 @@
 use bald_cache_gc_codec::GcPreParts;
 use bald_env::CacheMode;
-use bald_input_cache_format::{CacheHeader, CacheOutputIdentity, Loaded, MergeScanSec, load};
+use bald_input_cache_format::{
+    CacheHeader, CacheOutputIdentity, Loaded, MergeScanSec, OutputDigest, load,
+};
 use bald_input_cache_io::{open_loaded_cache, write_at};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, SymbolSlot};
 use bald_input_name::NameHashKeys;
@@ -254,6 +256,23 @@ pub fn settled_output(cache: CacheRead<'_>) -> Option<CacheOutputIdentity> {
         .and_then(|session| session.status.settled_output.get().copied())
 }
 
+/// Note the output's digest as the build system was released, where its
+/// identity settles only in teardown: None if it could not be taken.
+pub fn record_released_digest(cache: CacheCommit<'_>, digest: Option<OutputDigest>) {
+    if let Some(session) = cache.0 {
+        let _ = session.status.released_digest.set(digest);
+    }
+}
+
+/// The digest `record_released_digest` noted, if the build was released
+/// before the output's identity settled: teardown records it only if the
+/// output still matches.
+pub fn released_digest(cache: CacheRead<'_>) -> Option<Option<OutputDigest>> {
+    cache
+        .0
+        .and_then(|session| session.status.released_digest.get().copied())
+}
+
 /// The build ID the write phase recorded, before recording finishes.
 pub fn recorded_build_id(cache: CacheRead<'_>) -> Option<BuildIdRecord> {
     cache
@@ -271,6 +290,7 @@ struct CacheStatus {
     stale: AtomicBool,
     /// The output's identity, recorded before the build system was released.
     settled_output: std::sync::OnceLock<CacheOutputIdentity>,
+    released_digest: std::sync::OnceLock<Option<OutputDigest>>,
 }
 
 /// Output facts published by independent write tasks. They share one small
@@ -394,6 +414,7 @@ impl<'link> CacheSession<'link> {
                 fast_relink_committed: AtomicBool::new(false),
                 stale: AtomicBool::new(false),
                 settled_output: std::sync::OnceLock::new(),
+                released_digest: std::sync::OnceLock::new(),
             },
         }
     }

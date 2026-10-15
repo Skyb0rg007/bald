@@ -17,6 +17,13 @@ impl CoarseMount {
     /// Mount one, or None (and say why) where FUSE, `uv` or the script's
     /// dependency are unavailable.
     pub fn new() -> Option<Self> {
+        Self::with_options(&[])
+    }
+
+    /// Mount one with the script's `options`: `--tick 0` reports nanosecond
+    /// times, a plain FUSE mount; `--readdir-delay S` holds a forked link's
+    /// teardown open after it releases the build.
+    pub fn with_options(options: &[&str]) -> Option<Self> {
         if !cfg!(target_os = "linux") || !Path::new("/dev/fuse").exists() {
             eprintln!("skipping: no FUSE device");
             return None;
@@ -40,6 +47,7 @@ impl CoarseMount {
             ])
             .arg(script)
             .args([&source, &mountpoint])
+            .args(options)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
