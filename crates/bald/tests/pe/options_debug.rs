@@ -1502,6 +1502,61 @@ fn gnu_build_id_guid_after_a_new_import_matches_a_fresh_link() {
     assert_eq!(guid(&t.path("q.exe")), guid(&t.path("fresh.exe")));
 }
 
+/// A patch that pulls in archive members for an image whose build-ID GUID
+/// hashes the objects links in full: the hash mixes them in a full link's
+/// order, where the new members need not come last. The image's GUID stays
+/// a fresh link's.
+#[test]
+fn build_id_guid_after_pulling_members_matches_a_fresh_link() {
+    if !tools() || !has("llvm-lib") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let guid = |image: &Path| {
+        let text = readobj(&["--coff-debug-directory"], image);
+        let line = text.lines().find(|line| line.contains("PDBGUID"));
+        line.expect("a CodeView record").trim().to_owned()
+    };
+    let cc = |name: &str, src: &str| t.cc_flags("x86_64-pc-windows-msvc", name, src, &[]);
+    let main = cc(
+        "m.c",
+        "int f(int);int g(int);int start(void){return f(1)+g(2);}",
+    );
+    let caller = cc("c.c", "int mb(int);int g(int x){return mb(x)+1;}");
+    let members = [
+        cc("mc.c", "int mc(int x){return x*9;}"),
+        cc("ma.c", "int ma(int x){return x*5;}"),
+        cc("mb.c", "int mb(int x){return x*7;}"),
+    ];
+    // llvm-lib's index lists names sorted, so a patch meets ma before mc.
+    let lib = t.path("lib.lib");
+    output_ok(
+        Command::new("llvm-lib")
+            .arg(format!("/out:{}", lib.display()))
+            .args(&members),
+        "llvm-lib",
+    );
+    let a = |src: &str| cc("a.c", src);
+    let link = |out: &str, incremental: bool, a: &Path| {
+        let mut command = Command::new(bald_test_support_base::bald_executable());
+        command
+            .args(["--no-fork", "--stats", "/build-id", "/entry:start"])
+            .args(["/subsystem:console", "/nodefaultlib"])
+            .arg(format!("/out:{}", t.path(out).display()))
+            .args([&main, a, &caller, &lib]);
+        if incremental {
+            command.arg("/incremental").env_remove("BALD_CACHE");
+        }
+        link_log(&mut command)
+    };
+    link("q.exe", true, &a("int f(int x){return x+3;}"));
+    let a = a("int ma(int);int mc(int);int f(int x){return ma(x)+mc(x)+3;}");
+    let log = link("q.exe", true, &a);
+    link("fresh.exe", false, &a);
+    assert_eq!(guid(&t.path("q.exe")), guid(&t.path("fresh.exe")), "{log}");
+}
+
 /// GNU ld's `-x` leaves the inputs' local symbols out of the COFF symbol
 /// table, `--retain-symbols-file` lists only the names it holds, and `-N`
 /// makes `.text` writable.

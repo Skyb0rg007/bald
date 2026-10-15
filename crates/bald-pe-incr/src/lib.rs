@@ -90,6 +90,7 @@ pub fn patch<D: AsRef<[u8]>>(
     // needs them; they outlive the objects that borrow them.
     let mut maps: Vec<Option<memmap2::Mmap>> = Vec::new();
     let mut state = State::decode(encoded).ok_or("the re-placing state is unreadable")?;
+    let known = state.objects.len();
     // The relink cache proves the output is the last link's; the state may
     // be older, if a link failed to replace it.
     let chunks = image::chunk_hashes(output);
@@ -278,6 +279,14 @@ pub fn patch<D: AsRef<[u8]>>(
             detail.pinned.push(pin.clone());
             state.moved.insert(key, pin);
         }
+    }
+    // A hashed CodeView GUID mixes the objects' digests in a full link's
+    // order, where a new codegen unit or member need not come last.
+    if pdb.is_none() && state.guid_imports.is_some() && state.objects.len() > known {
+        return Err(Miss {
+            reason: "a new object changes the build ID a full link hashes".into(),
+            cold,
+        });
     }
     let tables = Tables {
         headers: &headers,
