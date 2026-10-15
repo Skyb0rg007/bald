@@ -1707,6 +1707,32 @@ ones, from COFF objects, import libraries and static archives.
   own names, and their import members say `bar` with a name type where one
   gives it: GNU ld 2.42 reads no IMPORT_NAME_EXPORTAS member (lld-link,
   ld.lld, link.exe and bald do).
+- A `.def` file's `foo == bar` differs by driver. Under lld-link it sets
+  only the import library's name, as in lld-link 23: the table still lists
+  `foo`, and the member named for `foo` imports `bar` by a name type where
+  one gives it (on i386 UNDECORATE, then NOPREFIX, then NAME), else is a
+  pair of weak aliases (`foo` and `__imp_foo`, just `__imp_foo` for DATA)
+  of the member that imports `bar`, else imports `bar` by an
+  IMPORT_NAME_EXPORTAS string. `==` may come anywhere among the attributes,
+  takes the next token and the last one counts; `EXPORTAS` overrides it.
+  (Bald passes it on as `/EXPORT:foo,==bar`, which its command line, unlike
+  lld-link's, also takes; `.drectve` refuses it.)
+  GNU-style links follow GNU ld, where the table lists `bar` instead (even
+  beside an export of `bar` itself, which GNU ld lists twice) and the import
+  library imports `bar` under `foo`'s symbols; `== bar` must follow the
+  ordinal, attributes and commas and ends the export. lld's MinGW driver
+  (`ld.lld -m i386pep`) keeps lld-link's meaning instead. GNU ld numbers
+  the exports in the order of their own names, or of the listed names once
+  `--kill-at` has renamed one, as bald does; it writes its name table in
+  the same order, which leaves it unsorted when a `== bar` sorts elsewhere,
+  where bald sorts it by the listed names as the loader's binary search
+  needs. `--kill-at` takes the `@N` off `foo`, not `bar`, and
+  `--add-stdcall-alias`'s plain alias lists its own name, as in GNU ld.
+  Bald's import members say `bar` with a name type where one gives it; the
+  others are IMPORT_NAME_EXPORTAS members, which lld-link, ld.lld, link.exe
+  and bald read but GNU ld 2.42 does not (GNU ld's own import libraries
+  use long-format members). `--output-def` lists such an export by its own
+  name, as GNU ld does.
 - Module-definition `SECTIONS`/`SEGMENTS` apply `READ`, `WRITE`, `EXECUTE`
   and `SHARED` like `/SECTION`.
 

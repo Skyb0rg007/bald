@@ -77,8 +77,8 @@ pub fn plan(exports: &[Entry], dll_name: &str) -> bald_error::Result<Edata> {
 }
 
 /// [`plan`], letting the name table list a name more than once when
-/// `duplicate_names`, as GNU-style links, which merge exports by their own
-/// names, may.
+/// `duplicate_names`, as GNU ld lists a `.def` file's `name == other`
+/// beside an export of `other`.
 pub fn plan_with(
     exports: &[Entry],
     dll_name: &str,

@@ -115,8 +115,8 @@ pub fn plan(
             forwarder: request.forwarder.then(|| request.target.clone()),
         })
         .collect::<Vec<_>>();
-    // GNU-style links merge exports by their own names, so two may list
-    // one name; lld-link merges them by the name the table lists.
+    // GNU ld lists a `.def` file's `name == other` beside an export of
+    // `other`; lld-link merges exports by the name the table lists.
     let edata = (!entries.is_empty())
         .then(|| export::plan_with(&entries, opts.dll_name, !opts.stdcall.msvc))
         .transpose()?;
@@ -252,6 +252,9 @@ fn spec(request: &ExportRequest) -> String {
             spec.push_str(flag);
         }
     }
+    if let Some(name) = request.import_name() {
+        spec.push_str(&format!(",=={name}"));
+    }
     if let Some(name) = request.export_as() {
         spec.push_str(&format!(",EXPORTAS,{name}"));
     }
@@ -339,8 +342,8 @@ fn add_all_symbols(
 /// in the order of the names the table lists, as lld-link numbers them and
 /// GNU ld once `--kill-at` has renamed an export, rather than of the
 /// exports' names, as GNU ld otherwise does. (GNU ld also writes its name
-/// table in that order; Bald sorts it by the listed names, as the loader's
-/// binary search needs.)
+/// table in that order, unsorted when a `name == other` sorts elsewhere;
+/// Bald sorts it, as the loader's binary search needs.)
 fn assign_ordinals(
     requests: FxHashMap<String, ExportRequest>,
     gnu: bool,
@@ -498,8 +501,8 @@ fn stdcall_names(requests: &mut FxHashMap<String, ExportRequest>, stdcall: Stdca
     if !stdcall.kill_at && !stdcall.add_alias {
         return false;
     }
-    // It kills the `@` of an export's own name, not of the name the table
-    // lists.
+    // GNU ld kills the `@` of a `name == other` export's name, not of
+    // `other`.
     let decorated: Vec<String> = requests
         .keys()
         .filter(|name| kill_at(name).is_some())

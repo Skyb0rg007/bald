@@ -68,8 +68,13 @@ impl ModuleDefinition {
 
 #[derive(Debug)]
 enum Token {
-    Word { text: String, quoted: bool },
+    Word {
+        text: String,
+        quoted: bool,
+    },
     Equal,
+    /// `==`, as LLVM's and GNU ld's lexers read two adjacent `=`.
+    EqualEqual,
     Comma,
 }
 
@@ -86,6 +91,7 @@ impl Token {
         match self {
             Token::Word { text, .. } => text,
             Token::Equal => "=",
+            Token::EqualEqual => "==",
             Token::Comma => ",",
         }
     }
@@ -102,6 +108,10 @@ fn lex_line(source: &str, line_number: usize, line: &str) -> Result<Vec<Token>> 
         }
         match bytes[at] {
             b';' => break,
+            b'=' if bytes.get(at + 1) == Some(&b'=') => {
+                tokens.push(Token::EqualEqual);
+                at += 2;
+            }
             b'=' => {
                 tokens.push(Token::Equal);
                 at += 1;
@@ -247,6 +257,32 @@ fn export_specs(source: &str, tokens: &[(usize, Token)], gnu: bool) -> Result<Ve
     Ok(specs)
 }
 
+/// Only the next export follows GNU ld's `== name`: an ordinal (GNU ld's
+/// lexer reads `@` before a digit or alone as an ordinal's), attribute or
+/// comma is its syntax error.
+#[cold]
+fn follows_gnu_rename(source: &str, line: usize, next: &Token) -> Result<()> {
+    let ordinal = |word: &str| {
+        word.strip_prefix('@')
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    if matches!(next, Token::Comma)
+        || next.word().is_some_and(|(word, quoted)| {
+            !quoted
+                && (ordinal(word)
+                    || ["NONAME", "DATA", "PRIVATE", "CONSTANT"]
+                        .iter()
+                        .any(|keyword| is_attribute(next, keyword, true)))
+        })
+    {
+        bail!(
+            "{source}:{line}: `{}` after an export's `==` name",
+            next.text()
+        );
+    }
+    Ok(())
+}
+
 fn export_spec(
     source: &str,
     tokens: &[(usize, Token)],
@@ -295,9 +331,26 @@ fn export_spec(
     let mut attributes = Vec::new();
     // GNU ld's grammar: the ordinal comes before any attribute or comma.
     let mut attributed = false;
-    let mut export_as = None;
+    // `name == other`: lld-link's import name, or GNU ld's name for the
+    // export table, which ends GNU ld's export.
+    let (mut import_name, mut export_as) = (None, None);
     while let Some(next) = token(*at) {
         let line = tokens[*at].0;
+        if matches!(next, Token::EqualEqual) {
+            let value = token(*at + 1);
+            *at += 1 + usize::from(value.is_some());
+            if gnu {
+                let Some((name, _)) = value.and_then(Token::word) else {
+                    bail!("{source}:{line}: export name expected after `==`");
+                };
+                export_as = Some(name);
+                continue;
+            }
+            // lld-link reads the next token whatever it is, and none as
+            // an empty name; the last one counts.
+            import_name = value.map(Token::text).filter(|name| !name.is_empty());
+            continue;
+        }
         if is_keyword(next, "EXPORTAS") {
             // lld-link 23's, which ends the export (ld.lld's in GNU-style
             // links: GNU ld has none).
@@ -306,6 +359,10 @@ fn export_spec(
             };
             export_as = Some(value.text());
             *at += 2;
+            break;
+        }
+        if gnu && export_as.is_some() {
+            follows_gnu_rename(source, line, next)?;
             break;
         }
         if matches!(next, Token::Comma) {
@@ -400,13 +457,16 @@ fn export_spec(
         out.push(',');
         out.push_str(attribute);
     }
-    // EXPORTAS comes last in the shared grammar.
-    if let Some(name) = export_as {
-        if name.contains(',') {
-            bail!("{source}:{line}: export name `{name}` contains a reserved delimiter");
+    // The shared grammar's spellings: `==name` for lld-link's import name
+    // (a translated `.def` file's own), and EXPORTAS, which comes last.
+    for (prefix, name) in [(",==", import_name), (",EXPORTAS,", export_as)] {
+        if let Some(name) = name {
+            if name.contains(',') {
+                bail!("{source}:{line}: export name `{name}` contains a reserved delimiter");
+            }
+            out.push_str(prefix);
+            out.push_str(name);
         }
-        out.push_str(",EXPORTAS,");
-        out.push_str(name);
     }
     Ok(out)
 }
@@ -752,38 +812,82 @@ mod tests {
         assert_eq!(parsed.exports, ["answer;name"]);
     }
 
-    /// lld-link 23's EXPORTAS takes the next token and ends the export;
-    /// GNU-style links take it as ld.lld does.
+    /// lld-link 23 reads `== name` anywhere among an export's attributes,
+    /// the last one counting, and takes whatever token follows; EXPORTAS
+    /// takes the next token and ends the export.
     #[test]
-    fn exportas_reads_as_lld_link_reads_it() {
-        for gnu in [false, true] {
-            for (definition, exports) in [
-                (
-                    "EXPORTS\nfoo EXPORTAS bar baz\n",
-                    &["foo,EXPORTAS,bar", "baz"][..],
-                ),
-                (
-                    "EXPORTS\nfoo @2 EXPORTAS\nNONAME\n",
-                    &["foo,@2,EXPORTAS,NONAME"],
-                ),
-                (
-                    "EXPORTS\nfoo=int EXPORTAS \"a b\"\n",
-                    &["foo=int,EXPORTAS,a b"],
-                ),
-                ("EXPORTS\nfoo exportas bar\n", &["foo", "exportas", "bar"]),
-            ] {
-                let parsed =
-                    parse_module_definition("api.def", definition.as_bytes(), gnu).unwrap();
-                assert_eq!(parsed.exports, exports, "{definition:?}");
-            }
+    fn import_names_and_exportas_read_as_lld_link_reads_them() {
+        for (definition, exports) in [
+            ("EXPORTS\nfoo == bar\n", &["foo,==bar"][..]),
+            ("EXPORTS\nfoo==bar\n", &["foo,==bar"]),
+            (
+                "EXPORTS\nfoo=int @3 NONAME == bar DATA\n",
+                &["foo=int,@3,NONAME,DATA,==bar"],
+            ),
+            (
+                "EXPORTS\nfoo == a == \"b c\" PRIVATE\n",
+                &["foo,PRIVATE,==b c"],
+            ),
+            ("EXPORTS\nfoo == DATA\n", &["foo,==DATA"]),
+            ("EXPORTS\nfoo ==\nbar\n", &["foo,==bar"]),
+            ("EXPORTS\nfoo ==", &["foo"]),
+            (
+                "EXPORTS\nfoo EXPORTAS bar baz\n",
+                &["foo,EXPORTAS,bar", "baz"],
+            ),
+            (
+                "EXPORTS\nfoo @2 EXPORTAS\nNONAME\n",
+                &["foo,@2,EXPORTAS,NONAME"],
+            ),
+            ("EXPORTS\nfoo == x EXPORTAS y\n", &["foo,==x,EXPORTAS,y"]),
+            ("EXPORTS\nfoo exportas bar\n", &["foo", "exportas", "bar"]),
+        ] {
+            let parsed = parse_module_definition("api.def", definition.as_bytes(), false).unwrap();
+            assert_eq!(parsed.exports, exports, "{definition:?}");
         }
         for definition in [
             "EXPORTS\nfoo EXPORTAS\n",
             "EXPORTS\nEXPORTAS foo\n",
-            "EXPORTS\nfoo EXPORTAS \"a,b\"\n",
+            "EXPORTS\nfoo EXPORTAS y == x\n",
+            "EXPORTS\nfoo == \"a,b\"\n",
         ] {
             assert!(
                 parse_module_definition("api.def", definition.as_bytes(), false).is_err(),
+                "accepted {definition:?}"
+            );
+        }
+    }
+
+    /// GNU ld's `== name` names the export in the table; it ends the
+    /// export, after the ordinal, attributes and commas. EXPORTAS is
+    /// ld.lld's, which GNU ld lacks.
+    #[test]
+    fn gnu_import_names_rename_the_export() {
+        for (definition, exports) in [
+            ("EXPORTS\nfoo == bar\n", &["foo,EXPORTAS,bar"][..]),
+            (
+                "EXPORTS\nfoo=int @3, data, == bar baz\n",
+                &["foo=int,@3,DATA,EXPORTAS,bar", "baz"],
+            ),
+            (
+                "EXPORTS\nfoo == bar\n@fast@8\n",
+                &["foo,EXPORTAS,bar", "@fast@8"],
+            ),
+            ("EXPORTS\nfoo == bar EXPORTAS baz\n", &["foo,EXPORTAS,baz"]),
+            ("EXPORTS\nfoo EXPORTAS baz\n", &["foo,EXPORTAS,baz"]),
+        ] {
+            let parsed = parse_module_definition("api.def", definition.as_bytes(), true).unwrap();
+            assert_eq!(parsed.exports, exports, "{definition:?}");
+        }
+        for definition in [
+            "EXPORTS\nfoo == bar @3\n",
+            "EXPORTS\nfoo == bar DATA\n",
+            "EXPORTS\nfoo == bar, baz\n",
+            "EXPORTS\nfoo ==\n",
+            "EXPORTS\nfoo == ,\n",
+        ] {
+            assert!(
+                parse_module_definition("api.def", definition.as_bytes(), true).is_err(),
                 "accepted {definition:?}"
             );
         }

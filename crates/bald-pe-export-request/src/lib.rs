@@ -28,6 +28,10 @@ impl ExportRequest {
         self.renames.as_ref()?.export_as.as_deref()
     }
 
+    pub fn import_name(&self) -> Option<&str> {
+        self.renames.as_ref()?.import_name.as_deref()
+    }
+
     /// The name the DLL export table lists.
     pub fn table_name(&self) -> &str {
         self.export_as().unwrap_or(&self.name)
@@ -60,7 +64,8 @@ impl AssignedExport {
 /// requests. Options after a comma (`DATA`, `NONAME`, `PRIVATE`, or an
 /// ordinal) do not change which COFF definition supplies an alias's RVA.
 /// `EXPORTAS,name`, as in lld-link 23, takes the rest of the value and so
-/// comes last.
+/// comes last. `==name` is how a translated `.def` file passes lld-link's
+/// import name.
 pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     let spec_end = value
         .iter()
@@ -90,7 +95,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     let mut noname = false;
     let mut data = false;
     let mut private = false;
-    let mut export_as = None;
+    let (mut export_as, mut import_name) = (None, None);
     let mut rest = value.get(spec_end + 1..);
     while let Some(remaining) = rest {
         let (option, after) = match remaining.iter().position(|&byte| byte == b',') {
@@ -111,6 +116,8 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
             }
             export_as = Some(text(name));
             break;
+        } else if let Some(import) = option.strip_prefix(b"==").filter(|name| !name.is_empty()) {
+            import_name = Some(text(import));
         } else if let Some(number) = option.strip_prefix(b"@") {
             let text = std::str::from_utf8(number)
                 .with_context(|| format!("{source}: /EXPORT ordinal is not ASCII"))?;
@@ -138,9 +145,10 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
         noname,
         data,
         private,
-        renames: export_as.map(|export_as| {
+        renames: (export_as.is_some() || import_name.is_some()).then(|| {
             Box::new(ExportRenames {
-                export_as: Some(export_as),
+                export_as,
+                import_name,
             })
         }),
     })
@@ -150,7 +158,15 @@ pub fn collect_exports(objects: &[CoffObject], explicit: &[String]) -> Result<Ve
     let mut out = Vec::new();
     for object in objects {
         for value in object.directive_values(b"export") {
-            out.push(parse_export(value, &object.name)?);
+            let request = parse_export(value, &object.name)?;
+            // Only a module-definition file names an import.
+            if let Some(import) = request.import_name() {
+                return Err(bald_error::unsupported(format!(
+                    "{}: unsupported /EXPORT option `=={import}`",
+                    object.name
+                )));
+            }
+            out.push(request);
         }
     }
     for value in explicit {
@@ -179,9 +195,12 @@ mod tests {
     }
 
     #[test]
-    fn exports_without_exportas_keep_their_names() {
-        let request = parse_export(b"foo,@2,NONAME", "test").unwrap();
+    fn import_names_come_from_translated_definitions() {
+        let request = parse_export(b"foo,@2,NONAME,==bar,EXPORTAS,baz", "test").unwrap();
+        assert_eq!(request.import_name(), Some("bar"));
+        assert_eq!(request.export_as(), Some("baz"));
         assert!(request.noname);
+        let request = parse_export(b"foo", "test").unwrap();
         assert_eq!(request.table_name(), "foo");
         assert_eq!(request.renames, None);
     }

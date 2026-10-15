@@ -216,15 +216,23 @@ impl ExportSymbol {
     pub fn export_as(&self) -> Option<&str> {
         self.renames.as_ref()?.export_as.as_deref()
     }
+
+    pub fn import_name(&self) -> Option<&str> {
+        self.renames.as_ref()?.import_name.as_deref()
+    }
 }
 
 /// The names an export goes by besides its own. Few exports have any, so
 /// they are boxed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ExportRenames {
-    /// EXPORTAS (lld-link 23): the name the export table lists instead,
-    /// and the one import libraries import.
+    /// EXPORTAS (lld-link 23), or a GNU-style `.def` file's
+    /// `name == other`: the name the export table lists instead, and the
+    /// one import libraries import.
     pub export_as: Option<String>,
+    /// lld-link's `.def` `name == other`: the name import libraries
+    /// import, where the export table lists the export's own.
+    pub import_name: Option<String>,
 }
 
 /// How many of the objects `names` lists, from the first, are the ones Bald

@@ -12,7 +12,7 @@ use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
 };
 use bald_pe_write_types::{ExportSymbol, kill_at};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 mod descriptor;
 mod renames;
 
@@ -182,28 +182,67 @@ fn write_import_library(
         members.push(member);
     }
     let i386 = machine == IMAGE_FILE_MACHINE_I386;
+    // What each regular member imports, and the symbol it is named for,
+    // when an import name may need an alias of one.
+    let aliasing = public.iter().any(|symbol| symbol.import_name().is_some());
+    let mut regular: HashMap<&str, &str> = HashMap::new();
+    // lld-link's import names no name type gives, after the regular ones.
+    let mut renamed = Vec::new();
     for (symbol, (name, name_type)) in public.iter().zip(&names) {
-        let (name_type, export_name) = match symbol.export_as() {
+        let (name_type, export_name) = match (symbol.export_as(), symbol.import_name()) {
             _ if symbol.noname => (IMPORT_NAME_ORDINAL, None),
             // lld-link names EXPORTAS's export by its string; GNU-style
             // links name it by a name type where one gives it, as GNU ld
             // 2.42 reads no IMPORT_NAME_EXPORTAS member.
-            Some(export_as) if naming == Naming::Msvc => (IMPORT_NAME_EXPORTAS, Some(export_as)),
-            Some(export_as) if renames::applied(*name_type, name) == export_as => {
+            (Some(export_as), _) if naming == Naming::Msvc => {
+                (IMPORT_NAME_EXPORTAS, Some(export_as))
+            }
+            (Some(export_as), _) if renames::applied(*name_type, name) == export_as => {
                 (*name_type, None)
             }
-            Some(export_as) => match renames::expressed(name, i386, export_as) {
+            (Some(export_as), _) => match renames::expressed(name, i386, export_as) {
                 Some(name_type) => (name_type, None),
                 None => (IMPORT_NAME_EXPORTAS, Some(export_as)),
             },
-            None => (*name_type, None),
+            (None, Some(import)) => match renames::expressed(name, i386, import) {
+                Some(name_type) => (name_type, None),
+                None => {
+                    renamed.push((*symbol, name.as_str(), import));
+                    continue;
+                }
+            },
+            (None, None) => (*name_type, None),
         };
+        if aliasing {
+            regular.insert(renames::applied(name_type, name), name);
+        }
         push_short_import(
             &mut members,
             &mut index_symbols,
             (machine, dll_name, symbol),
             (name, name_type, export_name),
         )?;
+    }
+    for (symbol, name, import) in renamed {
+        // An alias of the member that imports `import`, or one that
+        // imports it by its string.
+        let Some(&target) = regular.get(import) else {
+            push_short_import(
+                &mut members,
+                &mut index_symbols,
+                (machine, dll_name, symbol),
+                (name, IMPORT_NAME_EXPORTAS, Some(import)),
+            )?;
+            continue;
+        };
+        let slots = [
+            (target.to_owned(), name.to_owned()),
+            (format!("__imp_{target}"), format!("__imp_{name}")),
+        ];
+        for (target, alias) in &slots[usize::from(symbol.is_data)..] {
+            index_symbols.push((alias.clone().into_bytes(), members.len()));
+            members.push(renames::weak_alias(machine, target, alias));
+        }
     }
     write_archive(dll_name, &members, &index_symbols)
 }

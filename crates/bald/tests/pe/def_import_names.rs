@@ -1,6 +1,6 @@
-//! Module-definition `EXPORTS name EXPORTAS other`: what DLL export
-//! tables list and what import libraries import, against lld-link 23, and
-//! which DLL export a consumer then binds.
+//! Module-definition `name == other` and `EXPORTS name EXPORTAS other`:
+//! what DLL export tables list and what import libraries import, against
+//! lld-link 23 and GNU ld, and which DLL export a consumer then binds.
 
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
@@ -18,6 +18,7 @@ struct Arch {
     tag: &'static str,
     triple: &'static str,
     machine: &'static str,
+    emulation: &'static str,
     /// The C symbol prefix: i386's underscore.
     prefix: &'static str,
 }
@@ -26,18 +27,21 @@ const X64: Arch = Arch {
     tag: "x64",
     triple: "x86_64-pc-windows-msvc",
     machine: "/machine:x64",
+    emulation: "i386pep",
     prefix: "",
 };
 const X86: Arch = Arch {
     tag: "x86",
     triple: "i686-pc-windows-msvc",
     machine: "/machine:x86",
+    emulation: "i386pe",
     prefix: "_",
 };
 const ARM64: Arch = Arch {
     tag: "arm64",
     triple: "aarch64-pc-windows-msvc",
     machine: "/machine:arm64",
+    emulation: "arm64pe",
     prefix: "",
 };
 
@@ -313,6 +317,66 @@ fn lld_tools() -> bool {
     true
 }
 
+/// lld-link 23's `name == other` sets only the import library's import:
+/// the export table lists `name`, and the member imports `other`, by a
+/// name type when one gives it, as a weak alias of another member that
+/// imports `other`, or else by its IMPORT_NAME_EXPORTAS string. NONAME
+/// imports by ordinal and PRIVATE has no member.
+#[test]
+fn lld_link_import_names_match_lld_link() {
+    if !lld_tools() {
+        return;
+    }
+    let t = P::new();
+    let definition = "LIBRARY t\nEXPORTS\n  foo == bar\n  bar\n  baz=qux == quxx\n  \
+                      qux @7 == qux\n  var DATA\n  vd=var DATA == var\n  \
+                      np=bar PRIVATE == bar\n  nn=baz @9 NONAME == zz\n  quux @ 3 == bar\n  \
+                      corge == \"_corge\"\n";
+    for arch in [X64, X86, ARM64] {
+        let object = library_object(&t, arch, "");
+        let [(bald_dll, bald_lib), (lld_dll, lld_lib)] = [true, false]
+            .map(|bald| lld_link_dll(&t, arch, "names", &object, definition, &[], bald));
+        let table = exports(&bald_dll, arch);
+        assert_eq!(table, exports(&lld_dll, arch), "{}", arch.tag);
+        // The table keeps each export's own name.
+        assert!(has_export(&table, "foo", "foo"), "{table:?}");
+        let members = implib(&bald_lib);
+        assert_eq!(members, implib(&lld_lib), "{}", arch.tag);
+        let imp = |name: &str| format!("__imp_{}", c(arch, name));
+        assert!(
+            members.contains(&format!("alias {} -> {}", c(arch, "foo"), c(arch, "bar"))),
+            "{members:?}"
+        );
+        assert!(
+            members.contains(&format!("alias {} -> {}", imp("vd"), imp("var"))),
+            "{members:?}"
+        );
+        assert!(members.iter().any(|m| m.contains("`quxx`")), "{members:?}");
+        assert!(
+            !members.iter().any(|m| m.contains(&c(arch, "np"))),
+            "{members:?}"
+        );
+        // A consumer of `foo` binds `bar`, as lld-link's import library says.
+        let user = consumer(
+            &t,
+            arch,
+            "names_user",
+            &["foo", "bar", "qux", "nn", "quux"],
+            &["vd", "foo"],
+        );
+        for library in [&bald_lib, &lld_lib] {
+            let bound = bindings(&t, arch, &user, library, &bald_dll);
+            assert_eq!(
+                bound,
+                ["@9 -> baz", "bar -> bar", "qux -> qux", "var -> var"],
+                "{} {}",
+                arch.tag,
+                library.display()
+            );
+        }
+    }
+}
+
 /// EXPORTAS (lld-link 23) names the export in the table, which merges
 /// exports by that name and numbers them in its order; the import library
 /// keeps the export's own symbols and imports the EXPORTAS name by its
@@ -326,7 +390,7 @@ fn lld_link_exportas_matches_lld_link() {
     let t = P::new();
     let definition = "LIBRARY t\nEXPORTS\n  foo EXPORTAS bar\n  bar\n  baz=qux @5 EXPORTAS b5\n  \
                       qux PRIVATE EXPORTAS q2\n  var DATA EXPORTAS v2\n  nn=baz @9 NONAME EXPORTAS zz\n  \
-                      fw=kernel32.Sleep EXPORTAS Snooze\n  corge EXPORTAS \"c g\"\n  \
+                      fw=kernel32.Sleep EXPORTAS Snooze\n  corge == ignored EXPORTAS \"c g\"\n  \
                       cc=corge EXPORTAS DATA\n";
     for arch in [X64, X86, ARM64] {
         let object = library_object(
@@ -376,6 +440,126 @@ fn lld_link_exportas_matches_lld_link() {
     }
 }
 
+/// GNU ld for `emulation`: the MinGW cross linker, or a native ld.bfd that
+/// has the PE emulation.
+fn gnu_ld(arch: Arch) -> Option<Command> {
+    let cross = match arch.tag {
+        "x64" => "x86_64-w64-mingw32-ld",
+        _ => "i686-w64-mingw32-ld",
+    };
+    if has(cross) {
+        return Some(Command::new(cross));
+    }
+    let emulations = Command::new("ld.bfd").arg("-V").output().ok()?;
+    String::from_utf8_lossy(&emulations.stdout)
+        .lines()
+        .any(|line| line.trim() == arch.emulation)
+        .then(|| {
+            let mut ld = Command::new("ld.bfd");
+            ld.args(["-m", arch.emulation]);
+            ld
+        })
+}
+
+/// GNU ld's `name == other` names the export `other` in the table, beside
+/// any export of `other` itself, and imports `other` under `name`'s
+/// symbols. It numbers the exports in the order of their own names, or of
+/// the table's once `--kill-at` has renamed one, and kills the `@` of the
+/// export's name only. Bald's GNU-style links do the same; its import
+/// members say `other` by a name type where one gives it, else by
+/// IMPORT_NAME_EXPORTAS.
+#[test]
+fn gnu_style_double_equals_renames_the_export_as_gnu_ld_does() {
+    if !lld_tools() {
+        return;
+    }
+    let t = P::new();
+    for arch in [X64, X86] {
+        let Some(_) = gnu_ld(arch) else {
+            eprintln!("skipping {}: no GNU ld for {}", arch.tag, arch.emulation);
+            continue;
+        };
+        let object = library_object(&t, arch, "");
+        let mut definition = String::from(
+            "LIBRARY t\nEXPORTS\n  foo == bar\n  bar\n  baz @7 == b7\n  qux, PRIVATE, == q2\n  \
+             var DATA == vd\n  quux @9 NONAME == nn\n  corge == \"corge\"\n",
+        );
+        if arch.tag == "x86" {
+            definition.push_str("  std@4 == ss\n  @fast@8 == ff\n  sa=std@4 == sb\n");
+        }
+        let flags: &[&[&str]] = if arch.tag == "x86" {
+            &[&[], &["--kill-at"], &["--add-stdcall-alias"]]
+        } else {
+            &[&[]]
+        };
+        for (index, extra) in flags.iter().enumerate() {
+            let link = |bald: bool| {
+                let dir = t.path(&format!(
+                    "gnu{index}_{}_{}",
+                    arch.tag,
+                    if bald { "bald" } else { "ld" }
+                ));
+                fs::create_dir_all(&dir).unwrap();
+                let def = dir.join("t.def");
+                fs::write(&def, &definition).unwrap();
+                let (dll, lib) = (dir.join("t.dll"), dir.join("t.lib"));
+                let mut command = if bald {
+                    let mut bald = Command::new(bald_test_support_base::bald_executable());
+                    bald.args(["--no-fork", "-m", arch.emulation]);
+                    bald
+                } else {
+                    gnu_ld(arch).unwrap()
+                };
+                command
+                    .args(["--shared", "-e", &c(arch, "qux"), "-o"])
+                    .arg(&dll)
+                    .arg(format!("--out-implib={}", lib.display()))
+                    .arg(&object)
+                    .arg(&def)
+                    .args(*extra);
+                run(&mut command);
+                (dll, lib)
+            };
+            let [(bald_dll, bald_lib), (ld_dll, ld_lib)] = [link(true), link(false)];
+            let table = exports(&bald_dll, arch);
+            assert_eq!(table, exports(&ld_dll, arch), "{} {extra:?}", arch.tag);
+            for (name, label) in [
+                ("bar", "bar"),
+                ("bar", "foo"),
+                ("b7", "baz"),
+                ("", "quux"),
+                ("corge", "corge"),
+                ("q2", "qux"),
+                ("vd", "var"),
+            ] {
+                assert!(has_export(&table, name, label), "{name}: {table:?}");
+            }
+            // A consumer binds the same exports through either import
+            // library. (Not `bar`, which GNU ld lists twice.)
+            let user = consumer(
+                &t,
+                arch,
+                &format!("gnu{index}_user"),
+                &["baz", "quux", "corge"],
+                &["var"],
+            );
+            let bound = bindings(&t, arch, &user, &bald_lib, &bald_dll);
+            assert_eq!(
+                bound,
+                bindings(&t, arch, &user, &ld_lib, &ld_dll),
+                "{} {extra:?}",
+                arch.tag
+            );
+            assert_eq!(
+                bound,
+                ["@9 -> quux", "b7 -> baz", "corge -> corge", "vd -> var"],
+                "{} {extra:?}",
+                arch.tag
+            );
+        }
+    }
+}
+
 /// A `.def` change forces a full incremental relink: the new EXPORTAS
 /// name reaches the export table and the import library.
 #[test]
@@ -407,20 +591,20 @@ fn definition_changes_relink_in_full() {
         assert_ok(&out);
         stderr(&out)
     };
-    let first = "LIBRARY relink\nEXPORTS\n  foo EXPORTAS bar\n  baz EXPORTAS quxx\n";
+    let first = "LIBRARY relink\nEXPORTS\n  foo EXPORTAS bar\n  baz == quxx\n";
     link(first);
     assert!(
         link(first).contains("null-link"),
         "an unchanged relink is null"
     );
-    let changed = link("LIBRARY relink\nEXPORTS\n  foo EXPORTAS zed\n  baz EXPORTAS qux\n");
+    let changed = link("LIBRARY relink\nEXPORTS\n  foo EXPORTAS zed\n  baz == qux\n");
     assert!(
         !changed.contains("null-link") && !changed.contains("patch-link"),
         "{changed}"
     );
     assert_eq!(
         exports(&t.path("relink.dll"), X64),
-        ["qux@1 -> baz", "zed@2 -> foo"]
+        ["baz@1 -> baz", "zed@2 -> foo"]
     );
     let members = implib(&t.path("relink.lib"));
     assert!(members.iter().any(|m| m.contains("`zed`")), "{members:?}");
