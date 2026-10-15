@@ -383,8 +383,9 @@ their own sections below.
   `--no-allow-shlib-undefined` and `--exclude-libs` see its references
   and definitions once a kept library needs it. An entry found nowhere
   gets GNU ld's warning (`libl.so, needed by liba.so, not found (try using
-  -rpath or -rpath-link)`), and the references only it could answer are
-  then reported. The files read, the paths probed and the directories an
+  -rpath or -rpath-link)`), before any error the link reports and, as GNU
+  ld gives it on every link, again on a null or patch relink; the
+  references only it could answer are then reported. The files read, the paths probed and the directories an
   ld.so.conf `include` glob lists are inputs of the relink cache (a file
   added there sends the next link to a full one), and the two variables
   part of its argument identity. Run

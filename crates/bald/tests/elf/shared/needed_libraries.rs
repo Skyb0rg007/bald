@@ -523,6 +523,75 @@ fn a_referrer_with_unseen_dependencies_keeps_an_as_needed_library() {
     }
 }
 
+/// GNU ld warns of a DT_NEEDED entry it cannot find once it has loaded its
+/// inputs, before an error it reports later (a hidden cb that libn.so
+/// references), and on every link: a null or patch relink from bald's
+/// cache repeats the warning too.
+#[test]
+fn a_missing_needed_library_is_warned_of_first_and_on_every_link() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    library(&t, "stub", "gone", "int g(void) { return 0; }\n", &[]);
+    let libn = "extern int cb(void);\nint nfun(void) { return cb(); }\n";
+    library(
+        &t,
+        "dep",
+        "n",
+        libn,
+        &["-Wl,--no-as-needed", "-Lstub", "-lgone"],
+    );
+    let main = |visibility: &str, value: u32| {
+        format!(
+            "extern int nfun(void);\n__attribute__((visibility(\"{visibility}\"))) \
+             int cb(void) {{ return {value}; }}\nint main(void) {{ return nfun(); }}\n"
+        )
+    };
+    std::fs::write(t.path("hidden.c"), main("hidden", 1)).unwrap();
+    let warning = "libgone.so, needed by dep/libn.so, not found (try using -rpath or -rpath-link)";
+    for linker in gnu_linkers() {
+        let out = link(&t, linker, &["hidden.c", "-o", "out", "-Ldep", "-ln"], &[]);
+        assert!(!out.status.success(), "{linker:?} linked");
+        let text = stderr(&out);
+        let (warned, refused) = (text.find(warning), text.find("hidden symbol `cb'"));
+        assert!(
+            warned
+                .zip(refused)
+                .is_some_and(|(warned, refused)| warned < refused),
+            "{linker:?}: {text}"
+        );
+        // Linked, linked again unchanged, and with main.o rebuilt.
+        for (value, relink) in [(1, "full"), (1, "null"), (2, "patch")] {
+            std::fs::write(t.path("main.c"), main("default", value)).unwrap();
+            checked(
+                Command::new("gcc")
+                    .current_dir(t.dir.path())
+                    .args(["-c", "main.c", "-o", "main.o"]),
+            );
+            let mut args = vec!["main.o", "-o", "out", "-Ldep", "-ln"];
+            if linker == Linker::Bald {
+                args.extend(["-Wl,--stats", "-Wl,--no-fork"]);
+            }
+            let out = link(&t, linker, &args, &[]);
+            if linker == Linker::Bald {
+                let text = stderr(&out);
+                let verdict = ["null", "patch"]
+                    .into_iter()
+                    .find(|verdict| text.contains(&format!("{verdict}-link:")));
+                assert_eq!(verdict.unwrap_or("full"), relink, "{value}: {text}");
+            }
+            assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+            assert_eq!(
+                diagnostic_lines(&out, "libgone.so"),
+                [warning],
+                "{linker:?} {value}: {}",
+                stderr(&out)
+            );
+        }
+    }
+}
+
 /// A cross link searches -rpath-link, -rpath and DT_RUNPATH but not the
 /// host's LD_LIBRARY_PATH, as a cross GNU ld does; the program then binds
 /// its callback under qemu.

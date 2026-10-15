@@ -256,6 +256,22 @@ impl<'a> CacheNotesCursor<'a> {
     }
 }
 
+/// A warning a full link gave that a null or patch relink repeats (GNU ld
+/// gives some on every link), kept among the missed paths under a prefix no
+/// file's path carries: the stat sweep finds nothing there. `order` keeps
+/// the warnings in the order given once the misses are sorted.
+const REPLAYED_WARNING: &str = "\0bald-warning\0";
+
+pub fn replayed_warning_path(order: usize, text: &str) -> String {
+    format!("{REPLAYED_WARNING}{order:08}\0{text}")
+}
+
+/// The warning a missed path `replayed_warning_path` made keeps, if it is
+/// one.
+pub fn replayed_warning(miss: &str) -> Option<&str> {
+    Some(miss.strip_prefix(REPLAYED_WARNING)?.split_once('\0')?.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

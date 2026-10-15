@@ -172,6 +172,7 @@ where
             auxiliary: opts.dynamic.auxiliary,
             version_script: opts.symbols.version_script,
             diagnostics: None,
+            replay_warning: None,
         },
         output: bald_layout_dyn::DynamicOutputOptions {
             arch: opts.target.arch,

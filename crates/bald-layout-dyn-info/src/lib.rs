@@ -35,6 +35,8 @@ pub struct DynInfoOptions<'a> {
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     /// Where warnings go; None reports none.
     pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
+    /// Keeps a warning for a null or patch relink to repeat.
+    pub replay_warning: Option<&'a bald_layout_dyn_common::needed::ReplayWarning<'a>>,
 }
 
 pub struct DynInfoRequest<'a> {

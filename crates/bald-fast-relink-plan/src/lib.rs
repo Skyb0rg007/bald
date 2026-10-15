@@ -72,6 +72,9 @@ pub struct CacheUpdatePlan {
     /// The output was gone and the copy kept beside the cache was put back:
     /// it is the cached output, though a new file.
     pub output_restored: bool,
+    /// Warnings the cached link gave that this one repeats, as GNU ld
+    /// gives them on every link.
+    pub warnings: Vec<String>,
 }
 
 /// A content-proven input whose cached timestamp can be refreshed.

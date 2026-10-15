@@ -186,6 +186,11 @@ fn prove<'arg, P: Send>(
         repairs: inspection.repairs,
         rename: manifest.rename,
         output_restored,
+        warnings: manifest
+            .warnings
+            .iter()
+            .map(|&text| text.to_owned())
+            .collect(),
     };
     Ok((plan, inspection.patch_files))
 }

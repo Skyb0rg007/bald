@@ -6,6 +6,8 @@ use bald_input_name::NoteTime;
 pub(crate) struct InputManifest<'link> {
     pub files: Vec<FileCheck<'link>>,
     pub misses: Vec<&'link str>,
+    /// The warnings the cached link gave that a relink repeats, in order.
+    pub warnings: Vec<&'link str>,
     pub rename: Option<CacheRenamePlan>,
 }
 
@@ -66,8 +68,13 @@ pub(crate) fn decode<'arg: 'link, 'link>(
     }
 
     let mut misses = Vec::with_capacity(counts.misses);
+    let mut warnings = Vec::new();
     for _ in 0..counts.misses {
-        misses.push(cursor.next_path()?.path);
+        let path = cursor.next_path()?.path;
+        match bald_input_cache_notes::replayed_warning(path) {
+            Some(warning) => warnings.push(warning),
+            None => misses.push(path),
+        }
     }
 
     let rename = if prove_rename {
@@ -86,6 +93,7 @@ pub(crate) fn decode<'arg: 'link, 'link>(
     Some(InputManifest {
         files,
         misses,
+        warnings,
         rename,
     })
 }

@@ -2200,6 +2200,7 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-build-options",
  "bald-layout-dyn",
+ "bald-layout-dyn-refs",
  "bald-layout-dyn-scan",
  "bald-layout-errata",
  "bald-layout-merge-types",
@@ -2977,7 +2978,10 @@ name = "bald-layout-dyn-refs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-dynamic",
+ "bald-input-cache-notes",
+ "bald-input-cache-state",
  "bald-input-origin",
  "bald-input-types",
  "bald-layout-dyn-common",

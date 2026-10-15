@@ -333,8 +333,8 @@ fn check_shared_objects<'link>(
     if !options.check_undefined || dsos.is_empty() {
         return Ok(());
     }
-    // GNU ld keeps those and, transitively, what it loaded for them; it
-    // warns of an entry one of those needs that it could not find. LLD 23
+    // GNU ld keeps those and, transitively, what it loaded for them (layout
+    // warned of an entry one of those needs that it could not find). LLD 23
     // checks every library on the line, an --as-needed one it drops too,
     // whose DT_NEEDED entries all name libraries on the line: one whose
     // dependency it has not seen may rely on that for anything.
@@ -375,9 +375,6 @@ fn check_shared_objects<'link>(
             |index| retained.contains(dsos[index].soname.as_bytes()),
             needed,
         );
-        for text in kept.missing_warnings() {
-            diagnostics.warn(format_args!("{text}"));
-        }
         kept.libraries(dsos, needed)
     };
     check_shlib_undefined(
