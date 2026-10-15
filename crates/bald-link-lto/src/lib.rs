@@ -103,6 +103,8 @@ pub struct SymbolOptions<'a> {
     /// The libraries GNU ld loads for the DT_NEEDED of those on the line:
     /// what they reference must stay exported too.
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
+    /// How archive members are chosen, as for the final extraction.
+    pub extraction: bald_resolve_extract::Roots<'a>,
 }
 
 #[derive(Clone, Copy)]
@@ -126,8 +128,7 @@ pub struct RunOptions<'a> {
 fn select_archive_ir<'link>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
-    undefined: &[String],
-    wrap: &[String],
+    roots: bald_resolve_extract::Roots<'_>,
 ) -> Result<(Vec<RawInput<'link>>, Option<Vec<bool>>)> {
     // Native archives also need selection: an unselected member must not
     // preempt an eager IR definition during the plugin's resolution handshake.
@@ -138,7 +139,7 @@ fn select_archive_ir<'link>(
     {
         return Ok((raw, None));
     }
-    let Some(live) = bald_resolve_extract::select_live_raw(storage, &raw, undefined, wrap)? else {
+    let Some(live) = bald_resolve_extract::select_live_raw(storage, &raw, roots)? else {
         return Ok((raw, None));
     };
     let mut kept = Vec::with_capacity(raw.len());
@@ -654,12 +655,7 @@ pub fn run<'link: 'options, 'options>(
     // extraction pass over the generated objects. Only IR whose symbol table
     // cannot be read makes the selector return None, dropping nothing.
     let storage = input_context.storage();
-    let (raw, archive_live) = select_archive_ir(
-        storage,
-        raw,
-        options.symbols.undefined,
-        options.symbols.wrap,
-    )?;
+    let (raw, archive_live) = select_archive_ir(storage, raw, options.symbols.extraction)?;
     (options.check_targets)(&raw, archive_live.as_deref())?;
     // Expansion already classified LTO candidates (bitcode / .gnu.lto_*
     // objects), so detecting IR is a variant check, not a byte scan.

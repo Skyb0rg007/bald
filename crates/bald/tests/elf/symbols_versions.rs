@@ -3703,3 +3703,65 @@ fn ld_lld_upgrades_commons_only_with_fortran_common() {
         assert_eq!(link(&gnu, Some("--no-fortran-common"), args), Some(0));
     }
 }
+
+/// Before a linker plugin compiles archive IR, bald run as ld.lld keeps the
+/// IR members lld's choice extracts: the first provider on the command
+/// line, as the final extraction takes too, so the plugin compiles it.
+#[test]
+fn ld_lld_lto_keeps_the_ir_provider_lld_extracts() {
+    if !elf_x86_64_host() || !bald_test_support_dynamic::elf_dynamic::clang_llvmgold_available() {
+        eprintln!("skipping: host cannot build clang LTO programs");
+        return;
+    }
+    let t = TestDir::new();
+    let compile = |name: &str, source: &str| {
+        let src = t.path(name);
+        std::fs::write(&src, source).unwrap();
+        let object = src.with_extension("o");
+        output_ok(
+            Command::new("clang")
+                .args(["-O2", "-flto", "-c", "-o"])
+                .arg(&object)
+                .arg(&src),
+            "clang",
+        );
+        object
+    };
+    let main = compile(
+        "main.c",
+        "int bar(void);\nint main(void) { return bar(); }\n",
+    );
+    for (archive, source) in [
+        ("lib1.a", "int foo(void) { return 1; }\n"),
+        (
+            "lib2.a",
+            "int foo(void);\nint bar(void) { return foo(); }\n",
+        ),
+        ("lib3.a", "int foo(void) { return 3; }\n"),
+    ] {
+        let member = compile(&archive.replace(".a", ".c"), source);
+        output_ok(
+            Command::new("ar")
+                .arg("rcs")
+                .arg(t.path(archive))
+                .arg(&member),
+            "ar",
+        );
+    }
+    let bald_lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    for linker in [reference_lld_path(Flavor::LdLld), bald_lld] {
+        let exe = t.path("lto.out");
+        output_ok(
+            Command::new("clang")
+                .args(["-flto", "-fuse-ld=lld"])
+                .arg(format!("--ld-path={}", linker.display()))
+                .arg("-o")
+                .arg(&exe)
+                .arg(&main)
+                .args(["lib1.a", "lib2.a", "lib3.a"].map(|archive| t.path(archive))),
+            "clang -flto -fuse-ld=lld",
+        );
+        assert_eq!(run(&exe).status.code(), Some(1), "{}", linker.display());
+    }
+}

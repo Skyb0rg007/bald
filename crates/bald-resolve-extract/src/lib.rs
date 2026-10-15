@@ -40,8 +40,7 @@ pub struct LtoObjects<'a> {
 pub fn select_live_raw<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[RawInput<'link>],
-    undefined: &[String],
-    wrap: &[String],
+    roots: Roots<'_>,
 ) -> Result<Option<Vec<bool>>> {
     if files
         .iter()
@@ -50,11 +49,8 @@ pub fn select_live_raw<'link>(
         return Ok(None);
     }
     let roots = Roots {
-        undefined,
-        wrap,
         lto: LtoObjects::default(),
-        ld_lld: false,
-        keep_commons: false,
+        ..roots
     };
     Ok(Some(engine::select_live_inputs(
         storage, files, roots, None, None, None,
