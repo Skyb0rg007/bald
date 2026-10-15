@@ -66,6 +66,17 @@ pub fn phdr_members(
         if output.flags & SHF_ALLOC == 0 {
             continue;
         }
+        // A NOLOAD section with no `:phdr` of its own joins no segment, as
+        // in ld (`lang_record_phdrs`): a loader zeroing p_memsz would
+        // clear what NOLOAD keeps (`.noinit`).
+        let own = match output.script_index() {
+            Some(command) => match sc.commands.get(command) {
+                Some(Command::Output(os)) => Some(&**os),
+                _ => None,
+            },
+            None => bald_layout_script_types::output_description(sc, output),
+        };
+        let unassigned_noload = own.is_some_and(|os| os.noload && os.phdrs.is_empty());
         match output.script_index() {
             Some(command) => {
                 for c in read.min(command)..=command {
@@ -87,7 +98,7 @@ pub fn phdr_members(
         // A section with nothing in it is no section to ld (it strips the
         // empty orphans `as` leaves, and the linker's own unused tables)
         // and widens no segment.
-        if output.size == 0 {
+        if output.size == 0 || unassigned_noload {
             continue;
         }
         for &d in &current {

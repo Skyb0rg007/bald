@@ -610,6 +610,49 @@ fn a_phdrs_load_led_by_nobits_starts_at_its_address() {
     assert_eq!(layout(&ours), layout(&theirs));
 }
 
+/// The LOADs as readelf prints them, offsets included.
+fn loads(exe: &Path) -> Vec<String> {
+    readelf_stdout(&["-lW"], exe)
+        .lines()
+        .filter(|l| l.trim_start().starts_with("LOAD"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A NOLOAD section with no `:phdr` of its own joins no PHDRS segment, as
+/// in ld (`lang_record_phdrs`), so no loader clears a `.noinit` area by the
+/// segment's p_memsz. bald put it in the previous section's LOAD.
+#[test]
+fn an_unassigned_noload_section_joins_no_phdrs_load() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "n.s",
+        ".text\n.globl _start\n_start:\n mov value(%rip), %edi\n mov $60, %eax\n syscall\n\
+         .data\nvalue: .long 7\n.section .noinit,\"aw\",@nobits\n.p2align 4\n.space 0x2000\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "n.ld",
+        "ENTRY(_start)\nPHDRS { text PT_LOAD FILEHDR PHDRS; data PT_LOAD; }\n\
+         SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) } :text\n\
+         . = 0x600000;\n  .data : { *(.data) } :data\n  .noinit (NOLOAD) : { *(.noinit) }\n\
+         /DISCARD/ : { *(.note*) }\n}\n",
+    );
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    assert_eq!(run(&ours).status.code(), Some(7));
+    let theirs = t.path("gnu.out");
+    gnu_ld(ld, &[], &theirs, &script, &obj);
+    assert_eq!(loads(&ours), loads(&theirs));
+}
+
 /// A PHDRS LOAD that ends up with no sections keeps offset 0 and address 0,
 /// which are congruent modulo the page. bald deliberately differs from GNU
 /// ld here: ld.bfd keeps address 0 but writes its running file offset (the
