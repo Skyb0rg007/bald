@@ -1025,6 +1025,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-llvm-locate"
+version = "0.1.0"
+
+[[package]]
 name = "bald-llvm-lto"
 version = "0.1.0"
 dependencies = [
@@ -1044,6 +1048,8 @@ name = "bald-llvm-lto-adapter"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-llvm-irsymtab",
+ "bald-llvm-locate",
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",

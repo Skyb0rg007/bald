@@ -19,16 +19,24 @@ pub fn run_lto<'link>(
     if state.bitcode.is_empty() && state.bitcode_members.is_empty() {
         return Ok(());
     }
-    let library = request
-        .options
-        .lto_library
-        .clone()
-        .or_else(default_lto_library)
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "this link has LLVM bitcode inputs but no LTO library; pass -lto_library"
-            )
-        })?;
+    let library = match request.options.lto_library.clone() {
+        Some(library) => Some(library),
+        None => {
+            let bitcode = (state.bitcode.iter())
+                .chain(state.bitcode_members.iter().map(|(_, input)| input))
+                .filter_map(|input| bald_llvm_irsymtab::producer_major(input.bytes()));
+            let library = default_lto_library(bitcode.max())?;
+            if let Some(library) = &library
+                && input_context.verbose()
+            {
+                eprintln!("bald: using libLTO {}", library.display());
+            }
+            library
+        }
+    }
+    .ok_or_else(|| {
+        anyhow::anyhow!("this link has LLVM bitcode inputs but no LTO library; pass -lto_library")
+    })?;
     mmap_input(input_context, &library)?;
     let lto = Session::open_with_options(&library, request.llvm_options)?;
     mmap_input(input_context, lto.runtime().image())?;

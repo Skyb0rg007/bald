@@ -79,7 +79,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         self.thin_datas.insert(path.to_owned(), bytes);
         Ok(bytes)
     }
-    fn find_library(&self) -> Result<PathBuf> {
+    fn find_library(&self, producer: Option<u32>) -> Result<PathBuf> {
         let found = bald_llvm_lto_adapter::discovery::find_default(
             &std::env::var_os("PATH").unwrap_or_default(),
             &[
@@ -96,20 +96,26 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     None
                 }
             },
-        )
+            producer,
+        )?
         .context("libLTO was not found on PATH")?;
         if let Some(clang) = found.clang {
             mmap_input(self.context, &clang)?;
         }
+        if self.context.verbose() {
+            eprintln!("bald: using libLTO {}", found.path.display());
+        }
         Ok(found.path)
     }
 
-    fn session(&mut self) -> Result<&Session> {
+    /// Opens libLTO for the first bitcode file, `bytes`.
+    fn session(&mut self, bytes: &[u8]) -> Result<&Session> {
         if self.session.is_none() {
             let library = if let Some(path) = &self.library {
                 path.clone()
             } else {
-                self.find_library().context("LLVM bitcode requires libLTO; pass --lto-library with the compiler's LTO library")?
+                let producer = bald_llvm_lto_adapter::discovery::producer([bytes]);
+                self.find_library(producer).context("LLVM bitcode requires libLTO; pass --lto-library with the compiler's LTO library")?
             };
             // The compiler library affects generated code and is a real cache dependency.
             mmap_input(self.context, &library)?;
@@ -128,9 +134,15 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         let key = (bytes.as_ptr() as usize, bytes.len());
         if !self.inputs.contains_key(&key) {
             let bitcode = bald_llvm_lto::native::NativeInput::new(bytes);
-            let metadata = bitcode
-                .metadata(self.session()?)
-                .with_context(|| format!("{name}: reading LLVM bitcode"))?;
+            let session = self.session(bytes)?;
+            let metadata = bitcode.metadata(session).map_err(|error| {
+                let version = session.runtime().version();
+                match bald_llvm_lto_adapter::discovery::too_new(version, bytes) {
+                    Some(why) => error.context(why),
+                    None => error,
+                }
+                .context(format!("{name}: reading LLVM bitcode"))
+            })?;
             let triple = std::str::from_utf8(&metadata.triple)?;
             ensure!(
                 triple

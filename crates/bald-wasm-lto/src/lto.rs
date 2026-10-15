@@ -74,7 +74,8 @@ impl<'a> Lto<'a> {
     pub fn new() -> Self {
         Self::default()
     }
-    fn session(&mut self, opts: &crate::Options) -> Result<&Session> {
+    /// Opens libLTO for the first bitcode file, `bytes`.
+    fn session(&mut self, opts: &crate::Options, bytes: &[u8]) -> Result<&Session> {
         if self.session.is_none() {
             let explicit_override = opts.lto_library.is_some()
                 || opts.lto_adapter.helper.is_some()
@@ -92,14 +93,18 @@ impl<'a> Lto<'a> {
             } else if let Some(path) = &opts.lto_library {
                 path.clone()
             } else {
-                bald_llvm_lto_adapter::discovery::find_default(
+                let library = bald_llvm_lto_adapter::discovery::find_default(
                     &std::env::var_os("PATH").unwrap_or_default(),
                     &["LTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"],
                     |path| path.is_file(),
                     |clang| clang.canonicalize().ok(),
-                )
-                .map(|found| found.path)
-                .context("LLVM bitcode requires the matching libLTO; pass --lto-library=PATH")?
+                    bald_llvm_lto_adapter::discovery::producer([bytes]),
+                )?
+                .context("LLVM bitcode requires the matching libLTO; pass --lto-library=PATH")?;
+                if opts.verbose {
+                    eprintln!("bald-wasm: using libLTO {}", library.path.display());
+                }
+                library.path
             };
             let mut args = opts.llvm_args.clone();
             if let Some(level) = opts.lto_optimization {
@@ -117,7 +122,11 @@ impl<'a> Lto<'a> {
                 }
                 backend.helper
             } else {
-                opts.lto_adapter.helper(&path, runtime)?
+                let helper = opts.lto_adapter.helper(&path, runtime)?;
+                if opts.verbose {
+                    eprintln!("bald-wasm: using LTO helper {}", helper.display());
+                }
+                helper
             };
             self.metadata_reader = Some(bald_llvm_wasm_metadata::wasm_metadata::Reader::open(
                 &helper, runtime,
@@ -127,22 +136,31 @@ impl<'a> Lto<'a> {
         Ok(self.session.as_ref().unwrap())
     }
     pub fn metadata(&mut self, bytes: &'a [u8], opts: &crate::Options) -> Result<Metadata<'a>> {
-        self.session(opts)?;
-        let cached = self
-            .metadata_reader
-            .as_ref()
-            .map(|reader| reader.read(bytes))
-            .transpose()?
-            .flatten();
-        let metadata = match cached {
-            Some(metadata) => metadata,
-            None => self
-                .session
+        let session = self.session(opts, bytes)?;
+        let version = session.runtime().version().to_owned();
+        let read = || -> Result<Metadata<'a>> {
+            let cached = self
+                .metadata_reader
                 .as_ref()
-                .unwrap()
-                .metadata(bytes)?
-                .map_names(Cow::Owned),
+                .map(|reader| reader.read(bytes))
+                .transpose()?
+                .flatten();
+            Ok(match cached {
+                Some(metadata) => metadata,
+                None => self
+                    .session
+                    .as_ref()
+                    .unwrap()
+                    .metadata(bytes)?
+                    .map_names(Cow::Owned),
+            })
         };
+        let metadata = read().map_err(|error| {
+            match bald_llvm_lto_adapter::discovery::too_new(&version, bytes) {
+                Some(why) => error.context(why),
+                None => error,
+            }
+        })?;
         Self::validate_metadata(metadata)
     }
     fn validate_metadata(mut metadata: Metadata<'a>) -> Result<Metadata<'a>> {

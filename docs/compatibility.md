@@ -1974,7 +1974,10 @@ and data exports, rebasing).
   `-ffat-lto-objects` objects link from their machine code.
 - PE and direct Mach-O links default to the installed libLTO selected by
   `cargo build`. PE falls back to the compiler's libLTO beside tools on `PATH`
-  if that SDK is no longer installed; `--lto-library PATH`
+  if that SDK is no longer installed. Bitcode from a newer LLVM than that
+  libLTO's takes libLTO from the nearest installed LLVM at least as new, found
+  as for ELF's LLVMgold (see [LTO](#lto)); with none, the link says which
+  release to install. `--lto-library PATH`
   selects it (and selects PE). For bitcode-only PE links, use `/MACHINE:x64`
   or `/MACHINE:arm64`. Bald's `--lto-library`, `--lto-adapter` and
   `--lto-cache-dir` are not GNU options: an lld-link command line keeps

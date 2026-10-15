@@ -388,3 +388,127 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         }
     }
 }
+
+/// Wasm, PE and Mach-O bitcode from the newer LLVM `BALD_TEST_NEWER_LLVM`
+/// names, with that LLVM reachable only through `clang-<major>` on PATH.
+/// LLVM reads only bitcode from its own release or an older one: bald used
+/// to hand this to its build SDK's older libLTO, which refused it.
+#[cfg(unix)]
+#[test]
+fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto() {
+    let Some(llvm) = bald_test_support_lto::newer::NewerLlvm::find() else {
+        return;
+    };
+    let t = tempfile::tempdir().unwrap();
+    let path = |name: &str| t.path().join(name);
+    let search = llvm.path_with_versioned_clang(&path("versioned"));
+    std::fs::write(
+        path("l.c"),
+        "__attribute__((noinline)) int helper(int x){ return x + 2; }\nint lib(int x){ return helper(x); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        path("m.c"),
+        "int lib(int); __attribute__((export_name(\"run\"))) int run(void){ return lib(40); }\nint main(void){ return run(); }\n",
+    )
+    .unwrap();
+    let library = std::fs::canonicalize(llvm.root.join("lib/libLTO.so")).unwrap();
+    for (target, flags) in [
+        ("wasm32", &["--wasm", "--no-entry"][..]),
+        (
+            "x86_64-pc-windows-msvc",
+            &[
+                "--no-fork",
+                "/machine:x64",
+                "/entry:main",
+                "/nodefaultlib",
+                "/subsystem:console",
+            ][..],
+        ),
+        (
+            "arm64-apple-macos11",
+            &[
+                "--no-fork",
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "11.0",
+                "11.0",
+                "-static",
+                "-e",
+                "_main",
+            ][..],
+        ),
+    ] {
+        for mode in ["-flto=full", "-flto=thin"] {
+            let objects: Vec<_> = ["m", "l"]
+                .iter()
+                .map(|name| {
+                    let object = path(&format!("{name}-{target}{mode}.o"));
+                    success(
+                        Command::new(llvm.tool("clang"))
+                            .args(["-target", target, "-O2", mode, "-c"])
+                            .arg(path(&format!("{name}.c")))
+                            .arg("-o")
+                            .arg(&object),
+                    );
+                    object
+                })
+                .collect();
+            let output = path(&format!("out-{target}{mode}"));
+            let link = |search: &std::ffi::OsStr| {
+                Command::new(env!("CARGO_BIN_EXE_bald"))
+                    .env_remove("BALD_LTO_ADAPTER")
+                    .env("BALD_CACHE", "0")
+                    .env("XDG_CACHE_HOME", path("xdg"))
+                    .env("PATH", search)
+                    .args(flags)
+                    .arg("--verbose")
+                    .arg("-o")
+                    .arg(&output)
+                    .args(&objects)
+                    .output()
+                    .unwrap()
+            };
+            let result = link(&search);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            if target.contains("apple") {
+                // Mach-O compiles through libLTO alone without a helper.
+                assert!(result.status.success(), "{target}: {stderr}");
+            } else {
+                // No helper exists for that libLTO, and the error says how
+                // to build one beside it.
+                assert!(!result.status.success(), "{target}: {stderr}");
+                assert!(
+                    stderr.contains(&format!(
+                        "LTO requires a shared helper matching libLTO {}",
+                        library.display()
+                    )) && stderr.contains("bald-lto-build -- --llvm-config"),
+                    "{target}: {stderr}"
+                );
+            }
+            assert!(
+                stderr.contains(&format!("using libLTO {}", llvm.root.join("lib").display()))
+                    || stderr.contains(&format!(
+                        "using libLTO {}",
+                        library.parent().unwrap().display()
+                    )),
+                "{target}: {stderr}"
+            );
+            // Where nothing that new is installed, the error says what to do.
+            if !llvm.installed_where_bald_looks() {
+                let result = link(&std::env::var_os("PATH").unwrap_or_default());
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                assert!(
+                    !result.status.success()
+                        && stderr.contains(&format!(
+                            "LLVM {0} wrote this bitcode, which needs libLTO from LLVM {0} or newer",
+                            llvm.major
+                        )),
+                    "{target}: {stderr}"
+                );
+            }
+        }
+    }
+}

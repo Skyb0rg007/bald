@@ -11,6 +11,11 @@ pub fn library_path() -> PathBuf {
     PathBuf::from(LIBRARY)
 }
 
+/// The LLVM major of the build SDK's libLTO; `None` for a cross build.
+pub fn library_major() -> Option<u32> {
+    VERSION.split('.').next()?.parse().ok()
+}
+
 pub fn library() -> Option<PathBuf> {
     if LIBRARY.is_empty() {
         return None;

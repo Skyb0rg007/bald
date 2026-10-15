@@ -5,6 +5,8 @@ edition = "2021"
 
 [dependencies]
 bald-lto-built = { path = "../bald-lto-built" }
+bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
+bald-llvm-locate = { path = "../bald-llvm-locate" }
 bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
 bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }

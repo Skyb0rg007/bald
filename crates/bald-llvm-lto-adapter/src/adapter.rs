@@ -200,7 +200,7 @@ impl Options {
         // A helper that fails to load is a broken installation, not a missing
         // one: report it rather than mask it with the embedded helper.
         if broken {
-            anyhow::bail!(helper_message(version, &rejected));
+            anyhow::bail!(helper_message(version, library, &rejected));
         }
         if let Some(path) = bald_lto_built::builtin::helper(version)? {
             probe(&path)?;
@@ -212,16 +212,44 @@ impl Options {
                 }
             }
         }
-        let message = helper_message(version, &rejected);
+        let message = helper_message(version, library, &rejected);
         if broken {
             anyhow::bail!(message);
         }
         Err(NoMatchingHelper(message).into())
     }
 }
-fn helper_message(version: &str, rejected: &[String]) -> String {
-    format!("LTO requires a shared helper matching libLTO ({version}); run cargo run --locked -p bald-lto-build -- with the matching --llvm-config and pass --lto-adapter=PATH{}",
-        if rejected.is_empty() { String::new() } else { format!("; rejected: {}", rejected.join(", ")) })
+/// What to run to give `library` a helper: build one with its LLVM's
+/// llvm-config into the directory discovery searches beside it.
+fn helper_message(version: &str, library: &Path, rejected: &[String]) -> String {
+    let library = library
+        .canonicalize()
+        .unwrap_or_else(|_| library.to_owned());
+    let directory = library.parent().unwrap_or(Path::new("."));
+    let config = directory
+        .parent()
+        .unwrap_or(directory)
+        .join(format!("bin/llvm-config{}", std::env::consts::EXE_SUFFIX));
+    let sdk = if config.is_file() {
+        String::new()
+    } else {
+        " (it needs that LLVM's development files and llvm-config: on Debian and Ubuntu, \
+         llvm-<major>-dev)"
+            .to_owned()
+    };
+    format!(
+        "LTO requires a shared helper matching libLTO {} ({version}); build one beside it with \
+         `cargo run --locked -p bald-lto-build -- --llvm-config {} --install-dir {}` from \
+         bald's source{sdk}, or pass --lto-adapter=PATH{}",
+        library.display(),
+        config.display(),
+        directory.display(),
+        if rejected.is_empty() {
+            String::new()
+        } else {
+            format!("; rejected: {}", rejected.join(", "))
+        }
+    )
 }
 
 /// No helper, or only helpers built for another LLVM: a driver with another
@@ -237,7 +265,7 @@ impl std::fmt::Display for NoMatchingHelper {
 
 impl std::error::Error for NoMatchingHelper {}
 
-fn llvm_major(text: &str) -> Option<u32> {
+pub(crate) fn llvm_major(text: &str) -> Option<u32> {
     text.split(|c: char| !c.is_ascii_digit())
         .find(|s| !s.is_empty())?
         .parse()

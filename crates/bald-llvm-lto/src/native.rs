@@ -20,6 +20,10 @@ impl<'input> NativeInput<'input> {
         }
     }
 
+    pub fn bytes(&self) -> &'input [u8] {
+        self.bytes
+    }
+
     pub fn metadata(&self, session: &Session) -> Result<&ModuleMetadata> {
         if self.metadata.get().is_none() {
             let metadata = Module::parse_metadata(&session.lib, self.bytes)?.metadata();
