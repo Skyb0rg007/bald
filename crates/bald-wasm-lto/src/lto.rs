@@ -427,7 +427,10 @@ impl<'a> Lto<'a> {
                     output: &opts.output,
                     optimize: opts.lto_optimization.unwrap_or(2),
                     threads: worker_threads(opts, pool_width),
-                    pic: opts.pic() || opts.relocatable,
+                    // Like wasm-ld, --unresolved-symbols=import-dynamic
+                    // compiles PIC too, so code reaches imports through the
+                    // GOT.
+                    pic: opts.pic() || opts.relocatable || opts.import_dynamic,
                     cache: opts.lto_cache.as_deref(),
                     llvm_args: &opts.llvm_args,
                 },

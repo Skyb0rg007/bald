@@ -5089,6 +5089,27 @@ delta:
         self.assertEqual(len(dylink[BINARY]), 1)
         self.assertEqual(dylink[BINARY], dylink[LLD])
 
+    def test_dynamic_imports_compile_lto_as_pic(self):
+        # Like wasm-ld, --unresolved-symbols=import-dynamic compiles LTO
+        # inputs PIC, so their code reaches imported data, weak or strong,
+        # through GOT.mem imports.
+        source = ('extern int wd __attribute__((weak)); extern int sd; int ext(int); int local_data=40; '
+                  'static int helper(int x){return x+1;} int (*volatile fp)(int)=helper; int (*volatile ep)(int)=ext; '
+                  'int lf(int x){return x*3;} '
+                  'int result(void){int (*volatile g)(int)=lf; return (&wd?wd:7)+sd+ext(1)+fp(2)+g(3)+local_data+(ep==0);}')
+        imports = ('(()=>{const memory=new WebAssembly.Memory({initial:2});new Int32Array(memory.buffer)[16]=21;'
+                   'return {env:{memory,ext:x=>x+100},"GOT.mem":{wd:new WebAssembly.Global({value:"i32",mutable:true},64),'
+                   'sd:new WebAssembly.Global({value:"i32",mutable:true},64)},"GOT.func":{ext:new WebAssembly.Global({value:"i32",mutable:true},0)}}})()')
+        for mode in ('full', 'thin'):
+            obj = self.obj('dynamic_lto_'+mode, source, '-flto='+mode)
+            names = {}
+            for linker in (BINARY, LLD):
+                out = self.link([obj], '--export=result', '--unresolved-symbols=import-dynamic', '--import-memory', linker=linker)
+                self.assertEqual(self.execute(out, '(e.__wasm_apply_data_relocs(), e.result())', imports), 21+21+101+3+9+40+1, (mode, linker))
+                names[linker] = self.execute(out, 'WebAssembly.Module.imports(m).map(i=>i.module+"."+i.name).sort()', imports)
+            self.assertEqual(names[BINARY], names[LLD], mode)
+            self.assertIn('GOT.mem.wd', names[BINARY])
+
     def test_dynamic_function_address_in_static_module(self):
         # As in wasm-ld, non-PIC data holds the loader's table index for an
         # imported function, from its GOT.func import, stored by

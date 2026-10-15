@@ -395,7 +395,8 @@ packaging, backend selection, SDK builds and the helper.
 `--lto-O0`..`--lto-O3` set the optimization level. `--thinlto-jobs=N` sets
 backend concurrency independently of `--threads`. `--lto-obj-path=PATH` saves
 generated objects (extra objects get numbered suffixes). `--disable-verify`
-turns off LLVM's IR verifier.
+turns off LLVM's IR verifier. As in wasm-ld, `--shared`, `--pie`, `-r` and
+`--unresolved-symbols=import-dynamic` links compile bitcode as PIC.
 
 Bitcode runtime helpers are selected before LTO using LLVM's runtime-symbol
 list, so code generation rarely forces a recompile when it introduces a runtime
