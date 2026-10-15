@@ -1730,8 +1730,9 @@ ones, from COFF objects, import libraries and static archives.
   follow the ordinal. In GNU-style links an `@` word is an ordinal only
   when it is `@` alone or `@` before a digit, as GNU ld's lexer reads it;
   any other, a fastcall `@name@N`, names the next export there too, as in
-  GNU ld and ld.lld. GNU-style links reject the other forms, as GNU ld
-  does.
+  GNU ld and ld.lld. Its number reads as GNU ld's `strtoul(..., 0)` does:
+  `@0x10` is 16 and `@010` is 8. GNU-style links reject the other forms,
+  as GNU ld does.
   A comma in an export is an error under lld-link ("unknown directive"),
   as in lld-link 23; GNU-style links take commas after the ordinal and
   between exports, and refuse an ordinal after a comma or attribute, as

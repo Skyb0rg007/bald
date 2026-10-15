@@ -264,6 +264,28 @@ fn gnu_ordinal(word: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
+/// GNU ld's reading of a number: its lexer's digits (hex digits and `x`)
+/// through `strtoul(digits, 0, 0)`, so `0x10` is 16 and `010` is 8, and
+/// reading stops at the first character the base has no digit for.
+/// `None` for a word with other characters, or past `u64`.
+fn gnu_number(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_hexdigit() || b == b'x') {
+        return None;
+    }
+    let (radix, digits) = match text.strip_prefix("0x") {
+        Some(hex) if hex.starts_with(|c: char| c.is_ascii_hexdigit()) => (16, hex),
+        _ if text.starts_with('0') => (8, text),
+        _ => (10, text),
+    };
+    let end = digits
+        .find(|c: char| !c.is_digit(radix))
+        .unwrap_or(digits.len());
+    if end == 0 {
+        return Some(0);
+    }
+    u64::from_str_radix(&digits[..end], radix).ok()
+}
+
 /// Only the next export follows GNU ld's `== name`: an ordinal, attribute
 /// or comma is its syntax error.
 #[cold]
@@ -435,8 +457,8 @@ fn export_spec(
             if attributed {
                 bail!("{source}:{line}: export ordinal `{option}` after an attribute");
             }
-            let parsed = number
-                .parse::<u16>()
+            let parsed = gnu_number(number)
+                .and_then(|value| u16::try_from(value).ok())
                 .with_context(|| format!("{source}:{line}: invalid export ordinal `{option}`"))?;
             if parsed == 0 {
                 bail!("{source}:{line}: export ordinal must be from 1 through 65535");
@@ -784,9 +806,24 @@ mod tests {
             ("EXPORTS\nf1 DATA\n@fst@4\n", &["f1,DATA", "@fst@4"]),
             ("EXPORTS\nf1\n@5\n", &["f1,@5"]),
             ("EXPORTS\nf1\n@ 5 NONAME\n", &["f1,@5,NONAME"]),
+            // strtoul's bases, as GNU ld reads ordinals.
+            ("EXPORTS\nf1 @0x1F\n", &["f1,@31"]),
+            ("EXPORTS\nf1 @ 0x10\n", &["f1,@16"]),
+            ("EXPORTS\nf1 @010\n", &["f1,@8"]),
+            ("EXPORTS\nf1 @1a\n", &["f1,@1"]),
         ] {
             let parsed = parse_module_definition("api.def", definition.as_bytes(), true).unwrap();
             assert_eq!(parsed.exports, exports, "{definition:?}");
+        }
+        for definition in [
+            "EXPORTS\nf1 @08\n",
+            "EXPORTS\nf1 @0x10000\n",
+            "EXPORTS\nf1 @0X10\n",
+        ] {
+            assert!(
+                parse_module_definition("api.def", definition.as_bytes(), true).is_err(),
+                "accepted {definition:?}"
+            );
         }
         let error = parse_module_definition("api.def", b"EXPORTS\nf1 DATA\n@5\n", true);
         assert!(
