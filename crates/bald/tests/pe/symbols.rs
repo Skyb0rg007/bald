@@ -538,6 +538,53 @@ fn alternatename_chains_through_exports_entries_and_import_libraries() {
     same_as_lld_link(&t, "import_alias", &dll(&[&direct, &library], &[]), None);
 }
 
+/// lld-link 23 repeats its `/ALTERNATENAME` pass only when applying a pair
+/// loads an archive member, not when the target's member was already
+/// loaded for another name (`d`).
+#[test]
+fn alternatename_targets_in_loaded_members_load_nothing_more() {
+    if !tools() || !has("llvm-mc") || !has("llvm-lib") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let member = |name: &str, target: &str| {
+        let source =
+            format!("  .text\n  .globl d\nd: .quad 1\n  .globl {target}\n{target}: .quad 2\n");
+        let object = assemble(&t, name, &source);
+        t.llvm_lib(&format!("{name}.lib"), &[&object])
+    };
+    let lib_z = member("member_z", "z");
+    let lib_a = member("member_a", "a");
+    for (name, refs, aliases, library) in [
+        ("chain", "d e c", "c=z b=c e=c", &lib_z),
+        ("cycle", "d e", "b=e e=a a=e", &lib_a),
+    ] {
+        for loaded in [true, false] {
+            let quads: String = (refs.split(' '))
+                .filter(|&r| loaded || r != "d")
+                .map(|r| format!("  .quad {r}\n"))
+                .collect();
+            let directives: String = (aliases.split(' '))
+                .map(|pair| format!(" /alternatename:{pair}"))
+                .collect();
+            let source =
+                format!("  .text\n{quads}  .section .drectve,\"yn\"\n  .ascii \"{directives}\"\n");
+            let tag = format!("{name}_{loaded}");
+            let object = assemble(&t, &tag, &source);
+            let args: Vec<std::ffi::OsString> = ["/dll", "/noentry", "/nodefaultlib", "/include:b"]
+                .iter()
+                .map(Into::into)
+                .chain([object.into_os_string(), library.clone().into_os_string()])
+                .collect();
+            // With `d` referenced the member is loaded before any pair
+            // applies, so `b`'s chain stays unapplied.
+            let error = loaded.then_some("undefined symbol");
+            same_as_lld_link(&t, &tag, &args, error);
+        }
+    }
+}
+
 /// Conflicting aliases are diagnosed while collecting directives, even when
 /// their source is unused.
 #[test]

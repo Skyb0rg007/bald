@@ -175,26 +175,11 @@ fn one_hop_alternate_names<'a>(
     if !aliases.iter().any(|(_, to)| sources.contains(to)) {
         return;
     }
-    // Names the symbol table holds as undefined references, and the
-    // definitions only an archive member supplies (lazy until referenced).
-    let mut referenced: FxHashSet<&[u8]> = FxHashSet::default();
-    let mut in_members: FxHashSet<&[u8]> = FxHashSet::default();
-    for object in objects {
-        let member = object.name.ends_with(')') && object.name.contains('(');
-        for symbol in &object.symbols {
-            if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
-                continue;
-            }
-            if symbol.section_number == IMAGE_SYM_UNDEFINED {
-                referenced.insert(object.symbol_name(symbol));
-            } else if member {
-                in_members.insert(object.symbol_name(symbol));
-            }
-        }
-        referenced.extend(object.directive_values(b"include"));
+    let mut table = LazyTable::new(objects);
+    for name in one_hop.roots.iter().chain(coff_weak.values()) {
+        table.refer(name);
     }
-    referenced.extend(coff_weak.values().copied());
-    referenced.extend(one_hop.roots.iter().copied());
+    table.settle();
     let resolves = |name: &[u8]| {
         defined.contains_key(name) || coff_weak.contains_key(name) || imported.contains(name)
     };
@@ -202,22 +187,99 @@ fn one_hop_alternate_names<'a>(
     ordered.sort_unstable();
     let mut applied: FxHashSet<&[u8]> = FxHashSet::default();
     loop {
-        let mut loaded = false;
         for &(from, to) in &ordered {
-            if applied.contains(from) || resolves(from) || !referenced.contains(from) {
+            if applied.contains(from) || resolves(from) || !table.referenced.contains(from) {
                 continue;
             }
             if !sources.contains(to) || resolves(to) || applied.contains(to) {
                 applied.insert(from);
-                // A lazy target is now referenced, and its member loads.
-                loaded |= in_members.contains(to) && referenced.insert(to);
+                table.refer(to);
             }
         }
-        if !loaded {
+        // A lazy target is now referenced, and its member loads.
+        if !table.settle() {
             break;
         }
     }
     aliases.retain(|&(from, to)| applied.contains(from) || !sources.contains(to) || resolves(to));
+}
+
+/// The names lld-link's symbol table holds as undefined references, and
+/// which archive members it has loaded: the members Bald loaded that
+/// define a referenced name.
+struct LazyTable<'o, 'a> {
+    objects: &'o [CoffObject<'a>],
+    referenced: FxHashSet<&'o [u8]>,
+    /// The member first defining each name a loaded member defines.
+    definer: FxHashMap<&'o [u8], usize>,
+    loaded: Vec<bool>,
+    pending: Vec<&'o [u8]>,
+}
+
+impl<'o, 'a> LazyTable<'o, 'a> {
+    fn new(objects: &'o [CoffObject<'a>]) -> Self {
+        let mut table = Self {
+            objects,
+            referenced: FxHashSet::default(),
+            definer: FxHashMap::default(),
+            loaded: vec![false; objects.len()],
+            pending: Vec::new(),
+        };
+        for (oi, object) in objects.iter().enumerate() {
+            if object.name.ends_with(')') && object.name.contains('(') {
+                for symbol in &object.symbols {
+                    if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && (symbol.section_number != IMAGE_SYM_UNDEFINED || symbol.value != 0)
+                    {
+                        table
+                            .definer
+                            .entry(object.symbol_name(symbol))
+                            .or_insert(oi);
+                    }
+                }
+            } else {
+                table.load(oi);
+            }
+        }
+        table
+    }
+
+    fn refer(&mut self, name: &'o [u8]) {
+        if self.referenced.insert(name) {
+            self.pending.push(name);
+        }
+    }
+
+    /// Load `oi`, whose undefined names become references.
+    fn load(&mut self, oi: usize) {
+        self.loaded[oi] = true;
+        let object = &self.objects[oi];
+        for symbol in &object.symbols {
+            if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                && symbol.section_number == IMAGE_SYM_UNDEFINED
+                && symbol.value == 0
+            {
+                self.refer(object.symbol_name(symbol));
+            }
+        }
+        for name in object.directive_values(b"include") {
+            self.refer(name);
+        }
+    }
+
+    /// Load the members the new references pull; whether any loaded.
+    fn settle(&mut self) -> bool {
+        let mut any = false;
+        while let Some(name) = self.pending.pop() {
+            if let Some(&oi) = self.definer.get(name)
+                && !self.loaded[oi]
+            {
+                self.load(oi);
+                any = true;
+            }
+        }
+        any
+    }
 }
 
 fn collect_weak_aliases<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<(&'a [u8], &'a [u8])>> {

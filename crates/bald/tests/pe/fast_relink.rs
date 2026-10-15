@@ -3411,6 +3411,43 @@ fn an_alternatename_chain_follows_its_reference_across_relinks() {
     assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix-chain"), 42);
 }
 
+/// lld-link repeats its `/ALTERNATENAME` pass, and so applies
+/// `chosen=middle` after `middle=target`, only when applying a pair loads
+/// `target`'s member. An edit adding the first reference to another name
+/// of that member loads it beforehand, and leaves `chosen` undefined in a
+/// relink as in a scratch link.
+#[test]
+fn a_reference_loading_an_alias_targets_member_links_in_full() {
+    if !tools() || !has("llvm-lib") {
+        return;
+    }
+    let t = P::new();
+    let aliases = t.cc("aliases.s", ".section .drectve,\"yn\"\n.ascii \" /alternatename:chosen=middle /alternatename:middle=target\"\n");
+    let member = t.cc_flags(
+        X64,
+        "member.c",
+        "int target(void){return 42;}int other(void){return 1;}",
+        &["-O0"],
+    );
+    let library = t.llvm_lib("member.lib", &[&member]);
+    let entry = t.cc_flags(
+        X64,
+        "entry.c",
+        "int chosen(void);int middle(void);int (*keep)(void)=middle;\
+         int entry(void){return chosen();}",
+        &["-O0"],
+    );
+    let helper = |body: &str| t.cc_flags(X64, "helper.c", body, &["-O0"]);
+    let object = helper("int helper(void){return 0;}");
+    let inputs: [&Path; 4] = [&entry, &aliases, &object, &library];
+    assert_full(&link_nopdb(&t, &inputs), "initial link");
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wineprefix-member"), 42);
+    helper("int other(void);int helper(void){return other();}");
+    let loaded = link_nopdb_output(&t, &inputs);
+    assert!(!loaded.status.success(), "{}", stderr(&loaded));
+    assert!(stderr(&loaded).contains("chosen"), "{}", stderr(&loaded));
+}
+
 /// A full link pulls no archive member for a name a loose object gives a
 /// weak alias, so an edit adding such an alias for a name a linked member
 /// defines must link in full rather than keep the member's definition.

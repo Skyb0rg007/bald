@@ -207,9 +207,11 @@ pub struct State {
     pub kept_aliases: Vec<(u32, u128)>,
     /// Sorted: (name key, object, bits) for the names whose own
     /// `/ALTERNATENAME` decides, as lld-link applies them, whether another
-    /// alias to them applies: each object that refers to (bit 1) or defines
-    /// (bit 2) one, and a `u32::MAX` entry for each name. A patch that
-    /// changes these links in full.
+    /// alias to them applies, and the names of each archive member defining
+    /// an alias target, whose references decide whether applying the alias
+    /// loads it: each object that refers to (bit 1) or defines (bit 2) one,
+    /// and a `u32::MAX` entry for each name. A patch that changes these
+    /// links in full.
     pub chain_names: Vec<(u128, u32, u8)>,
     /// For each archive member with export directives: (object, the names
     /// it defines, the other objects that refer to any of them, or None for

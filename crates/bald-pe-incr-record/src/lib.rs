@@ -400,7 +400,8 @@ fn kept_aliases(inputs: &Inputs<'_, '_>) -> Vec<(u32, u128)> {
 }
 
 /// `State::chain_names`: under lld-link, the alias sources another
-/// `/ALTERNATENAME` names as its target, and the objects mentioning them.
+/// `/ALTERNATENAME` names as its target and the names of the archive
+/// members defining a target, and the objects mentioning them.
 fn chain_names(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32, u8)> {
     let key = bald_pe_incr_state::state::name_key;
     if !inputs.prepared.one_hop_alternates {
@@ -410,10 +411,28 @@ fn chain_names(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32, u8)> {
         return Vec::new();
     };
     let sources: FxHashSet<&[u8]> = aliases.iter().map(|&(from, _)| from).collect();
-    let names: FxHashSet<&[u8]> = (aliases.iter())
+    let mut names: FxHashSet<&[u8]> = (aliases.iter())
         .map(|&(_, to)| to)
         .filter(|to| sources.contains(to))
         .collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    // Whether an applied pair loads its target's member, and so makes
+    // lld-link repeat its pass, depends on the references to every name
+    // that member defines.
+    let targets: FxHashSet<&[u8]> = aliases.iter().map(|&(_, to)| to).collect();
+    for object in inputs.objects {
+        if !(object.name.ends_with(')') && object.name.contains('(')) {
+            continue;
+        }
+        let defines = (object.symbols.iter())
+            .filter(|s| s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0)
+            .map(|s| object.symbol_name(s));
+        if defines.clone().any(|name| targets.contains(name)) {
+            names.extend(defines);
+        }
+    }
     let mut chain: Vec<(u128, u32, u8)> = names.iter().map(|n| (key(n), u32::MAX, 0)).collect();
     for (oi, object) in inputs.objects.iter().enumerate() {
         chain.extend(chain_bits(object, &names).map(|(n, bits)| (key(n), oi as u32, bits)));
