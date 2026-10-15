@@ -1656,8 +1656,9 @@ ones, from COFF objects, import libraries and static archives.
   ordinals; `NONAME` exports bind by ordinal (one without an ordinal is
   refused under lld-link, as lld-link does, and numbered like any other
   in GNU-style links, as GNU ld does); `DATA`/`PRIVATE` carry into the
-  side outputs. An explicit export of a symbol in a non-code section is
-  `DATA` in the import library even without the keyword, on purpose:
+  side outputs. An explicit export of a symbol in a non-code section (one
+  neither flagged code nor executable) is `DATA` in the import library
+  even without the keyword, on purpose:
   lld-link 23 and GNU ld import it as code, binding its bare name to a
   jump thunk, so a client that names it without `dllimport` links and
   silently reads the thunk's bytes. Bald's member offers only `__imp_`, so

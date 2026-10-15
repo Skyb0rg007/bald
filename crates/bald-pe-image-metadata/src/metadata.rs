@@ -1,7 +1,9 @@
 use anyhow::{Context, Result, bail, ensure};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
+use bald_coff_types::{
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE,
+};
 use bald_pe_export as export;
 use bald_pe_pdb as pdb;
 use bald_pe_write_debug::{ModuleMetadata, collect_pdb_modules_with_metadata};
@@ -462,7 +464,12 @@ pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<E
                     .definitions
                     .get(request.target.as_bytes())
                     .is_some_and(|definition| {
-                        prepared.outsecs[definition.out.index()].chars & IMAGE_SCN_CNT_CODE == 0
+                        // Code is executable or flagged code; a function in
+                        // an executable section lacking CNT_CODE still needs
+                        // its thunk.
+                        prepared.outsecs[definition.out.index()].chars
+                            & (IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE)
+                            == 0
                     });
             ExportSymbol {
                 name: request.name.clone(),

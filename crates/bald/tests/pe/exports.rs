@@ -187,6 +187,60 @@ fn definition_constant_and_description_match_the_references() {
     }
 }
 
+/// Bald imports a function export as code when its output section is
+/// executable even without IMAGE_SCN_CNT_CODE: here a section flagged only
+/// MEM_EXECUTE | MEM_READ. It took CNT_CODE alone as code and gave the
+/// function a DATA member, so callers through the bare name could not link.
+#[test]
+fn executable_sections_without_cnt_code_export_code() {
+    if !tools() || !has("llvm-mc") || !has("llvm-nm") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let source = t.path("xonly.s");
+    fs::write(
+        &source,
+        ".section .xtext,\"xr\"\n.globl f\nf: movl $42, %eax\nret\n",
+    )
+    .unwrap();
+    let object = t.path("xonly.obj");
+    run(Command::new("llvm-mc")
+        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
+        .arg(&object)
+        .arg(&source));
+    // Clear IMAGE_SCN_CNT_CODE from `.xtext`, leaving MEM_EXECUTE.
+    let mut bytes = fs::read(&object).unwrap();
+    let sections = usize::from(u16::from_le_bytes([bytes[2], bytes[3]]));
+    let optional = usize::from(u16::from_le_bytes([bytes[16], bytes[17]]));
+    for index in 0..sections {
+        let at = 20 + optional + 40 * index;
+        if bytes[at..at + 8].starts_with(b".xtext") {
+            let flags = u32::from_le_bytes(bytes[at + 36..at + 40].try_into().unwrap()) & !0x20;
+            bytes[at + 36..at + 40].copy_from_slice(&flags.to_le_bytes());
+        }
+    }
+    fs::write(&object, bytes).unwrap();
+    let mut libraries = Vec::new();
+    for (tag, mut linker) in [
+        ("bald", bald_as_lld_link(t.dir.path())),
+        ("lld", reference_lld(Flavor::LldLink)),
+    ] {
+        let implib = t.path(&format!("xonly_{tag}.lib"));
+        run(linker
+            .args(["/dll", "/noentry", "/nodefaultlib", "/export:f"])
+            .arg(format!(
+                "/out:{}",
+                t.path(&format!("xonly_{tag}.dll")).display()
+            ))
+            .arg(format!("/implib:{}", implib.display()))
+            .arg(&object));
+        libraries.push(short_import_types(&implib));
+    }
+    assert_eq!(libraries[0].0, ["f 0"]);
+    assert_eq!(libraries[0], libraries[1]);
+}
+
 /// lld-link 23 writes its import library before it numbers the exports:
 /// a member's ordinal/hint field holds the ordinal the export named, or 0.
 /// Bald wrote every export's assigned ordinal there.
