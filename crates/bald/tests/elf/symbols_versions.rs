@@ -3638,6 +3638,73 @@ fn weak_member_does_not_upgrade_a_late_common() {
     );
 }
 
+/// A common in a group whose archive provides the name defines it only for
+/// what GNU ld reads after the common: a member extracted before it, from
+/// an archive before the group or on the group's first pass, finds the name
+/// undefined and extracts its provider.
+#[test]
+fn a_grouped_common_leaves_earlier_references_undefined() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    const EXIT: &str = " mov %eax, %edi\n mov $60, %eax\n syscall\n";
+    // Exits with x, and with the weak member's mark, if extracted.
+    t.obj(
+        "main.s",
+        &format!(".text\n.globl _start\n_start:\n call y\n{EXIT}"),
+        &[],
+    );
+    t.obj(
+        "marked.s",
+        &format!(".text\n.globl _start\n_start:\n call y\n.weak mark\n mov $mark, %eax\n{EXIT}"),
+        &[],
+    );
+    let user = t.obj(
+        "user.s",
+        ".text\n.globl y\ny:\n mov x(%rip), %eax\n ret\n",
+        &[],
+    );
+    let strong = t.obj("strong.s", ".data\n.globl x\nx: .long 3\n", &[]);
+    t.archive("lib.a", &[&user, &strong], "rcs");
+    let weak = t.obj(
+        "weak.s",
+        ".data\n.weak x\nx: .long 5\n.globl mark\nmark = 7\n",
+        &[],
+    );
+    t.archive("group.a", &[&user, &weak], "rcs");
+    let member_common = t.obj("member-common.s", ".comm x,4,4\n", &[]);
+    t.archive("commons.a", &[&member_common], "rcs");
+    t.obj("common.s", ".comm x,4,4\n", &[]);
+    exits_as_in_gnu_ld(
+        &t,
+        &[
+            (
+                &[
+                    "main.o",
+                    "lib.a",
+                    "--start-group",
+                    "common.o",
+                    "commons.a",
+                    "--end-group",
+                ],
+                Some(3),
+            ),
+            (
+                &[
+                    "marked.o",
+                    "--start-group",
+                    "group.a",
+                    "common.o",
+                    "--end-group",
+                ],
+                Some(7),
+            ),
+        ],
+    );
+}
+
 /// An object that defines a name strongly after a late common and before
 /// an archive defining it is scanned again leaves the name defined, so GNU
 /// ld's rescan extracts nothing for it; one read after the rescan collides

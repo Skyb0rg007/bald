@@ -208,8 +208,6 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
         wanted.entry(confirm).or_default().push(index);
     }
     let earliest = late.iter().map(|late| late.1).min().unwrap_or(0);
-    // A member of the common's group provides the name too.
-    let mut grouped = vec![false; late.len()];
     for (member, file) in files.iter().enumerate() {
         let ExtractionView::Summary {
             syms,
@@ -225,17 +223,12 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
             continue;
         }
         for (symbol, meta) in syms.iter().zip(meta) {
-            let (LazySym::Def(name) | LazySym::Common(name) | LazySym::StrongDef(name)) = *symbol
-            else {
+            let LazySym::StrongDef(name) = *symbol else {
                 continue;
             };
             for &index in wanted.get(&meta.c).into_iter().flatten() {
                 let (file, common, _, common_name, upgrade) = &mut late[index];
                 if *common_name != name {
-                    continue;
-                }
-                grouped[index] |= rank == *common && *common != 0;
-                if !matches!(symbol, LazySym::StrongDef(_)) {
                     continue;
                 }
                 let visit = rescan(member, (rank, until), (*file, *common));
@@ -246,19 +239,16 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
         }
     }
     drop_overridden_upgrades(files, seeds, &mut late);
-    for ((file, _, target, name, upgrade), grouped) in late.into_iter().zip(grouped) {
+    for (file, _, target, name, upgrade) in late {
         if let Some((_, member)) = upgrade {
             // The archive's first member to define the name strongly.
             let member = lazy.pick_strong(target, member);
             upgrade_common(target, member, name, want_why, &mut seeds[file]);
         } else {
+            // A member GNU ld's next pass over the common's group extracts
+            // finds the name defined: the drain takes the common as a
+            // definition in the group (`Chosen::group_shadow`).
             seeds[file].shadows.push(target);
-            // GNU ld's next pass over the group finds the name defined: a
-            // member it extracts then does not extract a provider for it.
-            if grouped {
-                let common = DefinitionSeed::new(target.as_match(), COMMON_DEF);
-                seeds[file].deferred_commons.push(common);
-            }
         }
     }
 }
