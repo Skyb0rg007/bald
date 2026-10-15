@@ -112,8 +112,6 @@ const ALREADY: &[&str] = &[
     "-objc_stubs_fast",
     // No LC_ENCRYPTION_INFO_64 is emitted.
     "-no_encryption",
-    // An input of another architecture is already an error.
-    "-arch_errors_fatal",
     // There is no DTrace DOF processing.
     "-no_dtrace_dof",
     // C strings are never tail merged.
@@ -216,6 +214,7 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .1)
                 .extend(patterns);
         }
+        "-arch_errors_fatal" => macho.arch_errors_fatal = true,
         "-ignore_auto_link" => macho.ignore_auto_link = true,
         "--ignore-auto-link-option" => macho.ignore_auto_link_options.push(value(name)?),
         "--strict-auto-link" => macho.strict_auto_link = true,

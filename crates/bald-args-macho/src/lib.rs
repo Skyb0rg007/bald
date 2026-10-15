@@ -129,6 +129,9 @@ pub struct MachoArgs {
     pub force_load_swift_libs: bool,
     /// `--warn-duplicate-rpath` (the default).
     pub warn_duplicate_rpath: bool,
+    /// `-arch_errors_fatal`: an object for another architecture than
+    /// `-arch` is an error, not skipped with a warning.
+    pub arch_errors_fatal: bool,
     /// `--warn-dylib-install-name`.
     pub warn_dylib_install_name: bool,
     /// `--print-dylib-search`.
@@ -216,6 +219,7 @@ impl Default for MachoArgs {
             strict_auto_link: false,
             force_load_swift_libs: false,
             warn_duplicate_rpath: true,
+            arch_errors_fatal: false,
             warn_dylib_install_name: false,
             print_dylib_search: false,
             export_dynamic: false,

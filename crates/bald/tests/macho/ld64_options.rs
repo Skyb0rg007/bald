@@ -1692,6 +1692,32 @@ fn objects_for_another_arch_are_skipped() {
     assert!(stderr.contains("has architecture arm64"), "{stderr}");
 }
 
+/// `-arch_errors_fatal` makes an object for another architecture an error,
+/// as ld64 does, rather than skipping it.
+#[test]
+fn arch_errors_fatal_refuses_objects_for_another_arch() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let main = t.cc("main.c", "int main(void) { return 0; }");
+    let other = t.cc_for(
+        "x86_64-apple-macos11",
+        "other.c",
+        "int other(void) { return 1; }",
+    );
+    let fatal = ["-arch_errors_fatal"];
+    let (_, output) = ld64_link(&t, "arm64", "a.out", &[&main, &other, &stub], &fatal);
+    assert!(!output.status.success(), "a foreign object linked");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("error")
+            && stderr.contains("other.o has architecture x86_64 which is not compatible"),
+        "{stderr}"
+    );
+    let (_, output) = ld64_link(&t, "arm64", "b.out", &[&main, &stub], &fatal);
+    assert_success(&output, "bald -arch_errors_fatal without foreign objects");
+}
+
 /// `-flat_namespace` binds every import by flat lookup (ordinal -2) in both
 /// fixup formats, and a flat-namespace dylib reaches its own exports
 /// through bound slots so another image can interpose them, as ld64.lld.

@@ -88,6 +88,13 @@ pub fn load<'link>(
         &mut foreign_objects,
     );
 
+    // -arch_errors_fatal: what ld64 would skip is an error instead.
+    if request.options.arch_errors_fatal
+        && let Some(error) = foreign_objects.first()
+    {
+        let kind = bald_error::ErrorKind::MalformedInput;
+        return Err(bald_error::message(kind, error.clone()).into_anyhow());
+    }
     if request.trace {
         trace_loaded_inputs(&state.objects, &state.dylibs);
     }
