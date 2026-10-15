@@ -15,6 +15,10 @@ fn run() -> Result<()> {
             Path::new(&args[3]),
         );
     }
+    if args.len() == 1 && matches!(args[0].to_str(), Some("--version" | "-V")) {
+        println!("bald-lto-build {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     match Options::parse(args)? {
         Action::Help => println!(
             "Build the in-process LLVM helper against a shared LLVM SDK.\n\
@@ -23,7 +27,9 @@ fn run() -> Result<()> {
              --cxx PATH          C++ compiler (default: SDK's clang++)\n\
              --output PATH       Exact helper path (default: target/ci-test/{}bald-lto{})\n\
              --install-dir DIR   Install a versioned helper; excludes --output\n\
-             -h, --help          Show this help",
+             -h, --help          Show this help\n\
+             -V, --version       Show the version\n\n\
+             Bald finds a helper installed beside it: --install-dir \"$(dirname \"$(command -v bald)\")\"",
             std::env::consts::DLL_PREFIX,
             std::env::consts::DLL_SUFFIX,
         ),

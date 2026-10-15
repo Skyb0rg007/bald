@@ -88,6 +88,9 @@ def main():
         assert binary(directory, name).is_file(), f"missing binary: {binary(directory, name)}"
         for option in ["--help", "--version"]:
             run([binary(directory, name), option])
+        # --help names the executable the user ran.
+        title = run([binary(directory, name), "--help"]).stdout.splitlines()[0]
+        assert title.startswith(f"{name} "), title
     check_dependencies()
     with tempfile.TemporaryDirectory(prefix="bald-format-binaries-") as temporary:
         root = Path(temporary)

@@ -229,6 +229,13 @@ fn rejects_conflicting_options_and_reports_missing_tools() {
             .output()
             .unwrap(),
     );
+    let version = success(
+        Command::new(env!("CARGO_BIN_EXE_bald-lto-build"))
+            .arg("--version")
+            .output()
+            .unwrap(),
+    );
+    assert!(version.starts_with("bald-lto-build "), "{version}");
 }
 
 #[test]

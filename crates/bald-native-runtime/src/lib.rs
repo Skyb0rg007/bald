@@ -37,6 +37,37 @@ pub fn link(
     run(argv, invocation, color, target, backend).map_err(|failure| failure.with_color(color))
 }
 
+/// `--help` names the executable, says which formats it links and whose
+/// options it takes besides the GNU ld options it lists.
+pub fn help_for(text: String, target: Option<InputFormat>) -> String {
+    let Some(rest) = text.strip_prefix("bald — a fast ELF linker\n\nUSAGE: bald ") else {
+        return text;
+    };
+    let (name, title) = match target {
+        None => (
+            "bald",
+            "a fast linker for ELF, Mach-O, PE/COFF and WebAssembly\n\n\
+             It takes GNU ld's options, listed below, and ld64's for Mach-O inputs,\n\
+             lld-link's /-style ones for PE/COFF, and wasm-ld's after --wasm or run as\n\
+             wasm-ld; see docs/compatibility.md.",
+        ),
+        Some(InputFormat::Elf) => ("bald-elf", "a fast ELF linker"),
+        Some(InputFormat::Macho) => (
+            "bald-macho",
+            "a fast Mach-O linker\n\n\
+             It takes ld64's and ld64.lld's options; docs/compatibility.md lists them.\n\
+             The GNU ld options below are mostly the ELF linker's.",
+        ),
+        Some(InputFormat::Coff) => (
+            "bald-pe",
+            "a fast PE/COFF linker\n\n\
+             It takes MinGW's GNU ld options, listed below, and lld-link's /-style ones;\n\
+             run as lld-link it applies lld-link's defaults (see docs/compatibility.md).",
+        ),
+    };
+    format!("{name} — {title}\n\nUSAGE: {name} {rest}")
+}
+
 /// Whether `program` was run as ld.lld (or a versioned `ld.lld-18`), with
 /// or without Windows' `.exe`, which lld drops in any case before reading
 /// its name. (`file_stem` would leave `ld` of `ld.lld`.)
@@ -107,6 +138,7 @@ fn run(
         Ok(std::ops::ControlFlow::Continue(args)) => args,
         Ok(std::ops::ControlFlow::Break(text)) => {
             use std::io::Write as _;
+            let text = help_for(text, target);
             if let Err(error) = std::io::stdout().lock().write_all(text.as_bytes()) {
                 return Err(CliFailure::categorized(
                     ErrorKind::Environment,
@@ -901,4 +933,39 @@ fn arm_seeded_builder(
             seed.install_worker(index % 8);
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::help_for;
+    use bald_input_format::InputFormat;
+
+    #[test]
+    fn help_names_each_executable_and_keeps_libtools_targets_line() {
+        let help = format!("{}\n", bald_args_values::HELP);
+        for (target, title) in [
+            (
+                None,
+                "bald — a fast linker for ELF, Mach-O, PE/COFF and WebAssembly\n",
+            ),
+            (Some(InputFormat::Elf), "bald-elf — a fast ELF linker\n"),
+            (
+                Some(InputFormat::Macho),
+                "bald-macho — a fast Mach-O linker\n",
+            ),
+            (Some(InputFormat::Coff), "bald-pe — a fast PE/COFF linker\n"),
+        ] {
+            let text = help_for(help.clone(), target);
+            assert!(text.starts_with(title), "{text}");
+            let name = title.split(' ').next().unwrap();
+            assert!(
+                text.contains(&format!("\nUSAGE: {name} [OPTIONS]")),
+                "{text}"
+            );
+            assert!(text.contains(": supported targets: elf64-x86-64"), "{text}");
+        }
+        // Other informational output is left alone.
+        let version = format!("{}\n", bald_args_values::VERSION);
+        assert_eq!(help_for(version.clone(), Some(InputFormat::Coff)), version);
+    }
 }
