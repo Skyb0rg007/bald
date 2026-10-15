@@ -2991,6 +2991,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-dyn-scan",
+ "bald-layout-placement",
  "bald-resolve-types",
  "rustc-hash",
 ]

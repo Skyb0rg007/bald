@@ -5,6 +5,7 @@ use anyhow::Result;
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::{DsoId, FileRef};
 use bald_layout_dyn_scan::ScanPrepareOptions;
+use bald_layout_placement::{DROPPED, Placement};
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashSet;
 
@@ -17,13 +18,16 @@ use rustc_hash::FxHashSet;
 /// on counts: an --as-needed one the link drops takes its references with
 /// it. `used_dsos` holds the --as-needed libraries kept. GNU ld counts a
 /// library it loads for a kept one's DT_NEEDED too. Run as ld.lld, the
-/// post-layout library check refuses both, as lld does.
+/// post-layout library check refuses both, as lld does. A definition
+/// --gc-sections collected is no binding either: GNU ld keeps no hidden
+/// or excluded definition alive for a shared library's reference, which
+/// stays the library's to resolve.
 pub fn check_excluded_references(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     opts: &ScanPrepareOptions<'_>,
-    used_dsos: &FxHashSet<DsoId>,
+    (used_dsos, placements): (&FxHashSet<DsoId>, &[&mut [Placement]]),
 ) -> Result<()> {
     let exclude_libs = opts.exclude_libs;
     let check_excluded = !opts.allow_shlib_undefined && !exclude_libs.is_empty();
@@ -47,6 +51,9 @@ pub fn check_excluded_references(
                 continue;
             };
             let g = &resolution.globals[gidx.index()];
+            if collected(files, placements, g.def) {
+                continue;
+            }
             // GNU ld's "hidden symbol `cb' in main.o is referenced by DSO";
             // a reference asking for a version names another symbol, and
             // what --exclude-libs hides is the check below.
@@ -90,6 +97,17 @@ pub fn check_excluded_references(
         }
     }
     Ok(())
+}
+
+/// Whether `def` is in a section the link dropped (--gc-sections).
+fn collected(files: &[FileRef], placements: &[&mut [Placement]], def: Definition) -> bool {
+    let Definition::Section(reference) = def else {
+        return false;
+    };
+    let file = &files[reference.file.index()];
+    file.sym_real_section(reference.sym.index())
+        .and_then(|section| placements.get(reference.file.index())?.get(section.index()))
+        .is_some_and(|placement| placement.out_sec == DROPPED)
 }
 
 /// GNU ld's warning for each DT_NEEDED entry a kept library has that the

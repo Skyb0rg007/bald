@@ -271,7 +271,7 @@ pub fn build_dynamic_shape(
             dsos,
             resolution,
             &opts.scan.prepare,
-            &selection.used_dsos,
+            (&selection.used_dsos, placements),
         )?;
         bald_layout_dyn_scan::drop_unneeded_exports(
             files,

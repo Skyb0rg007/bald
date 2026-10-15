@@ -592,6 +592,56 @@ fn a_missing_needed_library_is_warned_of_first_and_on_every_link() {
     }
 }
 
+/// A hidden definition --gc-sections collects is no binding for a kept
+/// library's reference: GNU ld links (the reference stays the library's
+/// own, here to a dependency it cannot find), and refuses only when the
+/// definition stays.
+#[test]
+fn a_collected_hidden_definition_is_not_referenced_by_a_library() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    library(&t, "stub", "gone", "int cb = 1;\n", &[]);
+    library(
+        &t,
+        "dep",
+        "n",
+        "extern int cb;\nint nfun(void) { return cb; }\n",
+        &["-Wl,--no-as-needed", "-Lstub", "-lgone"],
+    );
+    std::fs::write(
+        t.path("main.c"),
+        "extern int nfun(void);\n__attribute__((visibility(\"hidden\"))) int cb = 7;\n\
+         int main(void) { return nfun(); }\n",
+    )
+    .unwrap();
+    checked(Command::new("gcc").current_dir(t.dir.path()).args([
+        "-c",
+        "-fPIC",
+        "-fdata-sections",
+        "main.c",
+        "-o",
+        "main.o",
+    ]));
+    for linker in gnu_linkers() {
+        let base = ["main.o", "-o", "out", "-Wl,--as-needed", "-Ldep", "-ln"];
+        let out = link(
+            &t,
+            linker,
+            &[&base[..], &["-Wl,--gc-sections"]].concat(),
+            &[],
+        );
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        let out = link(&t, linker, &base, &[]);
+        assert!(
+            !out.status.success() && stderr(&out).contains("hidden symbol `cb'"),
+            "{linker:?}: {}",
+            stderr(&out)
+        );
+    }
+}
+
 /// `-w` silences the missing-library warning on every link: a null relink
 /// from bald's cache does not repeat what the full link left unsaid.
 #[test]
