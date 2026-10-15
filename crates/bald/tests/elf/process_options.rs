@@ -689,6 +689,53 @@ fn inputs_that_are_the_output_file_are_refused() {
     );
 }
 
+/// Run as ld.lld, bald links an input that is the output, as ld.lld 23
+/// does: it reads its inputs before replacing the output, in a `-r` link of
+/// a file onto itself too, and an output's symbolic link to an input is
+/// replaced, leaving the input alone. Only the GNU drivers refuse these.
+#[test]
+fn ld_lld_links_an_input_that_is_the_output() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "start.s",
+        ".globl _start\n_start:\n mov $60, %eax\n xor %edi, %edi\n syscall\n",
+        &[],
+    );
+    let original = std::fs::read(&object).unwrap();
+    let dir = t.path("");
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(BALD, &lld).unwrap();
+    let reference = bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld);
+    let mut outputs = Vec::new();
+    for linker in [&lld, &reference] {
+        let mut kinds = Vec::new();
+        for args in [&["-r", "x.o", "-o", "x.o"][..], &["x.o", "-o", "x.o"]] {
+            std::fs::write(t.path("x.o"), &original).unwrap();
+            let output = Command::new(linker).current_dir(&dir).args(args).output();
+            assert_success(&output.unwrap());
+            kinds.push(std::fs::read(t.path("x.o")).unwrap()[16]);
+        }
+        std::fs::write(t.path("a.o"), &original).unwrap();
+        let _ = std::fs::remove_file(t.path("out"));
+        std::os::unix::fs::symlink("a.o", t.path("out")).unwrap();
+        let output = Command::new(linker)
+            .current_dir(&dir)
+            .args(["a.o", "-o", "out"])
+            .output();
+        assert_success(&output.unwrap());
+        assert!(std::fs::symlink_metadata(t.path("out")).unwrap().is_file());
+        assert_eq!(std::fs::read(t.path("a.o")).unwrap(), original);
+        outputs.push(kinds);
+    }
+    // ET_REL from the -r link, ET_EXEC from the other.
+    assert_eq!(outputs[0], [1, 2]);
+    assert_eq!(outputs[0], outputs[1]);
+}
+
 #[test]
 fn fork_reports_a_link_process_killed_by_a_signal() {
     // A 4 MiB output under a 100 KiB file-size limit: the forked link process

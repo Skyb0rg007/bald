@@ -140,7 +140,12 @@ fn run(
     // The output as the command line names it, which `redirect` may point
     // elsewhere: what a build's rules, and so `--dependency-file`, call it.
     let named_output = parsed.common.output.clone();
-    let existing_output = bald_special_output::OutputFile::existing(&parsed.common.output);
+    // ld.lld, lld-link and ld64.lld 23 link an input that is the output:
+    // they read their inputs before replacing the output's name.
+    let lld = parsed.pe.lld_link || parsed.elf.linking.ld_lld || parsed.macho.ld64_syntax;
+    let existing_output = (!lld)
+        .then(|| bald_special_output::OutputFile::existing(&parsed.common.output))
+        .flatten();
     if let Some(input) = existing_output
         .as_ref()
         .and_then(|output| input_named_as_output(&parsed, output))

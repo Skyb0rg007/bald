@@ -2066,6 +2066,31 @@ fn reproduce_response_replays_with_windows_quoting() {
     assert!(!replay.join("quoted.tar").exists());
 }
 
+/// lld-link 23 links an input named as its output, reading it before the
+/// image replaces it; only GNU ld refuses such a link.
+#[test]
+fn input_named_as_output_is_linked() {
+    let Some(Inputs { t, exe, .. }) = inputs() else {
+        return;
+    };
+    let object = fs::read(&exe).unwrap();
+    for lld in [false, true] {
+        fs::write(t.path("self.obj"), &object).unwrap();
+        let mut command = if lld {
+            reference_lld(Flavor::LldLink)
+        } else {
+            bald_as_lld_link(t.dir.path())
+        };
+        run(command.current_dir(t.dir.path()).args([
+            "/entry:main",
+            "/nodefaultlib",
+            "/out:self.obj",
+            "self.obj",
+        ]));
+        assert_eq!(&fs::read(t.path("self.obj")).unwrap()[..2], b"MZ", "{lld}");
+    }
+}
+
 /// lld-link replaces an output's symbolic link with the image, as lld-link
 /// 18 does, rather than writing the file the link names as GNU ld would.
 #[cfg(unix)]
