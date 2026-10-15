@@ -1,0 +1,12 @@
+[package]
+name = "bald-pe-gnu-defaults"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args-pe = { path = "../bald-args-pe" }
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+
+[lints]
+workspace = true

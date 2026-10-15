@@ -11,7 +11,7 @@ use bald_coff_archive::{
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
 };
-use bald_pe_write_types::{ExportSymbol, kill_at, msvc_decorated};
+use bald_pe_write_types::{ExportSymbol, kill_at, lld_decorated};
 
 /// IMPORT_OBJECT_CONST, which bald_coff_archive reads but does not name.
 const IMPORT_TYPE_CONST: u16 = 2;
@@ -46,6 +46,17 @@ pub fn definition_file(dll_name: Option<&str>, exports: &[ExportSymbol]) -> Vec<
     out.into_bytes()
 }
 
+/// lld-link's `-output-def` file: `EXPORTS` and each export's name and
+/// ordinal, `DATA` for data, as lld-link 23's writeDefFile() lists them.
+pub fn lld_link_definition_file(exports: &[ExportSymbol]) -> Vec<u8> {
+    let mut out = String::from("EXPORTS\n");
+    for symbol in exports {
+        let data = if symbol.is_data { " DATA" } else { "" };
+        out.push_str(&format!("    {} @{}{data}\n", symbol.name, symbol.ordinal));
+    }
+    out.into_bytes()
+}
+
 /// The symbol GNU ld's import library offers for `export`: on i386 the C
 /// name with its leading underscore, which the member's NOPREFIX name type
 /// takes off again for the loader (`_add` imports `add`, `_mul@8` imports
@@ -76,8 +87,8 @@ fn import_symbol(machine: u16, export: &ExportSymbol, names: &HashSet<&str>) -> 
 /// type: lld-link 23's (see [`lld_link_naming`]) wherever the name it
 /// imports is the one the export table lists, or else one that is. Bald
 /// does not copy lld-link's imports that bind to no export.
-fn lld_link_import_symbol(machine: u16, export: &ExportSymbol) -> (String, u16) {
-    let (symbol, name_type) = lld_link_naming(machine, export);
+fn lld_link_import_symbol(machine: u16, export: &ExportSymbol, mingw: bool) -> (String, u16) {
+    let (symbol, name_type) = lld_link_naming(machine, export, mingw);
     // NONAME imports by ordinal, and EXPORTAS and `==` name the import.
     if export.noname
         || export.export_as().is_some()
@@ -86,7 +97,7 @@ fn lld_link_import_symbol(machine: u16, export: &ExportSymbol) -> (String, u16) 
     {
         return (symbol, name_type);
     }
-    bound_import_symbol(machine, export)
+    bound_import_symbol(machine, export, mingw)
 }
 
 /// The symbol lld-link 23's import library offers for `export`, and its
@@ -100,10 +111,13 @@ fn lld_link_import_symbol(machine: u16, export: &ExportSymbol) -> (String, u16) 
 /// imported as it is, any other `_x` without its `_`, and the rest as they
 /// are. So an i386 rename of a decorated symbol, `baz=_std@4`, imports
 /// `_baz` where the export table lists `baz`, and lld-link's binds nothing.
-fn lld_link_naming(machine: u16, export: &ExportSymbol) -> (String, u16) {
+///
+/// In MinGW mode (`-lldmingw`) a stdcall `x@N` is a C name, and a symbol
+/// `_x@N` is imported without its `_`, as llvm's getNameType() takes them.
+fn lld_link_naming(machine: u16, export: &ExportSymbol, mingw: bool) -> (String, u16) {
     let name = &export.name;
     let i386 = machine == IMAGE_FILE_MACHINE_I386;
-    let external = if i386 && !export.unprefixed() && !msvc_decorated(name.as_bytes()) {
+    let external = if i386 && !export.unprefixed() && !lld_decorated(name.as_bytes(), mingw) {
         format!("_{name}")
     } else {
         name.clone()
@@ -113,7 +127,7 @@ fn lld_link_naming(machine: u16, export: &ExportSymbol) -> (String, u16) {
         let offered = replace(symbol, from, &external).unwrap_or_else(|| symbol.to_owned());
         return (offered, IMPORT_NAME_UNDECORATE);
     }
-    let name_type = if i386 && symbol.starts_with('_') && !symbol.contains('@') {
+    let name_type = if i386 && symbol.starts_with('_') && (mingw || !symbol.contains('@')) {
         IMPORT_NAME_NOPREFIX
     } else {
         IMPORT_NAME_NAME
@@ -127,7 +141,7 @@ fn lld_link_naming(machine: u16, export: &ExportSymbol) -> (String, u16) {
 /// names a target findMangle() found (`baz=_std@4` offers `_baz@4`,
 /// `baz=@fast@8` `@baz@8`), else a name decorated already as it is
 /// (`_ren@4=foo` offers `_ren@4`), else i386's `_` and NOPREFIX.
-fn bound_import_symbol(machine: u16, export: &ExportSymbol) -> (String, u16) {
+fn bound_import_symbol(machine: u16, export: &ExportSymbol, mingw: bool) -> (String, u16) {
     let name = &export.name;
     let i386 = machine == IMAGE_FILE_MACHINE_I386;
     if let Some(symbol) = &export.symbol
@@ -138,7 +152,7 @@ fn bound_import_symbol(machine: u16, export: &ExportSymbol) -> (String, u16) {
             return (offered, IMPORT_NAME_UNDECORATE);
         }
     }
-    if i386 && !msvc_decorated(name.as_bytes()) {
+    if i386 && !lld_decorated(name.as_bytes(), mingw) {
         (format!("_{name}"), IMPORT_NAME_NOPREFIX)
     } else {
         (name.clone(), IMPORT_NAME_NAME)
@@ -182,8 +196,9 @@ fn replace(symbol: &str, from: &str, to: &str) -> Option<String> {
 enum Naming {
     /// GNU ld's `--out-implib` for the DLL it links.
     Gnu,
-    /// lld-link's `/implib`, whose exports name MSVC symbols.
-    Msvc,
+    /// lld-link's `/implib`, whose exports name MSVC symbols (MinGW ones
+    /// under `-lldmingw`).
+    Msvc { mingw: bool },
     /// GNU ld linking against a DLL directly (`pe_implied_import_dll`):
     /// each export name is the symbol, with i386's leading underscore
     /// unless it starts with `@`.
@@ -204,13 +219,15 @@ pub fn dll_import_library(
     write_import_library(machine, dll_name, exports, Naming::Dll)
 }
 
-/// lld-link's import library, whose exports name MSVC symbols.
+/// lld-link's import library, whose exports name MSVC symbols, or under
+/// `-lldmingw` (`mingw`) MinGW ones.
 pub fn lld_link_import_library(
     machine: u16,
     dll_name: &str,
     exports: &[ExportSymbol],
+    mingw: bool,
 ) -> Result<Vec<u8>> {
-    write_import_library(machine, dll_name, exports, Naming::Msvc)
+    write_import_library(machine, dll_name, exports, Naming::Msvc { mingw })
 }
 
 fn write_import_library(
@@ -241,7 +258,7 @@ fn write_import_library(
                 (format!("_{}", symbol.name), IMPORT_NAME_NOPREFIX)
             }
             Naming::Dll => (symbol.name.clone(), IMPORT_NAME_NAME),
-            Naming::Msvc => lld_link_import_symbol(machine, symbol),
+            Naming::Msvc { mingw } => lld_link_import_symbol(machine, symbol, mingw),
             Naming::Gnu => import_symbol(machine, symbol, &exported),
         })
         .collect();
@@ -258,7 +275,7 @@ fn write_import_library(
     // export named (its import library comes before ordinals are
     // assigned), GNU ld every export's ordinal.
     let hint = |symbol: &ExportSymbol| {
-        if naming == Naming::Msvc && !symbol.explicit_ordinal {
+        if matches!(naming, Naming::Msvc { .. }) && !symbol.explicit_ordinal {
             0
         } else {
             symbol.ordinal
@@ -267,7 +284,7 @@ fn write_import_library(
     // lld-link's CONSTANT makes an IMPORT_OBJECT_CONST member (even with
     // DATA), which GNU ld's import libraries have no form for.
     let import_type = |symbol: &ExportSymbol| {
-        if naming == Naming::Msvc && symbol.is_constant {
+        if matches!(naming, Naming::Msvc { .. }) && symbol.is_constant {
             IMPORT_TYPE_CONST
         } else if symbol.is_data {
             IMPORT_TYPE_DATA
@@ -287,7 +304,7 @@ fn write_import_library(
             // lld-link names EXPORTAS's export by its string; GNU-style
             // links name it by a name type where one gives it, as GNU ld
             // 2.42 reads no IMPORT_NAME_EXPORTAS member.
-            (Some(export_as), _) if naming == Naming::Msvc => {
+            (Some(export_as), _) if matches!(naming, Naming::Msvc { .. }) => {
                 (IMPORT_NAME_EXPORTAS, Some(export_as))
             }
             (Some(export_as), _) if renames::applied(*name_type, name) == export_as => {
@@ -599,7 +616,8 @@ mod tests {
                     ..Default::default()
                 }));
             }
-            let (symbol, name_type) = lld_link_import_symbol(IMAGE_FILE_MACHINE_I386, &export);
+            let (symbol, name_type) =
+                lld_link_import_symbol(IMAGE_FILE_MACHINE_I386, &export, false);
             assert_eq!(renames::applied(name_type, &symbol), name, "{symbol}");
             (symbol, name_type)
         };

@@ -118,6 +118,9 @@ pub struct StdcallExports {
     /// lld-link: `/EXPORT:` directives name symbols as MSVC writes them
     /// (`_add`, `_mul@8`), and the export is lld-link's undecorate() of it.
     pub msvc: bool,
+    /// lld-link's MinGW mode (`-lldmingw`): i386 exports, `.drectve` ones
+    /// included, name C symbols, and `@N` alone decorates no name.
+    pub mingw: bool,
 }
 
 /// GNU ld's `--kill-at` name of a stdcall or fastcall C name (`mul@8` and
@@ -173,6 +176,16 @@ pub fn msvc_decorated(name: &[u8]) -> bool {
     name.starts_with(b"?") || name.contains(&b'@')
 }
 
+/// lld-link's isDecorated(): [`msvc_decorated`], but in MinGW mode a
+/// stdcall `mul@8` is a C name too; fastcall `@x@N`, vectorcall `x@@N` and
+/// C++ names stay decorated.
+pub fn lld_decorated(name: &[u8], mingw: bool) -> bool {
+    if !mingw {
+        return msvc_decorated(name);
+    }
+    name.starts_with(b"?") || name.starts_with(b"@") || name.windows(2).any(|pair| pair == b"@@")
+}
+
 /// MSVC's `_add` exports `add`; stdcall, fastcall and C++ retain decoration.
 pub fn undecorate_export(symbol: &str) -> &str {
     match symbol.strip_prefix('_') {
@@ -189,6 +202,7 @@ impl Default for StdcallExports {
             fixup: true,
             fixup_warnings: true,
             msvc: false,
+            mingw: false,
         }
     }
 }

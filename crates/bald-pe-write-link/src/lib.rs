@@ -115,6 +115,7 @@ fn link_output<'a>(
         discovery: bald_pe_section_discovery::DiscoveryOptions {
             guard_cf: opts.guard_cf,
             lld_link: opts.stdcall.msvc,
+            mingw: !opts.stdcall.msvc || opts.stdcall.mingw,
             force_multiple: opts.force_multiple || opts.allow_multiple_definition,
             warn_multiple: opts.force_multiple,
         },

@@ -115,6 +115,9 @@ pub struct PeArgs {
     /// MinGW DLL side outputs and automatic export selection.
     pub out_implib: Option<PathBuf>,
     pub output_def: Option<PathBuf>,
+    /// The `.def` file came from lld-link's `-output-def:`, written in its
+    /// format rather than GNU ld's.
+    pub lld_output_def: bool,
     pub export_all_symbols: bool,
     /// `--exclude-all-symbols`: no automatic export of every symbol.
     pub exclude_all_symbols: bool,
@@ -287,6 +290,7 @@ impl Default for PeArgs {
             map: None,
             out_implib: None,
             output_def: None,
+            lld_output_def: false,
             export_all_symbols: false,
             exclude_all_symbols: false,
             excluded_symbols: Vec::new(),

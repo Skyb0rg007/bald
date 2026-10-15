@@ -19,6 +19,9 @@ pub struct Fixups {
     /// is undefined (pe-dll.c's `pe_find_cdecl_alias_match`), so it is a
     /// fixup's definition as if defined already.
     pub dll_cdecl: FxHashSet<Vec<u8>>,
+    /// lld-link's MinGW mode, which resolves only a decorated reference to
+    /// its undecorated definition, never a cdecl one to a stdcall symbol.
+    pub undecorated_only: bool,
 }
 
 /// `name` without its stdcall or fastcall decoration, as a cdecl symbol:
@@ -89,6 +92,7 @@ impl Fixups {
                 Some(plain) => (defined.binary_search(&plain.as_slice()).is_ok()
                     || self.dll_cdecl.contains(&plain))
                 .then_some(plain),
+                None if self.undecorated_only => None,
                 None => decorated.get(name).map(|symbol| symbol.to_vec()),
             };
             let Some(target) = target else {

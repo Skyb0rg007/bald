@@ -328,12 +328,22 @@ pub fn load<'link>(
     })?;
     // `--wrap`: every object's references are renamed before it is read:
     // the inputs' here, archive members' as their archive is indexed.
+    // lld-link's `-wrap` also redirects references to an object's own
+    // definition, as lld redirects every reference at the symbol table.
     let rewrite_member: Option<&'link MemberRewrite<'link>> = (!wrap.is_empty()).then(|| {
         let renames = bald_pe_command_symbols::wrap_renames(wrap, i386);
+        let definitions = (pe_args.lld_link)
+            .then(|| bald_pe_command_symbols::redirect::wrapped_definitions(wrap, i386));
         let storage = input_context.storage();
         let rewrite: &'link MemberRewrite<'link> = storage.retain(move |data: &'link [u8]| {
-            bald_pe_command_symbols::rewrite(data, &renames)
+            let redirected = (definitions.as_ref())
+                .and_then(|wrapped| {
+                    bald_pe_command_symbols::redirect::redirect_definitions(data, wrapped)
+                })
+                .map(|bytes| storage.retain(bytes).as_slice());
+            bald_pe_command_symbols::rewrite(redirected.unwrap_or(data), &renames)
                 .map(|bytes| storage.retain(bytes).as_slice())
+                .or(redirected)
         });
         rewrite
     });
@@ -353,7 +363,7 @@ pub fn load<'link>(
         llvm_options,
         pe_args.lto_adapter.clone(),
         (
-            !pe_args.lld_link,
+            !pe_args.lld_link || pe_args.lld_mingw,
             pe_args.force_multiple || allow_multiple_definition,
         ),
     )
@@ -437,6 +447,7 @@ pub fn load<'link>(
     let mut auto_imports = auto_import::Aliases::default();
     let mut stdcall_fixups = stdcall::Fixups {
         dll_cdecl,
+        undecorated_only: pe_args.lld_link,
         ..stdcall::Fixups::default()
     };
     let mut default_libraries = DefaultLibraryCache::default();
@@ -455,6 +466,7 @@ pub fn load<'link>(
                 requests: &explicit_exports,
                 i386,
                 msvc: pe_args.lld_link,
+                mingw: pe_args.lld_mingw,
                 fixup: pe_args.stdcall.fixup,
             },
             &lazy,
@@ -573,7 +585,7 @@ pub fn load<'link>(
         )?
         else {
             if i386
-                && !pe_args.lld_link
+                && (!pe_args.lld_link || pe_args.lld_mingw)
                 && pe_args.stdcall.fixup
                 && let Some(directives) = stdcall_fixups.discover(&objects, &imports)?
             {
@@ -709,16 +721,24 @@ pub fn load<'link>(
         })
         .collect();
 
-    // GNU ld warns of each fixup unless asked for them.
+    // GNU ld and lld-link warn of each fixup unless asked for them.
     if pe_args.stdcall.fixup_warnings && !stdcall_fixups.made.is_empty() {
         for (name, target) in &stdcall_fixups.made {
-            warnings.push(format!("resolving {name} by linking to {target}"));
+            let resolving = if pe_args.lld_link {
+                "Resolving"
+            } else {
+                "resolving"
+            };
+            warnings.push(format!("{resolving} {name} by linking to {target}"));
         }
-        warnings.push(
-            "use --enable-stdcall-fixup to disable these warnings, \
-             --disable-stdcall-fixup to disable these fixups"
-                .to_owned(),
-        );
+        // lld-link gives no hint.
+        if !pe_args.lld_link {
+            warnings.push(
+                "use --enable-stdcall-fixup to disable these warnings, \
+                 --disable-stdcall-fixup to disable these fixups"
+                    .to_owned(),
+            );
+        }
     }
     timer.phase("pe-parse");
     Ok((

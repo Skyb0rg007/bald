@@ -131,6 +131,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
         // Not `-l ldmingw`: lld-link's switch to MinGW semantics.
         if arg.eq_ignore_ascii_case("-lldmingw") || arg.eq_ignore_ascii_case("/lldmingw") {
             (state.pe.lld_link, state.pe.lld_mingw, state.pe.auto_import) = (true, true, true);
+            state.pe.stdcall.mingw = true;
             continue;
         }
         if slash::handle(arg, &mut state, diagnostics, &mut pe_flags)? {

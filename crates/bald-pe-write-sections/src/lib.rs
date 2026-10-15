@@ -31,7 +31,7 @@ pub fn plan_with_security_timed<'a>(
     let mut comdat_kept = select_comdats(
         objects,
         &comdat_info,
-        !discovery.lld_link,
+        discovery.mingw,
         discovery.force_multiple.then_some(&mut warnings),
     )?;
     phase("pe-comdat-select");

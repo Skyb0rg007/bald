@@ -1615,14 +1615,27 @@ ones, from COFF objects, import libraries and static archives.
   link auto-imports, a DLL without exports exports every symbol, a DLL
   enters at `DllMainCRTStartup` (i386 `_DllMainCRTStartup@12`), a program
   without `/subsystem` is a console one entered at `mainCRTStartup`, and
-  i386 SafeSEH is off by default. Its other MinGW rules (lld-link's
-  COMDAT, `.drectve` and naming differences, such as i386's `foo@4`
-  export naming `_foo@4`) are not modelled.
+  i386 SafeSEH is off by default. As in lld-link's MinGW mode, i386
+  exports (`.drectve` ones too) name C symbols, so `-export:"sc@4"`
+  exports `_sc@4` as `sc@4` and the import library names it as lld-link's
+  does; `SAME_SIZE` and `ANY` COMDAT copies merge; a decorated reference
+  (`_f@4`, `@f@4`) resolves to an undecorated definition `_f`, with a
+  warning unless `-stdcall-fixup` asked for it (a cdecl reference never
+  resolves to a stdcall definition, as GNU ld's fixup lets it); and
+  `-wrap:` also redirects references to the object's own definition, as
+  lld does. lld-link's MinGW options set what their GNU spellings set:
+  `-auto-import[:no]`, `-runtime-pseudo-reloc[:no]`, `-stdcall-fixup[:no]`,
+  `-kill-at`, `-output-def:` (written as lld-link writes it),
+  `-export-all-symbols`, `-exclude-all-symbols` (which, as in lld-link,
+  leaves an explicit `-export-all-symbols` on), `-lld-allow-duplicate-weak`
+  (not `-l`) and `-wrap:`. Bald keeps the first of duplicate weak
+  definitions in every PE link, so `-lld-allow-duplicate-weak:no` is
+  refused.
 - **COMDAT** selection `ANY`, `NODUPLICATES`, `SAME_SIZE`, `EXACT_MATCH`,
   `LARGEST`; associative `.pdata`/`.xdata` follow the leader. Mixed `ANY`
   and `LARGEST` copies merge as `LARGEST`, as lld-link merges them; a
-  GNU-style link also merges `SAME_SIZE` with `ANY` (GCC's and clang's
-  typeinfo) as `ANY`, as lld's MinGW mode does.
+  GNU-style or `-lldmingw` link also merges `SAME_SIZE` with `ANY` (GCC's
+  and clang's typeinfo) as `ANY`, as lld's MinGW mode does.
 - **GC.** `--gc-sections` (`/OPT:REF`) drops unreachable COMDAT code and data
   with their unwind and debug contributions. Entry points, exports,
   `/INCLUDE` roots and TLS metadata stay live. In an lld-link-style link,

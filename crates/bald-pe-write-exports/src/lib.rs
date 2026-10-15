@@ -13,7 +13,7 @@ use bald_pe_export_request::{AssignedExport, ExportRequest, collect_exports};
 use bald_pe_write_plan::Placement;
 
 use bald_pe_write_types::{
-    StdcallExports, find_mangle, kill_at, msvc_decorated, undecorate_export,
+    StdcallExports, find_mangle, kill_at, lld_decorated, msvc_decorated, undecorate_export,
 };
 
 #[derive(Clone, Copy)]
@@ -57,9 +57,14 @@ pub fn collect(
     }
     if i386 {
         // Directives come first. lld-link takes MSVC's as symbols and
-        // exports their undecorated names; the rest name C symbols.
+        // exports their undecorated names; the rest, and MinGW's, name C
+        // symbols.
         let directives = requests.len() - opts.requests.len();
-        let msvc = if opts.stdcall.msvc { directives } else { 0 };
+        let msvc = if opts.stdcall.msvc && !opts.stdcall.mingw {
+            directives
+        } else {
+            0
+        };
         for request in &mut requests[..msvc] {
             // Its import library names the member for the name as written.
             if !request.name.starts_with('_') && !msvc_decorated(request.name.as_bytes()) {
@@ -492,7 +497,7 @@ fn decorate_targets(
         // own spelling is defined (`_foo` is `__foo`).
         let as_written = !i386
             || if stdcall.msvc {
-                msvc_decorated(request.target.as_bytes())
+                lld_decorated(request.target.as_bytes(), stdcall.mingw)
             } else {
                 request.target.starts_with('@')
             };

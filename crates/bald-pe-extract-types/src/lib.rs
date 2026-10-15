@@ -19,6 +19,8 @@ pub struct ExportRoots<'a> {
     pub i386: bool,
     /// The lld-link driver, rather than a GNU-style (MinGW) one.
     pub msvc: bool,
+    /// lld-link's MinGW mode: `@N` alone decorates no name.
+    pub mingw: bool,
     pub fixup: bool,
 }
 

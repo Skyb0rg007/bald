@@ -30,6 +30,9 @@ pub struct DiscoveryOptions {
     /// getOutputSectionName() takes them; GNU ld's script also moves
     /// `.gcc_except_table` into `.text` and `.data2` into `.data`.
     pub lld_link: bool,
+    /// A GNU-style link or lld-link's MinGW mode (`-lldmingw`): COMDAT
+    /// selection merges `SAME_SIZE` with `ANY`, as lld's MinGW mode does.
+    pub mingw: bool,
     /// `/FORCE:MULTIPLE` or GNU `--allow-multiple-definition`: COMDAT
     /// duplicates selection rejects keep the first copy.
     pub force_multiple: bool,

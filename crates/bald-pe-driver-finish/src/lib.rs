@@ -6,14 +6,15 @@ use bald_pe_resources::resources;
 use anyhow::{Context, Result, ensure};
 use bald_coff as coff;
 use bald_input_load::{InputContext, mmap_input};
-use bald_pe_implib::{definition_file, import_library, lld_link_import_library};
+use bald_pe_implib::{
+    definition_file, import_library, lld_link_definition_file, lld_link_import_library,
+};
 use bald_pe_write_link::{
     link_with_outputs_timed, link_with_pdb_output_timed, link_with_pdb_timed,
 };
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE};
 
 use bald_pe_driver_types::{LoadedInputs, subsystem_id};
-mod gnu_defaults;
 mod lld_options;
 
 /// Apply a definition file's nonzero reserve and commit sizes.
@@ -165,7 +166,7 @@ pub fn finish<'link>(
     // each nonzero definition-file field independently. Thus a definition
     // reserve can replace `--stack` while an omitted commit keeps the command
     // line's commit, and VERSION 0.5 changes only the minor component.
-    let mut header = gnu_defaults::header(pe_args, machine, &objects, strip_all);
+    let mut header = bald_pe_gnu_defaults::header(pe_args, machine, &objects, strip_all);
     // `.drectve` /SUBSYSTEM and /STACK replace the command line's; a
     // subsystem version sets the OS version too.
     if let Some(version) = settings.subsystem_version {
@@ -504,7 +505,11 @@ pub fn finish<'link>(
     if let Some(path) = &pe_args.output_def {
         bald_output_io::write_artifact(
             path,
-            &definition_file(dll.then_some(opts.dll_name.as_str()), &linked.exports),
+            &if pe_args.lld_output_def {
+                lld_link_definition_file(&linked.exports)
+            } else {
+                definition_file(dll.then_some(opts.dll_name.as_str()), &linked.exports)
+            },
             output_transaction,
         )
         .with_context(|| format!("cannot create definition file {}", path.display()))?;
@@ -517,7 +522,8 @@ pub fn finish<'link>(
         bald_output_io::write_artifact(
             path,
             &if pe_args.lld_link {
-                lld_link_import_library(opts.machine, &import_name, &linked.exports)?
+                let mingw = pe_args.stdcall.mingw;
+                lld_link_import_library(opts.machine, &import_name, &linked.exports, mingw)?
             } else {
                 import_library(opts.machine, &opts.dll_name, &linked.exports)?
             },

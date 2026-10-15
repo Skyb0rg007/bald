@@ -6,6 +6,7 @@ use bald_test_support_pe::pe::{
     P, assert_runs_42, bald_as_lld_link, contains_bytes, has, header_field, hex, read_at_rva,
     readobj, run, run_err, tools,
 };
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -2418,5 +2419,277 @@ _DllMainCRTStartup@12: ret $12
                 "{headers:?}"
             );
         }
+    }
+}
+
+fn os(args: &[&str]) -> Vec<OsString> {
+    args.iter().map(OsString::from).collect()
+}
+
+/// Each linker's output and stderr for `args`, run as Bald (as lld-link)
+/// and as lld-link 23, in that order; `None` for a failed link.
+fn bald_and_lld(t: &P, args: &[OsString]) -> [(Option<String>, String); 2] {
+    [
+        bald_as_lld_link(t.dir.path()),
+        reference_lld(Flavor::LldLink),
+    ]
+    .map(|mut command| {
+        let output = command.args(args).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        (output.status.success().then_some(stdout), stderr)
+    })
+}
+
+/// lld-link's MinGW mode decorates i386 exports as C names: `/export:sc@4`
+/// and the `.drectve` `-export:"sc@4" -export:dv,data` of each i386 MinGW
+/// `dllexport` name `_sc@4` and `_dv`, which the export table and import
+/// library list as lld-link's do. It also merges a `SAME_SIZE` COMDAT with
+/// an `ANY` one (GCC's and clang's typeinfo), which lld-link refuses
+/// without `-lldmingw`. Bald refused all three.
+#[test]
+fn lldmingw_decorates_i386_exports_and_merges_same_size_comdats() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let assemble = |name: &str, triple: &str, source: &str| {
+        let path = t.path(&format!("{name}.s"));
+        fs::write(&path, source).unwrap();
+        let object = t.path(&format!("{name}.obj"));
+        run(Command::new("llvm-mc")
+            .args(["-triple", triple, "-filetype=obj", "-o"])
+            .arg(&object)
+            .arg(&path));
+        object
+    };
+    let exports = assemble(
+        "mingw_i386_exports",
+        "i686-w64-windows-gnu",
+        "  .text\n  .globl _sc@4, _plain\n_sc@4: ret $4\n_plain: ret\n\
+           .data\n  .globl _dv\n_dv: .long 5\n\
+           .section .drectve,\"yn\"\n  .ascii \" -export:\\\"sc@4\\\" -export:dv,data\"\n",
+    );
+    let mut results = Vec::new();
+    for tag in ["bald", "lld"] {
+        let dll = t.path(&format!("mingw_i386_{tag}.dll"));
+        let lib = t.path(&format!("mingw_i386_{tag}.lib"));
+        let mut command = if tag == "bald" {
+            bald_as_lld_link(t.dir.path())
+        } else {
+            reference_lld(Flavor::LldLink)
+        };
+        run(command
+            .args(["-lldmingw", "/dll", "/noentry", "/machine:x86"])
+            .args(["/export:plain", "/export:sc"])
+            .arg(format!("/out:{}", dll.display()))
+            .arg(format!("/implib:{}", lib.display()))
+            .arg(&exports));
+        let mut members: Vec<String> = readobj(&[], &lib)
+            .lines()
+            .map(str::trim)
+            .filter(|line| {
+                ["Symbol:", "Name type:", "Export name:"]
+                    .iter()
+                    .any(|prefix| line.starts_with(prefix))
+            })
+            .map(str::to_owned)
+            .collect();
+        members.sort();
+        results.push((export_table(&dll), members));
+    }
+    assert_eq!(
+        results[0].0,
+        ["dv@1", "plain@2", "sc@3", "sc@4@4"],
+        "{results:?}"
+    );
+    assert_eq!(results[0], results[1]);
+
+    let any = assemble(
+        "mingw_any",
+        "x86_64-w64-windows-gnu",
+        "  .section .rdata$sym,\"dr\",discard,sym\n  .globl sym\nsym: .long 1\n\
+           .text\n  .globl entry\nentry: movl sym(%rip), %eax\n  addl $41, %eax\n  ret\n",
+    );
+    let same_size = assemble(
+        "mingw_same_size",
+        "x86_64-w64-windows-gnu",
+        "  .section .rdata$sym,\"dr\",same_size,sym\n  .globl sym\nsym: .long 1\n",
+    );
+    for mingw in [true, false] {
+        let image = t.path(&format!("comdat_{mingw}.exe"));
+        let mut args = os(&["/entry:entry", "/subsystem:console", "/nodefaultlib"]);
+        if mingw {
+            args.push("-lldmingw".into());
+        }
+        args.push(format!("/out:{}", image.display()).into());
+        args.extend([any.clone().into(), same_size.clone().into()]);
+        let [bald, lld] = bald_and_lld(&t, &args);
+        assert_eq!(bald.0.is_some(), mingw, "{}", bald.1);
+        assert_eq!(lld.0.is_some(), mingw, "{}", lld.1);
+        if mingw {
+            assert_runs_42(&image);
+        }
+    }
+}
+
+/// lld-link's MinGW-only options, which lld's MinGW driver passes for GNU
+/// ld's, set what the GNU spellings set: `-kill-at`, `-output-def:`,
+/// `-export-all-symbols`, `-exclude-all-symbols`, `-auto-import[:no]`,
+/// `-runtime-pseudo-reloc[:no]`, `-stdcall-fixup[:no]` (a decorated
+/// reference to an undecorated definition only, as lld-link fixes them),
+/// `-lld-allow-duplicate-weak` (no `-l`) and `-wrap:` (which, as lld's,
+/// also redirects a reference to the object's own definition). Bald
+/// rejected each as an unknown flag.
+#[test]
+fn lldmingw_takes_lld_link_mingw_options() {
+    if !tools() || !has("llvm-mc") || !has("llvm-dlltool") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let assemble = |name: &str, triple: &str, source: &str| {
+        let path = t.path(&format!("{name}.s"));
+        fs::write(&path, source).unwrap();
+        let object = t.path(&format!("{name}.obj"));
+        run(Command::new("llvm-mc")
+            .args(["-triple", triple, "-filetype=obj", "-o"])
+            .arg(&object)
+            .arg(&path));
+        object
+    };
+    let x86 = "i686-w64-windows-gnu";
+    let x64 = "x86_64-w64-windows-gnu";
+    let stdcall = assemble(
+        "mingw_stdcall",
+        x86,
+        "  .text\n  .globl _sc@4, _plain\n_sc@4: ret $4\n_plain: ret\n\
+           .data\n  .globl _dv\n_dv: .long 5\n",
+    );
+    // DLL exports: the export table, and the `.def` file lld-link writes.
+    for flags in [
+        &["-kill-at", "-export-all-symbols"][..],
+        &["-exclude-all-symbols"],
+        &["-export-all-symbols", "-exclude-all-symbols"],
+    ] {
+        let mut outputs = Vec::new();
+        for tag in ["bald", "lld"] {
+            let dll = t.path(&format!("options_{tag}.dll"));
+            let def = t.path(&format!("options_{tag}.def"));
+            let mut command = if tag == "bald" {
+                bald_as_lld_link(t.dir.path())
+            } else {
+                reference_lld(Flavor::LldLink)
+            };
+            run(command
+                .args(["-lldmingw", "/dll", "/noentry", "/machine:x86"])
+                .args(flags)
+                .arg(format!("/out:{}", dll.display()))
+                .arg(format!("-output-def:{}", def.display()))
+                .arg(&stdcall));
+            outputs.push((export_table(&dll), fs::read_to_string(&def).unwrap()));
+        }
+        assert_eq!(outputs[0], outputs[1], "{flags:?}");
+    }
+    // Auto-import, and the pseudo-relocation its data reference needs.
+    let user = assemble(
+        "mingw_import_user",
+        x64,
+        "  .text\n  .globl entry, _pei386_runtime_relocator\n\
+         entry: movl var(%rip), %eax\n  ret\n_pei386_runtime_relocator: ret\n",
+    );
+    let def = t.path("mingw_import.def");
+    fs::write(&def, "LIBRARY data.dll\nEXPORTS\n var DATA\n").unwrap();
+    let library = t.path("mingw_import.lib");
+    run(Command::new("llvm-dlltool")
+        .args(["-m", "i386:x86-64", "-d"])
+        .arg(&def)
+        .arg("-l")
+        .arg(&library));
+    for (flag, links) in [
+        ("-auto-import", true),
+        ("-auto-import:no", false),
+        ("-runtime-pseudo-reloc", true),
+        ("-runtime-pseudo-reloc:no", false),
+    ] {
+        let image = t.path("import.exe");
+        let mut args = os(&["-lldmingw", flag, "/entry:entry", "/nodefaultlib"]);
+        args.push(format!("/out:{}", image.display()).into());
+        args.extend([user.clone().into(), library.clone().into()]);
+        let [bald, lld] = bald_and_lld(&t, &args);
+        assert_eq!(lld.0.is_some(), links, "{flag}: {}", lld.1);
+        assert_eq!(bald.0.is_some(), links, "{flag}: {}", bald.1);
+    }
+    // A stdcall or fastcall reference resolves to a cdecl definition, with
+    // a warning unless the fixup was asked for; a cdecl reference never
+    // resolves to a stdcall definition.
+    let definitions = assemble(
+        "mingw_cdecl",
+        x86,
+        "  .text\n  .globl _f, _g@4\n_f: ret\n_g@4: ret $4\n",
+    );
+    for (reference, links) in [("_f@4", true), ("@f@4", true), ("_g", false)] {
+        let user = assemble(
+            "mingw_fixup_user",
+            x86,
+            &format!("  .text\n  .globl _entry\n_entry: call {reference}\n  ret\n"),
+        );
+        for (flag, warns) in [
+            ("", true),
+            ("-stdcall-fixup", false),
+            ("-stdcall-fixup:no", false),
+        ] {
+            let links = links && flag != "-stdcall-fixup:no";
+            let image = t.path("fixup.exe");
+            let mut args = os(&[
+                "-lldmingw",
+                "/entry:entry",
+                "/machine:x86",
+                "/subsystem:console",
+            ]);
+            if !flag.is_empty() {
+                args.push(flag.into());
+            }
+            args.push(format!("/out:{}", image.display()).into());
+            args.extend([user.clone().into(), definitions.clone().into()]);
+            for (tag, (status, stderr)) in ["bald", "lld"].iter().zip(bald_and_lld(&t, &args)) {
+                assert_eq!(
+                    status.is_some(),
+                    links,
+                    "{tag} {reference} {flag}: {stderr}"
+                );
+                let warned = stderr.contains(&format!("Resolving {reference} by linking to"));
+                assert_eq!(warned, links && warns, "{tag} {reference} {flag}: {stderr}");
+            }
+        }
+    }
+    // Duplicate weak definitions are allowed (the dash form is no `-l`),
+    // and `-wrap:` redirects even the defining object's own call.
+    let first = assemble(
+        "mingw_weak_first",
+        x64,
+        "  .section .text$foo,\"xr\"\n  .weak foo\nfoo: movl $2, %eax\n  ret\n\
+           .text\n  .globl entry, __wrap_foo\nentry: call foo\n  ret\n\
+         __wrap_foo: call __real_foo\n  addl $40, %eax\n  ret\n",
+    );
+    let second = assemble(
+        "mingw_weak_second",
+        x64,
+        "  .text\n  .weak foo\nfoo: movl $7, %eax\n  ret\n",
+    );
+    for tag in ["bald", "lld"] {
+        let image = t.path(&format!("wrap_{tag}.exe"));
+        let mut command = if tag == "bald" {
+            bald_as_lld_link(t.dir.path())
+        } else {
+            reference_lld(Flavor::LldLink)
+        };
+        run(command
+            .args(["-lldmingw", "-lld-allow-duplicate-weak", "-wrap:foo"])
+            .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
+            .arg(format!("/out:{}", image.display()))
+            .args([&first, &second]));
+        assert_runs_42(&image);
     }
 }

@@ -89,6 +89,7 @@ pub fn handle<'arg>(
             &mut flags.pending,
             flags.program_is_lld_link,
         )? || other(arg, state, flags)?
+            || bald_args_pe_mingw::handle(arg, state, flags.program_is_lld_link)?
     };
     if taken && arg.starts_with('/') {
         state.pe.lld_link = true;

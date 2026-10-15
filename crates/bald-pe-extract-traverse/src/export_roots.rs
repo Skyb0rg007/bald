@@ -1,7 +1,7 @@
 //! Decorated export roots activated only after ordinary extraction stalls.
 use bald_archive_extract::IdState;
 use bald_pe_extract_types::{ExportRoots, names::ArchiveNames};
-use bald_pe_write_types::{find_mangle, msvc_decorated};
+use bald_pe_write_types::{find_mangle, lld_decorated};
 use rustc_hash::FxHashSet;
 
 pub(super) struct Candidates<'a, 'data> {
@@ -48,7 +48,7 @@ pub(super) fn activate(
             continue;
         }
         // lld-link looks a decorated name up as it is, and finds no other.
-        if options.i386 && options.msvc && msvc_decorated(target) {
+        if options.i386 && options.msvc && lld_decorated(target, options.mingw) {
             continue;
         }
         symbol.clear();

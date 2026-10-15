@@ -284,6 +284,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-args-pe-mingw"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-state",
+]
+
+[[package]]
 name = "bald-args-pe-options"
 version = "0.1.0"
 dependencies = [
@@ -293,6 +301,7 @@ dependencies = [
  "bald-args-parse-c",
  "bald-args-pe",
  "bald-args-pe-defaults",
+ "bald-args-pe-mingw",
  "bald-args-pe-values",
  "bald-args-state",
  "bald-call-graph-types",
@@ -6463,6 +6472,7 @@ dependencies = [
  "bald-pe-driver-directives",
  "bald-pe-driver-relink",
  "bald-pe-driver-types",
+ "bald-pe-gnu-defaults",
  "bald-pe-implib",
  "bald-pe-incr-archive",
  "bald-pe-incr-state",
@@ -6671,6 +6681,15 @@ dependencies = [
  "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-gnu-defaults"
+version = "0.1.0"
+dependencies = [
+ "bald-args-pe",
+ "bald-coff",
+ "bald-coff-types",
 ]
 
 [[package]]
