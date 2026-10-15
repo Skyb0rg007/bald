@@ -346,11 +346,14 @@ struct FileWalk {
 ///
 /// `None` means the island-free layout has no out-of-range branch: the
 /// ordinary AArch64 link, like every x86-64 link, needs no thunks.
+/// `stub_ends` says where erratum stubs end in their output sections: a
+/// group after the last input section goes past any there.
 pub fn plan(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,
     range: i64,
     skip_near: bool,
+    stub_ends: &[(OutputSectionId, u64)],
 ) -> anyhow::Result<Option<Plan>> {
     if range <= 0 {
         return Err(bald_error::internal(
@@ -463,7 +466,8 @@ pub fn plan(
             counts: Vec::new(),
         };
         let section_index = sections.len();
-        let end = layout.inputs_end(files, output);
+        let stubs = stub_ends.iter().filter(|&&(o, _)| o == output);
+        let end = (stubs.map(|&(_, end)| end)).fold(layout.inputs_end(files, output), u64::max);
         // Calls below this offset belong to groups already placed.
         let mut lower = 0u64;
 

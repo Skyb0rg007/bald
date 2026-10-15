@@ -305,6 +305,25 @@ impl Patches {
         });
     }
 
+    /// Where each group's stubs end in `placements`, the binning of a
+    /// layout these patches were applied to, by output section. A thunk
+    /// group after the last input section goes past the stubs there, as one
+    /// at any other boundary follows the stubs before the next input section.
+    pub fn stub_ends(
+        &self,
+        files: &[FileRef],
+        placements: &[&mut [Placement]],
+    ) -> Vec<(OutputSectionId, u64)> {
+        (self.groups.iter())
+            .map(|group| {
+                let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
+                let end =
+                    placements[file][section].offset + files[file].section_geometry(section).0;
+                (group.output, end + group.bytes)
+            })
+            .collect()
+    }
+
     /// Final site and stub addresses, sorted by site.
     /// `adr` asks for erratum 843419's ADR form where one reaches.
     pub fn resolve(

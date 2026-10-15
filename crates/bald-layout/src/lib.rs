@@ -478,11 +478,13 @@ fn thunk_layout<'link>(
     // routing says so and every branch is planned instead.
     let mut skip_near = true;
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
+        let stub_ends = patches.stub_ends(files, &planning.sections.placements);
         let Some(veneer_plan) = veneer::plan(
             files,
             bald_layout_veneer_view::of(&planning, resolution),
             range,
             skip_near,
+            &stub_ends,
         )?
         else {
             // Every branch reaches: finish the stripped planning layout for real.

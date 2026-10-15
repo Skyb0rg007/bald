@@ -586,11 +586,86 @@ sym: .quad 5
         script.to_str().unwrap(),
     ];
     let fixed = link(&t, "fixed", &[&o], &args, None);
+    if let Some(status) = run(&fixed) {
+        assert_eq!(status, 42);
+    }
     let (moved, g) = (sym_addr(&fixed, "moved"), sym_addr(&fixed, "g"));
     let stub = assert_patched(&fixed, moved, ldr64(0, 0, sym_addr(&fixed, "sym")));
     // The stubs follow `.text.g`, as lld places its patch section.
     assert_eq!(stub, g + 8);
-    if let Some(status) = run(&fixed) {
-        assert_eq!(status, 42);
+}
+
+/// Erratum stubs and a range-extension thunk group after the same last
+/// input section do not overlap: the thunk group follows the stubs, with
+/// or without a linker script. The group was placed on the stubs, so `bl
+/// far` entered the moved load and the program crashed; lld exits 42.
+#[test]
+fn erratum_843419_end_stubs_and_thunks_do_not_overlap() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
     }
+    let src = r#"
+    .section .text.a, "ax", %progbits
+    .globl _start
+    .type _start, %function
+_start:
+    bl far
+    mov x8, #93
+    svc #0
+    .org 0xff8
+    adrp x0, sym
+    ldr x1, [x1, #0]
+    .globl moved
+moved:
+    ldr x0, [x0, :lo12:sym]
+    ret
+
+    .section .farcode, "ax", %progbits
+    .globl far
+    .type far, %function
+far:
+    mov x0, #42
+    ret
+
+    .data
+    .balign 8
+    .globl sym
+sym: .quad 5
+"#;
+    let t = A::new();
+    let o = assemble(&t, "end.s", src);
+    let script = t.path("end.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { . = 0x400000; .text : { *(.text.a) _etext = .; }\n\
+         .data 0x10000000 : { *(.data) }\n.farcode 0x20000000 : { *(.farcode) } }\n",
+    )
+    .unwrap();
+    let plain = [
+        "-Ttext=0x400000",
+        "-Tdata=0x10000000",
+        "--section-start=.farcode=0x20000000",
+    ];
+    let scripted = ["-T", script.to_str().unwrap()];
+    for (name, layout) in [("plain", &plain[..]), ("scripted", &scripted[..])] {
+        let args = [&["--fix-cortex-a53-843419=adrp"][..], layout].concat();
+        let exe = link(&t, name, &[&o], &args, None);
+        if let Some(status) = run(&exe) {
+            assert_eq!(status, 42, "{name}");
+        }
+        let moved = sym_addr(&exe, "moved");
+        let stub = assert_patched(&exe, moved, ldr64(0, 0, sym_addr(&exe, "sym")));
+        // `bl far` goes through a veneer past the stub.
+        let veneer = branch_target_bl(&exe, sym_addr(&exe, "_start"));
+        assert_eq!(veneer, stub + 8, "{name}");
+    }
+}
+
+/// The target of the `bl` at `va`.
+fn branch_target_bl(exe: &Path, va: u64) -> u64 {
+    let insn = word(exe, va);
+    assert_eq!(insn & 0xfc00_0000, 0x9400_0000, "no bl at {va:#x}");
+    let offset = ((insn & 0x03ff_ffff) << 6) as i32 >> 4;
+    va.wrapping_add_signed(offset as i64)
 }

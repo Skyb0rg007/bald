@@ -1946,7 +1946,10 @@ thunk islands distributed through `.text`, so `.text` size is unbounded.
 An island after a script's last input section goes before the section's
 trailing commands (`. = ALIGN(8); _etext = .;`), as GNU ld places its
 stubs, so a trailing alignment absorbs it rather than the section growing
-past the script's end; the same holds for 32-bit ARM's thunks.
+past the script's end; the same holds for 32-bit ARM's thunks. Where
+erratum stubs and an island meet, after the last input section or between
+two, the island follows the stubs and any BTI landing pads follow it, so
+none is written over another.
 
 - **Less common relocations**, as GNU ld carries them out: the literal
   `ldr` of a GOT slot `-mcmodel=tiny` code uses (`GOT_LD_PREL19`, and
