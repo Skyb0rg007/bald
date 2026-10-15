@@ -114,6 +114,8 @@ pub fn warn_missing_needed(
         !dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index))
     };
     let kept = bald_layout_dyn_common::needed::closure(dsos, kept_at, opts.needed);
+    // A relink repeats only what this link showed: none under -w.
+    let replay = replay.filter(|_| !diagnostics.silenced());
     for (order, text) in kept.missing_warnings().iter().enumerate() {
         diagnostics.warn(format_args!("{text}"));
         if let Some(replay) = replay {

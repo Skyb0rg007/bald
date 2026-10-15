@@ -52,6 +52,11 @@ impl Diagnostics {
         self.quiet.store(true, Ordering::Relaxed);
     }
 
+    /// Whether `-w`/`--no-warnings` silenced warnings.
+    pub fn silenced(&self) -> bool {
+        self.quiet.load(Ordering::Relaxed)
+    }
+
     /// `--demangle` / `--no-demangle`.
     pub fn set_demangle(&self, enabled: bool) {
         self.demangle.store(enabled, Ordering::Relaxed);

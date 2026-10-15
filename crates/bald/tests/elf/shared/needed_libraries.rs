@@ -592,6 +592,54 @@ fn a_missing_needed_library_is_warned_of_first_and_on_every_link() {
     }
 }
 
+/// `-w` silences the missing-library warning on every link: a null relink
+/// from bald's cache does not repeat what the full link left unsaid.
+#[test]
+fn no_warnings_keeps_a_relink_from_repeating_the_missing_library_warning() {
+    if skip() {
+        return;
+    }
+    let t = TestDir::new();
+    library(&t, "stub", "gone", "int g(void) { return 0; }\n", &[]);
+    library(
+        &t,
+        "dep",
+        "n",
+        "int nfun(void) { return 0; }\n",
+        &["-Wl,--no-as-needed", "-Lstub", "-lgone"],
+    );
+    std::fs::write(
+        t.path("main.c"),
+        "extern int nfun(void);\nint main(void) { return nfun(); }\n",
+    )
+    .unwrap();
+    checked(
+        Command::new("gcc")
+            .current_dir(t.dir.path())
+            .args(["-c", "main.c", "-o", "main.o"]),
+    );
+    for linker in gnu_linkers() {
+        for relink in ["full", "null"] {
+            let mut args = vec!["main.o", "-o", "out", "-Ldep", "-ln", "-Wl,-w"];
+            if linker == Linker::Bald {
+                args.extend(["-Wl,--stats", "-Wl,--no-fork"]);
+            }
+            let out = link(&t, linker, &args, &[]);
+            assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+            if linker == Linker::Bald {
+                let text = stderr(&out);
+                let verdict = text.contains("null-link:").then_some("null");
+                assert_eq!(verdict.unwrap_or("full"), relink, "{text}");
+            }
+            assert!(
+                diagnostic_lines(&out, "libgone.so").is_empty(),
+                "{linker:?} {relink}: {}",
+                stderr(&out)
+            );
+        }
+    }
+}
+
 /// The `.dynsym` names of `image` that `keep` accepts.
 fn dynamic_names(image: &Path, keep: impl Fn(&str) -> bool) -> Vec<String> {
     let mut names: Vec<String> = readelf_stdout(&["--dyn-syms", "-W"], image)
