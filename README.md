@@ -17,6 +17,69 @@ options, format-specific behavior, and limitations. See
 [DESIGN.md](DESIGN.md) for architecture and [BENCHMARKS.md](BENCHMARKS.md)
 for measured performance and reproduction instructions.
 
+## Installing
+
+Bald is not published on crates.io. Install it with Cargo (Rust 1.99 or
+newer) from the repository, or with `--path crates/<package>` from a checkout:
+
+```
+cargo install --locked --git https://github.com/kevinheavey/bald bald
+```
+
+| Package | Installs | Links |
+|---|---|---|
+| `bald` | `bald` and its companion `bald-dynamic` | ELF, Mach-O, PE/COFF and WebAssembly (`--wasm`) |
+| `bald-elf` | `bald-elf` | ELF |
+| `bald-macho` | `bald-macho` | Mach-O |
+| `bald-pe` | `bald-pe` | PE/COFF |
+| `bald-wasm` | `bald-wasm` | WebAssembly |
+| `bald-lto-build` | `bald-lto-build` | Builds the LTO helper (below) |
+
+**No LLVM is needed** to build or to link objects: the build needs only Rust
+and the C toolchain Rust links with. Without an LLVM development SDK the
+build warns that it embeds no LTO helper. That matters only for LTO:
+
+- ELF LTO loads the compiler's plugin, as GNU ld does: LLVMgold for clang
+  (`llvm-<N>-linker-tools` on Debian and Ubuntu), `liblto_plugin` for GCC.
+- WebAssembly, PE/COFF and Mach-O LTO load the compiler's libLTO and a helper
+  built against the same LLVM. A build that finds a shared LLVM SDK and
+  clang++ (`sudo apt-get install clang llvm-dev`, `brew install llvm`) embeds
+  one. Otherwise, the first LTO link builds one into the user's cache when
+  that LLVM's development files and clang++ are installed; failing that, the
+  error gives the `bald-lto-build --llvm-config ... --install-dir ...`
+  command to run (install it with `cargo install --locked --git
+  https://github.com/kevinheavey/bald bald-lto-build`). Mach-O without a
+  helper uses libLTO alone, as Xcode's ld does. See
+  [LTO.md](crates/bald-wasm/LTO.md).
+
+On x86-64 GNU/Linux, a release `bald` is a static PIE and hands GNU linker
+plugins (LLVMgold, GCC's LTO plugin) to `bald-dynamic`, which must stay in the
+same directory; `cargo install` puts both there. The standalone linkers are
+dynamically linked and load plugins themselves.
+
+**Using it from a compiler.** Give the linker's absolute path:
+
+| Compiler and target | Option |
+|---|---|
+| clang: ELF, Mach-O, MinGW | `--ld-path=/path/to/bald` (or `bald-elf`, `bald-macho`, `bald-pe`) |
+| clang: WebAssembly | `-fuse-ld=/path/to/bald-wasm` (or `bald`); its Wasm driver ignores `--ld-path` |
+| clang: MSVC (`*-windows-msvc`) | `-fuse-ld=lld -B<dir>`, where `<dir>/lld-link` is a symbolic link to `bald-pe` or `bald` |
+| gcc: ELF | `-B<dir>`, where `<dir>/ld` is a symbolic link to `bald` or `bald-elf` (or `-fuse-ld=lld -B<dir>` with `<dir>/ld.lld`) |
+
+Putting a symbolic link on `PATH` is not enough for clang: it prefers the
+`lld-link` or `wasm-ld` installed beside itself. A cross MinGW gcc usually runs its configured `ld` by absolute path,
+ignoring `-B`; use clang's `--target=x86_64-w64-mingw32 --ld-path=...`.
+
+The program name chooses the command-line conventions. Under its own name or
+as `ld`, bald follows GNU ld (and ld64 for Mach-O inputs). Run through a
+symbolic link named `ld.lld`, `ld64.lld`, `lld-link` (or `link`) or
+`wasm-ld`, it takes that LLD driver's options and follows LLD 23 where the
+linkers differ, as [the compatibility reference](docs/compatibility.md)
+describes: `ld.lld` for `bald` and `bald-elf`, `ld64.lld` for `bald` and
+`bald-macho`, `lld-link` for `bald` and `bald-pe`, and `wasm-ld` for `bald`
+and `bald-wasm`. The native linkers' `--version` reports "compatible with GNU
+linkers", which build systems look for.
+
 ## Usage
 
 ```
@@ -102,7 +165,7 @@ See [scripts/README.md](scripts/README.md) for the developer-tooling catalog
 and [fuzz/corpus/README.md](fuzz/corpus/README.md) for the coverage-guided
 parser corpora and their content-addressed filenames.
 
-Cargo release builds, including `cargo install bald`, automatically build
+Cargo release builds, including `cargo install`, automatically build
 `bald` as static PIE on native x86-64 GNU/Linux when the static glibc SDK and
 runtime probes succeed. This can reduce startup work for native object links while preserving
 address randomization. Cargo installs `bald` and `bald-dynamic` together in
