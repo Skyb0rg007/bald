@@ -427,6 +427,47 @@ fn no_apply_dynamic_relocs_is_refused_on_rel_targets() {
     );
 }
 
+/// A 32-bit RELA target has addends to leave out, as mold allows there:
+/// the places a dynamic relocation fills stay zero.
+#[test]
+fn no_apply_dynamic_relocs_zeroes_places_on_32_bit_rela_targets() {
+    let t = TestDir::new();
+    let src = source(
+        &t,
+        "a.s",
+        ".data\n.globl x\nx: .long 0x11111111\n.long x\n.long y\n",
+    );
+    let obj = t.path("a.o");
+    let assembled = Command::new("powerpc-linux-gnu-as")
+        .arg("-o")
+        .arg(&obj)
+        .arg(&src)
+        .output();
+    if !assembled.is_ok_and(|out| out.status.success()) {
+        eprintln!("skipping: no powerpc-linux-gnu assembler");
+        return;
+    }
+    for (apply, words) in [(false, "11111111 00000000 00000000"), (true, "11111111 ")] {
+        let lib = t.path(if apply { "apply.so" } else { "zero.so" });
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        if !apply {
+            command.arg("--no-apply-dynamic-relocs");
+        }
+        let out = command
+            .args(["-shared", "-o"])
+            .arg(&lib)
+            .arg(&obj)
+            .output()
+            .unwrap();
+        assert_success(&out);
+        let data = readelf_stdout(&["-x", ".data"], &lib);
+        assert!(data.contains(words), "apply={apply}: {data}");
+        if apply {
+            assert!(!data.contains("11111111 00000000"), "{data}");
+        }
+    }
+}
+
 /// RISC-V's default is mold's and GNU ld's: RELA places stay zero.
 #[test]
 fn riscv64_leaves_dynamic_relocation_places_zero_by_default() {
