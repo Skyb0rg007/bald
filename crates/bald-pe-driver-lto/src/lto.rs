@@ -34,6 +34,8 @@ pub struct Lto<'ctx, 'link> {
     summaries: FxHashMap<usize, Key>,
     selected: Vec<Key>,
     thin_datas: FxHashMap<PathBuf, &'link [u8]>,
+    /// The link's inputs, whose bitcode decides which libLTO bald picks.
+    link_inputs: Vec<&'link [u8]>,
 }
 impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn take_comdats(&mut self) -> crate::comdat::Selection {
@@ -69,7 +71,16 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             summaries: FxHashMap::default(),
             selected: Vec::new(),
             thin_datas: FxHashMap::default(),
+            link_inputs: Vec::new(),
         }
+    }
+    /// The link's inputs, archives included, for choosing libLTO when the
+    /// link names none: it must read their newest bitcode.
+    pub fn with_inputs(mut self, inputs: &[&'link [u8]]) -> Self {
+        if self.library.is_none() {
+            self.link_inputs = inputs.to_vec();
+        }
+        self
     }
     pub fn load_thin(&mut self, path: &Path) -> Result<&'link [u8]> {
         if let Some(&bytes) = self.thin_datas.get(path) {
@@ -79,7 +90,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         self.thin_datas.insert(path.to_owned(), bytes);
         Ok(bytes)
     }
-    fn find_library(&self, producer: Option<u32>) -> Result<PathBuf> {
+    fn find_library(
+        &self,
+        producers: bald_llvm_lto_adapter::discovery::Producers,
+    ) -> Result<PathBuf> {
         let found = bald_llvm_lto_adapter::discovery::find_default(
             &std::env::var_os("PATH").unwrap_or_default(),
             &[
@@ -96,7 +110,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     None
                 }
             },
-            producer,
+            producers,
         )?
         .context("libLTO was not found on PATH")?;
         if let Some(clang) = found.clang {
@@ -108,14 +122,18 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         Ok(found.path)
     }
 
-    /// Opens libLTO for the first bitcode file, `bytes`.
+    /// Opens libLTO for the first bitcode file, `bytes` (perhaps a thin
+    /// archive member), and the rest of the link's inputs.
     fn session(&mut self, bytes: &[u8]) -> Result<&Session> {
         if self.session.is_none() {
             let library = if let Some(path) = &self.library {
                 path.clone()
             } else {
-                let producer = bald_llvm_lto_adapter::discovery::producer([bytes]);
-                self.find_library(producer).context("LLVM bitcode requires libLTO; pass --lto-library with the compiler's LTO library")?
+                let mut producers = bald_llvm_lto_adapter::discovery::Producers::of(
+                    self.link_inputs.iter().copied(),
+                );
+                producers.add(bytes);
+                self.find_library(producers).context("LLVM bitcode requires libLTO; pass --lto-library with the compiler's LTO library")?
             };
             // The compiler library affects generated code and is a real cache dependency.
             mmap_input(self.context, &library)?;

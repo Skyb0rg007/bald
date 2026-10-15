@@ -10,18 +10,40 @@ pub struct Library {
     pub major: Option<u32>,
 }
 
-/// The newest LLVM release that wrote any of `bitcode`: the oldest libLTO
-/// that can read it all. One block at the start of each file says.
-pub fn producer<'a>(bitcode: impl IntoIterator<Item = &'a [u8]>) -> Option<u32> {
-    bitcode
-        .into_iter()
-        .filter_map(bald_llvm_irsymtab::producer_major)
-        .max()
+/// The newest LLVM releases that wrote a link's bitcode: of the inputs
+/// themselves, and also counting every bitcode member of their archives.
+/// libLTO must read the former, and the latter too if the link extracts
+/// every member. One block at the start of each file says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Producers {
+    pub inputs: Option<u32>,
+    pub archives: Option<u32>,
+}
+
+impl Producers {
+    pub fn add(&mut self, data: &[u8]) {
+        self.inputs = self.inputs.max(bald_llvm_irsymtab::producer_major(data));
+        self.archives = self
+            .archives
+            .max(bald_llvm_irsymtab::archive_producer_major(data));
+    }
+
+    pub fn of<'a>(inputs: impl IntoIterator<Item = &'a [u8]>) -> Self {
+        let mut producers = Self::default();
+        for data in inputs {
+            producers.add(data);
+        }
+        producers
+    }
+
+    fn newest(self) -> Option<u32> {
+        self.inputs.max(self.archives)
+    }
 }
 
 /// Why libLTO of `runtime` (`LLVM version 18.1.3`) cannot read `bitcode`,
 /// when a newer LLVM wrote it: for the error of a link whose libLTO was
-/// named, or chosen for its first bitcode file.
+/// named, or chosen without an archive member that needs a newer one.
 pub fn too_new(runtime: &str, bitcode: &[u8]) -> Option<String> {
     let reader = crate::adapter::llvm_major(runtime)?;
     let producer = bald_llvm_irsymtab::producer_major(bitcode)?;
@@ -40,7 +62,40 @@ pub fn too_new(runtime: &str, bitcode: &[u8]) -> Option<String> {
 /// bitcode's `producer` is newer than either library, take libLTO from the
 /// nearest installed LLVM at least as new instead, and failing that, say
 /// what to install.
+///
+/// An archive member counts unless only it needs a release that is not
+/// installed: the link may never extract it, and if it does, reading it
+/// fails with the same advice.
 pub fn find_default(
+    paths: &OsStr,
+    direct_names: &[&str],
+    mut is_file: impl FnMut(&Path) -> bool,
+    mut resolve_clang: impl FnMut(&Path) -> Option<PathBuf>,
+    producers: Producers,
+) -> anyhow::Result<Option<Library>> {
+    let newest = producers.newest();
+    let found = find_for(
+        paths,
+        direct_names,
+        &mut is_file,
+        &mut resolve_clang,
+        newest,
+    );
+    if found.is_err() && producers.inputs < newest {
+        if let Ok(Some(library)) = find_for(
+            paths,
+            direct_names,
+            &mut is_file,
+            &mut resolve_clang,
+            producers.inputs,
+        ) {
+            return Ok(Some(library));
+        }
+    }
+    found
+}
+
+fn find_for(
     paths: &OsStr,
     direct_names: &[&str],
     mut is_file: impl FnMut(&Path) -> bool,

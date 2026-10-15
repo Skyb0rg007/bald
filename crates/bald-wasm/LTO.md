@@ -30,15 +30,18 @@ Native LTO uses the same helper with different fallbacks; see
    `cargo build` is used. If it is no longer installed, libLTO is found beside the Clang on
    `PATH` (`../lib/libLTO.so`, `../lib/libLTO.dylib` or `LTO.dll`).
 5. LLVM reads bitcode only from its own release or an older one. When the
-   first bitcode file comes from a newer LLVM than the libLTO step 4 finds
-   (its producer is read from the block that starts the file), libLTO comes
-   from the nearest installed LLVM at least as new: `clang` and
+   link's bitcode comes from a newer LLVM than the libLTO step 4 finds,
+   libLTO comes from the nearest installed LLVM at least as new: `clang` and
    `clang-<major>` on `PATH` (through their symlinks, to `../lib`),
    `/usr/lib/llvm-<major>` (Debian, Ubuntu, apt.llvm.org),
    `/usr/lib64/llvm<major>` (Fedora), Homebrew's `llvm` and `llvm@<major>`, and
-   `%ProgramFiles%\LLVM`. With none, the link fails naming the release to
-   install. `--verbose` reports the libLTO and helper chosen. A later bitcode
-   file from a still newer LLVM is refused with the same advice.
+   `%ProgramFiles%\LLVM`. The newest producer among the bitcode inputs and
+   the bitcode members of regular archives decides, read from the block that
+   starts each file; a release only an archive member needs is passed over
+   when it is not installed, since the link may not extract that member. With
+   none, the link fails naming the release to install. `--verbose` reports
+   the libLTO and helper chosen. Bitcode the chosen libLTO still cannot read
+   (a thin archive's member, say) is refused with the same advice.
 
 Without an explicit helper, discovery checks libLTO itself (source-built static
 SDKs can embed the helper), then libLTO's directory and its sibling `bin`, the

@@ -69,12 +69,22 @@ pub struct Lto<'a> {
     pub dirty: bool,
     pub generated: Vec<usize>,
     pub winning_bitcode: HashSet<String>,
+    /// The bitcode releases of the link's inputs, for choosing libLTO.
+    producers: bald_llvm_lto_adapter::discovery::Producers,
 }
 impl<'a> Lto<'a> {
     pub fn new() -> Self {
         Self::default()
     }
-    /// Opens libLTO for the first bitcode file, `bytes`.
+    /// The link's inputs (archives included) beyond the bitcode file that
+    /// opens libLTO, which must read their newest bitcode too. Call it
+    /// before the first `add` or `metadata`.
+    pub fn note_inputs<'b>(&mut self, inputs: impl IntoIterator<Item = &'b [u8]>) {
+        for data in inputs {
+            self.producers.add(data);
+        }
+    }
+    /// Opens libLTO for the first bitcode file, `bytes`, and the inputs noted.
     fn session(&mut self, opts: &crate::Options, bytes: &[u8]) -> Result<&Session> {
         if self.session.is_none() {
             let explicit_override = opts.lto_library.is_some()
@@ -100,7 +110,11 @@ impl<'a> Lto<'a> {
                     &["LTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"],
                     |path| path.is_file(),
                     |clang| clang.canonicalize().ok(),
-                    bald_llvm_lto_adapter::discovery::producer([bytes]),
+                    {
+                        let mut producers = self.producers;
+                        producers.add(bytes);
+                        producers
+                    },
                 )?
                 .context("LLVM bitcode requires the matching libLTO; pass --lto-library=PATH")?;
                 if opts.verbose {

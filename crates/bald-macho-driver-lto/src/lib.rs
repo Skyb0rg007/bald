@@ -22,10 +22,20 @@ pub fn run_lto<'link>(
     let library = match request.options.lto_library.clone() {
         Some(library) => Some(library),
         None => {
-            let bitcode = (state.bitcode.iter())
-                .chain(state.bitcode_members.iter().map(|(_, input)| input))
-                .filter_map(|input| bald_llvm_irsymtab::producer_major(input.bytes()));
-            let library = default_lto_library(bitcode.max())?;
+            // Archive members count unless only they need a release that is
+            // not installed: the link may never extract them.
+            let producer =
+                |input: &NativeInput<'_>| bald_llvm_irsymtab::producer_major(input.bytes());
+            let inputs = state.bitcode.iter().filter_map(producer).max();
+            let members = state.bitcode_members.iter().map(|(_, input)| input);
+            let all = inputs.max(members.filter_map(producer).max());
+            let library = match default_lto_library(all) {
+                Err(error) if inputs < all => match default_lto_library(inputs) {
+                    Ok(Some(library)) => Some(library),
+                    _ => return Err(error),
+                },
+                found => found?,
+            };
             if let Some(library) = &library
                 && input_context.verbose()
             {

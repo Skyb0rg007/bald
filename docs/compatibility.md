@@ -1223,8 +1223,9 @@ nor turn them slim. If the plugin found declines to load (GCC's does under
 plugin to compile it is an error.
 
 LLVM reads bitcode only from its own release or an older one, so for LLVM
-bitcode bald reads the release that wrote each file (from the block that
-starts it) and checks the plugin it found against the newest. If that
+bitcode bald reads the release that wrote each file the link loads,
+extracted archive members included (from the block that starts it), and
+checks the plugin it found against the newest. If that
 plugin's LLVM is older, bald takes LLVMgold.so from the nearest installed
 LLVM at least as new: `clang` and `clang-<major>` on `PATH` (through their
 symlinks, to `../lib`), `/usr/lib/llvm-<major>` (Debian, Ubuntu,
@@ -1976,8 +1977,10 @@ and data exports, rebasing).
   `cargo build`. PE falls back to the compiler's libLTO beside tools on `PATH`
   if that SDK is no longer installed. Bitcode from a newer LLVM than that
   libLTO's takes libLTO from the nearest installed LLVM at least as new, found
-  as for ELF's LLVMgold (see [LTO](#lto)); with none, the link says which
-  release to install. `--lto-library PATH`
+  as for ELF's LLVMgold (see [LTO](#lto)); the newest producer among the
+  bitcode inputs and archives' bitcode members decides (a release only a
+  member needs is passed over if not installed). With none, the link says
+  which release to install. `--lto-library PATH`
   selects it (and selects PE). For bitcode-only PE links, use `/MACHINE:x64`
   or `/MACHINE:arm64`. Bald's `--lto-library`, `--lto-adapter` and
   `--lto-cache-dir` are not GNU options: an lld-link command line keeps

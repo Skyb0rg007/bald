@@ -754,7 +754,11 @@ fn bitcode_from_a_newer_llvm_links_with_that_llvms_plugin() {
                 object
             })
             .collect();
-        let link = |driver: &str, dir: &Path, path: &std::ffi::OsStr, verbose: bool| {
+        let link = |driver: &str,
+                    dir: &Path,
+                    path: &std::ffi::OsStr,
+                    verbose: bool,
+                    objects: &[PathBuf]| {
             let exe = t.path(&format!("{driver}{mode}.out"));
             let mut command = Command::new(llvm.tool("clang"));
             command
@@ -762,7 +766,7 @@ fn bitcode_from_a_newer_llvm_links_with_that_llvms_plugin() {
                 .arg(format!("-fuse-ld={driver}"))
                 .arg(format!("-B{}", dir.display()))
                 .arg(mode)
-                .args(&objects)
+                .args(objects)
                 .arg("-o")
                 .arg(&exe);
             if verbose {
@@ -771,7 +775,7 @@ fn bitcode_from_a_newer_llvm_links_with_that_llvms_plugin() {
             (command.output().unwrap(), exe)
         };
         for (driver, dir) in [("bfd", &gnu), ("lld", &lld)] {
-            let (output, exe) = link(driver, dir, &path, driver == "lld");
+            let (output, exe) = link(driver, dir, &path, driver == "lld", &objects);
             assert_success(&output);
             assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "42\n");
             if driver == "lld" {
@@ -782,10 +786,40 @@ fn bitcode_from_a_newer_llvm_links_with_that_llvms_plugin() {
                 );
             }
         }
+        // Bitcode from the system clang beside it, in either order, and
+        // from an archive member: the newest producer decides.
+        if Command::new("clang").arg("--version").output().is_ok() {
+            let older = t.path(&format!("m-system{mode}.o"));
+            output_ok(
+                Command::new("clang")
+                    .args(["-O2", mode, "-c"])
+                    .arg(t.path("m.c"))
+                    .arg("-o")
+                    .arg(&older),
+                "system clang -flto -c",
+            );
+            let archive = t.path(&format!("l{mode}.a"));
+            output_ok(
+                Command::new(llvm.tool("llvm-ar"))
+                    .arg("crs")
+                    .arg(&archive)
+                    .arg(&objects[1]),
+                "llvm-ar",
+            );
+            for mixed in [
+                vec![older.clone(), objects[1].clone()],
+                vec![objects[1].clone(), older.clone()],
+                vec![older.clone(), archive],
+            ] {
+                let (output, exe) = link("lld", &lld, &path, false, &mixed);
+                assert_success(&output);
+                assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "42\n");
+            }
+        }
         // Where no LLVM that new is installed, the error says what to do.
         if !llvm.installed_where_bald_looks() {
             let inherited = std::env::var_os("PATH").unwrap_or_default();
-            let (output, _) = link("lld", &lld, &inherited, false);
+            let (output, _) = link("lld", &lld, &inherited, false, &objects);
             assert!(!output.status.success());
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(

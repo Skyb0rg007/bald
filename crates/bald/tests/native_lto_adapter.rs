@@ -463,7 +463,7 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
                 })
                 .collect();
             let output = path(&format!("out-{target}{mode}"));
-            let link = |search: &std::ffi::OsStr| {
+            let link_objects = |search: &std::ffi::OsStr, objects: &[std::path::PathBuf]| {
                 Command::new(env!("CARGO_BIN_EXE_bald"))
                     .env_remove("BALD_LTO_ADAPTER")
                     .env("BALD_CACHE", "0")
@@ -473,9 +473,28 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
                     .arg("--verbose")
                     .arg("-o")
                     .arg(&output)
-                    .args(&objects)
+                    .args(objects)
                     .output()
                     .unwrap()
+            };
+            let link = |search: &std::ffi::OsStr| link_objects(search, &objects);
+            // The program returns 42, under node or wine where they run.
+            let check_run = || {
+                if target == "wasm32" {
+                    let script = "const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\
+                        console.log(new WebAssembly.Instance(m, {}).exports.run())";
+                    if let Ok(out) = Command::new("node")
+                        .args(["-e", script])
+                        .arg(&output)
+                        .output()
+                    {
+                        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
+                    }
+                } else if !target.contains("apple")
+                    && let Ok(out) = Command::new("wine").arg(&output).output()
+                {
+                    assert_eq!(out.status.code(), Some(42), "{out:?}");
+                }
             };
             // The first link builds the helper for that libLTO into the
             // cache, once, however many links race for it.
@@ -497,20 +516,34 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
                 }
                 assert!(builds <= 1, "{target}: built the helper {builds} times");
                 built |= !target.contains("apple");
-                if target == "wasm32" {
-                    let script = "const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\
-                        console.log(new WebAssembly.Instance(m, {}).exports.run())";
-                    if let Ok(out) = Command::new("node")
-                        .args(["-e", script])
-                        .arg(&output)
-                        .output()
-                    {
-                        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
+                check_run();
+                // Bitcode from the system clang beside it, in either order,
+                // and from an archive member: the newest producer decides.
+                if Command::new("clang").arg("--version").output().is_ok() {
+                    let older = path(&format!("m-system-{target}{mode}.o"));
+                    success(
+                        Command::new("clang")
+                            .args(["-target", target, "-O2", mode, "-c"])
+                            .arg(path("m.c"))
+                            .arg("-o")
+                            .arg(&older),
+                    );
+                    let archive = path(&format!("l-{target}{mode}.a"));
+                    success(
+                        Command::new(llvm.tool("llvm-ar"))
+                            .arg("crs")
+                            .arg(&archive)
+                            .arg(&objects[1]),
+                    );
+                    for mixed in [
+                        vec![older.clone(), objects[1].clone()],
+                        vec![objects[1].clone(), older.clone()],
+                        vec![older.clone(), archive],
+                    ] {
+                        let result = link_objects(&search, &mixed);
+                        assert!(result.status.success(), "{target} {mixed:?}: {result:?}");
+                        check_run();
                     }
-                } else if !target.contains("apple")
-                    && let Ok(out) = Command::new("wine").arg(&output).output()
-                {
-                    assert_eq!(out.status.code(), Some(42), "{out:?}");
                 }
             } else {
                 // Without that LLVM's development files no helper can be

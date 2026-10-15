@@ -347,7 +347,8 @@ pub fn load<'link>(
             !pe_args.lld_link,
             pe_args.force_multiple || allow_multiple_definition,
         ),
-    );
+    )
+    .with_inputs(&datas);
     let mut command_directives = pe_args.directives.clone();
     if let Some(definition) = &module_definition {
         command_directives.extend(definition.directives.iter().cloned());

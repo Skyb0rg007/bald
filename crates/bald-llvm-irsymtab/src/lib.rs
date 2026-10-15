@@ -111,6 +111,38 @@ pub fn producer_major(data: &[u8]) -> Option<u32> {
     std::str::from_utf8(&version[..digits]).ok()?.parse().ok()
 }
 
+/// The newest [`producer_major`] among the bitcode members of a regular
+/// `ar` archive: what libLTO must read if the link extracts them all. `None`
+/// for a thin archive (its members are other files), anything else, or an
+/// archive without numbered-release bitcode.
+pub fn archive_producer_major(data: &[u8]) -> Option<u32> {
+    if !data.starts_with(bald_ar::ARCHIVE_MAGIC) {
+        return None;
+    }
+    let mut newest = None;
+    let mut offset = bald_ar::ARCHIVE_MAGIC.len();
+    // A malformed tail ends the walk; the archive reader reports it.
+    while let Ok(header) = bald_ar::Header::at(data, offset) {
+        let Some(size) = bald_ar::decimal_field(header.size_field()) else {
+            break;
+        };
+        let Some(mut body) = bald_ar::member_body(data, header.body_start(), size) else {
+            break;
+        };
+        // A BSD long name precedes the member's contents.
+        if let Some(length) = header.name_field().strip_prefix(b"#1/") {
+            let name = bald_ar::decimal_field(length).unwrap_or(0);
+            body = body.get(name..).unwrap_or_default();
+        }
+        newest = newest.max(producer_major(body));
+        let Some(next) = bald_ar::next_member(header.body_start(), size) else {
+            break;
+        };
+        offset = next;
+    }
+    newest
+}
+
 fn read_symbols<'a>(table: &[u8], strings: &'a [u8]) -> Result<Option<Vec<Symbol<'a>>>> {
     if table.len() < HEADER_SIZE || word(table, 0)? != VERSION {
         return Ok(None);
@@ -278,5 +310,38 @@ mod tests {
         );
         assert_eq!(producer_major(b"BC\xc0\xde"), None);
         assert_eq!(producer_major(b"not bitcode"), None);
+    }
+
+    #[test]
+    fn reads_the_newest_producer_among_archive_members() {
+        let mut archive = b"!<arch>\n".to_vec();
+        let mut member = |name: &str, body: &[u8]| {
+            let header = format!(
+                "{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+                0,
+                0,
+                0,
+                644,
+                body.len()
+            );
+            archive.extend_from_slice(header.as_bytes());
+            archive.extend_from_slice(body);
+            if body.len() % 2 == 1 {
+                archive.push(b'\n');
+            }
+        };
+        member("native.o/", b"\x7fELF");
+        member("old.o/", &identified("LLVM18.1.3"));
+        member(
+            "#1/6",
+            &[b"new.o\0".as_slice(), &identified("LLVM23.1.4")].concat(),
+        );
+        member("apple.o/", &identified("APPLE_1_1500.3.9.4_0"));
+        assert_eq!(super::archive_producer_major(&archive), Some(23));
+        assert_eq!(
+            super::archive_producer_major(&identified("LLVM23.1.4")),
+            None
+        );
+        assert_eq!(super::archive_producer_major(b"!<thin>\n"), None);
     }
 }

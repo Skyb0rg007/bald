@@ -58,6 +58,20 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     // follows every object parsed by the time it is queued or flushed.
     let mut lazy_positions = Vec::new();
     let mut bitcode_positions = Vec::new();
+    // Before the first bitcode file opens libLTO, the inputs after it say
+    // which release libLTO must read; a link that names libLTO skips this.
+    let mut noted = opts.lto_library.is_some() || opts.lto_backend.is_some();
+    macro_rules! note_inputs {
+        ($index:expr, $bytes:expr) => {
+            if !noted {
+                noted = true;
+                lto.note_inputs([$bytes]);
+                for (path, _) in &opts.inputs[$index + 1..] {
+                    bald_input_load::peek_input(context, path, |data| lto.note_inputs([data]));
+                }
+            }
+        };
+    }
     macro_rules! flush {
         () => {
             parse_native_inputs(
@@ -209,6 +223,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                 continue;
             }
             flush!()?;
+            note_inputs!(input_index, bytes);
             for member in members {
                 if bald_llvm_lto::is_bitcode(member.data) {
                     objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
@@ -245,6 +260,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             let name = storage.retain(path.display().to_string());
             if bald_llvm_lto::is_bitcode(bytes) {
                 flush!()?;
+                note_inputs!(input_index, bytes);
                 let metadata = lto.metadata(bytes, opts)?;
                 lazy.push(crate::archive::Lazy::bitcode(name, bytes, metadata)?);
                 lazy_positions.push(objects.len());
@@ -256,6 +272,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             }
         } else if bald_llvm_lto::is_bitcode(bytes) {
             flush!()?;
+            note_inputs!(input_index, bytes);
             lto.add(&path.display().to_string(), bytes, opts)?;
             bitcode_positions.push((objects.len(), lazy.len()));
         } else {
