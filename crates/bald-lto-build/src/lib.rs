@@ -2,4 +2,5 @@
 pub mod build;
 pub mod options;
 pub mod sdk;
+pub mod sources;
 pub mod verify;

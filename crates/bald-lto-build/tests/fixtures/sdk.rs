@@ -32,6 +32,13 @@ fn main() {
         eprintln!("mock compiler failed");
         process::exit(1);
     }
+    // The sources must exist while the compiler runs, wherever they are.
+    for source in args.iter().filter(|arg| arg.ends_with(".cpp")) {
+        if !std::fs::read_to_string(source).is_ok_and(|text| text.contains("bald")) {
+            eprintln!("mock compiler: cannot read {source}");
+            process::exit(1);
+        }
+    }
     std::fs::write(std::env::var_os("BALD_MOCK_ARGS").unwrap(), args.join("\n")).unwrap();
     let index = args.iter().position(|arg| arg == "-o").unwrap();
     let output = PathBuf::from(&args[index + 1]);

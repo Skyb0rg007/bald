@@ -6,7 +6,8 @@ pub struct Options {
     pub cxx: Option<OsString>,
     pub output: Option<PathBuf>,
     pub install_dir: Option<PathBuf>,
-    /// Cargo supplies its current checkout, rather than a cached build path.
+    /// A directory of helper sources; `None` writes out the ones carried in
+    /// this program, so an installed tool needs no source checkout.
     pub sources: Option<PathBuf>,
     /// Keep the compiler's output for the error instead of passing it on.
     pub quiet: bool,

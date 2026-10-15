@@ -16,6 +16,11 @@ pub fn library_major() -> Option<u32> {
     VERSION.split('.').next()?.parse().ok()
 }
 
+/// Whether Cargo built and embedded a helper (it needs a shared LLVM SDK).
+pub fn embedded() -> bool {
+    !HELPER.is_empty()
+}
+
 pub fn library() -> Option<PathBuf> {
     if LIBRARY.is_empty() {
         return None;

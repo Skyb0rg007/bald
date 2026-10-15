@@ -5,7 +5,8 @@ in-process compilation. `--lto-adapter=PATH` or `BALD_LTO_ADAPTER` selects the
 library explicitly. `cargo build` builds and embeds a helper against the installed
 LLVM SDK; when no external helper matches, discovery materializes the embedded
 helper in a private cache. For a different LLVM SDK or packaging, build a separate
-helper with `cargo run --locked -p bald-lto-build --`.
+helper with `cargo run --locked -p bald-lto-build --` (or an installed
+`bald-lto-build`).
 [LTO.md](../bald-wasm/LTO.md) covers discovery order and packaging.
 
 The helper and libLTO must return the same LLVM-owned version-string address,

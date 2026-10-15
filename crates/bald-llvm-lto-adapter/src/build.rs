@@ -14,30 +14,6 @@ use bald_llvm_lto_bridge::Compiler;
 use bald_llvm_lto_core::runtime::Runtime;
 use std::path::{Path, PathBuf};
 
-const SOURCES: [(&str, &str); 6] = [
-    ("abi.h", include_str!("../../bald-llvm-lto/adapter/abi.h")),
-    (
-        "main.cpp",
-        include_str!("../../bald-llvm-lto/adapter/main.cpp"),
-    ),
-    (
-        "metadata.cpp",
-        include_str!("../../bald-llvm-lto/adapter/metadata.cpp"),
-    ),
-    (
-        "native.h",
-        include_str!("../../bald-llvm-lto/adapter/native.h"),
-    ),
-    (
-        "request.h",
-        include_str!("../../bald-llvm-lto/adapter/request.h"),
-    ),
-    (
-        "selection.h",
-        include_str!("../../bald-llvm-lto/adapter/selection.h"),
-    ),
-];
-
 /// The helper for `library` (whose LLVM is `runtime`), built now or by an
 /// earlier link; `Ok(Err(why))` when this LLVM installation cannot build one.
 pub(crate) fn helper(
@@ -93,7 +69,7 @@ pub(crate) fn helper(
         )));
     }
     let mut key = format!("{version}\0{}\0", library.display()).into_bytes();
-    for (name, text) in SOURCES {
+    for (name, text) in bald_lto_build::sources::SOURCES {
         key.extend_from_slice(name.as_bytes());
         key.push(0);
         key.extend_from_slice(text.as_bytes());
@@ -127,18 +103,12 @@ pub(crate) fn helper(
         "bald: building the LTO helper for LLVM {release} into {} (once)",
         directory.display()
     );
-    let sources = tempfile::Builder::new()
-        .prefix(".sources-")
-        .tempdir_in(&directory)?;
-    for (name, text) in SOURCES {
-        std::fs::write(sources.path().join(name), text)?;
-    }
     let options = bald_lto_build::options::Options {
         llvm_config: config.into_os_string(),
         cxx: Some(cxx.into_os_string()),
         output: Some(path.clone()),
         install_dir: None,
-        sources: Some(sources.path().to_owned()),
+        sources: None,
         quiet: true,
     };
     // Loading it below checks it against this very LLVM runtime.

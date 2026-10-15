@@ -230,7 +230,7 @@ impl Options {
     }
 }
 /// What to run to give `library` a helper: build one with its LLVM's
-/// llvm-config into the directory discovery searches beside it.
+/// llvm-config into this linker's directory, which discovery searches.
 fn helper_message(version: &str, library: &Path, skipped: &[String]) -> String {
     let library = library
         .canonicalize()
@@ -247,13 +247,23 @@ fn helper_message(version: &str, library: &Path, skipped: &[String]) -> String {
          llvm-<major>-dev)"
             .to_owned()
     };
+    let install = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.to_owned()))
+        .unwrap_or_else(|| directory.to_owned());
+    let embedded = if bald_lto_built::builtin::embedded() {
+        ""
+    } else {
+        "; this bald embeds no helper, as no shared LLVM development SDK was found when it \
+         was built"
+    };
     format!(
-        "LTO requires a shared helper matching libLTO {} ({version}); build one beside it with \
-         `cargo run --locked -p bald-lto-build -- --llvm-config {} --install-dir {}` from \
-         bald's source{sdk}, or pass --lto-adapter=PATH{}",
+        "LTO requires a shared helper matching libLTO {} ({version}); build one with \
+         `bald-lto-build --llvm-config {} --install-dir {}`{sdk} (install that tool with \
+         `{INSTALL_BUILD_TOOL}`), or pass --lto-adapter=PATH{embedded}{}",
         library.display(),
         config.display(),
-        directory.display(),
+        install.display(),
         if skipped.is_empty() {
             String::new()
         } else {
@@ -261,6 +271,11 @@ fn helper_message(version: &str, library: &Path, skipped: &[String]) -> String {
         }
     )
 }
+
+/// The command that installs `bald-lto-build` (`--path crates/bald-lto-build`
+/// in a checkout).
+pub const INSTALL_BUILD_TOOL: &str =
+    "cargo install --locked --git https://github.com/kevinheavey/bald bald-lto-build";
 
 /// No helper, or only discovered helpers that do not load with this libLTO:
 /// a driver with another way to compile may use it.
@@ -403,4 +418,43 @@ fn compile_request<'a>(
         "LLVM helper produced no objects"
     );
     Ok(objects)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{helper_message, INSTALL_BUILD_TOOL};
+    use std::path::Path;
+
+    #[test]
+    fn missing_helper_names_the_installed_build_tool_and_linker_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("lib/libLTO.so");
+        std::fs::create_dir_all(library.parent().unwrap()).unwrap();
+        std::fs::write(&library, b"").unwrap();
+        let message = helper_message("LLVM version 18.1.3", &library, &[]);
+        let config = library
+            .canonicalize()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("bin/llvm-config");
+        let exe = std::env::current_exe().unwrap();
+        let install = exe.parent().unwrap_or(Path::new("."));
+        let command = format!(
+            "`bald-lto-build --llvm-config {} --install-dir {}`",
+            config.display(),
+            install.display()
+        );
+        assert!(message.contains(&command), "{message}");
+        assert!(message.contains(INSTALL_BUILD_TOOL), "{message}");
+        assert!(message.contains("llvm-<major>-dev"), "{message}");
+        assert!(!message.contains("cargo run"), "{message}");
+        assert_eq!(
+            message.contains("embeds no helper"),
+            !bald_lto_built::builtin::embedded(),
+            "{message}"
+        );
+    }
 }

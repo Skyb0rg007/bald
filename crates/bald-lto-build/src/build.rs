@@ -142,10 +142,14 @@ pub fn helper(
             .join(format!("clang++{}", std::env::consts::EXE_SUFFIX))
             .into()
     });
-    let sources = options
-        .sources
-        .clone()
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../bald-llvm-lto/adapter"));
+    let sources = match &options.sources {
+        Some(sources) => sources.clone(),
+        None => {
+            let sources = temporary_dir.path().join("adapter");
+            crate::sources::write(&sources)?;
+            sources
+        }
+    };
     let mut command = Command::new(&compiler);
     command.args([sources.join("main.cpp"), sources.join("metadata.cpp")]);
     command.args(sdk.flags()?).args(["-std=c++17", "-O2"]);

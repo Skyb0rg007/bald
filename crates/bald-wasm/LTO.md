@@ -67,8 +67,9 @@ the first time a link needs it (about ten seconds), and later links load
 it. A lock makes concurrent links build it once; it is published by an
 atomic rename after it compiles and is checked against the loaded LLVM. The
 entry is keyed by the LLVM runtime, libLTO's path and the helper sources.
-Without those files the link fails naming libLTO, the reason, and the
-`bald-lto-build` command that installs a helper beside libLTO. A named
+Without those files the link fails naming libLTO, the reason, the
+`bald-lto-build` command that installs a helper in the linker's directory, and
+the `cargo install` command for `bald-lto-build` itself. A named
 `--lto-library` gets no helper built.
 
 ## Building from source
@@ -90,6 +91,12 @@ To build an external helper for a different installed LLVM or for packaging:
 cargo run --locked -p bald-lto-build -- --llvm-config llvm-config \
   --install-dir target/release
 ```
+
+Outside a checkout, install the tool with `cargo install --locked --git
+https://github.com/kevinheavey/bald bald-lto-build`, then run, say,
+`bald-lto-build --llvm-config /usr/lib/llvm-18/bin/llvm-config --install-dir
+"$(dirname "$(command -v bald)")"`. It carries the helper's sources, so it
+needs no checkout once installed.
 
 The Rust build tool needs no Python interpreter. The SDK must provide LLVM as
 a shared library. The compiler defaults to the

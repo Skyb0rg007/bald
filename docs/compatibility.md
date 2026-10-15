@@ -2087,7 +2087,10 @@ and data exports, rebasing).
 - **LTO helper.** `cargo build` compiles and embeds the matching LLVM shared
   helper using an installed SDK (`LLVM_CONFIG` selects it, `CXX` overrides the
   compiler). For another SDK or packaging, build a separate helper with
-  `cargo run --locked -p bald-lto-build -- --llvm-config /path/to/llvm-config`.
+  `cargo run --locked -p bald-lto-build -- --llvm-config /path/to/llvm-config`,
+  or with `bald-lto-build` installed by `cargo install --locked --git
+  https://github.com/kevinheavey/bald bald-lto-build`; it carries the helper's
+  sources. A bald built without an SDK embeds no helper.
   Release Windows LLVM links `LTO.dll` statically, so on Windows
   `scripts/build-pe-llvm-sdk.py` builds LLVM as a DLL with `LTO.dll` and the
   helper together; put its `bin` first on `PATH`.

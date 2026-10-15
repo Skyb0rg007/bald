@@ -113,6 +113,17 @@ fn builds_versioned_and_explicit_outputs_with_quoted_sdk_paths() {
             .lines()
             .any(|flag| Path::new(flag).ends_with("adapter/metadata.cpp"))
     );
+    // An installed tool carries its sources: none are read from the checkout.
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    assert!(
+        !flags
+            .lines()
+            .any(|flag| flag.ends_with(".cpp") && Path::new(flag).starts_with(&checkout)),
+        "{flags}"
+    );
     let include = format!(
         "-I{}",
         sdk.config
