@@ -77,10 +77,11 @@ const LONG_OPTIONS: &[&str] = &[
 ];
 
 /// Whether the command line selects a PE emulation, as GNU ld decides
-/// before it parses any option: `-m i386pep` (or `i386pe`) anywhere, or a
+/// before it parses any option: `-m i386pep` (or `i386pe`, or ld.lld's
+/// `arm64pe`) anywhere, or a
 /// MinGW linker's name (`x86_64-w64-mingw32-ld`), whose default it is.
 pub fn emulation(program: Option<&std::ffi::OsStr>, argv: &[&str]) -> bool {
-    let pe = |name: &str| matches!(name, "i386pep" | "i386pe");
+    let pe = |name: &str| matches!(name, "i386pep" | "i386pe" | "arm64pe");
     program
         .and_then(|program| std::path::Path::new(program).file_name())
         .is_some_and(|name| name.to_string_lossy().contains("mingw32"))

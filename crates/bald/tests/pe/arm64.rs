@@ -943,3 +943,38 @@ int entry(void){
         assert_eq!(code, 42);
     }
 }
+
+/// `clang --target=aarch64-w64-mingw32 -fuse-ld=lld` passes ld.lld's
+/// `-m arm64pe`: a GNU-style ARM64 link, whose long options also take one
+/// dash. ld.lld's other MinGW emulations name targets Bald does not link.
+#[test]
+fn ld_lld_arm64pe_emulation_links_arm64_mingw() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_arm64("m.c", "int mainCRTStartup(void){ return 7; }\n");
+    let image = t.path("m.exe");
+    run(Command::new(bald_executable())
+        .args(["--no-fork", "-m", "arm64pe", "-heap", "0x200000", "-e"])
+        .arg("mainCRTStartup")
+        .arg("-o")
+        .arg(&image)
+        .arg(&object));
+    assert!(header_field(&image, "Machine").contains("ARM64"));
+    assert_eq!(header_field(&image, "SizeOfHeapReserve"), "2097152");
+    for (emulation, message) in [
+        ("thumb2pe", "32-bit ARM (Thumb-2) PE"),
+        ("arm64ecpe", "ARM64EC or ARM64X"),
+        ("arm64xpe", "ARM64EC or ARM64X"),
+    ] {
+        let error = run_err(
+            Command::new(bald_executable())
+                .args(["--no-fork", "-m", emulation, "-o"])
+                .arg(t.path("x.exe"))
+                .arg(&object),
+        );
+        assert!(error.contains(message), "{emulation}: {error}");
+    }
+}

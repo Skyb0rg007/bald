@@ -1590,9 +1590,11 @@ ones, from COFF objects, import libraries and static archives.
   keeps no debug section, as bfd's `!hasdebug`; with `-s` the
   local-symbols-stripped flag) unless the command line sets them;
   lld-link-style links and ARM64 keep lld's 6.0 versions and 1 MiB stack.
-- In a PE emulation (`-m i386pep`/`i386pe`, or a `*-mingw32-ld` program
-  name) the emulation's long options also take one dash, as GNU ld's
-  getopt_long_only reads them: `-heap 0x200000` is `--heap`, and
+- In a PE emulation (`-m i386pep`/`i386pe`, ld.lld's ARM64 `-m arm64pe`,
+  which `clang --target=aarch64-w64-mingw32 -fuse-ld=lld` passes, or a
+  `*-mingw32-ld` program name; ld.lld's `thumb2pe`, `arm64ecpe` and
+  `arm64xpe` are refused) the emulation's long options also take one
+  dash, as GNU ld's getopt_long_only reads them: `-heap 0x200000` is `--heap`, and
   `-Wl,-high-entropy-va` is `--high-entropy-va`, not `-h igh-entropy-va`.
   The DllCharacteristics switches (`--[disable-]dynamicbase`,
   `--[disable-]high-entropy-va`, `--[disable-]nxcompat`,

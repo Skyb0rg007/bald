@@ -325,14 +325,16 @@ fn opt_level(level: &str) -> Result<u8> {
         .map_err(|_| anyhow::anyhow!("-O: expected a number, got {level:?}"))
 }
 
-/// `-m`: check the emulation, and take a PE one's machine (i386 or AMD64),
-/// which decides i386 name decoration and which libraries a search accepts.
+/// `-m`: check the emulation, and take a PE one's machine (i386, AMD64 or
+/// ARM64), which decides i386 name decoration and which libraries a search
+/// accepts.
 fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     state.optimization.emulation_big_endian = check_emulation(emulation)?;
     state.optimization.arm.bare_metal = matches!(emulation, "armelf" | "armelfb");
     match emulation {
         "i386pe" => state.pe.machine = Some(0x014c),
         "i386pep" => state.pe.machine = Some(0x8664),
+        "arm64pe" => state.pe.machine = Some(0xaa64),
         _ => {}
     }
     Ok(())

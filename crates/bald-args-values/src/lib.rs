@@ -578,8 +578,16 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
 /// inputs must then have; `i386pep` is not an ELF target.
 pub fn check_emulation(emu: &str) -> Result<Option<bool>> {
     match emu {
-        // GNU ld's PE emulations, for MinGW's 64-bit and 32-bit x86.
-        "i386pep" | "i386pe" => Ok(None),
+        // GNU ld's PE emulations, for MinGW's 64-bit and 32-bit x86, and
+        // ld.lld's MinGW one for ARM64.
+        "i386pep" | "i386pe" | "arm64pe" => Ok(None),
+        // ld.lld's other MinGW emulations name targets Bald does not link.
+        "thumb2pe" => bail!(
+            "unsupported emulation thumb2pe: Bald does not link 32-bit ARM (Thumb-2) PE images"
+        ),
+        "arm64ecpe" | "arm64xpe" => {
+            bail!("unsupported emulation {emu}: Bald does not link ARM64EC or ARM64X PE images")
+        }
         "elf_x86_64" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386"
         | "elf64loongarch" | "elf32loongarch" | "armelf_linux_eabi" | "armelf" | "armelf_linux"
         | "elf64lppc" => Ok(Some(false)),
