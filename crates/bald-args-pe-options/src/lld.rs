@@ -298,41 +298,14 @@ pub fn handle<'arg>(
                 "ignoring /link, did you pass it multiple times?"
             ));
         }
-        _ if UNSUPPORTED.contains(&lower.as_str()) => {
+        _ if bald_args_pe_compat::ignored(&lower, value) => {}
+        _ if bald_args_pe_compat::UNSUPPORTED.contains(&lower.as_str()) => {
             bail!("option {} is not supported by bald", &arg[..1 + key.len()])
         }
         _ => return Ok(false),
     }
     Ok(true)
 }
-
-/// lld-link options Bald recognises but cannot honour.
-const UNSUPPORTED: &[&str] = &[
-    "lldltocachepolicy",
-    "lldsavetemps",
-    "lldemit",
-    "lto-cs-profile-file",
-    "lto-cs-profile-generate",
-    "lto-obj-path",
-    "lto-pgo-warn-mismatch",
-    "lto-sample-profile",
-    "fat-lto-objects",
-    "dwodir",
-    "thinlto-distributor",
-    "thinlto-distributor-arg",
-    "thinlto-emit-imports-files",
-    "thinlto-index-only",
-    "thinlto-object-suffix-replace",
-    "thinlto-prefix-replace",
-    "thinlto-remote-compiler",
-    "thinlto-remote-compiler-arg",
-    "thinlto-remote-compiler-prepend-arg",
-    "vfsoverlay",
-    "print-symbol-order",
-    "sectionlayout",
-    "stub",
-    "pdbstream",
-];
 
 fn set_ex(pe: &mut bald_args_pe::PeArgs, bit: u32, on: bool) {
     if on {

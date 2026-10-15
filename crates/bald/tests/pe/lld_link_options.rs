@@ -2229,3 +2229,60 @@ fn section_option_replaces_memory_attributes() {
         );
     }
 }
+
+/// lld-link takes link.exe's options it has no use for and ignores them;
+/// MSBuild passes `/ERRORREPORT:PROMPT` and `/TLBID:1` on every link. They
+/// change nothing in the image.
+#[test]
+fn link_exe_compatibility_options_are_ignored() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("m.c", "int mainCRTStartup(void){ return 0; }\n");
+    let ignored = [
+        "/ERRORREPORT:PROMPT",
+        "/TLBID:1",
+        "/TLBOUT:x.tlb",
+        "/IDLOUT:x.idl",
+        "/IGNOREIDL",
+        "/LTCG",
+        "/LTCG:INCREMENTAL",
+        "/LTCGOUT:x.iobj",
+        "/ILK:x.ilk",
+        "/MAXILKSIZE:1000",
+        "/ASSEMBLYDEBUG",
+        "/ASSEMBLYDEBUG:DISABLE",
+        "/THROWINGNEW",
+        "/EDITANDCONTINUE",
+        "/FASTFAIL",
+        "/KERNEL",
+        "/PDBCOMPRESS",
+        "/EMITPOGOPHASEINFO",
+        "/NOCOFFGRPINFO",
+        "/NOEXP",
+        "/NOVCFEATURE",
+        "/GUARDSYM:x",
+    ];
+    let mut args = vec!["/subsystem:console"];
+    let (plain, _) = link_both(&t, "plain", &args, &object);
+    args.extend(ignored);
+    let (bald, lld) = link_both(&t, "ignored", &args, &object);
+    assert_eq!(Some(bald), lld);
+    assert_eq!(bald, plain);
+    assert_eq!(
+        fs::read(t.path("plain.bald")).unwrap(),
+        fs::read(t.path("ignored.bald")).unwrap()
+    );
+    // As in lld-link, the flags take no value and the others need one.
+    for wrong in ["/NOEXP:x", "/ERRORREPORT"] {
+        let error = run_err(
+            bald_as_lld_link(t.dir.path())
+                .args(["/nodefaultlib", "/subsystem:console", wrong])
+                .arg(format!("/out:{}", t.path("w.exe").display()))
+                .arg(&object),
+        );
+        assert!(!error.is_empty(), "{wrong} was accepted");
+    }
+}

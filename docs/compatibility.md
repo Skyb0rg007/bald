@@ -1970,7 +1970,13 @@ ones, from COFF objects, import libraries and static archives.
   instead; `/MANIFEST:NO` writes none. `/MANIFESTUAC:level=... uiAccess=...`
   settings go into it as written, and `/MANIFESTUAC:NO` leaves them out.
 - `/DELAY:UNLOAD`, `/DELAY:NOBIND` and `/VERBOSE` are accepted and, as by
-  lld-link, otherwise ignored.
+  lld-link, otherwise ignored, as are the link.exe options lld-link 23
+  takes only for compatibility (MSBuild passes the first two on every
+  link): `/ERRORREPORT:`, `/TLBID:`, `/TLBOUT:`, `/IDLOUT:`, `/IGNOREIDL`,
+  `/LTCG[:...]`, `/LTCGOUT:`, `/ILK:`, `/MAXILKSIZE:`,
+  `/ASSEMBLYDEBUG[:...]`, `/THROWINGNEW`, `/EDITANDCONTINUE`, `/FASTFAIL`,
+  `/KERNEL`, `/PDBCOMPRESS`, `/EMITPOGOPHASEINFO`, `/NOCOFFGRPINFO`,
+  `/NOEXP`, `/NOVCFEATURE` and `/GUARDSYM:`.
 
 ### DWARF and the COFF symbol table
 

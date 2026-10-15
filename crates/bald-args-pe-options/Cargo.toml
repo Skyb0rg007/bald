@@ -9,6 +9,7 @@ anyhow.workspace = true
 bald-args-common = { path = "../bald-args-common" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-pe = { path = "../bald-args-pe" }
+bald-args-pe-compat = { path = "../bald-args-pe-compat" }
 bald-args-pe-defaults = { path = "../bald-args-pe-defaults" }
 bald-args-pe-mingw = { path = "../bald-args-pe-mingw" }
 bald-args-pe-values = { path = "../bald-args-pe-values" }
