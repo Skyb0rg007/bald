@@ -3584,6 +3584,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-llvm-locate"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "bald-llvm-lto"
 version = "0.1.0"
 dependencies = [

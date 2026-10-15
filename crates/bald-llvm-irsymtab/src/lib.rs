@@ -87,6 +87,30 @@ pub fn target_triple(data: &[u8]) -> Option<&[u8]> {
     range(tables.symbols, 44, tables.strings, 1).ok()
 }
 
+/// The major version of the LLVM release that wrote bitcode `data`, from
+/// its IDENTIFICATION block (`LLVM23.1.4`), else its symbol table's
+/// producer (`23.1.4`). LLVM reads bitcode from its own and older releases
+/// only, so this names the oldest LLVM that can compile the file. `None`
+/// when no producer is readable or it is not a numbered LLVM release (Apple's
+/// clang writes `APPLE_1_...`).
+pub fn producer_major(data: &[u8]) -> Option<u32> {
+    let version = match bitstream::identification(data).ok()? {
+        Some(producer) => producer.strip_prefix(b"LLVM")?.to_vec(),
+        None => {
+            let tables = bitstream::extract(data).ok()?;
+            if tables.symbols.len() < HEADER_SIZE || word(tables.symbols, 0).ok()? != VERSION {
+                return None;
+            }
+            range(tables.symbols, 4, tables.strings, 1).ok()?.to_vec()
+        }
+    };
+    let digits = version.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 || version.get(digits).is_some_and(|&b| b != b'.') {
+        return None;
+    }
+    std::str::from_utf8(&version[..digits]).ok()?.parse().ok()
+}
+
 fn read_symbols<'a>(table: &[u8], strings: &'a [u8]) -> Result<Option<Vec<Symbol<'a>>>> {
     if table.len() < HEADER_SIZE || word(table, 0)? != VERSION {
         return Ok(None);
@@ -122,9 +146,9 @@ fn read_symbols<'a>(table: &[u8], strings: &'a [u8]) -> Result<Option<Vec<Symbol
 mod tests {
     use super::{
         FB_FORMAT_SPECIFIC, FB_GLOBAL, FB_UNDEFINED, FB_WEAK, SymbolKind, linker_symbols,
-        target_triple,
+        producer_major, target_triple,
     };
-    use crate::fixture::bitcode_with_symtab;
+    use crate::fixture::{Writer, bitcode_with_symtab};
 
     fn table(symbols: &[(&str, u32)]) -> (Vec<u8>, Vec<u8>) {
         let mut strings = Vec::new();
@@ -190,5 +214,69 @@ mod tests {
         assert!(linker_symbols(&bitcode_with_symtab(&table, &strings)).is_none());
         assert!(linker_symbols(b"BC\xc0\xde").is_none());
         assert!(linker_symbols(b"not bitcode").is_none());
+    }
+
+    /// Bitcode led by an IDENTIFICATION block naming `producer`, as LLVM
+    /// writes it: a Char6 array through a local abbreviation, or an
+    /// unabridged record when a character is not Char6.
+    fn identified(producer: &str) -> Vec<u8> {
+        let mut block = Writer::default();
+        if producer
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.')
+        {
+            // DEFINE_ABBREV [literal 1, array, char6].
+            block.bits(2, 3);
+            block.vbr(3, 5);
+            block.bits(1, 1);
+            block.vbr(1, 8);
+            block.bits(0, 1);
+            block.bits(3, 3);
+            block.bits(0, 1);
+            block.bits(4, 3);
+            block.bits(4, 3);
+            block.vbr(producer.len() as u64, 6);
+            for b in producer.bytes() {
+                let value = match b {
+                    b'a'..=b'z' => b - b'a',
+                    b'A'..=b'Z' => b - b'A' + 26,
+                    b'0'..=b'9' => b - b'0' + 52,
+                    _ => 62,
+                };
+                block.bits(u64::from(value), 6);
+            }
+        } else {
+            block.bits(3, 3);
+            block.vbr(1, 6);
+            block.vbr(producer.len() as u64, 6);
+            for b in producer.bytes() {
+                block.vbr(u64::from(b), 6);
+            }
+        }
+        block.end();
+        let mut file = Writer::bitcode();
+        file.block(13, &block.bytes);
+        file.block(8, &[0; 4]);
+        file.bytes
+    }
+
+    #[test]
+    fn reads_the_producer_major_version() {
+        assert_eq!(producer_major(&identified("LLVM23.1.4")), Some(23));
+        assert_eq!(producer_major(&identified("LLVM9.0.1")), Some(9));
+        assert_eq!(producer_major(&identified("APPLE_1_1500.3.9.4_0")), None);
+        assert_eq!(producer_major(&identified("LLVM")), None);
+        // Without an IDENTIFICATION block, the symbol table names it.
+        let (mut table, mut strings) = table(&[("def", FB_GLOBAL)]);
+        let producer = b"21.1.0git";
+        table[4..8].copy_from_slice(&(strings.len() as u32).to_le_bytes());
+        table[8..12].copy_from_slice(&(producer.len() as u32).to_le_bytes());
+        strings.extend_from_slice(producer);
+        assert_eq!(
+            producer_major(&bitcode_with_symtab(&table, &strings)),
+            Some(21)
+        );
+        assert_eq!(producer_major(b"BC\xc0\xde"), None);
+        assert_eq!(producer_major(b"not bitcode"), None);
     }
 }

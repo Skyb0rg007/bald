@@ -138,10 +138,22 @@ fn abbreviation(cursor: &mut Cursor<'_>) -> Result<Vec<Op>> {
     }
     Ok(ops)
 }
-fn record<'a>(cursor: &mut Cursor<'a>, ops: &[Op]) -> Result<(u64, &'a [u8], Option<u64>)> {
+/// Reads one abbreviated record: its code, blob and first operand, and with
+/// `all`, every scalar operand.
+fn record<'a>(
+    cursor: &mut Cursor<'a>,
+    ops: &[Op],
+    mut all: Option<&mut Vec<u64>>,
+) -> Result<(u64, &'a [u8], Option<u64>)> {
     let code = scalar(cursor, *ops.first().context("empty abbreviation")?)?;
     let mut blob = &[][..];
     let mut first = None;
+    let mut keep = |value: u64, first: &mut Option<u64>| {
+        first.get_or_insert(value);
+        if let Some(all) = all.as_deref_mut() {
+            all.push(value);
+        }
+    };
     let mut i = 1;
     while i < ops.len() {
         match ops[i] {
@@ -154,8 +166,7 @@ fn record<'a>(cursor: &mut Cursor<'a>, ops: &[Op]) -> Result<(u64, &'a [u8], Opt
                     "oversized bitstream array"
                 );
                 for _ in 0..count {
-                    let value = scalar(cursor, ops[i + 1])?;
-                    first.get_or_insert(value);
+                    keep(scalar(cursor, ops[i + 1])?, &mut first);
                 }
                 i += 1;
             }
@@ -172,16 +183,16 @@ fn record<'a>(cursor: &mut Cursor<'a>, ops: &[Op]) -> Result<(u64, &'a [u8], Opt
                 cursor.bit = end * 8;
                 cursor.align()?;
             }
-            op => {
-                let value = scalar(cursor, op)?;
-                first.get_or_insert(value);
-            }
+            op => keep(scalar(cursor, op)?, &mut first),
         }
         i += 1;
     }
     Ok((code, blob, first))
 }
-fn unabridged(cursor: &mut Cursor<'_>) -> Result<(u64, Option<u64>)> {
+fn unabridged(
+    cursor: &mut Cursor<'_>,
+    mut all: Option<&mut Vec<u64>>,
+) -> Result<(u64, Option<u64>)> {
     let code = cursor.vbr(6)?;
     let count = cursor.vbr(6)?;
     ensure!(
@@ -190,7 +201,11 @@ fn unabridged(cursor: &mut Cursor<'_>) -> Result<(u64, Option<u64>)> {
     );
     let mut first = None;
     for _ in 0..count {
-        first.get_or_insert(cursor.vbr(6)?);
+        let value = cursor.vbr(6)?;
+        first.get_or_insert(value);
+        if let Some(all) = all.as_deref_mut() {
+            all.push(value);
+        }
     }
     Ok((code, first))
 }
@@ -213,7 +228,7 @@ fn blob_block<'a>(width: usize, bytes: &'a [u8], inherited: &[Vec<Op>]) -> Resul
             }
             2 => local.push(abbreviation(&mut cursor)?),
             3 => {
-                if unabridged(&mut cursor)?.0 == 1 {
+                if unabridged(&mut cursor, None)?.0 == 1 {
                     blob = &[];
                 }
             }
@@ -223,7 +238,7 @@ fn blob_block<'a>(width: usize, bytes: &'a [u8], inherited: &[Vec<Op>]) -> Resul
                     None => &inherited[index],
                     Some(index) => local.get(index).context("unknown abbreviation")?,
                 };
-                let (code, data, _) = record(&mut cursor, ops)?;
+                let (code, data, _) = record(&mut cursor, ops, None)?;
                 if code == 1 {
                     blob = data;
                 }
@@ -258,12 +273,12 @@ fn block_info(width: usize, bytes: &[u8], inherited: &[Vec<Op>]) -> Result<Block
                     .push(abbreviation(&mut cursor)?);
                 continue;
             }
-            3 => unabridged(&mut cursor)?,
+            3 => unabridged(&mut cursor, None)?,
             _ => {
                 let ops = inherited
                     .get((id - 4) as usize)
                     .context("unknown BLOCKINFO abbreviation")?;
-                let (code, _, first) = record(&mut cursor, ops)?;
+                let (code, _, first) = record(&mut cursor, ops, None)?;
                 (code, first)
             }
         };
@@ -275,7 +290,8 @@ fn block_info(width: usize, bytes: &[u8], inherited: &[Vec<Op>]) -> Result<Block
     }
 }
 
-pub fn extract(mut bytes: &[u8]) -> Result<Tables<'_>> {
+/// The bitstream inside an optional Darwin wrapper.
+fn unwrap(mut bytes: &[u8]) -> Result<&[u8]> {
     // Darwin bitcode wrapper: magic, version, payload offset, payload size, CPU.
     if bytes.starts_with(&[0xde, 0xc0, 0x17, 0x0b]) {
         ensure!(bytes.len() >= 16, "truncated bitcode wrapper");
@@ -292,6 +308,54 @@ pub fn extract(mut bytes: &[u8]) -> Result<Tables<'_>> {
         "invalid bitcode signature"
     );
     ensure!(bytes.len() <= usize::MAX / 8, "bitcode too large");
+    Ok(bytes)
+}
+
+/// The producer string of the IDENTIFICATION block that leads bitcode
+/// written since LLVM 3.8 (`LLVM23.1.4`): one block at the start of the
+/// file, so reading it costs nothing like a walk of the file.
+pub fn identification(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    let bytes = unwrap(bytes)?;
+    let mut cursor = Cursor { bytes, bit: 32 };
+    if cursor.bits(2)? != 1 || cursor.vbr(8)? != 13 {
+        return Ok(None);
+    }
+    let (width, block) = cursor.block()?;
+    let mut cursor = Cursor {
+        bytes: block,
+        bit: 0,
+    };
+    let mut local = Abbreviations::new();
+    loop {
+        let mut values = Vec::new();
+        let code = match cursor.bits(width)? {
+            0 => return Ok(None),
+            1 => {
+                cursor.vbr(8)?;
+                cursor.block()?;
+                continue;
+            }
+            2 => {
+                local.push(abbreviation(&mut cursor)?);
+                continue;
+            }
+            3 => unabridged(&mut cursor, Some(&mut values))?.0,
+            id => {
+                let ops = local
+                    .get((id - 4) as usize)
+                    .context("unknown abbreviation")?;
+                record(&mut cursor, ops, Some(&mut values))?.0
+            }
+        };
+        // IDENTIFICATION_CODE_STRING.
+        if code == 1 {
+            return Ok(Some(values.into_iter().map(|c| c as u8).collect()));
+        }
+    }
+}
+
+pub fn extract(bytes: &[u8]) -> Result<Tables<'_>> {
+    let bytes = unwrap(bytes)?;
     let mut cursor = Cursor { bytes, bit: 32 };
     let mut tables = Tables {
         symbols: &[],
@@ -339,7 +403,7 @@ pub fn extract(mut bytes: &[u8]) -> Result<Tables<'_>> {
             }
             2 => top_abbreviations.push(abbreviation(&mut cursor)?),
             3 => {
-                unabridged(&mut cursor)?;
+                unabridged(&mut cursor, None)?;
             }
             _ => bail!("invalid top-level bitcode entry"),
         }
