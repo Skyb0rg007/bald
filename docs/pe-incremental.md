@@ -140,6 +140,14 @@ reference keeps its address:
 
 ## Patch
 
+Every PE link with a relink cache records the warnings it printed
+(`<cache>.pe-warnings`), and a null link or patch prints them again, as
+the full link it stands for would (`-w` and `/WX` apply as to a full
+link). A patch keeps those that name no changed input, and LNK4217 for a
+changed object while it still imports the symbol; any other warning
+naming a changed input links in full. Without the record, a relink links
+in full.
+
 1. The shared relink proof names the changed inputs (on Windows, an
    input whose size and times read by path match its note is unchanged
    without being opened); changed archives are

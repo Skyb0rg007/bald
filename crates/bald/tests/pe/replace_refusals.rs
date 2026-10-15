@@ -828,3 +828,51 @@ fn imports_left_unreferenced_link_in_full() {
         assert!(!imports.contains("ext_b"), "{context}: {imports}");
     }
 }
+
+/// A relink that does not link in full prints the full link's warnings
+/// that still hold, as lld-link prints them on every link: LNK4217 for an
+/// unchanged object, and for a changed one while it still imports the
+/// symbol. A patch that drops the reference drops the warning, for later
+/// relinks too.
+#[test]
+fn relinks_print_the_full_links_warnings() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = cc(
+        &t,
+        "m.c",
+        "int val=42;int f(int);int h(int);int entry(void){return f(1)+h(2);}",
+    );
+    let import = "__declspec(dllimport) extern int val;";
+    let a = cc(&t, "a.c", &format!("{import}int f(int x){{return val+x;}}"));
+    let c = cc(&t, "c.c", "int h(int x){return x+1;}");
+    let inputs: [&Path; 3] = [&main, &a, &c];
+    let warning = format!(
+        "{}: locally defined symbol imported: val (defined in {}) [LNK4217]",
+        a.display(),
+        main.display()
+    );
+    let warns = |out: &Output| stderr(out).matches(&warning).count();
+    assert_eq!(warns(&link(&t, &inputs)), 1);
+    let out = link(&t, &inputs);
+    assert!(stderr(&out).contains("null-link"), "{}", stderr(&out));
+    assert_eq!(warns(&out), 1, "null link");
+    cc(&t, "c.c", "int h(int x){return x+2;}");
+    let out = link(&t, &inputs);
+    assert_patched(&out, "other object");
+    assert_eq!(warns(&out), 1, "other object");
+    cc(
+        &t,
+        "a.c",
+        &format!("{import}int f(int x){{return val+x+3;}}"),
+    );
+    let out = link(&t, &inputs);
+    assert_patched(&out, "kept reference");
+    assert_eq!(warns(&out), 1, "kept reference");
+    cc(&t, "a.c", "extern int val;int f(int x){return val+x+3;}");
+    let out = link(&t, &inputs);
+    assert_eq!(warns(&out), 0, "dropped reference: {}", stderr(&out));
+    assert_eq!(warns(&link(&t, &inputs)), 0, "null link after the drop");
+}

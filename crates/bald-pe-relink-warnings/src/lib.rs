@@ -1,0 +1,122 @@
+//! The warnings a full PE link printed, kept beside its relink cache
+//! (`<cache>.pe-warnings`), so that a relink that does not link in full
+//! prints them again, as the full link it stands for would.
+use bald_cache_codec::{Cursor, write_blob, write_usize};
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+const MAGIC: &[u8; 8] = b"BPEWARN1";
+
+/// Where a cache's warnings are kept.
+pub fn path(cache: &Path) -> PathBuf {
+    let mut path = cache.as_os_str().to_owned();
+    path.push(".pe-warnings");
+    path.into()
+}
+
+/// Drop the recorded warnings before a full link: a relink finds none, and
+/// links in full, until the link records its own.
+pub fn forget(cache: &Path) {
+    let _ = std::fs::remove_file(path(cache));
+}
+
+/// Record a full link's warnings (none is a record too).
+pub fn save(cache: &Path, warnings: &[String]) {
+    let mut bytes = MAGIC.to_vec();
+    write_usize(&mut bytes, warnings.len());
+    for warning in warnings {
+        write_blob(&mut bytes, warning.as_bytes());
+    }
+    let path = path(cache);
+    let saved = (|| {
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        let mut file = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new("."))).ok()?;
+        file.write_all(&bytes).ok()?;
+        file.persist(&path).ok()
+    })();
+    if saved.is_none() {
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+/// The warnings the full link recorded, if it recorded them.
+pub fn load(cache: &Path) -> Option<Vec<String>> {
+    let bytes = std::fs::read(path(cache)).ok()?;
+    let mut cursor = Cursor::new(bytes.strip_prefix(MAGIC)?);
+    let warnings = (0..cursor.count(1)?)
+        .map(|_| Some(String::from_utf8_lossy(cursor.blob()?).into_owned()))
+        .collect::<Option<Vec<_>>>()?;
+    cursor.is_done().then_some(warnings)
+}
+
+/// lld-link's LNK4217: (file, symbol, definer).
+fn local_import(warning: &str) -> Option<(&str, &str, &str)> {
+    let rest = warning.strip_suffix(") [LNK4217]")?;
+    let (file, rest) = rest.split_once(": locally defined symbol imported: ")?;
+    let (symbol, definer) = rest.split_once(" (defined in ")?;
+    Some((file, symbol, definer))
+}
+
+/// Whether an input's bytes, an object, have an external symbol `symbol`,
+/// defined or not.
+fn has_symbol(name: &str, bytes: &[u8], symbol: &str, defined: bool) -> bool {
+    bald_coff::CoffObject::parse(name, bytes).is_ok_and(|object| {
+        object.symbols.iter().any(|s| {
+            s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                && (s.section_number > 0) == defined
+                && object.symbol_name(s) == symbol.as_bytes()
+        })
+    })
+}
+
+/// The recorded warnings a relink that changed `changed` (each input's
+/// name as the link names it, and its bytes) and removed `removed` still
+/// prints, or why it must link in full. A warning that names no changed
+/// input still holds. One that names a changed input is a full link's to
+/// give, but for LNK4217, which holds while the object still imports the
+/// symbol and its definer still defines it.
+pub fn replay<'d>(
+    recorded: &[String],
+    changed: impl IntoIterator<Item = (String, &'d [u8])>,
+    removed: impl IntoIterator<Item = String>,
+) -> Result<Vec<String>, String> {
+    let changed: Vec<(String, &[u8])> = changed.into_iter().collect();
+    let changed: Vec<(&str, &[u8])> = changed.iter().map(|(n, d)| (n.as_str(), *d)).collect();
+    let removed: Vec<String> = removed.into_iter().collect();
+    let removed: Vec<&str> = removed.iter().map(String::as_str).collect();
+    let mut kept = Vec::new();
+    for warning in recorded {
+        let names = (changed.iter().map(|c| c.0)).chain(removed.iter().copied());
+        let mut named = names.filter(|name| !name.is_empty() && warning.contains(name));
+        let Some(first) = named.next() else {
+            kept.push(warning.clone());
+            continue;
+        };
+        let refused = || format!("a warning the full link printed names {first}");
+        let bytes = |name: &str| changed.iter().find(|c| c.0 == name).map(|c| c.1);
+        let Some((file, symbol, definer)) = local_import(warning) else {
+            return Err(refused());
+        };
+        // Named only within an archive member's name, say: a full link tells.
+        let whole = |name: &str| bytes(name).is_some() || removed.contains(&name);
+        if !whole(file) && !whole(definer) {
+            return Err(refused());
+        }
+        let defines = match bytes(definer) {
+            Some(data) => has_symbol(definer, data, symbol, true),
+            None => !removed.contains(&definer),
+        };
+        if !defines {
+            return Err(refused());
+        }
+        let imports = match bytes(file) {
+            Some(data) => has_symbol(file, data, &format!("__imp_{symbol}"), false),
+            None => !removed.contains(&file),
+        };
+        if imports {
+            kept.push(warning.clone());
+        }
+    }
+    Ok(kept)
+}

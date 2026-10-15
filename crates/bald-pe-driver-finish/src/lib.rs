@@ -467,8 +467,15 @@ pub fn finish<'link>(
         })
     })?;
     timer.phase("pe-link");
-    for warning in warnings.iter().chain(&linked.warnings) {
+    let warnings: Vec<String> = warnings
+        .into_iter()
+        .chain(linked.warnings.clone())
+        .collect();
+    for warning in &warnings {
         diagnostics.warn(format_args!("{warning}"));
+    }
+    if let Some(cache) = input_context.cache_read().cache_path() {
+        bald_pe_relink_warnings::save(cache, &warnings);
     }
     if let Some(path) = &pe_args.full_path_rsp {
         bald_output_io::write_artifact(

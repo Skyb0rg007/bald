@@ -6405,6 +6405,7 @@ dependencies = [
  "bald-pe-incremental",
  "bald-pe-map",
  "bald-pe-pdb",
+ "bald-pe-relink-warnings",
  "bald-pe-resources",
  "bald-pe-section-order",
  "bald-pe-write-link",
@@ -6512,6 +6513,7 @@ dependencies = [
  "bald-pe-incr",
  "bald-pe-incr-pdb",
  "bald-pe-incremental",
+ "bald-pe-relink-warnings",
  "bald-pe-write-plan",
  "bald-pool-policy",
  "bald-timing",
@@ -7075,6 +7077,16 @@ dependencies = [
  "bald-pe-write-reloc",
  "bald-pe-write-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-relink-warnings"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-coff",
+ "bald-coff-types",
+ "tempfile",
 ]
 
 [[package]]

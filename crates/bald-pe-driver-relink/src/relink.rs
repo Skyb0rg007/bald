@@ -78,6 +78,13 @@ pub fn try_relink(
         }
         return None;
     }
+    // Without the full link's warnings, which a relink prints again, link in full.
+    let Some(warned) = cache.cache_path().and_then(bald_pe_relink_warnings::load) else {
+        if stats {
+            eprintln!("bald: fast relink fell back to full link: no recorded warnings");
+        }
+        return None;
+    };
     let verdict = bald_fast_relink_probe::cached_fast_relink(context.cache_read(), request.inputs);
     // A changed command line may differ only in rustc's codegen units,
     // which the patch can add and remove.
@@ -97,7 +104,7 @@ pub fn try_relink(
         eprintln!("bald: incremental patch skipped: a link map was requested");
     }
     if !maps && patchable {
-        match patch(context, cache, request, timer, stats) {
+        match patch(context, cache, request, timer, stats, &warned) {
             Ok(result) => return Some(result),
             Err(miss) => {
                 mark_hot(context, &miss.changed);
@@ -114,15 +121,19 @@ pub fn try_relink(
     if !matches!(verdict, bald_fast_relink_plan::FastVerdict::Full(_)) {
         context.record_cached_dependencies();
     }
-    bald_fast_relink::complete_fast_relink(
+    let relinked = !matches!(verdict, bald_fast_relink_plan::FastVerdict::Full(_));
+    let result = bald_fast_relink::complete_fast_relink(
         cache,
         verdict,
         request.output,
         request.output_transaction,
         stats,
         timer,
-    )
-    .map(|r| r.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
+    );
+    if relinked && matches!(result, Some(Ok(()))) {
+        (warned.iter()).for_each(|w| request.diagnostics.warn(format_args!("{w}")));
+    }
+    result.map(|r| r.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
 }
 
 pub fn record_outputs<'a>(
@@ -282,6 +293,7 @@ pub fn state_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBu
 /// Drop the re-placing state before a full link writes the image: should
 /// the link fail to write a new one, no patch reads the old.
 pub fn forget_state(context: &InputContext<'_>) {
+    (context.cache_read().cache_path().into_iter()).for_each(bald_pe_relink_warnings::forget);
     for path in state_path(context.cache_read())
         .into_iter()
         .chain(uses_paths(context.cache_read()).into_iter().flatten())
@@ -360,6 +372,7 @@ fn patch(
     request: &LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
     stats: bool,
+    warned: &[String],
 ) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
     use bald_input_cache_io::read_stable_patch_candidate;
     use bald_input_cache_notes::{DecodedCacheNotes, note_stamp_field_offset};
@@ -530,6 +543,13 @@ fn patch(
     if changed.is_empty() && removed.is_empty() {
         return Err("no input's contents changed".into());
     }
+    // The full link's warnings that still hold, by each input's path.
+    let path_of = |name: &str| current.get(name).copied().unwrap_or(name).to_owned();
+    let warnings = bald_pe_relink_warnings::replay(
+        warned,
+        changed.iter().map(|(n, d)| (path_of(n), d.as_ref())),
+        removed.iter().map(|n| path_of(n)),
+    )?;
     let snapshot_path = patch_path(context.cache_read()).ok_or(CACHE)?;
     let encoded = read_bounded(&snapshot_path, SNAPSHOT_LIMIT);
     let unreadable = "the output is missing, larger than 4 GiB or changing";
@@ -553,6 +573,7 @@ fn patch(
             renamed,
             old_args_hash: loaded.args_hash,
             args,
+            warnings: warnings.clone(),
         },
         &changed,
         &removed,
@@ -637,6 +658,7 @@ fn patch(
             renamed,
             old_args_hash: loaded.args_hash,
             args,
+            warnings: warnings.clone(),
         },
         timer,
     )
@@ -776,6 +798,7 @@ struct Commit<'r, 'c, 'k, 'v, 'a> {
     renamed: bool,
     old_args_hash: u64,
     args: bald_cache_metadata_types::ArgumentIdentity,
+    warnings: Vec<String>, // The full link's warnings that still hold.
 }
 
 /// Write a prepared patch: the cache is invalidated first, so a crash
@@ -916,8 +939,10 @@ fn commit(
         timer.phase("pe-patch-cache");
         if let Some(cache_path) = c.cache.cache_path() {
             retain_outputs(request.output, request.options.pdb.as_deref(), cache_path);
+            bald_pe_relink_warnings::save(cache_path, &c.warnings);
         }
         timer.phase("patch-link");
+        (c.warnings.iter()).for_each(|w| request.diagnostics.warn(format_args!("{w}")));
         Ok(())
     })();
     Ok(result.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
