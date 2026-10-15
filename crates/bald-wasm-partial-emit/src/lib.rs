@@ -521,7 +521,14 @@ pub fn emit(
                 5 => (&mut table_names, 5),
                 _ => continue,
             };
-            map[values[&r] as usize].get_or_insert(s.name);
+            // As in a final link, wasm-ld names a --wrap'ed body after the
+            // wrapped symbol, not its `__real_` alias.
+            let name = if s.kind == 0 {
+                output_name(opts, s.name)
+            } else {
+                s.name
+            };
+            map[values[&r] as usize].get_or_insert(name);
             if let Some(debug) = objects[r.0].debug_names.get(&(kind, s.index)) {
                 map[values[&r] as usize] = Some(*debug);
                 if opts.demangle {

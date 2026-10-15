@@ -2912,6 +2912,9 @@ helper:
             # The original body keeps its own name; only references move.
             out=self.link([original,wrapper],'--wrap=value','--export=__wrap_value',linker=linker)
             self.assertEqual(sorted(self.function_names(out).values()),['__wrap_value','value'],linker)
+            # So does it in a relocatable link.
+            partial=self.partial([original,wrapper],'--wrap=value',linker=linker)
+            self.assertEqual(sorted(self.function_names(partial).values()),['__wrap_value','value'],linker)
             failed=run(linker,'--no-entry','--wrap=value','--export=value',original,'-o',self.dir/'missing.wasm',ok=False)
             self.assertNotEqual(failed.returncode,0)
             self.assertIn('value',failed.stderr)
