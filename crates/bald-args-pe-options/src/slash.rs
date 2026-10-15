@@ -2,7 +2,7 @@
 //! takes, how it tells an lld-link invocation from a GNU one, and the
 //! settings only the whole command line decides.
 use anyhow::{Result, bail};
-use bald_args_common::{IcfArg, Input, InputKind};
+use bald_args_common::{Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_state::ParseState;
 use std::path::PathBuf;
@@ -101,47 +101,9 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
     if let Some(options) =
         strip_prefix_ignore_case(arg, "/opt:").or_else(|| strip_prefix_ignore_case(arg, "-opt:"))
     {
-        for option in options.split(',') {
-            let lower = option.to_ascii_lowercase();
-            match lower.as_str() {
-                "ref" | "noref" => {
-                    state.elf_layout.gc_sections = lower == "ref";
-                    flags.explicit_ref = true;
-                }
-                // lld-link reads ICF=N (link.exe's iteration count) as ICF.
-                _ if lower == "icf" || lower.starts_with("icf=") => {
-                    state.common.icf = IcfArg::All;
-                    flags.explicit_icf = true;
-                }
-                "safeicf" | "noicf" => {
-                    state.common.icf = if lower == "safeicf" {
-                        IcfArg::Safe
-                    } else {
-                        IcfArg::default()
-                    };
-                    flags.explicit_icf = true;
-                }
-                // Bald merges no string tails, which only shrinks .rdata;
-                // lld-link ignores LBR.
-                "lldtailmerge" | "nolldtailmerge" | "lbr" | "nolbr" => {}
-                _ => {
-                    let Some(level) = lower.strip_prefix("lldlto=") else {
-                        bail!(
-                            "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, ICF[=N], SAFEICF, NOICF, LLDLTO=N, [NO]LLDTAILMERGE and [NO]LBR"
-                        );
-                    };
-                    anyhow::ensure!(
-                        matches!(level, "0" | "1" | "2" | "3"),
-                        "/opt:lldlto: LTO optimization level must be 0, 1, 2 or 3"
-                    );
-                    let options = &mut state.common.llvm_options;
-                    options
-                        .retain(|option| !matches!(option.as_str(), "-O0" | "-O1" | "-O2" | "-O3"));
-                    options.push(format!("-O{level}"));
-                    state.elf_link.plugin_opts.push(format!("O{level}"));
-                }
-            }
-        }
+        let named = bald_args_pe_compat::opt(options, state)?;
+        flags.explicit_ref |= named.reference;
+        flags.explicit_icf |= named.icf;
         return Ok(true);
     }
     // Keep slash-form recognition narrow so ordinary absolute Unix paths

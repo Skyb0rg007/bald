@@ -2194,9 +2194,11 @@ and data exports, rebasing).
   or `/MACHINE:arm64`. Bald's `--lto-library`, `--lto-adapter` and
   `--lto-cache-dir` are not GNU options: an lld-link command line keeps
   lld-link's rules with them (e.g. refusing a SAME_SIZE/ANY COMDAT mix).
-- ThinLTO compiles modules in parallel and honors `--threads=N`. Object
-  caching: `--lto-cache-dir PATH` (PE), `-cache_path_lto PATH` (Mach-O).
-  Changed modules and dependents recompile.
+- ThinLTO compiles modules in parallel and honors `--threads=N` (on PE
+  also lld-link's `/opt:lldltojobs=N|all`). Object caching:
+  `--lto-cache-dir PATH` or `/lldltocache:PATH` (PE), `-cache_path_lto
+  PATH` (Mach-O); on PE `/lldltocachepolicy:` prunes the cache as in
+  lld-link. Changed modules and dependents recompile.
 - Mixed full-LTO/ThinLTO inputs use separate pipelines with coordinated
   prevailing definitions, so module flags need not match. Native references,
   exports, interposition and selected archive members decide which
@@ -2206,8 +2208,10 @@ and data exports, rebasing).
 - Mach-O `-object_path_lto PATH` keeps the native object (a directory of
   numbered objects when there are several). Unchanged links can reuse the
   output.
-- Options: `-mllvm OPTION` (also `/mllvm:OPTION` on PE), `--lto-O0` to
-  `--lto-O3` (`-lto-O0`…`-lto-O3` on Mach-O, `/OPT:LLDLTO=N` on PE). ThinLTO
+- Options: `-mllvm OPTION` (also `/mllvm:OPTION` and `-mllvm:OPTION` on
+  PE), `--lto-O0` to `--lto-O3` (`-lto-O0`…`-lto-O3` on Mach-O,
+  `/OPT:LLDLTO=N` on PE, with `/OPT:LLDLTOCGO=N` for the code-generation
+  level and `/OPT:LLDLTOPARTITIONS=N` for full LTO's partitions). ThinLTO
   caches are namespaced by backend arguments. ELF uses `--plugin-opt`
   instead.
 - Mach-O takes ld64.lld's LTO options: `--thinlto-index-only[=FILE]` writes

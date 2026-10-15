@@ -653,3 +653,98 @@ fn wrap_redirects_references_from_bitcode() {
         }
     }
 }
+
+/// lld-link's LTO tuning, which Chromium-style Windows ThinLTO builds pass:
+/// `/opt:lldltojobs=`, `/opt:lldltocgo=` (the code-generation level),
+/// `/opt:lldltopartitions=`, `/lldltocachepolicy:` and `-mllvm:` with a
+/// dash.
+#[test]
+fn lld_link_lto_tuning_options_take_effect() {
+    let Some(library) = library() else {
+        return;
+    };
+    let t = P::new();
+    let source = "volatile int seed = 100;\n\
+        __declspec(noinline) int square(int x){ return x * x + (x >> 2); }\n\
+        __declspec(noinline) int work(int n){ int s = 0; for (int i = 0; i < n; i++) s += square(i) ^ (s >> 3); return s; }\n\
+        int entry(void){ return work(seed) & 0x7f; }\n";
+    let full = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "full.c",
+        source,
+        &["-flto", "-O2"],
+    );
+    let link = |object: &Path, options: &[&str]| {
+        let mut c = command(&t, &library, "x64");
+        c.arg(object).args(options).env("BALD_CACHE", "0");
+        run(&mut c);
+        pe_section_bytes(&t.path("app.exe"), b".text")
+    };
+    let default = link(&full, &[]);
+    let level0 = link(&full, &["/opt:lldltocgo=0"]);
+    assert_ne!(level0, default, "/opt:lldltocgo=0 changed nothing");
+    assert_eq!(link(&full, &["/OPT:LLDLTOCGO=2"]), default);
+    assert_eq!(
+        link(
+            &full,
+            &[
+                "/opt:lldltojobs=all",
+                "/opt:lldltopartitions=2",
+                "-mllvm:-import-instr-limit=5"
+            ]
+        ),
+        link(&full, &["/opt:lldltopartitions=2"])
+    );
+    for (option, message) in [
+        ("/opt:lldltocgo=4", "invalid codegen optimization level: 4"),
+        ("/opt:lldltojobs=x", "invalid job count: x"),
+        ("/opt:lldltopartitions=0", "invalid partition count: 0"),
+        ("/lldltocachepolicy:bogus=1", "Unknown key: 'bogus'"),
+    ] {
+        let error = run_err(command(&t, &library, "x64").arg(&full).arg(option));
+        assert!(error.contains(message), "{option}: {error}");
+    }
+    // The policy prunes the ThinLTO cache to one file, as lld-link's does.
+    let thin = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "thin.c",
+        source,
+        &["-flto=thin", "-O2"],
+    );
+    let other = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "other.c",
+        "int other(int x){ return x + 1; }\n",
+        &["-flto=thin", "-O2"],
+    );
+    let cached = |policy: &[&str]| {
+        let cache = t.path("policy-cache");
+        let _ = fs::remove_dir_all(&cache);
+        let mut c = command(&t, &library, "x64");
+        c.args([&thin, &other])
+            .arg(format!("/lldltocache:{}", cache.display()))
+            .args(policy)
+            .env("BALD_CACHE", "0");
+        run(&mut c);
+        let mut files = 0;
+        for namespace in fs::read_dir(&cache).unwrap() {
+            files += fs::read_dir(namespace.unwrap().path())
+                .unwrap()
+                .filter(|entry| {
+                    entry
+                        .as_ref()
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("llvmcache-")
+                })
+                .count();
+        }
+        files
+    };
+    assert_eq!(cached(&[]), 2);
+    assert_eq!(
+        cached(&["/lldltocachepolicy:prune_interval=0s:cache_size_files=1"]),
+        1
+    );
+}

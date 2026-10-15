@@ -264,12 +264,18 @@ name = "bald-args-pe"
 version = "0.1.0"
 dependencies = [
  "bald-call-graph-types",
+ "bald-llvm-lto-types",
  "bald-pe-write-types",
 ]
 
 [[package]]
 name = "bald-args-pe-compat"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-args-state",
+]
 
 [[package]]
 name = "bald-args-pe-defaults"

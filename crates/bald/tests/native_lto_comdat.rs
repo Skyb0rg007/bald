@@ -147,6 +147,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
                 threads: 2,
                 cache_dir: None,
                 backend: &[],
+                tuning: None,
             };
             let mut selection = bald_pe_driver_lto::comdat::Selection::default();
             let mut select =

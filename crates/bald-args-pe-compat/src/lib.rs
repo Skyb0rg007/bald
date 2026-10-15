@@ -1,6 +1,175 @@
 //! lld-link options that exist only for link.exe compatibility, which
-//! lld-link 23 takes and does nothing with, and the lld-link options Bald
-//! recognises but refuses by name.
+//! lld-link 23 takes and does nothing with, the lld-link options Bald
+//! recognises but refuses by name, and lld-link's `/OPT:` list.
+use anyhow::{Result, bail, ensure};
+use bald_args_common::IcfArg;
+use bald_args_state::ParseState;
+
+/// Which settings a `/OPT:` list named, which decide lld-link's defaults
+/// for the others.
+#[derive(Default)]
+pub struct OptNamed {
+    pub reference: bool,
+    pub icf: bool,
+}
+
+/// Take lld-link's `/OPT:a,b,...` (`options` is the list), as lld-link 23
+/// reads it.
+pub fn opt(options: &str, state: &mut ParseState<'_>) -> Result<OptNamed> {
+    let mut named = OptNamed::default();
+    for option in options.split(',') {
+        let lower = option.to_ascii_lowercase();
+        let number = |value: &str| value.bytes().all(|b| b.is_ascii_digit()) && !value.is_empty();
+        match lower.as_str() {
+            "ref" | "noref" => {
+                state.elf_layout.gc_sections = lower == "ref";
+                named.reference = true;
+            }
+            // lld-link reads ICF=N (link.exe's iteration count) as ICF.
+            _ if lower == "icf" || lower.starts_with("icf=") => {
+                state.common.icf = IcfArg::All;
+                named.icf = true;
+            }
+            "safeicf" | "noicf" => {
+                state.common.icf = if lower == "safeicf" {
+                    IcfArg::Safe
+                } else {
+                    IcfArg::default()
+                };
+                named.icf = true;
+            }
+            // Bald merges no string tails, which only shrinks .rdata;
+            // lld-link ignores LBR.
+            "lldtailmerge" | "nolldtailmerge" | "lbr" | "nolbr" => {}
+            _ if lower.starts_with("lldlto=") => {
+                let level = &lower["lldlto=".len()..];
+                ensure!(
+                    matches!(level, "0" | "1" | "2" | "3"),
+                    "/opt:lldlto: LTO optimization level must be 0, 1, 2 or 3"
+                );
+                let options = &mut state.common.llvm_options;
+                options.retain(|option| !matches!(option.as_str(), "-O0" | "-O1" | "-O2" | "-O3"));
+                options.push(format!("-O{level}"));
+                state.elf_link.plugin_opts.push(format!("O{level}"));
+            }
+            _ if lower.starts_with("lldltocgo=") => {
+                let level = &lower["lldltocgo=".len()..];
+                ensure!(
+                    matches!(level, "0" | "1" | "2" | "3"),
+                    "/opt:lldltocgo: invalid codegen optimization level: {level}"
+                );
+                state.pe.lto_tuning.codegen_level = level.parse().ok();
+            }
+            // lld's thread-pool strategy: `all` is every hardware thread,
+            // and 0 or nothing its default, the link's thread count.
+            _ if lower.starts_with("lldltojobs=") => {
+                let jobs = &lower["lldltojobs=".len()..];
+                state.pe.lto_tuning.jobs = match jobs {
+                    "all" => Some(0),
+                    "" => None,
+                    _ if number(jobs) => match jobs.parse::<u32>() {
+                        Ok(0) => None,
+                        Ok(jobs) => Some(jobs as usize),
+                        Err(_) => bail!("/opt:lldltojobs: invalid job count: {jobs}"),
+                    },
+                    _ => bail!("/opt:lldltojobs: invalid job count: {jobs}"),
+                };
+            }
+            _ if lower.starts_with("lldltopartitions=") => {
+                let count = &lower["lldltopartitions=".len()..];
+                let partitions = (number(count))
+                    .then(|| count.parse::<u32>().ok())
+                    .flatten()
+                    .filter(|count| *count != 0);
+                let Some(partitions) = partitions else {
+                    bail!("/opt:lldltopartitions: invalid partition count: {count}");
+                };
+                state.pe.lto_tuning.partitions = Some(partitions as usize);
+            }
+            _ => bail!(
+                "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, \
+                 ICF[=N], SAFEICF, NOICF, LLDLTO=N, LLDLTOCGO=N, LLDLTOJOBS=N, \
+                 LLDLTOPARTITIONS=N, [NO]LLDTAILMERGE and [NO]LBR"
+            ),
+        }
+    }
+    Ok(named)
+}
+
+/// Check a ThinLTO cache pruning policy (`/lldltocachepolicy:`) as LLVM's
+/// parseCachePruningPolicy reads it, so a bad one fails as in lld-link,
+/// whether or not the link compiles bitcode.
+pub fn cache_policy(policy: &str) -> Result<()> {
+    let check = |entry: &str| -> std::result::Result<(), String> {
+        let (key, value) = entry.split_once('=').unwrap_or((entry, ""));
+        let integer = |text: &str| {
+            if integer(text) {
+                Ok(())
+            } else {
+                Err(format!("'{text}' not an integer"))
+            }
+        };
+        match key {
+            "prune_interval" | "prune_after" => {
+                let Some(unit) = value.chars().last() else {
+                    return Err("Duration must not be empty".into());
+                };
+                integer(&value[..value.len() - unit.len_utf8()])?;
+                if !matches!(unit, 's' | 'm' | 'h') {
+                    return Err(format!("'{value}' must end with one of 's', 'm' or 'h'"));
+                }
+                Ok(())
+            }
+            "cache_size" => {
+                let Some(size) = value.strip_suffix('%') else {
+                    return Err(format!("'{value}' must be a percentage"));
+                };
+                integer(size)?;
+                if parse_integer(size).is_none_or(|size| size > 100) {
+                    return Err(format!("'{size}' must be between 0 and 100"));
+                }
+                Ok(())
+            }
+            "cache_size_bytes" => integer(
+                value
+                    .strip_suffix(['k', 'K', 'm', 'M', 'g', 'G'])
+                    .unwrap_or(value),
+            ),
+            "cache_size_files" => integer(value),
+            _ => Err(format!("Unknown key: '{key}'")),
+        }
+    };
+    if policy.is_empty() {
+        return Ok(());
+    }
+    for entry in policy.split(':') {
+        if let Err(error) = check(entry) {
+            bail!("/lldltocachepolicy: invalid cache policy: {error}");
+        }
+    }
+    Ok(())
+}
+
+/// LLVM's `getAsInteger(0, ...)`: decimal, or `0x`, `0b` or `0` prefixed.
+fn parse_integer(text: &str) -> Option<u64> {
+    let (digits, radix) = if let Some(hex) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+        (hex, 16)
+    } else if let Some(binary) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
+        (binary, 2)
+    } else if text.len() > 1 && text.starts_with('0') {
+        (&text[1..], 8)
+    } else {
+        (text, 10)
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    u64::from_str_radix(digits, radix).ok()
+}
+
+fn integer(text: &str) -> bool {
+    parse_integer(text).is_some()
+}
 
 /// Whether lld-link 23 takes `/name` (`value` `None`) or `/name:value`, with
 /// `name` in lower case, as a link.exe option it ignores. MSBuild passes
@@ -45,7 +214,6 @@ const IGNORED_WITH_VALUE: &[&str] = &[
 
 /// lld-link options Bald recognises but cannot honour.
 pub const UNSUPPORTED: &[&str] = &[
-    "lldltocachepolicy",
     "lldsavetemps",
     "lldemit",
     "lto-cs-profile-file",
@@ -72,7 +240,30 @@ pub const UNSUPPORTED: &[&str] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::ignored;
+    use super::{cache_policy, ignored};
+
+    #[test]
+    fn cache_policies_read_as_llvm_reads_them() {
+        for good in [
+            "",
+            "prune_interval=1h",
+            "cache_size=10%:cache_size_bytes=40g:cache_size_files=100000",
+            "prune_after=0x10s:cache_size_bytes=12",
+        ] {
+            cache_policy(good).unwrap();
+        }
+        for (bad, message) in [
+            ("bogus=1", "Unknown key: 'bogus'"),
+            ("cache_size=10", "'10' must be a percentage"),
+            ("cache_size=101%", "must be between 0 and 100"),
+            ("prune_interval=1d", "must end with one of"),
+            ("prune_after=", "Duration must not be empty"),
+            ("cache_size_files=x", "'x' not an integer"),
+        ] {
+            let error = cache_policy(bad).unwrap_err().to_string();
+            assert!(error.contains(message), "{bad}: {error}");
+        }
+    }
 
     #[test]
     fn link_exe_options_are_ignored_in_lld_link_forms_only() {

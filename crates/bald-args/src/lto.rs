@@ -23,8 +23,12 @@ pub(super) fn handle<'a>(
         arg.strip_prefix("-mllvm=")
             .or_else(|| arg.strip_prefix("--mllvm="))
             .or_else(|| {
+                // lld-link's `-mllvm:` too: no emulation is named `llvm:...`.
                 arg.get(..7)
-                    .filter(|prefix| prefix.eq_ignore_ascii_case("/mllvm:"))
+                    .filter(|prefix| {
+                        prefix.eq_ignore_ascii_case("/mllvm:")
+                            || prefix.eq_ignore_ascii_case("-mllvm:")
+                    })
                     .map(|_| &arg[7..])
             })
     };

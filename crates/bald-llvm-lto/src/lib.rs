@@ -119,10 +119,18 @@ impl Session {
                 }
             })
             .collect();
+        // A driver's tuning (PE's lld-link options) over the helper's controls.
+        let tuning = options.tuning.cloned().unwrap_or_default();
+        let settings = adapter::Options {
+            codegen_level: tuning.codegen_level.or(adapter_options.codegen_level),
+            partitions: tuning.partitions.or(adapter_options.partitions),
+            cache_policy: tuning.cache_policy.or(adapter_options.cache_policy.clone()),
+            ..adapter_options.clone()
+        };
         adapter::compile_native(
             &compiler,
             adapter::Request {
-                options: adapter_options,
+                options: &settings,
                 modules: &modules,
                 skipped: &[],
                 output: Path::new("bald-lto"),

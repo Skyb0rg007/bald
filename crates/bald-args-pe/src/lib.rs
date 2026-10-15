@@ -26,6 +26,9 @@ pub struct PeArgs {
     pub lto_library: Option<PathBuf>,
     pub lto_adapter: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,
+    /// lld-link's `/opt:lldltojobs=`, `/opt:lldltocgo=`,
+    /// `/opt:lldltopartitions=` and `/lldltocachepolicy:`.
+    pub lto_tuning: bald_llvm_lto_types::Tuning,
     pub machine: Option<u16>,
     pub timestamp: u32,
     /// lld-link's /DEBUG[:FULL|GHASH|NOGHASH]: write a PDB.
@@ -236,6 +239,7 @@ impl Default for PeArgs {
             lto_library: None,
             lto_adapter: None,
             lto_cache: None,
+            lto_tuning: Default::default(),
             machine: None,
             timestamp: 0,
             debug: false,

@@ -77,6 +77,7 @@ pub fn run_lto<'link>(
             threads: settings.threads.unwrap_or_else(rayon::current_num_threads),
             cache_dir: request.options.lto_cache.as_deref(),
             backend: &backend,
+            tuning: None,
         };
         let bitcode: Vec<_> = state.bitcode.iter().collect();
         let mut compilation = lto

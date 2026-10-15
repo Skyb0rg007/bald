@@ -359,7 +359,7 @@ pub fn load<'link>(
     let mut lto = lto::Lto::new(
         input_context,
         pe_args.lto_library.clone(),
-        pe_args.lto_cache.clone(),
+        (pe_args.lto_cache.clone(), pe_args.lto_tuning.clone()),
         llvm_options,
         pe_args.lto_adapter.clone(),
         (

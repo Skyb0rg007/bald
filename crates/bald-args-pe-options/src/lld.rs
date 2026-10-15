@@ -272,6 +272,13 @@ pub fn handle<'arg>(
         "linkreprofullpathrsp" => pe.full_path_rsp = Some(PathBuf::from(required()?)),
         "build-id" => pe.build_id = flag()?,
         "lldltocache" => pe.lto_cache = Some(PathBuf::from(required()?)),
+        "lldltocachepolicy" => {
+            let Some(policy) = value else {
+                bail!("{arg} requires a value");
+            };
+            bald_args_pe_compat::cache_policy(policy)?;
+            pe.lto_tuning.cache_policy = Some(policy.to_owned());
+        }
         // Defaults, or effects that exist only for targets Bald never
         // produces; lld-link ignores these in the same links.
         "lto-pgo-warn-mismatch" | "fat-lto-objects" | "inferasanlibs"

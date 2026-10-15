@@ -24,6 +24,7 @@ pub struct Lto<'ctx, 'link> {
     backend: Vec<String>,
     library: Option<PathBuf>,
     cache: Option<PathBuf>,
+    tuning: bald_llvm_lto_types::Tuning,
     worker: Option<PathBuf>,
     generated_data: rustc_hash::FxHashSet<usize>,
     selected_native: Vec<usize>,
@@ -61,7 +62,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn new(
         context: &'ctx InputContext<'link>,
         library: Option<PathBuf>,
-        cache: Option<PathBuf>,
+        (cache, tuning): (Option<PathBuf>, bald_llvm_lto_types::Tuning),
         backend: &[String],
         worker: Option<PathBuf>,
         (mingw, force_multiple): (bool, bool),
@@ -71,6 +72,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             library,
             backend: backend.to_vec(),
             cache,
+            tuning,
             worker,
             generated_data: Default::default(),
             selected_native: Vec::new(),
@@ -366,9 +368,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             .collect();
         let session = self.session.as_ref().unwrap();
         let options = bald_llvm_lto_types::CompileOptions {
-            threads: rayon::current_num_threads(),
+            threads: self.tuning.threads(rayon::current_num_threads()),
             cache_dir: self.cache.as_deref(),
             backend: &self.backend,
+            tuning: Some(&self.tuning),
         };
         let mut compilation = session.native_link(&modules, options);
         let worker = compilation.adapter(

@@ -30,6 +30,32 @@ pub struct CompileOptions<'a> {
     pub threads: usize,
     pub cache_dir: Option<&'a Path>,
     pub backend: &'a [String],
+    /// lld's settings for this link, where the format's driver takes them.
+    pub tuning: Option<&'a Tuning>,
+}
+
+/// lld's per-link LTO settings (lld-link's `/opt:lldltojobs=`,
+/// `/opt:lldltocgo=`, `/opt:lldltopartitions=` and `/lldltocachepolicy:`);
+/// `None` keeps the default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tuning {
+    /// ThinLTO backend jobs; 0 is every hardware thread. The default is the
+    /// link's thread count.
+    pub jobs: Option<usize>,
+    pub codegen_level: Option<u8>,
+    pub partitions: Option<usize>,
+    pub cache_policy: Option<String>,
+}
+
+impl Tuning {
+    /// The ThinLTO backend's thread count, given the link's.
+    pub fn threads(&self, link_threads: usize) -> usize {
+        match self.jobs {
+            None => link_threads,
+            Some(0) => std::thread::available_parallelism().map_or(1, usize::from),
+            Some(jobs) => jobs,
+        }
+    }
 }
 
 pub struct Module<'a> {

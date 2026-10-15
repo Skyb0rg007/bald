@@ -116,6 +116,7 @@ fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
                         threads: level + 1,
                         cache_dir: None,
                         backend: &backend,
+                        tuning: None,
                     },
                 );
                 let visible = ["answer".to_owned()];
