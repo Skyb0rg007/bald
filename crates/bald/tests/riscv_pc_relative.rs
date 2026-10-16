@@ -388,8 +388,10 @@ first_pointer: {field} .rodata.str1.1
             let start = sym_addr(&image, "caller");
             let code = read_at_va(&image, start, 16);
             let words: Vec<_> = code
-                .chunks_exact(4)
-                .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|word| u32::from_le_bytes(*word))
                 .collect();
             let address = |high: u32, low: u32| {
                 i64::from((high & !4095) as i32) + i64::from(low as i32 >> 20)

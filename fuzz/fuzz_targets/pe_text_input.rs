@@ -96,7 +96,8 @@ fn check_round_trip(definition: &bald_pe_definition::ModuleDefinition) {
     assert_eq!(reparsed.image_version, definition.image_version);
     assert_eq!(reparsed.exports.len(), expected.len());
     for (value, expected) in reparsed.exports.iter().zip(&expected) {
-        let actual = bald_pe_export_request::parse_export(value.as_bytes(), "roundtrip.def").unwrap();
+        let actual =
+            bald_pe_export_request::parse_export(value.as_bytes(), "roundtrip.def").unwrap();
         assert_eq!(export_signature(&actual), export_signature(expected));
     }
 }
