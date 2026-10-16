@@ -12,7 +12,8 @@ use bald_macho_types::{
     BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM,
     BIND_OPCODE_SET_TYPE_IMM, BIND_TYPE_POINTER, EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE,
     EXPORT_SYMBOL_FLAGS_KIND_REGULAR, EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL,
-    EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
+    EXPORT_SYMBOL_FLAGS_REEXPORT, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION,
+    REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
     REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
 use rayon::prelude::*;
@@ -192,6 +193,9 @@ pub struct Export<'a> {
     pub thread_local: bool,
     /// An `N_ABS` symbol, whose `addr` is its value less the image base.
     pub absolute: bool,
+    /// A dylib's symbol re-exported under its own name: `addr` is that
+    /// dylib's ordinal (`-reexported_symbols_list`).
+    pub reexport: bool,
 }
 
 // --- Export trie -----------------------------------------------------------
@@ -352,6 +356,10 @@ fn build_trie<'a>(exports: &[&Export<'a>]) -> Vec<TrieNode<'a>> {
             kind | EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION
         } else {
             kind
+        } | if export.reexport {
+            EXPORT_SYMBOL_FLAGS_REEXPORT
+        } else {
+            0
         };
         nodes[node].terminal = Some((flags, export.addr));
     }
@@ -382,8 +390,12 @@ fn uleb_size(value: u64) -> usize {
     ((64 - value.leading_zeros()).max(1) as usize).div_ceil(7)
 }
 
+/// A re-export's terminal ends with the name it imports, empty for the
+/// same name: just the terminating NUL.
 fn terminal_size(terminal: Option<(u64, u64)>) -> usize {
-    terminal.map_or(0, |(flags, addr)| uleb_size(flags) + uleb_size(addr))
+    terminal.map_or(0, |(flags, addr)| {
+        uleb_size(flags) + uleb_size(addr) + usize::from(flags & EXPORT_SYMBOL_FLAGS_REEXPORT != 0)
+    })
 }
 
 fn node_size(nodes: &[TrieNode], i: usize) -> usize {
@@ -418,6 +430,10 @@ fn serialize_node(nodes: &[TrieNode], i: usize, out: &mut [u8], at: &mut usize) 
     if let Some((flags, addr)) = n.terminal {
         put_uleb(out, at, flags);
         put_uleb(out, at, addr);
+        if flags & EXPORT_SYMBOL_FLAGS_REEXPORT != 0 {
+            out[*at] = 0;
+            *at += 1;
+        }
     }
     out[*at] = n.edges.len() as u8;
     *at += 1;
@@ -460,6 +476,7 @@ mod tests {
                 weak: false,
                 thread_local: false,
                 absolute: false,
+                reexport: false,
             },
             Export {
                 name: b"_foobar",
@@ -467,6 +484,7 @@ mod tests {
                 weak: false,
                 thread_local: false,
                 absolute: false,
+                reexport: false,
             },
             Export {
                 name: b"_baz",
@@ -474,6 +492,7 @@ mod tests {
                 weak: false,
                 thread_local: false,
                 absolute: false,
+                reexport: false,
             },
         ]);
         assert!(!blob.is_empty());
@@ -568,6 +587,7 @@ mod tests {
                 weak: index % 3 == 0,
                 thread_local: false,
                 absolute: false,
+                reexport: false,
             })
             .collect();
         let mut decoded = decode_trie(&encode_exports(exports));

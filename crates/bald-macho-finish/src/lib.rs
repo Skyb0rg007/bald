@@ -59,6 +59,8 @@ pub struct FinishDynamic<'a> {
     /// Those of `weak_defs` that are a flat-namespace dylib's strong
     /// exports, bound by flat lookup rather than weak-bound.
     pub interposable: &'a FxHashSet<NameId>,
+    /// Imports the export trie re-exports from their dylibs.
+    pub reexports: &'a [NameId],
 }
 
 pub struct FinishPolicies<'a> {
@@ -124,8 +126,8 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     // mostly serial work, so it is encoded on its own thread while the
     // image is relocated and the other dyld blobs are built.
     let Exports {
-        exports,
-        weak_defines,
+        mut exports,
+        mut weak_defines,
     } = collect_exports(&ExportInputs {
         objects: context.link.objects,
         placements: context.link.placements,
@@ -142,6 +144,24 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
         mode: config.mode,
         base,
     });
+    // A re-export names its dylib by ordinal, and is weak if the dylib's
+    // definition is, which makes the image MH_WEAK_DEFINES, as in ld64.
+    for &name in context.dynamic.reexports {
+        let Some(ordinal) = context.dynamic.import_ordinal.get(&name) else {
+            continue;
+        };
+        let bytes = &context.link.names[name];
+        let weak = dylib_weak_exports.contains(bytes);
+        weak_defines |= weak;
+        exports.push(bald_macho_dyld::Export {
+            name: bytes,
+            addr: ordinal.raw() as u64,
+            weak,
+            thread_local: false,
+            absolute: false,
+            reexport: true,
+        });
+    }
     let (export, dyld) = std::thread::scope(|scope| {
         let export = scope.spawn(|| bald_macho_dyld::encode_exports(exports));
         let dyld = (|| -> Result<_> {
@@ -228,7 +248,19 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
         })();
         (export.join().expect("export trie encoding panicked"), dyld)
     });
-    let dyld = dyld?;
+    let mut dyld = dyld?;
+    // An import nothing binds, which the command line asked for (`-u`, a
+    // re-export), is still an undefined symbol, as in ld64 and ld64.lld.
+    // Each bound import is listed once, so most links have none unbound.
+    if dyld.import_symbols.len() < fixups.imports.names.len() {
+        let bound: FxHashSet<NameId> = dyld.import_symbols.iter().copied().collect();
+        let mut unbound: Vec<NameId> = (fixups.imports.names.iter().copied())
+            .filter(|name| !bound.contains(name))
+            .collect();
+        let names = context.link.names;
+        unbound.sort_unstable_by(|&left, &right| names[left].cmp(&names[right]));
+        dyld.import_symbols.extend(unbound);
+    }
 
     emit(
         EmitInput {

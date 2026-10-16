@@ -4576,6 +4576,7 @@ dependencies = [
  "bald-macho-exports",
  "bald-macho-finish",
  "bald-macho-finish-emit",
+ "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-layout",
  "bald-macho-link-image",

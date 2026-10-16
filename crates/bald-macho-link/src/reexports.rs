@@ -1,0 +1,88 @@
+//! What the command line asks of the dylibs: the names `-u` and the
+//! export lists name are imports even if no object refers to them, as ld64
+//! and ld64.lld list them, and a dylib re-exports the imports
+//! `-reexported_symbols_list` or an export list names, as ld64 does.
+
+use anyhow::{Result, bail};
+use bald_macho_core::{Def, MachoOpts, OutputMode, matches_symbol_pattern};
+use bald_macho_ids::DylibOrdinal;
+use bald_macho_input::MachoObject;
+use bald_macho_names::{NameId, NameTable};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+pub(crate) struct Request<'a> {
+    pub opts: &'a MachoOpts<'a>,
+    pub mode: OutputMode,
+    pub objects: &'a [MachoObject<'a>],
+    pub names: &'a NameTable<'a>,
+    pub globals: &'a FxHashMap<NameId, Def>,
+    pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
+}
+
+/// Add the command line's dylib names to `imports`, and return the imports
+/// the output re-exports.
+pub(crate) fn plan<'a>(
+    request: Request<'a>,
+    imports: &mut FxHashSet<NameId>,
+) -> Result<Vec<NameId>> {
+    let Request {
+        opts,
+        mode,
+        objects,
+        names,
+        globals,
+        import_ordinal,
+    } = request;
+    let reexported = opts.reexported_symbols;
+    if opts.undefined.is_empty() && reexported.is_none() && opts.exported_symbols.is_none() {
+        return Ok(Vec::new());
+    }
+    let from_dylib = |id: &NameId| {
+        !globals.contains_key(id)
+            && import_ordinal
+                .get(id)
+                .is_some_and(|ordinal| ordinal.raw() > 0)
+    };
+    let plain = |patterns: Option<&'a [String]>| {
+        (patterns.into_iter().flatten())
+            .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
+    };
+    for name in plain(reexported) {
+        match names.find(name.as_bytes()) {
+            Some(id) if from_dylib(&id) => {}
+            Some(id) if globals.contains_key(&id) => {
+                let from = match globals[&id] {
+                    Def::Section { obj, .. } => objects[obj.index()].name.as_str(),
+                    _ => "the linker",
+                };
+                bail!("requested re-export symbol {name} is not from a dylib, but from {from}");
+            }
+            _ => bail!("undefined symbol {name}, referenced from -reexported_symbols_list"),
+        }
+    }
+    let listed = (opts.undefined.iter())
+        .chain(plain(opts.exported_symbols))
+        .chain(plain(reexported));
+    for name in listed {
+        if let Some(id) = names.find(name.as_bytes()).filter(from_dylib) {
+            imports.insert(id);
+        }
+    }
+    // ld64 re-exports single symbols only from a dylib.
+    if mode != OutputMode::Dylib || (reexported.is_none() && opts.exported_symbols.is_none()) {
+        return Ok(Vec::new());
+    }
+    let mut reexports: Vec<NameId> = (imports.iter().copied())
+        .filter(|id| from_dylib(id))
+        .filter(|&id| {
+            let name = &names[id];
+            reexported.is_some_and(|patterns| matches_symbol_pattern(name, patterns))
+                || (opts.exported_symbols)
+                    .is_some_and(|patterns| matches_symbol_pattern(name, patterns))
+                    && !(opts.unexported_symbols)
+                        .is_some_and(|patterns| matches_symbol_pattern(name, patterns))
+        })
+        .collect();
+    reexports.sort_unstable_by_key(|id| id.index());
+    Ok(reexports)
+}

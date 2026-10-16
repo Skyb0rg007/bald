@@ -1,6 +1,8 @@
 //! The Mach-O link driver: lays out segments/sections, gathers
 //! imports, rebases, and bind records, and writes executables and dylibs.
 
+mod reexports;
+
 use anyhow::Result;
 use bald_process_lifetime::ProcessLifetime;
 use rustc_hash::FxHashSet;
@@ -143,7 +145,7 @@ pub fn link<'link>(
         objc_stub_names,
         objc_msg_send,
         got_names,
-        import_all,
+        mut import_all,
         local_got_names,
         local_got_def,
         local_got_owner,
@@ -167,6 +169,17 @@ pub fn link<'link>(
         flat_ok,
         weak_defs: &weak_defs,
     });
+    let reexports = reexports::plan(
+        reexports::Request {
+            opts,
+            mode,
+            objects: &objects,
+            names: &names,
+            globals: &globals,
+            import_ordinal: &import_ordinal,
+        },
+        &mut import_all,
+    )?;
     let unused = bald_macho_dylib_plan::unused(dylibs.len(), &import_all, &import_ordinal);
     let unused_dylibs = (unused.iter())
         .filter(|_| opts.warn_unused_dylibs)
@@ -341,7 +354,11 @@ pub fn link<'link>(
     // full.
     // Nor can a patch keep branch-thunk islands: an image with them relinks
     // in full.
-    let record_patch = opts.record_patch && section_boundaries.is_empty() && thunks.is_empty();
+    // A patch rebuilds the export trie without re-exports.
+    let record_patch = opts.record_patch
+        && section_boundaries.is_empty()
+        && thunks.is_empty()
+        && reexports.is_empty();
     let section_offsets = record_patch.then(|| PatchSource::offsets(&out_secs));
     let incremental = (record_patch && opts.header.incremental)
         .then(|| (PatchSource::sections(&out_secs), imports.clone()));
@@ -370,6 +387,7 @@ pub fn link<'link>(
                 got_names: &got_names,
                 weak_defs: &weak_defs,
                 interposable: &interposable,
+                reexports: &reexports,
             },
             policies: FinishPolicies {
                 optimize_hints: opts.optimize_hints,

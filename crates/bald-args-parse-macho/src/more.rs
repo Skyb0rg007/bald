@@ -30,10 +30,6 @@ const UNSUPPORTED: &[(&str, &str)] = &[
         "Objective-C stubs are the fast form only",
     ),
     ("-encryptable", "no LC_ENCRYPTION_INFO_64 is emitted"),
-    (
-        "-reexported_symbols_list",
-        "the export trie does not re-export single dylib symbols",
-    ),
     ("-save-temps", "Mach-O LTO keeps no intermediate files"),
     (
         "--check-category-conflicts",
@@ -270,6 +266,11 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "-arch_errors_fatal" => macho.arch_errors_fatal = true,
         "-no_implicit_dylibs" => macho.no_implicit_dylibs = true,
+        // Dylib symbols to re-export, one name or pattern per line.
+        "-reexported_symbols_list" => {
+            let names = crate::read_name_list(state.common, name, &value(name)?, 21)?;
+            (macho.reexported_symbols.get_or_insert_default()).extend(names);
+        }
         "-no_weak_imports" => macho.no_weak_imports = true,
         "-no_inits" => macho.no_inits = true,
         // The preferred load address, which ld64 drops for a PIE or with

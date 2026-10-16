@@ -30,6 +30,9 @@ pub struct MachoArgs {
     pub sectalign: Vec<(String, String, u32)>,
     pub order_file: Option<Vec<String>>,
     pub unexported_symbols: Option<Vec<String>>,
+    /// `-reexported_symbols_list`: patterns of dylib symbols a dylib
+    /// re-exports through its export trie.
+    pub reexported_symbols: Option<Vec<String>>,
     pub headerpad: Option<u64>,
     pub headerpad_max: bool,
     /// SDK root used to re-root ld64 search paths.
@@ -198,6 +201,7 @@ impl Default for MachoArgs {
             sectalign: Vec::new(),
             order_file: None,
             unexported_symbols: None,
+            reexported_symbols: None,
             headerpad: None,
             headerpad_max: false,
             syslibroot: None,

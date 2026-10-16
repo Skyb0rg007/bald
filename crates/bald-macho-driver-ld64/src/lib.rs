@@ -73,6 +73,9 @@ pub fn apply(
     {
         bail!("static initializer found in '{}'", object.name);
     }
+    if args.reexported_symbols.is_some() && !matches!(kind, OutputKind::Dylib) {
+        bail!("-reexported_symbols_list can only be used when creating a dynamic library");
+    }
     if !args.dyld_env.is_empty() && !executable {
         bail!("-dyld_env can only be used when creating executable output");
     }

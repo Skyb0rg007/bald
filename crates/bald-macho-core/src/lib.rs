@@ -330,6 +330,8 @@ pub struct MachoOpts<'a> {
     pub exported_symbols: Option<&'a [String]>,
     /// `-unexported_symbols_list`: names forced to local, whatever else says.
     pub unexported_symbols: Option<&'a [String]>,
+    /// `-reexported_symbols_list`: dylib symbols the export trie re-exports.
+    pub reexported_symbols: Option<&'a [String]>,
     /// `-order_file`: symbols in the order their atoms should be laid out.
     pub order_file: Option<&'a [String]>,
     /// `--icf`: fold identical code atoms. `Safe` folds nothing on Mach-O —

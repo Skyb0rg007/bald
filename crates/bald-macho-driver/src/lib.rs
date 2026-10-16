@@ -398,6 +398,13 @@ fn link_inner(
         target_cputype,
         syslibroot: &macho_args.syslibroot,
         implicit_dylibs: !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
+        // Names the command line needs from a dylib if no object does.
+        roots: &(undefined.iter())
+            .chain(macho_args.exported_symbols.iter().flatten())
+            .chain(macho_args.reexported_symbols.iter().flatten())
+            .map(String::as_bytes)
+            .filter(|name| !name.iter().any(|byte| b"*?[".contains(byte)))
+            .collect::<Vec<_>>(),
     })?;
 
     paths.extend(parsed_dylibs.dependency_paths);
@@ -519,6 +526,7 @@ fn link_inner(
         optimize_hints: !macho_args.ignore_optimization_hints,
         exported_symbols: macho_args.exported_symbols.as_deref(),
         unexported_symbols: macho_args.unexported_symbols.as_deref(),
+        reexported_symbols: macho_args.reexported_symbols.as_deref(),
         order_file: macho_args.order_file.as_deref(),
         rpaths,
         ast_paths: &macho_args.ast_paths,

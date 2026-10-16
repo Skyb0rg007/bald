@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-dylib-plan = { path = "../bald-macho-dylib-plan" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }

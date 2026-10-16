@@ -2108,12 +2108,6 @@ fn ignored_ld64_options_warn_and_link_the_same_image() {
     }
     let stderr = ld64_link_err(&t, &[&main, Path::new(stub)], &["-ubogus"]);
     assert!(stderr.contains("unknown flag: -ubogus"), "{stderr}");
-    let stderr = ld64_link_err(
-        &t,
-        &[&main, Path::new(stub)],
-        &["-reexported_symbols_list", list],
-    );
-    assert!(stderr.contains("not supported"), "{stderr}");
 }
 
 /// `-no_weak_imports` refuses a weak import and `-no_inits` a static
@@ -2300,4 +2294,146 @@ fn reexported_public_dylibs_are_linked_directly() {
     let flags = [&syslibroot[..], &["-no_implicit_dylibs"]].concat();
     let image = ld64_link_ok(&t, "arm64", "a.out", &[&all, &stub, &umbrella], &flags);
     assert_eq!(command_strings(&image, 0xc), &loads[..2]);
+}
+
+/// The export trie of `image`, as llvm-objdump prints it.
+fn exports_trie(image: &Path) -> Vec<String> {
+    let output = llvm_tool("llvm-objdump")
+        .args(["--macho", "--exports-trie"])
+        .arg(image)
+        .output()
+        .unwrap();
+    assert_success(&output, "llvm-objdump --exports-trie");
+    let mut lines: Vec<String> = (String::from_utf8_lossy(&output.stdout).lines())
+        .filter(|line| line.contains('_') && !line.ends_with(':'))
+        .map(|line| match line.split_once("  ") {
+            // An address differs between linkers; the name does not.
+            Some((address, name)) if address.starts_with("0x") => format!("defined {name}"),
+            _ => line.trim().to_string(),
+        })
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// A dylib re-exports a dylib's symbols that `-reexported_symbols_list`
+/// names, or an export list does, as ld64 does: an export-trie entry with
+/// EXPORT_SYMBOL_FLAGS_REEXPORT and the dylib's ordinal (weak if the
+/// dylib's definition is, which makes the image MH_WEAK_DEFINES), and an
+/// undefined symbol, with classic and chained fixups alike. ld64.lld 23
+/// writes the same for an export list. A listed name the image defines, or
+/// nothing defines, is an error, and so is the list outside a dylib.
+#[test]
+fn reexported_symbols_list_reexports_dylib_symbols() {
+    let Some((t, _)) = stub_libsystem() else {
+        return;
+    };
+    let stub = t.path("libSys.tbd");
+    std::fs::write(
+        &stub,
+        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
+         install-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos ]\n\
+         \x20   symbols: [ dyld_stub_binder, _printf, _puts ]\n    weak-symbols: [ _weak ]\n...\n",
+    )
+    .unwrap();
+    let lib = t.cc(
+        "lib.c",
+        "int puts(const char *);\nint lib_fn(void) { return puts(\"x\"); }",
+    );
+    let list = t.path("reexports.txt");
+    std::fs::write(&list, "_printf\n_weak\n_pu*\n").unwrap();
+    let list = list.to_str().unwrap();
+    let dylib = ["-dylib", "-install_name", "/x/libr.dylib"];
+    let expected = [
+        "[re-export] _printf (from libSystem)",
+        "[re-export] _puts (from libSystem)",
+        "[re-export] _weak [weak_def] (from libSystem)",
+        "defined _lib_fn",
+    ];
+    for version in ["11.0", "13.0"] {
+        let platform = ["-platform_version", "macos", version, version];
+        let flags = [&dylib[..], &platform, &["-reexported_symbols_list", list]].concat();
+        let image = ld64_link_ok(&t, "arm64", "libr.dylib", &[&lib, &stub], &flags);
+        let path = t.path("libr.dylib");
+        assert_eq!(exports_trie(&path), expected, "macOS {version}");
+        assert!(
+            header_flags(&path).contains("WEAK_DEFINES"),
+            "macOS {version}"
+        );
+        let undefined: Vec<String> = (symbol_table(&image).into_iter())
+            .filter(|symbol| symbol.n_type == 1)
+            .map(|symbol| symbol.name)
+            .collect();
+        assert_eq!(undefined, ["_puts", "_printf", "_weak"], "macOS {version}");
+    }
+    // An export list re-exports the dylib symbols it names, as ld64.lld 23.
+    let exported = [
+        "-exported_symbol",
+        "_lib_fn",
+        "-exported_symbol",
+        "_printf",
+        "-exported_symbol",
+        "_puts",
+        "-exported_symbol",
+        "_weak",
+    ];
+    let flags = [&dylib[..], &exported].concat();
+    ld64_link_ok(&t, "arm64", "libr.dylib", &[&lib, &stub], &flags);
+    let reference = t.path("libr-lld.dylib");
+    let lld = bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::Ld64Lld)
+        .args([
+            "-arch",
+            "arm64",
+            "-platform_version",
+            "macos",
+            "11.0",
+            "11.0",
+            "-o",
+        ])
+        .arg(&reference)
+        .args([&lib, &stub])
+        .args(flags)
+        .output()
+        .unwrap();
+    assert_success(&lld, "ld64.lld");
+    assert_eq!(
+        exports_trie(&t.path("libr.dylib")),
+        exports_trie(&reference)
+    );
+    assert_eq!(exports_trie(&reference), expected);
+    for (text, message) in [
+        (
+            "_lib_fn\n",
+            "requested re-export symbol _lib_fn is not from a dylib",
+        ),
+        ("_missing\n", "undefined symbol _missing"),
+    ] {
+        let bad = t.path("bad.txt");
+        std::fs::write(&bad, text).unwrap();
+        let flags = [
+            &dylib[..],
+            &["-reexported_symbols_list", bad.to_str().unwrap()],
+        ]
+        .concat();
+        let stderr = ld64_link_err(&t, &[&lib, &stub], &flags);
+        assert!(stderr.contains(message), "{stderr}");
+    }
+    let stderr = ld64_link_err(&t, &[&lib, &stub], &["-reexported_symbols_list", list]);
+    assert!(stderr.contains("dynamic library"), "{stderr}");
+}
+
+/// `-u` names a dylib's symbol: an undefined symbol of the image, as ld64
+/// and ld64.lld list it, rather than an error.
+#[test]
+fn undefined_option_takes_a_dylib_symbol() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let main = t.cc("main.c", "int main(void) { return 0; }");
+    let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &["-u", "_printf"]);
+    assert!(
+        symbol_table(&image)
+            .iter()
+            .any(|symbol| symbol.name == "_printf" && symbol.n_type == 1)
+    );
 }

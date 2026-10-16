@@ -23,6 +23,9 @@ pub struct DylibRequest<'a, 'link> {
     /// Link the public libraries a dylib re-exports directly, as ld64 does
     /// unless `-no_implicit_dylibs`; see `is_public_location`.
     pub implicit_dylibs: bool,
+    /// Names to keep from the stubs as though an object imported them:
+    /// `-u` and the export lists' plain names.
+    pub roots: &'a [&'a [u8]],
 }
 
 /// Where ld64 keeps public libraries, which a client links directly when a
@@ -94,6 +97,7 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         target_cputype,
         syslibroot,
         implicit_dylibs,
+        roots,
     } = request;
     let public = |name: &str| implicit_dylibs && is_public_location(name);
     let arch_name = objects.first().and_then(|object| {
@@ -113,11 +117,12 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
     let resolve_stub_imports =
         bald_performance_policy::macho::PRODUCTION.filter_stub_definitions(stub_bytes);
     // Without any import, only a stub's metadata matters.
-    let metadata_only = !objects.par_iter().any(|object| {
-        (object.symbols.iter()).any(|symbol| {
-            !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common()
-        })
-    });
+    let metadata_only = roots.is_empty()
+        && !objects.par_iter().any(|object| {
+            (object.symbols.iter()).any(|symbol| {
+                !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common()
+            })
+        });
 
     // Parsing is parallel, but collection stays ordered because the position
     // is the dylib ordinal used by every bind.
@@ -233,7 +238,12 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         }
     }
     if !metadata_only {
-        keep_imported_exports(&mut result.dylibs, &is_stub, objects, resolve_stub_imports);
+        keep_imported_exports(
+            &mut result.dylibs,
+            &is_stub,
+            (objects, roots),
+            resolve_stub_imports,
+        );
     }
     Ok(result)
 }
@@ -263,7 +273,7 @@ fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> M
 fn keep_imported_exports(
     dylibs: &mut [MachoDylib],
     is_stub: &[bool],
-    objects: &[MachoObject],
+    (objects, roots): (&[MachoObject], &[&[u8]]),
     subtract_definitions: bool,
 ) {
     const IMPORTED: u8 = 1;
@@ -322,6 +332,11 @@ fn keep_imported_exports(
             }
         }
     });
+    for root in roots {
+        if let Some(id) = find(root, bald_name_table::hash_bytes(root)) {
+            marks[id].fetch_or(IMPORTED, Ordering::Relaxed);
+        }
+    }
     // Selector stubs call the dispatcher itself, which no object names.
     let dispatcher = (objc_stubs.load(Ordering::Relaxed))
         .then(|| {
@@ -400,7 +415,7 @@ mod tests {
             stub(&[b"_b", b"_c"]),
             stub(&[b"_d"]),
         ];
-        keep_imported_exports(&mut dylibs, &[true, true, false], &[], false);
+        keep_imported_exports(&mut dylibs, &[true, true, false], (&[], &[]), false);
         assert!(dylibs[0].exports.is_empty());
         assert!(dylibs[1].exports.is_empty());
         assert_eq!(dylibs[2].exports, [b"_d".to_vec()]);

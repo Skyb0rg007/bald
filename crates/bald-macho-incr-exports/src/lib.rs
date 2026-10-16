@@ -100,6 +100,7 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
             weak: flags & WEAK_DEFINITION != 0,
             thread_local: flags & 3 == KIND_THREAD_LOCAL,
             absolute: flags & 3 == KIND_ABSOLUTE,
+            reexport: flags & 0x08 != 0,
         })
         .collect();
     exports.extend(
@@ -240,6 +241,7 @@ mod tests {
             weak,
             thread_local: false,
             absolute: false,
+            reexport: false,
         }
     }
 

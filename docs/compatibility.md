@@ -1445,8 +1445,17 @@ its address.
   `-order_file_statistics`, `-exported_symbols_order`,
   `-allow_dead_duplicates` and `-sectobjectsymbols` are accepted and
   ignored with a warning, as ld64.lld does. `-weak_reference_mismatches`
-  takes only `non-weak`, Bald's behaviour; `-reexported_symbols_list` is
-  refused: the export trie does not re-export single dylib symbols.
+  takes only `non-weak`, Bald's behaviour.
+- A dylib re-exports the dylib symbols `-reexported_symbols_list` names
+  (as ld64: plain names, and patterns matching the image's imports), and
+  those an export list (`-exported_symbol(s_list)`) names, as ld64 and
+  ld64.lld do: an export-trie entry with `EXPORT_SYMBOL_FLAGS_REEXPORT` and
+  the dylib's ordinal, weak (and the image `MH_WEAK_DEFINES`) if the
+  dylib's definition is, and an undefined symbol. A listed name the image
+  defines or nothing defines is an error, as is the list outside a dylib.
+  Unlike ld64.lld, an executable re-exports nothing, as in ld64. `-u` and
+  the lists' plain names that a dylib defines are undefined symbols of
+  the image even if no object refers to them. Such images relink in full.
 - `-warn_duplicate_libraries` reports repeated archives and dylib install
   names; `-warn_unused_dylibs` reports explicit dylibs supplying no live
   symbols. `-no_warn_*` disables them. Unchanged links repeat requested
