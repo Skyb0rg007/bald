@@ -2277,7 +2277,9 @@ and data exports, rebasing).
 - Options: `-mllvm OPTION` (also `/mllvm:OPTION` and `-mllvm:OPTION` on
   PE), `--lto-O0` to `--lto-O3` (`-lto-O0`…`-lto-O3` on Mach-O,
   `/OPT:LLDLTO=N` on PE, with `/OPT:LLDLTOCGO=N` for the code-generation
-  level and `/OPT:LLDLTOPARTITIONS=N` for full LTO's partitions). ThinLTO
+  level and `/OPT:LLDLTOPARTITIONS=N` for full LTO's partitions;
+  `/lto-obj-path:` is taken and, as in lld-link 23 without
+  `/thinlto-index-only`, writes nothing). ThinLTO
   caches are namespaced by backend arguments. ELF uses `--plugin-opt`
   instead.
 - Mach-O takes ld64.lld's LTO options: `--thinlto-index-only[=FILE]` writes

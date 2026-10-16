@@ -933,3 +933,32 @@ fn mingw_links_take_lto_cgo() {
         "{error}"
     );
 }
+
+/// lld-link 23 writes `/lto-obj-path:`'s object only for
+/// `/thinlto-index-only` (which Bald refuses): otherwise the option
+/// changes nothing, and writes no file, as in lld-link.
+#[test]
+fn lto_obj_path_changes_nothing_without_index_only() {
+    let Some(library) = library() else {
+        return;
+    };
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "code.c",
+        "int entry(void){ return 42; }\n",
+        &["-flto", "-O2"],
+    );
+    let link = |options: &[String]| {
+        let mut c = command(&t, &library, "x64");
+        c.arg(&object).args(options).env("BALD_CACHE", "0");
+        run(&mut c);
+        pe_section_bytes(&t.path("app.exe"), b".text")
+    };
+    let path = t.path("native.obj");
+    assert_eq!(
+        link(&[format!("/lto-obj-path:{}", path.display())]),
+        link(&[])
+    );
+    assert!(!path.exists());
+}

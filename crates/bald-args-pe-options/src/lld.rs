@@ -285,6 +285,12 @@ pub fn handle<'arg>(
             };
         }
         "stub" => pe.stub = Some(PathBuf::from(required()?)),
+        // lld-link 23 writes this file only with /thinlto-index-only, which
+        // Bald refuses; otherwise it only keeps a full-LTO object it then
+        // links anyway.
+        "lto-obj-path" => {
+            required()?;
+        }
         "print-search-paths" => {
             no_value()?;
             pe.print_search_paths = true;

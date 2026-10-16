@@ -354,7 +354,6 @@ pub const UNSUPPORTED: &[&str] = &[
     "lldsavetemps",
     "lto-cs-profile-file",
     "lto-cs-profile-generate",
-    "lto-obj-path",
     "lto-sample-profile",
     "fat-lto-objects",
     "dwodir",
