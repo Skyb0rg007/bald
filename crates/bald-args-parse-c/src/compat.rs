@@ -14,11 +14,8 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
         s if s.starts_with("--rsp-quoting") => {
             bail!("{s} is not implemented: bald reads response files with POSIX quoting")
         }
-        "--debug-names" => {
-            bail!("--debug-names is not implemented: bald does not synthesize .debug_names")
-        }
-        // These spell Bald's existing defaults.
-        "--no-debug-names" | "--no-xosegment" => Ok(true),
+        // Bald's existing default.
+        "--no-xosegment" => Ok(true),
         s if s.starts_with("--randomize-section-padding") => {
             bail!("{s} is not implemented: randomized section padding changes input-section layout")
         }

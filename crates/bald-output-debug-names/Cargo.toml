@@ -1,0 +1,13 @@
+[package]
+name = "bald-output-debug-names"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-binary-read = { path = "../bald-binary-read" }
+bald-dwarf-read = { path = "../bald-dwarf-read" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

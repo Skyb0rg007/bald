@@ -33,36 +33,47 @@ const INDEX_SOURCES: [&[u8]; 8] = [
 /// `--compress-debug-sections` compressed them: the builder parses DWARF,
 /// not an ELF compression header and its stream.
 fn index_sources(image: &[u8]) -> Result<[Cow<'_, [u8]>; 8]> {
-    let format = Format::parse(image)?;
     let mut sources: [Cow<'_, [u8]>; 8] = Default::default();
     for (source, name) in sources.iter_mut().zip(INDEX_SOURCES) {
-        let Some((bytes, flags)) = debug_split::section(image, name)? else {
-            continue;
-        };
-        *source = if flags & SHF_COMPRESSED == 0 {
-            Cow::Borrowed(bytes)
-        } else {
-            let header_size = if format.is64 { 24 } else { 12 };
-            let ch_type = format
-                .endian
-                .read32(bytes, 0)
-                .context("truncated compression header")?;
-            let size = format
-                .word(bytes, if format.is64 { 8 } else { 4 })
-                .context("truncated compression header")?;
-            Cow::Owned(
-                bald_input_decompress::inflate(
-                    ch_type,
-                    size,
-                    bytes
-                        .get(header_size..)
-                        .context("truncated compression header")?,
-                )
-                .with_context(|| format!("cannot inflate {}", name.escape_ascii()))?,
-            )
-        };
+        if let Some(section) = debug_section(image, name)? {
+            *source = section;
+        }
     }
     Ok(sources)
+}
+
+fn debug_section<'a>(image: &'a [u8], name: &[u8]) -> Result<Option<Cow<'a, [u8]>>> {
+    let Some((bytes, flags)) = debug_split::section(image, name)? else {
+        return Ok(None);
+    };
+    if flags & SHF_COMPRESSED == 0 {
+        return Ok(Some(Cow::Borrowed(bytes)));
+    }
+    let format = Format::parse(image)?;
+    let header_size = if format.is64 { 24 } else { 12 };
+    let ch_type = format
+        .endian
+        .read32(bytes, 0)
+        .context("truncated compression header")?;
+    let size = format
+        .word(bytes, if format.is64 { 8 } else { 4 })
+        .context("truncated compression header")?;
+    let payload = bytes
+        .get(header_size..)
+        .context("truncated compression header")?;
+    Ok(Some(Cow::Owned(
+        bald_input_decompress::inflate(ch_type, size, payload)
+            .with_context(|| format!("cannot inflate {}", name.escape_ascii()))?,
+    )))
+}
+
+mod names;
+
+/// Whether completed-image debug transformations were requested.
+pub fn requested(args: &bald_args_elf::ElfArgs) -> bool {
+    args.diagnostics.gdb_index
+        || args.diagnostics.debug_names
+        || args.diagnostics.separate_debug_file.is_some()
 }
 
 fn build_gdb_index<'a>(
@@ -341,20 +352,27 @@ type IndexPages = (
 pub fn post_process_debug(
     diagnostics: &Diagnostics,
     output: &std::path::Path,
-    add_gdb_index: bool,
-    separate_debug_file: Option<&std::path::Path>,
+    args: &bald_args_elf::ElfArgs,
     output_transaction: &bald_output_io::OutputTransaction,
     input_pubs: Option<&InputPubs<'_>>,
     build_id: Option<RetainedBuildId>,
 ) -> Result<()> {
+    let add_gdb_index = args.diagnostics.gdb_index;
+    let separate_debug_file = args.diagnostics.separate_debug_file.as_deref();
     // The output is still at its working file until the link publishes it.
     let output = &*output_transaction.resolve(output);
-    if add_gdb_index && separate_debug_file.is_none() {
+    if add_gdb_index && !args.diagnostics.debug_names && separate_debug_file.is_none() {
         return add_gdb_index_in_place(diagnostics, output, input_pubs, build_id);
     }
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
     let mut rewritten = false;
+    if args.diagnostics.debug_names
+        && let Some(merged) = names::merge(&image, args)?
+    {
+        image = merged;
+        rewritten = true;
+    }
     if add_gdb_index
         && let Some(index) = build_gdb_index(
             diagnostics,
@@ -363,13 +381,18 @@ pub fn post_process_debug(
                 debug_split::maps_address(&image, 0)?,
                 Format::parse(&image)?.endian,
             ),
-            None,
+            input_pubs,
             &|_| {},
         )?
         .map(gdb_index::Index::into_vec)
     {
         image = debug_split::add_section(&image, GDB_INDEX_REPLACES, b".gdb_index", &index)?;
         rewritten = true;
+    }
+    if rewritten && let Some(build_id) = build_id {
+        let start = build_id.descriptor;
+        let digest = build_id.redigest(&image, 0);
+        image[start..start + digest.len()].copy_from_slice(&digest);
     }
     match separate_debug_file {
         Some(debug) => {

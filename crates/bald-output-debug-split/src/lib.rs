@@ -213,7 +213,7 @@ fn rewrite(
     }
     let extra_offset = extra
         .map(|(_, body)| -> Result<_> {
-            align_to(&mut out, 4)?;
+            align_to(&mut out, 8)?;
             let off = u64::try_from(out.len()).context("ELF extra-section offset exceeds u64")?;
             out.extend_from_slice(body);
             Ok(off)
@@ -408,7 +408,14 @@ pub fn add_section(data: &[u8], drop_names: &[&[u8]], name: &[u8], body: &[u8]) 
         data,
         &image,
         |_, sh| {
-            if drop_names.contains(&sh.name.as_slice()) {
+            if drop_names.contains(&sh.name.as_slice())
+                || (matches!(sh.sh_type, SHT_REL | SHT_RELA)
+                    && sh.sh_info != 0
+                    && image
+                        .shdrs
+                        .get(sh.sh_info as usize)
+                        .is_some_and(|target| drop_names.contains(&target.name.as_slice())))
+            {
                 Verdict::Drop
             } else {
                 Verdict::Content

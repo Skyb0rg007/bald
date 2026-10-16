@@ -1798,3 +1798,310 @@ fn clang_dwarf5_indexes_follow_big_endian_indexed_addresses_and_range_lists() {
         }
     }
 }
+
+#[test]
+fn compiler_debug_names_merge_units_names_and_parent_references() {
+    if !elf_x86_64_host() || !bald_test_support_base::elf_tools::available("clang++") {
+        return;
+    }
+    let t = TestDir::new();
+    let mut objects = Vec::new();
+    for (name, source) in [
+        (
+            "first",
+            "namespace N { struct Thing { int x; int value() const; }; int Thing::value() const { return x; } int answer(Thing t) { return t.value(); } }\nextern int other(); extern \"C\" void _start() { int code = N::answer({40}) + other() - 42; __asm__ volatile(\"syscall\" :: \"a\"(60), \"D\"(code)); __builtin_unreachable(); }\n",
+        ),
+        (
+            "second",
+            "namespace N { struct Thing { int x; int value() const; }; }\nusing Alias = N::Thing; int other() { Alias t{2}; return t.x; }\nnamespace Ω { int café() { return 7; } }\n",
+        ),
+    ] {
+        let source = write_file(&t, &format!("{name}.cc"), source);
+        let object = t.path(&format!("{name}.o"));
+        output_ok(
+            Command::new("clang++")
+                .args([
+                    "-g",
+                    "-gdwarf-5",
+                    "-gpubnames",
+                    "-O1",
+                    "-ffunction-sections",
+                    "-fno-exceptions",
+                    "-fno-rtti",
+                    "-c",
+                ])
+                .arg(source)
+                .arg("-o")
+                .arg(&object),
+            "compiler name index",
+        );
+        objects.push(object);
+    }
+    for compression in [
+        "--compress-debug-sections=none",
+        "--compress-debug-sections=zlib",
+        "--compress-debug-sections=zstd",
+    ] {
+        for split in [false, true] {
+            let program = t.path("names");
+            let symbols = t.path("names.debug");
+            let mut bald = Command::new(env!("CARGO_BIN_EXE_bald"));
+            bald.args(["--debug-names", "--emit-relocs", "--build-id", compression])
+                .args(&objects)
+                .arg("-o")
+                .arg(&program);
+            if split {
+                bald.arg(format!("--separate-debug-file={}", symbols.display()));
+            }
+            output_ok(&mut bald, "merge compiler name indexes");
+            assert_eq!(run(&program).status.code(), Some(0));
+            let debug = if split { &symbols } else { &program };
+            let verified = Command::new("llvm-dwarfdump")
+                .arg("--verify")
+                .arg(debug)
+                .output()
+                .unwrap();
+            assert!(
+                verified.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&verified.stdout),
+                String::from_utf8_lossy(&verified.stderr)
+            );
+            let dump = output_ok(
+                Command::new("llvm-dwarfdump")
+                    .arg("--debug-names")
+                    .arg(debug),
+                "merged name index",
+            );
+            let dump = String::from_utf8(dump.stdout).unwrap();
+            assert_eq!(dump.matches("Name Index @").count(), 1, "{dump}");
+            assert!(dump.contains("CU count: 2"), "{dump}");
+            let reference = t.path("names-lld");
+            output_ok(
+                reference_lld(Flavor::LdLld)
+                    .args(["--debug-names", compression])
+                    .args(&objects)
+                    .arg("-o")
+                    .arg(&reference),
+                "LLD name index",
+            );
+            for name in ["Thing", "N", "answer", "Ω", "café"] {
+                for image in [debug, &reference] {
+                    let found = output_ok(
+                        Command::new("llvm-dwarfdump")
+                            .arg(format!("--find={name}"))
+                            .arg(image),
+                        "index lookup",
+                    );
+                    assert!(
+                        String::from_utf8_lossy(&found.stdout).contains("DW_TAG_"),
+                        "missing {name}: {found:?}"
+                    );
+                }
+            }
+            if !split {
+                // Recreating a deleted output retains the synthesized index.
+                std::fs::remove_file(&program).unwrap();
+                output_ok(&mut bald, "repeat name index link");
+            }
+        }
+    }
+    for flags in [
+        ["--debug-names", "--no-debug-names"],
+        ["--no-debug-names", "--debug-names"],
+    ] {
+        let output = t.path("last-option");
+        output_ok(
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args(flags)
+                .args(&objects)
+                .arg("-o")
+                .arg(&output),
+            "name index switch order",
+        );
+        let dump = output_ok(
+            Command::new("llvm-dwarfdump")
+                .arg("--debug-names")
+                .arg(output),
+            "name index switch dump",
+        );
+        let count = String::from_utf8_lossy(&dump.stdout)
+            .matches("Name Index @")
+            .count();
+        assert_eq!(count, if flags[1] == "--debug-names" { 1 } else { 2 });
+    }
+}
+
+#[test]
+fn merged_debug_names_widen_cu_indexes_and_support_big_endian_targets() {
+    if !bald_test_support_base::elf_tools::available("clang++") {
+        return;
+    }
+    for (target, copies) in [
+        ("x86_64-linux-gnu", 260),
+        ("aarch64_be-linux-gnu", 2),
+        ("powerpc-linux-gnu", 2),
+    ] {
+        let t = TestDir::new();
+        let source = write_file(
+            &t,
+            "local.cc",
+            "namespace Types { struct Thing { int value; }; __attribute__((used,noinline)) static int value(Thing x) { return x.value; } }\n",
+        );
+        let object = t.path("original.o");
+        output_ok(
+            Command::new("clang++")
+                .args([
+                    "-target",
+                    target,
+                    "-g",
+                    "-gdwarf-5",
+                    "-gpubnames",
+                    "-O0",
+                    "-c",
+                ])
+                .arg(source)
+                .arg("-o")
+                .arg(&object),
+            "name-index units",
+        );
+        let mut objects = Vec::new();
+        for i in 0..copies {
+            let copy = t.path(&format!("copy-{i}.o"));
+            std::fs::copy(&object, &copy).unwrap();
+            objects.push(copy);
+        }
+        let output = t.path("merged");
+        output_ok(
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args(["--debug-names", "--compress-debug-sections=zstd", "-e", "0"])
+                .args(&objects)
+                .arg("-o")
+                .arg(&output),
+            "merged name-index units",
+        );
+        let verified = Command::new("llvm-dwarfdump")
+            .arg("--verify")
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(
+            verified.status.success(),
+            "{target}: {}\n{}",
+            String::from_utf8_lossy(&verified.stdout),
+            String::from_utf8_lossy(&verified.stderr)
+        );
+        let names = output_ok(
+            Command::new("llvm-dwarfdump")
+                .arg("--debug-names")
+                .arg(&output),
+            "widened name-index fields",
+        );
+        let text = String::from_utf8(names.stdout).unwrap();
+        assert!(text.contains(&format!("CU count: {copies}")), "{text}");
+        if copies > 255 {
+            assert!(
+                text.contains("DW_IDX_compile_unit: DW_FORM_data2"),
+                "{text}"
+            );
+        }
+        let reference = t.path("reference");
+        output_ok(
+            reference_lld(Flavor::LdLld)
+                .args(["--debug-names", "-e", "0"])
+                .args(&objects)
+                .arg("-o")
+                .arg(&reference),
+            "LLD merged name-index units",
+        );
+        for image in [&output, &reference] {
+            let found = output_ok(
+                Command::new("llvm-dwarfdump")
+                    .arg("--find=Thing")
+                    .arg(image),
+                "type lookup across CUs",
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&found.stdout)
+                    .matches("DW_TAG_structure_type")
+                    .count(),
+                copies,
+                "{target}: {found:?}"
+            );
+        }
+        let partial = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["-r", "--debug-names"])
+            .arg(&object)
+            .arg("-o")
+            .arg(t.path("partial.o"))
+            .output()
+            .unwrap();
+        assert!(!partial.status.success());
+        assert!(String::from_utf8_lossy(&partial.stderr).contains("-r and --debug-names"));
+    }
+}
+
+#[test]
+fn debug_names_combine_with_gdb_indexes_and_refresh_after_symbol_edits() {
+    if !elf_x86_64_host() || !bald_test_support_base::elf_tools::available("clang") {
+        return;
+    }
+    let mut t = TestDir::new();
+    let foreign = t.obj(
+        "foreign.c",
+        "int foreign(int x) { return x + 1; }\n",
+        &["-g", "-gdwarf-4", "-ggnu-pubnames", "-O0"],
+    );
+    let src = t.path("entry.c");
+    let object = t.path("entry.o");
+    for name in ["before", "afterr"] {
+        std::fs::write(&src, format!("int foreign(int); int {name}(int x) {{ return foreign(x); }}\nvoid _start(void) {{ __asm__ volatile(\"syscall\" :: \"a\"(60), \"D\"({name}(6) - 7)); __builtin_unreachable(); }}\n")).unwrap();
+        output_ok(
+            Command::new("clang")
+                .args(["-g", "-gdwarf-5", "-gpubnames", "-O0", "-c"])
+                .arg(&src)
+                .arg("-o")
+                .arg(&object),
+            "edited compiler name index",
+        );
+        for split in [false, true] {
+            let output = t.path(if split { "combined-split" } else { "combined" });
+            let symbols = t.path("combined.debug");
+            let mut link = Command::new(env!("CARGO_BIN_EXE_bald"));
+            link.args([
+                "--debug-names",
+                "--gdb-index",
+                "--compress-debug-sections=zlib",
+                "--build-id",
+            ])
+            .arg(&object)
+            .arg(&foreign)
+            .arg("-o")
+            .arg(&output);
+            if split {
+                link.arg(format!("--separate-debug-file={}", symbols.display()));
+            }
+            output_ok(&mut link, "combined debug indexes");
+            assert_eq!(run(&output).status.code(), Some(0));
+            let debug = if split { &symbols } else { &output };
+            let names = output_ok(
+                Command::new("llvm-dwarfdump")
+                    .arg(format!("--find={name}"))
+                    .arg(debug),
+                "edited name lookup",
+            );
+            assert!(String::from_utf8_lossy(&names.stdout).contains("DW_TAG_subprogram"));
+            if name == "afterr" {
+                let old = output_ok(
+                    Command::new("llvm-dwarfdump")
+                        .arg("--find=before")
+                        .arg(debug),
+                    "removed name lookup",
+                );
+                assert!(!String::from_utf8_lossy(&old.stdout).contains("DW_TAG_"));
+            }
+            let gdb = readelf_stdout(&["--debug-dump=gdb_index"], debug);
+            assert!(gdb.contains("foreign:"), "{gdb}");
+        }
+    }
+}

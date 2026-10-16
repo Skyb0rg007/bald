@@ -181,6 +181,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--gdb-index" => state.diagnostics.gdb_index = true,
         "--no-gdb-index" => state.diagnostics.gdb_index = false,
+        "--debug-names" => state.diagnostics.debug_names = true,
+        "--no-debug-names" => state.diagnostics.debug_names = false,
         "--why-live" => state.diagnostics.why_live.push(next(arg)?.to_string()),
         s if s.starts_with("--why-live=") => state
             .diagnostics

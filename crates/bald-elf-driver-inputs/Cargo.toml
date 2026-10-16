@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-elf = { path = "../bald-args-elf" }
+bald-error = { path = "../bald-error" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+bald-performance-policy = { path = "../bald-performance-policy" }
 bald-chroot = { path = "../bald-chroot" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-resolve-types = { path = "../bald-resolve-types" }

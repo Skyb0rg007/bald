@@ -344,6 +344,39 @@ impl Numbering {
     }
 }
 
+/// Set a newly appended section's flags and alignment after its body is encoded.
+pub fn set_section_metadata(data: &mut [u8], name: &[u8], flags: u64, align: u64) -> Result<()> {
+    let image = parse(data)?;
+    let index = image
+        .shdrs
+        .iter()
+        .position(|section| section.name == name)
+        .context("missing appended ELF section")?;
+    let format = image.format;
+    let table = usize::try_from(
+        format
+            .word(data, format.shoff_at())
+            .context("truncated ELF header")?,
+    )?;
+    let at = table
+        .checked_add(
+            index
+                .checked_mul(format.shdr_size())
+                .context("ELF section offset overflows")?,
+        )
+        .context("ELF section offset overflows")?;
+    for (field, value) in [(8, flags), (if format.is64 { 48 } else { 32 }, align)] {
+        let bytes = format.word_bytes(value)?;
+        let start = at
+            .checked_add(field)
+            .context("ELF section field overflows")?;
+        data.get_mut(start..start + bytes.len())
+            .context("truncated ELF section header")?
+            .copy_from_slice(&bytes);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Numbering, parse, write_shdr};

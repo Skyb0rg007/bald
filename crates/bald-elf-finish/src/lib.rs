@@ -514,12 +514,11 @@ pub fn finish_link_expanded<'link>(
             }
         }
         timer.phase("write");
-        if args.elf.diagnostics.gdb_index || args.elf.diagnostics.separate_debug_file.is_some() {
+        if bald_elf_post::requested(args.elf) {
             post_process_debug(
                 diagnostics,
                 &args.common.output,
-                args.elf.diagnostics.gdb_index,
-                args.elf.diagnostics.separate_debug_file.as_deref(),
+                args.elf,
                 output_transaction,
                 None,
                 None,
@@ -555,6 +554,7 @@ pub fn finish_link_expanded<'link>(
             && args.elf.layout.compress_debug == Default::default()
             && !(args.common.strip_debug || args.common.strip_all)
             && !args.elf.diagnostics.gdb_index
+            && !args.elf.diagnostics.debug_names
             && args.elf.diagnostics.separate_debug_file.is_none()
         {
             // Deduplicated strings are known by now too (TensorFlow debug:
@@ -834,12 +834,11 @@ pub fn finish_link_expanded<'link>(
         None => {}
     }
     timer.phase("write");
-    if args.elf.diagnostics.gdb_index || args.elf.diagnostics.separate_debug_file.is_some() {
+    if bald_elf_post::requested(args.elf) {
         post_process_debug(
             diagnostics,
             &args.common.output,
-            args.elf.diagnostics.gdb_index,
-            args.elf.diagnostics.separate_debug_file.as_deref(),
+            args.elf,
             output_transaction,
             input_pubs.as_ref(),
             retained_build_id.into_inner(),

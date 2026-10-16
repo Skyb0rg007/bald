@@ -568,6 +568,7 @@ pub struct DiagnosticsArgs {
     /// `--gdb-index`: build the `.gdb_index` section gdb reads instead of
     /// scanning every compilation unit at startup.
     pub gdb_index: bool,
+    pub debug_names: bool,
     /// `--separate-debug-file[=FILE]`: move the debug sections into a file
     /// of their own and leave a `.gnu_debuglink` behind. `None` when off;
     /// the path defaults to `<output>.dbg`.

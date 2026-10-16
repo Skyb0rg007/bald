@@ -46,6 +46,7 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
 pub fn output_final_at_write(args: &LinkArgs<'_, '_>) -> bool {
     args.elf.optimization.oformat.is_none()
         && !args.elf.diagnostics.gdb_index
+        && !args.elf.diagnostics.debug_names
         && args.elf.diagnostics.separate_debug_file.is_none()
 }
 
@@ -120,6 +121,18 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // the code around (mold's form, and the only one ARMv7 runs). A BE32
     // image is refused by name, as mold does.
     let relocatable = args.elf.output_kind.is_relocatable();
+    if args.elf.diagnostics.debug_names {
+        if relocatable {
+            return Err(bald_error::invalid_invocation(
+                "-r and --debug-names may not be used together",
+            ));
+        }
+        if args.elf.layout.no_section_headers || args.elf.optimization.oformat.is_some() {
+            return Err(bald_error::invalid_invocation(
+                "--debug-names requires ELF output with section headers",
+            ));
+        }
+    }
     match (arch, args.elf.optimization.arm_be8) {
         (Arch::ArmBe, Some(true)) => {}
         (Arch::ArmBe, _) if relocatable => {}

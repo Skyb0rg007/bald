@@ -654,6 +654,14 @@ their own sections below.
   `-z dead-reloc-in-nonalloc=GLOB=VALUE` picks the value for the non-allocated
   sections GLOB matches (the last matching rule wins; a 32-bit field holds
   the value truncated), as in lld.
+- `--debug-names` merges compiler-provided DWARF 5 `.debug_names`
+  indexes, coalescing names and abbreviations, rebasing CU indices (and
+  widening their fields), and updating parent-entry references. It works
+  with compression, `--gdb-index`, and separate debug files; the last
+  `--debug-names`/`--no-debug-names` wins. It does not generate an index
+  from ordinary DWARF. As in lld, DWARF64 indexes and `-r` are refused;
+  type-unit indexes are refused explicitly. Unicode names retain the
+  compiler's case-folded hashes; hashless tables support ASCII names.
 - `--gdb-index` builds `.gdb_index` from the final image's DWARF. It matches
   `gdb-add-index` output (DWARF 3–5, type units, `--gc-sections` range lists,
   large C++ builds).

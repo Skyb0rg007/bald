@@ -1015,16 +1015,20 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-diagnostics",
+ "bald-args-elf",
  "bald-chroot",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-error",
  "bald-input",
  "bald-input-cache-state",
  "bald-input-elf32",
  "bald-input-load",
  "bald-input-types",
  "bald-output-io",
+ "bald-parallel-write",
+ "bald-performance-policy",
  "bald-resolve-types",
  "bald-symbol-pattern",
  "bytemuck",
@@ -1256,16 +1260,20 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-args-elf",
  "bald-binary-read",
+ "bald-debug-compress",
  "bald-elf-section-table",
  "bald-elf-types",
  "bald-input-decompress",
+ "bald-output-debug-names",
  "bald-output-debug-split",
  "bald-output-gdb-index",
  "bald-output-gdb-inputs",
  "bald-output-io",
  "bald-output-patch",
  "bald-output-populate",
+ "bald-symbol-pattern",
  "memmap2",
 ]
 
@@ -5692,6 +5700,16 @@ dependencies = [
  "bald-resolve-types",
  "libc",
  "rayon",
+]
+
+[[package]]
+name = "bald-output-debug-names"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-dwarf-read",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-elf = { path = "../bald-args-elf" }
+bald-debug-compress = { path = "../bald-debug-compress" }
+bald-output-debug-names = { path = "../bald-output-debug-names" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-elf-section-table = { path = "../bald-elf-section-table" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

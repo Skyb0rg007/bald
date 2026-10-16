@@ -4,7 +4,7 @@ use anyhow::Result;
 use bald_args_common::IcfArg;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{BuildId, DebugCompress, LinkArgs};
-use bald_elf_driver_inputs::append_dependent_libraries;
+use bald_elf_driver_inputs::{append_dependent_libraries, expand_inputs};
 use bald_elf_driver_state::TwoStagePlan;
 use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
 #[cfg(test)]
@@ -17,10 +17,8 @@ use bald_fast_relink::complete_fast_relink;
 use bald_fast_relink_cache::recent_fast_relink;
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
 use bald_fast_relink_probe::{cached_fast_relink, renames_are_name_free};
-use bald_input as input;
 use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
-use bald_input_types::ExpandedInputs;
 use bald_native_types::{LinkExecution, LinkRuntime};
 
 use bald_output_io::OutputTransaction;
@@ -654,24 +652,6 @@ fn append_implied_inputs<'link>(
     Ok(())
 }
 
-fn expand_inputs<'arg: 'link, 'link>(
-    input_context: &InputContext<'link>,
-    args: &LinkArgs<'_, 'arg>,
-    known_lengths: bool,
-) -> bald_error::Result<ExpandedInputs<'link>> {
-    let (inputs, lib_dirs) = (&args.common.inputs, &args.common.lib_dirs);
-    let static_mode = args.elf.linking.static_mode;
-    let expanded = if known_lengths {
-        input::expand_inputs_known_lengths_with_stats(input_context, inputs, lib_dirs, static_mode)
-    } else {
-        input::expand_inputs_with_stats(input_context, inputs, lib_dirs, static_mode)
-    }?;
-    bald_parallel_write::set_prefetch_ahead(
-        bald_performance_policy::input::PRODUCTION.prefetch_ahead(expanded.object_bytes),
-    );
-    Ok(expanded)
-}
-
 fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerdict {
     let verdict = cached_fast_relink(cache, &args.common.inputs);
     if !renames_are_name_free(&verdict) {
@@ -683,6 +663,9 @@ fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>)
     // the layout can still need new stubs (or leave stale ones).
     let errata = &args.elf.optimization;
     match verdict {
+        FastVerdict::Patch(_) if args.elf.diagnostics.debug_names => {
+            FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
+        }
         // A relocatable output's sections are written from their inputs'
         // relocations and symbols, not from slots the patcher can rewrite.
         FastVerdict::Patch(_) if args.elf.output_kind.is_relocatable() => {
