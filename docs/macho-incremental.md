@@ -153,6 +153,12 @@ By name bytes, since name IDs are per link:
    now holds a changed object's pointer, walking each old chain as the file
    holds it (new atoms may already cover freed links). A bind to a new import appends
    its import record and name; classic images re-encode the bind stream.
+   A changed runtime reference to an exported weak definition or a
+   flat-namespace dylib's own export links in full when it needs dyld lookup
+   metadata the patch cannot regenerate. Existing compatible GOT lookup
+   slots can be reused. Hidden and unexported names stay local; executable
+   weak references coalesce only when linked dependencies export that same
+   name weakly.
 7. Re-encode `__unwind_info` from the recorded entries, the changed
    objects' entries replaced.
 8. Rebuild LINKEDIT: the string table grows by the changed objects' new

@@ -33,23 +33,28 @@ fn locate(search: &DylibSearch<'_>, install: &str) -> Option<PathBuf> {
         })
 }
 
+fn parse(
+    context: &InputContext<'_>,
+    search: &DylibSearch<'_>,
+    install: &str,
+) -> Option<bald_macho_dylib::MachoDylib> {
+    let path = locate(search, install)?;
+    let data = bald_input_load::mmap_input(context, &path).ok()?;
+    if bald_macho_dylib::is_tbd(data) {
+        bald_macho_dylib::parse_tbd_bytes(&path, data, Some("arm64"), &|_| true).ok()
+    } else {
+        bald_macho_dylib::parse_dylib_bytes(
+            &path.display().to_string(),
+            data,
+            bald_macho_types::CPU_TYPE_ARM64,
+        )
+        .ok()
+    }
+}
+
 /// A dylib's exports: its own, and those of the libraries it re-exports.
 fn exports(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) -> Option<Exports> {
-    let parse = |install: &str| -> Option<bald_macho_dylib::MachoDylib> {
-        let path = locate(search, install)?;
-        let data = bald_input_load::mmap_input(context, &path).ok()?;
-        if bald_macho_dylib::is_tbd(data) {
-            bald_macho_dylib::parse_tbd_bytes(&path, data, Some("arm64"), &|_| true).ok()
-        } else {
-            bald_macho_dylib::parse_dylib_bytes(
-                &path.display().to_string(),
-                data,
-                bald_macho_types::CPU_TYPE_ARM64,
-            )
-            .ok()
-        }
-    };
-    let dylib = parse(install)?;
+    let dylib = parse(context, search, install)?;
     let own_count = dylib.own_exports.min(dylib.exports.len());
     let mut public = FxHashSet::default();
     // An inlined public library the stub re-exports is its own dylib.
@@ -79,7 +84,7 @@ fn exports(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) 
         if seen.len() >= 64 || !seen.insert(name.clone()) {
             continue;
         }
-        if let Some(nested) = parse(&name) {
+        if let Some(nested) = parse(context, search, &name) {
             let public_here = under_public
                 || (bald_macho_driver_dylibs::is_public_location(&name)
                     && nested.install_name == name);
@@ -98,6 +103,30 @@ fn exports(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) 
         }
     }
     Some((own, public, reexported))
+}
+
+/// Weak identities in loaded dylibs and their re-exports, as a full link sees them.
+pub(crate) fn weak_exports(
+    context: &InputContext<'_>,
+    image: &OutputImage,
+    search: &DylibSearch<'_>,
+) -> Result<FxHashSet<Vec<u8>>, String> {
+    let mut queue = image.dylibs.clone();
+    let mut seen = FxHashSet::default();
+    let mut weak = FxHashSet::default();
+    while let Some(install) = queue.pop() {
+        if !seen.insert(install.clone()) {
+            continue;
+        }
+        if seen.len() > 64 {
+            return Err("too many re-exported dylibs to check weak references".into());
+        }
+        let dylib =
+            parse(context, search, &install).ok_or_else(|| format!("{install} cannot be read"))?;
+        weak.extend(dylib.weak_exports);
+        queue.extend(dylib.reexported);
+    }
+    Ok(weak)
 }
 
 /// Each of `names` with the ordinal of the dylib it binds to.

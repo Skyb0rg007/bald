@@ -120,8 +120,6 @@ pub fn patch(
             .file_offset(address)
             .and_then(|at| OutputImage::read_at(&file, at, len))
     };
-    // Objects whose dropped definitions the changed ones need join them,
-    // a few rounds at most.
     // Objects whose dropped definitions the changed ones need join them up
     // front; another round finds any this misses.
     let refusal = |refusal| match refusal {
@@ -404,6 +402,14 @@ pub fn patch(
     if exports.is_some() && image.dyld_info.is_some() && state.has_weak_dylib_exports {
         return Err("changed exports need a fresh classic weak-bind stream".into());
     }
+    crate::coalescing::check(
+        request,
+        &image,
+        &state,
+        &mini,
+        exports.as_deref().unwrap_or(&trie),
+        &trie,
+    )?;
     phase("patch-tables");
     let tail = bald_macho_incr_linkedit::linkedit::rebuild(
         &file,

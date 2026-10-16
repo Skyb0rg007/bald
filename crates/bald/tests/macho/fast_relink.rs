@@ -2806,3 +2806,287 @@ fn incremental_linkedit_tables_stay_ordered_after_relinks() {
         }
     }
 }
+
+/// An image can initially export weak definitions without referencing them.
+/// An edit adding the first reference must install dyld coalescing fixups.
+#[test]
+fn incremental_first_reference_to_exported_weak_definition_coalesces() {
+    let Some(p) = Project::new() else { return };
+    let anchor = p.object("weak-anchor.c", "int anchor=1;");
+    let defs =
+        "__attribute__((weak)) int value=7; __attribute__((weak)) int target(void){return 7;}";
+    for chained in [false, true] {
+        for separate in [false, true] {
+            for (label, body) in [
+                ("got", "int get(void){return value;}"),
+                ("call", "int get(void){return target();}"),
+                (
+                    "pointer",
+                    "int *pointer=&value; int get(void){return *pointer;}",
+                ),
+            ] {
+                let key = format!("first-weak-{chained}-{separate}-{label}");
+                let definition = p.object(&format!("{key}-def.c"), defs);
+                let link = |object: &Path, cached: bool| {
+                    let dir = p.t.path(&format!(
+                        "{key}-{}",
+                        if cached { "cached" } else { "fresh" }
+                    ));
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let out = dir.join("weak.dylib");
+                    let version = if chained { "13" } else { "11" };
+                    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
+                    cmd.args([
+                        "--incremental",
+                        "--no-fork",
+                        "--stats",
+                        "-arch",
+                        "arm64",
+                        "-dylib",
+                        "-install_name",
+                        "/x/weak.dylib",
+                        "-platform_version",
+                        "macos",
+                        version,
+                        version,
+                    ]);
+                    cmd.arg(&anchor);
+                    if separate {
+                        cmd.arg(&definition);
+                    }
+                    let result = cmd
+                        .arg(object)
+                        .arg("-o")
+                        .arg(&out)
+                        .env(
+                            "BALD_CACHE",
+                            if cached {
+                                p.t.path(&format!("{key}-cache"))
+                            } else {
+                                PathBuf::from("0")
+                            },
+                        )
+                        .output()
+                        .unwrap();
+                    assert_success(&result, "first weak reference link");
+                    (out, String::from_utf8_lossy(&result.stderr).into_owned())
+                };
+                let source = |body: &str| {
+                    format!(
+                        "extern int anchor; {} {body}",
+                        if separate {
+                            "extern int value; int target(void);"
+                        } else {
+                            defs
+                        }
+                    )
+                };
+                let object = p.object(
+                    &format!("{key}.c"),
+                    &source("int get(void){return anchor;}"),
+                );
+                let (initial, _) = link(&object, true);
+                assert_eq!(
+                    le32(&std::fs::read(initial).unwrap(), 24) & 0x10000,
+                    0,
+                    "fixture already binds weakly"
+                );
+                p.settle();
+                let object = p.object(&format!("{key}.c"), &source(body));
+                let (cached, stats) = link(&object, true);
+                let (fresh, _) = link(&object, false);
+                let flags = |path: &Path| le32(&std::fs::read(path).unwrap(), 24) & 0x10000;
+                assert_ne!(flags(&fresh), 0, "fresh link must coalesce {key}");
+                assert_eq!(
+                    flags(&cached),
+                    flags(&fresh),
+                    "{key}: cached link misses first weak binding:\n{stats}"
+                );
+                if separate && label == "got" {
+                    p.settle();
+                    let object = p.object(
+                        &format!("{key}.c"),
+                        &source("int get(void){return value+1;}"),
+                    );
+                    let (_, stats) = link(&object, true);
+                    assert!(
+                        !stats.contains("changed references need weak dyld coalescing"),
+                        "an existing coalesced GOT slot needs no new lookup metadata: {stats}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn incremental_new_flat_references_and_hidden_weak_controls() {
+    let Some(p) = Project::new() else { return };
+    let anchor = p.object("flat-anchor.c", "int anchor=1;");
+    for chained in [false, true] {
+        for flat in [false, true] {
+            let key = format!("lookup-{chained}-{flat}");
+            let defs = if flat {
+                "int value=7;"
+            } else {
+                "__attribute__((weak,visibility(\"hidden\"))) int value=7;"
+            };
+            let definition = p.object(&format!("{key}-def.c"), defs);
+            let object_name = format!("{key}.c");
+            let link = |object: &Path, cached: bool| {
+                let dir = p.t.path(&format!("{key}-{cached}"));
+                std::fs::create_dir_all(&dir).unwrap();
+                let out = dir.join("lookup.dylib");
+                let version = if chained { "13" } else { "11" };
+                let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
+                cmd.args([
+                    "--incremental",
+                    "--no-fork",
+                    "--stats",
+                    "-arch",
+                    "arm64",
+                    "-dylib",
+                    "-install_name",
+                    "/x/lookup.dylib",
+                    "-platform_version",
+                    "macos",
+                    version,
+                    version,
+                ]);
+                if flat {
+                    cmd.arg("-flat_namespace");
+                }
+                cmd.args([&anchor, &definition]);
+                let result = cmd
+                    .arg(object)
+                    .arg("-o")
+                    .arg(&out)
+                    .env(
+                        "BALD_CACHE",
+                        if cached {
+                            p.t.path(&format!("{key}-cache"))
+                        } else {
+                            PathBuf::from("0")
+                        },
+                    )
+                    .output()
+                    .unwrap();
+                assert_success(&result, "lookup relink");
+                (out, String::from_utf8_lossy(&result.stderr).into_owned())
+            };
+            let object = p.object(
+                &object_name,
+                "extern int anchor,value; int get(void){return anchor;}",
+            );
+            link(&object, true);
+            p.settle();
+            let object = p.object(
+                &object_name,
+                "extern int anchor,value; int get(void){return anchor+1;}",
+            );
+            let (_, stats) = link(&object, true);
+            assert!(
+                patched(&stats),
+                "edits without lookup references should patch: {stats}"
+            );
+            p.settle();
+            let object = p.object(
+                &object_name,
+                "extern int anchor,value; int get(void){return anchor+value;}",
+            );
+            let (cached, stats) = link(&object, true);
+            let (fresh, _) = link(&object, false);
+            let binding =
+                |path: &Path| bald_test_support_macho::macho::fixups_text(path).contains("_value");
+            assert_eq!(binding(&fresh), flat, "fixture lookup classification");
+            assert_eq!(
+                binding(&cached),
+                binding(&fresh),
+                "{key}: missing flat lookup:\n{stats}"
+            );
+            if !flat {
+                assert!(
+                    patched(&stats),
+                    "hidden weak references should patch: {stats}"
+                );
+            }
+            p.settle();
+            let object = p.object(
+                &object_name,
+                "extern int anchor,value; int get(void){return anchor+value+1;}",
+            );
+            let (_, stats) = link(&object, true);
+            assert!(
+                patched(&stats),
+                "existing lookup slots should remain patchable: {stats}"
+            );
+        }
+    }
+}
+
+#[test]
+fn incremental_executable_weak_references_check_dependency_identity() {
+    let Some(p) = Project::new() else { return };
+    let anchor = p.object("exec-anchor.c", "int anchor=1;");
+    for chained in [false, true] {
+        for overlap in [false, true] {
+            let key = format!("exec-weak-{chained}-{overlap}");
+            let stub = p.t.path(&format!("{key}.tbd"));
+            std::fs::write(&stub, format!("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: '{}'\nexports:\n  - targets: [ arm64-macos ]\n    weak-symbols: [ {} ]\n...\n", stub.display(), if overlap { "_value" } else { "_unrelated" })).unwrap();
+            let link = |object: &Path, cached: bool| {
+                let dir = p.t.path(&format!("{key}-{cached}"));
+                std::fs::create_dir_all(&dir).unwrap();
+                let out = dir.join("app");
+                let version = if chained { "13" } else { "11" };
+                let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+                    .args([
+                        "--incremental",
+                        "--no-fork",
+                        "--stats",
+                        "-arch",
+                        "arm64",
+                        "-platform_version",
+                        "macos",
+                        version,
+                        version,
+                    ])
+                    .args([object, stub.as_path(), &anchor])
+                    .arg("-o")
+                    .arg(&out)
+                    .env(
+                        "BALD_CACHE",
+                        if cached {
+                            p.t.path(&format!("{key}-cache"))
+                        } else {
+                            PathBuf::from("0")
+                        },
+                    )
+                    .output()
+                    .unwrap();
+                assert_success(&result, "executable weak relink");
+                (out, String::from_utf8_lossy(&result.stderr).into_owned())
+            };
+            let source = |body: &str| {
+                format!(
+                    "extern int anchor; __attribute__((weak)) int value=7; int get(void){{{body}}} int main(void){{return get();}}"
+                )
+            };
+            let name = format!("{key}.c");
+            let object = p.object(&name, &source("return anchor;"));
+            link(&object, true);
+            p.settle();
+            let object = p.object(&name, &source("return anchor+value;"));
+            let (cached, stats) = link(&object, true);
+            let (fresh, _) = link(&object, false);
+            let binds_weakly = |path: &Path| le32(&std::fs::read(path).unwrap(), 24) & 0x10000 != 0;
+            assert_eq!(binds_weakly(&fresh), overlap);
+            assert_eq!(binds_weakly(&cached), overlap, "{key}: {stats}");
+            if !overlap {
+                assert!(
+                    patched(&stats),
+                    "an unrelated weak dylib export should not prevent patching: {stats}"
+                );
+            }
+        }
+    }
+}

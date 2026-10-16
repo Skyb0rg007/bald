@@ -117,6 +117,13 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(bald_macho_dyld::encode_exports(exports)))
 }
 
+/// Flags of a named export, for deciding whether references need dyld lookup.
+pub fn flags(trie: &[u8], name: &[u8]) -> Result<Option<u64>, String> {
+    lookup(trie, name)
+        .map(|entry| entry.map(|(flags, _)| flags))
+        .ok_or_else(|| "the export trie cannot be read".into())
+}
+
 fn terminal(export: &Export<'_>) -> Terminal {
     let kind = if export.thread_local {
         KIND_THREAD_LOCAL
