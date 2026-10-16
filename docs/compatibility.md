@@ -664,8 +664,10 @@ their own sections below.
   the sections it drops (`--emit-relocs` and `-r` section symbols), and a
   section group left with no members goes too; the other symbols, and the
   relocations and groups that index them, follow to their new indices.
-- Big-endian targets refuse `--gdb-index` and `--separate-debug-file`
-  (their readers are little-endian).
+- Both debug rewriters support ELF32 and ELF64 in either byte order.
+  DWARF and ELF fields follow the target byte order; `.gdb_index` stays
+  little-endian as its format requires, and the debug-link CRC follows
+  the executable's byte order.
 
 ### Identical code folding and ordering
 

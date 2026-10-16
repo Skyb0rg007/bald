@@ -1,21 +1,29 @@
 use anyhow::{Context, Result};
+use bald_binary_read::endian::Endian;
 use bald_binary_read::leb128::Leb128Error;
 
 pub struct Reader<'a> {
+    pub endian: Endian,
     pub bytes: bald_binary_read::Cursor<'a>,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(d: &'a [u8]) -> Self {
         Reader {
+            endian: Endian::Little,
             bytes: bald_binary_read::Cursor::new(d),
         }
     }
 
     pub fn at(d: &'a [u8], p: usize) -> Result<Self> {
         Ok(Reader {
+            endian: Endian::Little,
             bytes: bald_binary_read::Cursor::at(d, p).ok_or_else(short)?,
         })
+    }
+    pub fn with_endian(mut self, endian: Endian) -> Self {
+        self.endian = endian;
+        self
     }
     fn done(&self) -> bool {
         self.bytes.is_done()
@@ -27,13 +35,25 @@ impl<'a> Reader<'a> {
         self.bytes.read_u8().ok_or_else(short)
     }
     pub fn u16(&mut self) -> Result<u16> {
-        self.bytes.read_u16_le().ok_or_else(short)
+        match self.endian {
+            Endian::Little => self.bytes.read_u16_le(),
+            Endian::Big => self.bytes.read_u16_be(),
+        }
+        .ok_or_else(short)
     }
     pub fn u32(&mut self) -> Result<u32> {
-        self.bytes.read_u32_le().ok_or_else(short)
+        match self.endian {
+            Endian::Little => self.bytes.read_u32_le(),
+            Endian::Big => self.bytes.read_u32_be(),
+        }
+        .ok_or_else(short)
     }
     pub fn u64(&mut self) -> Result<u64> {
-        self.bytes.read_u64_le().ok_or_else(short)
+        match self.endian {
+            Endian::Little => self.bytes.read_u64_le(),
+            Endian::Big => self.bytes.read_u64_be(),
+        }
+        .ok_or_else(short)
     }
     fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
         self.bytes.take(n).ok_or_else(short)
@@ -232,7 +252,10 @@ pub fn read_form(
         DW_FORM_DATA2 | DW_FORM_REF2 | DW_FORM_STRX2 => Value::Num(u64::from(r.u16()?)),
         DW_FORM_STRX3 | DW_FORM_ADDRX3 => {
             let b = r.bytes(3)?;
-            Value::Num(u64::from(u32::from_le_bytes([b[0], b[1], b[2], 0])))
+            Value::Num(u64::from(match r.endian {
+                Endian::Little => u32::from_le_bytes([b[0], b[1], b[2], 0]),
+                Endian::Big => u32::from_be_bytes([0, b[0], b[1], b[2]]),
+            }))
         }
         DW_FORM_DATA4 | DW_FORM_REF4 | DW_FORM_REF_SUP4 | DW_FORM_STRX4 => {
             Value::Num(u64::from(r.u32()?))
@@ -271,4 +294,27 @@ pub fn read_form(
             )));
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DW_FORM_ADDRX3, DW_FORM_STRX3, Reader, Value, read_form};
+    use bald_binary_read::endian::Endian;
+
+    #[test]
+    fn three_byte_indexes_follow_the_target_byte_order() {
+        for (endian, bytes) in [
+            (Endian::Little, [0x56, 0x34, 0x12]),
+            (Endian::Big, [0x12, 0x34, 0x56]),
+        ] {
+            for form in [DW_FORM_ADDRX3, DW_FORM_STRX3] {
+                let mut reader = Reader::new(&bytes).with_endian(endian);
+                assert!(matches!(
+                    read_form(&mut reader, form, 0, 8, 4).unwrap(),
+                    Value::Num(0x123456)
+                ));
+                assert_eq!(reader.left(), 0);
+            }
+        }
+    }
 }

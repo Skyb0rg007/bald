@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
 bald-output-gdb-hash = { path = "../bald-output-gdb-hash" }
 bald-dwarf-read = { path = "../bald-dwarf-read" }
 bald-parallel-write = { path = "../bald-parallel-write" }

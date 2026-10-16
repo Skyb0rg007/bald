@@ -17,6 +17,7 @@
 //! table in it.
 
 use anyhow::{Context, Result, bail};
+use bald_binary_read::endian::Endian;
 use bald_dwarf_read::{
     DW_AT_ADDR_BASE, DW_AT_HIGH_PC, DW_AT_LOW_PC, DW_AT_RANGES, DW_AT_RNGLISTS_BASE,
     DW_FORM_RNGLISTX, Reader, Value, parse_abbrevs, read_form, short,
@@ -31,6 +32,7 @@ type PubUnit<'a> = (&'a [u8], Option<u64>);
 /// Everything the builder reads out of the image.
 #[derive(Default)]
 pub struct DebugSections<'a> {
+    pub endian: Endian,
     pub info: &'a [u8],
     pub abbrev: &'a [u8],
     pub ranges: &'a [u8],
@@ -68,12 +70,12 @@ const DW_UT_SPLIT_COMPILE: u8 = 0x05;
 const DW_UT_SPLIT_TYPE: u8 = 0x06;
 
 /// Walk the unit headers of `.debug_info` (or `.debug_types`).
-fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
+fn units(section: &[u8], dwarf4_types: bool, endian: Endian) -> Result<Vec<Unit>> {
     let mut out = Vec::new();
     let mut p = 0usize;
     while section.len().saturating_sub(p) >= 4 {
         let start = p;
-        let mut r = Reader::at(section, p)?;
+        let mut r = Reader::at(section, p)?.with_endian(endian);
         let mut offset_size = 4u8;
         let mut unit_length = u64::from(r.u32()?);
         if unit_length == 0xffff_ffff {
@@ -97,7 +99,7 @@ fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
         let bounded = section
             .get(..end)
             .context("malformed DWARF: unit extends past the end of its section")?;
-        r = Reader::at(bounded, r.bytes.position())?;
+        r = Reader::at(bounded, r.bytes.position())?.with_endian(endian);
         let version = r.u16()?;
         let (abbrev_offset, addr_size, type_unit);
         if version >= 5 {
@@ -146,7 +148,7 @@ fn unit_ranges(sections: &DebugSections<'_>, unit: &Unit) -> Result<Vec<(u64, u6
         .info
         .get(..unit.end_offset)
         .context("malformed DWARF: unit end is outside its section")?;
-    let mut r = Reader::at(unit_section, unit.die_offset)?;
+    let mut r = Reader::at(unit_section, unit.die_offset)?.with_endian(sections.endian);
     let code = r.uleb()?;
     if code == 0 {
         return Ok(Vec::new());
@@ -204,8 +206,8 @@ fn unit_ranges(sections: &DebugSections<'_>, unit: &Unit) -> Result<Vec<(u64, u6
             .ok()?
             .checked_add(usize::try_from(index).ok()?.checked_mul(width)?)?;
         Some(match width {
-            8 => bald_binary_read::read_u64_le(sections.addr, at)?,
-            4 => u64::from(bald_binary_read::read_u32_le(sections.addr, at)?),
+            8 => sections.endian.read64(sections.addr, at)?,
+            4 => u64::from(sections.endian.read32(sections.addr, at)?),
             _ => return None,
         })
     };
@@ -232,9 +234,17 @@ fn unit_ranges(sections: &DebugSections<'_>, unit: &Unit) -> Result<Vec<(u64, u6
                 })
                 .ok_or_else(short)?;
             let relative = if width == 8 {
-                bald_binary_read::read_u64_le(sections.rnglists, at).ok_or_else(short)?
+                sections
+                    .endian
+                    .read64(sections.rnglists, at)
+                    .ok_or_else(short)?
             } else {
-                u64::from(bald_binary_read::read_u32_le(sections.rnglists, at).ok_or_else(short)?)
+                u64::from(
+                    sections
+                        .endian
+                        .read32(sections.rnglists, at)
+                        .ok_or_else(short)?,
+                )
             };
             rnglists_base.checked_add(relative).ok_or_else(short)?
         } else {
@@ -244,7 +254,13 @@ fn unit_ranges(sections: &DebugSections<'_>, unit: &Unit) -> Result<Vec<(u64, u6
         return if unit.version >= 5 {
             read_rnglists(sections, offset, base, unit.addr_size, addrx)
         } else {
-            read_ranges(sections.ranges, offset, base, unit.addr_size)
+            read_ranges(
+                sections.ranges,
+                offset,
+                base,
+                unit.addr_size,
+                sections.endian,
+            )
         };
     }
     let (Some(low), Some(high)) = (low_pc, high_pc) else {
@@ -276,10 +292,11 @@ fn read_ranges(
     offset: u64,
     mut base: u64,
     addr_size: u8,
+    endian: Endian,
 ) -> Result<Vec<(u64, u64)>> {
     let mut out = Vec::new();
     let offset = usize::try_from(offset).context("DWARF ranges offset exceeds usize")?;
-    let mut r = Reader::at(section, offset)?;
+    let mut r = Reader::at(section, offset)?.with_endian(endian);
     let all_ones = if addr_size == 8 {
         u64::MAX
     } else {
@@ -330,7 +347,7 @@ fn read_rnglists(
 ) -> Result<Vec<(u64, u64)>> {
     let mut out = Vec::new();
     let offset = usize::try_from(offset).context("DWARF rnglists offset exceeds usize")?;
-    let mut r = Reader::at(sections.rnglists, offset)?;
+    let mut r = Reader::at(sections.rnglists, offset)?.with_endian(sections.endian);
     let addr = |r: &mut Reader<'_>| -> Result<u64> {
         Ok(match addr_size {
             8 => r.u64()?,
@@ -410,11 +427,11 @@ fn read_rnglists(
 
 // Unit lengths let workers decode names independently without splitting a
 // string or changing the encounter order used by the symbol table.
-fn read_pubs(section: &[u8]) -> Result<Vec<PubUnit<'_>>> {
+fn read_pubs(section: &[u8], endian: Endian) -> Result<Vec<PubUnit<'_>>> {
     let mut chunks = Vec::new();
     let mut start = 0;
     while section.len().saturating_sub(start) >= 14 {
-        let mut reader = Reader::at(section, start)?;
+        let mut reader = Reader::at(section, start)?.with_endian(endian);
         let length = reader.u32()?;
         let length = if length == u32::MAX {
             reader.u64()?
@@ -536,8 +553,8 @@ pub fn prepare<'a>(
         return Ok(None);
     }
     let (info_units, type_units) = rayon::join(
-        || units(sections.info, false),
-        || units(sections.types, true),
+        || units(sections.info, false, sections.endian),
+        || units(sections.types, true, sections.endian),
     );
     let info_units = info_units?;
     let type_units = type_units?;
@@ -630,12 +647,18 @@ pub fn prepare<'a>(
                     .map(|unit| (unit.bytes, Some(unit.unit_offset)))
                     .collect()
             } else {
-                let mut pubs = read_pubs(sections.pubnames)?;
-                pubs.extend(read_pubs(sections.pubtypes)?);
+                let mut pubs = read_pubs(sections.pubnames, sections.endian)?;
+                pubs.extend(read_pubs(sections.pubtypes, sections.endian)?);
                 pubs
             };
-            let mut symbols =
-                bald_output_gdb_symbols::collect(pubs.as_slice(), &unit_index, &type_index)?;
+            let mut symbols = bald_output_gdb_symbols::collect(
+                &bald_output_gdb_symbols::units::EncodedUnits {
+                    units: &pubs,
+                    endian: sections.endian,
+                },
+                &unit_index,
+                &type_index,
+            )?;
             // Names and slots are now fixed; the CU vectors still shrink.
             let names: usize = symbols.par_iter().map(|(name, _)| name.len() + 1).sum();
             size_hint(names + table::table_size(symbols.len())? * 8);
@@ -709,9 +732,17 @@ mod tests {
     use bald_output_gdb_symbols::cu_vector::dedup_cu_vector;
 
     fn decode_pubs(section: &[u8]) -> Result<()> {
-        let units = read_pubs(section)?;
+        let units = read_pubs(section, Endian::Little)?;
         let none = rustc_hash::FxHashMap::default();
-        bald_output_gdb_symbols::collect(units.as_slice(), &none, &none).map(drop)
+        bald_output_gdb_symbols::collect(
+            &bald_output_gdb_symbols::units::EncodedUnits {
+                units: &units,
+                endian: Endian::Little,
+            },
+            &none,
+            &none,
+        )
+        .map(drop)
     }
 
     #[test]
@@ -882,7 +913,7 @@ mod tests {
         truncated.extend_from_slice(&20u32.to_le_bytes());
         truncated.extend_from_slice(&[0; 8]);
         assert!(
-            units(&truncated, false)
+            units(&truncated, false, Endian::Little)
                 .err()
                 .unwrap()
                 .to_string()
@@ -897,7 +928,7 @@ mod tests {
         short_header.extend_from_slice(&0u32.to_le_bytes());
         short_header.push(8);
         assert!(
-            units(&short_header, false)
+            units(&short_header, false, Endian::Little)
                 .err()
                 .unwrap()
                 .to_string()
@@ -910,7 +941,7 @@ mod tests {
         let mut ranges = Vec::new();
         ranges.extend_from_slice(&1u64.to_le_bytes());
         ranges.extend_from_slice(&2u64.to_le_bytes());
-        assert!(read_ranges(&ranges, 0, u64::MAX, 8).is_err());
+        assert!(read_ranges(&ranges, 0, u64::MAX, 8, Endian::Little).is_err());
     }
 
     #[test]
@@ -922,7 +953,7 @@ mod tests {
         info.extend_from_slice(&0u32.to_le_bytes());
         info.push(8);
         info.push(1);
-        let units = units(&info, false).unwrap();
+        let units = units(&info, false, Endian::Little).unwrap();
         info.extend_from_slice(&0x1234u64.to_le_bytes());
         let sections = DebugSections {
             info: &info,

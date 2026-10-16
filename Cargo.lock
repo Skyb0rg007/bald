@@ -1257,6 +1257,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-binary-read",
+ "bald-elf-section-table",
  "bald-elf-types",
  "bald-input-decompress",
  "bald-output-debug-split",
@@ -5846,6 +5847,7 @@ name = "bald-output-gdb-symbols"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-dwarf-read",
  "bald-output-gdb-hash",
  "bald-parallel-write",

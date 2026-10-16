@@ -2,6 +2,7 @@
 
 use crate::Pub;
 use anyhow::{Context, Result, bail};
+use bald_binary_read::endian::Endian;
 use bald_dwarf_read::{Reader, short};
 
 /// Pubnames units in table order, decoded on demand so that no occurrence
@@ -28,29 +29,15 @@ impl<'a> Units<'a> for [Vec<Pub<'a>>] {
     }
 }
 
-/// Complete encoded units, each with the relocated offset of its unit when
-/// it was taken from an input rather than from the finished image.
-impl<'a> Units<'a> for [(&'a [u8], Option<u64>)] {
-    fn count(&self) -> usize {
-        self.len()
-    }
-    fn weight(&self, unit: usize) -> usize {
-        // A C++ occurrence averages about 45 bytes.
-        self[unit].0.len() / 48
-    }
-    fn read(&self, unit: usize, emit: impl FnMut(Pub<'a>)) -> Result<()> {
-        read_unit(self[unit].0, self[unit].1, emit)
-    }
-}
-
 /// Decode one unit. Input units carry the relocated `.debug_info` offset
 /// separately; output units already contain it.
 fn read_unit<'a>(
     section: &'a [u8],
     relocated: Option<u64>,
+    endian: Endian,
     mut emit: impl FnMut(Pub<'a>),
 ) -> Result<()> {
-    let mut r = Reader::at(section, 0)?;
+    let mut r = Reader::at(section, 0)?.with_endian(endian);
     let mut offset_size = 4u8;
     let mut unit_length = u64::from(r.u32()?);
     if unit_length == 0xffff_ffff {
@@ -72,7 +59,7 @@ fn read_unit<'a>(
     let bounded = section
         .get(..end)
         .context("malformed DWARF: pubnames unit extends past the end of its section")?;
-    r = Reader::at(bounded, r.bytes.position())?;
+    r = Reader::at(bounded, r.bytes.position())?.with_endian(endian);
     let _version = r.u16()?;
     let unit_offset = relocated.unwrap_or(r.offset(offset_size)?);
     let _unit_size = r.offset(offset_size)?;
@@ -100,4 +87,22 @@ fn read_unit<'a>(
         bail!("malformed DWARF: pubnames unit has no terminator");
     }
     Ok(())
+}
+
+/// Encoded pubnames with the target's byte order.
+pub struct EncodedUnits<'units, 'data> {
+    pub units: &'units [(&'data [u8], Option<u64>)],
+    pub endian: Endian,
+}
+
+impl<'a> Units<'a> for EncodedUnits<'_, 'a> {
+    fn count(&self) -> usize {
+        self.units.len()
+    }
+    fn weight(&self, unit: usize) -> usize {
+        self.units[unit].0.len() / 48
+    }
+    fn read(&self, unit: usize, emit: impl FnMut(Pub<'a>)) -> Result<()> {
+        read_unit(self.units[unit].0, self.units[unit].1, self.endian, emit)
+    }
 }

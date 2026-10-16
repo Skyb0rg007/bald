@@ -8,6 +8,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod endian;
 pub mod nul_strings;
 
 pub mod leb128;

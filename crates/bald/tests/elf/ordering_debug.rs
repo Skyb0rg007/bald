@@ -6,6 +6,7 @@ use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run}
 use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
 use bald_test_support_dynamic::driver::{assert_success, with_bald};
 use bald_test_support_elf::elf_fixtures::PLAIN;
+use bald_test_support_elf::elf_harness::write_file;
 use bald_test_support_elf::elf_metadata::crc32;
 use bald_test_support_elf::elf_script::symbol_value;
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -1525,6 +1526,275 @@ hot_b: ret
             let (_, output) = t.link(&cdsort);
             assert!(!output.status.success());
             assert!(String::from_utf8_lossy(&output.stderr).contains("call-graph profile weight"));
+        }
+    }
+}
+
+/// Read the serialized section through binutils, independently of bald's reader.
+fn cross_debug_bytes(
+    t: &bald_test_support_base::cross::Cross,
+    image: &str,
+    section: &str,
+) -> Vec<u8> {
+    let dump = t.path("section.bytes");
+    output_ok(
+        Command::new(format!("{}objcopy", t.prefix))
+            .current_dir(t.dir.path())
+            .arg("--dump-section")
+            .arg(format!("{section}={}", dump.display()))
+            .arg(image)
+            .arg(t.path("section-copy.elf")),
+        "cross objcopy section dump",
+    );
+    std::fs::read(dump).unwrap()
+}
+
+// GNU objcopy --only-keep-debug also leaves an empty PT_INTERP. Binutils
+// reports that when inspecting its symbol file; every other diagnostic fails.
+fn cross_debug_view(
+    t: &bald_test_support_base::cross::Cross,
+    image: &str,
+    flags: &[&str],
+) -> String {
+    let result = t.tool("readelf", &[flags, &[image]].concat());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.lines().all(|line| image.ends_with(".debug")
+            && line.ends_with("Error: Unable to find program interpreter name")),
+        "{stderr}"
+    );
+    String::from_utf8(result.stdout).unwrap()
+}
+
+#[test]
+fn big_endian_debug_indexes_and_split_files_keep_their_byte_order_and_run() {
+    use bald_test_support_base::cross::Cross;
+    for (prefix, sysroot, qemus) in [
+        (
+            "s390x-linux-gnu-",
+            "/usr/s390x-linux-gnu",
+            ["qemu-s390x-static", "qemu-s390x"],
+        ),
+        (
+            "powerpc-linux-gnu-",
+            "/usr/powerpc-linux-gnu",
+            ["qemu-ppc-static", "qemu-ppc"],
+        ),
+        (
+            "powerpc64-linux-gnu-",
+            "/usr/powerpc64-linux-gnu",
+            ["qemu-ppc64-static", "qemu-ppc64"],
+        ),
+        (
+            "sparc64-linux-gnu-",
+            "/usr/sparc64-linux-gnu",
+            ["qemu-sparc64-static", "qemu-sparc64"],
+        ),
+        (
+            "m68k-linux-gnu-",
+            "/usr/m68k-linux-gnu",
+            ["qemu-m68k-static", "qemu-m68k"],
+        ),
+    ] {
+        let Some(t) = Cross::glibc(
+            prefix,
+            &qemus,
+            sysroot,
+            false,
+            "skipping missing cross debug toolchain",
+        ) else {
+            continue;
+        };
+        t.write(
+            "helper.c",
+            "__attribute__((noinline)) int helper(int x) { return x + 2; }\n",
+        );
+        t.write("main.c", "extern int printf(const char *, ...);\nextern int helper(int);\nint main(void) { printf(\"debug ok %d\\n\", helper(41)); return 0; }\n");
+        for dwarf in ["-gdwarf-4", "-gdwarf-5"] {
+            t.cc(&[
+                "-c",
+                "-O1",
+                "-g",
+                dwarf,
+                "-ggnu-pubnames",
+                "helper.c",
+                "main.c",
+            ]);
+            t.cc(&[
+                "-no-pie",
+                "helper.o",
+                "main.o",
+                "-Wl,--emit-relocs",
+                "-o",
+                "plain",
+            ]);
+            let text = cross_debug_bytes(&t, "plain", ".text");
+            for compression in [
+                "--compress-debug-sections=none",
+                "--compress-debug-sections=zlib",
+                "--compress-debug-sections=zstd",
+            ] {
+                let compression = format!("-Wl,{compression}");
+                for (index, split) in [(true, false), (false, true), (true, true)] {
+                    let mut flags = vec![
+                        "-no-pie",
+                        "helper.o",
+                        "main.o",
+                        "-Wl,--emit-relocs",
+                        compression.as_str(),
+                        "-o",
+                        "program",
+                    ];
+                    if index {
+                        flags.push("-Wl,--gdb-index");
+                    }
+                    if split {
+                        flags.push("-Wl,--separate-debug-file=program.debug");
+                    }
+                    t.cc(&flags);
+                    t.expect("program", "debug ok 43\n");
+                    assert_eq!(
+                        cross_debug_bytes(&t, "program", ".text"),
+                        text,
+                        "{prefix} {dwarf} {compression}"
+                    );
+                    assert_eq!(t.symbol("program", "helper"), t.symbol("plain", "helper"));
+                    let debug = if split { "program.debug" } else { "program" };
+                    let header = t.readelf(&["-h"], "program");
+                    assert!(header.contains("big endian"), "{header}");
+                    let verified = Command::new("llvm-dwarfdump")
+                        .arg("--verify")
+                        .arg(t.path(debug))
+                        .output()
+                        .unwrap();
+                    assert!(
+                        verified.status.success(),
+                        "{prefix} {dwarf} {compression} index={index} split={split}:\n{}\n{}",
+                        String::from_utf8_lossy(&verified.stdout),
+                        String::from_utf8_lossy(&verified.stderr)
+                    );
+                    if index {
+                        let dump = cross_debug_view(&t, debug, &["--debug-dump=gdb_index"]);
+                        for want in ["Version 7", "helper:", "main:", "int:"] {
+                            assert!(dump.contains(want), "{prefix}: missing {want}:\n{dump}");
+                        }
+                        assert_eq!(
+                            &cross_debug_bytes(&t, debug, ".gdb_index")[..4],
+                            &7u32.to_le_bytes()
+                        );
+                    }
+                    if split {
+                        let bytes = std::fs::read(t.path(debug)).unwrap();
+                        let program = std::fs::read(t.path("program")).unwrap();
+                        assert_eq!(&bytes[..16], &program[..16]);
+                        let link = cross_debug_bytes(&t, "program", ".gnu_debuglink");
+                        assert_eq!(&link[link.len() - 4..], &crc32(&bytes).to_be_bytes());
+                        assert!(t.section("program", ".debug_info").is_none());
+                        let symbols = cross_debug_view(&t, debug, &["-s"]);
+                        let address = symbols.lines().find_map(|line| {
+                            let fields: Vec<_> = line.split_whitespace().collect();
+                            (fields.last() == Some(&"helper"))
+                                .then(|| u64::from_str_radix(fields[1], 16).unwrap())
+                        });
+                        assert_eq!(address, t.symbol("plain", "helper"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn clang_dwarf5_indexes_follow_big_endian_indexed_addresses_and_range_lists() {
+    if !bald_test_support_base::elf_tools::available("clang") {
+        return;
+    }
+    for (target, machine) in [
+        ("aarch64_be-linux-gnu", None),
+        ("armeb-linux-gnueabi", Some("-march=armv7-a")),
+        ("powerpc-linux-gnu", None),
+    ] {
+        let t = TestDir::new();
+        let mut objects = Vec::new();
+        for (name, source) in [
+            (
+                "one",
+                "__attribute__((noinline)) int one(int x) { return x + 1; }\n__attribute__((noinline)) int spare(int x) { return x + 3; }\n",
+            ),
+            (
+                "main",
+                "int one(int), spare(int);\nint main(void) { return one(2) + spare(3); }\n",
+            ),
+        ] {
+            let src = write_file(&t, &format!("{name}.c"), source);
+            let obj = t.path(&format!("{name}.o"));
+            let mut compiler = Command::new("clang");
+            compiler.args([
+                "-target",
+                target,
+                "-O2",
+                "-g",
+                "-gdwarf-5",
+                "-ggnu-pubnames",
+                "-ffunction-sections",
+                "-ffreestanding",
+                "-c",
+            ]);
+            if let Some(machine) = machine {
+                compiler.arg(machine);
+            }
+            output_ok(
+                compiler.arg(src).arg("-o").arg(&obj),
+                "clang big-endian DWARF 5",
+            );
+            objects.push(obj);
+        }
+        let executable = t.path("indexed");
+        let reference = t.path("reference");
+        for (mut linker, output) in [
+            (Command::new(env!("CARGO_BIN_EXE_bald")), &executable),
+            (reference_lld(Flavor::LdLld), &reference),
+        ] {
+            linker.args(["--gdb-index", "--compress-debug-sections=zlib", "-e", "one"]);
+            if target.starts_with("armeb") {
+                linker.arg("--be8");
+            }
+            output_ok(
+                linker.args(&objects).arg("-o").arg(output),
+                "big-endian DWARF 5 index",
+            );
+            output_ok(
+                Command::new("llvm-dwarfdump").arg("--verify").arg(output),
+                "clang DWARF verification",
+            );
+        }
+        let ours = readelf_stdout(&["--debug-dump=gdb_index"], &executable);
+        let theirs = readelf_stdout(&["--debug-dump=gdb_index"], &reference);
+        for name in ["one:", "spare:", "main:"] {
+            assert!(
+                ours.contains(name) && theirs.contains(name),
+                "{target}: {ours}\n{theirs}"
+            );
+        }
+        let unit_table = |dump: &str| {
+            dump.split("CU table:")
+                .nth(1)
+                .unwrap()
+                .split("TU table:")
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(unit_table(&ours), unit_table(&theirs), "{target}");
+        let one = symbol_value(&executable, "one").unwrap();
+        let main = symbol_value(&executable, "main").unwrap();
+        for address in [one, main] {
+            assert!(
+                ours.contains(&format!("{address:x}")),
+                "{target}: address {address:x} absent:\n{ours}"
+            );
         }
     }
 }

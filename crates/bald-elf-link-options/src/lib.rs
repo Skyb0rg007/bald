@@ -137,21 +137,6 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         }
         _ => {}
     }
-    // The readers these build on speak little-endian DWARF and ELF only.
-    if arch.big_endian() {
-        if args.elf.diagnostics.gdb_index {
-            return Err(bald_error::unsupported(format!(
-                "--gdb-index is not implemented for the big-endian {arch:?} target: \
-                 its DWARF readers are little-endian"
-            )));
-        }
-        if args.elf.diagnostics.separate_debug_file.is_some() {
-            return Err(bald_error::unsupported(format!(
-                "--separate-debug-file is not implemented for the big-endian {arch:?} \
-                 target: it rereads the output as little-endian ELF"
-            )));
-        }
-    }
     // lld: "--execute-only is only supported on AArch64 targets". The
     // permission bit exists in every ELF; the hardware that honours it does
     // not, and an x86-64 kernel maps an execute-only segment readable

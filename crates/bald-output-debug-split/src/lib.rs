@@ -15,11 +15,11 @@
 //! its partner and carrying its CRC.
 
 use anyhow::{Context, Result, bail};
-use bald_binary_read::{read_u64_le, slice_u64};
-use bald_elf_section_table::{
-    EHDR_SIZE, Image, Numbering, PHDR_SIZE, SHDR_SIZE, Shdr, parse, write_shdr,
-    write_trailing_shdrs,
-};
+use bald_binary_read::endian::Endian;
+#[cfg(test)]
+use bald_binary_read::read_u64_le;
+use bald_binary_read::slice_u64;
+use bald_elf_section_table::{Image, Numbering, Shdr, parse, write_shdr, write_trailing_shdrs};
 use bald_elf_types::{SHF_ALLOC, SHT_GROUP, SHT_NOBITS, SHT_NOTE, SHT_NULL, SHT_REL, SHT_RELA};
 
 mod symtab;
@@ -58,6 +58,7 @@ fn rewrite(
         bail!("ELF extra-section name contains a NUL byte");
     }
     // The image's own .shstrtab gives way to the fresh one appended below.
+    let format = image.format;
     let mut verdicts: Vec<Verdict> = image
         .shdrs
         .iter()
@@ -78,7 +79,7 @@ fn rewrite(
                 slice_u64(data, sh.sh_offset, sh.sh_size).and_then(|body| body.get(4..))
             && !members.is_empty()
             && (members.as_chunks::<4>().0.iter()).all(|m| {
-                let m = u32::from_le_bytes(*m) as usize;
+                let m = format.endian.read32(m, 0).unwrap_or_default() as usize;
                 verdicts.get(m) == Some(&Verdict::Drop)
             })
         {
@@ -99,7 +100,7 @@ fn rewrite(
     let dropped: Vec<bool> = (verdicts.iter().enumerate())
         .map(|(i, v)| i != 0 && *v == Verdict::Drop)
         .collect();
-    let symbols = symtab::rewrite_symbols(data, &image.shdrs, &kept, &dropped, &new_index)?;
+    let symbols = symtab::rewrite_symbols(data, format, &image.shdrs, &kept, &dropped, &new_index)?;
     let shstrndx = kept
         .len()
         .checked_add(usize::from(extra.is_some()))
@@ -146,8 +147,9 @@ fn rewrite(
     let header_end = image
         .phdrs
         .len()
-        .checked_mul(PHDR_SIZE)
-        .and_then(|size| image.ehdr.len().checked_add(size))
+        .checked_mul(format.phdr_size())
+        .and_then(|size| image.phoff.checked_add(size))
+        .map(|end| end.max(image.ehdr.len()))
         .context("ELF header range overflows usize")?;
     let mut prefix_end = u64::try_from(header_end).context("ELF header range exceeds u64")?;
     for &i in &kept {
@@ -224,7 +226,7 @@ fn rewrite(
     let shoff = u64::try_from(out.len()).context("ELF section-header offset exceeds u64")?;
 
     let section_header_bytes = shnum
-        .checked_mul(SHDR_SIZE)
+        .checked_mul(format.shdr_size())
         .context("rewritten ELF section-header table size overflows usize")?;
     out.len()
         .checked_add(section_header_bytes)
@@ -234,7 +236,7 @@ fn rewrite(
     for &i in &kept {
         let sh = &image.shdrs[i];
         if i == 0 {
-            numbering.write_null(&mut out);
+            numbering.write_null(format, &mut out)?;
             continue;
         }
         let nobits = verdicts[i] == Verdict::NoBits || sh.sh_type == SHT_NOBITS;
@@ -271,6 +273,7 @@ fn rewrite(
             _ => sh.sh_size,
         };
         write_shdr(
+            format,
             &mut out,
             name_off[i],
             sh_type,
@@ -282,13 +285,14 @@ fn rewrite(
             info,
             sh.sh_addralign,
             sh.sh_entsize,
-        );
+        )?;
     }
     let appended = match (extra_name_off, extra_offset, extra) {
         (Some(name), Some(offset), Some((_, body))) => Some((name, offset, body.len())),
         _ => None,
     };
     write_trailing_shdrs(
+        format,
         &mut out,
         appended,
         (shstrtab_name_off, shstrtab_offset, shstrtab.len()),
@@ -328,42 +332,18 @@ fn rewrite(
             }
         }
         let p_filesz = end.saturating_sub(ph.p_offset);
-        let o = image
-            .ehdr
-            .len()
-            .checked_add(
-                pi.checked_mul(PHDR_SIZE)
-                    .context("ELF program-header offset overflows usize")?,
-            )
-            .context("ELF program-header offset overflows usize")?;
-        let field_start = o
-            .checked_add(32)
-            .context("ELF p_filesz offset overflows usize")?;
-        let field_end = field_start
-            .checked_add(8)
-            .context("ELF p_filesz range overflows usize")?;
-        out.get_mut(field_start..field_end)
-            .context("ELF p_filesz field is outside the rewritten image")?
-            .copy_from_slice(&p_filesz.to_le_bytes());
+        format.patch_filesz(&mut out, image.phoff, pi, p_filesz)?;
     }
 
     // Finally the ELF header's own pointers. Only the section header table
     // moved.
-    out.get_mut(40..48)
-        .context("rewritten ELF header is truncated")?
-        .copy_from_slice(&shoff.to_le_bytes());
-    out.get_mut(60..62)
-        .context("rewritten ELF header is truncated")?
-        .copy_from_slice(&numbering.e_shnum.to_le_bytes());
-    out.get_mut(62..64)
-        .context("rewritten ELF header is truncated")?
-        .copy_from_slice(&numbering.e_shstrndx.to_le_bytes());
+    format.patch_header(&mut out, shoff, numbering.e_shnum, numbering.e_shstrndx)?;
     Ok(out)
 }
 
 /// The `.gnu_debuglink` payload: the debug file's name, NUL-terminated and
 /// padded to a four-byte boundary, then the CRC of its contents.
-fn debuglink_body(name: &[u8], crc: u32) -> Result<Vec<u8>> {
+fn debuglink_body(name: &[u8], crc: u32, endian: Endian) -> Result<Vec<u8>> {
     if name.contains(&0) {
         bail!("debuglink file name contains a NUL byte");
     }
@@ -372,7 +352,7 @@ fn debuglink_body(name: &[u8], crc: u32) -> Result<Vec<u8>> {
     while !body.len().is_multiple_of(4) {
         body.push(0);
     }
-    body.extend_from_slice(&crc.to_le_bytes());
+    body.extend_from_slice(&endian.bytes32(crc));
     Ok(body)
 }
 
@@ -471,7 +451,10 @@ pub fn add_section_tail(
         bail!("ELF extra-section name contains a NUL byte");
     }
     let image = parse(data)?;
-    let old_shoff = read_u64_le(data, 40).context("truncated ELF header")?;
+    let format = image.format;
+    let old_shoff = format
+        .word(data, format.shoff_at())
+        .context("truncated ELF header")?;
     // The fresh name table replaces the image's own: last in the table, as
     // bald writes it, its header goes to the new section; elsewhere it
     // becomes a hole like the dropped sections.
@@ -498,7 +481,8 @@ pub fn add_section_tail(
     // All existing section bodies must survive. Bald normally writes its
     // section-header table last, so reuse that offset; unusual but valid ELF
     // layouts fall back to appending after the original file instead.
-    let mut content_end = u64::try_from(EHDR_SIZE).context("ELF header size exceeds u64")?;
+    let mut content_end =
+        u64::try_from(format.ehdr_size()).context("ELF header size exceeds u64")?;
     for section in &image.shdrs {
         if !matches!(section.sh_type, SHT_NOBITS | SHT_NULL) {
             content_end = content_end.max(
@@ -547,7 +531,7 @@ pub fn add_section_tail(
     let mut bytes = Vec::with_capacity(
         shstrtab
             .len()
-            .checked_add(section_count * SHDR_SIZE)
+            .checked_add(section_count * format.shdr_size())
             .and_then(|size| size.checked_add(8))
             .context("ELF tail size overflows usize")?,
     );
@@ -561,11 +545,11 @@ pub fn add_section_tail(
 
     for (index, section) in image.shdrs.iter().enumerate().take(old_count) {
         if index == 0 {
-            numbering.write_null(&mut bytes);
+            numbering.write_null(format, &mut bytes)?;
             continue;
         }
         if dropped[index] {
-            write_shdr(&mut bytes, 0, SHT_NULL, 0, 0, 0, 0, 0, 0, 0, 0);
+            write_shdr(format, &mut bytes, 0, SHT_NULL, 0, 0, 0, 0, 0, 0, 0, 0)?;
             continue;
         }
         let link = if section.sh_link != 0
@@ -586,6 +570,7 @@ pub fn add_section_tail(
             section.sh_info
         };
         write_shdr(
+            format,
             &mut bytes,
             name_offsets[index],
             section.sh_type,
@@ -597,9 +582,10 @@ pub fn add_section_tail(
             info,
             section.sh_addralign,
             section.sh_entsize,
-        );
+        )?;
     }
     write_trailing_shdrs(
+        format,
         &mut bytes,
         Some((extra_name, body_offset, body_len)),
         (shstrtab_name, shstrtab_offset, shstrtab.len()),
@@ -656,7 +642,7 @@ pub fn split(data: &[u8], debug_name: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
             dropped[i] = true;
         }
     }
-    let debuglink = debuglink_body(debug_name, crc)?;
+    let debuglink = debuglink_body(debug_name, crc, image.format.endian)?;
     let program = rewrite(
         data,
         &image,
@@ -675,6 +661,7 @@ pub fn split(data: &[u8], debug_name: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_elf_section_table::{EHDR_SIZE, SHDR_SIZE};
     use bald_elf_types::SHT_STRTAB;
 
     /// The value objcopy writes: gdb rejects a debug file whose CRC does not
@@ -688,11 +675,11 @@ mod tests {
 
     #[test]
     fn debuglink_body_is_padded_then_crc() {
-        let body = debuglink_body(b"prog.dbg", 0x1234_5678).unwrap();
+        let body = debuglink_body(b"prog.dbg", 0x1234_5678, Endian::Little).unwrap();
         assert_eq!(body.len(), 16);
         assert_eq!(&body[..9], b"prog.dbg\0");
         assert_eq!(&body[12..], &0x1234_5678u32.to_le_bytes());
-        assert!(debuglink_body(b"bad\0name", 0).is_err());
+        assert!(debuglink_body(b"bad\0name", 0, Endian::Little).is_err());
     }
 
     #[test]

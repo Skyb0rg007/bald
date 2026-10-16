@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
-use bald_binary_read::FixedRecord;
+use bald_binary_read::endian::Endian;
+use bald_elf_section_table::format::Format;
 use bald_elf_types::SHF_COMPRESSED;
 use bald_output_debug_split as debug_split;
 use bald_output_gdb_index as gdb_index;
@@ -30,8 +31,9 @@ const INDEX_SOURCES: [&[u8]; 8] = [
 
 /// The index's source sections as the output holds them, inflated where
 /// `--compress-debug-sections` compressed them: the builder parses DWARF,
-/// not an `Elf64_Chdr` and its stream.
+/// not an ELF compression header and its stream.
 fn index_sources(image: &[u8]) -> Result<[Cow<'_, [u8]>; 8]> {
+    let format = Format::parse(image)?;
     let mut sources: [Cow<'_, [u8]>; 8] = Default::default();
     for (source, name) in sources.iter_mut().zip(INDEX_SOURCES) {
         let Some((bytes, flags)) = debug_split::section(image, name)? else {
@@ -40,14 +42,23 @@ fn index_sources(image: &[u8]) -> Result<[Cow<'_, [u8]>; 8]> {
         *source = if flags & SHF_COMPRESSED == 0 {
             Cow::Borrowed(bytes)
         } else {
-            // `debug_split` accepts only little-endian ELF64 images.
-            let header = FixedRecord::<24>::at(bytes, 0).with_context(|| {
-                format!("truncated compression header in {}", name.escape_ascii())
-            })?;
-            let (ch_type, size) = (header.u32_le::<0>(), header.u64_le::<8>());
+            let header_size = if format.is64 { 24 } else { 12 };
+            let ch_type = format
+                .endian
+                .read32(bytes, 0)
+                .context("truncated compression header")?;
+            let size = format
+                .word(bytes, if format.is64 { 8 } else { 4 })
+                .context("truncated compression header")?;
             Cow::Owned(
-                bald_input_decompress::inflate(ch_type, size, &bytes[24..])
-                    .with_context(|| format!("cannot inflate {}", name.escape_ascii()))?,
+                bald_input_decompress::inflate(
+                    ch_type,
+                    size,
+                    bytes
+                        .get(header_size..)
+                        .context("truncated compression header")?,
+                )
+                .with_context(|| format!("cannot inflate {}", name.escape_ascii()))?,
             )
         };
     }
@@ -56,7 +67,7 @@ fn index_sources(image: &[u8]) -> Result<[Cow<'_, [u8]>; 8]> {
 
 fn build_gdb_index<'a>(
     diagnostics: &Diagnostics,
-    (sources, zero_is_mapped): (&'a [Cow<'a, [u8]>; 8], bool),
+    (sources, zero_is_mapped, endian): (&'a [Cow<'a, [u8]>; 8], bool, Endian),
     input_pubs: Option<&InputPubs<'a>>,
     size_hint: &(dyn Fn(usize) + Sync),
 ) -> Result<Option<gdb_index::Index<'a>>> {
@@ -71,6 +82,7 @@ fn build_gdb_index<'a>(
         pubtypes,
     ] = sources;
     let sections = gdb_index::DebugSections {
+        endian,
         info,
         abbrev,
         ranges,
@@ -100,18 +112,31 @@ fn build_gdb_index<'a>(
     gdb_index::prepare(&sections, input_pubs, size_hint)
 }
 
-/// The end of an ELF64 image whose section-header table is its last part.
-fn elf64_end(image: &[u8]) -> Result<u64> {
-    let word = |at: usize, width: usize| -> Result<u64> {
-        let bytes = image.get(at..at + width).context("truncated ELF header")?;
-        let mut raw = [0u8; 8];
-        raw[..width].copy_from_slice(bytes);
-        Ok(u64::from_le_bytes(raw))
-    };
-    let (shoff, entsize, mut count) = (word(40, 8)?, word(58, 2)?, word(60, 2)?);
+/// The end of an ELF image whose section-header table is its last part.
+fn elf_end(image: &[u8]) -> Result<u64> {
+    let format = Format::parse(image)?;
+    let shoff = format
+        .word(image, format.shoff_at())
+        .context("truncated ELF header")?;
+    let entsize = u64::from(
+        format
+            .endian
+            .read16(image, format.shnum_at() - 2)
+            .context("truncated ELF header")?,
+    );
+    let mut count = u64::from(
+        format
+            .endian
+            .read16(image, format.shnum_at())
+            .context("truncated ELF header")?,
+    );
     if count == 0 && shoff != 0 {
-        // Extended numbering keeps the count in section 0's sh_size.
-        count = word(usize::try_from(shoff)? + 32, 8)?;
+        let at = usize::try_from(shoff)?
+            .checked_add(format.sh_size_at())
+            .context("ELF section offset overflows usize")?;
+        count = format
+            .word(image, at)
+            .context("truncated ELF section header")?;
     }
     count
         .checked_mul(entsize)
@@ -139,6 +164,7 @@ fn add_gdb_index_in_place(
     // concurrently resize it.
     let image = unsafe { memmap2::MmapOptions::new().map(&file) }
         .with_context(|| format!("cannot map {} to build .gdb_index", output.display()))?;
+    let format = Format::parse(&image)?;
     let prepared = prepare_index_pages(&file, &image, input_pubs)?;
     // Extend the prepared range as the builder learns how large the index
     // is, never past it: pages beyond the final size would be truncated.
@@ -157,7 +183,12 @@ fn add_gdb_index_in_place(
     };
     let sources = index_sources(&image)?;
     let mapped = debug_split::maps_address(&image, 0)?;
-    let built = build_gdb_index(diagnostics, (&sources, mapped), input_pubs, &size_hint);
+    let built = build_gdb_index(
+        diagnostics,
+        (&sources, mapped, format.endian),
+        input_pubs,
+        &size_hint,
+    );
     // The prepared pages stay in the page cache; the index is written to
     // them through the tail mapping below.
     if let Some((control, _, _, _, preparing)) = prepared {
@@ -166,7 +197,7 @@ fn add_gdb_index_in_place(
     }
     let Some(index) = built? else {
         // The writer may have kept a longer reused file for this step.
-        let end = elf64_end(&image)?;
+        let end = elf_end(&image)?;
         drop(image);
         if file.metadata()?.len() > end {
             file.set_len(end)
@@ -207,11 +238,9 @@ fn add_gdb_index_in_place(
     index.write(body);
     drop(map);
     drop(image);
-    for (offset, bytes) in [
-        (40, tail.section_headers.to_le_bytes().to_vec()),
-        (60, tail.section_count.to_le_bytes().to_vec()),
-        (62, tail.section_names.to_le_bytes().to_vec()),
-    ] {
+    for (offset, bytes) in
+        format.header_updates(tail.section_headers, tail.section_count, tail.section_names)?
+    {
         file.seek(SeekFrom::Start(offset))
             .context("cannot seek to an ELF header field")?;
         file.write_all(&bytes)
@@ -332,6 +361,7 @@ pub fn post_process_debug(
             (
                 &index_sources(&image)?,
                 debug_split::maps_address(&image, 0)?,
+                Format::parse(&image)?.endian,
             ),
             None,
             &|_| {},
