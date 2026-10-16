@@ -338,6 +338,8 @@ are rejected. Dynamic TLS requires `--shared-memory`.
 
 - **Symbols.** `--wrap=NAME` redirects references to `__wrap_NAME` and exposes
   the original as `__real_NAME` in native, archive, LTO and partial links.
+  As in wasm-ld, a wrapped `--entry` is the definition before wrapping,
+  exported under its own name (the wrapper stays, and need not exist).
   Competing function signatures follow LLVM's ordered variant resolution.
   `--allow-multiple-definition` keeps the first equally strong same-type
   definition; `--no-allow-multiple-definition` restores the error.

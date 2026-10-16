@@ -3399,6 +3399,30 @@ helper:
                 out = self.link(inputs, '--wrap=value', '--export=__wrap_value')
                 self.assertEqual(self.execute(out, '(()=>{try{return e.__wrap_value()}catch(x){return x instanceof WebAssembly.RuntimeError?"trap":String(x)}})()'), 'trap')
 
+    def test_wrapped_entry_is_the_definition_before_wrapping(self):
+        # wasm-ld finds the entry before applying --wrap: it exports the
+        # wrapped definition under the entry's name, keeps the wrapper, and
+        # links without one; an --export of the name exports the wrapper.
+        target = self.obj('entry_target', 'int f(void){return 1;}')
+        wrapper = self.obj('entry_wrapper', 'int __wrap_f(void){return 2;}')
+        listing = ('const m=new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));'
+                   'const e=new WebAssembly.Instance(m).exports;'
+                   'console.log(JSON.stringify(Object.keys(e).filter(n=>n!=="memory").sort().map(n=>[n,e[n]()])))')
+        for inputs, flags, expected in [
+            ([target, wrapper], [], [['f', 1]]),
+            ([target], [], [['f', 1]]),
+            ([target, wrapper], ['--export=f'], [['__wrap_f', 2], ['f', 1]]),
+        ]:
+            outputs = []
+            for linker in [BINARY, LLD]:
+                out = self.dir/'entry.wasm'
+                run(linker, '--entry=f', '--wrap=f', *flags, *inputs, '-o', out)
+                outputs.append(json.loads(run(NODE, '-e', listing, out).stdout))
+            self.assertEqual(outputs, [expected, expected], flags)
+        for linker in [BINARY, LLD]:
+            result = run(linker, '--entry=f', '--wrap=f', '--export=f', target, '-o', self.dir/'entry.wasm', ok=False)
+            self.assertIn('symbol exported via --export not found: f', result.stderr, linker)
+
     def test_wrapped_definition_may_differ_from_the_wrapper_signature(self):
         # wasm-ld accepts a wrapped function whose only definition has
         # another signature than the wrapper. Calls whose signature does

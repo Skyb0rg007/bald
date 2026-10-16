@@ -273,6 +273,14 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         let s = &objects[object].symbols[symbol];
         s.kind == 0 && (objects[object].exports.iter()).any(|&(_, index)| index == s.index)
     };
+    // The entry's definition before any --wrap.
+    let entry_name = |name: &str| {
+        if opts.wrap.contains(name) && defs.contains_key(format!("__real_{name}").as_str()) {
+            format!("__real_{name}")
+        } else {
+            name.to_owned()
+        }
+    };
     // A --wrap'ed name looks up its wrapper, which wasm-ld does not find
     // when no input defines it.
     let defined = |(object, symbol): Ref| !objects[object].symbols[symbol].undefined();
@@ -283,16 +291,37 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         .filter(|entry| roots.iter().any(|n| n == entry))
     {
         ensure!(
-            synthesized(entry) || defs.get(entry).is_some_and(|&r| defined(r)),
+            synthesized(entry) || defs.get(&entry_name(entry)).is_some_and(|&r| defined(r)),
             "entry symbol not defined (pass --no-entry to suppress): {entry}"
         );
     }
+    // wasm-ld exports the entry it found before wrapping: the wrapped
+    // definition under its own name. It keeps the wrapper, which the name
+    // now finds, too, and an --export of the name exports the wrapper.
+    let mut wrapped_entry = None;
+    let mut entry_exported = false;
+    if let Some(entry) = opts
+        .entry
+        .as_deref()
+        .filter(|entry| opts.wrap.contains(*entry))
+        && roots.iter().any(|n| n == entry)
+        && let Some(&r) = defs.get(entry_name(entry).as_str())
+    {
+        exports.insert(entry.to_owned(), r);
+        entry_exported = true;
+        wrapped_entry = defs.get(entry).copied().filter(|&r| defined(r));
+    }
     for name in roots {
-        if synthesized(&name) {
+        if synthesized(&name)
+            || entry_exported
+                && opts.entry.as_deref() == Some(name.as_str())
+                && opts.wrap.contains(&name)
+                && !opts.exports.contains(&name)
+        {
             continue;
         }
         let Some(&r) = defs.get(name.as_str()).filter(|&&r| defined(r)) else {
-            let entry = opts.entry.as_deref() == Some(name.as_str());
+            let entry = opts.entry.as_deref() == Some(name.as_str()) && !entry_exported;
             // wasm-ld 18 defines a weak undefined function in a final non-PIC
             // link as a hidden stub, which --export finds but cannot export.
             let mut references = objects
@@ -384,7 +413,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     }
     // As in wasm-ld, -u only extracts archive members: it does not keep the
     // symbol alive for garbage collection.
-    let mut queue: Vec<Ref> = exports.values().copied().collect();
+    let mut queue: Vec<Ref> = exports.values().copied().chain(wrapped_entry).collect();
     let dtors = defs.get("__wasm_call_dtors").copied();
     if let Some(r) = dtors {
         ensure!(
