@@ -1,0 +1,30 @@
+A retained value can outlive the particular borrow of the storage that
+created it. Safe allocation cannot retain a stack borrow until owner teardown.
+
+```compile_fail,E0597
+use bald_input_storage::LinkStorage;
+struct ReadsOnDrop<'a>(&'a String);
+impl Drop for ReadsOnDrop<'_> {
+    fn drop(&mut self) { assert!(!self.0.is_empty()); }
+}
+let storage = LinkStorage::new();
+{
+    let text = String::from("temporary");
+    storage.with_arena(|arena| { arena.boxed(ReadsOnDrop(&text)); });
+}
+drop(storage); // must not dereference the expired stack borrow
+```
+
+```compile_fail,E0597
+use bald_input_storage::LinkStorage;
+struct ReadsOnDrop<'a>(&'a String);
+impl Drop for ReadsOnDrop<'_> {
+    fn drop(&mut self) { assert!(!self.0.is_empty()); }
+}
+let storage = LinkStorage::new();
+{
+    let text = String::from("temporary");
+    storage.retain(ReadsOnDrop(&text));
+}
+drop(storage);
+```

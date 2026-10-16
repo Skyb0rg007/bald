@@ -873,7 +873,10 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                     None,
                 ),
             };
-            FinishedTable::Lazy(storage.retain(LazyFrags::new(scan.0.len(), first, finish)))
+            // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+            FinishedTable::Lazy(unsafe {
+                storage.retain_borrowed(LazyFrags::new(scan.0.len(), first, finish))
+            })
         })
         .collect();
 

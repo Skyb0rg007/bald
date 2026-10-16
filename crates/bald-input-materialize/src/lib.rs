@@ -65,8 +65,9 @@ fn materialize_one<'link>(
                 }
                 // A declined fat LTO member still links via its machine code.
                 let scan = scan_elf_member(storage, name, data)?;
-                Ok(LoadedFile::Lazy(storage.with_arena(|arena| {
-                    arena.boxed(MemberUnit {
+                // SAFETY: metadata teardown does not read borrowed input.
+                Ok(LoadedFile::Lazy(storage.with_arena(|arena| unsafe {
+                    arena.boxed_borrowed(MemberUnit {
                         name,
                         archive_name_len: u.archive_name_len,
                         rank: u.rank,

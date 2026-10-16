@@ -514,7 +514,9 @@ fn parse_compressed_sections<'link>(
             decompressed.insert(i as u32, (bytes, align));
         }
     }
-    Ok((!decompressed.is_empty()).then(|| storage.with_arena(|arena| &*arena.boxed(decompressed))))
+    // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+    Ok((!decompressed.is_empty())
+        .then(|| storage.with_arena(|arena| &*unsafe { arena.boxed_borrowed(decompressed) })))
 }
 
 fn lookup_cache<'link>(
@@ -523,13 +525,9 @@ fn lookup_cache<'link>(
     symbols: SymbolTables<'link>,
     cache_key: Option<Key<'link>>,
 ) -> CacheLookup<'link> {
-    // Warm-relink cache: after the file passes every validator (size,
-    // mtime_ns, table shapes, and a content probe over the whole
-    // symtab), the previous link's hash tables — per-global name
-    // hashes AND COMDAT signature hashes — are served straight from
-    // the cache mmap, skipping every c_str_hash2 scan below. Both
-    // paths record their tables so the teardown child can refresh the
-    // cache off the critical path.
+    // After size, time, shape and content validation, cached global-name
+    // and COMDAT hashes skip the c_str_hash2 scans. Both paths record their
+    // tables for cache refresh by the teardown child.
     let mut tables = None;
     let mut probe = 0u64;
     if let Some(key) = cache_key
@@ -719,7 +717,8 @@ fn parse_comdat_tables<'link>(
     Ok(ComdatTables {
         groups: &out[..n],
         order: &*order,
-        offsets: storage.with_arena(|arena| &*arena.boxed(offsets)),
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        offsets: storage.with_arena(|arena| &*unsafe { arena.boxed_borrowed(offsets) }),
         signatures: &sig_out[..n.min(sig_out.len())],
     })
 }
@@ -858,8 +857,9 @@ fn object_parse_impl<'link>(
         None
     };
 
-    Ok(ObjectParse::Object(storage.with_arena(|arena| {
-        arena.boxed(ObjectFile {
+    // SAFETY: metadata teardown does not read borrowed input.
+    Ok(ObjectParse::Object(storage.with_arena(|arena| unsafe {
+        arena.boxed_borrowed(ObjectFile {
             name,
             cache_record,
             data: headers.data,

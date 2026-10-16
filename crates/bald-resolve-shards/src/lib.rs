@@ -142,7 +142,11 @@ pub fn resolve_phase1<'link>(
                     // SAFETY: the per-shard counts partition `0..n`, and the
                     // second metadata walk advances one matching cursor per row.
                     let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
-                    return ((sorted, &*arena.boxed(offsets)), Vec::new());
+                    // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+                    return (
+                        (sorted, &*unsafe { arena.boxed_borrowed(offsets) }),
+                        Vec::new(),
+                    );
                 }
                 // --wrap is the only case whose final route differs from the
                 // parse-time metadata. Record just those exceptional rows while
@@ -214,7 +218,11 @@ pub fn resolve_phase1<'link>(
                 // SAFETY: the per-shard counts partition `0..n`, and every
                 // metadata row advances exactly one matching cursor.
                 let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
-                ((sorted, &*arena.boxed(offsets)), wrapped)
+                // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+                (
+                    (sorted, &*unsafe { arena.boxed_borrowed(offsets) }),
+                    wrapped,
+                )
             })
         })
         .collect::<Vec<_>>();

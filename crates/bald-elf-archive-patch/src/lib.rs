@@ -281,10 +281,13 @@ pub fn record_members<'a>(
             dynsym_slots: Vec::new(),
         };
         let id = bald_input_cache_state::push_record(cache, record);
-        *file = storage.retain(bald_input_types::ObjectFile {
-            cache_record: id,
-            ..(**file).clone()
-        });
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        *file = unsafe {
+            storage.retain_borrowed(bald_input_types::ObjectFile {
+                cache_record: id,
+                ..(**file).clone()
+            })
+        };
     }
 }
 

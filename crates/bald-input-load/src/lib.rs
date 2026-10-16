@@ -597,10 +597,12 @@ fn transcode_staged<'link>(
         job.apply(buf, len);
         return (buf, hash);
     }
-    match arena.grow_last(buf, len + job.room()) {
+    // SAFETY: buf is the complete latest allocation; the decoder has no
+    // surviving borrows into it and writes only the returned used prefix.
+    match unsafe { arena.grow_last(buf, len + job.room()) } {
         Ok(buf) => {
             let used = job.apply(buf, len);
-            (arena.shrink_last(buf, used, used), hash)
+            (unsafe { arena.shrink_last(buf, used, used) }, hash)
         }
         Err(buf) => (buf, None),
     }
@@ -694,7 +696,8 @@ fn mmap_opened_hinted<'link>(
                     "input changed size while being read",
                 ));
             }
-            let buf = arena.shrink_last(buf, n, n);
+            // SAFETY: a complete latest allocation, with only its n-byte read written.
+            let buf = unsafe { arena.shrink_last(buf, n, n) };
             Ok(Some(transcode_staged(context, arena, buf)))
         }),
         Some(_) => Ok(None),
@@ -711,7 +714,8 @@ fn mmap_opened_hinted<'link>(
             let buf = arena.alloc(probe + 1);
             let n = read_full(file, buf)?;
             if n <= probe {
-                let buf = arena.shrink_last(buf, n, n);
+                // SAFETY: a complete latest allocation; read_full wrote only n bytes.
+                let buf = unsafe { arena.shrink_last(buf, n, n) };
                 return Ok(Some(transcode_staged(context, arena, buf)));
             }
             Ok(None)

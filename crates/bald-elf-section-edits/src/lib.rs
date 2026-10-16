@@ -253,7 +253,9 @@ pub fn zero_to_bss<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'lin
                 sections[index].sh_type = SHT_NOBITS;
             }
             let sections: &'link [Shdr] = storage.retain(sections).as_slice();
-            let edited: FileRef<'link> = storage.retain(ObjectFile { sections, ..**obj });
+            // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+            let edited: FileRef<'link> =
+                unsafe { storage.retain_borrowed(ObjectFile { sections, ..**obj }) };
             Ok(Some(edited))
         })
         .collect::<Vec<Result<_>>>();

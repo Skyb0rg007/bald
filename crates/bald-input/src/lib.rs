@@ -366,8 +366,9 @@ fn lto_unit<'link>(
     lazy: bool,
     (archive_name_len, rank): (u32, u32),
 ) -> RawInput<'link> {
-    RawInput::Lto(storage.with_arena(|arena| {
-        arena.boxed(LtoUnit {
+    // SAFETY: metadata teardown does not read borrowed input.
+    RawInput::Lto(storage.with_arena(|arena| unsafe {
+        arena.boxed_borrowed(LtoUnit {
             name,
             archive_name_len,
             rank,
@@ -391,8 +392,9 @@ fn lazy_unit<'link>(
         let origin = (archive_name_len, rank);
         return Ok(lto_unit(storage, name, data, scan, true, origin));
     }
-    Ok(RawInput::Member(storage.with_arena(|arena| {
-        arena.boxed(MemberUnit {
+    // SAFETY: metadata teardown does not read borrowed input.
+    Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
+        arena.boxed_borrowed(MemberUnit {
             name,
             archive_name_len,
             rank,
@@ -707,8 +709,9 @@ fn expand_archive<'link>(
             // warns), and none can define a symbol, so it never extracts.
             let foreign = !member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data);
             if foreign || (rlib && member.name.ends_with("(lib.rmeta)")) {
-                return Ok(RawInput::Member(storage.with_arena(|arena| {
-                    arena.boxed(MemberUnit {
+                // SAFETY: metadata teardown does not read borrowed input.
+                return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
+                    arena.boxed_borrowed(MemberUnit {
                         name: member.name,
                         archive_name_len,
                         rank,

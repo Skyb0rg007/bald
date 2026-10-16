@@ -653,3 +653,76 @@ fn tls_type_mismatches_are_refused() {
         }
     }
 }
+
+/// A TLS rewrite consumes the resolver's relocation as well as its bytes.
+/// Matching opcodes alone must never let it discard an unrelated call.
+#[test]
+fn tls_rewrites_validate_the_paired_resolver_relocation() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    for (model, sequence) in [
+        (
+            "gd",
+            ".byte 0x66\nleaq x@tlsgd(%rip), %rdi\n.byte 0x66,0x66,0x48\ncall wrong\n",
+        ),
+        ("ld", "leaq x@tlsld(%rip), %rdi\ncall wrong\n"),
+        (
+            "gd_indirect",
+            ".byte 0x66\nleaq x@tlsgd(%rip), %rdi\n.byte 0x66,0x48\ncall *wrong@GOTPCREL(%rip)\n",
+        ),
+        (
+            "ld_indirect",
+            "leaq x@tlsld(%rip), %rdi\ncall *wrong@GOTPCREL(%rip)\n",
+        ),
+        (
+            "large",
+            "leaq x@tlsgd(%rip), %rdi\nmovabs $wrong@PLTOFF, %rax\nadd %rbx, %rax\ncall *%rax\n",
+        ),
+        (
+            "ld_large",
+            "leaq x@tlsld(%rip), %rdi\nmovabs $wrong@PLTOFF, %rax\nadd %rbx, %rax\ncall *%rax\n",
+        ),
+    ] {
+        let object = t.obj(
+            &format!("{model}.s"),
+            &format!(
+                ".section .tdata,\"awT\",@progbits\n.globl x\n.type x,@tls_object\nx: .quad 7\n\
+                      .text\n.globl _start\n_start:\n{sequence}ret\n.globl wrong\nwrong: ret\n"
+            ),
+            &[],
+        );
+        let out = Command::new(bald_executable())
+            .args(["--no-fork", "-static", "-o"])
+            .arg(t.path("out"))
+            .arg(&object)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{model}: {stderr}");
+        assert!(
+            stderr.contains("TLS") && stderr.contains("resolver relocation"),
+            "{model}: {stderr}"
+        );
+        // The corresponding resolver call must still relax without a
+        // __tls_get_addr definition, including indirect and large forms.
+        let valid = t.obj(
+            &format!("{model}_valid.s"),
+            &format!(
+                ".section .tdata,\"awT\",@progbits\n.globl x\n.type x,@tls_object\nx: .quad 7\n\
+                      .text\n.globl _start\n_start:\n{}ret\n",
+                sequence.replace("wrong", "__tls_get_addr")
+            ),
+            &[],
+        );
+        output_ok(
+            Command::new(bald_executable())
+                .args(["--no-fork", "-static", "-o"])
+                .arg(t.path("valid"))
+                .arg(valid),
+            &format!("{model} valid resolver"),
+        );
+    }
+}

@@ -541,18 +541,21 @@ pub fn pack_file<'link>(
     let naming = OrphanNaming::of(keep_text_prefix, script);
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
-        let fb = arena.boxed(FileBin {
-            classes: &[],
-            active_secs: Some(active),
-            chunks: Chunks::new(),
-            stack_exec,
-            merge_secs: &[],
-            special_secs: &[],
-            priority_secs,
-            link_order_secs,
-            warning_secs,
-            has_eh_frame: false,
-        });
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        let fb = unsafe {
+            arena.boxed_borrowed(FileBin {
+                classes: &[],
+                active_secs: Some(active),
+                chunks: Chunks::new(),
+                stack_exec,
+                merge_secs: &[],
+                special_secs: &[],
+                priority_secs,
+                link_order_secs,
+                warning_secs,
+                has_eh_frame: false,
+            })
+        };
         let merge_buf = arena.slice_zeroed::<SectionId>(obj.sections.len());
         let special_buf = arena.slice_zeroed::<SectionId>(obj.sections.len());
         (classes, fb, merge_buf, special_buf)
@@ -722,21 +725,21 @@ fn classify_file_impl<'link, const COMMON: bool>(
     let naming = OrphanNaming::of(keep_text_prefix, script);
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
-        // Built in the arena from the start: the inline chunk array makes a
-        // FileBin ~500 bytes, too big to move around per file. `classes`
-        // stays a local slice during the loop and is attached at the end.
-        let fb = arena.boxed(FileBin {
-            classes: &[],
-            active_secs: None,
-            chunks: Chunks::new(),
-            stack_exec: false,
-            merge_secs: &[],
-            special_secs: &[],
-            priority_secs: &[],
-            link_order_secs: &[],
-            warning_secs: &[],
-            has_eh_frame: false,
-        });
+        // SAFETY: build FileBin in place; its destructor never reads borrowed input.
+        let fb = unsafe {
+            arena.boxed_borrowed(FileBin {
+                classes: &[],
+                active_secs: None,
+                chunks: Chunks::new(),
+                stack_exec: false,
+                merge_secs: &[],
+                special_secs: &[],
+                priority_secs: &[],
+                link_order_secs: &[],
+                warning_secs: &[],
+                has_eh_frame: false,
+            })
+        };
         let merge_buf = arena.slice_zeroed::<SectionId>(obj.sections.len());
         let special_buf = arena.slice_zeroed::<SectionId>(obj.sections.len());
         (classes, fb, merge_buf, special_buf)
