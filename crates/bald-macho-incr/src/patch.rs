@@ -22,7 +22,7 @@ pub struct PatchRequest<'a, 'link, 'cache> {
     pub transaction: &'a OutputTransaction,
     pub split: Split,
     pub symbols: SymbolOptions<'a>,
-    pub dylibs: crate::imports::DylibSearch<'a>,
+    pub dylibs: bald_macho_incr_imports::DylibSearch<'a>,
     /// Names whose address the image's own tables hold: its entry point
     /// and `-init` function.
     pub held: &'a [&'a str],
@@ -192,7 +192,7 @@ pub fn patch(
                     ));
                 }
                 if !imports.is_empty() {
-                    new_imports.extend(crate::imports::resolve(
+                    new_imports.extend(bald_macho_incr_imports::resolve(
                         request.context,
                         &image,
                         &request.dylibs,
@@ -238,6 +238,9 @@ pub fn patch(
             "whether a full link selects {}, which nothing needs, is not known",
             candidate.object.name
         ));
+    }
+    if !new_imports.is_empty() {
+        crate::optional::imports(request, &image, &state, &mut mini)?;
     }
     // A full link drops an import nothing uses any more; a patch does not
     // unbind one.
@@ -285,7 +288,7 @@ pub fn patch(
     })?;
     phase("patch-place");
     let mut relocated = bald_macho_incr_tables::relocate::relocate(&mini, &image)?;
-    let (writes, fixups) = crate::imports::contents(&slots, &image)?;
+    let (writes, fixups) = bald_macho_incr_imports::contents(&slots, &image)?;
     relocated.writes.extend(writes);
     relocated.fixups.extend(fixups);
     relocated.fixups.sort_unstable_by_key(|&(at, _)| at);
@@ -410,6 +413,7 @@ pub fn patch(
         exports.as_deref().unwrap_or(&trie),
         &trie,
     )?;
+    crate::optional::rewrite(request, &image, &state, &mini, &uses, &mut overlay)?;
     phase("patch-tables");
     let tail = bald_macho_incr_linkedit::linkedit::rebuild(
         &file,

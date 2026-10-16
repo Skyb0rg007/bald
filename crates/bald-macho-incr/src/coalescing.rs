@@ -75,7 +75,8 @@ pub(crate) fn check(
         }
     }
     if !dylib_like && !weak.is_empty() {
-        let dependencies = crate::imports::weak_exports(request.context, image, &request.dylibs)?;
+        let dependencies =
+            bald_macho_incr_imports::weak_exports(request.context, image, &request.dylibs)?;
         weak.retain(|name| dependencies.contains(name));
     }
     if weak.is_empty() {

@@ -430,3 +430,7 @@ path = "tests/pe/directory_merge.rs"
 [[test]]
 name = "ppc64bev2"
 path = "tests/ppc64bev2.rs"
+
+[[test]]
+name = "macho_import_relink"
+path = "tests/macho/import_relink.rs"

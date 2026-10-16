@@ -1,0 +1,18 @@
+[package]
+name = "bald-macho-incr-imports"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-load = { path = "../bald-input-load" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-driver-dylibs = { path = "../bald-macho-driver-dylibs" }
+bald-macho-dylib = { path = "../bald-macho-dylib" }
+bald-macho-incr-image = { path = "../bald-macho-incr-image" }
+bald-macho-incr-slots = { path = "../bald-macho-incr-slots" }
+bald-macho-incr-tables = { path = "../bald-macho-incr-tables" }
+bald-macho-types = { path = "../bald-macho-types" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

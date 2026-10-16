@@ -2,6 +2,6 @@
 //! objects (docs/macho-incremental.md).
 
 mod coalescing;
-pub mod imports;
+mod optional;
 pub mod patch;
 pub mod pull;

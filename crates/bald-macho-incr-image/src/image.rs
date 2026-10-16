@@ -106,6 +106,27 @@ fn name16(bytes: &[u8], at: usize) -> Option<String> {
 }
 
 impl OutputImage {
+    /// Each validated dylib load's ordinal, command offset, and command kind.
+    pub fn dylib_commands(&self) -> impl Iterator<Item = (i64, usize, u32)> + '_ {
+        let (mut at, mut ordinal) = (32, 0);
+        std::iter::from_fn(move || {
+            while at + 8 <= self.head.len() {
+                let offset = at;
+                let command = read_u32_le(&self.head, at)?;
+                let size = read_u32_le(&self.head, at + 4)? as usize;
+                if size < 8 {
+                    return None;
+                }
+                at = at.checked_add(size)?;
+                if DYLIB_LOADS.contains(&command) {
+                    ordinal += 1;
+                    return Some((ordinal, offset, command));
+                }
+            }
+            None
+        })
+    }
+
     /// The image's commands, if it is a 64-bit, chained-fixup, signed image
     /// with a symbol table: what an incremental bald link writes.
     pub fn read(file: &File) -> Option<Self> {

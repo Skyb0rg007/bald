@@ -186,6 +186,7 @@ pub fn dylib_uses<'p>(
                 ));
             }
             DylibUse {
+                optional: false,
                 weak,
                 reexport: reexported.contains(&path),
                 needed: needed.contains(&path),

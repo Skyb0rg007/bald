@@ -1,6 +1,6 @@
 //! Find the dylib a new import comes from, as the full link would: the
-//! first loaded dylib exporting it as its own, else the first re-exporting
-//! it, by the image's own load commands. One from a public library that is
+//! first strong provider, preferring direct exports over re-exports,
+//! or the first weak provider if none is strong. One from a public library that is
 //! re-exported but not loaded needs a full link, which loads it.
 
 use bald_input_load::InputContext;
@@ -11,7 +11,12 @@ use std::path::PathBuf;
 
 /// A dylib's own exports, those of the public libraries it re-exports
 /// (which a full link links directly), and those of the others.
-type Exports = (FxHashSet<Vec<u8>>, FxHashSet<Vec<u8>>, FxHashSet<Vec<u8>>);
+struct Exports {
+    own: FxHashSet<Vec<u8>>,
+    public: FxHashSet<Vec<u8>>,
+    reexported: FxHashSet<Vec<u8>>,
+    weak: FxHashSet<Vec<u8>>,
+}
 
 /// New bytes by file offset, and fixups by address.
 type Contents = (Vec<(u64, Vec<u8>)>, Vec<(u64, Fixup)>);
@@ -37,11 +42,15 @@ fn parse(
     context: &InputContext<'_>,
     search: &DylibSearch<'_>,
     install: &str,
+    needed: Option<&FxHashSet<&[u8]>>,
 ) -> Option<bald_macho_dylib::MachoDylib> {
     let path = locate(search, install)?;
     let data = bald_input_load::mmap_input(context, &path).ok()?;
     if bald_macho_dylib::is_tbd(data) {
-        bald_macho_dylib::parse_tbd_bytes(&path, data, Some("arm64"), &|_| true).ok()
+        bald_macho_dylib::parse_tbd_bytes(&path, data, Some("arm64"), &|name| {
+            needed.is_none_or(|names| names.contains(name))
+        })
+        .ok()
     } else {
         bald_macho_dylib::parse_dylib_bytes(
             &path.display().to_string(),
@@ -53,8 +62,14 @@ fn parse(
 }
 
 /// A dylib's exports: its own, and those of the libraries it re-exports.
-fn exports(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) -> Option<Exports> {
-    let dylib = parse(context, search, install)?;
+fn exports(
+    context: &InputContext<'_>,
+    search: &DylibSearch<'_>,
+    install: &str,
+    needed: &FxHashSet<&[u8]>,
+) -> Option<Exports> {
+    let dylib = parse(context, search, install, Some(needed))?;
+    let mut public_weak = Vec::new();
     let own_count = dylib.own_exports.min(dylib.exports.len());
     let mut public = FxHashSet::default();
     // An inlined public library the stub re-exports is its own dylib.
@@ -64,12 +79,25 @@ fn exports(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) 
             && !library.allowable_clients
             && bald_macho_driver_dylibs::is_public_location(&library.install_name)
         {
+            public_weak.push(library.weak_exports.clone());
             for index in library.exports.clone().filter(|&index| index < own_count) {
                 inlined[index] = true;
                 public.insert(dylib.exports[index].clone());
             }
         }
     }
+    // Splitting an inlined public library also splits its weak identities.
+    // A weak public copy must not weaken the parent's own strong export.
+    let mut weak: FxHashSet<Vec<u8>> = dylib
+        .weak_exports
+        .into_iter()
+        .enumerate()
+        .filter(|(index, name)| {
+            needed.contains(name.as_slice())
+                && !public_weak.iter().any(|range| range.contains(index))
+        })
+        .map(|(_, name)| name)
+        .collect();
     let own: FxHashSet<Vec<u8>> = (dylib.exports[..own_count].iter().zip(&inlined))
         .filter(|(_, inlined)| !**inlined)
         .map(|(name, _)| name.clone())
@@ -84,7 +112,7 @@ fn exports(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) 
         if seen.len() >= 64 || !seen.insert(name.clone()) {
             continue;
         }
-        if let Some(nested) = parse(context, search, &name) {
+        if let Some(nested) = parse(context, search, &name, Some(needed)) {
             let public_here = under_public
                 || (bald_macho_driver_dylibs::is_public_location(&name)
                     && nested.install_name == name);
@@ -94,6 +122,9 @@ fn exports(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) 
                 &mut reexported
             };
             into.extend(nested.exports);
+            if !public_here {
+                weak.extend(nested.weak_exports);
+            }
             queue.extend(
                 nested
                     .reexported
@@ -102,11 +133,16 @@ fn exports(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) 
             );
         }
     }
-    Some((own, public, reexported))
+    Some(Exports {
+        own,
+        public,
+        reexported,
+        weak,
+    })
 }
 
 /// Weak identities in loaded dylibs and their re-exports, as a full link sees them.
-pub(crate) fn weak_exports(
+pub fn weak_exports(
     context: &InputContext<'_>,
     image: &OutputImage,
     search: &DylibSearch<'_>,
@@ -121,8 +157,8 @@ pub(crate) fn weak_exports(
         if seen.len() > 64 {
             return Err("too many re-exported dylibs to check weak references".into());
         }
-        let dylib =
-            parse(context, search, &install).ok_or_else(|| format!("{install} cannot be read"))?;
+        let dylib = parse(context, search, &install, None)
+            .ok_or_else(|| format!("{install} cannot be read"))?;
         weak.extend(dylib.weak_exports);
         queue.extend(dylib.reexported);
     }
@@ -130,36 +166,73 @@ pub(crate) fn weak_exports(
 }
 
 /// Each of `names` with the ordinal of the dylib it binds to.
+pub fn providers(
+    context: &InputContext<'_>,
+    image: &OutputImage,
+    search: &DylibSearch<'_>,
+    names: &[String],
+) -> Result<FxHashMap<String, i64>, String> {
+    let needed = names.iter().map(|name| name.as_bytes()).collect();
+    let libraries: Vec<Exports> = (image.dylibs.iter())
+        .map(|install| {
+            exports(context, search, install, &needed)
+                .ok_or_else(|| format!("{install} cannot be read"))
+        })
+        .collect::<Result<_, String>>()?;
+    let mut found = FxHashMap::default();
+    for name in names {
+        let bytes = name.as_bytes();
+        let mut chosen = None;
+        let mut weak_choice = false;
+        // Use the full link's two passes: every direct export, then every
+        // private re-export. A later strong definition replaces a weak one.
+        for reexported in [false, true] {
+            for (index, library) in libraries.iter().enumerate() {
+                let exports = if reexported {
+                    &library.reexported
+                } else {
+                    &library.own
+                };
+                if exports.contains(bytes) && (chosen.is_none() || weak_choice) {
+                    let weak = library.weak.contains(bytes);
+                    if chosen.is_none() || !weak {
+                        chosen = Some(index);
+                        weak_choice = weak;
+                    }
+                }
+            }
+            // A public re-export needs its own load command. It can also
+            // replace a weak direct provider, so let the full link decide.
+            if !reexported
+                && (chosen.is_none() || weak_choice)
+                && libraries
+                    .iter()
+                    .any(|library| library.public.contains(bytes))
+            {
+                return Err(format!(
+                    "{name} needs a public re-export's own load command"
+                ));
+            }
+        }
+        let ordinal = chosen.ok_or_else(|| format!("no linked dylib exports {name}"))?;
+        found.insert(name.clone(), ordinal as i64 + 1);
+    }
+    Ok(found)
+}
+
+/// Each new import's dyld ordinal, respecting the image's namespace.
 pub fn resolve(
     context: &InputContext<'_>,
     image: &OutputImage,
     search: &DylibSearch<'_>,
     names: &[String],
 ) -> Result<FxHashMap<String, i64>, String> {
-    let libraries: Vec<Exports> = (image.dylibs.iter())
-        .map(|install| {
-            exports(context, search, install).ok_or_else(|| format!("{install} cannot be read"))
-        })
-        .collect::<Result<_, String>>()?;
-    let mut found = FxHashMap::default();
-    for name in names {
-        let bytes = name.as_bytes();
-        let ordinal = libraries.iter().position(|(own, ..)| own.contains(bytes));
-        // A full link would load that library itself, for its own ordinal.
-        if ordinal.is_none()
-            && libraries
-                .iter()
-                .any(|(_, public, _)| public.contains(bytes))
-        {
-            return Err(format!(
-                "{name} comes from a public library a linked dylib re-exports, which a full \
-                 link loads directly"
-            ));
-        }
-        let ordinal = ordinal
-            .or_else(|| (libraries.iter()).position(|(.., reexported)| reexported.contains(bytes)))
-            .ok_or_else(|| format!("no linked dylib exports {name}"))?;
-        found.insert(name.clone(), ordinal as i64 + 1);
+    let mut found = providers(context, image, search, names)?;
+    let flags = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default());
+    if flags & 0x80 == 0 {
+        found.values_mut().for_each(|ordinal| {
+            *ordinal = i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP)
+        });
     }
     Ok(found)
 }

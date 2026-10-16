@@ -201,6 +201,7 @@ pub fn weaken_optional<'a>(
         }
     }
     for (dylib_use, (any, strong)) in uses.iter_mut().zip(imported) {
-        dylib_use.weak |= any && !strong;
+        dylib_use.optional = !dylib_use.weak && any && !strong;
+        dylib_use.weak |= dylib_use.optional;
     }
 }

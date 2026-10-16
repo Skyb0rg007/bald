@@ -205,6 +205,8 @@ pub fn entry_candidates(entry: &str) -> Vec<String> {
 pub struct DylibUse {
     /// `-weak_library`, `-weak-l`, `-weak_framework`: LC_LOAD_WEAK_DYLIB.
     pub weak: bool,
+    /// Made weak because every live import is optional, rather than by an option.
+    pub optional: bool,
     /// `-reexport_library`, `-reexport-l`, `-reexport_framework`:
     /// LC_REEXPORT_DYLIB, so clients see its exports as the output's.
     pub reexport: bool,

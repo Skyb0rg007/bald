@@ -201,6 +201,16 @@ pub fn link<'link>(
         &mut dylib_uses,
         &mut import_ordinal,
     );
+    let optional_dylibs = if opts.header.incremental {
+        dylib_uses
+            .iter()
+            .enumerate()
+            .filter(|(_, usage)| usage.optional && !usage.reexport && !usage.upward)
+            .map(|(index, _)| index as u32 + 1)
+            .collect()
+    } else {
+        Vec::new()
+    };
     if opts.flat_namespace {
         bald_macho_dylib_plan::flatten(&mut import_ordinal);
     }
@@ -457,6 +467,7 @@ pub fn link<'link>(
         },
     })?;
     let incremental = incremental.map(|(sections, imports)| IncrementalSource {
+        optional_dylibs,
         has_weak_dylib_exports,
         names: std::mem::take(&mut names),
         object_names: std::mem::take(&mut object_names),

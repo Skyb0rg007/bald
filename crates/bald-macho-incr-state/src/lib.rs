@@ -10,6 +10,9 @@
 
 /// The state of the image whose `LC_UUID` is `uuid`.
 pub struct IncrState {
+    /// Dylib ordinals made optional by their imports, rather than explicit
+    /// weak-library options: a patch can make these required again.
+    pub optional_dylibs: Vec<u32>,
     pub uuid: [u8; 16],
     /// How much of the string table holds names, before the zero padding
     /// a patch appends to; 0 when unknown.
@@ -105,7 +108,7 @@ pub struct AtomState {
     pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC11";
+const MAGIC: &[u8; 8] = b"BMOINC12";
 /// The XXH3-128 of everything before it ends the file.
 const CHECKSUM: usize = 16;
 const HEADER: usize = 8 + 16 + 24 + 16 * (TABLES + 1);
@@ -119,7 +122,7 @@ const REF: usize = 4;
 const DEF: usize = 4;
 const IMPORT_REF: usize = 8;
 const WEAK_COPY: usize = 4;
-const TABLES: usize = 10;
+const TABLES: usize = 11;
 /// A weak copy's entry: its global's index, with this bit if it is hidden.
 const HIDDEN_COPY: u32 = 1 << 31;
 
@@ -272,6 +275,11 @@ impl IncrState {
                 atoms.extend_from_slice(&flags.to_le_bytes());
             }
         }
+        let optional: Vec<u8> = self
+            .optional_dylibs
+            .iter()
+            .flat_map(|ordinal| ordinal.to_le_bytes())
+            .collect();
         let tables = [
             (&sections, self.sections.len()),
             (&globals, self.globals.len()),
@@ -283,6 +291,7 @@ impl IncrState {
             (&defs, defs.len() / DEF),
             (&import_refs, import_refs.len() / IMPORT_REF),
             (&weak_copies, weak_copies.len() / WEAK_COPY),
+            (&optional, self.optional_dylibs.len()),
         ];
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&self.uuid);
@@ -382,7 +391,7 @@ impl<'a> StateView<'a> {
         let uuid = bytes[8..24].try_into().ok()?;
         let mut tables = [(&bytes[..0], 0); TABLES];
         let widths = [
-            SECTION, GLOBAL, IMPORT, LOCAL_GOT, OBJECT, ATOM, REF, DEF, IMPORT_REF, WEAK_COPY,
+            SECTION, GLOBAL, IMPORT, LOCAL_GOT, OBJECT, ATOM, REF, DEF, IMPORT_REF, WEAK_COPY, 4,
         ];
         for (index, width) in widths.into_iter().enumerate() {
             let at = usize::try_from(u64_at(bytes, 48 + index * 16)).ok()?;
@@ -592,6 +601,11 @@ impl<'a> StateView<'a> {
         }
     }
 
+    /// Dylibs automatically made optional by the full link.
+    pub fn optional_dylibs(&self) -> impl Iterator<Item = u32> + '_ {
+        (0..self.tables[10].1).map(|index| u32_at(self.record(10, 4, index), 0))
+    }
+
     /// Every import, sorted by name.
     pub fn imports(&self) -> impl Iterator<Item = Import<'a>> + '_ {
         (0..self.tables[2].1).map(|index| self.import_at(index))
@@ -676,6 +690,7 @@ mod tests {
     #[test]
     fn states_round_trip_and_reject_truncation() {
         let mut state = IncrState {
+            optional_dylibs: vec![1, 3],
             uuid: [3; 16],
             strings_used: 0,
             object_bytes: 0,
@@ -724,6 +739,7 @@ mod tests {
         let bytes = state.encode();
         let view = StateView::parse(&bytes).unwrap();
         assert!(view.has_weak_dylib_exports);
+        assert_eq!(view.optional_dylibs().collect::<Vec<_>>(), [1, 3]);
         assert_eq!(view.uuid, [3; 16]);
         assert_eq!(view.section(0).sectname, "__text");
         assert_eq!(view.section(0).cursor, 0x100);

@@ -161,6 +161,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         })
         .collect();
     Some(IncrState {
+        optional_dylibs: link.optional_dylibs.clone(),
         has_weak_dylib_exports: link.has_weak_dylib_exports,
         uuid,
         strings_used: 0,

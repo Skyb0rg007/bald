@@ -4039,6 +4039,7 @@ dependencies = [
  "bald-macho-dylib",
  "bald-macho-finish-emit",
  "bald-macho-incr",
+ "bald-macho-incr-imports",
  "bald-macho-incr-linkedit",
  "bald-macho-incr-place",
  "bald-macho-input",
@@ -4409,12 +4410,11 @@ dependencies = [
  "bald-input-load",
  "bald-input-name",
  "bald-macho-core",
- "bald-macho-driver-dylibs",
- "bald-macho-dylib",
  "bald-macho-ids",
  "bald-macho-incr-changed",
  "bald-macho-incr-exports",
  "bald-macho-incr-image",
+ "bald-macho-incr-imports",
  "bald-macho-incr-linkedit",
  "bald-macho-incr-next",
  "bald-macho-incr-place",
@@ -4471,6 +4471,21 @@ dependencies = [
  "bald-macho-types",
  "libc",
  "rayon",
+]
+
+[[package]]
+name = "bald-macho-incr-imports"
+version = "0.1.0"
+dependencies = [
+ "bald-input-load",
+ "bald-macho-core",
+ "bald-macho-driver-dylibs",
+ "bald-macho-dylib",
+ "bald-macho-incr-image",
+ "bald-macho-incr-slots",
+ "bald-macho-incr-tables",
+ "bald-macho-types",
+ "rustc-hash",
 ]
 
 [[package]]

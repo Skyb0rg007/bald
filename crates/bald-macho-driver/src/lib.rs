@@ -242,7 +242,7 @@ fn link_inner(
                                 unexported: macho_args.unexported_symbols.as_deref(),
                                 aliases: &macho_args.aliases,
                             },
-                            dylibs: bald_macho_incr::imports::DylibSearch {
+                            dylibs: bald_macho_incr_imports::DylibSearch {
                                 syslibroot: &macho_args.syslibroot,
                                 overrides: &macho_args.dylib_files,
                             },

@@ -98,11 +98,12 @@ pub fn rechain(
             && !records.contains_key(name)
         {
             let offset = names_at + names.len();
-            if offset >= 1 << 23 || !(1..=0xff).contains(ordinal) {
+            if offset >= 1 << 23 || !(-15..=240).contains(ordinal) {
                 return Err("a new import cannot be recorded".into());
             }
             records.insert(name.clone(), (import_count + added.len()) as u32);
-            added.push(*ordinal as u32 | (u32::from(*weak) << 8) | ((offset as u32) << 9));
+            added
+                .push(u32::from(*ordinal as u8) | (u32::from(*weak) << 8) | ((offset as u32) << 9));
             names.extend_from_slice(name);
             names.push(0);
         }
@@ -147,9 +148,6 @@ pub fn rechain(
         let packed = match fixup {
             Fixup::Rebase { target } => pack(PreparedFixupKind::Rebase { target: *target }, 0)
                 .map_err(|_| "a rebase target is out of reach")?,
-            Fixup::Bind { weak: true, .. } => {
-                return Err("a changed object weakly imports a symbol".into());
-            }
             Fixup::Bind { name, addend, .. } => {
                 let record = *records.get(name).ok_or("an import has no record")?;
                 if !(0..=0xff).contains(addend) {

@@ -76,6 +76,8 @@ By name bytes, since name IDs are per link:
   definer";
 * import slots: stub, GOT, TLV, local-GOT and objc-stub addresses by name,
   import ordinals, weak imports, personalities;
+* dylib ordinals made optional automatically, distinguished from explicit
+  weak-library options, so new strong imports can require them;
 * per output section: address, file offset, size, reserve cursor and end;
 * per object: its atoms (key, address, slot, pinned), its runs in the
   symbol table's three bands (debug map, locals, externals), its function
@@ -89,7 +91,12 @@ By name bytes, since name IDs are per link:
 2. Parse and split the changed objects; resolve their names against the
    recorded globals and import slots. A name found in neither is looked
    up in the image's dylibs, as the full link orders them: the first that
-   exports it as its own, else the first that re-exports it. A name from
+   exports it as its own, else the first that re-exports it, with any strong
+   provider preferred over a weak one. Flat-namespace imports keep their
+   dynamic-lookup ordinal. Strong declarations in any changed object win
+   over weak declarations; explicit weak-library options still weaken
+   new imports. Automatically optional loads become required when a new
+   strong import needs them. A name from
    a public library a dylib re-exports, which the image does not load,
    falls back: a full link gives that library a load command. A call or
    GOT load to an import without the entry it needs takes one from the
