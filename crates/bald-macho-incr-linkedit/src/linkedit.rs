@@ -1,14 +1,9 @@
-//! Rebuild the link-edit data. The string table leads it in an incremental
-//! image and is only appended to, into zero padding it keeps; the export
-//! trie, rewritten only when the changed objects' exports change, and the
-//! padded function starts follow it, then the symbol table with the changed
-//! objects' entries replaced, and the small tables. While the names, trie and
-//! starts fit their room, the trie and the symbol table keep their offsets, and the overlay writes only the
-//! pages that change.
+//! Rebuild incremental LINKEDIT in dyld's standard table order. The overlay
+//! writes and hashes only changed pages.
 
 use bald_macho_ids::{ObjectId, OutputSectionId};
 use bald_macho_incr_image::image::OutputImage;
-use bald_macho_incr_image::overlay::{Overlay, PAGE};
+use bald_macho_incr_image::overlay::Overlay;
 use bald_macho_incr_place::place::Mini;
 use bald_macho_incr_slots::NewSlots;
 use bald_macho_incr_state::StateView;
@@ -48,21 +43,6 @@ pub struct Tail {
     pub code_limit: u64,
     /// How much of the string table now holds names.
     pub strings_used: u64,
-}
-
-/// Put `piece` at file offset `at`, zeroing the gap from `cursor`, which
-/// then follows the piece.
-fn put(overlay: &mut Overlay<'_>, cursor: &mut u64, at: u64, piece: &[u8]) -> Result<u32, String> {
-    if at > *cursor {
-        overlay
-            .zero(*cursor, at - *cursor)
-            .ok_or("the link-edit data cannot be written")?;
-    }
-    overlay
-        .write(at, piece)
-        .ok_or("the link-edit data cannot be written")?;
-    *cursor = at + piece.len() as u64;
-    u32::try_from(at).map_err(|_| "the link-edit data outgrows 4 GiB".to_owned())
 }
 
 /// What a debug map spells an object as: `N_OSO` by its absolute path.
@@ -145,12 +125,6 @@ pub fn rebuild(
 ) -> Result<Tail, String> {
     let base = image.base();
     let symtab = image.symtab;
-    let linkedit = image
-        .segment("__LINKEDIT")
-        .ok_or("the image has no __LINKEDIT")?;
-    if u64::from(symtab.stroff) != linkedit.fileoff {
-        return Err("the image's string table does not lead its link-edit data".into());
-    }
     let string_end = u64::from(symtab.stroff) + u64::from(symtab.strsize);
     // The body is written: the link-edit data may be rewritten from here.
     overlay.set_limit(u64::MAX);
@@ -595,166 +569,32 @@ pub fn rebuild(
         None => Vec::new(),
     };
 
-    // Lay the tables out after the string table: the export trie, then the
-    // function starts, then the symbol table and the small tables. The
-    // string table and function starts keep zero padding for later patches.
-    // While the new names, trie and starts fit in their room, the trie and
-    // the symbol table stay where they are, and the overlay writes only the
-    // pages that differ.
-    let stroff = u64::from(symtab.stroff);
-    let names_end = stroff + u64::from(used) + appended.len() as u64;
-    let has_starts = image.function_starts.command != 0;
-    let starts_old = u64::from(image.function_starts.offset);
-    let symoff = u64::from(symtab.symoff);
-    // The trie keeps its place while it fits before what follows it.
-    let exports_home = string_end.next_multiple_of(8);
-    let exports_room = if has_starts { starts_old } else { symoff };
-    let after_exports = (exports_home + exports_len as u64).next_multiple_of(8);
-    let in_place = names_end <= string_end
-        && (exports_len_old == 0 || exports_old == exports_home)
-        && after_exports <= exports_room
-        && (!has_starts || symoff >= starts_old + function_starts.len() as u64);
-    let mut cursor = names_end;
-    overlay
-        .write(stroff + u64::from(used), &appended)
-        .ok_or("the string table cannot be written")?;
-    let (strsize, exports_at, starts_at, starts_size, symtab_at) = if in_place {
-        // Only the new names, a new trie and the starts are written before
-        // the table.
-        let exports_at = if exports_len == 0 { 0 } else { exports_home };
-        if let Some(trie) = new_exports {
-            cursor = exports_home;
-            put(overlay, &mut cursor, exports_home, trie)?;
-            overlay
-                .zero(cursor, exports_room - cursor)
-                .ok_or("the link-edit data cannot be written")?;
-        }
-        let (starts_at, starts_size) = if has_starts {
-            let starts_size = symoff - starts_old;
-            let mut starts = function_starts;
-            starts.resize(starts_size as usize, 0);
-            cursor = starts_old;
-            (put(overlay, &mut cursor, starts_old, &starts)?, starts_size)
-        } else {
-            cursor = exports_room;
-            (0, 0)
-        };
-        (
-            u64::from(symtab.strsize),
-            exports_at,
-            starts_at,
-            starts_size,
-            symoff,
-        )
-    } else {
-        let used_size = names_end - stroff;
-        let strsize = bald_macho_linkedit::incremental_strtab_size(used_size);
-        let exports = match new_exports {
-            Some(trie) => trie.to_vec(),
-            None => OutputImage::read_at(file, exports_old, exports_len)
-                .ok_or("the export trie cannot be read")?,
-        };
-        let exports_at = u64::from(put(overlay, &mut cursor, stroff + strsize, &exports)?);
-        let starts_size = if has_starts {
-            bald_macho_linkedit::incremental_starts_size(function_starts.len() as u64)
-        } else {
-            0
-        };
-        let mut starts = function_starts;
-        starts.resize(starts_size as usize, 0);
-        let starts_at = (exports_at + exports_len as u64).next_multiple_of(8);
-        let starts_at = put(overlay, &mut cursor, starts_at, &starts)?;
-        let symtab_at = (u64::from(starts_at) + starts_size).next_multiple_of(8);
-        (strsize, exports_at, starts_at, starts_size, symtab_at)
+    let mut strings = overlay
+        .read(u64::from(symtab.stroff), used as usize)
+        .ok_or("the string table cannot be read")?;
+    strings.extend_from_slice(&appended);
+    let exports = match new_exports {
+        Some(trie) => trie.to_vec(),
+        None => OutputImage::read_at(file, exports_old, exports_len)
+            .ok_or("the export trie cannot be read")?,
     };
-    // A symbol table that stays put changes from the first object whose
-    // entries changed: the pages before that are already in the file.
-    let skip = if symtab_at == symoff && cursor <= symtab_at {
-        let prefix = (table.iter().zip(&raw))
-            .position(|(new, old)| new != old)
-            .unwrap_or(table.len().min(raw.len())) as u64;
-        ((symtab_at + prefix) / PAGE * PAGE).saturating_sub(symtab_at)
-    } else {
-        0
-    };
-    if skip > 0 {
-        // Nothing lies between the starts and the table to zero.
-        cursor = symtab_at + skip;
-    }
-    put(
+    crate::rewrite::rebuild(
+        image,
         overlay,
-        &mut cursor,
-        symtab_at + skip,
-        &table[skip as usize..],
-    )?;
-    let symtab_at = u32::try_from(symtab_at).map_err(|_| "the symbol table lies past 4 GiB")?;
-    let next = |overlay: &mut Overlay<'_>, cursor: &mut u64, piece: &[u8]| {
-        let at = cursor.next_multiple_of(8);
-        put(overlay, cursor, at, piece)
-    };
-    let indirect_at = next(overlay, &mut cursor, &indirect)?;
-    let rebase_at = next(overlay, &mut cursor, rebase)?;
-    let bind_at = next(overlay, &mut cursor, bind)?;
-    let weak_bind_at = next(overlay, &mut cursor, &weak_bind)?;
-    let chained_at = next(overlay, &mut cursor, chained)?;
-    let dic_at = next(overlay, &mut cursor, &data_in_code)?;
-    let code_limit = cursor.next_multiple_of(16);
-    overlay
-        .zero(cursor, code_limit - cursor)
-        .ok_or("the link-edit data cannot be written")?;
-    let exports_at = exports_at as u32;
-    let function_starts_len = starts_size as usize;
-    // The commands that point into it.
-    let head = |overlay: &mut Overlay<'_>, at: usize, value: u32| -> Result<(), String> {
-        overlay
-            .write(at as u64, &value.to_le_bytes())
-            .ok_or_else(|| "a load command cannot be written".into())
-    };
-    if let Some(info) = image.dyld_info {
-        for (field, offset, size) in [
-            (8, rebase_at, rebase.len()),
-            (16, bind_at, bind.len()),
-            (24, weak_bind_at, weak_bind.len()),
-            (32, 0, 0),
-            (40, exports_at, exports_len),
-        ] {
-            head(
-                overlay,
-                info.command + field,
-                if size == 0 { 0 } else { offset },
-            )?;
-            head(overlay, info.command + field + 4, size as u32)?;
-        }
-    }
-    for (data, offset, size) in [
-        (image.chained, chained_at, chained.len()),
-        (image.exports, exports_at, exports_len),
-        (image.function_starts, starts_at, function_starts_len),
-        (image.data_in_code, dic_at, data_in_code.len()),
-    ] {
-        if data.command != 0 {
-            head(overlay, data.command + 8, offset)?;
-            head(overlay, data.command + 12, size as u32)?;
-        }
-    }
-    head(overlay, symtab.command + 8, symtab_at)?;
-    head(
-        overlay,
-        symtab.command + 12,
-        (locals.len() + defined.len() + undefined.len()) as u32,
-    )?;
-    head(overlay, symtab.command + 20, strsize as u32)?;
-    let dysymtab_at = dysymtab.command;
-    head(overlay, dysymtab_at + 12, new_nlocal)?;
-    head(overlay, dysymtab_at + 16, new_nlocal)?;
-    head(overlay, dysymtab_at + 20, new_ndef)?;
-    head(overlay, dysymtab_at + 24, new_undef)?;
-    head(overlay, dysymtab_at + 28, undefined.len() as u32)?;
-    head(overlay, dysymtab_at + 56, indirect_at)?;
-    Ok(Tail {
-        code_limit,
-        strings_used: names_end - stroff,
-    })
+        &bald_macho_linkedit::LinkeditPayload {
+            rebase,
+            bind,
+            weak_bind: &weak_bind,
+            chained,
+            export: &exports,
+            function_starts: &function_starts,
+            data_in_code: &data_in_code,
+            symtab: &table,
+            indirect: &indirect,
+            strtab: &strings,
+        },
+        [new_nlocal, new_ndef, undefined.len() as u32],
+    )
 }
 
 /// The image's export trie: its file offset and size.

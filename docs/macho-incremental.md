@@ -54,14 +54,13 @@ fresh room.
   or grow code, so every relink of such an image is a full link.
 * `__stubs` and `__got` always exist and keep a quarter of their entries
   (at least 64) free, named `INDIRECT_SYMBOL_LOCAL` in the indirect table.
-* LINKEDIT puts the string table first, padded with zeros (an eighth of
-  its size, at least 1 MiB), then the export trie, the function starts
-  (padded too), the symbol table and the small tables. A patch appends the
-  changed objects' names into the padding, so the trie and the symbol table
-  keep their offsets. It writes and re-hashes only the pages that change:
-  the symbol table from the first changed object's entries, and the small
-  tables after it. When the padding runs out, a patch lays the tables out
-  afresh, padded again.
+* LINKEDIT uses dyld's standard table order for both classic and chained
+  fixups: fixups, exports, function starts, data-in-code, symbols, indirect
+  symbols, strings, then the signature. Patches append new names to the
+  retained strings and rebuild the tables in that order. The overlay writes
+  and rehashes only changed pages. Growing tables can move the tables that
+  follow them; rebuilding and comparing LINKEDIT can cost more CPU than
+  the former padded, strings-first layout, which dyld rejects.
 * The fork child records the state a patch needs (below).
 * Incremental layouts have no branch islands. When the room would spread
   arm64 code past a branch's reach (an estimate past 120 MiB), or the
@@ -160,8 +159,9 @@ By name bytes, since name IDs are per link:
    names; the symbol table splices unchanged objects' runs with the
    changed objects' regenerated ones, and new imports join the end of the
    undefined symbols, where the new stub and GOT entries' indirect
-   entries name them; function starts, data in code, the indirect table
-   and chained-fixup page starts follow. The export trie is rebuilt when
+   entries name them. Fixups, exports, function starts, data-in-code,
+   symbols, indirect symbols and strings are laid out in dyld order. The
+   export trie is rebuilt when
    the changed objects' exports (their names, `-alias` names of them, and
    where they now are) differ from the entries it holds; a weak export that
    would vanish, or an image's first weak export, links in full. Classic

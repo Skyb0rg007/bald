@@ -2740,3 +2740,69 @@ fn incremental_classic_strong_overrides_refresh_weak_notifications() {
         assert_eq!(strong(&actual).len(), usize::from(index != 2), "{actual}");
     }
 }
+
+/// dyld requires ordered streams and strings after symbols on full
+/// links and patches, including a growing set of imports and exports.
+#[test]
+fn incremental_linkedit_tables_stay_ordered_after_relinks() {
+    let Some(p) = Project::new() else { return };
+    let dependency = p.t.path("ordered.tbd");
+    std::fs::write(&dependency, format!("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '{}'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ _a, _b ]\n...\n", dependency.display())).unwrap();
+    for (arch, target, chained) in [
+        ("arm64", "arm64-apple-macos11", false),
+        ("x86_64", "x86_64-apple-macos11", false),
+        ("arm64", "arm64-apple-macos13", true),
+        ("x86_64", "x86_64-apple-macos13", true),
+    ] {
+        let out = p.t.path(&format!("ordered-{arch}-{chained}.dylib"));
+        for (index, source) in [
+            "int a(void); int (*pointer)(void)=a; int call(void){return a();}",
+            "int a(void); int b(void); int (*pointer)(void)=a; int (*second)(void)=b; int call(void){return a()+b();}",
+            "int a(void); int b(void); int (*pointer)(void)=a; int (*second)(void)=b; int call(void){return a()+b()+1;}",
+        ].into_iter().enumerate() {
+            p.settle();
+            let object = p.t.cc_for(target, "ordered.c", source);
+            let version = if chained { "13" } else { "11" };
+            let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args(["--incremental", "--no-fork", "--stats", "-dylib", "-arch", arch,
+                    "-platform_version", "macos", version, version,
+                    if chained { "-fixup_chains" } else { "-no_fixup_chains" },
+                    "-undefined", "dynamic_lookup"])
+                .arg(&object).arg(&dependency).arg("-o").arg(&out)
+                .env("BALD_CACHE", p.t.path(&format!("ordered-cache-{arch}-{chained}")))
+                .output().unwrap();
+            assert_success(&result, "classic ordered relink");
+            let stats = String::from_utf8_lossy(&result.stderr);
+            if arch == "arm64" && index > 0 {
+                assert!(patched(&stats), "{stats}");
+            }
+            let data = std::fs::read(&out).unwrap();
+            let commands = load_commands(&data);
+            let mut previous_end = 0;
+            let streams: Vec<_> = if chained {
+                [0x8000_0034, 0x8000_0033].into_iter().map(|cmd| {
+                    let c = commands.iter().find(|c| c.cmd == cmd).unwrap();
+                    (le32(&data, c.offset + 8), le32(&data, c.offset + 12))
+                }).collect()
+            } else {
+                let c = commands.iter().find(|c| c.cmd == 0x8000_0022).unwrap();
+                [8, 16, 24, 32, 40].into_iter().map(|field| {
+                    (le32(&data, c.offset + field), le32(&data, c.offset + field + 4))
+                }).collect()
+            };
+            for (offset, size) in streams {
+                if size != 0 {
+                    assert!(offset >= previous_end, "dyld streams out of order: {arch}, chained={chained}, edit {index}: {offset} < {previous_end}");
+                    previous_end = offset + size;
+                }
+            }
+            let sym = load_commands(&data).into_iter().find(|c| c.cmd == 2).unwrap();
+            assert!(le32(&data, sym.offset + 8) >= previous_end, "symbols precede dyld streams");
+            let symbol_end = le32(&data, sym.offset + 8) + le32(&data, sym.offset + 12) * 16;
+            assert!(le32(&data, sym.offset + 16) >= symbol_end, "strings precede symbols");
+            let exports = exports_text(&out);
+            assert!(exports.contains("_call") && exports.contains("_pointer"), "{exports}");
+            assert_eq!(exports.contains("_second"), index > 0, "{exports}");
+        }
+    }
+}

@@ -15,8 +15,7 @@ pub struct LinkeditLayout {
     pub symtab: u32,
     pub indirect: u32,
     pub strtab: u32,
-    /// The string table's and function starts' sizes, with the zero padding
-    /// an incremental image keeps after them.
+    /// Encoded string-table and function-start sizes.
     pub strtab_size: u32,
     pub function_starts_size: u32,
     pub code_signature: u32,
@@ -39,35 +38,14 @@ pub struct LinkeditPayload<'a> {
     pub strtab: &'a [u8],
 }
 
-/// The size an incremental image gives a string table of `len` bytes:
-/// room for the names later patches append.
-pub fn incremental_strtab_size(len: u64) -> u64 {
-    (len + (len / 8).max(1 << 20)).next_multiple_of(8)
-}
-
-/// The size an incremental image gives `len` bytes of function starts.
-pub fn incremental_starts_size(len: u64) -> u64 {
-    if len == 0 {
-        0
-    } else {
-        (len + len / 8 + 4096).next_multiple_of(8)
-    }
-}
-
 impl LinkeditLayout {
-    /// Unless `signed`, the file ends with the string table, as Apple
-    /// `ld -no_adhoc_codesign` ends it, and the signature is empty. With
-    /// `strings_first`, for an incremental image, the string table leads,
-    /// padded so that a patch can append to it without moving it. The export
-    /// trie, which a patch keeps, and the padded function starts follow, so
-    /// that the symbol table after them keeps its offset too; the small
-    /// tables a patch rewrites end the data.
+    /// Standard dyld order: fixups, exports, function starts, data-in-code,
+    /// symbols, indirect symbols, strings and an optional signature.
     pub fn new(
         fileoff: u64,
         payload: &LinkeditPayload<'_>,
         output: &Path,
         signed: bool,
-        strings_first: bool,
     ) -> Result<Self> {
         let size = |bytes: &[u8], name: &str| -> Result<u32> {
             u32::try_from(bytes.len())
@@ -89,69 +67,11 @@ impl LinkeditLayout {
         };
         let start = u32::try_from(fileoff).context("Mach-O __LINKEDIT offset exceeds u32")?;
         let p = payload;
-        let mut strtab_size = size(p.strtab, "string-table")?;
-        let mut function_starts_size = size(p.function_starts, "function-starts")?;
+        let strtab_size = size(p.strtab, "string-table")?;
+        let function_starts_size = size(p.function_starts, "function-starts")?;
         // (rebase, bind, weak bind, chained, export, function starts, data in
         // code, symbol table, indirect, string table, end)
-        let offsets: [u32; 11] = if strings_first {
-            let padded = |len: u64| u32::try_from(len).context("Mach-O __LINKEDIT exceeds 4 GiB");
-            strtab_size = padded(incremental_strtab_size(u64::from(strtab_size)))?;
-            function_starts_size =
-                padded(incremental_starts_size(u64::from(function_starts_size)))?;
-            let export = after(start, strtab_size, true, "string-table")?;
-            let function_starts = after(export, size(p.export, "export")?, true, "export")?;
-            let symtab = after(
-                function_starts,
-                function_starts_size,
-                true,
-                "function-starts",
-            )?;
-            let indirect = after(
-                symtab,
-                size(p.symtab, "symbol-table")?,
-                true,
-                "symbol-table",
-            )?;
-            let rebase = after(
-                indirect,
-                size(p.indirect, "indirect-symbol")?,
-                true,
-                "indirect-symbol",
-            )?;
-            let bind = after(rebase, size(p.rebase, "rebase")?, true, "rebase")?;
-            let weak_bind = after(bind, size(p.bind, "bind")?, true, "bind")?;
-            let chained = after(
-                weak_bind,
-                size(p.weak_bind, "weak-bind")?,
-                true,
-                "weak-bind",
-            )?;
-            let data_in_code = after(
-                chained,
-                size(p.chained, "chained-fixup")?,
-                true,
-                "chained-fixup",
-            )?;
-            let end = after(
-                data_in_code,
-                size(p.data_in_code, "data-in-code")?,
-                false,
-                "data-in-code",
-            )?;
-            [
-                rebase,
-                bind,
-                weak_bind,
-                chained,
-                export,
-                function_starts,
-                data_in_code,
-                symtab,
-                indirect,
-                start,
-                end,
-            ]
-        } else {
+        let offsets: [u32; 11] = {
             let bind = after(start, size(p.rebase, "rebase")?, false, "rebase")?;
             let weak_bind = after(bind, size(p.bind, "bind")?, false, "bind")?;
             let chained = after(
@@ -600,7 +520,6 @@ mod tests {
             &payload(&[]),
             Path::new("a.out"),
             true,
-            false,
         )
         .err()
         .expect("oversized __LINKEDIT offset should fail");
@@ -611,7 +530,6 @@ mod tests {
             &payload(&[0]),
             Path::new("a.out"),
             true,
-            false,
         )
         .err()
         .expect("overflowing __LINKEDIT payload should fail");
@@ -624,8 +542,7 @@ mod tests {
     #[test]
     fn linkedit_writer_checks_the_output_range() {
         let data = [1, 2, 3, 4];
-        let layout =
-            LinkeditLayout::new(0, &payload(&data), Path::new("a.out"), true, false).unwrap();
+        let layout = LinkeditLayout::new(0, &payload(&data), Path::new("a.out"), true).unwrap();
         let error = layout.write(&mut [0; 2], &payload(&data)).unwrap_err();
         assert!(error.to_string().contains("exceeds the image"), "{error}");
     }
