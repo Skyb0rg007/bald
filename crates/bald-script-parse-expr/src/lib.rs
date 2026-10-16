@@ -124,15 +124,12 @@ impl<'a> ExprParser for Parser<'a> {
                 self.eat(";");
                 return Ok(SecCommand::Fill(Fill { bytes: Vec::new() }));
             }
-            // An a.out construct: it synthesizes the per-source-file local
-            // symbols that format needs. ELF objects carry STT_FILE symbols
-            // from the assembler already, and bald keeps them.
+            // An a.out construct: a symbol per input file, which GNU ld's
+            // ELF output leaves out of `.symtab` (the assembler's STT_FILE
+            // symbols say the same). Nothing to place.
             "CREATE_OBJECT_SYMBOLS" => {
-                return Err(
-                    "CREATE_OBJECT_SYMBOLS is an a.out construct with no ELF meaning \
-                     (the assembler's STT_FILE symbols are kept instead)"
-                        .into(),
-                );
+                self.eat(";");
+                return Ok(SecCommand::Fill(Fill { bytes: Vec::new() }));
             }
             _ => {}
         }

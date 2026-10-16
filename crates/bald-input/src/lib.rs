@@ -859,7 +859,7 @@ fn expand_input_script<'link>(
                 as_needed: as_needed || entry.as_needed,
                 copy_needed: input.copy_needed,
                 whole_archive,
-                binary: false,
+                binary: entry.binary,
                 lazy,
                 link_static,
                 rank: at,
@@ -895,6 +895,10 @@ fn expand_path<'link>(
     } = input;
     if depth > 8 {
         bail!("{path}: linker scripts nested too deeply");
+    }
+    // A script's entry under `TARGET(binary)`.
+    if input.binary {
+        return binary_input(context.input, path, rank);
     }
     // A command-line input (not a -l search, which GNU ld exempts) must not
     // be the output; a script's entries are checked by the name it gives

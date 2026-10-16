@@ -7,6 +7,8 @@ pub struct ScriptInput {
     pub as_needed: bool,
     /// Which of the script's `GROUP`s lists it (from one); zero for `INPUT`.
     pub group: u32,
+    /// Named under `TARGET(binary)`: a data file, as `-b binary` reads it.
+    pub binary: bool,
 }
 
 /// One `NOCROSSREFS` / `NOCROSSREFS_TO` command.

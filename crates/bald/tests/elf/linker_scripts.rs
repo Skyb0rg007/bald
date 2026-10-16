@@ -900,6 +900,38 @@ fn gnu_lds_default_scripts_for_every_output_kind_link_programs_that_run() {
     }
 }
 
+/// `TARGET(binary)` reads the files the script's INPUT and GROUP name after
+/// it as data, as `-b binary` does (an ELF name switches back), and
+/// `CREATE_OBJECT_SYMBOLS` places nothing, as in GNU ld's ELF output.
+#[test]
+fn target_binary_and_create_object_symbols() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("u.s", ".globl _start\n_start: ret\n", &[]);
+    std::fs::write(t.path("blob.bin"), b"payload!").unwrap();
+    let script = write_file(
+        &t,
+        "tb.ld",
+        &format!(
+            "TARGET(binary)\nINPUT({})\nTARGET(elf64-x86-64)\n\
+             SECTIONS {{ . = 0x400000; .text : {{ CREATE_OBJECT_SYMBOLS *(.text) }} \
+             .data : {{ *(.data) }} }}\n",
+            t.path("blob.bin").display()
+        ),
+    );
+    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let stem: String = (t.path("blob.bin").to_string_lossy().chars())
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let start = symbol_value(&exe, &format!("_binary_{stem}_start")).unwrap();
+    assert_eq!(
+        symbol_value(&exe, &format!("_binary_{stem}_end")),
+        Some(start + 8)
+    );
+}
+
 #[test]
 fn linker_script_errors_name_what_they_cannot_do() {
     let t = TestDir::new();
@@ -913,20 +945,13 @@ fn linker_script_errors_name_what_they_cannot_do() {
         ),
         ("OVERLAY 0x100 : { .a { *(.a) } }", "SECTIONS"),
         ("REGION_ALIAS(\"a\", \"b\")", "no memory region"),
-        (
-            "SECTIONS { .t : { CREATE_OBJECT_SYMBOLS } }",
-            "CREATE_OBJECT_SYMBOLS",
-        ),
         ("SECTIONS { .t : { *(.text) }", "unterminated"),
         ("MEMORY { r : ORIGIN = 0 }", "LENGTH"),
         (
             "MEMORY { r (rz) : ORIGIN = 0, LENGTH = 1K }",
             "unknown MEMORY attribute `z`",
         ),
-        (
-            "TARGET(binary) INPUT(payload.bin)",
-            "TARGET is not implemented",
-        ),
+        ("TARGET(srec) INPUT(payload.bin)", "TARGET(srec)"),
         ("SECTIONS { . = DATA_SEGMENT_ALIGN(1); }", "expected `,`"),
         ("frobnicate { }", "unknown script command"),
     ] {

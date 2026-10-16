@@ -850,7 +850,11 @@ their own sections below.
   allocated, as in ld: at a fixed address it keeps that address, and the
   next section without one continues where the location counter was.
 - `NOCROSSREFS` is enforced, including the one `OVERLAY` implies.
-- `OUTPUT_FORMAT` for another machine and `CREATE_OBJECT_SYMBOLS` are refused.
+- `OUTPUT_FORMAT` for another machine is refused. `CREATE_OBJECT_SYMBOLS`
+  places nothing, as GNU ld's ELF output shows. `TARGET(binary)` reads the
+  files the script's later `INPUT` and `GROUP` entries name as `-b binary`
+  does, until a `TARGET` naming an ELF format (or `default`); GNU ld also
+  applies it to the command line's later inputs, bald only to the script's.
 - GNU ld's default scripts for every output kind (`ld --verbose` with
   `-pie`, `-shared`, `-static`, `-z now`, ...) link programs that run on
   x86-64, i386, AArch64 and RISC-V. Under a `-z now` script's

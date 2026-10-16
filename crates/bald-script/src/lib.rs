@@ -622,11 +622,6 @@ mod tests {
     #[test]
     fn unsupported_constructs_say_so() {
         for (src, needle) in [
-            // An a.out construct with no ELF meaning.
-            (
-                "SECTIONS { .t : { CREATE_OBJECT_SYMBOLS } }",
-                "CREATE_OBJECT_SYMBOLS",
-            ),
             // Misplaced rather than unsupported, and the message says which.
             ("OVERLAY 0x10 : { .a { *(.a) } }", "SECTIONS"),
             // A :phdr with no PHDRS command to name.
@@ -636,10 +631,7 @@ mod tests {
                 "MEMORY { ram (rz) : ORIGIN = 0, LENGTH = 1K }",
                 "unknown MEMORY attribute `z`",
             ),
-            (
-                "TARGET(binary) INPUT(payload.bin)",
-                "TARGET is not implemented",
-            ),
+            ("TARGET(srec) INPUT(payload.bin)", "TARGET(srec)"),
             ("SECTIONS { .t : { *(.text) }", "unterminated"),
             ("frobnicate { }", "unknown script command"),
         ] {
@@ -889,16 +881,19 @@ mod tests {
                     path: "libc.a".into(),
                     as_needed: false,
                     group: 1,
+                    binary: false,
                 },
                 ScriptInput {
                     path: "libm.so".into(),
                     as_needed: true,
                     group: 1,
+                    binary: false,
                 },
                 ScriptInput {
                     path: "crt0.o".into(),
                     as_needed: false,
                     group: 0,
+                    binary: false,
                 },
             ]
         );

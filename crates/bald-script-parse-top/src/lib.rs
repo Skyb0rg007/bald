@@ -110,14 +110,20 @@ impl<'a> TopParser for Parser<'a> {
                 // another target is a semantic error, not information to
                 // discard.
                 "OUTPUT_ARCH" => parse_output_arch(self, acc)?,
-                // TARGET changes how subsequent script inputs are decoded.
-                // Bald cannot scope that policy to a script yet, so accepting
-                // it would silently read a different input language.
+                // How the files INPUT and GROUP name next are read, as `-b`
+                // says on the command line: `binary` wraps each in an
+                // object, an ELF name (or `default`) reads them as ELF again.
                 "TARGET" => {
-                    return Err(bald_error::Diagnostic::new(
-                        bald_error::ErrorKind::UnsupportedFeature,
-                        "TARGET is not implemented: it changes the input format of following linker-script files",
-                    ));
+                    self.expect("(")?;
+                    let name = self.word()?;
+                    self.expect(")")?;
+                    self.st.binary_inputs = match name.as_str() {
+                        "binary" => true,
+                        name if name.starts_with("elf") || name == "default" => false,
+                        other => {
+                            return Err(format!("TARGET({other}): unsupported input format").into());
+                        }
+                    };
                 }
                 "NOCROSSREFS" | "NOCROSSREFS_TO" => {
                     parse_no_cross_refs(self, acc, command == "NOCROSSREFS_TO")?
@@ -251,6 +257,7 @@ impl<'a> TopParser for Parser<'a> {
                 path: w,
                 as_needed,
                 group: 0,
+                binary: self.st.binary_inputs,
             });
         }
     }

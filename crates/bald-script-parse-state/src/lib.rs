@@ -253,6 +253,9 @@ pub struct State {
     pub lex_error: Option<bald_error::Diagnostic>,
     /// Active INCLUDE nesting, shared by nested parsers.
     pub include_depth: usize,
+    /// `TARGET(binary)` is in force: the files INPUT and GROUP name next
+    /// are data, as `-b binary` makes them.
+    pub binary_inputs: bool,
     /// `NOCROSSREFS` groups an OVERLAY asked for, collected where the
     /// overlay is parsed and merged into the script at the end.
     pub no_cross_refs: Vec<NoCrossRefs>,

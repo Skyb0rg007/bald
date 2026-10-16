@@ -379,7 +379,7 @@ fn push_script_inputs<'arg>(
             weak: false,
             whole_archive: mode.whole_archive,
             link_static: mode.link_static,
-            binary: false,
+            binary: e.binary,
             lazy: mode.lazy,
             group,
         });
