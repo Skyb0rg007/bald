@@ -1,0 +1,17 @@
+[package]
+name = "bald-layout-bin-sframe"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-sframe = { path = "../bald-sframe" }
+
+[lints]
+workspace = true

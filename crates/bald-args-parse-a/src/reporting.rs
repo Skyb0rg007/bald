@@ -44,6 +44,23 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = true,
         "--no-warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = false,
+        // gold's: input section names, whose sections go after the others.
+        "--section-ordering-file" => {
+            state.elf_layout.section_ordering = read_symbol_list(
+                &mut state.common.aux_files,
+                state.common.chroot.as_deref(),
+                next(arg)?,
+                &mut state.common.aux_hash,
+            )?
+        }
+        s if s.starts_with("--section-ordering-file=") => {
+            state.elf_layout.section_ordering = read_symbol_list(
+                &mut state.common.aux_files,
+                state.common.chroot.as_deref(),
+                &s["--section-ordering-file=".len()..],
+                &mut state.common.aux_hash,
+            )?
+        }
         "--symbol-ordering-file" => {
             state.elf_layout.symbol_order = read_symbol_list(
                 &mut state.common.aux_files,

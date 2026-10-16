@@ -300,6 +300,9 @@ pub struct LayoutArgs {
     /// first in their output section, in this order — how a profile-driven
     /// build puts the hot code together.
     pub symbol_order: Vec<Vec<u8>>,
+    /// gold's `--section-ordering-file=FILE`: input section names (globs),
+    /// whose sections follow the unlisted ones in their output section.
+    pub section_ordering: Vec<Vec<u8>>,
     /// `--warn-symbol-ordering`: say when a name in that file went unused.
     pub warn_symbol_ordering: bool,
     /// `--print-icf-sections`: report each section folded into another.

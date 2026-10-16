@@ -523,6 +523,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let symbols = SymbolOptions {
         retain_symbols: args.elf.linking.retain_symbols.as_deref(),
         symbol_order: &args.elf.layout.symbol_order,
+        section_ordering: &args.elf.layout.section_ordering,
         warn_symbol_ordering: args.elf.layout.warn_symbol_ordering,
         gnu_unique: args.elf.linking.gnu_unique,
         version_script: args.elf.dynamic.version_script.as_ref(),

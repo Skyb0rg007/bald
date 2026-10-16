@@ -5,7 +5,7 @@
 use bald_layout_bin_ordering as ordering;
 pub mod hosted;
 pub mod rebin;
-mod sframe;
+
 use anyhow::Result;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_RISCV_ATTRIBUTES};
@@ -39,6 +39,8 @@ pub struct BinFinishOptions<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     pub build_id: Option<&'a bald_args_elf::BuildId>,
     pub symbol_order: &'a [Vec<u8>],
+    /// gold's `--section-ordering-file` lines.
+    pub section_ordering: &'a [Vec<u8>],
     pub warn_symbol_ordering: bool,
     pub balanced_order: &'a bald_balanced_order_types::BalancedOrder,
     pub call_graph_profile_sort: bald_call_graph_types::CallGraphProfileSort,
@@ -138,6 +140,15 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &priority_inputs,
         &mut outsecs,
         &mut placements,
+    );
+    ordering::apply_section_ordering(
+        files,
+        (relocatable, scripted),
+        opts.section_ordering,
+        deletions,
+        &mut outsecs,
+        &mut placements,
+        incremental,
     );
     ordering::apply_symbol_order(
         diagnostics,
@@ -462,7 +473,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             osec.size = 16 + gnu_properties.len() as u64 * stride;
             Some(MetadataSection::new(s, gnu_properties))
         };
-    let sframe = sframe::merge(
+    let sframe = bald_layout_bin_sframe::merge(
         diagnostics,
         files,
         &mut placements,

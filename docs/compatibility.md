@@ -696,6 +696,10 @@ their own sections below.
   self-calls and zero weights included. `--call-graph-ordering-file`
   supplies edges (read before the objects' profiles, as lld reads them). `--print-symbol-order` writes
   the result in `--symbol-ordering-file` form.
+- gold's `--section-ordering-file` lists input section names (globs allowed):
+  the sections a line names, exactly or else by the first glob that matches,
+  follow the unnamed ones in their output section, in the order of the lines,
+  as gold lays them out.
 - `--reverse-sections` and `--shuffle-sections[=SEED]` perturb input order
   within output sections, except constructor arrays, `.eh_frame` and
   `.init`/`.fini`. A seed reproduces its layout. lld's

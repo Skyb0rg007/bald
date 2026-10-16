@@ -13,7 +13,7 @@ use rayon::prelude::*;
 /// a target without SFrame (`relocation` is `None`, as for `-r` and
 /// scripted links), or inputs that cannot be merged, which stay
 /// concatenated with a warning.
-pub(crate) fn merge(
+pub fn merge(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
     placements: &mut [&mut [Placement]],

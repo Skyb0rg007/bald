@@ -57,6 +57,7 @@ pub fn bin_finish_options<'opts>(
         script: opts.script.sections,
         build_id: opts.image.build_id,
         symbol_order: opts.symbols.symbol_order,
+        section_ordering: opts.symbols.section_ordering,
         warn_symbol_ordering: opts.symbols.warn_symbol_ordering,
         balanced_order: opts.sections.balanced_order,
         call_graph_profile_sort: opts.sections.call_graph_profile_sort,

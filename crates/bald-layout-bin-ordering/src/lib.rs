@@ -91,6 +91,62 @@ pub fn sort_init_priority(
     }
 }
 
+/// gold's `--section-ordering-file`: an input section a line names (exactly,
+/// or else by the first glob that matches it) goes after the sections no
+/// line names, in its output section, in the order of the lines.
+pub fn apply_section_ordering(
+    files: &[FileRef],
+    (relocatable, scripted): (bool, bool),
+    lines: &[Vec<u8>],
+    deletions: &Deletions,
+    outsecs: &mut OutSecs,
+    placements: &mut [&mut [Placement]],
+    incremental: bool,
+) {
+    if lines.is_empty() || relocatable || scripted {
+        return;
+    }
+    let glob = |line: &[u8]| line.iter().any(|b| matches!(b, b'*' | b'?' | b'['));
+    let exact: FxHashMap<&[u8], usize> = (lines.iter().enumerate().rev())
+        .filter(|(_, line)| !glob(line))
+        .map(|(index, line)| (&line[..], index))
+        .collect();
+    let globs: Vec<(usize, &str)> = (lines.iter().enumerate())
+        .filter(|(_, line)| glob(line))
+        .filter_map(|(index, line)| Some((index, std::str::from_utf8(line).ok()?)))
+        .collect();
+    let mut wanted: Vec<(usize, InputSectionId)> = Vec::new();
+    for (file_index, file) in files.iter().enumerate() {
+        for (section, placement) in placements[file_index].iter().enumerate() {
+            if placement.out_sec.output_section().is_none() {
+                continue;
+            }
+            let name = file.section_name(&file.sections[section]);
+            let line = exact.get(name).copied().or_else(|| {
+                (globs.iter())
+                    .find(|(_, glob)| bald_symbol_pattern::matches_glob(glob, name))
+                    .map(|&(index, _)| index)
+            });
+            if let Some(line) = line {
+                wanted.push((
+                    line,
+                    InputSectionId::from_usize_unchecked(file_index, section),
+                ));
+            }
+        }
+    }
+    wanted.sort_by_key(|&(line, _)| line);
+    let wanted: Vec<InputSectionId> = wanted.into_iter().map(|(_, section)| section).collect();
+    bald_layout_bin_order::place_last(
+        &wanted,
+        files,
+        deletions,
+        &mut placements[..],
+        &mut outsecs.secs,
+        incremental,
+    );
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "symbol ordering keeps phase state and independent policies explicit"

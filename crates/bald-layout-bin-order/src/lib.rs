@@ -24,6 +24,44 @@ pub fn place_first(
     outsecs: &mut [OutputSection],
     incremental: bool,
 ) {
+    place(
+        wanted,
+        true,
+        files,
+        deletions,
+        (placements, outsecs),
+        incremental,
+    );
+}
+
+/// Move the sections in `wanted` behind the rest of their output sections,
+/// in the order given (gold's `--section-ordering-file`).
+pub fn place_last(
+    wanted: &[InputSectionId],
+    files: &[FileRef],
+    deletions: &Deletions,
+    placements: &mut [&mut [Placement]],
+    outsecs: &mut [OutputSection],
+    incremental: bool,
+) {
+    place(
+        wanted,
+        false,
+        files,
+        deletions,
+        (placements, outsecs),
+        incremental,
+    );
+}
+
+fn place(
+    wanted: &[InputSectionId],
+    first: bool,
+    files: &[FileRef],
+    deletions: &Deletions,
+    (placements, outsecs): (&mut [&mut [Placement]], &mut [OutputSection]),
+    incremental: bool,
+) {
     let mut rank: FxHashMap<InputSectionId, usize> = FxHashMap::default();
     let mut touched: Vec<OutputSectionId> = Vec::new();
     for (i, &section) in wanted.iter().enumerate() {
@@ -59,7 +97,7 @@ pub fn place_first(
         list.sort_by_key(|&(off, section)| {
             let requested = rank.get(&section).copied();
             (
-                requested.is_none(),
+                requested.is_none() == first,
                 requested.unwrap_or_default(),
                 off,
                 section,

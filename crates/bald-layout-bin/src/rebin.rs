@@ -44,6 +44,7 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
             && !options.incremental
             && !options.zero_to_bss
             && finish.symbol_order.is_empty()
+            && finish.section_ordering.is_empty()
             && finish.call_graph_order.is_empty()
             && !(finish.call_graph_profile_sort.enabled()
                 && files.iter().any(|f| f.has_cg_profile))

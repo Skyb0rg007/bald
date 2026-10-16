@@ -45,6 +45,36 @@ fn text_symbol_order(exe: &Path) -> Vec<String> {
 
 /// Call-graph ordering from the `.cg_profile` records in the objects puts the
 /// two ends of a hot call next to each other.
+/// gold's `--section-ordering-file`: input sections a line names (exactly,
+/// else by the first glob that matches) follow the unnamed ones in their
+/// output section, in the order of the lines. The bytes are gold's.
+#[test]
+fn section_ordering_file_orders_named_sections_last() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("so.s", ".globl _start\n.section .text.a,\"ax\"\n_start: .byte 0xa\n.section .text.b,\"ax\"\n.byte 0xb\n.section .text.c,\"ax\"\n.byte 0xc\n.section .text.d,\"ax\"\n.byte 0xd\n.section .data.x,\"aw\"\n.byte 1\n.section .data.y,\"aw\"\n.byte 2\n", &[]);
+    let bytes = |exe: &Path, section: &str| {
+        let dump = readelf_stdout(&["-x", section], exe);
+        let line = dump
+            .lines()
+            .find(|l| l.trim_start().starts_with("0x"))
+            .unwrap();
+        line.split_whitespace().nth(1).unwrap().to_string()
+    };
+    for (lines, text, data) in [
+        (".text.c\n.data.y\n.text.b*\n", "0a0d0c0b", "0102"),
+        (".text.*\n.text.a\n", "0b0c0d0a", "0102"),
+    ] {
+        let file = t.path("order.txt");
+        std::fs::write(&file, lines).unwrap();
+        let exe = t.link_ok(&[&format!("--section-ordering-file={}", file.display())]);
+        assert_eq!(bytes(&exe, ".text"), text, "{lines}");
+        assert_eq!(bytes(&exe, ".data"), data, "{lines}");
+    }
+}
+
 #[test]
 fn call_graph_profile_puts_hot_callers_next_to_their_callees() {
     if !elf_x86_64_host() {
