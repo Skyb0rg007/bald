@@ -150,6 +150,9 @@ pub struct PeArgs {
     /// lld-link's `/lld-allow-duplicate-weak[:no]` (its MinGW mode's
     /// default).
     pub allow_duplicate_weak: Option<bool>,
+    /// lld-link's `/fat-lto-objects`: link a fat object's `.llvm.lto`
+    /// bitcode rather than its machine code.
+    pub fat_lto_objects: bool,
     /// GNU ld's `--exclude-modules-for-implib`: objects not auto-exported,
     /// which the import library carries whole.
     pub excluded_modules: Vec<String>,
@@ -262,6 +265,7 @@ impl Default for PeArgs {
             print_search_paths: false,
             section_layout: None,
             allow_duplicate_weak: None,
+            fat_lto_objects: false,
             excluded_modules: Vec::new(),
             leading_underscore: None,
             lto_library: None,

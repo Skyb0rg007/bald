@@ -364,7 +364,7 @@ pub fn load<'link>(
     // the inputs' here, archive members' as their archive is indexed.
     // lld-link's `-wrap` also redirects references to an object's own
     // definition, as lld redirects every reference at the symbol table.
-    let rewrite_member: Option<&'link MemberRewrite<'link>> = (!wrap.is_empty()).then(|| {
+    let wrapping: Option<&'link MemberRewrite<'link>> = (!wrap.is_empty()).then(|| {
         let renames = bald_pe_command_symbols::wrap_renames(wrap, i386);
         let definitions = (pe_args.lld_link)
             .then(|| bald_pe_command_symbols::redirect::wrapped_definitions(wrap, i386));
@@ -381,6 +381,17 @@ pub fn load<'link>(
         });
         rewrite
     });
+    // lld-link's `/fat-lto-objects`: a fat object (clang's
+    // `-ffat-lto-objects`) links as the bitcode in its `.llvm.lto`.
+    let rewrite_member = if pe_args.fat_lto_objects {
+        let rewrite: &'link MemberRewrite<'link> =
+            input_context.storage().retain(move |data: &'link [u8]| {
+                fat_lto_bitcode(data).or_else(|| wrapping.and_then(|wrap| wrap(data)))
+            });
+        Some(rewrite)
+    } else {
+        wrapping
+    };
     if let Some(rewrite) = rewrite_member {
         for data in &mut datas {
             if coff::is_coff(data)
@@ -972,4 +983,17 @@ fn is_gcc_lto_slim(object: &coff::CoffObject<'_>) -> bool {
             .symbols
             .iter()
             .any(|symbol| object.symbol_name(symbol) == b"__gnu_lto_slim")
+}
+
+/// The bitcode in a fat LTO object's `.llvm.lto` section, as LLVM's
+/// IRObjectFile::findBitcodeInMemBuffer finds it.
+fn fat_lto_bitcode(data: &[u8]) -> Option<&[u8]> {
+    if !coff::is_coff(data) {
+        return None;
+    }
+    let object = coff::CoffObject::parse(String::new(), data).ok()?;
+    (object.sections.iter().enumerate())
+        .find(|&(index, _)| object.section_name_at(index) == b".llvm.lto")
+        .map(|(_, section)| object.section_data(section))
+        .filter(|bitcode| bald_llvm_lto::is_bitcode(bitcode))
 }

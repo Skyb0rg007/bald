@@ -305,8 +305,8 @@ pub fn handle<'arg>(
         }
         // Defaults, or effects that exist only for targets Bald never
         // produces; lld-link ignores these in the same links.
-        "lto-pgo-warn-mismatch" | "fat-lto-objects" | "inferasanlibs"
-            if value_lower.as_deref() == Some("no") => {}
+        "lto-pgo-warn-mismatch" | "inferasanlibs" if value_lower.as_deref() == Some("no") => {}
+        "fat-lto-objects" => pe.fat_lto_objects = flag()?,
         "lto-pgo-warn-mismatch" => no_value()?,
         // ARM64X only: Bald links no ARM64X image, and lld-link ignores a
         // native module definition for every other target.

@@ -2250,7 +2250,10 @@ and data exports, rebasing).
 - GCC `-flto` MinGW objects (GIMPLE in `.gnu.lto_*` sections, marked
   `__gnu_lto_slim`) need GCC's linker plugin, which bald drives only for
   ELF: a PE link reports them as IR inputs without an available plugin.
-  `-ffat-lto-objects` objects link from their machine code.
+  `-ffat-lto-objects` objects link from their machine code. A clang
+  fat object (machine code with its bitcode in `.llvm.lto`) links from
+  its machine code too, or with lld-link's `/fat-lto-objects` from its
+  bitcode, loose or as an archive member, as in lld-link.
 - PE and direct Mach-O links default to the installed libLTO selected by
   `cargo build`. PE falls back to the compiler's libLTO beside tools on `PATH`
   if that SDK is no longer installed. Bitcode from a newer LLVM than that

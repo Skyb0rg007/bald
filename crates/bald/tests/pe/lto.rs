@@ -971,3 +971,64 @@ fn lto_obj_path_changes_nothing_without_index_only() {
     );
     assert!(!path.exists());
 }
+
+/// lld-link's `/fat-lto-objects`: a fat object (machine code with bitcode in
+/// `.llvm.lto`, as clang's `-ffat-lto-objects` writes it) links as its
+/// bitcode, loose or as an archive member; without it, as its machine code.
+/// Here the two return different values, so the exit status tells which.
+#[test]
+fn fat_lto_objects_link_their_bitcode() {
+    let Some(library) = library() else {
+        return;
+    };
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let native = t.cc("native.c", "int value(void){ return 41; }\n");
+    let bitcode = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "bitcode.c",
+        "int value(void){ return 42; }\n",
+        &["-flto", "-O2"],
+    );
+    let fat = t.path("fat.obj");
+    run(Command::new("llvm-objcopy")
+        .arg(format!("--add-section=.llvm.lto={}", bitcode.display()))
+        .args(["--set-section-flags", ".llvm.lto=exclude"])
+        .arg(&native)
+        .arg(&fat));
+    let main = t.cc(
+        "main.c",
+        "int value(void);\nint entry(void){ return value(); }\n",
+    );
+    let lib = archive(&t, "fat", &[&fat], false);
+    for inputs in [
+        vec![main.clone(), fat.clone()],
+        vec![main.clone(), lib.clone()],
+    ] {
+        for (option, expected) in [(None, 41), (Some("/fat-lto-objects"), 42)] {
+            let image = t.path("app.exe");
+            run(Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args([
+                    "--no-fork",
+                    "/entry:entry",
+                    "/nodefaultlib",
+                    "/subsystem:console",
+                ])
+                .arg("--lto-library")
+                .arg(&library)
+                .arg(format!("/out:{}", image.display()))
+                .args(&inputs)
+                .args(option)
+                .env("BALD_CACHE", "0"));
+            if let Some(mut runner) = pe_command(&image) {
+                assert_eq!(
+                    runner.status().unwrap().code(),
+                    Some(expected),
+                    "{option:?}"
+                );
+            }
+        }
+    }
+}
