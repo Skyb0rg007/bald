@@ -67,6 +67,11 @@ BASE = {"constant": 7, "steps": 0, "array": 2, "data": 11,
 def source(state):
     if state.get("pure"):
         nops = "nop\\n" * state["steps"]
+        if state.get("pointer_addend"):
+            addend = state["pointer_addend"]
+            return ("extern volatile unsigned long callback; int run(int x) { unsigned long here; "
+                    f'__asm__ volatile("{nops}leaq _run{addend:+}(%%rip), %0" : "=r"(here)); '
+                    f'return callback == here ? x * 3 + {state["constant"]} : -1; }}\n')
         address_check = "extern int (*volatile callback)(int);" if state.get("pointer") else ""
         value = f'x * 3 + {state["constant"]}'
         if state.get("pointer"):
@@ -99,6 +104,7 @@ class Scenario:
     pure: bool = False
     ballast_mib: int = 0
     pointer: bool = False
+    pointer_addend: int = 0
 
 
 SCENARIOS = [
@@ -107,6 +113,8 @@ SCENARIOS = [
     Scenario("small-growth", (("steps", 1), ("steps", 2))),
     Scenario("pure-growth", (("steps", 1), ("steps", 2)), pure=True),
     Scenario("moved-function-address", (("steps", 80), ("steps", 160)), pure=True, pointer=True, option="classic"),
+    Scenario("moved-function-address-positive", (("steps", 80), ("steps", 160)), pure=True, pointer=True, pointer_addend=65536, option="classic"),
+    Scenario("moved-function-address-negative", (("steps", 80), ("steps", 160)), pure=True, pointer=True, pointer_addend=-65536, option="classic"),
     Scenario("slot-overflow", (("steps", 80), ("steps", 160))),
     Scenario("added-function", (("helper", True),)),
     Scenario("added-call", (("call", True),)),
@@ -260,7 +268,10 @@ class Case:
         ballast = (f'__attribute__((section("__DWARF,__debug_audit"))) '
                    f"volatile const char audit_ballast[{scenario.ballast_mib} * 1024 * 1024] = {{1}};"
                    if scenario.ballast_mib else "")
-        if scenario.pointer:
+        if scenario.pointer_addend:
+            ballast += ("int run(int); volatile unsigned long callback = "
+                        f"(unsigned long)run {scenario.pointer_addend:+};")
+        elif scenario.pointer:
             ballast += "int run(int); int (*volatile callback)(int) = run;"
         self.compile("b", ballast + "int stable(int x) { return x * 3; } int other(int x) { return x + 19; }")
         entry = "int run(int); int entry(void) { return run(4); }"
@@ -292,7 +303,8 @@ class Case:
         self.execute([self.args.clang, *flags, "-c", path, "-o", self.directory / f"{name}.o"])
 
     def set_state(self, state):
-        contents = source({**state, "pure": self.scenario.pure, "pointer": self.scenario.pointer})
+        contents = source({**state, "pure": self.scenario.pure, "pointer": self.scenario.pointer,
+                           "pointer_addend": self.scenario.pointer_addend})
         if self.scenario.payload_mib:
             contents = (f"volatile const char audit_payload[{self.scenario.payload_mib} * 1024 * 1024] "
                         f"= {{{state['constant']}}};\n" + contents.replace(
@@ -421,6 +433,8 @@ class Case:
 
 
 def applicable(target, scenario):
+    if scenario.pointer_addend and target.name != "macho-x64":
+        return False
     if scenario.pointer and target.kind != "macho":
         return False
     if target.kind == "pe" and scenario.option in ("relocatable", "build-id"):

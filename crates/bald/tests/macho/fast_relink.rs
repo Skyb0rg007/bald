@@ -3096,65 +3096,74 @@ fn x86_64_thunks_decline_assembler_resolved_self_addresses() {
     if !have_tools() {
         return;
     }
-    let t = Md::new();
-    let compiler = ["clang", "-target", "x86_64-apple-macos11"];
-    let flags = ["-O1", "-fPIC", "-fvisibility=hidden"];
-    let body = |nops: usize| {
-        format!(
-            "extern int (*volatile callback)(int); int run(int x) {{ __asm__ volatile(\"{}\"); return callback == run ? x + 7 : -1; }}",
-            "nop\\n".repeat(nops)
-        )
-    };
-    let function = t.compile(&compiler, "self.c", &body(0), &flags);
-    let other = t.compile(
-        &compiler,
-        "other.c",
-        "int run(int); int (*volatile callback)(int) = run; int entry(void) { return run(4); }",
-        &flags,
-    );
-    let link = |scratch: bool| {
-        let folder = t.path(if scratch { "scratch" } else { "cached" });
-        std::fs::create_dir_all(&folder).unwrap();
-        let out = folder.join("self.dylib");
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-        command
-            .args([
-                "--incremental",
-                "--no-fork",
-                "--stats",
-                "-dylib",
-                "-arch",
-                "x86_64",
-                "-platform_version",
-                "macos",
-                "11",
-                "11",
-                "-no_fixup_chains",
-                "-o",
-            ])
-            .arg(&out)
-            .arg(&function)
-            .arg(&other);
-        if scratch {
-            command.env("BALD_CACHE", "0");
-        } else {
-            command.env("BALD_CACHE", t.path("self.cache"));
-        }
-        let result = command.output().unwrap();
-        assert_success(&result, "self-address link");
-        (out, String::from_utf8_lossy(&result.stderr).into_owned())
-    };
-    assert!(!patched(&link(false).1));
-    assert!(link(false).1.contains("null-link"));
-    t.compile(&compiler, "self.c", &body(160), &flags);
-    let (_, stats) = link(false);
-    assert!(!patched(&stats), "{stats}");
-    assert!(
-        stats.contains("assembler-resolved address reference"),
-        "{stats}"
-    );
-    // Full fallbacks can use the retained hot-object ordering. The audit
-    // checks behavior against scratch rather than assuming identical layout.
-    let (_, scratch_stats) = link(true);
-    assert!(!patched(&scratch_stats) && !scratch_stats.contains("null-link"));
+    // A resolved address may name the function, or an arbitrary addend
+    // beyond either end of its atom. All must preserve the public address.
+    for addend in [None, Some(0i64), Some(65536), Some(-65536)] {
+        let t = Md::new();
+        let compiler = ["clang", "-target", "x86_64-apple-macos11"];
+        let flags = ["-O1", "-fPIC", "-fvisibility=hidden"];
+        let body = |nops: usize| {
+            let nops = "nop\\n".repeat(nops);
+            if let Some(addend) = addend {
+                format!(
+                    "extern volatile unsigned long callback; int run(int x) {{ unsigned long here; __asm__ volatile(\"{nops}leaq _run{addend:+}(%%rip), %0\" : \"=r\"(here)); return callback == here ? x + 7 : -1; }}"
+                )
+            } else {
+                format!(
+                    "extern int (*volatile callback)(int); int run(int x) {{ __asm__ volatile(\"{nops}\"); return callback == run ? x + 7 : -1; }}"
+                )
+            }
+        };
+        let other_source = addend.map_or_else(
+            || "int run(int); int (*volatile callback)(int) = run; int entry(void) { return run(4); }".to_owned(),
+            |addend| format!("int run(int); volatile unsigned long callback = (unsigned long)run {addend:+}; int entry(void) {{ return run(4); }}"),
+        );
+        let function = t.compile(&compiler, "self.c", &body(0), &flags);
+        let other = t.compile(&compiler, "other.c", &other_source, &flags);
+        let link = |scratch: bool| {
+            let folder = t.path(if scratch { "scratch" } else { "cached" });
+            std::fs::create_dir_all(&folder).unwrap();
+            let out = folder.join("self.dylib");
+            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            command
+                .args([
+                    "--incremental",
+                    "--no-fork",
+                    "--stats",
+                    "-dylib",
+                    "-arch",
+                    "x86_64",
+                    "-platform_version",
+                    "macos",
+                    "11",
+                    "11",
+                    "-no_fixup_chains",
+                    "-o",
+                ])
+                .arg(&out)
+                .arg(&function)
+                .arg(&other);
+            if scratch {
+                command.env("BALD_CACHE", "0");
+            } else {
+                command.env("BALD_CACHE", t.path("self.cache"));
+            }
+            let result = command.output().unwrap();
+            assert_success(&result, "self-address link");
+            (out, String::from_utf8_lossy(&result.stderr).into_owned())
+        };
+        assert!(!patched(&link(false).1));
+        assert!(link(false).1.contains("null-link"));
+        t.compile(&compiler, "self.c", &body(160), &flags);
+        let (_, stats) = link(false);
+        assert!(!patched(&stats), "{stats}");
+        assert!(
+            stats.contains("assembler-resolved address reference"),
+            "{stats}"
+        );
+        // Full fallbacks can use the retained hot-object ordering. The audit
+        // checks behavior against scratch rather than assuming identical layout.
+        let (_, scratch_stats) = link(true);
+        assert!(!patched(&scratch_stats) && !scratch_stats.contains("null-link"));
+    }
 }

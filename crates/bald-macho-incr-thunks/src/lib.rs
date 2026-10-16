@@ -194,6 +194,8 @@ pub fn redirect(
 /// An assembler can resolve `lea function(%rip), reg` inside the same
 /// atom, leaving no relocation. Moving that atom preserves the displacement
 /// to its body, but pointers held elsewhere still name its public thunk.
+/// The expression can include an arbitrary addend, so a target outside the
+/// atom cannot prove that the address is unrelated to a thunked function.
 /// Without an instruction decoder we cannot rewrite those fields safely.
 /// Scan conservatively: false positives only decline a patch, never edit
 /// bytes which might be an immediate or inline data rather than an opcode.
@@ -216,13 +218,9 @@ fn reject_implicit_addresses(mini: &Mini) -> Result<(), String> {
             {
                 continue;
             }
-            let delta = i32::from_le_bytes(field[2..6].try_into().unwrap_or_default());
-            let target = (atom.addr + offset as u64 + 6).wrapping_add_signed(i64::from(delta));
-            if (atom.addr..atom.addr + atom.size).contains(&target) {
-                return Err(
-                    "a moved x86-64 function has an assembler-resolved address reference".into(),
-                );
-            }
+            return Err(
+                "a moved x86-64 function has an assembler-resolved address reference".into(),
+            );
         }
     }
     Ok(())

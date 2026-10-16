@@ -12,6 +12,8 @@ follow the image's architecture. A moved x86-64 function leaves a relative
 jump at its public address. An assembler-resolved RIP-relative address inside
 changed code has no relocation to redirect; a conservative scan declines those
 patches when functions need thunks, preserving function-pointer equality.
+The scan also declines addresses with addends outside the function's atom:
+without a relocation, the computed address cannot identify the original symbol.
 
 Without `--incremental`, a relink can still patch edits that keep every
 section's size, symbols and relocations (see `bald-macho-patch`): those
