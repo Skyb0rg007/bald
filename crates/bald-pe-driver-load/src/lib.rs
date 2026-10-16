@@ -390,7 +390,8 @@ pub fn load<'link>(
     let rewrite_member = if pe_args.fat_lto_objects {
         let rewrite: &'link MemberRewrite<'link> =
             input_context.storage().retain(move |data: &'link [u8]| {
-                fat_lto_bitcode(data).or_else(|| wrapping.and_then(|wrap| wrap(data)))
+                bald_pe_driver_lto::fat_lto_bitcode(data)
+                    .or_else(|| wrapping.and_then(|wrap| wrap(data)))
             });
         Some(rewrite)
     } else {
@@ -987,17 +988,4 @@ fn is_gcc_lto_slim(object: &coff::CoffObject<'_>) -> bool {
             .symbols
             .iter()
             .any(|symbol| object.symbol_name(symbol) == b"__gnu_lto_slim")
-}
-
-/// The bitcode in a fat LTO object's `.llvm.lto` section, as LLVM's
-/// IRObjectFile::findBitcodeInMemBuffer finds it.
-fn fat_lto_bitcode(data: &[u8]) -> Option<&[u8]> {
-    if !coff::is_coff(data) {
-        return None;
-    }
-    let object = coff::CoffObject::parse(String::new(), data).ok()?;
-    (object.sections.iter().enumerate())
-        .find(|&(index, _)| object.section_name_at(index) == b".llvm.lto")
-        .map(|(_, section)| object.section_data(section))
-        .filter(|bitcode| bald_llvm_lto::is_bitcode(bitcode))
 }
