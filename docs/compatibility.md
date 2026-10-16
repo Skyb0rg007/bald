@@ -178,7 +178,11 @@ their own sections below.
   `/DISCARD/` removed is an error ("defined in discarded section"), as in
   GNU ld and lld; under `--noinhibit-exec` it is reported and the output
   is written anyway, as in GNU ld. A debug-info kernel's DWARF sections are byte-identical to
-  ld's. `--discard-none` is accepted but `.L` locals stay out of `.symtab`.
+  ld's. Assembler temporaries (`.L`
+  locals an `as -L` object carries) reach `.symtab` as in GNU ld: by default
+  all but those in SHF_MERGE sections (none on RISC-V and LoongArch, whose
+  backends drop them), none under `-X`, and every one, at its merged address,
+  under `--discard-none`.
 - glibc 2.39 builds with bald, configures exactly as with GNU ld, and its
   test suite gives the same results (5,277 passes; the remaining failures
   are timing-sensitive tests that fail under load with either linker,

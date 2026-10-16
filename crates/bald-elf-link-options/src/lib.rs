@@ -459,6 +459,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         omit_gnu_pubnames: omit_gnu_pubnames(args, arch),
         strip_all: args.common.strip_all,
         discard_locals: args.common.discard_locals,
+        temporaries: args.common.temporaries,
         unique_locals: args.elf.linking.z_flags.unique_locals,
         gc_sections: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
         unique_orphans: args.elf.optimization.unique_orphans,

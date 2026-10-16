@@ -240,6 +240,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-errata-types",
+ "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-macho",
@@ -2298,6 +2299,7 @@ name = "bald-layout-assign"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-args-diagnostics",
  "bald-arm-cmse",
  "bald-elf-abi",
@@ -2353,6 +2355,7 @@ dependencies = [
 name = "bald-layout-assign-locals"
 version = "0.1.0"
 dependencies = [
+ "bald-args-common",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-folded-sections",
@@ -3217,6 +3220,7 @@ name = "bald-layout-options"
 version = "0.1.0"
 dependencies = [
  "bald-aarch64-errata-types",
+ "bald-args-common",
  "bald-args-elf",
  "bald-args-elf-formats",
  "bald-balanced-order-types",

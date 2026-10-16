@@ -86,6 +86,7 @@ pub struct SectionOptions<'a> {
     pub omit_gnu_pubnames: bool,
     pub strip_all: bool,
     pub discard_locals: bool,
+    pub temporaries: bald_args_common::Temporaries,
     /// `-z unique-symbol`: number every local's name (`foo.0`, `foo.1`).
     pub unique_locals: bool,
     pub gc_sections: bool,

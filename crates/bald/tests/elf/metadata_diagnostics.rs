@@ -571,6 +571,64 @@ fn weak_unresolved_symbols_turns_missing_references_weak() {
     assert!(line.contains("WEAK") && line.contains("UND"), "{line}");
 }
 
+/// Assembler temporaries (`.L` locals an `as -L` object keeps) reach
+/// `.symtab` as GNU ld's discard modes say: by default all but those in
+/// SHF_MERGE sections, none under `-X`, every one under `--discard-none`,
+/// each at its (merged) address.
+#[test]
+fn discard_modes_choose_the_temporaries_symtab_keeps() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let src = write_file(
+        &t,
+        "lt.s",
+        ".globl _start\n.text\n_start: .Ltext: nop\n.L2: ret\n.section .rodata.str1.1,\"aMS\",@progbits,1\n.Lstr: .asciz \"hello\"\n.Lstr2: .asciz \"lo\"\n.data\n.quad .Lstr\n.quad .Lstr2\n",
+    );
+    let object = t.path("lt.o");
+    output_ok(
+        Command::new("as")
+            .arg("-L")
+            .arg("-o")
+            .arg(&object)
+            .arg(&src),
+        "as -L",
+    );
+    let exe = t.path("out");
+    let symbols = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(args)
+            .arg("-o")
+            .arg(&exe)
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert_success(&out);
+        let mut names: Vec<String> = static_symbol_names(&exe)
+            .into_iter()
+            .filter(|name| name.starts_with(".L"))
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(symbols(&[]), [".L2", ".Ltext"]);
+    assert!(symbols(&["-X"]).is_empty());
+    assert_eq!(
+        symbols(&["--discard-none"]),
+        [".L2", ".Lstr", ".Lstr2", ".Ltext"]
+    );
+    // `.Lstr` names the merged "hello" the first data word points at.
+    let data = readelf_stdout(&["-x", ".data"], &exe);
+    let first = data
+        .lines()
+        .find(|l| l.trim_start().starts_with("0x"))
+        .unwrap();
+    let word = first.split_whitespace().nth(1).unwrap();
+    let pointer = u32::from_str_radix(word, 16).unwrap().swap_bytes() as u64;
+    assert_eq!(symbol_value(&exe, ".Lstr"), Some(pointer));
+}
+
 /// `--print-gc-sections` names what garbage collection removed, the way ld
 /// names it — the same sections, in the same words.
 #[test]

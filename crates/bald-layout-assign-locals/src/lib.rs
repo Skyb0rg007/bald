@@ -5,10 +5,13 @@ use std::mem::MaybeUninit;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
+use bald_args_common::Temporaries;
 use bald_elf_abi::Sym;
 use bald_elf_types::{SHN_ABS, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding};
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileId, FileRef, InputSectionId, InputSymbolId, SymbolId, SymbolValue};
+use bald_input_types::{
+    FileId, FileRef, InputSectionId, InputSymbolId, SectionId, SymbolId, SymbolValue,
+};
 use bald_layout_assign_state::PreparedLayout;
 use bald_layout_assign_symbols::prep::GlobalPrep;
 use bald_layout_assign_symbols::section_sym_value;
@@ -41,6 +44,8 @@ pub struct FileSymbolContext<'a, 'link, 'retain> {
     pub layout: &'a PreparedLayout<'link>,
     pub prep: &'a GlobalPrep,
     pub discard_locals: bool,
+    /// The assembler temporaries `.symtab` keeps (GNU ld's discard mode).
+    pub temporaries: bald_args_common::Temporaries,
     pub gnu_unique: bool,
     pub deletions: &'a Deletions,
     pub retain: Option<&'a FxHashSet<&'retain [u8]>>,
@@ -54,6 +59,25 @@ pub struct FileSymbolContext<'a, 'link, 'retain> {
 #[inline]
 fn assembler_local(name_tail: &[u8]) -> bool {
     name_tail.starts_with(b".L") || name_tail.starts_with(b"L0\x01\0")
+}
+
+/// Whether `.symtab` leaves out an assembler temporary placed so: GNU ld's
+/// default keeps those outside SHF_MERGE sections, except on RISC-V and
+/// LoongArch, whose relaxation labels its backends never keep.
+#[cold]
+fn drops_temporary(
+    temporaries: Temporaries,
+    machine: u16,
+    placed: Option<(SectionId, &Placement)>,
+) -> bool {
+    match temporaries {
+        Temporaries::None => true,
+        Temporaries::All => false,
+        Temporaries::OutsideMerge => {
+            relaxing_machine(machine)
+                || placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC)
+        }
+    }
 }
 
 /// The machines whose links delete instruction bytes and lay out again
@@ -214,7 +238,10 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
         return None;
     }
     let name_tail = object.sym_name_tail(symbol);
-    if name_tail.first().copied().unwrap_or(0) == 0 || assembler_local(name_tail) {
+    if name_tail.first().copied().unwrap_or(0) == 0
+        || assembler_local(name_tail)
+            && drops_temporary(context.temporaries, object.e_machine, placed)
+    {
         return None;
     }
     if context
@@ -413,7 +440,9 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
                     .iter()
                     .filter(|symbol| {
                         let name = object.sym_name_tail(symbol);
-                        name.first().copied().unwrap_or(0) != 0 && !assembler_local(name)
+                        name.first().copied().unwrap_or(0) != 0
+                            && (!assembler_local(name)
+                                || !drops_temporary(context.temporaries, object.e_machine, None))
                     })
                     .count();
                 let capacity = local_count + remaining;

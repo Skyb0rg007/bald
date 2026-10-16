@@ -93,6 +93,8 @@ pub struct CommonArgs<'arg> {
     pub strip_debug_gdb: bool,
     /// `-x`/`--discard-all`: keep `.symtab`, but omit ordinary local symbols.
     pub discard_locals: bool,
+    /// `-X`, `--discard-none` or neither: the `.L` locals `.symtab` keeps.
+    pub temporaries: Temporaries,
     pub stats: bool,
     pub icf: IcfArg,
     pub llvm_options: Vec<String>,
@@ -119,4 +121,17 @@ pub struct CommonArgs<'arg> {
     pub relocatable: bool,
     /// `--chroot`: where this link finds absolute paths (see `bald_chroot`).
     pub chroot: Option<PathBuf>,
+}
+
+/// Which assembler temporaries (`.L` locals, LoongArch's `L0^A`) an ELF
+/// `.symtab` keeps, as GNU ld's discard modes decide.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Temporaries {
+    /// GNU ld's default: all but those in SHF_MERGE sections.
+    #[default]
+    OutsideMerge,
+    /// `-X`/`--discard-locals`: none.
+    None,
+    /// `--discard-none`: every one.
+    All,
 }

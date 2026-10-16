@@ -86,7 +86,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--no-define-common" => state.elf_link.inhibit_common = true,
         // The default: locals are kept unless -X/-x says otherwise.
-        "--discard-none" => {}
         // ld's other spelling for --dynamic-linker.
         "-I" => {
             state.elf_layout.dynamic_linker = next("-I")?.to_string();
@@ -157,9 +156,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 bail!("{arg}: group ended before it began");
             }
         }
-        // -X discards compiler-temporary locals, which bald already never
-        // emits (`.L`-prefixed names are filtered at the source).
-        "-X" | "--discard-locals" | "-discard-locals" => {}
+        // -X discards compiler-temporary (`.L`) locals; --discard-none keeps
+        // even those in SHF_MERGE sections, which GNU ld's default drops.
+        "-X" | "--discard-locals" | "-discard-locals" => {
+            state.common.temporaries = bald_args_common::Temporaries::None
+        }
+        "--discard-none" => state.common.temporaries = bald_args_common::Temporaries::All,
         // -x discards ALL ordinary local symbols while retaining the
         // static symbol table and its globals. Every backend reads the
         // shared setting after the input format is known.

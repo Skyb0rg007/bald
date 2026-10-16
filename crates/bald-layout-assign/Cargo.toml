@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-common = { path = "../bald-args-common" }
 bald-layout-script-merge = { path = "../bald-layout-script-merge" }
 bald-layout-assign-locals = { path = "../bald-layout-assign-locals" }
 bald-folded-sections = { path = "../bald-folded-sections" }

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-common = { path = "../bald-args-common" }
 bald-args-package-metadata = { path = "../bald-args-package-metadata" }
 bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 anyhow.workspace = true
