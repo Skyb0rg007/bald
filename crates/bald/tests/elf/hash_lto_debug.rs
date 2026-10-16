@@ -1162,6 +1162,39 @@ _start:
     }
 }
 
+/// gold's `--strip-debug-gdb` keeps only the debug sections gdb 7.4 read
+/// (`.debug_abbrev`, `.debug_info`, `.debug_line`, `.debug_str`, ...) and
+/// drops the rest of the family, `.debug_aranges` and the pubnames among
+/// them, as gold does.
+#[test]
+fn strip_debug_gdb_keeps_golds_gdb_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "d.c",
+        "int f(int x){return x+1;} int main(void){return f(1);}\n",
+        &["-g", "-gdwarf-4", "-gpubnames", "-ffreestanding"],
+    );
+    let names = |exe: &Path| {
+        let mut names: Vec<String> = readelf_stdout(&["-SW"], exe)
+            .split_whitespace()
+            .filter(|word| word.starts_with(".debug_"))
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        names
+    };
+    let all = names(&t.link_ok(&["-e", "main"]));
+    assert!(all.iter().any(|name| name == ".debug_aranges"), "{all:?}");
+    let exe = t.link_ok(&["-e", "main", "--strip-debug-gdb"]);
+    assert_eq!(
+        names(&exe),
+        [".debug_abbrev", ".debug_info", ".debug_line", ".debug_str"]
+    );
+}
+
 #[test]
 fn compressed_debug_sections_are_decompressed() {
     if !x86_64_host() {

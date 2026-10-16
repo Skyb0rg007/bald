@@ -635,7 +635,11 @@ their own sections below.
 - Non-alloc sections (`.debug_*`, `.comment`) are emitted. SHF_COMPRESSED
   (`-gz` zlib/zstd) and legacy `.zdebug` inputs are decompressed, under `-r`
   too (the output is compressed again only for `--compress-debug-sections`). `-S`/`-s`
-  strip.
+  strip. gold's `--strip-debug-gdb` keeps only the debug sections gdb 7.4
+  read (`.debug_abbrev`, `.debug_frame`, `.debug_info`, `.debug_line`,
+  `.debug_loc`, `.debug_macinfo`, `.debug_ranges`, `.debug_str`,
+  `.debug_types`), as gold does; `--strip-debug-non-line`, which rewrites
+  `.debug_info` down to line-table units, is refused.
 - `--compress-sections=<glob>=<zlib|zstd|none>` generalizes
   `--compress-debug-sections` to any non-allocated section; the last matching
   rule wins. Both apply to `-r` output too, as in GNU ld and lld; a section

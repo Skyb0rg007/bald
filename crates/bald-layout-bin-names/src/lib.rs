@@ -399,6 +399,8 @@ pub enum DebugOutput {
     /// An in-place `--gdb-index` reads GNU pubnames/pubtypes from the inputs,
     /// so those sections need no output bytes.
     OmitGnuPubnames,
+    /// gold's `--strip-debug-gdb`: only the DWARF sections gdb 7.4 read.
+    StripNonGdb,
     Strip,
 }
 
@@ -412,6 +414,34 @@ impl DebugOutput {
             Self::Keep
         }
     }
+
+    /// Under gold's `--strip-debug-gdb`, unless everything goes anyway.
+    pub const fn with_gdb_only(self, gdb_only: bool) -> Self {
+        match self {
+            Self::Keep | Self::OmitGnuPubnames if gdb_only => Self::StripNonGdb,
+            other => other,
+        }
+    }
+}
+
+/// The debug sections gold's `--strip-debug-gdb` keeps: those gdb read up to
+/// version 7.4 (gold's `gdb_sections`).
+fn gdb_debug_section(name: &[u8]) -> bool {
+    matches!(
+        name.strip_prefix(b".debug_".as_slice())
+            .or_else(|| name.strip_prefix(b".zdebug_".as_slice())),
+        Some(
+            b"abbrev"
+                | b"frame"
+                | b"info"
+                | b"types"
+                | b"line"
+                | b"loc"
+                | b"macinfo"
+                | b"ranges"
+                | b"str"
+        )
+    )
 }
 
 #[inline]
@@ -464,6 +494,12 @@ pub fn section_disposition<'link>(
             return SectionDisposition::Dropped;
         }
         DebugOutput::OmitGnuPubnames if is_gnu_pubnames_section(name) => {
+            return SectionDisposition::Dropped;
+        }
+        DebugOutput::StripNonGdb
+            if (name.starts_with(b".debug_") || name.starts_with(b".zdebug_"))
+                && !gdb_debug_section(name) =>
+        {
             return SectionDisposition::Dropped;
         }
         _ => {}

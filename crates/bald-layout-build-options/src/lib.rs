@@ -14,7 +14,8 @@ where
         debug: bald_layout_bin_names::DebugOutput::new(
             opts.sections.strip_debug,
             opts.sections.omit_gnu_pubnames,
-        ),
+        )
+        .with_gdb_only(opts.sections.strip_debug_gdb),
         relocatable: opts.image.relocatable,
         notes: bald_layout_bin_names::NotePolicy::new(
             opts.image.execstack,

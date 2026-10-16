@@ -23,7 +23,7 @@ use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIter
 #[derive(Clone, Copy)]
 pub struct PipelineOptions {
     pub merge: bool,
-    pub strip_debug: bool,
+    pub debug: bald_layout_bin_names::DebugOutput,
     pub gc: bool,
 }
 
@@ -197,11 +197,7 @@ fn parse_pipelines<'link>(
 ) {
     let pre = (lazy_bytes >= (8 << 20)).then(|| PreParsed::new(units));
     let merge = (pre.is_some() && options.merge).then(|| {
-        bald_layout_bin_merge_scan::MergePipeline::new(
-            units,
-            options.strip_debug,
-            lazy_bytes as u64,
-        )
+        bald_layout_bin_merge_scan::MergePipeline::new(units, options.debug, lazy_bytes as u64)
     });
     let gc = (pre.is_some() && options.gc && rayon::current_num_threads() >= 8)
         .then(|| bald_gc_pre::GcPipeline::new(units));

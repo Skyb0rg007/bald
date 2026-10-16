@@ -89,6 +89,8 @@ pub struct CommonArgs<'arg> {
     pub entry_from_script: bool,
     pub strip_all: bool,
     pub strip_debug: bool,
+    /// gold's `--strip-debug-gdb`: only the debug sections gdb reads.
+    pub strip_debug_gdb: bool,
     /// `-x`/`--discard-all`: keep `.symtab`, but omit ordinary local symbols.
     pub discard_locals: bool,
     pub stats: bool,

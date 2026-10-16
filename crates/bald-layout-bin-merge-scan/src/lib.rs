@@ -35,7 +35,7 @@ use bald_parallel_write::assume_init_prefix;
 /// window while each member's bytes are already hot.
 pub struct MergePipeline<'link> {
     slots: Vec<std::sync::OnceLock<Vec<(SectionId, LargeScan<'link>)>>>,
-    strip_debug: bool,
+    debug: DebugOutput,
     has_scans: AtomicBool,
     /// Record each fragment's second hash and feed `sketches`: only the
     /// giant-link dedup uses either.
@@ -46,12 +46,12 @@ pub struct MergePipeline<'link> {
 impl<'link> MergePipeline<'link> {
     /// `archive_bytes` are what the archive parse will scan; it decides
     /// whether the giant-link dedup's second hash is worth recording.
-    pub fn new(n: usize, strip_debug: bool, archive_bytes: u64) -> Self {
+    pub fn new(n: usize, debug: DebugOutput, archive_bytes: u64) -> Self {
         let hash2 =
             bald_performance_policy::merge::PRODUCTION.second_hash_for_archives(archive_bytes);
         Self {
             slots: (0..n).map(|_| std::sync::OnceLock::new()).collect(),
-            strip_debug,
+            debug,
             has_scans: AtomicBool::new(false),
             hash2,
             sketches: ScanSketches::default(),
@@ -73,7 +73,7 @@ impl<'link> MergePipeline<'link> {
                         continue;
                     }
                     let name = obj.section_name(shdr);
-                    if !is_placed(shdr, name, DebugOutput::new(self.strip_debug, false)) {
+                    if !is_placed(shdr, name, self.debug) {
                         continue;
                     }
                     let data = obj.section_bytes(shndx)?;

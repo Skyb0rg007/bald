@@ -455,6 +455,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 .collect()
         },
         strip_debug: args.common.strip_debug || args.common.strip_all,
+        strip_debug_gdb: args.common.strip_debug_gdb,
         omit_gnu_pubnames: omit_gnu_pubnames(args, arch),
         strip_all: args.common.strip_all,
         discard_locals: args.common.discard_locals,

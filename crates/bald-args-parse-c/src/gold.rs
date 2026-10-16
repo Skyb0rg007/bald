@@ -96,14 +96,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             "--no-ctors-in-init-array is not implemented: bald folds legacy .ctors \
                  into .init_array, which is what the positive form asks for"
         ),
-        "--section-ordering-file"
-        | "--weak-unresolved-symbols"
-        | "--strip-debug-gdb"
-        | "--strip-debug-non-line" => bail!(
-            "{arg} is not implemented: a linker script's SECTIONS orders output \
+        // Only the DWARF sections gdb 7.4 read (gold's list): the rest of a
+        // `.debug_*` family is dropped as --strip-debug drops it all.
+        "--strip-debug-gdb" => state.common.strip_debug_gdb = true,
+        "--section-ordering-file" | "--weak-unresolved-symbols" | "--strip-debug-non-line" => {
+            bail!(
+                "{arg} is not implemented: a linker script's SECTIONS orders output \
                  sections, --unresolved-symbols decides what an unresolved reference \
                  does, and bald's --strip-debug is all-or-nothing"
-        ),
+            )
+        }
         s if s.starts_with("--section-ordering-file=") => bail!(
             "{s} is not implemented: a linker script's SECTIONS command orders \
                  output sections"

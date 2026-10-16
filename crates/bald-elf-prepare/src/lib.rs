@@ -127,7 +127,11 @@ pub fn prepare_link_expanded<'link>(
     let archive_options = bald_elf_archive_prepare::PreparationOptions {
         pipelines: bald_elf_archive_prepare::PipelineOptions {
             merge: !args.elf.output_kind.is_relocatable(),
-            strip_debug: args.common.strip_debug || args.common.strip_all,
+            debug: bald_layout_bin_names::DebugOutput::new(
+                args.common.strip_debug || args.common.strip_all,
+                false,
+            )
+            .with_gdb_only(args.common.strip_debug_gdb),
             gc: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
         },
         roots: bald_elf_archive_prepare::Roots {

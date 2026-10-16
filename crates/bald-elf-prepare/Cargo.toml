@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-elf-needed = { path = "../bald-elf-needed" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-output-prepopulate = { path = "../bald-output-prepopulate" }
