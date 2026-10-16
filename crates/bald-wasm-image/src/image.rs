@@ -303,6 +303,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         crate::shared::Address {
             global,
             offset: offset & address_limit,
+            got: dynamic_got.contains_key(&r),
         }
     };
     // Ordinary data acquired addresses monotonically in layout order. Pooled
@@ -518,6 +519,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             let tls_base = crate::shared::Address {
                 global: Some(0),
                 offset: tls_base,
+                got: false,
             };
             let initializers: Vec<_> = (startup_tls_base.then_some((tls.global, tls_base)))
                 .into_iter()

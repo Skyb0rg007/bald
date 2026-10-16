@@ -75,8 +75,20 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                     data_index.is_some(),
                     "absolute dynamic relocation outside data; compile with -fPIC"
                 );
-                bytes[r.offset..r.offset + r.width()].fill(0);
-                continue;
+                // __wasm_apply_data_relocs stores the address. As in wasm-ld,
+                // the word holds it relative to the module's bases first, or
+                // 0 for an imported symbol.
+                let target = resolve((oi, r.index()));
+                let symbol = &objects[target.0].symbols[target.1];
+                if dynamic_got.contains_key(&target)
+                    || symbol.undefined()
+                    || symbol.flags & 0x100 != 0
+                    || (matches!(r.kind, 2 | 19)
+                        && (table_ids.get(values[&target]).is_none() || is_stub(values[&target])))
+                {
+                    bytes[r.offset..r.offset + r.width()].fill(0);
+                    continue;
+                }
             }
             let target = if r.kind == 6 {
                 None

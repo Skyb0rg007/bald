@@ -3190,6 +3190,29 @@ helper:
                     out=self.link(inputs,'--export=distance','--export=follow',linker=linker)
                     self.assertEqual(self.execute(out,'[String(e.distance()),e.follow()]'),['-4',5],(linker,wide))
 
+    def test_pic_data_and_imports_match_wasm_ld(self):
+        # As in wasm-ld, PIC data words hold the address relative to the
+        # module's bases (0 for an imported symbol) before
+        # __wasm_apply_data_relocs stores it; the import section starts with
+        # the memory and table; and a GOT entry is stored without adding 0.
+        source = ('static int local = 7; int global_def = 8; extern int ext; int fn(void){return 1;} '
+                  'extern int extfn(void); static int sfn(void){return 2;} '
+                  'int *ptrs[] = {&local, &global_def, &ext, (int*)&fn, (int*)&extfn, &local+3, (int*)&sfn}; '
+                  'int use(void){return *ptrs[0];}')
+        hidden = self.obj('pic_words_hidden', source, '-fPIC')
+        visible = self.obj('pic_words_visible', source, '-fPIC', '-fvisibility=default')
+        for obj, flags in [(hidden, ['--shared', '--export=use']), (visible, ['--shared']), (visible, ['--pie', '--export=use'])]:
+            sections = []
+            for linker in [BINARY, LLD]:
+                out = self.link([obj], IMPORT_DYNAMIC, *flags, linker=linker)
+                sections.append({kind: payload for kind, payload in wasm_sections(out.read_bytes()) if kind in (2, 11)})
+            self.assertEqual(sections[0][11], sections[1][11], (obj.name, flags))
+            if obj == hidden:
+                self.assertEqual(sections[0][2], sections[1][2], flags)
+        out = self.link([visible], IMPORT_DYNAMIC, '--shared')
+        listing = run('llvm-objdump', '-d', out).stdout
+        self.assertNotIn('i32.const\t0\n', listing.split('<__wasm_apply_data_relocs>:')[1].split('\n\n')[0].replace(' ', '\t').replace('\t\t', '\t'))
+
     def test_relocatable_shared_and_import_dynamic_match_wasm_ld(self):
         # As in wasm-ld, -r output defines the memory holding its data, or
         # imports it as env.memory (first) for --import-memory and --shared;

@@ -228,6 +228,43 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
                 + u32::from(opts.import_memory.is_some())
                 + tables.imports.len() as u32,
         );
+        // As in wasm-ld: the memory, then the table, the loader's bases,
+        // the other imports and the GOT. Indices count each kind separately,
+        // so the order of kinds is free.
+        if let Some((module, field)) = &opts.import_memory {
+            name(&mut p, module);
+            name(&mut p, field);
+            p.push(2);
+            memory_type(&mut p, opts, initial, maximum, memory64);
+        }
+        for (import, ty) in &tables.imports {
+            name(&mut p, import.module);
+            name(&mut p, import.name);
+            p.push(1);
+            ty.write(&mut p);
+        }
+        let bases = global_imports
+            .iter()
+            .take_while(|import| {
+                import.module == "env"
+                    && matches!(
+                        import.name,
+                        "__stack_pointer"
+                            | "__init_stack_pointer"
+                            | "__memory_base"
+                            | "__table_base"
+                    )
+            })
+            .count();
+        let global = |p: &mut Vec<u8>, import: &bald_wasm_object::object::Import<'_>| {
+            name(p, import.module);
+            name(p, import.name);
+            p.push(3);
+            bald_wasm_value_types::write_global(p, import.ty);
+        };
+        for import in &global_imports[..bases] {
+            global(&mut p, import);
+        }
         for (i, ty) in imports {
             name(&mut p, i.module);
             name(&mut p, i.name);
@@ -240,23 +277,8 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
             p.extend([4, 0]);
             uint(&mut p, *ty);
         }
-        for import in global_imports {
-            name(&mut p, import.module);
-            name(&mut p, import.name);
-            p.push(3);
-            bald_wasm_value_types::write_global(&mut p, import.ty);
-        }
-        for (import, ty) in &tables.imports {
-            name(&mut p, import.module);
-            name(&mut p, import.name);
-            p.push(1);
-            ty.write(&mut p);
-        }
-        if let Some((module, field)) = &opts.import_memory {
-            name(&mut p, module);
-            name(&mut p, field);
-            p.push(2);
-            memory_type(&mut p, opts, initial, maximum, memory64);
+        for import in &global_imports[bases..] {
+            global(&mut p, import);
         }
         section(&mut output, 2, &p);
     }
