@@ -25,7 +25,7 @@ pub struct DyldContext<'a> {
     pub import_ordinals: &'a FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: &'a FxHashSet<NameId>,
     /// Exported weak definitions of this image that dyld may coalesce with
-    /// another image's copy: references to them are weak-bound, not rebased.
+    /// another image's copy: classic references need rebases and weak binds.
     pub weak_defs: &'a FxHashSet<NameId>,
     /// Strong exports replacing dependency weak definitions, for classic dyld.
     pub strong_overrides: &'a [&'a [u8]],
@@ -239,12 +239,6 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                 auth: None,
             });
         }
-        if chained {
-            all_rebases = rebases;
-        } else {
-            rebase_blob = macho_dyld::encode_rebase(rebases)?;
-        }
-
         let mut binds = Vec::new();
         let slot_binds = (got_names.iter().enumerate())
             .map(|(index, name)| (name, got_addr + (index * 8) as u64))
@@ -297,6 +291,20 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                 weak: false,
                 auth: bind.auth,
             }));
+        }
+        if chained {
+            all_rebases = rebases;
+        } else {
+            // Coalescing can keep this image's definition without rewriting
+            // its weak locations. Slide their linked defaults first.
+            if !no_pie {
+                rebases.extend(weak_binds.iter().map(|bind| Rebase {
+                    seg: bind.seg,
+                    seg_off: bind.seg_off,
+                    auth: bind.auth,
+                }));
+            }
+            rebase_blob = macho_dyld::encode_rebase(rebases)?;
         }
         binds_to_weak = !weak_binds.is_empty();
         if chained {

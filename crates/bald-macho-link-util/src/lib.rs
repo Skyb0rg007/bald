@@ -125,8 +125,8 @@ pub struct RebaseInputs<'a> {
     pub data_segments: &'a [SegOut],
     pub image_base: u64,
     pub text_vmsize: u64,
-    /// Weak definitions of this image that dyld coalesces: a pointer to one
-    /// is weak-bound rather than rebased.
+    /// Weak definitions of this image that dyld coalesces: their pointers
+    /// need weak binds, plus rebases when encoded as classic fixups.
     pub weak_defs: &'a FxHashSet<NameId>,
     /// `-no_pie`: the image loads where it was linked, so a pointer into it
     /// needs no rebase, wherever it is; binds and weak binds still apply.
@@ -245,8 +245,8 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
                             continue;
                         };
                         if let Some(name) = weak_name {
-                            // The field holds the addend; dyld overwrites it
-                            // with the coalesced definition plus that addend.
+                            // Record the input addend; the relocated field
+                            // holds the linked definition plus that addend.
                             let off = r.r_address as usize;
                             weak_binds.push(WeakBind {
                                 seg,

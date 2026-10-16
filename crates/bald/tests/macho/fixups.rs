@@ -1564,3 +1564,85 @@ fn empty_dylib_export_commands_do_not_leak_symbol_table_definitions() {
         }
     }
 }
+
+/// Weak coalescing may leave an image's own definition selected. Classic
+/// pointers must already work after rebasing, before any weak override.
+#[test]
+fn classic_weak_locations_rebase_their_default_definitions() {
+    if !have_tools() {
+        return;
+    }
+    for (arch, target) in [("arm64", ARM64), ("x86_64", "x86_64-apple-macos11")] {
+        let t = Md::new();
+        let object = t.cc_for(
+            target,
+            "weak-default.c",
+            "__attribute__((weak)) int values[3]={7,8,9};\n\
+             __attribute__((weak)) int weak_fn(void){return 7;}\n\
+             int *pointer=&values[1]; int (*fp)(void)=weak_fn;\n\
+             int answer(void){return values[0]+*pointer+fp()+weak_fn();}",
+        );
+        let flags = [
+            "-arch",
+            arch,
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-dylib",
+            "-no_fixup_chains",
+        ];
+        let reference = t.path("reference.dylib");
+        let result = Command::new(ld64())
+            .args(flags)
+            .arg(&object)
+            .arg("-o")
+            .arg(&reference)
+            .output()
+            .unwrap();
+        assert_success(&result, "ld64.lld");
+        for incremental in [false, true] {
+            let mut options = flags.to_vec();
+            if incremental {
+                options.push("--incremental");
+            }
+            let output = t.link_to_ok("weak-default.dylib", &[&object], &options);
+            for (label, image) in [("lld", &reference), ("bald", &output)] {
+                let rebases = objdump(&["--macho", "--rebase"], image);
+                let addresses: Vec<_> = rebases
+                    .lines()
+                    .filter_map(|line| {
+                        let address = line.split_whitespace().nth(2)?;
+                        u64::from_str_radix(address.strip_prefix("0x")?, 16).ok()
+                    })
+                    .collect();
+                let weak = objdump(&["--macho", "--weak-bind"], image);
+                let bytes = std::fs::read(image).unwrap();
+                let mut count = 0;
+                for line in weak.lines() {
+                    let fields: Vec<_> = line.split_whitespace().collect();
+                    if fields.len() != 6 || !fields[2].starts_with("0x") {
+                        continue;
+                    }
+                    let address = u64::from_str_radix(&fields[2][2..], 16).unwrap();
+                    assert!(
+                        addresses.contains(&address),
+                        "{label}, {arch}, incremental={incremental}: weak location {address:#x} has no rebase:\n{rebases}\n{weak}"
+                    );
+                    let initial = read_at_vmaddr(&bytes, address, 8).unwrap();
+                    let addend: i64 = fields[4].parse().unwrap();
+                    assert_eq!(
+                        le64(&initial, 0),
+                        sym_addr(image, fields[5]).wrapping_add_signed(addend),
+                        "{line}"
+                    );
+                    count += 1;
+                }
+                assert!(
+                    count >= 4,
+                    "fixture must cover GOT, function and data pointers: {weak}"
+                );
+            }
+        }
+    }
+}

@@ -1546,9 +1546,10 @@ its address.
   its own exported weak definitions (calls through a stub, GOT loads and data
   pointers) are weak-bound, so dyld points them at the copy every image
   agrees on, such as an executable's override. Classic dyld info gets a
-  weak-bind stream and chained fixups get weak-lookup imports, both with
-  `MH_BINDS_TO_WEAK`. An executable does this only for weak definitions a
-  linked dylib also exports weak. A name several dylibs export resolves to a
+  weak-bind stream plus rebases for the linked default pointers; coalescing
+  may keep those defaults without rewriting them. Chained fixups get
+  weak-lookup imports. Both formats set `MH_BINDS_TO_WEAK`. An executable
+  does this only for weak definitions a linked dylib also exports weak. A name several dylibs export resolves to a
   strong export in preference to a weak one, whatever the link order, as in
   ld64. Not done: an executable's own references to a symbol a dylib exports
   weak are bound to that dylib and not weak-bound, and no ld64 difference
