@@ -206,7 +206,35 @@ enum Naming {
 }
 
 pub fn import_library(machine: u16, dll_name: &str, exports: &[ExportSymbol]) -> Result<Vec<u8>> {
-    write_import_library(machine, dll_name, exports, Naming::Gnu)
+    gnu_import_library(machine, dll_name, exports, GnuExtras::default())
+}
+
+/// What GNU ld's import-library options add.
+#[derive(Clone, Copy, Default)]
+pub struct GnuExtras<'a> {
+    /// `--exclude-modules-for-implib`: these objects (name, bytes, defined
+    /// external names) whole, as members named for themselves.
+    pub objects: &'a [(String, &'a [u8], Vec<Vec<u8>>)],
+}
+
+/// GNU ld's import library, with what `extras` adds.
+pub fn gnu_import_library(
+    machine: u16,
+    dll_name: &str,
+    exports: &[ExportSymbol],
+    extras: GnuExtras<'_>,
+) -> Result<Vec<u8>> {
+    let (mut members, mut index_symbols) = import_members(machine, dll_name, exports, Naming::Gnu)?;
+    let mut names = Vec::new();
+    for (name, bytes, defined) in extras.objects {
+        for symbol in defined {
+            index_symbols.push((symbol.clone(), members.len()));
+        }
+        let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        names.push((members.len(), base.to_owned()));
+        members.push(bytes.to_vec());
+    }
+    bald_pe_implib_archive::write_named(dll_name, &members, &names, &index_symbols)
 }
 
 /// The import library GNU ld makes of a DLL it links against directly.
@@ -236,6 +264,19 @@ fn write_import_library(
     exports: &[ExportSymbol],
     naming: Naming,
 ) -> Result<Vec<u8>> {
+    let (members, index_symbols) = import_members(machine, dll_name, exports, naming)?;
+    bald_pe_implib_archive::write(dll_name, &members, &index_symbols)
+}
+
+type Members = (Vec<Vec<u8>>, Vec<(Vec<u8>, usize)>);
+
+/// The import library's members and its index: (symbol, member).
+fn import_members(
+    machine: u16,
+    dll_name: &str,
+    exports: &[ExportSymbol],
+    naming: Naming,
+) -> Result<Members> {
     if !matches!(
         machine,
         IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64 | IMAGE_FILE_MACHINE_I386
@@ -354,7 +395,7 @@ fn write_import_library(
             members.push(renames::weak_alias(machine, target, alias));
         }
     }
-    bald_pe_implib_archive::write(dll_name, &members, &index_symbols)
+    Ok((members, index_symbols))
 }
 
 /// Add the short import member for `symbol`, named for `name`, and its

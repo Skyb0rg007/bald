@@ -145,6 +145,9 @@ pub struct PeArgs {
     pub stub: Option<PathBuf>,
     /// lld-link's `/print-search-paths`.
     pub print_search_paths: bool,
+    /// GNU ld's `--exclude-modules-for-implib`: objects not auto-exported,
+    /// which the import library carries whole.
+    pub excluded_modules: Vec<String>,
     /// GNU ld's `--[no-]leading-underscore`, the last given.
     pub leading_underscore: Option<bool>,
     /// None: the target's default (on for 64-bit images, off for i386).
@@ -252,6 +255,7 @@ impl Default for PeArgs {
             short_section_names: false,
             stub: None,
             print_search_paths: false,
+            excluded_modules: Vec::new(),
             leading_underscore: None,
             lto_library: None,
             lto_adapter: None,

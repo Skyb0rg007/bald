@@ -1630,7 +1630,15 @@ ones, from COFF objects, import libraries and static archives.
   of `.reloc`'s entries as 64-bit words in address order (GNU ld also
   lists debug sections' absolute relocations). `--base_file`, the spelling
   GNU ld's `--help` shows, is rejected as GNU ld rejects it. `--compat-implib` is
-  refused: its `___imp_` aliases need GNU ld's long-format import members.
+  refused: its `___imp_` aliases need GNU ld's long-format import members
+  (a weak alias member does not pull in GNU ld).
+  `--exclude-modules-for-implib=a.o,b.o` keeps the named objects (by the
+  name the command line gave, or an archive member's own name) out of the
+  automatic exports and puts them whole into the import library, under
+  their own names, as GNU ld does. `--use-nul-prefixed-import-tables`
+  shapes only GNU ld's long-format import members; Bald's short ones leave
+  the lookup and address lists to the client's linker, so it changes
+  nothing.
   `--enable-long-section-names` is GNU ld's default for images, and
   `--disable-long-section-names` leaves each section header the first 8
   bytes of its name and writes no long name, debug sections' included, as

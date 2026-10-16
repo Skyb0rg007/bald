@@ -644,6 +644,7 @@ pub fn load<'link>(
                     filter: bald_pe_write_plan::export_filter::AutoExportFilter {
                         symbols: &pe_args.excluded_symbols,
                         libraries: &pe_args.excluded_libraries,
+                        modules: &pe_args.excluded_modules,
                     },
                 },
             )? {

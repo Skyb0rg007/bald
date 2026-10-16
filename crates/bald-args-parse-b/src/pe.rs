@@ -240,10 +240,31 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         // and other niche
         // output controls. Each would change the file bald writes, so
         // each is refused by name rather than ignored.
+        // GNU ld's long-format import libraries begin each DLL's lookup and
+        // address lists with a null entry under this option. Bald's short
+        // import members leave those lists to the client's linker, so
+        // there is nothing to prefix.
+        "--use-nul-prefixed-import-tables" => {}
+        "--exclude-modules-for-implib" => {
+            let modules = next(arg)?;
+            pe.excluded_modules.extend(
+                modules
+                    .split([',', ':'])
+                    .filter(|m| !m.is_empty())
+                    .map(str::to_owned),
+            );
+        }
+        s if s.starts_with("--exclude-modules-for-implib=") => pe.excluded_modules.extend(
+            s["--exclude-modules-for-implib=".len()..]
+                .split([',', ':'])
+                .filter(|m| !m.is_empty())
+                .map(str::to_owned),
+        ),
+        // `--compat-implib`'s `___imp_` names need GNU ld's long-format
+        // import members (a weak alias does not pull a member in GNU ld).
         "--compat-implib"
         | "--enable-extra-pe-debug"
         | "--enable-extra-pep-debug"
-        | "--exclude-modules-for-implib"
         | "--force-exe-suffix"
         | "--thumb-entry" => bail!("{arg} is not implemented by bald's PE/COFF backend"),
         // GNU ld's PE `--help` spells `--base-file` so, but GNU ld itself

@@ -138,6 +138,7 @@ fn link_output<'a>(
             filter: bald_pe_write_plan::export_filter::AutoExportFilter {
                 symbols: &opts.excluded_symbols,
                 libraries: &opts.excluded_libraries,
+                modules: &opts.excluded_modules,
             },
             dll_name: &opts.dll_name,
             stdcall: opts.stdcall,

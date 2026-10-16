@@ -6,9 +6,7 @@ use bald_pe_resources::resources;
 use anyhow::{Context, Result, ensure};
 use bald_coff as coff;
 use bald_input_load::{InputContext, mmap_input};
-use bald_pe_implib::{
-    definition_file, import_library, lld_link_definition_file, lld_link_import_library,
-};
+use bald_pe_implib::{definition_file, lld_link_definition_file, lld_link_import_library};
 use bald_pe_write_link::{
     link_with_outputs_timed, link_with_pdb_output_timed, link_with_pdb_timed,
 };
@@ -371,6 +369,7 @@ pub fn finish<'link>(
         },
         excluded_symbols,
         excluded_libraries: pe_args.excluded_libraries.clone(),
+        excluded_modules: pe_args.excluded_modules.clone(),
         exports: explicit_exports,
         large_address_aware: pe_args.large_address_aware.unwrap_or(!i386),
         allow_multiple_definition,
@@ -551,7 +550,14 @@ pub fn finish<'link>(
                 let mingw = pe_args.stdcall.mingw;
                 lld_link_import_library(opts.machine, &import_name, &linked.exports, mingw)?
             } else {
-                import_library(opts.machine, &opts.dll_name, &linked.exports)?
+                let modules = implib_modules(&objects, &pe_args.excluded_modules);
+                let extras = bald_pe_implib::GnuExtras { objects: &modules };
+                bald_pe_implib::gnu_import_library(
+                    opts.machine,
+                    &opts.dll_name,
+                    &linked.exports,
+                    extras,
+                )?
             },
             output_transaction,
         )
@@ -665,4 +671,32 @@ fn dos_stub(path: &std::path::Path) -> Result<Vec<u8>> {
         path.display()
     );
     Ok(stub)
+}
+
+/// The objects `--exclude-modules-for-implib` names, with their defined
+/// external names, which the import library carries whole, as GNU ld does.
+fn implib_modules<'a>(
+    objects: &[coff::CoffObject<'a>],
+    modules: &[String],
+) -> Vec<(String, &'a [u8], Vec<Vec<u8>>)> {
+    let filter = bald_pe_write_plan::export_filter::AutoExportFilter {
+        modules,
+        ..Default::default()
+    };
+    (objects.iter())
+        .filter(|object| !modules.is_empty() && filter.module(&object.name))
+        .map(|object| {
+            let member = (object.name.strip_suffix(')'))
+                .and_then(|inner| inner.rsplit_once('(').map(|(_, member)| member))
+                .unwrap_or(&object.name);
+            let defined = (object.symbols.iter())
+                .filter(|symbol| {
+                    symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                        && symbol.section_number != 0
+                })
+                .map(|symbol| object.symbol_name(symbol).to_vec())
+                .collect();
+            (member.to_owned(), object.data, defined)
+        })
+        .collect()
 }

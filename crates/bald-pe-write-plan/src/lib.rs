@@ -330,6 +330,7 @@ pub struct PeOptions {
     pub stdcall: bald_pe_write_types::StdcallExports,
     pub excluded_symbols: Vec<String>,
     pub excluded_libraries: Vec<String>,
+    pub excluded_modules: Vec<String>,
     /// Explicit `/EXPORT:` specifications supplied by the command line.
     pub exports: Vec<String>,
     pub large_address_aware: bool,
@@ -432,6 +433,7 @@ impl Default for PeOptions {
             stdcall: bald_pe_write_types::StdcallExports::default(),
             excluded_symbols: Vec::new(),
             excluded_libraries: Vec::new(),
+            excluded_modules: Vec::new(),
             exports: Vec::new(),
             large_address_aware: true,
             allow_multiple_definition: false,

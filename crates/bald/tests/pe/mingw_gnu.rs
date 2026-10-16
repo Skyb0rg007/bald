@@ -732,3 +732,85 @@ fn leading_underscore_options_match_the_default_or_are_refused() {
         assert!(String::from_utf8_lossy(&refused.stderr).contains("is not supported"));
     }
 }
+
+/// GNU ld's `--exclude-modules-for-implib`: the named objects (loose, or an
+/// archive member by its own name) export nothing automatically and travel
+/// whole in the import library, where a client finds their code; and
+/// `--use-nul-prefixed-import-tables`, which only shapes GNU ld's
+/// long-format members, changes nothing in Bald's short ones.
+#[test]
+fn exclude_modules_for_implib_ship_the_objects_in_the_import_library() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    let ld = "x86_64-w64-mingw32-ld";
+    if !have(gcc) || !has(ld) || !has("x86_64-w64-mingw32-ar") {
+        return;
+    }
+    let t = P::new();
+    compile(&t, gcc, "d.c", "int foo(void){ return 1; }\n", &[]);
+    compile(&t, gcc, "hm.c", "int helper(void){ return 7; }\n", &[]);
+    compile(
+        &t,
+        gcc,
+        "u.c",
+        "int helper(void);\nint useh(void){ return helper(); }\n",
+        &[],
+    );
+    run(Command::new("x86_64-w64-mingw32-ar")
+        .current_dir(t.dir.path())
+        .args(["rcs", "libh.a", "hm.o"]));
+    compile(
+        &t,
+        gcc,
+        "c.c",
+        "#include <stdio.h>\nint foo(void); int helper(void);\n\
+         int main(){ printf(\"%d\\n\", foo() + helper()); return 0; }\n",
+        &[],
+    );
+    let bald = bald_executable().to_str().unwrap().to_owned();
+    for inputs in [&["d.o", "hm.o"][..], &["d.o", "u.o", "libh.a"]] {
+        let mut exports = Vec::new();
+        for linker in [bald.as_str(), ld] {
+            run(Command::new(linker)
+                .current_dir(t.dir.path())
+                .args([
+                    "-m",
+                    "i386pep",
+                    "--shared",
+                    "-o",
+                    "d.dll",
+                    "--out-implib",
+                    "libd.a",
+                ])
+                .args([
+                    "--exclude-modules-for-implib=hm.o",
+                    "--use-nul-prefixed-import-tables",
+                ])
+                .args(inputs));
+            let table = run(Command::new("llvm-readobj")
+                .arg("--coff-exports")
+                .arg(t.path("d.dll")));
+            exports.push(
+                table
+                    .lines()
+                    .filter(|line| line.contains("Name:"))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+            );
+            let members = run(Command::new("x86_64-w64-mingw32-ar")
+                .current_dir(t.dir.path())
+                .args(["t", "libd.a"]));
+            assert!(
+                members.lines().any(|member| member == "hm.o"),
+                "{linker}: {members}"
+            );
+            if inputs.len() == 2 {
+                run(Command::new(gcc)
+                    .current_dir(t.dir.path())
+                    .args(["c.o", "libd.a", "-o", "c.exe"]));
+                assert_eq!(output(&t, "c.exe"), "8\r\n", "{linker}");
+            }
+        }
+        assert_eq!(exports[0], exports[1], "{inputs:?}");
+        assert!(!exports[0].iter().any(|line| line.contains("helper")));
+    }
+}

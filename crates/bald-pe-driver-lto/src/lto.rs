@@ -289,6 +289,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 } else {
                     &[]
                 },
+                modules: &[],
             };
             ensure!(
                 filter.allows(&object.name, b""),
