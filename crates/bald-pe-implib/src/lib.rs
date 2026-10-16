@@ -354,7 +354,7 @@ fn write_import_library(
             members.push(renames::weak_alias(machine, target, alias));
         }
     }
-    write_archive(dll_name, &members, &index_symbols)
+    bald_pe_implib_archive::write(dll_name, &members, &index_symbols)
 }
 
 /// Add the short import member for `symbol`, named for `name`, and its
@@ -376,91 +376,6 @@ fn push_short_import(
         (name, name_type, export_name),
     )?);
     Ok(())
-}
-
-/// A COFF archive as llvm-lib and lld-link /implib write one: the first
-/// (big-endian, member order) and second (little-endian, sorted) linker
-/// members, the `//` long-name table when the DLL's name does not fit the
-/// 16-byte header field, then the members.
-fn write_archive(
-    dll_name: &str,
-    members: &[Vec<u8>],
-    index_symbols: &[(Vec<u8>, usize)],
-) -> Result<Vec<u8>> {
-    let symbol_count =
-        u32::try_from(index_symbols.len()).context("PE import-library symbol count exceeds u32")?;
-    let member_count =
-        u32::try_from(members.len()).context("PE import-library member count exceeds u32")?;
-    let names_size = index_symbols.iter().try_fold(0usize, |total, (name, _)| {
-        total
-            .checked_add(name.len() + 1)
-            .context("PE import-library index size overflows usize")
-    })?;
-    let first_size = 4 + 4 * index_symbols.len() + names_size;
-    let second_size = 4 + 4 * members.len() + 4 + 2 * index_symbols.len() + names_size;
-    // Every member is named for the DLL, as lld-link's are: GNU ld sorts
-    // `.idata$*` contributions by archive member name, and the lookup
-    // table's terminator must follow the DLL's imports. A name longer than
-    // the header's 15 bytes and its `/` lives in the `//` table instead.
-    let (member_name, long_names) = if dll_name.len() < 16 {
-        (format!("{dll_name}/"), Vec::new())
-    } else {
-        let mut table = dll_name.as_bytes().to_vec();
-        table.push(0);
-        ("/0".to_owned(), table)
-    };
-    let padded = |size: usize| 60 + size + (size & 1);
-    let mut cursor = 8 + padded(first_size) + padded(second_size);
-    if !long_names.is_empty() {
-        cursor += padded(long_names.len());
-    }
-    let mut member_offsets = Vec::with_capacity(members.len());
-    for member in members {
-        member_offsets
-            .push(u32::try_from(cursor).context("PE import-library member offset exceeds u32")?);
-        cursor = cursor
-            .checked_add(padded(member.len()))
-            .context("PE import-library member range overflows usize")?;
-    }
-    let mut first = Vec::with_capacity(first_size);
-    first.extend_from_slice(&symbol_count.to_be_bytes());
-    for &(_, member) in index_symbols {
-        first.extend_from_slice(&member_offsets[member].to_be_bytes());
-    }
-    for (name, _) in index_symbols {
-        first.extend_from_slice(name);
-        first.push(0);
-    }
-    let mut sorted: Vec<&(Vec<u8>, usize)> = index_symbols.iter().collect();
-    sorted.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut second = Vec::with_capacity(second_size);
-    second.extend_from_slice(&member_count.to_le_bytes());
-    for offset in &member_offsets {
-        second.extend_from_slice(&offset.to_le_bytes());
-    }
-    second.extend_from_slice(&symbol_count.to_le_bytes());
-    for &(_, member) in &sorted {
-        // One-based member numbers.
-        let number = u16::try_from(member + 1)
-            .context("PE import-library has too many members for its second linker member")?;
-        second.extend_from_slice(&number.to_le_bytes());
-    }
-    for (name, _) in &sorted {
-        second.extend_from_slice(name);
-        second.push(0);
-    }
-    let mut out = Vec::with_capacity(cursor);
-    out.extend_from_slice(b"!<arch>\n");
-    push_member(&mut out, "/", &first, false)?;
-    push_member(&mut out, "/", &second, false)?;
-    if !long_names.is_empty() {
-        push_member(&mut out, "//", &long_names, false)?;
-    }
-    for member in members {
-        push_member(&mut out, &member_name, member, true)?;
-    }
-    debug_assert_eq!(out.len(), cursor);
-    Ok(out)
 }
 
 /// A short import member named for `name`, importing what `name_type`
@@ -511,34 +426,6 @@ fn short_import(
         out.push(0);
     }
     Ok(out)
-}
-
-fn push_member(out: &mut Vec<u8>, name: &str, body: &[u8], file: bool) -> Result<()> {
-    let mut header = [b' '; 60];
-    let name = name.as_bytes();
-    header[..name.len().min(16)].copy_from_slice(&name[..name.len().min(16)]);
-    // Date, user and group 0; an import member's mode 644, as llvm-lib's.
-    // The `//` table leaves them blank.
-    if name != b"//" {
-        header[16] = b'0';
-        header[28] = b'0';
-        header[34] = b'0';
-        let mode: &[u8] = if file { b"644" } else { b"0" };
-        header[40..40 + mode.len()].copy_from_slice(mode);
-    }
-    let size = body.len().to_string();
-    if size.len() > 10 {
-        bail!("PE import-library member exceeds the archive size field");
-    }
-    header[48..48 + size.len()].copy_from_slice(size.as_bytes());
-    header[58] = b'`';
-    header[59] = b'\n';
-    out.extend_from_slice(&header);
-    out.extend_from_slice(body);
-    if !body.len().is_multiple_of(2) {
-        out.push(b'\n');
-    }
-    Ok(())
 }
 
 #[cfg(test)]

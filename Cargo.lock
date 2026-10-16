@@ -6863,7 +6863,15 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-error",
+ "bald-pe-implib-archive",
  "bald-pe-write-types",
+]
+
+[[package]]
+name = "bald-pe-implib-archive"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]
