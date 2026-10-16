@@ -13,7 +13,7 @@ pub struct DecodedModule<'a> {
 }
 pub struct Request<'a> {
     pub settings: [u32; 5],
-    pub strings: [&'a [u8]; 8],
+    pub strings: [&'a [u8]; 9],
     /// Skipped inputs, native definitions, visible names, interposable names.
     pub lists: [Vec<&'a [u8]>; 4],
     pub modules: Vec<DecodedModule<'a>>,
@@ -61,7 +61,7 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>> {
             && settings[4] != 0,
         "invalid LTO request settings"
     );
-    let mut strings = [&[][..]; 8];
+    let mut strings = [&[][..]; 9];
     for value in &mut strings {
         *value = r.bytes()?;
     }
@@ -116,7 +116,7 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>> {
 impl Request<'_> {
     /// Apply distributed ThinLTO output mapping before crossing the LLVM boundary.
     pub fn skipped_paths(&self) -> Vec<Vec<u8>> {
-        let [old, replacement, _, suffix]: [&[u8]; 4] = self.strings[4..].try_into().unwrap();
+        let [old, replacement, _, suffix]: [&[u8]; 4] = self.strings[4..8].try_into().unwrap();
         self.lists[0]
             .iter()
             .map(|&name| {

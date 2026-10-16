@@ -8,7 +8,7 @@ use std::{collections::BTreeSet, fs};
 fn request(flags: u32) -> Request<'static> {
     Request {
         settings: [flags, 2, 2, 0, 1],
-        strings: [&[]; 8],
+        strings: [&[]; 9],
         lists: std::array::from_fn(|_| vec![]),
         modules: vec![],
     }

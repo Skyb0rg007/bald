@@ -355,7 +355,6 @@ pub const UNSUPPORTED: &[&str] = &[
     "lto-cs-profile-file",
     "lto-cs-profile-generate",
     "lto-sample-profile",
-    "dwodir",
     "thinlto-distributor",
     "thinlto-distributor-arg",
     "thinlto-emit-imports-files",

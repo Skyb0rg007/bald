@@ -117,6 +117,7 @@ fn probe_request<'a>(request: &'a Request<'a>, module: usize) -> Request<'a> {
     let mut strings = request.strings;
     strings[0] = &[];
     strings[1] = &[];
+    strings[8] = &[];
     Request {
         settings,
         strings,

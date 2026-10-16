@@ -206,6 +206,34 @@ fn apply_section(
             site_rva,
             target,
         )?;
+        // DWARF's references between debug sections are section offsets,
+        // even when COFF encodes them as absolute address relocations. These
+        // sections are not loaded at image_base, as lld-link's debug RVAs
+        // model by cancelling the image base.
+        let debug_target = dwarf
+            && matches!(
+                (opts.machine, reloc.rtype),
+                (
+                    bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
+                    bald_coff_types::IMAGE_REL_AMD64_ADDR32
+                        | bald_coff_types::IMAGE_REL_AMD64_ADDR64
+                ) | (
+                    bald_coff_types::IMAGE_FILE_MACHINE_ARM64,
+                    bald_coff_types::IMAGE_REL_ARM64_ADDR32
+                        | bald_coff_types::IMAGE_REL_ARM64_ADDR64
+                ) | (
+                    bald_coff_types::IMAGE_FILE_MACHINE_I386,
+                    bald_coff_types::IMAGE_REL_I386_DIR32
+                )
+            )
+            && target
+                .out
+                .is_some_and(|out| prepared.outsecs[out.index()].name.starts_with(b".debug_"));
+        let (target_rva, target_absolute) = if debug_target {
+            (target_section_offset.unwrap_or(0), true)
+        } else {
+            (target_rva, target_absolute)
+        };
         apply_reloc(
             file,
             RelocInput {

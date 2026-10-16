@@ -17,7 +17,7 @@ use std::{
 };
 
 /// The helper's request ABI (`BALD_LTO_ABI_VERSION` in adapter/abi.h).
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 #[repr(C)]
 struct Bytes {

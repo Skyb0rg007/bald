@@ -84,6 +84,7 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
   else if (!request.has(wire::Native)) config.RelocModel = Reloc::Static;
   config.DisableVerify = request.has(wire::DisableVerify);
   config.DebugPassManager = request.has(wire::DebugPassManager);
+  config.DwoDir = request.dwo_dir.str();
   config.Options.FunctionSections = true;
   config.Options.DataSections = true;
   std::mutex diagnostics;

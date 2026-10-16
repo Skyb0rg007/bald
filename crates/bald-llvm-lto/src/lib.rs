@@ -130,6 +130,7 @@ impl Session {
             cache_policy: tuning.cache_policy.or(adapter_options.cache_policy.clone()),
             emit_llvm: tuning.emit_llvm || adapter_options.emit_llvm,
             emit_asm: tuning.emit_asm || adapter_options.emit_asm,
+            dwo_dir: tuning.dwo_dir.or(adapter_options.dwo_dir.clone()),
             ..adapter_options.clone()
         };
         adapter::compile_native(

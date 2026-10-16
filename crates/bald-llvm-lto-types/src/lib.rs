@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 /// Raw LLVM symbol attributes retain weak, common, visibility and COMDAT
 /// distinctions until the target's resolver interprets them.
 pub struct ModuleMetadata<Name = Vec<u8>> {
@@ -53,6 +56,8 @@ pub struct Tuning {
     /// bitcode, or assembly, is the output, with no image.
     pub emit_llvm: bool,
     pub emit_asm: bool,
+    /// Directory for split DWARF files emitted by the LTO backend.
+    pub dwo_dir: Option<PathBuf>,
 }
 
 impl Tuning {

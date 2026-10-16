@@ -2328,6 +2328,9 @@ and data exports, rebasing).
   `/thinlto-index-only`, writes nothing). ThinLTO
   caches are namespaced by backend arguments. ELF uses `--plugin-opt`
   instead.
+- PE `/dwodir:DIR` sends full LTO and ThinLTO split DWARF units to DIR,
+  creating it as needed, and retains their skeleton references in the image,
+  as lld-link does for clang-cl's `-flto -gsplit-dwarf` links.
 - Mach-O takes ld64.lld's LTO options: `--thinlto-index-only[=FILE]` writes
   each bitcode input's `.thinlto.bc` (and FILE, the native objects they
   stand for) and no image; `--thinlto-emit-imports-files`,
@@ -2352,9 +2355,8 @@ and data exports, rebasing).
   `/lldemit:obj` is the default. In a MinGW link, `--lto-emit-asm` is
   `/lldemit:asm` as ld.lld's MinGW driver passes it, and Bald takes
   `--lto-emit-llvm` too, as `/lldemit:llvm`. wasm-ld 23 has neither option.
-  The output cache is bypassed. A helper that predates these (request ABI
-  1, without `bald_lto_abi_version`) is refused, and discovery passes it
-  over: rebuild it with `bald-lto-build`.
+  The output cache is bypassed. A helper with an older request ABI is
+  refused, and discovery passes it over: rebuild it with `bald-lto-build`.
 - **LTO helper.** `cargo build` compiles and embeds the matching LLVM shared
   helper using an installed SDK (`LLVM_CONFIG` selects it, `CXX` overrides the
   compiler). For another SDK or packaging, build a separate helper with

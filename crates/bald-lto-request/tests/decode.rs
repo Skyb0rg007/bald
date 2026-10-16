@@ -53,9 +53,9 @@ fn rejects_invalid_settings_counts_tags_and_bits() {
         (12, 4),
         (16, 4),
         (24, 0),
-        (76, 255),
-        (90, 2),
-        (95, 32),
+        (80, 255),
+        (94, 2),
+        (99, 32),
     ] {
         let mut bad = wire.clone();
         bad[offset] = value;
@@ -68,8 +68,8 @@ fn rejects_duplicate_names_and_native_names_without_flag() {
         ("a".into(), 7),
         ("b".into(), 7),
     ])));
-    // Module header ends at 95; two records are each length + name + bits.
-    wire[105] = b'a';
+    // Module header ends at 99; two records are each length + name + bits.
+    wire[109] = b'a';
     assert!(
         decode(&wire)
             .err()
@@ -104,7 +104,7 @@ fn maps_skipped_paths_in_prefix_then_suffix_order() {
         &Config {
             partitions: 1,
             skipped: &skipped,
-            strings: ["", "", "", "", "old/", "out/", "", ".o;.bc"],
+            strings: ["", "", "", "", "old/", "out/", "", ".o;.bc", ""],
             ..Default::default()
         },
         &[],

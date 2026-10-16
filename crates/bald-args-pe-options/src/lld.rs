@@ -284,6 +284,7 @@ pub fn handle<'arg>(
                 _ => bail!("/lldemit: unknown option: {kind}"),
             };
         }
+        "dwodir" => pe.lto_tuning.dwo_dir = Some(PathBuf::from(required()?)),
         "stub" => pe.stub = Some(PathBuf::from(required()?)),
         // lld-link 23 writes this file only with /thinlto-index-only, which
         // Bald refuses; otherwise it only keeps a full-LTO object it then

@@ -909,3 +909,115 @@ fn lto_emit_writes_bitcode_or_assembly_as_lld_does() {
         assert!(path(&format!("g.exe.lto.{module}.s")).is_file(), "{module}");
     }
 }
+
+/// clang-cl passes /dwodir for LTO with -gsplit-dwarf. The backend must
+/// publish the split units there and leave skeleton references in the image.
+#[test]
+fn pe_lto_places_split_dwarf_in_the_requested_directory() {
+    let Some(worker) = native_helper(Path::new(env!("CARGO_BIN_EXE_bald"))) else {
+        return;
+    };
+    let (bin, library) = llvm_toolchain();
+    let t = tempfile::tempdir().unwrap();
+    let source = t.path().join("entry.c");
+    std::fs::write(
+        &source,
+        "int entry(int n) { int local = n * 3; return local + 1; }\n",
+    )
+    .unwrap();
+    for mode in ["full", "thin"] {
+        let object = t.path().join(format!("{mode}.obj"));
+        success(
+            Command::new(bin.join("clang"))
+                .args([
+                    "--target=x86_64-pc-windows-msvc",
+                    "-O1",
+                    "-g",
+                    "-gdwarf-5",
+                    "-gsplit-dwarf",
+                    "-c",
+                ])
+                .arg(format!("-flto={mode}"))
+                .arg(&source)
+                .arg("-o")
+                .arg(&object),
+        );
+        let mut names = Vec::new();
+        for reference in [false, true] {
+            let stem = format!("{mode}-{}", if reference { "lld" } else { "bald" });
+            let directory = t.path().join(format!("{stem} dwarf"));
+            let image = t.path().join(format!("{stem}.exe"));
+            let mut command = if reference {
+                reference_lld(Flavor::LldLink)
+            } else {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+                command
+                    .arg("--no-fork")
+                    .arg("--lto-library")
+                    .arg(&library)
+                    .arg("--lto-adapter")
+                    .arg(&worker);
+                command
+            };
+            success(
+                command
+                    .args([
+                        "/entry:entry",
+                        "/nodefaultlib",
+                        "/subsystem:console",
+                        "/debug:dwarf",
+                    ])
+                    .arg(&object)
+                    .arg(format!("/dwodir:{}", directory.display()))
+                    .arg(format!("/out:{}", image.display())),
+            );
+            let mut files: Vec<_> = std::fs::read_dir(&directory)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            files.sort();
+            assert_eq!(files.len(), 1, "{stem}: {files:?}");
+            for file in &files {
+                success(
+                    Command::new(bin.join("llvm-dwarfdump"))
+                        .arg("--verify")
+                        .arg(file),
+                );
+                let info = success(
+                    Command::new(bin.join("llvm-dwarfdump"))
+                        .arg("--debug-info")
+                        .arg(file),
+                );
+                assert!(String::from_utf8_lossy(&info.stdout).contains("entry"));
+            }
+            let skeleton = success(
+                Command::new(bin.join("llvm-dwarfdump"))
+                    .arg("--debug-info")
+                    .arg(&image),
+            );
+            let skeleton = String::from_utf8_lossy(&skeleton.stdout);
+            assert!(skeleton.contains("DW_AT_dwo_name"), "{skeleton}");
+            assert!(
+                skeleton.contains(&directory.to_string_lossy().to_string()),
+                "{skeleton}"
+            );
+            if !reference {
+                for file in &files {
+                    std::fs::remove_file(file).unwrap();
+                }
+                success(&mut command);
+                assert!(
+                    files.iter().all(|file| file.is_file()),
+                    "a cached image must not suppress split DWARF output"
+                );
+            }
+            names.push(
+                files
+                    .iter()
+                    .map(|file| file.file_name().unwrap().to_owned())
+                    .collect::<Vec<_>>(),
+            );
+        }
+        assert_eq!(names[0], names[1], "{mode}");
+    }
+}

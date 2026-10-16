@@ -132,6 +132,7 @@ pub struct Options {
     /// lld's `--lto-emit-asm`: each task's assembly, which the compiled
     /// output holds after its module's name and a NUL (see `split_named`).
     pub emit_asm: bool,
+    pub dwo_dir: Option<PathBuf>,
 }
 impl Options {
     /// Explicit paths are strict. Automatic discovery keeps searching past an
@@ -413,6 +414,7 @@ fn compile_request<'a>(
             prefixes.get(1).copied().unwrap_or(""),
             prefixes.get(2).copied().unwrap_or(""),
             opts.suffix_replace.as_deref().unwrap_or(""),
+            optional_path(opts.dwo_dir.as_deref())?,
         ],
         skipped: request.skipped,
         native: native.map(|s| s.definitions),

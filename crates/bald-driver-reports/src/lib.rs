@@ -52,6 +52,8 @@ pub fn reports_reading_inputs(args: &Args<'_>) -> bool {
         || !diagnostics.why_live.is_empty()
         || diagnostics.cref
         || diagnostics.print_dependencies
+        // Split DWARF units are backend outputs, not part of the image cache.
+        || args.pe.lto_tuning.dwo_dir.is_some()
 }
 
 pub fn write_side_reports(
