@@ -401,6 +401,9 @@ pub fn patch(
         base: image.base(),
         weak_defines: header_flags & 0x8000 != 0,
     })?;
+    if exports.is_some() && image.dyld_info.is_some() && state.has_weak_dylib_exports {
+        return Err("changed exports need a fresh classic weak-bind stream".into());
+    }
     phase("patch-tables");
     let tail = bald_macho_incr_linkedit::linkedit::rebuild(
         &file,

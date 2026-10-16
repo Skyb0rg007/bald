@@ -30,6 +30,8 @@ pub struct ExportInputs<'a, 'image> {
 }
 
 pub struct Exports<'a> {
+    /// Exported strong definitions replacing weak definitions in linked dylibs.
+    pub strong_overrides: Vec<&'a [u8]>,
     pub exports: Vec<Export<'a>>,
     /// MH_WEAK_DEFINES: the image exports a weak definition, or overrides
     /// one a linked dylib exports, so dyld must coalesce against it.
@@ -43,6 +45,7 @@ pub fn collect<'a>(input: &ExportInputs<'a, '_>) -> Exports<'a> {
     if !input.mode.has_dyld() {
         return Exports {
             exports: Vec::new(),
+            strong_overrides: Vec::new(),
             weak_defines: false,
         };
     }
@@ -62,16 +65,21 @@ pub fn collect<'a>(input: &ExportInputs<'a, '_>) -> Exports<'a> {
     // overridden, so the exports are scanned only if one is.
     let overridden: FxHashSet<&[u8]> = (input.dylib_weak_exports.iter().copied())
         .filter(|name| {
-            (input.names.find(name))
-                .is_some_and(|name| matches!(input.globals.get(&name), Some(Def::Section { .. })))
+            (input.names.find(name)).is_some_and(|name| input.globals.contains_key(&name))
         })
         .collect();
-    let weak_defines = exports.iter().any(|export| export.weak)
-        || (!overridden.is_empty()
-            && exports
-                .iter()
-                .any(|export| overridden.contains(export.name)));
+    let strong_overrides: Vec<_> = if overridden.is_empty() {
+        Vec::new()
+    } else {
+        exports
+            .iter()
+            .filter(|export| !export.weak && overridden.contains(export.name))
+            .map(|export| export.name)
+            .collect()
+    };
+    let weak_defines = exports.iter().any(|export| export.weak) || !strong_overrides.is_empty();
     Exports {
+        strong_overrides,
         exports,
         weak_defines,
     }

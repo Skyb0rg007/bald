@@ -17,6 +17,8 @@ pub struct IncrState {
     /// The linked objects' bytes, as the full link read them: what a patch
     /// weighs its changed objects against.
     pub object_bytes: u64,
+    /// A classic patch must refresh coalescing metadata when exports change.
+    pub has_weak_dylib_exports: bool,
     pub sections: Vec<SectionState>,
     pub globals: Vec<GlobalState>,
     pub imports: Vec<ImportState>,
@@ -103,7 +105,7 @@ pub struct AtomState {
     pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC10";
+const MAGIC: &[u8; 8] = b"BMOINC11";
 /// The XXH3-128 of everything before it ends the file.
 const CHECKSUM: usize = 16;
 const HEADER: usize = 8 + 16 + 24 + 16 * (TABLES + 1);
@@ -286,7 +288,10 @@ impl IncrState {
         out.extend_from_slice(&self.uuid);
         out.extend_from_slice(&self.strings_used.to_le_bytes());
         out.extend_from_slice(&self.object_bytes.to_le_bytes());
-        out.extend_from_slice(&u64::from(has_weak_import_refs).to_le_bytes());
+        out.extend_from_slice(
+            &(u64::from(has_weak_import_refs) | (u64::from(self.has_weak_dylib_exports) << 1))
+                .to_le_bytes(),
+        );
         let mut at = HEADER as u64;
         for (table, count) in tables {
             out.extend_from_slice(&at.to_le_bytes());
@@ -339,6 +344,7 @@ pub struct StateView<'a> {
     pub strings_used: u64,
     pub object_bytes: u64,
     pub has_weak_import_refs: bool,
+    pub has_weak_dylib_exports: bool,
     tables: [(&'a [u8], usize); TABLES],
     names: &'a [u8],
 }
@@ -391,7 +397,8 @@ impl<'a> StateView<'a> {
             uuid,
             strings_used: u64_at(bytes, 24),
             object_bytes: u64_at(bytes, 32),
-            has_weak_import_refs: u64_at(bytes, 40) != 0,
+            has_weak_import_refs: u64_at(bytes, 40) & 1 != 0,
+            has_weak_dylib_exports: u64_at(bytes, 40) & 2 != 0,
             tables,
             names,
         })?;
@@ -672,6 +679,7 @@ mod tests {
             uuid: [3; 16],
             strings_used: 0,
             object_bytes: 0,
+            has_weak_dylib_exports: true,
             sections: vec![SectionState {
                 segname: "__TEXT".into(),
                 sectname: "__text".into(),
@@ -715,6 +723,7 @@ mod tests {
         };
         let bytes = state.encode();
         let view = StateView::parse(&bytes).unwrap();
+        assert!(view.has_weak_dylib_exports);
         assert_eq!(view.uuid, [3; 16]);
         assert_eq!(view.section(0).sectname, "__text");
         assert_eq!(view.section(0).cursor, 0x100);
@@ -744,6 +753,7 @@ mod tests {
         let weak_bytes = state.encode();
         let weak_view = StateView::parse(&weak_bytes).unwrap();
         assert!(weak_view.has_weak_import_refs);
+        assert!(weak_view.has_weak_dylib_exports);
         assert_eq!(weak_view.import_users(0), 1);
         assert_eq!(weak_view.strong_import_users(0), 0);
         assert_eq!(

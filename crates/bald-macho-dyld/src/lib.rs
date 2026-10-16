@@ -10,10 +10,10 @@ use bald_macho_types::{
     BIND_OPCODE_DO_BIND, BIND_OPCODE_DONE, BIND_OPCODE_SET_ADDEND_SLEB,
     BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM,
     BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM,
-    BIND_OPCODE_SET_TYPE_IMM, BIND_TYPE_POINTER, EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE,
-    EXPORT_SYMBOL_FLAGS_KIND_REGULAR, EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL,
-    EXPORT_SYMBOL_FLAGS_REEXPORT, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION,
-    REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
+    BIND_OPCODE_SET_TYPE_IMM, BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION, BIND_TYPE_POINTER,
+    EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE, EXPORT_SYMBOL_FLAGS_KIND_REGULAR,
+    EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL, EXPORT_SYMBOL_FLAGS_REEXPORT,
+    EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
     REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
 use rayon::prelude::*;
@@ -148,21 +148,41 @@ pub struct WeakBind {
 }
 
 /// Encode the weak-bind opcode stream. dyld merges the streams of all images
-/// by symbol name, so each stream must be sorted by name.
-pub fn encode_weak_bind(mut binds: Vec<WeakBind>) -> DiagnosticResult<Vec<u8>> {
+/// by symbol name, so bindings and strong-definition notifications share
+/// one name order. Notifications have no location to bind.
+pub fn encode_weak_bind(
+    mut binds: Vec<WeakBind>,
+    strong_definitions: &[&[u8]],
+) -> DiagnosticResult<Vec<u8>> {
     let mut out = Vec::new();
-    if binds.is_empty() {
+    if binds.is_empty() && strong_definitions.is_empty() {
         return Ok(out);
     }
+    let mut strong = strong_definitions.to_vec();
+    strong.sort_unstable();
+    strong.dedup();
+    let mut strong = strong.into_iter().peekable();
     binds.sort_by(|a, b| (&a.name, a.seg, a.seg_off).cmp(&(&b.name, b.seg, b.seg_off)));
-    out.push(BIND_OPCODE_SET_TYPE_IMM | BIND_TYPE_POINTER);
+    if !binds.is_empty() {
+        out.push(BIND_OPCODE_SET_TYPE_IMM | BIND_TYPE_POINTER);
+    }
     let mut current: Option<&[u8]> = None;
     let mut addend = 0i64;
     for bind in &binds {
+        while strong
+            .peek()
+            .is_some_and(|name| *name < bind.name.as_slice())
+        {
+            write_weak_symbol(&mut out, strong.next().unwrap(), true);
+        }
         if current != Some(bind.name.as_slice()) {
-            out.push(BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM);
-            out.extend_from_slice(&bind.name);
-            out.push(0);
+            let non_weak = strong
+                .peek()
+                .is_some_and(|name| *name == bind.name.as_slice());
+            if non_weak {
+                strong.next();
+            }
+            write_weak_symbol(&mut out, &bind.name, non_weak);
             current = Some(bind.name.as_slice());
         }
         if bind.addend != addend {
@@ -177,11 +197,27 @@ pub fn encode_weak_bind(mut binds: Vec<WeakBind>) -> DiagnosticResult<Vec<u8>> {
         uleb(&mut out, bind.seg_off);
         out.push(BIND_OPCODE_DO_BIND);
     }
+    for name in strong {
+        write_weak_symbol(&mut out, name, true);
+    }
     out.push(BIND_OPCODE_DONE);
     while out.len() % 8 != 0 {
         out.push(0);
     }
     Ok(out)
+}
+
+fn write_weak_symbol(out: &mut Vec<u8>, name: &[u8], non_weak: bool) {
+    out.push(
+        BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM
+            | if non_weak {
+                BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION
+            } else {
+                0
+            },
+    );
+    out.extend_from_slice(name);
+    out.push(0);
 }
 
 /// A symbol to export: name and its address relative to the image base.

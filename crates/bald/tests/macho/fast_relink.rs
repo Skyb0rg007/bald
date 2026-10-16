@@ -2660,3 +2660,83 @@ fn incremental_imports_from_public_reexports_link_in_full() {
         ]
     );
 }
+
+/// A classic patch must rebuild weak notifications when exports change,
+/// including adding the first strong override to a previously empty stream.
+#[test]
+fn incremental_classic_strong_overrides_refresh_weak_notifications() {
+    let Some(project) = Project::new() else {
+        return;
+    };
+    let t = &project.t;
+    let dependency = t.path("weak.tbd");
+    std::fs::write(&dependency, "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: '/x/libweak.dylib'\nexports:\n  - targets: [ arm64-macos ]\n    weak-symbols: [ _value ]\n...\n").unwrap();
+    let link = |object: &Path, cached: bool| {
+        let dir = t.path(if cached { "cached" } else { "scratch" });
+        std::fs::create_dir_all(&dir).unwrap();
+        let output = dir.join("override.dylib");
+        let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args([
+                "--incremental",
+                "--no-fork",
+                "--stats",
+                "-dylib",
+                "-install_name",
+                "/x/override.dylib",
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "11",
+                "11",
+                "-no_fixup_chains",
+            ])
+            .args([object, dependency.as_path()])
+            .arg("-o")
+            .arg(&output)
+            .env(
+                "BALD_CACHE",
+                if cached {
+                    t.path("cache")
+                } else {
+                    PathBuf::from("0")
+                },
+            )
+            .output()
+            .unwrap();
+        assert_success(&result, "weak override relink");
+        (output, String::from_utf8_lossy(&result.stderr).into_owned())
+    };
+    for (index, source) in [
+        "int value=42; int read_value(void){return value;}",
+        "int value=43; int read_value(void){return value;}",
+        "int other=43; int read_value(void){return other;}",
+        "int value=44; int read_value(void){return value;}",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        project.settle();
+        let object = project.object("override.c", source);
+        let (output, stats) = link(&object, true);
+        if index == 1 {
+            assert!(patched(&stats), "{stats}");
+        } else if index > 1 {
+            assert!(
+                stats.contains("changed exports need a fresh classic weak-bind stream"),
+                "{stats}"
+            );
+        }
+        let (scratch, _) = link(&object, false);
+        let actual = objdump(&["--macho", "--weak-bind"], &output);
+        let expected = objdump(&["--macho", "--weak-bind"], &scratch);
+        let strong = |text: &str| {
+            text.lines()
+                .filter(|line| line.trim_start().starts_with("strong "))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(strong(&actual), strong(&expected), "{stats}");
+        assert_eq!(strong(&actual).len(), usize::from(index != 2), "{actual}");
+    }
+}

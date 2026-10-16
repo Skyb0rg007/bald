@@ -177,6 +177,7 @@ pub fn next_state(
         )
         .collect();
     IncrState {
+        has_weak_dylib_exports: state.has_weak_dylib_exports,
         uuid,
         strings_used,
         object_bytes: state.object_bytes,

@@ -1,6 +1,4 @@
 //! TAPI text stubs, version 5: the JSON form (`"tapi_tbd_version": 5`).
-//! One `main_library` and any inlined `libraries`, each with the same keys.
-
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
@@ -13,7 +11,7 @@ pub(crate) fn is_json_tbd(data: &[u8]) -> bool {
     head.starts_with(b"{") && memchr::memmem::find(head, b"\"tapi_tbd_version\"").is_some()
 }
 
-/// The entries of `library[key]`, an array of objects; none when absent.
+/// Entries in a library array.
 fn entries<'a>(library: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     library
         .get(key)
@@ -106,7 +104,7 @@ pub(crate) fn parse<const EXPORTS: bool>(
                     .extend(strings(entry, "names").map(str::to_string));
             }
         }
-        if !EXPORTS || !live {
+        if !live {
             continue;
         }
         let lists =
@@ -116,7 +114,13 @@ pub(crate) fn parse<const EXPORTS: bool>(
                 .into_iter()
                 .filter_map(|key| entry.get(key))
             {
-                symbols(section, keep, &mut dylib);
+                if EXPORTS {
+                    symbols(section, keep, &mut dylib);
+                } else {
+                    dylib
+                        .weak_exports
+                        .extend(strings(section, "weak").map(|name| name.as_bytes().to_vec()));
+                }
             }
         }
         if index > 0

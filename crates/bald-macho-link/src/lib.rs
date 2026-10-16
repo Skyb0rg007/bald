@@ -120,6 +120,7 @@ pub fn link<'link>(
     let dylib_weak_exports: FxHashSet<&[u8]> = (dylibs.iter())
         .flat_map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice))
         .collect();
+    let has_weak_dylib_exports = !dylib_weak_exports.is_empty();
     let weak_inputs = WeakDefinitionInputs {
         objects: &objects,
         globals: &globals,
@@ -456,6 +457,7 @@ pub fn link<'link>(
         },
     })?;
     let incremental = incremental.map(|(sections, imports)| IncrementalSource {
+        has_weak_dylib_exports,
         names: std::mem::take(&mut names),
         object_names: std::mem::take(&mut object_names),
         globals: std::mem::take(&mut globals),

@@ -126,6 +126,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     // mostly serial work, so it is encoded on its own thread while the
     // image is relocated and the other dyld blobs are built.
     let Exports {
+        strong_overrides,
         mut exports,
         mut weak_defines,
     } = collect_exports(&ExportInputs {
@@ -214,6 +215,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                             import_ordinals: context.dynamic.import_ordinal,
                             weak_imports: context.dynamic.weak_imports,
                             weak_defs: context.dynamic.weak_defs,
+                            strong_overrides: &strong_overrides,
                             interposable: context.dynamic.interposable,
                         },
                         image: DyldImage {

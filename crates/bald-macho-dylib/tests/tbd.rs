@@ -180,6 +180,10 @@ fn json_stubs_are_read() {
         ]
     );
     assert_eq!(library.weak_exports, [b"_v5_weak".to_vec()]);
+    let metadata =
+        bald_macho_dylib::parse_tbd_text::<false>(text, Some("arm64"), &|_| true).unwrap();
+    assert!(metadata.exports.is_empty());
+    assert_eq!(metadata.weak_exports, [b"_v5_weak".to_vec()]);
 }
 
 /// A stub's later documents are the libraries it inlines: each records
@@ -239,4 +243,15 @@ fn json_inlined_libraries_are_recorded() {
     );
     assert_eq!(public.current_version, 0x50000);
     assert!(public.reexported && !public.allowable_clients);
+}
+
+#[test]
+fn metadata_retains_weak_identities_without_materializing_exports() {
+    let text = "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/x/libweak.dylib'\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ _ordinary ]\n    weak-symbols: [ _weak ]\n  - targets: [ x86_64-macos ]\n    weak-symbols: [ _other_arch ]\n...\n";
+    let metadata = bald_macho_dylib::parse_tbd_text::<false>(text, Some("arm64"), &|_| {
+        panic!("metadata must not filter exports")
+    })
+    .unwrap();
+    assert!(metadata.exports.is_empty());
+    assert_eq!(metadata.weak_exports, [b"_weak".to_vec()]);
 }

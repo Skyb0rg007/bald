@@ -2541,3 +2541,94 @@ fn aliases_of_dylib_symbols_reexport_the_original_import_name() {
         }
     }
 }
+
+/// Strong definitions overriding a dependency's weak exports must participate
+/// in classic dyld coalescing even when this image has no weak-bound location.
+#[test]
+fn classic_weak_stream_announces_strong_overrides_in_symbol_order() {
+    let Some((t, system)) = stub_libsystem() else {
+        return;
+    };
+    let dependency = t.path("libweak.tbd");
+    std::fs::write(&dependency, "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/x/libweak.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    weak-symbols: [ _aaa, _middle, _zzz, _hidden ]\n...\n").unwrap();
+    for (arch, target) in [
+        ("arm64", "arm64-apple-macos11"),
+        ("x86_64", "x86_64-apple-macos11"),
+    ] {
+        for locations in [false, true] {
+            let source = if locations {
+                "int aaa=1,middle=2,zzz=3,hidden=4; __attribute__((weak)) int weak_self=5; int *p=&weak_self; int main(void){return *p;}"
+            } else {
+                "int aaa=1,middle=2,zzz=3,hidden=4; int main(void){return 42;}"
+            };
+            let object = t.cc_for(target, "overrides.c", source);
+            for dylib in [false, true] {
+                let mut flags = vec!["-no_fixup_chains", "-unexported_symbol", "_hidden"];
+                if dylib {
+                    flags.push("-dylib");
+                }
+                ld64_link_ok(
+                    &t,
+                    arch,
+                    "overrides",
+                    &[&object, &system, &dependency],
+                    &flags,
+                );
+                let reference = t.path("reference");
+                let result =
+                    bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::Ld64Lld)
+                        .args([
+                            "-arch",
+                            arch,
+                            "-platform_version",
+                            "macos",
+                            "11.0",
+                            "11.0",
+                            "-o",
+                        ])
+                        .arg(&reference)
+                        .args([&object, &system, &dependency])
+                        .args(&flags)
+                        .output()
+                        .unwrap();
+                assert_success(&result, "ld64.lld");
+                let mut tables = Vec::new();
+                for (label, path) in [("bald", t.path("overrides")), ("lld", reference)] {
+                    let dump = llvm_tool("llvm-objdump")
+                        .args(["--macho", "--weak-bind"])
+                        .arg(path)
+                        .output()
+                        .unwrap();
+                    assert_success(&dump, "llvm-objdump");
+                    let text = String::from_utf8_lossy(&dump.stdout);
+                    let mut names: Vec<_> = text
+                        .lines()
+                        .filter(|line| line.split_whitespace().next() == Some("strong"))
+                        .map(|line| line.split_whitespace().nth(1).unwrap().to_owned())
+                        .collect();
+                    // LLD also announces the hidden definition; compare public overrides.
+                    if label == "lld" {
+                        names.retain(|name| name != "_hidden");
+                    }
+                    assert_eq!(
+                        names,
+                        ["_aaa", "_middle", "_zzz"],
+                        "{arch} locations={locations} dylib={dylib}: {text}"
+                    );
+                    let order: Vec<_> = text
+                        .lines()
+                        .filter_map(|line| {
+                            let name = line.split_whitespace().last()?;
+                            name.starts_with('_').then(|| name.to_owned())
+                        })
+                        .collect();
+                    if label == "bald" {
+                        assert!(order.windows(2).all(|pair| pair[0] <= pair[1]), "{text}");
+                    }
+                    tables.push(names);
+                }
+                assert_eq!(tables[0], tables[1]);
+            }
+        }
+    }
+}

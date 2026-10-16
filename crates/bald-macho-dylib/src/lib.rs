@@ -716,10 +716,10 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         };
         match key.trim() {
             "targets" | "archs" => entry_live = arch_matches(value),
-            "weak-symbols" | "weak-def-symbols" if document_live && entry_live && EXPORTS => {
+            "weak-symbols" | "weak-def-symbols" if document_live && entry_live => {
                 for name in tbd_list(value) {
                     weak_exports.push(name.as_bytes().to_vec());
-                    if keep(name.as_bytes()) {
+                    if EXPORTS && keep(name.as_bytes()) {
                         exports.push(name.as_bytes().to_vec());
                     }
                 }

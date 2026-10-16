@@ -27,6 +27,8 @@ pub struct DyldContext<'a> {
     /// Exported weak definitions of this image that dyld may coalesce with
     /// another image's copy: references to them are weak-bound, not rebased.
     pub weak_defs: &'a FxHashSet<NameId>,
+    /// Strong exports replacing dependency weak definitions, for classic dyld.
+    pub strong_overrides: &'a [&'a [u8]],
     /// Those of `weak_defs` bound by flat lookup instead (-flat_namespace).
     pub interposable: &'a FxHashSet<NameId>,
 }
@@ -113,6 +115,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                 import_ordinals,
                 weak_imports,
                 weak_defs,
+                strong_overrides,
                 interposable,
             },
         image:
@@ -311,7 +314,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
             all_binds = binds;
         } else {
             bind_blob = macho_dyld::encode_bind(&binds)?;
-            weak_bind_blob = macho_dyld::encode_weak_bind(weak_binds)?;
+            weak_bind_blob = macho_dyld::encode_weak_bind(weak_binds, strong_overrides)?;
         }
     }
 

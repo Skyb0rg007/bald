@@ -164,7 +164,9 @@ By name bytes, since name IDs are per link:
    and chained-fixup page starts follow. The export trie is rebuilt when
    the changed objects' exports (their names, `-alias` names of them, and
    where they now are) differ from the entries it holds; a weak export that
-   would vanish, or an image's first weak export, links in full.
+   would vanish, or an image's first weak export, links in full. Classic
+   images with weak definitions in linked dylibs also link in full when
+   exports change, refreshing strong-definition weak-bind notifications.
 9. Re-sign: page hashes are reused up to the first changed page; the UUID
    is derived from them as a full link derives it.
 
