@@ -145,8 +145,15 @@ release or loader works.
 - **Cooperative threading.** `--cooperative-threading` (WASI P3) follows
   wasm-ld 23 for wasm32 executables and reactors, checked by
   `test_cooperative_threading` against wasm-ld and at run time. Bald refuses
-  it with `--shared`, `--pie` and wasm64 for now; wasm-ld 23's wasm64
-  output is not valid (its `__wasm_set_tls_base` takes an `i32`).
+  it with `--shared` and `--pie` for now.
+- **Cooperative threading in wasm64.** wasm-ld 23 gives `__wasm_set_tls_base`
+  and `__wasm_get_tls_base` `i32` values in wasm64 output too, so it rejects
+  objects that pass the TLS base as an `i64` pointer, and Clang 23's
+  wasm64-wasip3 objects, which declare an `i32` result but use it as `i64`,
+  make it write an invalid module. Bald gives both functions pointer-width
+  values, `(i64) -> void` and `() -> i64`, and reports another declaration as
+  wasm-ld's "function signature mismatch"; Clang 23's wasm64-wasip3 objects
+  need a compiler that declares them so (`test_cooperative_threading_wasm64`).
 - **Malformed input.** Some policies, such as rejecting overlapping
   relocations, are stricter than LLD; see [VALIDATION.md](VALIDATION.md).
 - **GC and typed-reference objects.** wasm-ld 23 rejects these objects

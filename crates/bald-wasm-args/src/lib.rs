@@ -685,10 +685,6 @@ pub fn parse(
             !opts.pic(),
             "--cooperative-threading does not support --shared or --pie yet"
         );
-        ensure!(
-            opts.memory64 != Some(true),
-            "--cooperative-threading does not support wasm64 yet"
-        );
         // As in wasm-ld, the embedder reads the functions it spawns from
         // the table, so a table not imported is exported.
         if !opts.import_table && !opts.relocatable {

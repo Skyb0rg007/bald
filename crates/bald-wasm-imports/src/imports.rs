@@ -358,9 +358,21 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             (0, name) if tls_base_functions.contains(name) => {
                 let ty = type_maps[r.0][o.imports[s.index as usize].ty as usize];
                 let (index, expected) = import_symbols[name];
-                if ty != expected {
-                    import_mismatches.push(s.name);
-                }
+                // Clang 23's wasm64-wasip3 objects declare these with i32
+                // values; wasm-ld then writes an invalid module.
+                let pointer = if memory64 { "i64" } else { "i32" };
+                ensure!(
+                    ty == expected,
+                    "function signature mismatch: {name}\n>>> defined as {} in <internal>\n\
+                     >>> defined as {} in {}",
+                    if name == "__wasm_set_tls_base" {
+                        format!("({pointer}) -> void")
+                    } else {
+                        format!("() -> {pointer}")
+                    },
+                    bald_wasm_resolution::link::signature_text(&objects, *r)?,
+                    member(&o.name)
+                );
                 values.insert(*r, u64::from(index));
             }
             (2, name @ ("__memory_base" | "__table_base" | "__stack_pointer")) if opts.pic() => {

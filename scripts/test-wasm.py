@@ -5083,12 +5083,24 @@ end_function
             self.assertEqual(self.execute(out, 'e.result()'), 42)
             self.assertEqual(self.custom_sections(out)['mysec'], bytes(8), linker)
 
-    def cooperative_object(self, name, source):
+    def cooperative_object(self, name, source, wide=False):
         """Assemble WASI P3-style code: TLS through __wasm_get_tls_base."""
         path = self.dir/(name+'.s')
-        path.write_text(source + COOPERATIVE_FEATURES)
+        features = COOPERATIVE_FEATURES
+        if wide:
+            # Pointers are i64, the TLS base functions' values included.
+            for old, new in [('() -> (i32)\n\t.section\t.text.get', '() -> (i64)\n\t.section\t.text.get'),
+                             ('.local\ti32', '.local\ti64'), ('i32.const\ttv@TLSREL\n\ti32.add', 'i64.const\ttv@TLSREL\n\ti64.add'),
+                             ('i32.const\ttz@TLSREL\n\ti32.add', 'i64.const\ttz@TLSREL\n\ti64.add'),
+                             ('i32.const\t0\n\ti32.load\tword', 'i64.const\t0\n\ti32.load\tword'),
+                             ('.globaltype\tbase, i32', '.globaltype\tbase, i64'),
+                             ('() -> (i32)\n\tglobal.get', '() -> (i64)\n\tglobal.get'),
+                             ('(i32) -> ()\n\tlocal.get', '(i64) -> ()\n\tlocal.get')]:
+                source = source.replace(old, new)
+            features = features.replace('.int8\t2\n', '.int8\t3\n') + '\t.int8\t43\n\t.int8\t8\n\t.ascii\t"memory64"\n'
+        path.write_text(source + features)
         obj = path.with_suffix('.o')
-        run(CLANG, '--target=wasm32-unknown-unknown', '-c', path, '-o', obj)
+        run(CLANG, '--target=wasm%d-unknown-unknown' % (64 if wide else 32), '-c', path, '-o', obj)
         return obj
 
     def test_cooperative_threading(self):
@@ -5153,13 +5165,43 @@ end_function
             result = run(linker, '--no-entry', '--cooperative-threading', '--shared-memory', tls,
                          '-o', self.dir/'coop.wasm', ok=False)
             self.assertIn('--cooperative-threading is incompatible with --shared-memory', result.stderr, linker)
-        # Bald does not implement the PIC and wasm64 forms yet (wasm-ld 23's
-        # wasm64 output is invalid).
-        for flags, message in [(['--pie'], 'does not support --shared or --pie yet'),
-                               (['-m', 'wasm64'], 'does not support wasm64 yet')]:
-            result = run(BINARY, '--no-entry', '--cooperative-threading', *flags, tls,
-                         '-o', self.dir/'coop.wasm', ok=False)
-            self.assertIn(message, result.stderr, flags)
+        # Bald does not implement the PIC form yet.
+        result = run(BINARY, '--no-entry', '--cooperative-threading', '--pie', tls,
+                     '-o', self.dir/'coop.wasm', ok=False)
+        self.assertIn('does not support --shared or --pie yet', result.stderr)
+
+    def test_cooperative_threading_wasm64(self):
+        # wasm-ld 23 gives the TLS base functions i32 values in wasm64 output
+        # too, so it rejects objects that use i64 pointers for them, and
+        # Clang 23's wasm64-wasip3 objects, which declare i32 but use i64,
+        # make it write an invalid module. Bald gives them pointer-width
+        # values and reports a declaration of any other type.
+        self.node_flags = MEMORY64_NODE_FLAGS
+        tls = self.cooperative_object('coop_tls64', COOPERATIVE_TLS, wide=True)
+        imports = ('(()=>{let base=-1n; globalThis.tlsBase=()=>base; return {env:{'
+                   '__wasm_set_tls_base:v=>{base=v}, __wasm_get_tls_base:()=>base}}})()')
+        out = self.link([tls], '--cooperative-threading', '--export=get', '--export=bump', '--export=__wasm_init_tls',
+                        '--export=__init_tls_base', '--export=__tls_size', '--export=__tls_align')
+        values = self.execute(out, '[tlsBase(), e.get(), (e.bump(), e.get()), (e.__wasm_init_tls(0x18000n), tlsBase()), '
+                              'e.get(), e.__init_tls_base.value, e.__tls_size.value, e.__tls_align.value].map(String)', imports)
+        self.assertEqual(values[1:5], ['16', '17', str(0x18000), '16'])
+        self.assertEqual(values[0], values[5])
+        self.assertEqual(values[6:], ['16', '8'])
+        library = self.cooperative_object('coop_library64', COOPERATIVE_LIBRARY, wide=True)
+        out = self.link([tls, library], '--cooperative-threading', '--export=get')
+        self.assertEqual(self.execute(out, 'e.get()'), 16)
+        result = run(LLD, '--no-entry', '-mwasm64', '--cooperative-threading', '--export=get', tls,
+                     '-o', self.dir/'lld.wasm', ok=False)
+        self.assertIn('function signature mismatch: __wasm_get_tls_base', result.stderr)
+        narrow = self.dir/'coop_narrow.s'
+        narrow.write_text('\t.functype\t__wasm_get_tls_base () -> (i32)\n\t.section\t.text.get,"",@\n'
+                          '\t.globl\tget\n\t.type\tget,@function\nget:\n\t.functype\tget () -> (i32)\n'
+                          '\tcall\t__wasm_get_tls_base\n\tend_function\n')
+        run(CLANG, '--target=wasm64-unknown-unknown', '-c', narrow, '-o', narrow.with_suffix('.o'))
+        narrow = narrow.with_suffix('.o')
+        result = run(BINARY, '--no-entry', '--cooperative-threading', '--export=get', narrow, '-o', self.dir/'coop.wasm', ok=False)
+        self.assertIn('function signature mismatch: __wasm_get_tls_base\n>>> defined as () -> i64 in <internal>\n'
+                      '>>> defined as () -> i32 in', result.stderr)
 
     def test_tls_export_is_tls_offset(self):
         # Exported TLS globals hold the offset from __tls_base, as in wasm-ld,

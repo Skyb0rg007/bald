@@ -288,10 +288,6 @@ fn link_impl<'a>(
         suppressed_exports,
         timer,
     })?;
-    anyhow::ensure!(
-        !(opts.cooperative_threading && memory64),
-        "--cooperative-threading does not support wasm64 yet"
-    );
     reports::garbage_collection(
         opts,
         &objects,
