@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-alloc-pages = { path = "../bald-alloc-pages" }
 bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
 bald-ar = { path = "../bald-ar" }
 bald-wasm-inputs = { path = "../bald-wasm-inputs" }

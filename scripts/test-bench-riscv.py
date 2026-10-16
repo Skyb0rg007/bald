@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Guard target/runtime validation and the two-pass win criterion."""
 from pathlib import Path
+from contextlib import ExitStack
+import io
+import json
 from types import SimpleNamespace
 import tempfile
 import unittest
@@ -12,6 +15,54 @@ MODULE = load_script('bench-riscv.py', 'riscv_bench')
 PREP = load_script('prepare-riscv-benchmarks.py', 'riscv_prepare')
 
 class ScorecardTests(unittest.TestCase):
+    def test_forking_cannot_hide_cleanup_latency(self):
+        arms = {name: [name, '--no-fork'] for name in ('bald', 'before', 'wild', 'mold')}
+        arms['lld'] = ['lld']
+        MODULE.require_no_fork(arms)
+        for name in ('bald', 'before', 'wild', 'mold'):
+            for command in ([name], [name, '--no-fork', '--fork']):
+                with self.subTest(name=name, command=command), self.assertRaisesRegex(ValueError, 'disable forking'):
+                    MODULE.require_no_fork({**arms, name: command})
+        MODULE.require_no_fork({**arms, 'bald': ['bald', '--fork', '--no-fork']})
+        with self.assertRaisesRegex(ValueError, 'disable forking'):
+            MODULE.require_no_fork(arms, [{'arguments': ['--fork']}])
+        with self.assertRaisesRegex(ValueError, 'disable forking'):
+            MODULE.require_no_fork({**arms, 'wild-pgo': ['wild-pgo']})
+
+    def test_campaign_calls_the_real_measurement_api_for_both_passes(self):
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
+            root = Path(temporary)
+            manifest = root/'manifest.json'
+            manifest.write_text(json.dumps(dict(schema='bald.riscv.performance', threads=[1, 8, 16],
+                cases=[dict(name=name, arguments=[]) for name in MODULE.REQUIRED_CASES],
+                runtime=['qemu'], generated_files={})))
+            arms = root/'arms.json'
+            arms.write_text(json.dumps({name: [name, *([] if name == 'lld' else ['--no-fork'])]
+                                       for name in ('bald', 'wild', 'mold', 'lld')}))
+            read_text = Path.read_text
+            def read(path, *args, **kwargs):
+                return 'performance' if str(path).startswith('/sys/devices/system/cpu/') else read_text(path, *args, **kwargs)
+            def measurements(commands, output, samples, environment, **kwargs):
+                return {name: dict(elapsed_seconds=[1.0]*samples, median_elapsed_seconds=1.0,
+                    counter_running_percent=[100.0]*samples, output_sha256='output') for name in commands}
+            stack.enter_context(patch('sys.argv', ['bench-riscv', '--manifest', str(manifest),
+                '--arms', str(arms), '--directory', str(root/'campaign'), '--threads', '1']))
+            stack.enter_context(patch('sys.stdout', io.StringIO()))
+            stack.enter_context(patch.object(Path, 'read_text', read))
+            stack.enter_context(patch.object(MODULE.os, 'sched_getaffinity', return_value={0}))
+            stack.enter_context(patch.object(MODULE.shutil, 'which', return_value='/tool'))
+            stack.enter_context(patch.object(MODULE.bench_manifest, 'linux_host_controls', return_value={}))
+            stack.enter_context(patch.object(MODULE.bench_manifest, 'file_identities', return_value={}))
+            stack.enter_context(patch.object(MODULE.bench_manifest, 'trace_command_inputs', return_value=(0, '', [])))
+            stack.enter_context(patch.object(MODULE, 'preflight', return_value=dict(status='passed', output_sha256='output')))
+            stack.enter_context(patch.object(MODULE.subprocess, 'run'))
+            measure = stack.enter_context(patch.object(MODULE, 'measure', autospec=True, side_effect=measurements))
+            MODULE.main()
+            self.assertEqual(measure.call_count, 2*len(MODULE.REQUIRED_CASES))
+            report = json.loads((root/'campaign/report.json').read_text())
+            self.assertEqual(report['status'], 'completed')
+            self.assertEqual([stage['samples'] for stage in report['passes'].values()], [12, 24])
+
     def test_prepared_corpus_retains_endpoints_and_controls(self):
         # Exercise the generator/consumer contract without a cross toolchain.
         import json

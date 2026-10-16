@@ -5140,6 +5140,7 @@ name = "bald-native-process"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-alloc-pages",
  "bald-bumpalloc",
  "bald-dynamic-library",
  "bald-error",
@@ -9286,6 +9287,7 @@ name = "bald-wasm-load"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-alloc-pages",
  "bald-ar",
  "bald-env",
  "bald-input-archive",

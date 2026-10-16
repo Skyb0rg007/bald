@@ -7,6 +7,14 @@ fixed-width [RISC-V](bench-riscv.md) and [Wasm](WASM-BENCHMARKS.md) scorecards
 remain available for 1/8/16-thread comparisons. Published results are
 summarized in [BENCHMARKS.md](../BENCHMARKS.md).
 
+The [2026-10-16 follow-up](results/wasm-readiness-2026-10-16/validation.json)
+records current Linux diagnostics and benchmark-runner repairs. The four Wasm
+and two RISC-V older-Bald losses in the
+[September record](results/many-core-fixes-2026-09-17/summary.md#remaining-regressions-and-limits)
+remain unresolved: the original optimized baseline and complete Wasm captures
+are unavailable. Current-build comparisons against other linkers cannot close
+those historical before/after findings.
+
 ## Preparing a campaign
 
 Prepare the 49-workload Wasm manifest with `prepare-wasm-scorecard.py`, or the

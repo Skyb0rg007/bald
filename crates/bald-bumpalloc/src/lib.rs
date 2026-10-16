@@ -122,19 +122,7 @@ fn magazine_size(size: usize) -> bool {
 /// allocator policy.
 #[inline]
 pub fn configure_one_shot_process() {
-    // glibc can mmap large allocations and trim freed heap pages. Retaining
-    // them until exit avoids refaulting work buffers (other libcs: as is).
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    unsafe {
-        libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 30);
-        libc::mallopt(libc::M_TRIM_THRESHOLD, i32::MAX);
-        // One arena: glibc otherwise gives each new worker thread its own,
-        // reserving 64 MiB and unmapping the misaligned remainder. Those
-        // unmaps land while the other workers run, and each one interrupts
-        // them all to flush their TLBs. This allocator serves the frequent
-        // small requests, so the shared arena sees little contention.
-        libc::mallopt(libc::M_ARENA_MAX, 1);
-    }
+    bald_alloc_pages::system_heap::retain_buffers();
 }
 
 /// Prefer transparent huge pages for this allocator's magazine reservation.

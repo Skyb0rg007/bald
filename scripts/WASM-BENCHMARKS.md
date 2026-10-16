@@ -36,12 +36,25 @@ rather than shrinking the benchmark.
 
 ## Current results
 
-No standard 49-workload campaign has been published. The most recent Wasm
-measurements are the
+No standard 49-workload campaign has been published. The most recent complete
+historical Wasm campaign is the
 [2026-09-16 many-core scorecard](results/many-core-2026-09-16/wasm-summary.md),
 which used the earlier 53-workload corpus; see
 [bench-many-core.md](bench-many-core.md) for that procedure. Do not pool
 53-workload results with 49-workload aggregates.
+
+The [2026-10-16 investigation](results/wasm-readiness-2026-10-16/validation.json)
+fixes Wasm ThinLTO contention caused by the one-shot glibc arena limit.
+Eight-thread confirmation improves from 683 ms to 120 ms, with about 9 MiB
+more peak RSS. The 34-workload before/after diagnostic passes instruction and
+output guards with no confirmed timing losses; native-object and explicitly
+serial links retain their earlier arena policy.
+
+The complete scorecard remains blocked by 15 missing captures, listed in the
+record. Historical capture archives and their documented recovery commit are
+unavailable in this checkout and its origin. These rebuilt subsets cannot
+establish that the historical older-Bald regressions are fixed or substitute
+for the complete scorecard.
 
 ## Prepare and run
 
@@ -174,6 +187,15 @@ work is untimed. Add the result with another `--manifest`, using the same arm
 configuration. Duplicate case names and conflicting arm, environment or input
 definitions are rejected. Applications with other contracts need explicit
 checker commands.
+
+To regenerate the six native Emscripten captures with SDK 4.0.14, first run
+the application acceptance suite with `--mode native --node /opt/node24/bin/node`,
+then use `bench-wasm-partial-size.py --direct` to retain final-link inputs and
+commands. Pass its report to the adapter above. The SDK's bundled Node 22
+cannot run all memory64/table64 cases. Acceptance explicitly selects the SDK's
+data-first layout for Bald (`--no-stack-first`), while the SDK's older LLD
+uses that layout by default. Retain this flag in final-link captures when
+replaying with Bald or LLD 23.
 
 ### Metadata
 

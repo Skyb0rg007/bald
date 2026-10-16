@@ -87,6 +87,7 @@ echo
 
 echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
+uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
 echo
 
 echo "== required native LTO helper =="

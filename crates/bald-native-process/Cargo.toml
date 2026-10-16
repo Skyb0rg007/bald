@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-alloc-pages = { path = "../bald-alloc-pages" }
 bald-native-types = { path = "../bald-native-types" }
 bald-error = { path = "../bald-error" }
 bald-output-unmap = { path = "../bald-output-unmap" }

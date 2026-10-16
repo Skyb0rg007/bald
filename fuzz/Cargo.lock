@@ -2452,6 +2452,7 @@ name = "bald-wasm-load"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-alloc-pages",
  "bald-ar",
  "bald-env",
  "bald-input-archive",

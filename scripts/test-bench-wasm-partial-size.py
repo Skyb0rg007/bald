@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,6 +14,32 @@ bench = load_script('bench-wasm-partial-size.py', 'bench')
 
 
 class Tests(unittest.TestCase):
+    def test_partial_driver_defers_synthetic_constructor_export(self):
+        for export in (['--export=__wasm_call_ctors'], ['--export', '__wasm_call_ctors']):
+            with self.subTest(export=export), tempfile.TemporaryDirectory() as tmp:
+                source = Path(tmp)/'input.o'
+                source.write_bytes(b'\0asm\1\0\0\0')
+                calls = []
+                arguments = [str(source), *export, '--export=user_root', '--no-stack-first',
+                             '--global-base=1024', '-o', str(Path(tmp)/'out.wasm')]
+                driver = Path(__file__).with_name('wasm-partial-driver.py')
+                with patch.dict(os.environ, {'BALD_REAL_LINKER': '/linker'}), \
+                     patch('sys.argv', [str(driver), *arguments]), \
+                     patch('subprocess.run', side_effect=lambda command, **kwargs: calls.append(command)):
+                    runpy.run_path(str(driver), run_name='__main__')
+                partial, final = calls
+                self.assertIn('-r', partial)
+                self.assertIn('--export-if-defined=__wasm_call_ctors', partial)
+                self.assertNotIn('__wasm_call_ctors', partial)
+                self.assertNotIn('--export=__wasm_call_ctors', partial)
+                self.assertIn('--export=user_root', partial)
+                self.assertIn('--export=user_root', final)
+                for flag in ('--no-stack-first', '--global-base=1024'):
+                    self.assertNotIn(flag, partial)
+                    self.assertIn(flag, final)
+                self.assertEqual(final[2:-1], [*export, '--export=user_root', '--no-stack-first',
+                                             '--global-base=1024', '-o', str(Path(tmp)/'out.wasm')])
+
     def test_response_expansion(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

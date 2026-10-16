@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod heap;
 pub mod load;
 
 use bald_wasm_options::Options;

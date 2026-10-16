@@ -53,6 +53,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     let mut stubs = HashMap::<String, Vec<String>>::new();
     let environment = bald_env::workers();
     ensure!(!environment.invalid(), "invalid RAYON_NUM_THREADS");
+    let mut preloaded = crate::heap::preload(context, opts, environment);
     let mut archive_pool = None;
     let mut archive_work = 0usize;
     let mut input_names = Vec::new();
@@ -92,7 +93,11 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     }
     for (input_index, (path, whole)) in opts.inputs.iter().enumerate() {
         input_names.push(path.to_string_lossy());
-        let bytes = bald_input_load::mmap_input(context, path).or_else(|error| {
+        let input = match preloaded.as_mut() {
+            Some(inputs) => inputs.next().expect("I/O failures stop the loader"),
+            None => bald_input_load::mmap_input(context, path),
+        };
+        let bytes = input.or_else(|error| {
             flush!()?;
             Err(error)
         })?;

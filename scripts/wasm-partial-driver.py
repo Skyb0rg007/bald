@@ -52,7 +52,14 @@ while i < len(args):
     if library:
         partial.extend(group)
     elif key in shared_options or arg.startswith(('-mwasm', '-u')) and not arg.startswith('--'):
-        partial.extend(group); final.extend(group)
+        # The final linker synthesizes this function. Relocatable links do
+        # not, so Emscripten's required final export is only conditional at
+        # the partial stage (an input definition must still be retained).
+        if key == '--export' and (group[1:] or [arg.partition('=')[2]]) == ['__wasm_call_ctors']:
+            partial.append('--export-if-defined=__wasm_call_ctors')
+        else:
+            partial.extend(group)
+        final.extend(group)
     elif not arg.startswith('-'):
         if shared_library(arg):
             final.append(arg)

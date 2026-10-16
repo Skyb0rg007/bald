@@ -43,6 +43,7 @@ def main():
     p.add_argument('--sdk', required=True, type=Path)
     p.add_argument('--linker', required=True, action='append', type=Path)
     p.add_argument('--directory', required=True, type=Path)
+    p.add_argument('--node', type=Path, help='runtime override (Node 24 supports the memory64/table64 cases)')
     p.add_argument('--case', action='append', choices=SOURCES)
     p.add_argument('--mode', action='append', choices=MODES)
     p.add_argument('--width', action='append', type=int, choices=[32, 64])
@@ -76,7 +77,7 @@ def main():
     # Reference links must not inherit a user's alternative LLVM root.
     for key in ('EM_LLVM_ROOT', 'BALD_LTO_ADAPTER', 'BALD_REAL_LINKER'):
         env.pop(key, None)
-    node = next((sdk/'node').glob('*/bin/node'))
+    node = a.node.resolve() if a.node else next((sdk/'node').glob('*/bin/node'))
     sdk_version = run([sdk/'upstream/emscripten/emcc', '--version'], env, d/'sdk-version.log')
     report = {'status': 'running', 'sdk': sdk_version, 'linkers': {n: {'path': str(v), 'sha256': digest(v)} for n, v in linkers.items()}, 'sources': {}, 'runs': []}
     apps = a.case or list(SOURCES)
@@ -182,6 +183,11 @@ def main():
                         if mode in ('full', 'thin'): link_flags += ['-Wl,--thinlto-jobs=2']
                         if environment == 'emscripten':
                             link_flags += ['-sENVIRONMENT=node', '-sEXIT_RUNTIME=1', '-sSTACK_SIZE=1048576']
+                            # The pinned SDK's LLD puts data first and cannot
+                            # parse --no-stack-first. Current Bald follows
+                            # LLD 23's stack-first default; explicitly retain
+                            # the SDK's layout for candidate links/captures.
+                            if linker: link_flags += ['-Wl,--no-stack-first']
                             if linker:
                                 tools = work/label; tools.mkdir(exist_ok=True)
                                 for tool in (sdk/'upstream/bin').iterdir():

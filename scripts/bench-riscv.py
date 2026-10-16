@@ -39,6 +39,17 @@ def require_cases(cases):
         raise ValueError('incomplete, duplicate or undeclared RISC-V workloads')
 
 
+def require_no_fork(arms, cases=()):
+    for name, command in arms.items():
+        if name.split('-', 1)[0] not in ('bald', 'before', 'wild', 'mold'):
+            continue
+        for case in cases or ({'arguments': []},):
+            choices = [arg.lstrip('-') for arg in [*command, *case['arguments']]
+                       if arg.lstrip('-') in ('fork', 'no-fork')]
+            if not choices or choices[-1] != 'no-fork':
+                raise ValueError(f'{name}: explicitly disable forking with --no-fork before measuring latency')
+
+
 def write_json(path, value):
     path.write_text(json.dumps(value, indent=2)+'\n')
 
@@ -112,6 +123,10 @@ def main():
         parser.error('at least 12 primary and 24 confirmation samples are required')
     arms = json.loads(args.arms.read_text())
     assert {'bald','wild','mold','lld'} <= arms.keys()
+    try:
+        require_no_fork(arms, manifest['cases'])
+    except ValueError as error:
+        parser.error(str(error))
     args.directory.mkdir(parents=True, exist_ok=False)
     directory = args.directory.resolve();output = directory/'output.elf'
     env = bench_env.cold_link_environment()
@@ -180,7 +195,7 @@ def main():
                     output.unlink(missing_ok=True)
                     subprocess.run(command,check=True,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=120)
             results=measure(commands,output,samples,env,rss_samples=3,
-                            order_key=f'riscv:{stage}:{cell["case"]}:{cell["threads"]}',direct_exec=True)
+                            order_key=f'riscv:{stage}:{cell["case"]}:{cell["threads"]}')
             for name,value in results.items():
                 assert value['output_sha256']==cell['arms'][name]['output_sha256']
                 assert all(math.isfinite(x) and x>=99 for x in value['counter_running_percent'])

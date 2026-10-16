@@ -1,4 +1,5 @@
 use std::alloc::{GlobalAlloc, Layout, System};
+pub mod system_heap;
 #[cfg(any(windows, target_os = "linux"))]
 use std::sync::atomic::Ordering;
 
