@@ -917,8 +917,8 @@ pub struct ImageLayout {
     pub note_segs: Vec<bald_layout_records::NoteSegment>,
     /// -z nosectionheader: the output carries no section header table.
     pub no_section_headers: bool,
-    /// `-z stack-size=N`: PT_GNU_STACK's p_memsz.
-    pub stack_size: u64,
+    /// PT_GNU_STACK's p_memsz (`-z stack-size=N`); None: `-z nognustack`.
+    pub gnu_stack: Option<u64>,
     /// p_align for LOAD segments; 1 under `-N`/`-n`.
     pub load_align: u64,
     /// `--filler`: the byte for file gaps between sections.

@@ -409,7 +409,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         memtag_stack: args.elf.optimization.memtag_stack,
         cet: args.elf.linking.z_flags.cet,
         execute_only: args.elf.optimization.execute_only,
-        stack_size: args.elf.linking.z_flags.stack_size,
+        // `-z nognustack` writes no PT_GNU_STACK, whose p_memsz is the size.
+        gnu_stack: (!args.elf.linking.z_flags.nognustack)
+            .then(|| args.elf.linking.z_flags.stack_size.unwrap_or(0)),
         shared: args.elf.output_kind.is_shared(),
         incremental: args.elf.linking.incremental && !args.elf.output_kind.is_relocatable(),
         relocatable: args.elf.output_kind.is_relocatable(),

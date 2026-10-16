@@ -577,11 +577,13 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     assert_stderr_has(&out, "-z bogus-keyword ignored");
     let (_, out) = t2.link(&["-z", "bogus-keyword", "--fatal-warnings"]);
     assert!(!out.status.success());
-    // lld's keywords that change the output are refused, not ignored.
-    for keyword in ["nognustack", "dead-reloc-in-nonalloc=.debug_*=0"] {
-        let (_, out) = t2.link(&["-z", keyword]);
-        assert!(!out.status.success(), "-z {keyword}");
-        assert_stderr_has(&out, "is not implemented");
+    // lld's `-z nognustack` writes no PT_GNU_STACK at all, with or
+    // without a stack size, and one fewer program header.
+    let headers = |exe: &Path| readelf_stdout(&["-lW"], exe);
+    assert!(headers(&t2.link_ok(&[])).contains("GNU_STACK"));
+    for extra in [&[][..], &["-z", "stack-size=0x100000"][..]] {
+        let exe = t2.link_ok(&[&["-z", "nognustack"][..], extra].concat());
+        assert!(!headers(&exe).contains("GNU_STACK"), "{}", headers(&exe));
     }
     // GNU ld knows nothing of lld's dynamic relocation format: it warns
     // that -z rel and -z rela are ignored, on any target, and links.

@@ -51,6 +51,7 @@ pub struct SectionOptions<'a> {
     pub section_start: &'a [(String, u64)],
     pub execute_only: bool,
     pub spare_program_headers: u64,
+    pub gnu_stack: bool,
     /// No headers in the loaded image (a raw output format).
     pub headerless: bool,
     pub now: bool,
@@ -622,7 +623,7 @@ pub fn prepare<'link>(
                 let section = &outsecs[id.index()];
                 section.flags & SHF_ALLOC != 0 && section.size > 0 && in_relro(section, opts.now)
             }));
-    let fixed_extra_phdrs = 1
+    let fixed_extra_phdrs = opts.gnu_stack as u64
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64

@@ -585,7 +585,8 @@ their own sections below.
   as in GNU ld; lld reports it. `--error-limit=N` caps error lists.
 - Loader flags: `-z nodelete`, `nodlopen`, `interpose`, `initfirst`,
   `global`, `nodefaultlib`, `nodump`, `loadfltr`, `origin` (DF_ORIGIN and
-  DF_1_ORIGIN), `stack-size=N`; `--audit`, `--depaudit`, `--filter`,
+  DF_1_ORIGIN), `stack-size=N`, lld's `nognustack` (no PT_GNU_STACK at all);
+  `--audit`, `--depaudit`, `--filter`,
   `--auxiliary`. An unrecognized `-z` keyword is reported.
 - `-z execstack-if-needed` (mold): the stack is executable only if an input's
   `.note.GNU-stack` requests it, without a warning. A later `-z noexecstack`
@@ -1038,8 +1039,8 @@ their own sections below.
   abbreviations are not accepted. Otherwise, as
   getopt allows, short options take joined values (`-uSYM`, `-RPATH`,
   `-aarchive`). An unknown `-z` keyword warns and is ignored (lld's
-  `-z nognustack` and `-z dead-reloc-in-nonalloc=`, which change the
-  output, are refused; run as GNU ld, `-z rel` and `-z rela` warn and are
+  `-z dead-reloc-in-nonalloc=`, which changes the
+  output, is refused; run as GNU ld, `-z rel` and `-z rela` warn and are
   ignored, as in ld.bfd, while run as ld.lld they are refused except where
   they name the format bald writes: REL on i386 and ARM, RELA elsewhere),
   and of

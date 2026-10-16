@@ -965,8 +965,9 @@ pub struct ZFlags {
     /// DT_FLAGS bits that come with them (`-z origin` sets DF_ORIGIN too).
     pub dt_flags: u64,
     /// `-z stack-size=N`: PT_GNU_STACK's p_memsz, the stack the loader
-    /// should give this program.
+    /// should give this program; `-z nognustack` (lld) writes no such header.
     pub stack_size: Option<u64>,
+    pub nognustack: bool,
     /// `-z notext` (`Some(true)`): a dynamic relocation against a read-only
     /// section marks the output DT_TEXTREL. `-z text` (`Some(false)`) makes
     /// such a relocation fail the link, which is the default (as in ld.lld)

@@ -59,7 +59,7 @@ pub struct ElfHeaderLayout<'a> {
     pub sframe_sec: Option<OutputSectionId>,
     pub tls: Option<TlsInfo>,
     pub stack_exec: bool,
-    pub stack_size: u64,
+    pub gnu_stack: Option<u64>,
 }
 
 pub fn write_elf_headers(
@@ -295,18 +295,18 @@ pub fn write_elf_headers(
             4,
         ));
     }
-    phdrs.push(Phdr {
+    // `-z stack-size=N` asks the loader for a stack of N bytes, and the
+    // header's p_memsz is the whole of how that is said.
+    phdrs.extend(layout.gnu_stack.map(|size| Phdr {
         p_type: PT_GNU_STACK,
         p_flags: PF_R | PF_W | if layout.stack_exec { PF_X } else { 0 },
         p_offset: 0,
         p_vaddr: 0,
         p_paddr: 0,
         p_filesz: 0,
-        // `-z stack-size=N` asks the loader for a stack of N bytes, and this
-        // header field is the whole of how that is said.
-        p_memsz: layout.stack_size,
+        p_memsz: size,
         p_align: 0,
-    });
+    }));
     // A segment that describes sections inside a LOAD is loaded where they
     // are: its p_paddr follows the LOAD's, which a script's AT can move.
     let loads: Vec<(u64, u64, u64)> = layout

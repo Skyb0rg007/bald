@@ -461,9 +461,10 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         // which the link checks this against once the target is known.
         "rel" => z.flags.dynamic_rela = Some(false),
         "rela" => z.flags.dynamic_rela = Some(true),
-        // lld's: no PT_GNU_STACK, and a chosen tombstone for dead debug
-        // references. Each changes the image.
-        "nognustack" => bail!("-z {kw} is not implemented"),
+        // lld's: no PT_GNU_STACK header at all; the loader's default
+        // stack (executable on some old kernels) applies.
+        "nognustack" => z.flags.nognustack = true,
+        // A chosen tombstone for dead debug references changes the image.
         s if s.starts_with("dead-reloc-in-nonalloc=") => bail!("-z {s} is not implemented"),
         s if s.starts_with("common-page-size=") => {
             let v = parse_u64(&s["common-page-size=".len()..])
