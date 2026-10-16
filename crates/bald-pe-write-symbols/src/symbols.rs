@@ -304,6 +304,44 @@ impl<'o, 'a> LazyTable<'o, 'a> {
     }
 }
 
+/// lld-link's duplicate weak definitions, without `/lld-allow-duplicate-weak`
+/// (outside its MinGW mode): a name two objects give weak definitions
+/// (weak externals) with different fallbacks, and no strong definition, is
+/// a duplicate symbol, as GCC's `.weak.<name>.<other>` fallbacks make it.
+pub fn duplicate_weak_definitions(
+    objects: &[CoffObject<'_>],
+    defined: &NameMap<'_, ()>,
+) -> Vec<String> {
+    let mut first: FxHashMap<&[u8], &[u8]> = FxHashMap::default();
+    let mut duplicates = Vec::new();
+    for object in objects {
+        for (index, symbol) in object.symbols.iter().enumerate() {
+            let Some(fallback) = object
+                .weak_fallback_index(SymbolId::from_usize_unchecked(index))
+                .and_then(|fallback| object.symbols.get(fallback.index()))
+            else {
+                continue;
+            };
+            let (name, fallback) = (object.symbol_name(symbol), object.symbol_name(fallback));
+            if defined.contains_key(name) {
+                continue;
+            }
+            match first.get(name) {
+                None => _ = first.insert(name, fallback),
+                // lld-link names only the second: the first is an undefined
+                // symbol with a weak alias, which has no file.
+                Some(&previous) if previous != fallback => duplicates.push(format!(
+                    "duplicate symbol: {}\n>>> defined at {}",
+                    String::from_utf8_lossy(name),
+                    object.name
+                )),
+                Some(_) => {}
+            }
+        }
+    }
+    duplicates
+}
+
 fn collect_weak_aliases<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<(&'a [u8], &'a [u8])>> {
     let mut aliases = Vec::new();
     for object in objects {

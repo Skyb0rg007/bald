@@ -98,6 +98,7 @@ fn link_output<'a>(
     );
     let prepare_options = PrepareOptions {
         one_hop_alternates: opts.stdcall.msvc,
+        duplicate_weak: opts.duplicate_weak,
         entry: &opts.entry,
         slotted: opts
             .incremental

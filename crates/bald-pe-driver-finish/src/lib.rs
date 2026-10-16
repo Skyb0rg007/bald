@@ -324,6 +324,9 @@ pub fn finish<'link>(
         dependent_load_flags: pe_args.dependent_load_flags,
         force_unresolved: pe_args.force_unresolved,
         force_multiple: pe_args.force_multiple,
+        duplicate_weak: (pe_args.lld_link
+            && !pe_args.allow_duplicate_weak.unwrap_or(pe_args.lld_mingw))
+        .then_some(pe_args.force_multiple),
         order: pe_args.order.clone(),
         separate_debug_directory: pe_args.no_dbg_dir_merge,
         // GNU ld's `--build-id` writes the record lld-link's /BUILD-ID does.

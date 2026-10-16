@@ -85,6 +85,10 @@ pub struct PrepareOptions<'a> {
     pub synthetics: SyntheticOptions<'a>,
     /// lld-link's `/ALTERNATENAME`, which follows no chain of directives.
     pub one_hop_alternates: bool,
+    /// lld-link without `/lld-allow-duplicate-weak`: duplicate weak
+    /// definitions are an error, or with `Some(true)` (`/FORCE:MULTIPLE`)
+    /// a warning.
+    pub duplicate_weak: Option<bool>,
     /// The entry symbol, if any.
     pub entry: &'a str,
 }
@@ -187,6 +191,13 @@ pub fn prepare_timed<'a>(
         imports: source_imports,
     });
     let mut symbols = symbols::plan(objects, &mut sections, one_hop)?;
+    if let Some(warn) = opts.duplicate_weak {
+        let duplicates = symbols::duplicate_weak_definitions(objects, &symbols.defined);
+        if let Some(first) = duplicates.first().filter(|_| !warn) {
+            anyhow::bail!("{first}");
+        }
+        sections.warnings.extend(duplicates);
+    }
     symbols::constant_import_aliases(
         source_imports,
         &symbols.defined,

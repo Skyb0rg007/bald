@@ -147,6 +147,9 @@ pub struct PeArgs {
     pub print_search_paths: bool,
     /// lld-link's `/SECTIONLAYOUT:file`.
     pub section_layout: Option<PathBuf>,
+    /// lld-link's `/lld-allow-duplicate-weak[:no]` (its MinGW mode's
+    /// default).
+    pub allow_duplicate_weak: Option<bool>,
     /// GNU ld's `--exclude-modules-for-implib`: objects not auto-exported,
     /// which the import library carries whole.
     pub excluded_modules: Vec<String>,
@@ -258,6 +261,7 @@ impl Default for PeArgs {
             stub: None,
             print_search_paths: false,
             section_layout: None,
+            allow_duplicate_weak: None,
             excluded_modules: Vec::new(),
             leading_underscore: None,
             lto_library: None,

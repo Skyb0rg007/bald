@@ -69,13 +69,9 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>, program_is_lld_link: bool) 
             no_value()?;
             pe.exclude_all_symbols = true;
         }
-        // Bald keeps the first of duplicate weak definitions in every PE
-        // link, as lld-link does with this (MinGW's default).
-        "lld-allow-duplicate-weak" => {
-            if !flag()? {
-                bail!("{arg}: refusing duplicate weak definitions is not supported by bald");
-            }
-        }
+        // Keep the first of duplicate weak definitions (MinGW's default)
+        // rather than report them.
+        "lld-allow-duplicate-weak" => pe.allow_duplicate_weak = Some(flag()?),
         "wrap" => state.elf_dynamic.wrap.push(required()?.to_owned()),
         _ => return Ok(false),
     }

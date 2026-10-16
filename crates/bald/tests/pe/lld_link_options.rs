@@ -2475,3 +2475,122 @@ fn assert_exits(image: &Path, code: i32) {
         assert_eq!(command.status().unwrap().code(), Some(code));
     }
 }
+
+/// lld-link reports every undefined symbol its symbol table holds, also one
+/// only a section the link drops names (here IMAGE_SCN_LNK_REMOVE), and
+/// `/FORCE:UNRESOLVED` turns that into a warning; GNU-style links, like GNU
+/// ld, report only what a kept section refers to.
+#[test]
+fn undefined_symbols_no_kept_section_uses_are_errors_as_in_lld_link() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let source = t.path("u.s");
+    fs::write(
+        &source,
+        ".text\n.globl mainCRTStartup\nmainCRTStartup: xor %eax, %eax\nret\n\
+         .section .remove,\"n\"\n.quad nothere\n",
+    )
+    .unwrap();
+    let object = t.path("u.obj");
+    run(Command::new("llvm-mc")
+        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
+        .arg(&object)
+        .arg(&source));
+    let link = |mut command: Command, extra: &[&str]| {
+        command
+            .args(["/nodefaultlib", "/subsystem:console"])
+            .args(extra)
+            .arg(format!("/out:{}", t.path("u.exe").display()))
+            .arg(&object)
+            .output()
+            .unwrap()
+    };
+    for command in [
+        bald_as_lld_link(t.dir.path()),
+        reference_lld(Flavor::LldLink),
+    ] {
+        let output = link(command, &[]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("nothere"));
+    }
+    for command in [
+        bald_as_lld_link(t.dir.path()),
+        reference_lld(Flavor::LldLink),
+    ] {
+        let output = link(command, &["/force:unresolved"]);
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("nothere"));
+    }
+    run(Command::new(bald_executable())
+        .args(["--no-fork", "-m", "i386pep", "-e", "mainCRTStartup", "-o"])
+        .arg(t.path("g.exe"))
+        .arg(&object));
+}
+
+/// lld-link reports two weak definitions of a name (GCC's weak externals
+/// with different `.weak.<name>.<other>` fallbacks) as a duplicate symbol,
+/// a warning under `/FORCE:MULTIPLE`; `-lldmingw` allows them unless
+/// `-lld-allow-duplicate-weak:no`.
+#[test]
+fn duplicate_weak_definitions_follow_lld_allow_duplicate_weak() {
+    if !tools() || !has("x86_64-w64-mingw32-gcc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let compile = |name: &str, source: &str| {
+        let path = t.path(name);
+        fs::write(t.path(&format!("{name}.c")), source).unwrap();
+        run(Command::new("x86_64-w64-mingw32-gcc")
+            .arg("-c")
+            .arg(t.path(&format!("{name}.c")))
+            .arg("-o")
+            .arg(&path));
+        path
+    };
+    let a = compile(
+        "a.o",
+        "__attribute__((weak)) int f(void){ return 42; }\nint mainCRTStartup(void){ return f(); }\n",
+    );
+    let b = compile(
+        "b.o",
+        "__attribute__((weak)) int f(void){ return 2; }\nint other(void){ return 3; }\n",
+    );
+    let link = |mut command: Command, options: &[&str]| {
+        command
+            .args([
+                "/subsystem:console",
+                "/entry:mainCRTStartup",
+                "/nodefaultlib",
+            ])
+            .args(options)
+            .arg(format!("/out:{}", t.path("w.exe").display()))
+            .args([&a, &b])
+            .output()
+            .unwrap()
+    };
+    for (options, ok, warns) in [
+        (&[][..], false, true),
+        (&["/force:multiple"], true, true),
+        (&["-lldmingw"], true, false),
+        (&["-lldmingw", "-lld-allow-duplicate-weak:no"], false, true),
+        (&["/lld-allow-duplicate-weak"], true, false),
+    ] {
+        for (linker, command) in [
+            ("bald", bald_as_lld_link(t.dir.path())),
+            ("lld", reference_lld(Flavor::LldLink)),
+        ] {
+            let output = link(command, options);
+            assert_eq!(output.status.success(), ok, "{linker} {options:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                stderr.contains("duplicate symbol: f\n>>> defined at"),
+                warns,
+                "{linker} {options:?}: {stderr}"
+            );
+        }
+    }
+}
