@@ -143,7 +143,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             return Ok(true);
         }
         (R_AARCH64_TLSGD_MOVW_G1, slot) => {
-            if off + 12 > dst.len() {
+            // Only an executable rewrites the instruction at off + 8. A
+            // shared library patches this MOVW alone, even at section end.
+            if !shared && off.checked_add(12).is_none_or(|end| end > dst.len()) {
                 return Err(err("TLSGD sequence runs off the section"));
             }
             match slot {

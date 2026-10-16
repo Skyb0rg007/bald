@@ -60,3 +60,45 @@ fn small_sequence_kept_and_relaxed() {
         [0xd2a0_0020, 0xf284_68a0, 0xd53b_d041, 0x8b00_0020]
     );
 }
+
+#[test]
+fn trailing_movw_requires_extra_instructions_only_for_relaxation() {
+    use bald_elf_types::R_AARCH64_TLSGD_MOVW_G1;
+
+    let err = |message: &str| anyhow::anyhow!("{message}");
+    for offset in [0, 4] {
+        let mut bytes = vec![0xa5; offset + 4];
+        bytes[offset..].copy_from_slice(&0xd2b5_79a5u32.to_le_bytes());
+        let input = ApplyInput {
+            offset,
+            rtype: R_AARCH64_TLSGD_MOVW_G1,
+            symbol: 0x12345,
+            addend: 0,
+            place: 0x10000 + offset as i64,
+            thread_pointer: 0,
+            shared: true,
+            got_slot: Some(0x32348),
+            got_addr: 0x20000,
+        };
+        assert!(!tlsgd::apply(&mut bytes, input, &err).unwrap());
+        assert_eq!(&bytes[..offset], vec![0xa5; offset]);
+        assert_eq!(&bytes[offset..], &0xd2a0_0025u32.to_le_bytes());
+
+        // Both executable rewrites access the third instruction. Reject
+        // short sequences before changing any bytes, with or without a slot.
+        for slot in [None, input.got_slot] {
+            for available in [4, 8, 11] {
+                let mut bytes = vec![0xa5; offset + available];
+                let original = bytes.clone();
+                let relaxed = ApplyInput {
+                    shared: false,
+                    got_slot: slot,
+                    ..input
+                };
+                let error = tlsgd::apply(&mut bytes, relaxed, &err).unwrap_err();
+                assert!(error.to_string().contains("runs off the section"));
+                assert_eq!(bytes, original);
+            }
+        }
+    }
+}

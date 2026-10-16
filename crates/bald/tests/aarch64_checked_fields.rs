@@ -308,3 +308,50 @@ fn got_and_tls_slot_addends_match_reference_in_final_and_partial_links() {
         }
     }
 }
+
+#[test]
+fn kept_traditional_tls_movw_can_end_its_section() {
+    if !available("aarch64-linux-gnu-ld") {
+        eprintln!("skipping: no GNU AArch64 linker for traditional TLS comparison");
+        return;
+    }
+    for target in ["aarch64", "aarch64_be"] {
+        let Some(t) = Fixture::new(target) else {
+            continue;
+        };
+        for prefix in ["", "nop\n"] {
+            let object = t.object(
+                "tls-movw",
+                &format!(
+                    ".text\n{prefix}.globl _start\n_start:\n\
+                 .reloc .,R_AARCH64_TLSGD_MOVW_G1,tv\nmovz x5,#0xabcd,lsl #16\n\
+                 .section .tdata,\"awT\",@progbits\n.globl tv\n.type tv,@tls_object\ntv: .quad 7\n"
+                ),
+            );
+            for partial in [false, true] {
+                let input = if partial {
+                    let out = t.link("tls-partial.o", &[&object], &["-r"]);
+                    assert!(out.status.success(), "{out:?}");
+                    t.path("tls-partial.o")
+                } else {
+                    object.clone()
+                };
+                let out = t.link("tls-bald", &[&input], &["-shared", "--no-relax"]);
+                assert!(out.status.success(), "{target} partial={partial}: {out:?}");
+                let reference = Command::new("aarch64-linux-gnu-ld")
+                    .args([
+                        "-shared",
+                        if target == "aarch64_be" { "-EB" } else { "-EL" },
+                    ])
+                    .arg(&input)
+                    .arg("-o")
+                    .arg(t.path("tls-gnu"))
+                    .output()
+                    .unwrap();
+                assert!(reference.status.success(), "{reference:?}");
+                assert_eq!(t.word("tls-bald"), 0xd2a0_0005);
+                assert_eq!(t.word("tls-bald"), t.word("tls-gnu"));
+            }
+        }
+    }
+}
