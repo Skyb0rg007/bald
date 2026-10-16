@@ -39,7 +39,12 @@ const WRITER: [&str; 7] = [
 ];
 
 impl<'a> ExportOrder<'a> {
-    pub fn new(opts: &Options, objects: &[Object<'a>], active: &[bool]) -> Self {
+    pub fn new(
+        opts: &Options,
+        objects: &[Object<'a>],
+        active: &[bool],
+        needs_input_order: bool,
+    ) -> Self {
         let mut early = vec!["__wasm_call_ctors"];
         if !opts.pic() {
             early.push(opts.stack_pointer_name());
@@ -53,6 +58,11 @@ impl<'a> ExportOrder<'a> {
             ]);
         }
         let mut first_seen = HashMap::new();
+        // One non-memory export has no relative symbol order to recover.
+        // Avoid scanning and hashing every input name on that common path.
+        if !needs_input_order {
+            return Self { early, first_seen };
+        }
         for (oi, object) in objects.iter().enumerate() {
             if !active[oi] || object.name.starts_with("<linker-") {
                 continue;

@@ -202,7 +202,17 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     }
     // As in wasm-ld, exports follow its symbol table's order, which also
     // numbers the globals that export data addresses.
-    let order = export_order::ExportOrder::new(opts, objects, active);
+    let ctors = "__wasm_call_ctors";
+    let asked = opts.export_all
+        || opts.entry.as_deref() == Some(ctors)
+        || (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == ctors);
+    let ordered_exports = exports.len()
+        + export_rows.iter().filter(|(_, kind, _)| *kind != 2).count()
+        + runtime_exports.len()
+        + usize::from(want_ctors && asked)
+        + usize::from(emit_data_relocs)
+        + usize::from(opts.export_all && (emit_global_relocs || emit_memory_init));
+    let order = export_order::ExportOrder::new(opts, objects, active, ordered_exports > 1);
     let symbol_rank = |r: Ref| {
         order.rank(bald_wasm_wrap::wrap::output_name(
             opts,
@@ -267,10 +277,6 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     // As in wasm-ld, output exports its constructors only when asked: as
     // the entry (a shared library's default), or by name. Code calling
     // __wasm_call_ctors (a reactor's _initialize) does not export it.
-    let ctors = "__wasm_call_ctors";
-    let asked = opts.export_all
-        || opts.entry.as_deref() == Some(ctors)
-        || (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == ctors);
     if want_ctors && asked && !export_rows.iter().any(|(n, _, _)| n == ctors) {
         export_rows.push(("__wasm_call_ctors".into(), 0, ctors_id));
     }
