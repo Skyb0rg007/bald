@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-relink-artifact = { path = "../bald-relink-artifact" }
 bald-macho-incr-imports = { path = "../bald-macho-incr-imports" }
 bald-output-retain = { path = "../bald-output-retain" }
 bald-macho-incr-place = { path = "../bald-macho-incr-place" }

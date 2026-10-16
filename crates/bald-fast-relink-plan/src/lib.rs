@@ -26,6 +26,9 @@ pub enum FastRelinkMiss {
     ManifestRejected,
     InputProofFailed,
     PatchProofFailed,
+    MapNeedsRebuild,
+    InspectionBytePolicy { bytes: u64, limit: u64 },
+    InspectionFilePolicy { candidates: usize, limit: usize },
     OrderingInputsChanged,
     ErratumCodeChanged,
     GdbIndexChanged,
@@ -36,6 +39,21 @@ pub enum FastRelinkMiss {
 
 impl std::fmt::Display for FastRelinkMiss {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InspectionBytePolicy { bytes, limit } => {
+                return write!(
+                    f,
+                    "performance policy: inspecting {bytes} candidate bytes exceeds the {limit}-byte budget"
+                );
+            }
+            Self::InspectionFilePolicy { candidates, limit } => {
+                return write!(
+                    f,
+                    "performance policy: changed-input inspection stopped with {candidates} candidates and a {limit}-file patch ceiling"
+                );
+            }
+            _ => {}
+        }
         f.write_str(match self {
             Self::CacheDisabled => "the cache is disabled for this link",
             Self::CacheUnavailable => "no compatible cache is available",
@@ -53,7 +71,13 @@ impl std::fmt::Display for FastRelinkMiss {
             Self::CompressedOutputChanged => "changed inputs reach a compressed output section",
             Self::FoldingInputsChanged => "changed sections can fold or unfold under --icf",
             Self::EndbrRewrite => "-z rewrite-endbr must revisit changed code",
-            Self::PatchProofFailed => "changed inputs are not safely patchable",
+            Self::MapNeedsRebuild => {
+                "side-output contract: the link map needs a new layout or a valid recorded map"
+            }
+            Self::PatchProofFailed => {
+                "capability or safety proof: changed inputs are not safely patchable"
+            }
+            Self::InspectionBytePolicy { .. } | Self::InspectionFilePolicy { .. } => unreachable!(),
         })
     }
 }

@@ -134,10 +134,43 @@ fn object(
     time: Option<NoteTime>,
     key: &str,
 ) -> Option<PatchFile> {
+    let input_size = data.len() as u64;
+    let transcoded = bald_input_elf32::needs_transcoding(&data);
+    let data = if transcoded {
+        let storage = bald_input_storage::LinkStorage::new();
+        bald_input_elf32::transcode(&storage, key, &data)
+            .ok()?
+            .to_vec()
+    } else {
+        data
+    };
     let entry = loaded
         .index
         .get(key.as_bytes())
         .filter(|e| e.patch_intact())?;
+    if transcoded || data.get(18..20) == Some(&21u16.to_le_bytes()) {
+        let old = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)?;
+        let new = bald_input_fingerprint::fingerprint(&data)?;
+        // The new target paths are in-place only. Symbol-size repairs and
+        // resize transplants still encode ELF64 little-endian output fields.
+        if old.incremental && old.sym_sizes != new.sym_sizes {
+            return None;
+        }
+        if let Some(section) = old.eh_shndx
+            && old.sechash.get(section.index()) != new.secs.get(section.index()).map(|s| &s.sechash)
+        {
+            return None;
+        }
+        if new.secs.iter().enumerate().any(|(i, s)| {
+            matches!(
+                old.check(bald_input_types::SectionId::from_usize_unchecked(i)),
+                bald_input_fingerprint::SectionCheck::Hashed
+                    | bald_input_fingerprint::SectionCheck::Output
+            ) && old.sizes.get(i).copied() != Some(s.body.len as u32)
+        }) {
+            return None;
+        }
+    }
     let offset = entry.patch.as_ptr() as usize - loaded.base;
     let mut file = bald_input_cache_patch::build_patch_file(
         Some(CachedPatch {
@@ -152,6 +185,7 @@ fn object(
         time,
         output,
     )?;
+    file.input_size = input_size;
     let mut writes: Vec<(usize, Vec<u8>)> = file
         .symsize_commits
         .iter()
@@ -212,6 +246,7 @@ pub fn build(
         return None;
     }
     let members = members(&data)?;
+    let mut source = data.clone();
     let mut files = Vec::new();
     for member in members {
         let key = format!("{}({})", c.cache_path, member.name);
@@ -219,8 +254,15 @@ pub fn build(
             continue;
         }
         let mut file = object(loaded, output, c, member.data.to_vec(), hash, time, &key)?;
+        let base = if bald_input_elf32::needs_transcoding(member.data) {
+            let base = source.len();
+            source.extend_from_slice(&file.data);
+            base
+        } else {
+            member.offset
+        };
         for sec in &mut file.secs {
-            sec.src_off = sec.src_off.checked_add(member.offset)?;
+            sec.src_off = sec.src_off.checked_add(base)?;
         }
         files.push(file);
     }
@@ -240,7 +282,8 @@ pub fn build(
     // Option proofs conservatively reject the archive as a non-ELF input.
     combined.entry_mtime_off = CacheEntryRecord::mtime_field_offset(archive.entry_off)?;
     combined.new_patch_check = blob_check(archive.patch);
-    combined.data = data;
+    combined.input_size = data.len() as u64;
+    combined.data = source;
     Some(combined)
 }
 
@@ -297,6 +340,7 @@ pub struct ArchiveInputs<'a> {
     ranges: Vec<(usize, usize, &'a Note<'a>)>,
     recorded: FxHashSet<&'a str>,
     records: usize,
+    sources: std::collections::HashMap<&'a str, &'a Note<'a>>,
 }
 
 impl<'a> ArchiveInputs<'a> {
@@ -314,6 +358,7 @@ impl<'a> ArchiveInputs<'a> {
             ranges,
             recorded: records.iter().map(|r| r.path).collect(),
             records: records.len(),
+            sources: notes.iter().map(|n| (n.path.as_str(), n)).collect(),
         }
     }
 
@@ -334,6 +379,23 @@ impl<'a> ArchiveInputs<'a> {
             } else {
                 &[]
             };
+        }
+        let note = self.sources.get(record.path).copied().or_else(|| {
+            let mut matches = record.path.match_indices('(').filter_map(|(at, _)| {
+                self.sources
+                    .get(&record.path[..at])
+                    .copied()
+                    .filter(|n| n.data.starts_with(bald_ar::ARCHIVE_MAGIC))
+            });
+            let found = matches.next()?;
+            matches.next().is_none().then_some(found)
+        });
+        if let Some(note) = note
+            && !std::fs::metadata(&note.path).is_ok_and(|md| {
+                md.len() == note.size && bald_input_name::note_time(&md) == note.time
+            })
+        {
+            return &[];
         }
         record.data
     }

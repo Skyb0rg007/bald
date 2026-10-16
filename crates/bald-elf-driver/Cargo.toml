@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-relink = { path = "../bald-elf-relink" }
+bald-relink-artifact = { path = "../bald-relink-artifact" }
 bald-input-arena-seed = { path = "../bald-input-arena-seed" }
 bald-native-types = { path = "../bald-native-types" }
 bald-output-policy = { path = "../bald-output-policy" }

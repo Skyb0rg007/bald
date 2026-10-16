@@ -1,6 +1,7 @@
 //! Patch a WebAssembly output in place when only function bodies and data
 //! payloads changed (`crates/bald-wasm/README.md`, "Relinks").
 mod build_id;
+mod reflow;
 
 use bald_fast_relink_plan::{ChangedInput, ForeignChanges};
 use bald_input_cache_state::CacheCommit;
@@ -49,11 +50,13 @@ pub fn patch(
         return Err("the patch snapshot describes another output".into());
     }
     let mut writes = Writes::new();
+    let mut bodies = std::collections::BTreeMap::new();
     let mut patch = Patch {
         opts,
         output: &mut file,
         size: identity.identity.size,
         writes: &mut writes,
+        bodies: &mut bodies,
     };
     for changed in &changes.files {
         let mut found = false;
@@ -65,16 +68,26 @@ pub fn patch(
             return Err("a changed input is not one the snapshot recorded".into());
         }
     }
+    let output_size = reflow::finish(
+        &mut file,
+        &mut snapshot,
+        bodies,
+        &mut writes,
+        opts.emit_relocs,
+        opts.map.is_some(),
+    )?;
     if writes
         .iter()
-        .any(|(at, bytes)| at.saturating_add(bytes.len() as u64) > identity.identity.size)
+        .any(|(at, bytes)| at.saturating_add(bytes.len() as u64) > output_size)
     {
         return Err("a patch lies outside the output".into());
     }
-    if let Some(id) = &opts.build_id {
-        build_id::refresh(id, &mut file, &mut writes)?;
+    if let Some(id) = &opts.build_id
+        && !opts.relocatable
+    {
+        build_id::refresh(id, &mut file, &mut writes, output_size)?;
     }
-    write_staged(&opts.output, file, &writes)?;
+    write_staged(&opts.output, file, &writes, output_size)?;
     let dirty: Vec<_> = (writes.iter())
         .map(|(at, bytes)| *at as usize..*at as usize + bytes.len())
         .collect();
@@ -103,6 +116,7 @@ fn write_staged(
     path: &std::path::Path,
     mut file: std::fs::File,
     writes: &Writes,
+    size: u64,
 ) -> Result<(), String> {
     let transaction = bald_output_io::OutputTransaction::default();
     bald_output_io::stage_for_patch(
@@ -120,6 +134,8 @@ fn write_staged(
                 .and_then(|_| file.write_all(bytes))
         })
         .map_err(|_| String::from("the output cannot be written"))?;
+    file.set_len(size)
+        .map_err(|_| String::from("the output cannot be resized"))?;
     drop(file);
     transaction
         .commit()
@@ -134,6 +150,7 @@ struct Patch<'a> {
     output: &'a mut std::fs::File,
     size: u64,
     writes: &'a mut Writes,
+    bodies: &'a mut std::collections::BTreeMap<u64, Vec<u8>>,
 }
 
 impl Patch<'_> {
@@ -248,7 +265,7 @@ fn patch_object(
     if record.structure == 0 {
         return Err("a changed object is of a kind a patch cannot rewrite".into());
     }
-    if structure_for(object, patch.opts.incremental) != record.structure
+    if structure_for(object, patch.opts.incremental && !patch.opts.relocatable) != record.structure
         || object.code.len() != record.code.len()
         || object.data.len() != record.data.len()
     {
@@ -287,11 +304,12 @@ fn patch_code(
     };
     let bytes = chunk.bytes;
     let len = bytes.len() as u64;
-    let fits = if padded(object, patch.opts.incremental) {
-        slot(len) == recorded.span
+    let span = if padded(object, patch.opts.incremental && !patch.opts.relocatable) {
+        slot(len)
     } else {
-        len == recorded.span
+        len
     };
+    let fits = (patch.opts.incremental && !patch.opts.relocatable) || span == recorded.span;
     if !fits {
         return Err(format!(
             "a function in {} no longer fits its {}-byte place ({len} bytes)",
@@ -313,7 +331,7 @@ fn patch_code(
     }
     // --emit-relocs writes each relocation's output offset, which a moved
     // field would leave stale.
-    if patch.opts.emit_relocs
+    if (patch.opts.emit_relocs || patch.opts.relocatable)
         && (moved.iter().zip(&recorded.offsets))
             .any(|(relocation, &old)| relocation.offset != old as usize)
     {
@@ -322,7 +340,7 @@ fn patch_code(
             object.name
         ));
     }
-    let span = usize::try_from(recorded.span).map_err(|_| String::from("a span is too large"))?;
+    let span = usize::try_from(span).map_err(|_| String::from("a span is too large"))?;
     let mut body = vec![0x01; span];
     let (head, end) = bytes.split_at(bytes.len().saturating_sub(1));
     if end != [0x0b] {
@@ -341,7 +359,9 @@ fn patch_code(
         .iter()
         .map(|relocation| relocation.offset as u32)
         .collect();
-    patch.writes.push((output, body));
+    if patch.bodies.insert(output, body).is_some() {
+        return Err("ambiguous function placement".into());
+    }
     Ok(())
 }
 
@@ -443,7 +463,7 @@ mod tests {
         let writes = vec![(5, b"new".to_vec())];
         // Staged, then refused at the first write.
         assert_eq!(
-            write_staged(&path, file, &writes),
+            write_staged(&path, file, &writes, b"\0asm-new-bytes".len() as u64),
             Err(String::from("the output cannot be written"))
         );
         // The output's storage was reused: no output, and no working file.
@@ -457,7 +477,7 @@ mod tests {
         let (path, _) = output("written");
         let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         let writes = vec![(5, b"new".to_vec())];
-        write_staged(&path, file, &writes).unwrap();
+        write_staged(&path, file, &writes, b"\0asm-new-bytes".len() as u64).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"\0asm-new-bytes");
         std::fs::remove_file(&path).unwrap();
     }

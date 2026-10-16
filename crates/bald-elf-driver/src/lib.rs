@@ -1,9 +1,8 @@
 //! ELF linker-driver orchestration.
 
 use anyhow::Result;
-use bald_args_common::IcfArg;
 use bald_args_diagnostics::Diagnostics;
-use bald_args_elf::{BuildId, DebugCompress, LinkArgs};
+use bald_args_elf::{BuildId, LinkArgs};
 use bald_elf_driver_inputs::{append_dependent_libraries, expand_inputs};
 use bald_elf_driver_state::TwoStagePlan;
 use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
@@ -12,11 +11,9 @@ use bald_elf_estimate::{archive_rescue_estimate, is_small_dynamic_link};
 use bald_elf_finish::finish_link_expanded;
 use bald_elf_memory::{build_primed_route_pool, compact_wide_arena, start_layout_prepopulate};
 use bald_elf_prepare::prepare_link_expanded;
+use bald_elf_relink::{cached as cached_elf_relink, complete as complete_fast_relink};
 use bald_error::{ErrorKind, ResultExt as _};
-use bald_fast_relink::complete_fast_relink;
 use bald_fast_relink_cache::recent_fast_relink;
-use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
-use bald_fast_relink_probe::{cached_fast_relink, renames_are_name_free};
 use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
 use bald_native_types::{LinkExecution, LinkRuntime};
@@ -67,7 +64,7 @@ pub fn link<'arg: 'link, 'link>(
     if args.elf.output_kind.is_shared() {
         output_transaction.reuse_in_place_only_when_unused();
     }
-    link_inner(
+    let result = link_inner(
         input_context,
         diagnostics,
         output_transaction,
@@ -76,7 +73,18 @@ pub fn link<'arg: 'link, 'link>(
         execution,
         cache_commit,
     )
-    .with_kind(ErrorKind::MalformedInput)
+    .with_kind(ErrorKind::MalformedInput);
+    if result.is_ok()
+        && let Some(map) = &args.common.map_file
+    {
+        bald_relink_artifact::after_publish(
+            input_context.cache_read(),
+            &args.common.output,
+            map,
+            output_transaction,
+        );
+    }
+    result
 }
 
 fn link_inner<'arg: 'link, 'link>(
@@ -100,8 +108,7 @@ fn link_inner<'arg: 'link, 'link>(
     // can't reproduce by doing nothing; such a link never stores a null key.
     // `.gdb_index` is built inside the output before the link completes, so
     // an unchanged output still carries it; only patches must rebuild it.
-    if args.common.map_file.is_some()
-        || args.elf.diagnostics.print_map
+    if args.elf.diagnostics.print_map
         || args.elf.diagnostics.separate_debug_file.is_some()
         || args.elf.linking.in_implib.is_some()
         || args.elf.linking.out_implib.is_some()
@@ -157,8 +164,9 @@ fn link_inner<'arg: 'link, 'link>(
     // rewrites the output from scratch.
     if let Some(result) = complete_fast_relink(
         cache_commit,
-        cached_elf_relink(input_context.cache_read(), args),
+        cached_elf_relink(input_context, args),
         &args.common.output,
+        args.common.map_file.as_deref(),
         output_transaction,
         args.common.stats,
         timer,
@@ -483,11 +491,12 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         let Some(post_pool) = precreated_post_pool.as_ref() else {
             anyhow::bail!("deferred bootstrap requires a precreated post pool")
         };
-        let verdict = post_pool.install(|| cached_elf_relink(input_context.cache_read(), args));
+        let verdict = post_pool.install(|| cached_elf_relink(input_context, args));
         if let Some(result) = complete_fast_relink(
             cache_commit,
             verdict,
             &args.common.output,
+            args.common.map_file.as_deref(),
             output_transaction,
             args.common.stats,
             timer,
@@ -503,12 +512,12 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     // Keep bootstrap construction out of the expansion sample.
     timer.phase("bootstrap-pool");
     if matches!(fast_relink_check, FastRelinkCheck::BootstrapPool) {
-        let verdict =
-            bootstrap_pool.install(|| cached_elf_relink(input_context.cache_read(), args));
+        let verdict = bootstrap_pool.install(|| cached_elf_relink(input_context, args));
         if let Some(result) = complete_fast_relink(
             cache_commit,
             verdict,
             &args.common.output,
+            args.common.map_file.as_deref(),
             output_transaction,
             args.common.stats,
             timer,
@@ -650,65 +659,4 @@ fn append_implied_inputs<'link>(
         bald_ppc64_save_restore::append_member(input_context.storage(), raw)?;
     }
     Ok(())
-}
-
-fn cached_elf_relink(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerdict {
-    let verdict = cached_fast_relink(cache, &args.common.inputs);
-    if !renames_are_name_free(&verdict) {
-        return FastVerdict::Full(FastRelinkMiss::InputProofFailed);
-    }
-    // Content and section sizes are inputs to balanced ordering. A patch
-    // preserves yesterday's layout, whereas unchanged inputs can still reuse it.
-    // Erratum sites depend on instruction bytes, so a code edit that keeps
-    // the layout can still need new stubs (or leave stale ones).
-    let errata = &args.elf.optimization;
-    match verdict {
-        FastVerdict::Patch(_) if args.elf.diagnostics.debug_names => {
-            FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
-        }
-        // A relocatable output's sections are written from their inputs'
-        // relocations and symbols, not from slots the patcher can rewrite.
-        FastVerdict::Patch(_) if args.elf.output_kind.is_relocatable() => {
-            FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
-        }
-        FastVerdict::Patch(_) if args.elf.optimization.balanced_order.enabled() => {
-            FastVerdict::Full(FastRelinkMiss::OrderingInputsChanged)
-        }
-        FastVerdict::Patch(_) if errata.fix_cortex_a53_843419 || errata.fix_cortex_a53_835769 => {
-            FastVerdict::Full(FastRelinkMiss::ErratumCodeChanged)
-        }
-        // Identical code folding is decided by section contents.
-        FastVerdict::Patch(_) if args.common.icf != IcfArg::None => {
-            FastVerdict::Full(FastRelinkMiss::FoldingInputsChanged)
-        }
-        FastVerdict::Patch(_) if args.elf.linking.z_flags.cet.rewrite_endbr => {
-            FastVerdict::Full(FastRelinkMiss::EndbrRewrite)
-        }
-        // Compressed output sections are written from blobs, not patched.
-        FastVerdict::Patch(plan)
-            if !args.elf.layout.compress_rules.is_empty()
-                || (args.elf.layout.compress_debug != DebugCompress::None
-                    && plan.output.changes_debug_sections()) =>
-        {
-            FastVerdict::Full(FastRelinkMiss::CompressedOutputChanged)
-        }
-        // A patch rewrites changed sections but not the index built from them.
-        FastVerdict::Patch(plan)
-            if args.elf.diagnostics.gdb_index && plan.output.changes_gdb_index_sources() =>
-        {
-            FastVerdict::Full(FastRelinkMiss::GdbIndexChanged)
-        }
-        // A patch re-relocates changed sections, writing addends back into
-        // dynamic-relocation places, cannot move a section that stopped being
-        // all zeros out of BSS, nor the emitted relocations past a resize.
-        // (riscv64's default is safe: it relocates no riscv64 section.)
-        FastVerdict::Patch(plan)
-            if args.elf.layout.content.zero_to_bss
-                || args.elf.layout.content.apply_dynamic_relocs == Some(false)
-                || (args.elf.optimization.emit_relocs && plan.output.resizes()) =>
-        {
-            FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
-        }
-        verdict => verdict,
-    }
 }

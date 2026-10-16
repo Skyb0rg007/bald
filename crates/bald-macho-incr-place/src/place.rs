@@ -2,13 +2,13 @@
 //! the full link split them, their names resolved against the recorded
 //! image, their live atoms found and placed in the room the image kept.
 
-use crate::record::{defines_external, slot};
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, Placement};
 use bald_macho_ids::{AtomId, DylibOrdinal, OutputSectionId};
 use bald_macho_incr_changed::Changed;
 use bald_macho_incr_live::match_atoms::{
     ClaimInputs, anchor_atoms, claim_old_selves, literal, literal_index, resolve_names, skipped,
 };
+use bald_macho_incr_live::placement::{defines_external, extend_tails, slot};
 use bald_macho_incr_live::{atom_keys, atom_symbols, live_atoms};
 use bald_macho_incr_state::{AtomState, GlobalState, StateView};
 use bald_macho_input::MachoObject;
@@ -447,9 +447,18 @@ pub fn prepare(
     let mut placed = Vec::new();
     let mut old_ranges = Vec::new();
     let mut literals: FxHashMap<usize, FxHashMap<Vec<u8>, u64>> = FxHashMap::default();
-    let old_atoms: Vec<Vec<AtomState>> = (old_all.iter())
+    let mut old_atoms: Vec<Vec<AtomState>> = (old_all.iter())
         .map(|&index| state.atoms(index).collect())
         .collect();
+    extend_tails(
+        &objects,
+        &keys,
+        &live,
+        &out_secs,
+        state,
+        &mut old_atoms,
+        &mut cursors,
+    );
     for atoms in &old_atoms {
         old_ranges.extend(atoms.iter().map(|atom| (atom.addr, atom.addr + atom.slot)));
     }

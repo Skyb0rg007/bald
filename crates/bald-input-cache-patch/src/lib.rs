@@ -297,6 +297,7 @@ impl PatchSec {
 pub struct PatchFile {
     pub path: String,
     pub data: Vec<u8>,
+    pub input_size: u64,
     pub secs: Vec<PatchSec>,
     /// Every section whose bytes or size drifted, placed in the output or not.
     pub drifted: Vec<SectionId>,
@@ -951,6 +952,7 @@ pub fn build_patch_file(
         new_patch_check: 0,
         additional_checks: Vec::new(),
         path: c.path.to_owned(),
+        input_size: data.len() as u64,
         data,
         secs,
         drifted,

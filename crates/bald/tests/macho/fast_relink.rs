@@ -3093,6 +3093,15 @@ fn incremental_executable_weak_references_check_dependency_identity() {
 
 #[test]
 fn x86_64_thunks_decline_assembler_resolved_self_addresses() {
+    check_x86_64_self_addresses(false);
+}
+
+#[test]
+fn x86_64_self_addresses_grow_at_the_section_tail() {
+    check_x86_64_self_addresses(true);
+}
+
+fn check_x86_64_self_addresses(tail: bool) {
     if !have_tools() {
         return;
     }
@@ -3141,8 +3150,11 @@ fn x86_64_thunks_decline_assembler_resolved_self_addresses() {
                     "-o",
                 ])
                 .arg(&out)
-                .arg(&function)
-                .arg(&other);
+                .args(if tail {
+                    [&other, &function]
+                } else {
+                    [&function, &other]
+                });
             if scratch {
                 command.env("BALD_CACHE", "0");
             } else {
@@ -3156,11 +3168,13 @@ fn x86_64_thunks_decline_assembler_resolved_self_addresses() {
         assert!(link(false).1.contains("null-link"));
         t.compile(&compiler, "self.c", &body(160), &flags);
         let (_, stats) = link(false);
-        assert!(!patched(&stats), "{stats}");
-        assert!(
-            stats.contains("assembler-resolved address reference"),
-            "{stats}"
-        );
+        assert_eq!(patched(&stats), tail, "{stats}");
+        if !tail {
+            assert!(
+                stats.contains("assembler-resolved address reference"),
+                "{stats}"
+            );
+        }
         // Full fallbacks can use the retained hot-object ordering. The audit
         // checks behavior against scratch rather than assuming identical layout.
         let (_, scratch_stats) = link(true);

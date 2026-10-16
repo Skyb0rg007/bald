@@ -44,9 +44,9 @@ pub(crate) fn sweep<'a, 'link>(
             manifest
                 .files
                 .iter()
-                // Serial candidate inspection intentionally performs its own
-                // read/stat path, preserving the cheaper small-link behavior.
-                .map(|check| (file_verdict(check).0, None))
+                // Keep the observed size for budget accounting. Serial reads
+                // still perform their own stable file-handle proof.
+                .map(file_verdict)
                 .collect(),
             manifest
                 .misses

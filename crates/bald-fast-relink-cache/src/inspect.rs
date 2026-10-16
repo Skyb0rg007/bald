@@ -1,6 +1,6 @@
 use crate::manifest::FileCheck;
 use crate::stat_sweep::{Candidate, CandidateKind};
-use bald_fast_relink_plan::CacheMtimeRepair;
+use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_io::read_stable_patch_candidate;
 use bald_input_cache_patch::PatchFile;
@@ -127,6 +127,13 @@ fn map_candidate(
     Some((InputBytes::Mapped(map), Some(time)))
 }
 
+fn inspection_bytes(candidates: &[Candidate<'_, '_>]) -> u64 {
+    candidates
+        .iter()
+        .map(|c| c.observed.map_or(c.check.size, |id| id.size))
+        .fold(0, u64::saturating_add)
+}
+
 pub(crate) fn inspect<P: Send>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
@@ -134,16 +141,16 @@ pub(crate) fn inspect<P: Send>(
     positional_rename: bool,
     limit: Reads,
     build: &Build<'_, P>,
-) -> Option<Inspection<P>> {
+) -> Result<Inspection<P>, FastRelinkMiss> {
     if candidates.is_empty() {
-        return Some(Inspection::default());
+        return Ok(Inspection::default());
     }
-    let bytes: u64 = candidates
-        .iter()
-        .map(|candidate| candidate.check.size)
-        .sum();
+    let bytes = inspection_bytes(candidates);
     if bytes > limit.limit {
-        return None;
+        return Err(FastRelinkMiss::InspectionBytePolicy {
+            bytes,
+            limit: limit.limit,
+        });
     }
     match FAST_RELINK_POLICY.inspection_route(positional_rename, file_count, candidates.len()) {
         InspectionRoute::Serial => inspect_serial(loaded, candidates, limit, build),
@@ -156,19 +163,21 @@ fn inspect_candidate<P>(
     loaded: &Loaded<'_>,
     candidate: &Candidate<'_, '_>,
     can_patch: bool,
+    candidate_count: usize,
     observed: Option<MetadataIdentity>,
     limit: Reads,
     build: &Build<'_, P>,
-) -> Option<Inspected<P>> {
+) -> Result<Inspected<P>, FastRelinkMiss> {
     let check = candidate.check;
-    let (data, verified_time) = read_candidate(check, observed, limit)?;
+    let (data, verified_time) =
+        read_candidate(check, observed, limit).ok_or(FastRelinkMiss::InputProofFailed)?;
     let new_content_hash = probe_hash(&data);
     if candidate.kind == CandidateKind::SameSize {
         if data.len() as u64 != check.size {
-            return None;
+            return Err(FastRelinkMiss::InputProofFailed);
         }
         if new_content_hash == check.chash {
-            return Some(Inspected::Repair(cache_repair(
+            return Ok(Inspected::Repair(cache_repair(
                 loaded,
                 check,
                 verified_time,
@@ -176,10 +185,14 @@ fn inspect_candidate<P>(
         }
     }
     if !can_patch {
-        return None;
+        return Err(FastRelinkMiss::InspectionFilePolicy {
+            candidates: candidate_count,
+            limit: limit.max_files,
+        });
     }
-    let patch_file = build(check, data, new_content_hash, verified_time)?;
-    Some(Inspected::Patch(patch_file))
+    let patch_file = build(check, data, new_content_hash, verified_time)
+        .ok_or(FastRelinkMiss::PatchProofFailed)?;
+    Ok(Inspected::Patch(patch_file))
 }
 
 fn inspect_serial<P>(
@@ -187,7 +200,7 @@ fn inspect_serial<P>(
     candidates: &[Candidate<'_, '_>],
     limit: Reads,
     build: &Build<'_, P>,
-) -> Option<Inspection<P>> {
+) -> Result<Inspection<P>, FastRelinkMiss> {
     let mut result = Inspection::default();
     for candidate in candidates {
         // If the sweep found more candidates than the measured patch ceiling,
@@ -199,10 +212,16 @@ fn inspect_serial<P>(
             result.patch_files.len(),
         );
         result.push(inspect_candidate(
-            loaded, candidate, can_patch, None, limit, build,
+            loaded,
+            candidate,
+            can_patch,
+            candidates.len(),
+            None,
+            limit,
+            build,
         )?);
     }
-    Some(result)
+    Ok(result)
 }
 
 fn inspect_parallel<P: Send>(
@@ -210,18 +229,19 @@ fn inspect_parallel<P: Send>(
     candidates: &[Candidate<'_, '_>],
     limit: Reads,
     build: &Build<'_, P>,
-) -> Option<Inspection<P>> {
+) -> Result<Inspection<P>, FastRelinkMiss> {
     // Indexed collection preserves command-line order in the combined patch
-    // plan. Option's parallel collector rejects the whole proof on one failure.
+    // plan. One failed read or build rejects the whole proof.
     use rayon::prelude::*;
     let stable_reads = FAST_RELINK_POLICY.stable_reads(candidates.len());
-    let inspected: Option<Vec<Inspected<P>>> = candidates
+    let inspected: Result<Vec<Inspected<P>>, FastRelinkMiss> = candidates
         .par_iter()
         .map(|candidate| {
             inspect_candidate(
                 loaded,
                 candidate,
                 true,
+                candidates.len(),
                 stable_reads.then_some(candidate.observed).flatten(),
                 limit,
                 build,
@@ -232,7 +252,7 @@ fn inspect_parallel<P: Send>(
     for item in inspected? {
         result.push(item);
     }
-    Some(result)
+    Ok(result)
 }
 
 fn inspect_bulk_rename<P: Send>(
@@ -240,7 +260,7 @@ fn inspect_bulk_rename<P: Send>(
     candidates: &[Candidate<'_, '_>],
     limit: Reads,
     build: &Build<'_, P>,
-) -> Option<Inspection<P>> {
+) -> Result<Inspection<P>, FastRelinkMiss> {
     // Rust-style path churn is the inverse of a bulk edit: hundreds of
     // identities move, but nearly every byte stream is unchanged. Classify
     // content first without building fingerprints; only changed files enter
@@ -276,7 +296,7 @@ fn inspect_bulk_rename<P: Send>(
             }
         })
         .collect();
-    let probed = probed?;
+    let probed = probed.ok_or(FastRelinkMiss::InputProofFailed)?;
     let mut result = Inspection::default();
     let mut changed = Vec::new();
     for item in probed {
@@ -288,14 +308,17 @@ fn inspect_bulk_rename<P: Send>(
         }
     }
     if changed.len() > limit.max_files {
-        return None;
+        return Err(FastRelinkMiss::InspectionFilePolicy {
+            candidates: changed.len(),
+            limit: limit.max_files,
+        });
     }
     let built: Option<Vec<P>> = changed
         .into_par_iter()
         .map(|(index, data, hash, mtime)| build(candidates[index].check, data, hash, mtime))
         .collect();
-    result.patch_files = built?;
-    Some(result)
+    result.patch_files = built.ok_or(FastRelinkMiss::PatchProofFailed)?;
+    Ok(result)
 }
 
 fn cache_repair(
@@ -390,6 +413,17 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(10));
         std::fs::write(&path, b"BBBB").unwrap();
         assert_ne!(note_time(&std::fs::metadata(&path).unwrap()), read_time);
+        let candidate = super::Candidate {
+            check: &check,
+            kind: super::CandidateKind::SizeChanged,
+            observed: Some(bald_input_name::MetadataIdentity {
+                size: 100,
+                mtime_ns: 0,
+                inode: 0,
+                device: 0,
+            }),
+        };
+        assert_eq!(super::inspection_bytes(&[candidate]), 100);
         std::fs::remove_file(&path).unwrap();
     }
 }

@@ -190,6 +190,22 @@ fn link_inner(
             }
             verdict => verdict,
         };
+        let retained_map =
+            map_file.and_then(|_| bald_relink_artifact::load(input_context.cache_read()));
+        let verdict = match verdict {
+            ForeignVerdict::Null(plan)
+                if map_file.is_some() && (retained_map.is_none() || plan.rename.is_some()) =>
+            {
+                ForeignVerdict::Full(bald_fast_relink_plan::FastRelinkMiss::MapNeedsRebuild)
+            }
+            ForeignVerdict::Changed(changes)
+                if map_file.is_some()
+                    && (retained_map.is_none() || changes.cache.rename.is_some()) =>
+            {
+                ForeignVerdict::Full(bald_fast_relink_plan::FastRelinkMiss::MapNeedsRebuild)
+            }
+            verdict => verdict,
+        };
         match verdict {
             ForeignVerdict::Null(plan) => {
                 // chmod changes ctime, not the output identity used by the
@@ -207,11 +223,20 @@ fn link_inner(
                     let (output, cache) = (output.to_owned(), cache.to_owned());
                     input_context.defer(move |_| bald_output_retain::retain(&output, &cache));
                 }
+                if let Some((map, bytes)) = map_file.zip(retained_map.as_deref()) {
+                    bald_relink_artifact::replay(
+                        input_context.cache_read(),
+                        output,
+                        map,
+                        bytes,
+                        output_transaction,
+                    )?;
+                }
                 timer.phase("null-link");
                 return Ok(());
             }
             #[cfg(unix)]
-            ForeignVerdict::Changed(changes) if map_file.is_none() => {
+            ForeignVerdict::Changed(changes) => {
                 // An empty entry names `_main`, as ld64 has it.
                 let entry = (!shared && !macho_args.bundle).then_some(if entry.is_empty() {
                     "_main"
@@ -219,7 +244,7 @@ fn link_inner(
                     entry
                 });
                 let held: Vec<&str> = entry.into_iter().chain(init).collect();
-                let patched = if incremental {
+                let patched = if incremental && map_file.is_none() {
                     bald_macho_incr::patch::patch(
                         &bald_macho_incr::patch::PatchRequest {
                             context: input_context,
@@ -272,6 +297,15 @@ fn link_inner(
                         if !relocatable {
                             ensure_executable(output)?;
                         }
+                        if let Some((map, bytes)) = map_file.zip(retained_map.as_deref()) {
+                            bald_relink_artifact::replay(
+                                input_context.cache_read(),
+                                output,
+                                map,
+                                bytes,
+                                output_transaction,
+                            )?;
+                        }
                         timer.phase("patch-link");
                         return Ok(());
                     }
@@ -291,6 +325,7 @@ fn link_inner(
     // The stored notes describe the inputs of the link that wrote them; a
     // full link re-records them all, or a later link proves itself null
     // against the notes of an output this one replaced.
+    bald_relink_artifact::forget(input_context);
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let LoadedInputs {
         mut paths,
@@ -510,7 +545,6 @@ fn link_inner(
         || macho_args.dependency_info.is_some()
         || macho_args.warn_unused_dylibs
         || macho_args.warn_duplicate_libraries
-        || map_file.is_some()
         || macho_args.oso_prefix.is_some();
     let mut options = MachoOpts {
         #[cfg(unix)]
@@ -688,6 +722,14 @@ fn link_inner(
     let uuid = write_signed(output, &output_file, linked, digests)?;
     #[cfg(not(unix))]
     let uuid = write_signed(output, linked, output_transaction)?;
+    if let Some(map) = map_file {
+        bald_relink_artifact::after_publish(
+            input_context.cache_read(),
+            output,
+            map,
+            output_transaction,
+        );
+    }
     if let Some(source) = patch {
         bald_macho_patch::record::record_after_link(
             input_context,

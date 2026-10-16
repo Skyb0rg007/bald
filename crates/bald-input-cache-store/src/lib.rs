@@ -353,10 +353,8 @@ pub fn record<'link>(
 /// Write the cache if anything changed. Runs in the teardown child, after
 /// the parent has been released. Persistence failure forces a cache miss.
 ///
-/// In the `foreground` (Windows, or no fork), the build waits for this, so
-/// inputs larger than `FOREGROUND_HASH_LIMIT` are recorded unhashed: a later
-/// timestamp change then counts as a content change, which the patch paths
-/// check for themselves. A Debug clang.exe link reads 6 GB of libraries.
+/// Foreground persistence skips hashing large, settled inputs. Racy inputs
+/// still get a digest so an unchanged link can prove their contents.
 pub fn persist_best_effort(cache: FinalizedCache<'_>, foreground: bool) {
     let (cache, pending) = cache.into_parts();
     if try_persist(cache, pending, foreground).is_err() {
@@ -548,7 +546,10 @@ fn try_persist(
             // vouch for bytes the output never held. (A racy record keeps
             // its stamp inverted, so that it never matches: either is the
             // link's.)
-            let unmoved = time_now(r.path, r.size).is_some_and(|now| {
+            let size = notes
+                .binary_search_by_key(&r.path, |n| n.path.as_str())
+                .map_or(r.size, |i| notes[i].size);
+            let unmoved = time_now(r.path, size).is_some_and(|now| {
                 now.mtime_ns == r.mtime_ns && (now.stamp == r.stamp || now.stamp == !r.stamp)
             }) || bald_input_cache_io::vanished(r.path);
             Ok((unmoved && archives.stable_data(r).len() == r.data.len()).then_some(blob))
@@ -565,7 +566,7 @@ fn try_persist(
         |note| note.data.len(),
         |note| {
             note.content_hash.unwrap_or_else(|| {
-                if foreground && note.data.len() > FOREGROUND_HASH_LIMIT {
+                if foreground && !note.racy && note.data.len() > FOREGROUND_HASH_LIMIT {
                     return UNKNOWN_CONTENT_HASH;
                 }
                 let hash = probe_hash(note.data);

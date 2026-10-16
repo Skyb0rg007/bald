@@ -73,8 +73,7 @@ fn args_hash(argv: &[&str]) -> u64 {
 /// Whether this invocation does something besides writing the output — a
 /// report, a trace, a side file — that leaving the output alone would not.
 fn side_effects(opts: &Options) -> bool {
-    opts.map.is_some()
-        || opts.print_map
+    opts.print_map
         || opts.why_extract.is_some()
         || opts.print_gc
         || opts.trace
@@ -90,10 +89,7 @@ fn side_effects(opts: &Options) -> bool {
 /// Whether a full link records where it put each object's chunks, for a
 /// later patch: not when the output depends on more than those bytes.
 pub fn records_patches(opts: &Options) -> bool {
-    caching(opts).is_some()
-        && !side_effects(opts)
-        && !opts.relocatable
-        && !opts.compress_relocations
+    caching(opts).is_some() && !side_effects(opts) && !opts.compress_relocations
 }
 
 /// Leave the output as it is when the cache proves nothing it was linked
@@ -111,6 +107,28 @@ pub fn try_fast(
         }
         return false;
     }
+    let map = opts
+        .map
+        .as_ref()
+        .map(|_| bald_relink_artifact::load(cache.read()));
+    if matches!(map, Some(None)) {
+        if opts.stats {
+            eprintln!(
+                "bald: fast relink fell back to full link: side-output contract: no valid recorded map"
+            );
+        }
+        return false;
+    }
+    let replay_map = || -> bool {
+        let Some((path, bytes)) = opts.map.as_ref().zip(map.as_ref().and_then(|v| v.as_ref()))
+        else {
+            return true;
+        };
+        let transaction = bald_output_io::OutputTransaction::default();
+        bald_relink_artifact::replay(cache.read(), &opts.output, path, bytes, &transaction)
+            .and_then(|()| transaction.commit())
+            .is_ok()
+    };
     let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &Vec::new);
     match verdict {
         ForeignVerdict::Null(plan) => {
@@ -127,15 +145,19 @@ pub fn try_fast(
                 if let Some(before) = before {
                     bald_wasm_incr::follow_null(cache, &opts.output, before);
                 }
-                timer.phase("null-link");
-                return true;
+                if replay_map() {
+                    timer.phase("null-link");
+                    return true;
+                }
             }
         }
         ForeignVerdict::Changed(changes) if opts.record_patch => {
             match bald_wasm_incr::patch(context, cache, opts, &changes) {
                 Ok(()) => {
-                    timer.phase("patch-link");
-                    return true;
+                    if replay_map() {
+                        timer.phase("patch-link");
+                        return true;
+                    }
                 }
                 Err(reason) if opts.stats => {
                     eprintln!("bald: fast relink fell back to full link: {reason}");
