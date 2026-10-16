@@ -96,7 +96,11 @@ By name bytes, since name IDs are per link:
    dynamic-lookup ordinal. Strong declarations in any changed object win
    over weak declarations; explicit weak-library options still weaken
    new imports. Automatically optional loads become required when a new
-   strong import needs them. A name from
+   strong import needs them. A previously unused normal library can become
+   optional on its first weak use; the next state records that decision so
+   later strong imports can require it again. New weak imports also obey
+   `-no_weak_imports`. A new weak definition replacing an old import links
+   in full so unchanged callers stop using the imported binding. A name from
    a public library a dylib re-exports, which the image does not load,
    falls back: a full link gives that library a load command. A call or
    GOT load to an import without the entry it needs takes one from the
@@ -156,6 +160,9 @@ By name bytes, since name IDs are per link:
    The image's own tables also name addresses: its entry point (`LC_MAIN`)
    and `-init` function hold their names' addresses as unchanged objects'
    references do, so such a function that moves leaves a thunk too.
+   A changed atom must retain its output section's type. A type change
+   links in full: zero-fill versus file-backed data and initializer-pointer
+   sections have different loader semantics even under the same name.
 6. Fixups: re-encode the chained-fixup chain of every page that held or
    now holds a changed object's pointer, walking each old chain as the file
    holds it (new atoms may already cover freed links). A bind to a new import appends

@@ -4,20 +4,28 @@ use bald_macho_incr_place::place::Mini;
 use bald_macho_incr_state::StateView;
 use rustc_hash::FxHashMap;
 
+type Source<'a, 'link> = (
+    &'a bald_input_load::InputContext<'link>,
+    &'a crate::DylibSearch<'a>,
+    &'a FxHashMap<String, i64>,
+);
+
 pub fn rewrite(
-    request: &crate::patch::PatchRequest<'_, '_, '_>,
+    source: Source<'_, '_>,
     image: &OutputImage,
     state: &StateView<'_>,
     mini: &Mini,
     deltas: &FxHashMap<usize, (i64, i64)>,
     overlay: &mut Overlay<'_>,
-) -> Result<(), String> {
+    added_optional: &[u32],
+) -> Result<Vec<u32>, String> {
     let mut optional: FxHashMap<i64, (bool, bool)> = state
         .optional_dylibs()
+        .chain(added_optional.iter().copied())
         .map(|ordinal| (i64::from(ordinal), (false, false)))
         .collect();
     if optional.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let flat = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default()) & 0x80 == 0;
     let mut strong_names = Vec::new();
@@ -45,18 +53,23 @@ pub fn rewrite(
         }
     }
     if !strong_names.is_empty() {
+        strong_names.retain(|name| {
+            if let Some(ordinal) = source.2.get(name) {
+                if let Some(usage) = optional.get_mut(ordinal) {
+                    usage.1 = true;
+                }
+                false
+            } else {
+                true
+            }
+        });
         strong_names.sort_unstable();
         strong_names.dedup();
-        for ordinal in bald_macho_incr_imports::providers(
-            request.context,
-            image,
-            &request.dylibs,
-            &strong_names,
-        )?
-        .values()
-        {
-            if let Some(usage) = optional.get_mut(ordinal) {
-                usage.1 = true;
+        if !strong_names.is_empty() {
+            for ordinal in crate::providers(source.0, image, source.1, &strong_names)?.values() {
+                if let Some(usage) = optional.get_mut(ordinal) {
+                    usage.1 = true;
+                }
             }
         }
     }
@@ -70,16 +83,25 @@ pub fn rewrite(
             }
         }
     }
-    Ok(())
+    Ok(added_optional
+        .iter()
+        .copied()
+        .filter(|ordinal| {
+            optional
+                .get(&i64::from(*ordinal))
+                .is_some_and(|&(any, strong)| any && !strong)
+        })
+        .collect())
 }
 
 /// Explicit weak-library options also weaken newly introduced imports.
-pub fn imports(
-    request: &crate::patch::PatchRequest<'_, '_, '_>,
+pub fn prepare(
+    source: Source<'_, '_>,
+    no_weak_imports: bool,
     image: &OutputImage,
     state: &StateView<'_>,
     mini: &mut Mini,
-) -> Result<(), String> {
+) -> Result<Vec<u32>, String> {
     // The first changed object may declare a new import weak. Any strong
     // declaration in another changed object wins, independent of input order.
     if !mini.weak_imports.is_empty() {
@@ -113,23 +135,15 @@ pub fn imports(
         })
         .map(|(ordinal, _, _)| ordinal)
         .collect();
-    if weak.is_empty() {
-        return Ok(());
+    if weak.is_empty() && mini.weak_imports.is_empty() {
+        return Ok(Vec::new());
     }
     let flat = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default()) & 0x80 == 0;
-    let providers = if flat {
-        let names = mini
-            .import_ordinal
-            .keys()
-            .map(|&name| String::from_utf8_lossy(mini.names.get(name)).into_owned())
-            .collect::<Vec<_>>();
-        bald_macho_incr_imports::providers(request.context, image, &request.dylibs, &names)?
-    } else {
-        FxHashMap::default()
-    };
+    let mut added_optional = Vec::new();
     for (&name, ordinal) in &mini.import_ordinal {
         let ordinal = if flat {
-            providers
+            source
+                .2
                 .get(std::str::from_utf8(mini.names.get(name)).map_err(|_| "invalid import name")?)
                 .copied()
                 .unwrap_or(ordinal.raw())
@@ -138,7 +152,23 @@ pub fn imports(
         };
         if weak.contains(&ordinal) {
             mini.weak_imports.insert(name);
+        } else if mini.weak_imports.contains(&name)
+            && state
+                .import(
+                    std::str::from_utf8(mini.names.get(name)).map_err(|_| "invalid import name")?,
+                )
+                .is_none()
+            && image
+                .dylib_commands()
+                .any(|(index, _, command)| index == ordinal && command == 0xc)
+        {
+            added_optional.push(ordinal as u32);
         }
     }
-    Ok(())
+    if no_weak_imports && !mini.weak_imports.is_empty() {
+        return Err("new weak imports require validation of -no_weak_imports".into());
+    }
+    added_optional.sort_unstable();
+    added_optional.dedup();
+    Ok(added_optional)
 }

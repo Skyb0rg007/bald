@@ -434,3 +434,7 @@ path = "tests/ppc64bev2.rs"
 [[test]]
 name = "macho_import_relink"
 path = "tests/macho/import_relink.rs"
+
+[[test]]
+name = "macho_import_policy"
+path = "tests/macho/import_policy.rs"

@@ -23,6 +23,7 @@ pub struct PatchRequest<'a, 'link, 'cache> {
     pub split: Split,
     pub symbols: SymbolOptions<'a>,
     pub dylibs: bald_macho_incr_imports::DylibSearch<'a>,
+    pub no_weak_imports: bool,
     /// Names whose address the image's own tables hold: its entry point
     /// and `-init` function.
     pub held: &'a [&'a str],
@@ -144,6 +145,7 @@ pub fn patch(
     }
     let mut parsed = Some(parsed);
     let mut rounds = 0;
+    let mut flat_providers = rustc_hash::FxHashMap::default();
     let mut new_imports = rustc_hash::FxHashMap::default();
     let mut mini = loop {
         let objects = match parsed.take() {
@@ -192,12 +194,25 @@ pub fn patch(
                     ));
                 }
                 if !imports.is_empty() {
-                    new_imports.extend(bald_macho_incr_imports::resolve(
+                    let optional = if header_flags & 0x80 == 0 {
+                        state
+                            .imports()
+                            .enumerate()
+                            .filter(|(index, _)| state.strong_import_users(*index) != 0)
+                            .map(|(_, import)| import.name.to_owned())
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let resolved = bald_macho_incr_imports::resolve(
                         request.context,
                         &image,
                         &request.dylibs,
                         &imports,
-                    )?);
+                        &optional,
+                    )?;
+                    new_imports.extend(resolved.imports);
+                    flat_providers.extend(resolved.providers);
                 }
                 // What the pulled objects pull in turn, from the names each
                 // refers to, so that one more round places them all.
@@ -239,9 +254,17 @@ pub fn patch(
             candidate.object.name
         ));
     }
-    if !new_imports.is_empty() {
-        crate::optional::imports(request, &image, &state, &mut mini)?;
-    }
+    let added_optional = if !new_imports.is_empty() {
+        bald_macho_incr_imports::policy::prepare(
+            (request.context, &request.dylibs, &flat_providers),
+            request.no_weak_imports,
+            &image,
+            &state,
+            &mut mini,
+        )?
+    } else {
+        Vec::new()
+    };
     // A full link drops an import nothing uses any more; a patch does not
     // unbind one.
     let mut uses: rustc_hash::FxHashMap<usize, (i64, i64)> = rustc_hash::FxHashMap::default();
@@ -413,7 +436,15 @@ pub fn patch(
         exports.as_deref().unwrap_or(&trie),
         &trie,
     )?;
-    crate::optional::rewrite(request, &image, &state, &mini, &uses, &mut overlay)?;
+    let added_optional = bald_macho_incr_imports::policy::rewrite(
+        (request.context, &request.dylibs, &flat_providers),
+        &image,
+        &state,
+        &mini,
+        &uses,
+        &mut overlay,
+        &added_optional,
+    )?;
     phase("patch-tables");
     let tail = bald_macho_incr_linkedit::linkedit::rebuild(
         &file,
@@ -484,7 +515,7 @@ pub fn patch(
         // The copy the next link restores if the output is deleted.
         bald_output_retain::retain(&retained_output, &retained_cache);
         let next = StateView::parse(&state_map).map(|state| {
-            bald_macho_incr_next::next_state(
+            let mut next = bald_macho_incr_next::next_state(
                 &state,
                 &mini,
                 &changed,
@@ -492,7 +523,11 @@ pub fn patch(
                 &slots,
                 new_uuid,
                 tail.strings_used,
-            )
+            );
+            next.optional_dylibs.extend(added_optional);
+            next.optional_dylibs.sort_unstable();
+            next.optional_dylibs.dedup();
+            next
         });
         if next.and_then(|next| next.save(&state_path)).is_none() {
             let _ = std::fs::remove_file(&state_path);

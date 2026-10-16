@@ -3,6 +3,8 @@
 //! or the first weak provider if none is strong. One from a public library that is
 //! re-exported but not loaded needs a full link, which loads it.
 
+pub mod policy;
+
 use bald_input_load::InputContext;
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_tables::relocate::Fixup;
@@ -172,7 +174,21 @@ pub fn providers(
     search: &DylibSearch<'_>,
     names: &[String],
 ) -> Result<FxHashMap<String, i64>, String> {
-    let needed = names.iter().map(|name| name.as_bytes()).collect();
+    find_providers(context, image, search, names, &[])
+}
+
+fn find_providers(
+    context: &InputContext<'_>,
+    image: &OutputImage,
+    search: &DylibSearch<'_>,
+    names: &[String],
+    optional: &[String],
+) -> Result<FxHashMap<String, i64>, String> {
+    let needed = names
+        .iter()
+        .chain(optional)
+        .map(|name| name.as_bytes())
+        .collect();
     let libraries: Vec<Exports> = (image.dylibs.iter())
         .map(|install| {
             exports(context, search, install, &needed)
@@ -180,7 +196,8 @@ pub fn providers(
         })
         .collect::<Result<_, String>>()?;
     let mut found = FxHashMap::default();
-    for name in names {
+    'names: for (index, name) in names.iter().chain(optional).enumerate() {
+        let required = index < names.len();
         let bytes = name.as_bytes();
         let mut chosen = None;
         let mut weak_choice = false;
@@ -209,32 +226,62 @@ pub fn providers(
                     .iter()
                     .any(|library| library.public.contains(bytes))
             {
+                if !required {
+                    continue 'names;
+                }
                 return Err(format!(
                     "{name} needs a public re-export's own load command"
                 ));
             }
         }
-        let ordinal = chosen.ok_or_else(|| format!("no linked dylib exports {name}"))?;
+        let Some(ordinal) = chosen else {
+            if !required {
+                continue;
+            }
+            return Err(format!("no linked dylib exports {name}"));
+        };
         found.insert(name.clone(), ordinal as i64 + 1);
     }
     Ok(found)
 }
 
-/// Each new import's dyld ordinal, respecting the image's namespace.
+/// Binding ordinals and the provider identities used to update load policy.
+pub struct Resolution {
+    pub imports: FxHashMap<String, i64>,
+    pub providers: FxHashMap<String, i64>,
+}
+
+/// Resolve new names, retaining flat-namespace provider identities for
+/// policy checks. Optional old names share this parse but need not resolve.
 pub fn resolve(
     context: &InputContext<'_>,
     image: &OutputImage,
     search: &DylibSearch<'_>,
     names: &[String],
-) -> Result<FxHashMap<String, i64>, String> {
-    let mut found = providers(context, image, search, names)?;
+    optional: &[String],
+) -> Result<Resolution, String> {
+    let found = find_providers(context, image, search, names, optional)?;
     let flags = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default());
     if flags & 0x80 == 0 {
-        found.values_mut().for_each(|ordinal| {
-            *ordinal = i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP)
-        });
+        let imports = names
+            .iter()
+            .map(|name| {
+                (
+                    name.clone(),
+                    i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP),
+                )
+            })
+            .collect();
+        Ok(Resolution {
+            imports,
+            providers: found,
+        })
+    } else {
+        Ok(Resolution {
+            imports: found,
+            providers: FxHashMap::default(),
+        })
     }
-    Ok(found)
 }
 
 /// The new entries' bytes by file offset, and the binds their GOT

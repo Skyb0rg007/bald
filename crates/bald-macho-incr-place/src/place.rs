@@ -192,6 +192,12 @@ pub fn prepare(
             }
             let name = name_of(object_index, symbol_index);
             if symbol.is_weak_def() && symbol.is_defined_sect() {
+                if global_of(name).is_none() && state.import(&text(name)).is_some() {
+                    return fail(format!(
+                        "{} becomes a definition instead of an import",
+                        text(name)
+                    ));
+                }
                 // dyld coalesces this image's references to weak names with
                 // other images' copies: those a patch leaves to a full link.
                 if split.binds_to_weak {
@@ -506,6 +512,11 @@ pub fn prepare(
                     object.name, atom.segname, atom.sectname
                 ));
             };
+            // Section types determine file backing and loader interpretation.
+            let old_kind = out_secs[out].flags & bald_macho_types::SECTION_TYPE;
+            if atom.flags & bald_macho_types::SECTION_TYPE != old_kind {
+                return fail(format!("{} changes section type", object.name));
+            }
             // Elsewhere an atom may only go back where it was: those sections
             // keep no room, and the runtime reads some of them as arrays.
             let room =

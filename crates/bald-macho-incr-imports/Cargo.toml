@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-incr-place = { path = "../bald-macho-incr-place" }
+bald-macho-incr-state = { path = "../bald-macho-incr-state" }
 bald-input-load = { path = "../bald-input-load" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-driver-dylibs = { path = "../bald-macho-driver-dylibs" }
