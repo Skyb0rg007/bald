@@ -6,14 +6,31 @@ use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{
     IMAGE_COMDAT_SELECT_ANY, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
+    IMAGE_SCN_MEM_DISCARDABLE,
 };
 use bald_pe_incremental_debug as advanced;
 use bald_pe_write_plan::{GuidHash, coff_content_digest};
 use bald_pe_write_prepare::Prepared;
 use std::collections::BTreeMap;
-const MAGIC: &[u8; 8] = b"BPEPATCH";
+const MAGIC: &[u8; 8] = b"BPEPTCH2";
 fn hash(bytes: &[u8]) -> u128 {
     twox_hash::XxHash3_128::oneshot_with_seed(0, bytes)
+}
+
+// Map rows use raw contribution lengths; slot capacities are insufficient.
+fn report_geometry(object: &CoffObject<'_>) -> [u8; 16] {
+    let mut proof = Vec::new();
+    for (i, section) in object.sections.iter().enumerate() {
+        let name = object.section_name_at(i);
+        if matches!(name, b".debug$S" | b".debug$T")
+            && section.characteristics & IMAGE_SCN_MEM_DISCARDABLE != 0
+        {
+            continue;
+        }
+        blob(&mut proof, name);
+        advanced::prove_section(&mut proof, section, section.size_of_raw_data as usize);
+    }
+    hash(&proof).to_le_bytes()
 }
 
 fn seal(mut bytes: Vec<u8>) -> Vec<u8> {
@@ -288,6 +305,7 @@ fn record_object(
         .as_ref()
         .and_then(|plan| plan.object_digests.get(oi).copied());
     out.extend_from_slice(&digest.unwrap_or_else(|| coff_content_digest(object)));
+    out.extend_from_slice(&report_geometry(object));
     if inputs.is_some_and(|inputs| !inputs.contains(&object.name)) {
         // Keep its GUID digest, but no contribution proof: no changed input
         // can name this object.
@@ -448,8 +466,26 @@ pub fn prepare<D: AsRef<[u8]>>(
     changed: &BTreeMap<String, D>,
     image: &[u8],
 ) -> Result<Plan, Miss> {
+    prepare_impl(encoded, changed, image, false)
+}
+
+/// Plan only edits that preserve every input contribution and reported symbol.
+pub fn prepare_fixed_geometry<D: AsRef<[u8]>>(
+    encoded: &[u8],
+    changed: &BTreeMap<String, D>,
+    image: &[u8],
+) -> Result<Plan, Miss> {
+    prepare_impl(encoded, changed, image, true)
+}
+
+fn prepare_impl<D: AsRef<[u8]>>(
+    encoded: &[u8],
+    changed: &BTreeMap<String, D>,
+    image: &[u8],
+    fixed_geometry: bool,
+) -> Result<Plan, Miss> {
     let mut touched = Vec::new();
-    prepare_recorded(encoded, changed, image, &mut touched).map_err(|reason| Miss {
+    prepare_recorded(encoded, changed, image, fixed_geometry, &mut touched).map_err(|reason| Miss {
         reason,
         changed: touched,
     })
@@ -459,6 +495,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
     encoded: &[u8],
     changed: &BTreeMap<String, D>,
     image: &[u8],
+    fixed_geometry: bool,
     touched: &mut Vec<String>,
 ) -> Result<Plan, String> {
     const CORRUPT: &str = "the patch snapshot is unreadable";
@@ -529,7 +566,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
             objects.insert(path.clone(), data.as_ref());
         }
     }
-    let count = cur.count(48).ok_or(CORRUPT)?;
+    let count = cur.count(80).ok_or(CORRUPT)?;
     put(&mut snapshot, count);
     let mut guid = GuidHash::new();
     let mut writes = Vec::new();
@@ -553,6 +590,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
         }
         let module = oi.checked_sub(hidden).unwrap_or(usize::MAX);
         let mut digest = cur.array::<16>().ok_or(CORRUPT)?;
+        let mut geometry = cur.array::<16>().ok_or(CORRUPT)?;
         let mut fingerprint = cur.array::<16>().ok_or(CORRUPT)?;
         let n = cur.count(48).ok_or(CORRUPT)?;
         let mut slots = Vec::with_capacity(n);
@@ -633,6 +671,13 @@ fn prepare_recorded<D: AsRef<[u8]>>(
             }
             digest = coff_content_digest(&object);
             touched.push(name.to_owned());
+            let next_geometry = report_geometry(&object);
+            if fixed_geometry && next_geometry != geometry {
+                return Err(format!(
+                    "{name}: a map or base file needs unchanged contribution geometry"
+                ));
+            }
+            geometry = next_geometry;
             if fingerprint == [0; 16] && broad.is_empty() {
                 cold.get_or_insert(name);
             } else if fingerprint == [0; 16]
@@ -721,6 +766,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
         guid.mix(&digest);
         blob(&mut snapshot, name.as_bytes());
         snapshot.extend_from_slice(&digest);
+        snapshot.extend_from_slice(&geometry);
         snapshot.extend_from_slice(&fingerprint);
         put(&mut snapshot, n);
         for slot in slots {

@@ -1,6 +1,7 @@
 //! Patch a WebAssembly output in place when only function bodies and data
 //! payloads changed (`crates/bald-wasm/README.md`, "Relinks").
 mod build_id;
+mod map;
 mod reflow;
 
 use bald_fast_relink_plan::{ChangedInput, ForeignChanges};
@@ -22,12 +23,14 @@ type Writes = Vec<(u64, Vec<u8>)>;
 
 /// Patch the output for `changes` and commit the cache, or say why the
 /// link must run in full. Nothing is written unless every change is proven.
+/// A supplied map must describe the old output; CODE reflow returns its update.
 pub fn patch(
     context: &InputContext<'_>,
     cache: CacheCommit<'_>,
     opts: &Options,
     changes: &ForeignChanges,
-) -> Result<(), String> {
+    map: Option<&[u8]>,
+) -> Result<Option<Vec<u8>>, String> {
     let cache_path = cache
         .cache_path()
         .ok_or_else(|| String::from("no relink cache"))?;
@@ -68,14 +71,15 @@ pub fn patch(
             return Err("a changed input is not one the snapshot recorded".into());
         }
     }
-    let output_size = reflow::finish(
+    let reframed = reflow::finish(
         &mut file,
         &mut snapshot,
         bodies,
         &mut writes,
         opts.emit_relocs,
-        opts.map.is_some(),
+        map,
     )?;
+    let output_size = reframed.size;
     if writes
         .iter()
         .any(|(at, bytes)| at.saturating_add(bytes.len() as u64) > output_size)
@@ -104,7 +108,7 @@ pub fn patch(
             let _ = std::fs::remove_file(&snapshot_path);
         }
     }
-    Ok(())
+    Ok(reframed.map)
 }
 
 /// Write the proven patch into the output, then publish and stamp it. The

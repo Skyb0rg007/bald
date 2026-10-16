@@ -3323,26 +3323,73 @@ fn members_leaving_their_archive_are_removed() {
     assert_exit(&t, 43);
 }
 
-/// A link map null-links and is restored like other side outputs, but code
-/// edits link in full, since a patch would move the layout the map records.
+/// Maps can survive proven content edits, while every reported contribution
+/// and symbol keeps its geometry. Re-placement is forbidden even when enabled.
 #[test]
-fn link_maps_null_link_but_never_patch() {
+fn link_maps_patch_only_with_fixed_contribution_and_symbol_geometry() {
     if !tools() {
         return;
     }
-    let t = P::new();
-    let o = t.cc("entry.c", "int entry(void){return 42;}");
-    let map = format!("/lldmap:{}", t.path("app.map").display());
-    assert!(!null(&link(&t, &o, &[&map])));
-    let written = read(&t, "app.map");
-    assert!(null(&link(&t, &o, &[&map])));
-    fs::remove_file(t.path("app.map")).unwrap();
-    assert!(!null(&link(&t, &o, &[&map])));
-    assert_eq!(read(&t, "app.map"), written);
-    t.cc("entry.c", "int entry(void){return 43;}");
-    let edited = link(&t, &o, &[&map]);
-    assert_full(&edited, "map requested");
-    assert!(stderr(&edited).contains("a link map was requested"));
+    for styles in [vec!["lldmap"], vec!["map"], vec!["lldmap", "map"]] {
+        let t = P::new();
+        let object = t.cc("entry.c", "int entry(void){return 42;}");
+        let flags: Vec<_> = styles
+            .iter()
+            .map(|style| format!("/{style}:{}", t.path(&format!("{style}.map")).display()))
+            .collect();
+        let flags: Vec<_> = flags.iter().map(String::as_str).collect();
+        assert_full(&link_replacing(&t, &object, &flags), "cold map");
+        let maps = || {
+            styles
+                .iter()
+                .map(|style| read(&t, &format!("{style}.map")))
+                .collect::<Vec<_>>()
+        };
+        let initial = maps();
+        assert!(null(&link_replacing(&t, &object, &flags)));
+        fs::remove_file(t.path(&format!("{}.map", styles[0]))).unwrap();
+        assert_full(&link_replacing(&t, &object, &flags), "missing side output");
+        assert_eq!(maps(), initial);
+        for value in [43, 44, 42, 43] {
+            t.cc("entry.c", &format!("int entry(void){{return {value};}}"));
+            let edited = link_replacing(&t, &object, &flags);
+            assert_patched(&edited, "map content edit with re-placement enabled");
+            assert_eq!(maps(), initial);
+            assert!(null(&link_replacing(&t, &object, &flags)));
+            assert_exit(&t, value);
+        }
+        // A scratch link uses identical output/PDB paths. It invalidates the
+        // old side-output proof; the next full link records the new generation.
+        let scratch = || {
+            let cached_image = read(&t, "app.exe");
+            let cached_maps = maps();
+            let out = incremental(&t, "app")
+                .arg(&object)
+                .args(&flags)
+                .env("BALD_CACHE", "0")
+                .output()
+                .unwrap();
+            assert_ok(&out);
+            assert_eq!(maps(), cached_maps);
+            assert_eq!(read(&t, "app.exe"), cached_image);
+        };
+        scratch();
+        assert_full(
+            &link_replacing(&t, &object, &flags),
+            "scratch replaced the side outputs",
+        );
+        let body = format!(
+            "int entry(void){{volatile int x=43; {} return x;}}",
+            "x += 1;".repeat(80)
+        );
+        t.cc("entry.c", &body);
+        let grown = link_replacing(&t, &object, &flags);
+        assert_full(&grown, "reported contribution size changed");
+        assert!(stderr(&grown).contains("geometry"), "{}", stderr(&grown));
+        assert_ne!(maps(), initial);
+        assert!(null(&link_replacing(&t, &object, &flags)));
+        scratch();
+    }
 }
 
 #[test]

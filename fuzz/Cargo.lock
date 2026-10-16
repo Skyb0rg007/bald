@@ -1367,6 +1367,7 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-name",
  "libc",
+ "tempfile",
 ]
 
 [[package]]

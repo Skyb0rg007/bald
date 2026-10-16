@@ -18,7 +18,6 @@ bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-pe-relink-warnings = { path = "../bald-pe-relink-warnings" }
 bald-pe-incremental = { path = "../bald-pe-incremental" }
 bald-pool-policy = { path = "../bald-pool-policy" }
-tempfile.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-args-common = { path = "../bald-args-common" }

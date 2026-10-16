@@ -18,14 +18,19 @@ fn uleb(bytes: &[u8], at: &mut usize) -> Result<usize, String> {
     Err("invalid Wasm framing".into())
 }
 
+pub struct Reflow {
+    pub size: u64,
+    pub map: Option<Vec<u8>>,
+}
+
 pub fn finish(
     file: &mut std::fs::File,
     snapshot: &mut Snapshot,
     bodies: BTreeMap<u64, Vec<u8>>,
     writes: &mut super::Writes,
     emit_relocs: bool,
-    map: bool,
-) -> Result<u64, String> {
+    map: Option<&[u8]>,
+) -> Result<Reflow, String> {
     let old_size = file.metadata().map_err(|e| e.to_string())?.len();
     let resized = snapshot.files.iter().flat_map(|f| &f.members).any(|m| {
         let MemberKind::Linked(object) = &m.kind else {
@@ -38,10 +43,10 @@ pub fn finish(
     });
     if !resized {
         writes.extend(bodies);
-        return Ok(old_size);
-    }
-    if map {
-        return Err("side-output contract: CODE resizing requires a new link map".into());
+        return Ok(Reflow {
+            size: old_size,
+            map: None,
+        });
     }
     if emit_relocs {
         return Err("capability: resizing CODE requires rebuilt emitted relocation offsets".into());
@@ -114,7 +119,10 @@ pub fn finish(
             &mut framed,
             u32::try_from(body.len()).map_err(|_| "body size overflow")?,
         );
-        places.insert(old as u64, (framed.len() as u64, body.len() as u64));
+        places.insert(
+            old as u64,
+            (framed.len() as u64, body.len() as u64, len as u64),
+        );
         framed.extend_from_slice(body);
     }
     if cursor != end || used != bodies.len() {
@@ -130,6 +138,9 @@ pub fn finish(
     rebuilt.extend_from_slice(&framed);
     let new_end = rebuilt.len() as u64;
     rebuilt.extend_from_slice(&image[end..]);
+    let map = map
+        .map(|bytes| super::map::rewrite(bytes, start as u64, end as u64, new_end, base, &places))
+        .transpose()?;
     let shift = |place: &mut Place| -> Result<(), String> {
         if let Place::At(at) = place {
             if *at >= end as u64 {
@@ -148,7 +159,7 @@ pub fn finish(
         };
         for code in &mut object.code {
             if let Place::At(at) = code.chunk.place
-                && let Some(&(_, size)) = places.get(&at)
+                && let Some(&(_, size, _)) = places.get(&at)
             {
                 code.span = size;
             }
@@ -160,5 +171,5 @@ pub fn finish(
     }
     let len = rebuilt.len() as u64;
     *writes = vec![(0, rebuilt)];
-    Ok(len)
+    Ok(Reflow { size: len, map })
 }

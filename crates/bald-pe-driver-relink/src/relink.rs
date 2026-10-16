@@ -3,11 +3,9 @@ use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
 use bald_input_cache_io::stat_path;
 use bald_input_cache_state::{CacheCommit, veto_null};
 use bald_input_load::InputContext;
+use bald_output_retain::side::{output_proof, read_bounded, save_bytes};
 use bald_pe_driver_types::LinkRequest;
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 const PDB_KEPT: &str = ".pdb-output";
 
@@ -29,32 +27,6 @@ fn named_path(cache: bald_input_cache_state::CacheRead<'_>, suffix: &str) -> Opt
 fn proof_path(cache: CacheCommit<'_>) -> Option<PathBuf> {
     named_path(cache.read(), ".pe-outputs")
 }
-/// The side outputs at `paths` as they are now, published: the proof records
-/// their ctime, which the rename into place moves, so it is taken after it.
-fn output_proof(paths: &[PathBuf]) -> Option<Vec<u8>> {
-    let mut bytes = b"BPEOUT\0\x01".to_vec();
-    for path in paths {
-        let name = path.to_str()?;
-        bytes.extend_from_slice(&u32::try_from(name.len()).ok()?.to_le_bytes());
-        bytes.extend_from_slice(name.as_bytes());
-        if let Some((metadata, id)) = stat_path(path) {
-            if !metadata.is_file() {
-                return None;
-            }
-            bytes.push(1);
-            let ctime_ns = bald_input_name::change_time_ns(&metadata);
-            for value in [id.size, id.mtime_ns, id.inode, id.device, ctime_ns] {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        } else if !path.exists() {
-            bytes.push(0);
-        } else {
-            return None;
-        }
-    }
-    Some(bytes)
-}
-
 /// Prove all PE side outputs before allowing the shared cache to reuse an image.
 pub fn try_relink(
     context: &InputContext<'_>,
@@ -107,13 +79,13 @@ pub fn try_relink(
                 | FastRelinkMiss::InspectionFilePolicy { .. }
         )
     );
-    if maps && patchable {
+    if maps && matches!(verdict, FastVerdict::Full(FastRelinkMiss::CommandChanged)) {
         if stats {
             eprintln!("bald: incremental patch skipped: a link map was requested");
         }
         return None;
     }
-    if !maps && patchable {
+    if patchable {
         match patch(context, cache, request, timer, stats, &warned) {
             Ok(result) => return Some(result),
             Err(miss) => {
@@ -277,17 +249,6 @@ fn save_within(path: &Path, bytes: &[u8], limit: usize) {
     }
 }
 
-fn save_bytes(path: &Path, bytes: &[u8]) -> Option<()> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    std::fs::create_dir_all(parent).ok()?;
-    let mut file = tempfile::NamedTempFile::new_in(parent).ok()?;
-    file.write_all(bytes).ok()?;
-    file.persist(path).ok()?;
-    Some(())
-}
 /// Where the re-placing patch's state (`bald_pe_incr_state`) is kept.
 pub fn state_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
     named_path(cache, ".pe-incr")
@@ -383,6 +344,10 @@ fn patch(
     const CACHE: &str = "the relink cache is unreadable";
     let loaded = context.cache_read().loaded().ok_or(CACHE)?;
     let args = bald_input_cache_state::args_identity(context.cache_read()).ok_or(CACHE)?;
+    let preserve_geometry = !request.map_files().is_empty() || request.options.base_file.is_some();
+    if preserve_geometry && loaded.args_hash != args.args_hash() {
+        return Err("a link map requires unchanged input names and arguments".into());
+    }
     // rustc deletes the image before every link. The shared proof puts the
     // kept copy back, unless the command line changed first.
     if let Some(cache_path) = cache.cache_path() {
@@ -558,28 +523,32 @@ fn patch(
     // Re-placing first: it covers nearly every edit the in-place patch
     // does, and more. The in-place patch, with its own snapshot, is the
     // fallback; whichever commits retires the other's state.
-    let replacing = replace(
-        Commit {
-            context,
-            cache,
-            request,
-            identity,
-            pdb: None,
-            writes: Vec::new(),
-            len: None,
-            saves: Vec::new(),
-            tails: Vec::new(),
-            removes: vec![snapshot_path.clone()],
-            repairs: repairs.clone(),
-            renamed,
-            old_args_hash: loaded.args_hash,
-            args,
-            warnings: warnings.clone(),
-        },
-        &changed,
-        &removed,
-        timer,
-    );
+    let replacing = if preserve_geometry {
+        Err("the map or base file requires fixed contribution geometry".into())
+    } else {
+        replace(
+            Commit {
+                context,
+                cache,
+                request,
+                identity,
+                pdb: None,
+                writes: Vec::new(),
+                len: None,
+                saves: Vec::new(),
+                tails: Vec::new(),
+                removes: vec![snapshot_path.clone()],
+                repairs: repairs.clone(),
+                renamed,
+                old_args_hash: loaded.args_hash,
+                args,
+                warnings: warnings.clone(),
+            },
+            &changed,
+            &removed,
+            timer,
+        )
+    };
     let replace_miss = match replacing {
         Ok(result) => return Ok(result),
         Err(miss) => miss,
@@ -612,7 +581,12 @@ fn patch(
         .and_then(|path| read_stable_patch_candidate(path, identity, 4u64 << 30))
         .ok_or_else(|| both(unreadable.into()))?;
     timer.phase("pe-patch-load");
-    let mut plan = incremental::prepare(encoded, &changed, &image).map_err(both)?;
+    let mut plan = if preserve_geometry {
+        incremental::prepare_fixed_geometry(encoded, &changed, &image)
+    } else {
+        incremental::prepare(encoded, &changed, &image)
+    }
+    .map_err(both)?;
     timer.phase("pe-patch-image");
     let pdb = if let Some(path) = &request.options.pdb {
         let unreadable = "the PDB is missing, larger than 4 GiB or changing";
@@ -812,6 +786,14 @@ fn commit(
     use bald_input_cache_io::{stat_file, write_all_at};
     const CACHE: &str = "the relink cache is unreadable";
     let request = c.request;
+    let mut side_outputs = bald_output_retain::side::SideOutputs::read(&request.side_outputs())
+        .ok_or("the side outputs are unreadable")?;
+    if !proof_path(c.cache)
+        .and_then(|p| read_bounded(&p, 1 << 20))
+        .is_some_and(|old| old == side_outputs.proof())
+    {
+        return Err("the side outputs changed during patch preparation".into());
+    }
     // Open all destinations and recheck identities before modifying anything.
     let raced = "the output or PDB changed during the patch";
     let file = std::fs::OpenOptions::new()
@@ -906,10 +888,14 @@ fn commit(
             valid &= write_all_at(&cache_file, bytes, *at as u64).is_ok();
         }
         valid &= bald_fast_relink_commit::reseal_notes(&cache_file);
-        // Published above: the proof sees the side outputs in place.
-        valid &= proof_path(c.cache)
-            .zip(output_proof(&request.side_outputs()))
-            .is_some_and(|(p, b)| save_bytes(&p, &b).is_some());
+        // Certify the PDB we wrote, while retaining the verified identities
+        // of maps, import libraries and other untouched artifacts.
+        valid &= c
+            .pdb
+            .as_ref()
+            .is_none_or(|(p, _, _)| side_outputs.refresh(p));
+        valid &=
+            proof_path(c.cache).is_some_and(|p| save_bytes(&p, &side_outputs.proof()).is_some());
         timer.phase("pe-patch-proof");
         if valid && let Some((md, id)) = stat_path(request.output) {
             let identity_patch =
@@ -985,15 +971,4 @@ fn write_mapped(
         file.set_len(new)?;
     }
     Ok(())
-}
-
-fn read_bounded(path: &Path, maximum: usize) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let file = bald_input_cache_io::open_regular(path, false).ok()?;
-    if file.metadata().ok()?.len() > maximum as u64 {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(maximum as u64 + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() <= maximum).then_some(bytes)
 }

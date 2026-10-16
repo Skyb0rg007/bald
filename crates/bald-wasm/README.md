@@ -433,10 +433,11 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   plus half plus 24 bytes, rounded up a 1-1.5-2 ladder from 32, and a body
   may grow or shrink. A new canonical slot reframes CODE, retains unchanged
   relocated bodies, and shifts following data and snapshot offsets. Resizing
-  with a map, emitted relocations, or opaque/address-bearing custom sections
-  still requires a full link. The code section grew 62% on the benchmark below.
-  Edits that move DWARF, as most
-  size changes in `-g` builds do, relink in full. Data is patched where it
+  with emitted relocations or opaque/address-bearing custom sections still
+  requires a full link. File maps are reframed from the same proven function
+  placements, including CODE sizes and following data/custom-section offsets.
+  The code section grew 62% on the benchmark below. Edits that move DWARF,
+  as most size changes in `-g` builds do, relink in full. Data is patched where it
   sits in an active segment (including a PIC module's segment at
   `__memory_base`); TLS, passive and pooled-string data, bodies whose data or
   element segment indices are renumbered, and GC/typed-reference objects

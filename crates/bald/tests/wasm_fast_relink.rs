@@ -732,3 +732,68 @@ fn relocatable_wasm_relinks_keep_relocation_records_valid() {
         relink(&t, &[], "null");
     }
 }
+
+#[test]
+fn maps_follow_code_reframing_and_are_retained_after_resizing() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&["--incremental", "--build-id=sha1", "--export=table"]);
+    // Volatile asm prevents LLVM from folding an arithmetic growth fixture
+    // back into a few operations. This crosses body and CODE LEB boundaries.
+    let nops = |count| format!("__asm__ volatile(\"{}\");", "nop\\n".repeat(count));
+    t.add("value.c", &GROW_C.replace("GROW", &nops(0)), &["-O1"]);
+    t.add(
+        "main.c",
+        &MAIN_C.replace("return x * 2;", &format!("{} return x * 2;", nops(0))),
+        &["-O1"],
+    );
+    t.add("data.c", "volatile int table[3] = {1, 2, 3};", &["-O1"]);
+    let map = t.path("actual.map");
+    let flag = format!("--Map={}", map.display());
+    let scratch = format!("--Map={}", t.path("scratch.map").display());
+    assert_eq!(verdict(&t.link("out.wasm", &[&flag])), "full");
+    let initial_image = std::fs::read(t.path("out.wasm")).unwrap();
+    let node = Command::new("node")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !node {
+        eprintln!("skipping: Node unavailable for the optional Wasm execution check");
+    }
+    for count in [1, 80, 160, 0, 12_000, 0] {
+        grow(&t, &nops(count));
+        let helper = format!("{} return x * 2;", nops(count / 2));
+        t.compile(
+            "main.c",
+            &MAIN_C.replace("return x * 2;", &helper),
+            &["-O1"],
+        );
+        t.compile(
+            "data.c",
+            &format!("volatile int table[3] = {{{}, 2, 3}};", count + 1),
+            &["-O1"],
+        );
+        assert_eq!(verdict(&t.link("out.wasm", &[&flag])), "patch");
+        let written = std::fs::read(&map).unwrap();
+        let image = std::fs::read(t.path("out.wasm")).unwrap();
+        if count == 12_000 {
+            assert!(image.len() > initial_image.len() + 12_000);
+        }
+        if count == 0 {
+            assert_eq!(image, initial_image);
+        }
+        if node {
+            assert_eq!(run(&t.path("out.wasm")).as_deref(), Some("50"));
+        }
+        assert_eq!(verdict(&t.link("scratch/out.wasm", &[&scratch])), "full");
+        assert_eq!(
+            std::fs::read(t.path("out.wasm")).unwrap(),
+            std::fs::read(t.path("scratch/out.wasm")).unwrap()
+        );
+        assert_eq!(written, std::fs::read(t.path("scratch.map")).unwrap());
+        std::fs::remove_file(&map).unwrap();
+        assert_eq!(verdict(&t.link("out.wasm", &[&flag])), "null");
+        assert_eq!(std::fs::read(&map).unwrap(), written);
+    }
+}

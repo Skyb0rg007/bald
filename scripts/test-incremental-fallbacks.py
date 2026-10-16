@@ -131,6 +131,7 @@ SCENARIOS = [
     Scenario("archive-added-function", (("helper", True),), archive=True),
     Scenario("icf", (("constant", 8),), option="icf"),
     Scenario("map", (("constant", 8),), option="map", intent="side-output-contract"),
+    Scenario("map-growth", (("steps", 80), ("steps", 160)), option="map", intent="side-output-contract"),
     Scenario("relocatable", (("constant", 8),), option="relocatable"),
     Scenario("content-build-id", (("constant", 8),), option="build-id"),
 ]
