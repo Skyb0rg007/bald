@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-vfs-overlay = { path = "../bald-vfs-overlay" }
+bald-input-load = { path = "../bald-input-load" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-archive = { path = "../bald-coff-archive" }
 bald-coff-types = { path = "../bald-coff-types" }

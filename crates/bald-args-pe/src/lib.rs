@@ -25,6 +25,7 @@ pub struct PeArgs {
     pub runtime_pseudo_reloc: bool,
     pub lto_library: Option<PathBuf>,
     pub lto_adapter: Option<PathBuf>,
+    pub vfs_overlay: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,
     /// lld-link's `/opt:lldltojobs=`, `/opt:lldltocgo=`,
     /// `/opt:lldltopartitions=` and `/lldltocachepolicy:`.
@@ -276,6 +277,7 @@ impl Default for PeArgs {
             leading_underscore: None,
             lto_library: None,
             lto_adapter: None,
+            vfs_overlay: None,
             lto_cache: None,
             lto_tuning: Default::default(),
             machine: None,

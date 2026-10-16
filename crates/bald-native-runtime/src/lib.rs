@@ -279,6 +279,7 @@ fn run(
     let (detection, elf_arch) = if parsed.pe.machine.is_some()
         || parsed.pe.lto_library.is_some()
         || parsed.pe.lto_cache.is_some()
+        || parsed.pe.vfs_overlay.is_some()
     {
         (Detection::Recognized(InputFormat::Coff), None)
     } else {

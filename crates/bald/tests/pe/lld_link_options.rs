@@ -1665,8 +1665,8 @@ fn unknown_and_unsupported_options_fail_by_name() {
         ("/bogusoption", "unknown option /bogusoption"),
         ("/bogus-option:value", "unknown option /bogus-option"),
         (
-            "/vfsoverlay:o.yaml",
-            "option /vfsoverlay is not supported by bald",
+            "/thinlto-distributor:worker",
+            "option /thinlto-distributor is not supported by bald",
         ),
         (
             "/thinlto-index-only",
@@ -2673,4 +2673,114 @@ fn print_symbol_order_lists_the_call_graph_order() {
         order(bald_as_lld_link(t.dir.path()), "none.txt", false),
         None
     );
+}
+
+#[test]
+fn vfs_overlays_resolve_inputs_and_default_libraries_as_lld_link_does() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = t.cc(
+        "overlay-main.c",
+        "int answer(void); int entry(void){return answer();}\n",
+    );
+    let member = t.cc("overlay-member.c", "int answer(void){return 42;}\n");
+    let actual = t.path("actual");
+    fs::create_dir(&actual).unwrap();
+    let archive = actual.join("hidden.lib");
+    run(Command::new("llvm-ar")
+        .arg("rcs")
+        .arg(&archive)
+        .arg(&member));
+    let virtual_dir = t.path("virtual-sdk");
+    let directory = virtual_dir.display();
+    let overlay_file = t.path("overlay.yaml");
+    let definitions = [
+        format!("version: 0\nroots:\n - type: directory\n   name: '{directory}'\n   contents:\n    - type: file\n      name: redir.lib\n      external-contents: '{}'\n", archive.display()),
+        format!("{{'version': 0, 'case-sensitive': false, 'roots': [{{'type': 'file', 'name': '{directory}/REDIR.LIB', 'external-contents': '{}'}}]}}", archive.display()),
+        format!("version: 0\nroots: [{{type: directory-remap, name: '{directory}', external-contents: '{}'}}]\n", actual.display()),
+        "version: 0\nroot-relative: overlay-dir\noverlay-relative: true\nroots: [{type: file, name: virtual-sdk/redir.lib, external-contents: actual/hidden.lib}]\n".to_owned(),
+    ];
+    for (index, yaml) in definitions.iter().enumerate() {
+        fs::write(&overlay_file, yaml).unwrap();
+        let library = if index == 2 { "hidden" } else { "redir" };
+        for reference in [false, true] {
+            let image = t.path(&format!("overlay-{index}-{reference}.exe"));
+            let mut command = if reference {
+                reference_lld(Flavor::LldLink)
+            } else {
+                bald_as_lld_link(t.dir.path())
+            };
+            run(command
+                .args(["/entry:entry", "/subsystem:console"])
+                .arg(&main)
+                .arg(format!("/defaultlib:{library}"))
+                .arg(format!("/libpath:{directory}"))
+                .arg(format!("/vfsoverlay:{}", overlay_file.display()))
+                .arg(format!("/out:{}", image.display())));
+            assert_runs_42(&image);
+        }
+    }
+    // A changed YAML mapping must invalidate an otherwise unchanged link.
+    let alternate = t.cc("overlay-alternate.c", "int answer(void){return 7;}\n");
+    let alternate_archive = actual.join("alternate.lib");
+    run(Command::new("llvm-ar")
+        .arg("rcs")
+        .arg(&alternate_archive)
+        .arg(&alternate));
+    let image = t.path("overlay-cache.exe");
+    let mut cached = bald_as_lld_link(t.dir.path());
+    cached
+        .args(["/entry:entry", "/defaultlib:redir", "/subsystem:console"])
+        .arg(&main)
+        .arg(format!("/libpath:{directory}"))
+        .arg(format!("/vfsoverlay:{}", overlay_file.display()))
+        .arg(format!("/out:{}", image.display()));
+    fs::write(&overlay_file, format!("version: 0\nroots: [{{type: file, name: '{directory}/redir.lib', external-contents: '{}'}}]\n", alternate_archive.display())).unwrap();
+    run(&mut cached);
+    let before = pe_section_bytes(&image, b".text");
+    fs::write(&overlay_file, &definitions[0]).unwrap();
+    run(&mut cached);
+    assert_runs_42(&image);
+    assert_ne!(before, pe_section_bytes(&image, b".text"));
+
+    // LLVM status with use-external-names:false reports the virtual path,
+    // which lld-link's ordinary file opening cannot read here.
+    fs::write(&overlay_file, format!("version: 0\nuse-external-names: false\nroots: [{{type: file, name: '{directory}/redir.lib', external-contents: '{}'}}]\n", archive.display())).unwrap();
+    for reference in [false, true] {
+        let mut command = if reference {
+            reference_lld(Flavor::LldLink)
+        } else {
+            bald_as_lld_link(t.dir.path())
+        };
+        let result = command
+            .args(["/entry:entry", "/defaultlib:redir"])
+            .arg(&main)
+            .arg(format!("/libpath:{directory}"))
+            .arg(format!("/vfsoverlay:{}", overlay_file.display()))
+            .arg(format!("/out:{}", t.path("not-written.exe").display()))
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{result:?}");
+    }
+    // Only the virtual input is named, so format and machine detection must
+    // wait until the overlay has resolved it.
+    let virtual_main = virtual_dir.join("entry.obj");
+    fs::write(&overlay_file, format!("version: 0\nroots: [{{type: file, name: '{}', external-contents: '{}'}}, {{type: file, name: '{directory}/redir.lib', external-contents: '{}'}}]\n", virtual_main.display(), main.display(), archive.display())).unwrap();
+    for reference in [false, true] {
+        let image = t.path(&format!("virtual-input-{reference}.exe"));
+        let mut command = if reference {
+            reference_lld(Flavor::LldLink)
+        } else {
+            bald_as_lld_link(t.dir.path())
+        };
+        run(command
+            .args(["/entry:entry", "/defaultlib:redir", "/subsystem:console"])
+            .arg(&virtual_main)
+            .arg(format!("/libpath:{directory}"))
+            .arg(format!("/vfsoverlay:{}", overlay_file.display()))
+            .arg(format!("/out:{}", image.display())));
+        assert_runs_42(&image);
+    }
 }

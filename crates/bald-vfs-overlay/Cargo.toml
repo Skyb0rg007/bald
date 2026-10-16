@@ -1,0 +1,11 @@
+[package]
+name = "bald-vfs-overlay"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+yaml-rust2 = { version = "0.13.0", default-features = false }
+
+[lints]
+workspace = true

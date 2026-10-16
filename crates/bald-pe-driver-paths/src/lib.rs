@@ -1,4 +1,6 @@
 pub mod inputs;
+pub mod machine;
+pub mod overlay;
 use anyhow::{Context, Result, bail};
 use bald_input_storage::par_collect_ok;
 use bald_pe_extract_types::ParsedCoff;
@@ -14,6 +16,7 @@ fn find_pe_default_library(
     name: &[u8],
     dirs: &[PathBuf],
     recorder: bald_input_cache_state::CacheRecorder<'_>,
+    overlay: Option<&bald_vfs_overlay::Overlay>,
 ) -> Result<PathBuf> {
     let name = std::str::from_utf8(name).context("/DEFAULTLIB name is not valid UTF-8")?;
     if name.is_empty() {
@@ -25,6 +28,12 @@ fn find_pe_default_library(
         format!("{name}.lib")
     };
     let path = PathBuf::from(&filename);
+    if let Some(overlay) = overlay {
+        let mapped = self::overlay::find_file(&path, dirs, overlay, recorder);
+        if bald_input_probe::exists(recorder, &mapped) {
+            return Ok(mapped);
+        }
+    }
     if path.is_absolute() {
         return Ok(path);
     }
@@ -125,11 +134,19 @@ fn pe_library_key(path: &Path) -> String {
 // identity across extraction restarts, while evaluating directive order afresh.
 #[derive(Default)]
 pub struct DefaultLibraryCache {
+    overlay: Option<bald_vfs_overlay::Overlay>,
     loaded: FxHashSet<String>,
     loaded_names: FxHashSet<Vec<u8>>,
     resolved: FxHashMap<Vec<u8>, (PathBuf, String)>,
 }
 impl DefaultLibraryCache {
+    pub fn with_overlay(overlay: Option<bald_vfs_overlay::Overlay>) -> Self {
+        Self {
+            overlay,
+            ..Default::default()
+        }
+    }
+
     pub fn mark_loaded(&mut self, path: &Path) {
         self.loaded.insert(pe_library_key(path));
         if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
@@ -144,7 +161,7 @@ impl DefaultLibraryCache {
         recorder: bald_input_cache_state::CacheRecorder<'_>,
     ) -> Result<&(PathBuf, String)> {
         if !self.resolved.contains_key(name) {
-            let path = find_pe_default_library(name, dirs, recorder)?;
+            let path = find_pe_default_library(name, dirs, recorder, self.overlay.as_ref())?;
             let key = pe_library_key(&path);
             self.resolved.insert(name.to_vec(), (path, key));
         }

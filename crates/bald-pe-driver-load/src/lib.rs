@@ -23,6 +23,7 @@ use bald_pe_extract_types::{
 };
 
 use bald_pe_driver_paths::inputs::{self, InputMode};
+use bald_pe_driver_paths::machine::{library_data_machine, library_file_machine};
 use bald_pe_driver_paths::{DefaultLibraryCache, load_unique_inputs, next_pe_default_library};
 use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem, subsystem_id};
 use bald_pe_write_plan::{SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
@@ -59,6 +60,8 @@ pub fn load<'link>(
         search_dirs.extend(lib.split(';').map(std::path::PathBuf::from));
     }
     let lib_dirs = search_dirs.as_slice();
+    let overlay =
+        bald_pe_driver_paths::overlay::read(input_context, pe_args.vfs_overlay.as_deref())?;
     if pe_args.print_search_paths {
         // lld-link's listing; an empty entry is the working directory.
         let mut listing = String::from("Library search paths:\n  (cwd)\n");
@@ -128,7 +131,8 @@ pub fn load<'link>(
                 // Native link commands name SDK libraries directly. As with
                 // link.exe, search a bare name in /LIBPATH and LIB only after
                 // checking the working directory; explicit paths stay exact.
-                if path.components().count() == 1
+                if overlay.is_none()
+                    && path.components().count() == 1
                     && path
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("lib"))
@@ -139,6 +143,14 @@ pub fn load<'link>(
                         .find(|p| bald_input_probe::is_file(input_context.cache_recorder(), p))
                 {
                     path = found;
+                }
+                if let Some(overlay) = &overlay {
+                    path = bald_pe_driver_paths::overlay::find_file(
+                        &path,
+                        lib_dirs,
+                        overlay,
+                        input_context.cache_recorder(),
+                    );
                 }
                 if is_module_definition_input(&pe_args.definitions, &path) {
                     if module_definition.is_some() {
@@ -199,6 +211,12 @@ pub fn load<'link>(
                 let found = lib_dirs.iter().find_map(|d| {
                     for cand in &candidates {
                         let p = d.join(cand);
+                        let p = match &overlay {
+                            Some(overlay) => overlay.resolve(&p, |path| {
+                                bald_input_probe::exists(input_context.cache_recorder(), path)
+                            }),
+                            None => p,
+                        };
                         if bald_input_probe::exists(input_context.cache_recorder(), &p) {
                             if machine.is_some_and(|machine| {
                                 library_file_machine(&input_context.resolve(&p))
@@ -501,7 +519,7 @@ pub fn load<'link>(
         undecorated_only: pe_args.lld_link,
         ..stdcall::Fixups::default()
     };
-    let mut default_libraries = DefaultLibraryCache::default();
+    let mut default_libraries = DefaultLibraryCache::with_overlay(overlay);
     for (path, data) in paths.iter().zip(&datas) {
         if coff_archive::is_archive(data) {
             default_libraries.mark_loaded(path);
@@ -525,7 +543,10 @@ pub fn load<'link>(
             &mut lto,
             &mut |name| timer.phase(name),
         )?;
-        if let Some(object) = objects.iter().find(|object| is_gcc_lto_slim(object)) {
+        if let Some(object) = objects
+            .iter()
+            .find(|object| bald_pe_driver_lto::is_gcc_lto_slim(object))
+        {
             bail!(
                 "{}: GCC LTO (-flto) input, but no linker plugin is available for PE: \
                  recompile without -flto or with -ffat-lto-objects",
@@ -815,76 +836,6 @@ pub fn load<'link>(
     ))
 }
 
-/// The machine of the first object a library holds, as GNU ld judges a
-/// library's compatibility: `u16::MAX` for ELF, `None` when unknown (LLVM
-/// bitcode, a linker script, no object, unreadable). `read` fills a buffer
-/// from an offset in the library.
-fn library_machine(mut read: impl FnMut(u64, &mut [u8]) -> Option<()>) -> Option<u16> {
-    let machine = |head: &[u8; 8]| {
-        let machine = match head {
-            [0x7f, b'E', b'L', b'F', ..] => return Some(u16::MAX),
-            // A short import or a bigobj names its machine after its signature.
-            [0, 0, 0xff, 0xff, _, _, low, high] | [low, high, ..] => {
-                u16::from_le_bytes([*low, *high])
-            }
-        };
-        // i386, ARMNT, AMD64, ARM64.
-        matches!(machine, 0x014c | 0x01c4 | 0x8664 | 0xaa64).then_some(machine)
-    };
-    let mut head = [0; 8];
-    read(0, &mut head)?;
-    // A PE image (a DLL, which GNU ld links directly) names its machine
-    // after the signature `e_lfanew` locates.
-    if head.starts_with(b"MZ") {
-        let mut at = [0; 4];
-        read(0x3c, &mut at)?;
-        read(u64::from(u32::from_le_bytes(at)), &mut head)?;
-        return head
-            .starts_with(b"PE\0\0")
-            .then(|| machine(&[head[4], head[5], 0, 0, 0, 0, 0, 0]))?;
-    }
-    if &head != b"!<arch>\n" {
-        return machine(&head);
-    }
-    let mut at = 8;
-    // Past the symbol indexes and the long-name table, if any.
-    for _ in 0..4 {
-        let mut header = [0; 60];
-        read(at, &mut header)?;
-        let name = std::str::from_utf8(&header[..16]).ok()?.trim_end();
-        let size: u64 = std::str::from_utf8(&header[48..58])
-            .ok()?
-            .trim()
-            .parse()
-            .ok()?;
-        if !matches!(name, "/" | "//" | "/SYM64/") && !name.starts_with("__.SYMDEF") {
-            read(at + 60, &mut head)?;
-            return machine(&head);
-        }
-        at += 60 + size + (size & 1);
-    }
-    None
-}
-
-/// `library_machine` of the file at `path`, reading only what it needs.
-fn library_file_machine(path: &std::path::Path) -> Option<u16> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).ok()?;
-    library_machine(|at, buffer| {
-        file.seek(SeekFrom::Start(at)).ok()?;
-        file.read_exact(buffer).ok()
-    })
-}
-
-/// `library_machine` of a library in memory.
-fn library_data_machine(data: &[u8]) -> Option<u16> {
-    library_machine(|at, buffer| {
-        let at = usize::try_from(at).ok()?;
-        buffer.copy_from_slice(data.get(at..at.checked_add(buffer.len())?)?);
-        Some(())
-    })
-}
-
 /// Whether `main`, `wmain`, `WinMain` and `wWinMain` are defined, eagerly or
 /// by a library's index. Eager definitions never change during default-library
 /// discovery, so they are found once.
@@ -977,15 +928,4 @@ fn i386_entry(entry: &str, defaulted: bool, dll: bool, msvc: bool, lld_link: boo
         _ if entry.starts_with('?') => entry.to_owned(),
         _ => format!("_{entry}"),
     }
-}
-
-/// A GCC `-flto` object without `-ffat-lto-objects`: GIMPLE in `.gnu.lto_*`
-/// sections, no code, and GCC's `__gnu_lto_slim` marker. Only objects with
-/// such sections have their symbols searched.
-fn is_gcc_lto_slim(object: &coff::CoffObject<'_>) -> bool {
-    (0..object.sections.len()).any(|index| object.section_name_at(index).starts_with(b".gnu.lto_"))
-        && object
-            .symbols
-            .iter()
-            .any(|symbol| object.symbol_name(symbol) == b"__gnu_lto_slim")
 }

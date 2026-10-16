@@ -2021,6 +2021,14 @@ ones, from COFF objects, import libraries and static archives.
 - `/STUB:file` starts the image with the file, a DOS program of 64 bytes
   or more starting `MZ`, padded to 8 bytes, and points `e_lfanew` past it
   whatever it held, as link.exe and lld-link do.
+- `/vfsoverlay:FILE` reads LLVM's YAML overlay for input and library lookup,
+  including `/DEFAULTLIB` and `/NODEFAULTLIB`. File mappings, directory contents
+  and directory remaps, case sensitivity, external status names, relative roots
+  and external paths, and fallback precedence follow lld-link. As in lld-link,
+  VFS status supplies a filename that the ordinary filesystem then opens;
+  `use-external-names:false` does not make virtual file contents available to
+  that opening. Overlay files and their mapped inputs participate in relink
+  invalidation. LLVM is not needed to read an overlay.
 - An lld-link-style link searches the working directory, the `/LIBPATH`s,
   then `%LIB%` split at `;` on every host as lld-link splits it (outside
   `-lldmingw`; GNU-style links read no `%LIB%`, as GNU ld reads none).

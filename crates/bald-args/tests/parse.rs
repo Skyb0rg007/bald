@@ -1341,8 +1341,8 @@ fn lld_link_options_parse() {
         ("/nosuchoption", "unknown option /nosuchoption"),
         ("/nosuch:value", "unknown option /nosuch"),
         (
-            "/vfsoverlay:o.yaml",
-            "option /vfsoverlay is not supported by bald",
+            "/thinlto-distributor:worker",
+            "option /thinlto-distributor is not supported by bald",
         ),
         ("/threads:0", "/threads: expected a positive integer"),
         ("/swaprun:tape", "/swaprun: invalid argument: tape"),

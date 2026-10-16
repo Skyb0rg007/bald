@@ -21,3 +21,14 @@ pub fn fat_lto_bitcode(data: &[u8]) -> Option<&[u8]> {
         .map(|(_, section)| object.section_data(section))
         .filter(|bitcode| bald_llvm_lto::is_bitcode(bitcode))
 }
+
+/// A GCC `-flto` object without `-ffat-lto-objects`: GIMPLE in `.gnu.lto_*`
+/// sections, no code, and GCC's `__gnu_lto_slim` marker. Only objects with
+/// such sections have their symbols searched.
+pub fn is_gcc_lto_slim(object: &coff::CoffObject<'_>) -> bool {
+    (0..object.sections.len()).any(|index| object.section_name_at(index).starts_with(b".gnu.lto_"))
+        && object
+            .symbols
+            .iter()
+            .any(|symbol| object.symbol_name(symbol) == b"__gnu_lto_slim")
+}
