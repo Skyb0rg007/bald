@@ -24,9 +24,9 @@
       "omit_arguments": ["--strip-debug"]
     }
   },
-  "normal_manifest": "/data/captures/normal-manifest.json",
-  "large_manifest": "/data/captures/large-manifest.json",
-  "capture_arms": {"bald": "after", "lld": "lld", "wild": "wild-head"},
+  "normal_manifest": "/data/wasm-captures-v1/normal.json",
+  "large_manifest": "/data/wasm-captures-v1/large.json",
+  "capture_arms": {"bald": "bald", "lld": "lld", "wild": "wild"},
   "application_report": "/data/captures/application-final-links.json",
   "sdk": "/opt/emsdk"
 }

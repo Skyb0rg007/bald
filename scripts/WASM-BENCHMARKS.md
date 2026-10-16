@@ -36,8 +36,15 @@ rather than shrinking the benchmark.
 
 ## Current results
 
-No standard 49-workload campaign has been published. The most recent complete
-historical Wasm campaign is the
+The [2026-10-16 rebuilt-corpus baseline](results/wasm-corpus-2026-10-16/README.md)
+publishes the complete 49-workload matrix with standard 12/24-round sampling.
+All 196 Bald cells and all 196 LLD cells pass in both stages; Wild passes 140,
+with rejected or output-incompatible cells retained in coverage. This is a
+shared Linux host with a dynamic governor, not isolated-host qualification.
+The record includes timings, instruction counts, RSS, input/tool hashes and
+the external capture archive checksum.
+
+The previous complete historical Wasm campaign is the
 [2026-09-16 many-core scorecard](results/many-core-2026-09-16/wasm-summary.md),
 which used the earlier 53-workload corpus; see
 [bench-many-core.md](bench-many-core.md) for that procedure. Do not pool
@@ -50,22 +57,24 @@ more peak RSS. The 34-workload before/after diagnostic passes instruction and
 output guards with no confirmed timing losses; native-object and explicitly
 serial links retain their earlier arena policy.
 
-The complete scorecard remains blocked by 15 missing captures, listed in the
-record. Historical capture archives and their documented recovery commit are
-unavailable in this checkout and its origin. These rebuilt subsets cannot
-establish that the historical older-Bald regressions are fixed or substitute
-for the complete scorecard.
+The historical capture archives and their documented recovery commit are
+unavailable in this checkout and its origin. The maintained
+`prepare-wasm-captured-benchmarks.py` now rebuilds all 15 normal and five large
+captures as **regenerated-wasm-v1**. This is a fresh baseline population, not a
+recovery of the historical bytes; it cannot close the old older-Bald comparisons.
 
 ## Prepare and run
 
 Linux dependencies: uv, Clang/LLD/LLVM tools with Wasm support, a
-matching Bald LTO backend, Rust with `wasm32-unknown-unknown`, an Emscripten
-SDK, Node with memory64 support (Node 24 works), `strace`, `perf` and GNU
+matching Bald LTO backend, Rust with `wasm32-unknown-unknown` and
+`wasm32-wasip1`, an Emscripten SDK, Node with memory64 support (Node 24 works),
+`strace`, `perf` and GNU
 `time`. Existing captures must be present and match their fingerprints.
-Nothing is downloaded.
+Scorecard assembly and measurement download nothing; the capture rebuilder
+below downloads checksum-pinned application sources during preparation only.
 
 Copy [host.example.json](fixtures/wasm-bench/host.example.json) and fill in
-this machine's paths: six tools, the four linker commands, the normal and large
+this machine's paths: six tools, the linker commands, the normal and large
 capture manifests, the application capture report, the SDK and the
 source-to-target arm names. It has no switches for dropping workload families.
 
@@ -103,7 +112,8 @@ exhaustive SDK feature combinations and aggregate cgroup CPU/memory profiling.
 Core fixtures replace four older captures, which standard preparation omits.
 The pairs cover the same workload families, not the same bytes or commands.
 The older captures used different compiler, debug, stack-size and
-data-merging settings and remain available for diagnostics.
+data-merging settings. They remain eligible for diagnostics when their input
+files are available.
 
 | Historical capture | Standard case |
 | --- | --- |
@@ -143,11 +153,69 @@ alternate LLD builds and a previous Bald as a baseline:
 }
 ```
 
-`omit_arguments` applies when generating core or Emscripten application
-arguments. The Wild example drops its unsupported `--strip-debug`; preflight
+`omit_arguments` applies when generating core, regenerated captures or
+Emscripten application arguments. The Wild example drops its unsupported `--strip-debug`; preflight
 still requires debug-free output in stripped rows and real debug sections in
 debug-preserving rows. Unsupported features are never omitted to make a case
 pass. Final per-arm arguments are recorded in the generated manifest.
+
+### Rebuilding the normal and large captures
+
+Historical scratch directories are not required. The rebuilder emits
+`normal.json` (15 workloads) and `large.json` (five workloads), including every
+case previously blocked by missing inputs. Keep these directories under a
+durable data root, outside Git; objects, libraries and compiler SDKs exceed the
+repository's file-size limit. The preparation recipes and runtime checkers
+stay in Git so the inputs can always be rebuilt.
+
+```sh
+rustup target add --toolchain 1.97.1 wasm32-unknown-unknown wasm32-wasip1
+
+uv run --script scripts/prepare-wasm-captured-benchmarks.py \
+  --directory /data/wasm-captures-v1 --arms /data/arms.json \
+  --clang /opt/llvm18/bin/clang --cxx /opt/llvm18/bin/clang++ \
+  --ar /opt/llvm18/bin/llvm-ar --lld /opt/llvm23/bin/wasm-ld \
+  --node /opt/node24/bin/node \
+  --rustc /opt/rust-1.97.1/bin/rustc --cargo /opt/rust-1.97.1/bin/cargo \
+  --wasi-sdk /opt/wasi-sdk-33.0-x86_64-linux
+```
+
+Use the same `arms.json` for every preparer. Set the host config's
+`normal_manifest` and `large_manifest` to those new files and map each
+`capture_arms` entry to its own name (`bald=bald`, `lld=lld`, `wild=wild`).
+Then run `prepare-wasm-scorecard.py` as above, with matching-reader LLVM tools
+for its full/ThinLTO core cases. No historical report is needed for the normal
+and large captures. The six Emscripten variants use their separate maintained
+capture procedure below.
+
+The rebuilder uses the retained workload shapes: 16,000-function dense links,
+32,000 mostly-dead functions, 256 small objects and sparse/dense archives,
+512 unmerged data segments, 4,000 duplicate C++ templates, 4,096 function
+pointers, 512 constructors, 1,024 TLS variables, atomics, and 24/32-object
+large-code variants. Runtime checks also enforce the 512-segment layout and
+the large cases' opposite sides of the 1 MiB CODE-payload boundary. The
+archive-only, archive-tail and combined-partial layouts share the large-code
+runtime oracle; unsupported comparator commands remain failures in coverage.
+
+Application sources are unmodified and checksum-pinned: pulldown-cmark 0.13.4,
+ripgrep 14.1.1 at `4649aa9700619f94cf9c66876e9549d83420e16c`, and zlib 1.3.2.
+Cargo uses each source's lockfile. The proxy expands response files and copies
+temporary objects and Rust libraries before the compiler deletes them. WASI
+contracts cover Markdown/Unicode/extensions/error exits, Unicode regex/stdin
+matching and no-match exits, and zlib compression levels, corruption,
+dictionaries and file roundtrips. Checks run outside timing in disposable
+filesystems. Input, source, helper and tool hashes, build commands and tool
+versions accompany the manifests.
+
+WASI SDK 33's Linux x86-64 archive is
+[`wasi-sdk-33.0-x86_64-linux.tar.gz`](https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-33/wasi-sdk-33.0-x86_64-linux.tar.gz),
+SHA256 `0ba8b5bfaeb2adf3f29bab5841d76cf5318ab8e1642ea195f88baba1abd47bce`.
+`--offline` requires pre-seeding the otherwise empty capture directory with
+`pulldown-cmark.tar.gz` (the published `.crate` bytes), `ripgrep.tar.gz` and
+`zlib.tar.gz`, plus the locked Cargo dependencies in its cache. The same
+checksums are enforced. Existing generated directories are never reused.
+`--part` produces diagnostic subsets; standard assembly still requires all 20
+captures and fails if any are absent.
 
 ### Importing captures
 

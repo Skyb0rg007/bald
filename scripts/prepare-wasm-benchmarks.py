@@ -9,22 +9,15 @@ This low-level builder alone does not produce a complete scorecard.
 import argparse
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
 import bench_env
+from prepare_wasm_tools import executable
 from reference_lld import reference_lld
 from script_support import sha256_file as digest
 
 ROOT = Path(__file__).resolve().parent
-
-
-def executable(value):
-    path = shutil.which(str(value))
-    if path is None:
-        raise ValueError(f'missing executable: {value}')
-    return str(Path(path).absolute())
 
 
 def main():
@@ -71,6 +64,7 @@ def main():
     env = bench_env.controlled_environment()
     commands, cases = [], []
     inputs = {str(path): digest(path) for path in [Path(__file__).resolve(), ROOT/'bench_env.py',
+              ROOT/'prepare_wasm_tools.py',
               ROOT/'fixtures/wasm-bench/check.cjs', ROOT/'fixtures/wasm-bench/check-partial.py',
               ROOT/'fixtures/wasm-bench/check-dylink.cjs',
               *map(Path, tools.values())]}
