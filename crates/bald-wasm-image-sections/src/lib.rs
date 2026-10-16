@@ -5,6 +5,8 @@ use bald_wasm_binary::binary::{name, pointer, section, uint};
 use hashbrown::HashSet;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod export_order;
+
 pub struct Input<'ctx, 'a> {
     pub active: &'ctx Vec<bool>,
     pub features: &'ctx BTreeMap<String, u8>,
@@ -198,6 +200,20 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             init,
         ));
     }
+    // As in wasm-ld, exports follow its symbol table's order, which also
+    // numbers the globals that export data addresses.
+    let order = export_order::ExportOrder::new(opts, objects, active);
+    let symbol_rank = |r: Ref| {
+        order.rank(bald_wasm_wrap::wrap::output_name(
+            opts,
+            objects[r.0].symbols[r.1].name,
+        ))
+    };
+    let mut exports: Vec<_> = exports.into_iter().collect();
+    exports.sort_by_key(|&(_, r)| symbol_rank(r));
+    let export_ranks: hashbrown::HashMap<String, _> = (exports.iter())
+        .map(|(name, r)| (name.clone(), symbol_rank(*r)))
+        .collect();
     for (name, r) in exports {
         let s = &objects[r.0].symbols[r.1];
         let value = *values.get(&r).context("missing export value")?;
@@ -326,6 +342,16 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         }
         section(output, 6, p);
     }
+    export_rows.sort_by_key(|(name, kind, _)| {
+        if *kind == 2 {
+            (0, 0, 0)
+        } else {
+            export_ranks
+                .get(name)
+                .copied()
+                .unwrap_or_else(|| order.rank(name))
+        }
+    });
     p.clear();
     uint(p, export_rows.len() as u32);
     for (n, k, i) in export_rows {

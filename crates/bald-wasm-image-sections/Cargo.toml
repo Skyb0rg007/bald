@@ -10,6 +10,8 @@ bald-wasm-compress = { path = "../bald-wasm-compress" }
 bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }
 bald-wasm-image-patch = { path = "../bald-wasm-image-patch" }
 bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-wrap = { path = "../bald-wasm-wrap" }
 bald-wasm-tables = { path = "../bald-wasm-tables" }
 bald-wasm-value-types = { path = "../bald-wasm-value-types" }
 anyhow.workspace = true

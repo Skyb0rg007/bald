@@ -9066,8 +9066,10 @@ dependencies = [
  "bald-wasm-const-expr",
  "bald-wasm-image-patch",
  "bald-wasm-object",
+ "bald-wasm-options",
  "bald-wasm-tables",
  "bald-wasm-value-types",
+ "bald-wasm-wrap",
  "hashbrown 0.15.5",
 ]
 

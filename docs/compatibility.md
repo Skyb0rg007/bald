@@ -3291,3 +3291,7 @@ notes](../crates/bald-wasm/PARITY.md)); for non-PIC output also the table it
 defines, the stack pointer, `__memory_base` (0), `__table_base` and the
 `__rodata_start`/`__rodata_end` bounds of read-only data; for a PIE also
 `__data_end`, the `__rodata_*` bounds and `__wasm_apply_global_relocs`.
+
+Exports follow wasm-ld's symbol order: memory first, early linker symbols,
+input names in their first-seen order, then optional linker symbols and
+writer-generated symbols. Data-address globals follow that order too.

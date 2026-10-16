@@ -1222,6 +1222,30 @@ console.log(JSON.stringify([first.get(),second.get()]));''', out).stdout),
             for name in absent:self.assertNotIn(name,names[BINARY],flags)
             self.assertEqual(names[BINARY],names[LLD],flags)
 
+    def test_exports_follow_wasm_ld_symbol_order(self):
+        # Export order also determines the indices of globals made for data
+        # addresses. Check input order, optional symbols and the table.
+        source = ('typedef int (*fp)(int); int inc(int x){return x+1;} '
+                  'fp table[] = {inc}; int counter = 3; extern int other(int); '
+                  'int run(int x){return table[0](x)+counter+other(x);}')
+        js = ('console.log(JSON.stringify(WebAssembly.Module.exports('
+              'new WebAssembly.Module(require("fs").readFileSync(process.argv[1])))))')
+        for pic in [False, True]:
+            flags = ['-fPIC', '-fvisibility=default'] if pic else []
+            a = self.obj('export_order_a', source, *flags)
+            b = self.obj('export_order_b', 'int other(int x){return x*2;}', *flags)
+            modes = ([['--shared', '--export-all'], ['--shared', '--export=run'],
+                      ['--shared', '--cooperative-threading', '--export-all']] if pic else
+                     [['--export-all'], ['--export=run'], ['--export-all', '--export-table'],
+                      ['--export-all', '--import-table']])
+            for inputs in [[a, b], [b, a]]:
+                for mode in modes:
+                    exports = []
+                    for linker in [BINARY, LLD]:
+                        out = self.link(inputs, *mode, linker=linker)
+                        exports.append(json.loads(run(NODE, '-e', js, out).stdout))
+                    self.assertEqual(exports[0], exports[1], (pic, mode, inputs))
+
     def test_non_pic_base_globals_are_globals_wasm_ld_names(self):
         # wasm-ld 23 defines a non-PIC __memory_base and __table_base, for
         # --export-all or an export naming them, as immutable globals after
