@@ -877,3 +877,25 @@ pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
         section.size_of_raw_data.max(section.virtual_size) as u64
     }
 }
+
+pub fn output_range(
+    file_len: usize,
+    offset: u64,
+    width: usize,
+    field: &str,
+) -> Result<std::ops::Range<usize>> {
+    let start =
+        usize::try_from(offset).with_context(|| format!("PE {field} offset exceeds usize"))?;
+    let end = start
+        .checked_add(width)
+        .with_context(|| format!("PE {field} range overflows usize"))?;
+    if end > file_len {
+        anyhow::bail!("PE {field} range {start:#x}..{end:#x} exceeds the {file_len:#x}-byte image");
+    }
+    Ok(start..end)
+}
+
+pub fn aligned_size(value: u64, alignment: u64) -> Result<u64> {
+    bald_arithmetic::checked_align_up(value, alignment)
+        .context("PE section size overflows while aligning")
+}

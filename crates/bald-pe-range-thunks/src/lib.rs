@@ -143,7 +143,8 @@ pub fn sites<'a>(
                     .context("PE virtual image size overflow")
             })?;
     sites.retain(|site| {
-        upper >= 1u64 << (site.bits - 1)
+        !sections.deferred_merges.is_empty()
+            || upper >= 1u64 << (site.bits - 1)
             || unresolved.is_some_and(
                 |unresolved| matches!(site.target, Target::Name(name, _) if unresolved(name)),
             )

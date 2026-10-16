@@ -159,6 +159,11 @@ impl<'a, V: Copy + Send + Sync> NameMap<'a, V> {
             .par_iter()
             .flat_map_iter(|shard| shard.iter().map(|entry| (entry.name, &entry.value)))
     }
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        self.shards
+            .iter_mut()
+            .flat_map(|shard| shard.iter_mut().map(|entry| &mut entry.value))
+    }
     pub fn values(&self) -> impl Iterator<Item = &V> {
         self.shards
             .iter()

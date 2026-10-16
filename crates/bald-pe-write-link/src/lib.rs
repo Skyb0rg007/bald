@@ -213,6 +213,7 @@ fn link_output<'a>(
             &opts.incremental_reserve_scales,
         );
     }
+    bald_pe_directory_merge::apply(&mut prepared, &opts.section_layout)?;
     phase("pe-security-reserve");
     let image_layout = layout::place_sections(
         &mut prepared,
@@ -243,8 +244,14 @@ fn link_output<'a>(
         (opts.force_unresolved, !opts.gnu_symbols),
         &mut warnings,
     )?;
+    if !prepared.merged.is_empty() {
+        for definition in symbols.definitions.values_mut() {
+            definition.out = prepared.canonical(definition.out);
+        }
+    }
     phase("pe-symbols");
     let mut file = image::build(&prepared, &image_layout)?;
+    bald_pe_directory_merge::zero_storage(&mut file, objects, &prepared)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;
     phase("pe-image-copy");
 
@@ -370,7 +377,7 @@ fn link_output<'a>(
                 .get(b".rsrc".as_slice())
                 .map_or([0, 0], |id| {
                     let section = &prepared.outsecs[id.index()];
-                    [section.rva, section.size]
+                    [section.rva, prepared.original_size(*id)]
                 }),
             debug_dir: prepared.debug_plan.as_ref().map_or([0, 0], |debug| {
                 [
@@ -425,6 +432,7 @@ fn link_output<'a>(
     // a patch that defines a missing one links in full (`missing_entry`).
     let record = opts.incremental
         && opts.incremental_record
+        && prepared.merged.is_empty()
         && (entry_definition.is_some() || opts.dll)
         && !opts.icf.enabled()
         && !opts.fixed

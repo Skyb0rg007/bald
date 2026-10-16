@@ -422,3 +422,7 @@ path = "tests/determinism/main.rs"
 [[test]]
 name = "elf_file_selectors"
 path = "tests/elf/file_selectors.rs"
+
+[[test]]
+name = "pe_directory_merge"
+path = "tests/pe/directory_merge.rs"

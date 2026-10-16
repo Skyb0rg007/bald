@@ -261,6 +261,7 @@ fn target_section(
     let Some(out) = target.out else {
         return Ok((None, None));
     };
+    let out = prepared.canonical(out);
     let offset = target
         .rva
         .checked_sub(prepared.outsecs[out.index()].rva)

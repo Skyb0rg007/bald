@@ -163,11 +163,7 @@ int entry(void) {
         );
         assert_runs_42(&image);
     }
-    for directive in [
-        "/MERGE:a=b /MERGE:b=a",
-        "/MERGE:source=",
-        "/MERGE:.pdata=.rdata",
-    ] {
+    for directive in ["/MERGE:a=b /MERGE:b=a", "/MERGE:source="] {
         let bad = t.cc(
             "badmerge.c",
             &format!("#pragma comment(linker, \"{directive}\")\nint entry(void){{return 0;}}\n"),

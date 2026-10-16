@@ -11,6 +11,8 @@ pub struct SectionPlan<'a> {
     pub traditional_import: Option<TraditionalImportPlan>,
     /// What planning reports and continues past (`/FORCE:MULTIPLE`).
     pub warnings: Vec<String>,
+    /// Directory merges run after all generated ranges have been reserved.
+    pub deferred_merges: Vec<(&'a [u8], &'a [u8])>,
 }
 
 #[derive(Clone, Copy, Default)]

@@ -6523,6 +6523,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-directory-merge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-arithmetic",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-pe-write-types",
+]
+
+[[package]]
 name = "bald-pe-dll-import"
 version = "0.1.0"
 dependencies = [
@@ -6885,6 +6898,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-pe-directory-merge",
  "bald-pe-names",
  "bald-pe-write-headers",
  "bald-pe-write-plan",
@@ -7499,6 +7513,7 @@ dependencies = [
  "bald-coff-types",
  "bald-pdb-model",
  "bald-pe-coff-symtab",
+ "bald-pe-directory-merge",
  "bald-pe-gnu-symbols",
  "bald-pe-image-layout",
  "bald-pe-image-metadata",
@@ -7528,6 +7543,7 @@ name = "bald-pe-write-plan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arithmetic",
  "bald-call-graph-types",
  "bald-coff",
  "bald-coff-archive",

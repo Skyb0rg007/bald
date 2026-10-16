@@ -1801,6 +1801,13 @@ ones, from COFF objects, import libraries and static archives.
   into itself do nothing; other options lld-link refuses there (`/HEAP`,
   `/GUARD`, `/OPT`) are refused too. A GNU-style link ignores these image
   settings, as GNU ld does (it warns them unrecognized).
+- `/MERGE:source=destination` also handles import, delay-import, export,
+  exception, TLS, and constructor/destructor sections, including chains and
+  embedded directives. Directory RVAs and sizes describe their reserved ranges
+  within the destination; SECTION/SECREL relocations and PDB contributions use
+  the physical section. Destination permissions still apply. Merges involving
+  `.rsrc` or `.reloc` are rejected as in lld-link. Directory merges use full
+  links after edits; unchanged images may still be reused from the cache.
 - The exception directory (`.pdata`) is registered and sorted for SEH and C++
   unwinding. The TLS directory points at `_tls_used` when present
   (`__declspec(thread)`), its Characteristics carrying the largest `.tls`

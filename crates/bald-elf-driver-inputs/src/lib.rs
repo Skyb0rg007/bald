@@ -418,6 +418,29 @@ pub fn append_dependent_libraries<'link>(
     Ok(())
 }
 
+pub fn expand_inputs<'arg: 'link, 'link>(
+    input_context: &InputContext<'link>,
+    args: &bald_args_elf::LinkArgs<'_, 'arg>,
+    known_lengths: bool,
+) -> bald_error::Result<ExpandedInputs<'link>> {
+    let (inputs, lib_dirs) = (&args.common.inputs, &args.common.lib_dirs);
+    let static_mode = args.elf.linking.static_mode;
+    let expanded = if known_lengths {
+        bald_input::expand_inputs_known_lengths_with_stats(
+            input_context,
+            inputs,
+            lib_dirs,
+            static_mode,
+        )
+    } else {
+        bald_input::expand_inputs_with_stats(input_context, inputs, lib_dirs, static_mode)
+    }?;
+    bald_parallel_write::set_prefetch_ahead(
+        bald_performance_policy::input::PRODUCTION.prefetch_ahead(expanded.object_bytes),
+    );
+    Ok(expanded)
+}
+
 #[cfg(test)]
 mod just_symbols_tests {
     use super::parse_just_symbols;
@@ -499,27 +522,4 @@ mod just_symbols_tests {
         data[..std::mem::size_of::<Ehdr>()].copy_from_slice(bytemuck::bytes_of(&header));
         assert!(parse_just_symbols("symbols", &data).is_err());
     }
-}
-
-pub fn expand_inputs<'arg: 'link, 'link>(
-    input_context: &InputContext<'link>,
-    args: &bald_args_elf::LinkArgs<'_, 'arg>,
-    known_lengths: bool,
-) -> bald_error::Result<ExpandedInputs<'link>> {
-    let (inputs, lib_dirs) = (&args.common.inputs, &args.common.lib_dirs);
-    let static_mode = args.elf.linking.static_mode;
-    let expanded = if known_lengths {
-        bald_input::expand_inputs_known_lengths_with_stats(
-            input_context,
-            inputs,
-            lib_dirs,
-            static_mode,
-        )
-    } else {
-        bald_input::expand_inputs_with_stats(input_context, inputs, lib_dirs, static_mode)
-    }?;
-    bald_parallel_write::set_prefetch_ahead(
-        bald_performance_policy::input::PRODUCTION.prefetch_ahead(expanded.object_bytes),
-    );
-    Ok(expanded)
 }

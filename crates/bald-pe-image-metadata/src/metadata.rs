@@ -96,7 +96,7 @@ pub fn exception_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<[
         .reserves
         .get(index.index())
         .filter(|reserve| reserve.1 != 0)
-        .map_or(section.size, |reserve| reserve.0);
+        .map_or(prepared.original_size(index), |reserve| reserve.0);
     let section_size = usize::try_from(size).context("PE .pdata size exceeds usize")?;
     if section.rva == 0 || section_size < record_size {
         return Ok([0, 0]);
@@ -558,7 +558,7 @@ pub fn set_tls_alignment(
     directory: &bald_pe_write_plan::Def,
     i386: bool,
 ) {
-    let Some(&tls) = prepared.out_index.get(b".tls".as_slice()) else {
+    let Some(_) = prepared.out_index.get(b".tls".as_slice()) else {
         return;
     };
     let align = prepared
@@ -569,10 +569,14 @@ pub fn set_tls_alignment(
             placements
                 .iter()
                 .zip(&object.sections)
-                .filter(|(placement, _)| {
-                    !placement.dropped && !placement.folded && placement.out == tls
+                .enumerate()
+                .filter(|(index, (placement, _))| {
+                    let name = object.section_name_at(*index);
+                    !placement.dropped
+                        && !placement.folded
+                        && (name == b".tls" || name.starts_with(b".tls$"))
                 })
-                .map(|(_, header)| {
+                .map(|(_, (_, header))| {
                     bald_coff_types::align_of_characteristics(header.characteristics)
                 })
         })

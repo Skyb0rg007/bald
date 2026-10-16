@@ -365,6 +365,34 @@ pub const UNSUPPORTED: &[&str] = &[
     "thinlto-remote-compiler-prepend-arg",
 ];
 
+/// lld-link selects one stage per occurrence, or every stage with the bare flag.
+pub fn save_temps(value: Option<&str>, pe: &mut PeArgs) -> Result<()> {
+    const STAGES: &[&str] = &[
+        "resolution",
+        "preopt",
+        "promote",
+        "internalize",
+        "import",
+        "opt",
+        "precodegen",
+        "prelink",
+        "combinedindex",
+    ];
+    let temps = pe.lto_tuning.save_temps.get_or_insert_default();
+    if let Some(stage) = value {
+        ensure!(
+            STAGES.contains(&stage),
+            "unknown /lldsavetemps value: {stage}"
+        );
+        if !temps.stages.iter().any(|value| value == stage) {
+            temps.stages.push(stage.to_owned());
+        }
+    } else {
+        temps.stages = STAGES.iter().map(|&value| value.to_owned()).collect();
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{cache_policy, ignored};
@@ -402,32 +430,4 @@ mod tests {
         assert!(!ignored("noexp", Some("x")));
         assert!(!ignored("nologo", None), "taken by the core options");
     }
-}
-
-/// lld-link selects one stage per occurrence, or every stage with the bare flag.
-pub fn save_temps(value: Option<&str>, pe: &mut PeArgs) -> Result<()> {
-    const STAGES: &[&str] = &[
-        "resolution",
-        "preopt",
-        "promote",
-        "internalize",
-        "import",
-        "opt",
-        "precodegen",
-        "prelink",
-        "combinedindex",
-    ];
-    let temps = pe.lto_tuning.save_temps.get_or_insert_default();
-    if let Some(stage) = value {
-        ensure!(
-            STAGES.contains(&stage),
-            "unknown /lldsavetemps value: {stage}"
-        );
-        if !temps.stages.iter().any(|value| value == stage) {
-            temps.stages.push(stage.to_owned());
-        }
-    } else {
-        temps.stages = STAGES.iter().map(|&value| value.to_owned()).collect();
-    }
-    Ok(())
 }

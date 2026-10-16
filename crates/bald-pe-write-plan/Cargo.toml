@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-arithmetic = { path = "../bald-arithmetic" }
 bald-pe-auto-export = { path = "../bald-pe-auto-export" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-pe-names = { path = "../bald-pe-names" }

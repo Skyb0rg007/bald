@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use bald_coff_types::IMAGE_SCN_CNT_CODE;
 use bald_pe_import as import;
+use bald_pe_write_plan::{aligned_size, output_range};
 use bald_pe_write_prepare::{IdataSection, Prepared};
 use bald_pe_write_reloc::write_u32;
 
@@ -17,30 +18,9 @@ pub fn build(prepared: &Prepared<'_>, layout: &ImageLayout) -> Result<Vec<u8>> {
     Ok(file)
 }
 
-fn output_range(
-    file_len: usize,
-    offset: u64,
-    width: usize,
-    field: &str,
-) -> Result<std::ops::Range<usize>> {
-    let start =
-        usize::try_from(offset).with_context(|| format!("PE {field} offset exceeds usize"))?;
-    let end = start
-        .checked_add(width)
-        .with_context(|| format!("PE {field} range overflows usize"))?;
-    if end > file_len {
-        anyhow::bail!("PE {field} range {start:#x}..{end:#x} exceeds the {file_len:#x}-byte image");
-    }
-    Ok(start..end)
-}
-
-fn aligned_size(value: u64, alignment: u64) -> Result<u64> {
-    bald_arithmetic::checked_align_up(value, alignment)
-        .context("PE section size overflows while aligning")
-}
-
 fn fill_code_padding(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
-    for section in &prepared.outsecs {
+    for &id in &prepared.order {
+        let section = &prepared.outsecs[id.index()];
         if !section.has_raw || section.chars & IMAGE_SCN_CNT_CODE == 0 {
             continue;
         }
@@ -213,7 +193,7 @@ pub fn write_imports(
         let at = usize::try_from(prepared.outsecs[idata].file_off)
             .context("PE import-table file offset exceeds usize")?;
         if matches!(idata_section, IdataSection::Mixed(_)) {
-            let size = usize::try_from(prepared.outsecs[idata].size)
+            let size = usize::try_from(prepared.original_size(idata_section.id()))
                 .context("PE import-table size exceeds usize")?;
             let end = at
                 .checked_add(size)

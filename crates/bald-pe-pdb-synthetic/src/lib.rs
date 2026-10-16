@@ -130,7 +130,7 @@ pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
         let section = &prepared.outsecs[out.index()];
         let used = (prepared.reserves.get(out.index()))
             .filter(|reserve| reserve.1 != 0)
-            .map_or(section.size, |reserve| reserve.0);
+            .map_or(prepared.original_size(out), |reserve| reserve.0);
         if used >= 2 * width {
             chunks.push(Chunk::new(section.rva, width));
             chunks.push(Chunk::new(section.rva + used - width, width));

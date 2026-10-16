@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-directory-merge = { path = "../bald-pe-directory-merge" }
 bald-pe-gnu-symbols = { path = "../bald-pe-gnu-symbols" }
 bald-pe-coff-symtab = { path = "../bald-pe-coff-symtab" }
 rustc-hash.workspace = true

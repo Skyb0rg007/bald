@@ -157,6 +157,35 @@ impl Iterator for Candidates<'_> {
     }
 }
 
+/// A 64-bit filter over what a set of section patterns can match. The bit
+/// comes from the first few bytes of a pattern's literal prefix, so a
+/// section whose bit is missing cannot match any of them and the whole
+/// scan is skipped — which is what keeps a 200-spec script (ld's own is
+/// that big) from costing 200 comparisons per input section.
+#[inline]
+pub fn name_bit(name: &[u8]) -> u64 {
+    // Three bytes distinguish `.te`xt from `.ro`data from `.da`ta; fewer
+    // would put every dotted name in one bucket.
+    let n = name.len().min(3);
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in &name[..n] {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x1000_0000_01b3);
+    }
+    1u64 << (h >> 58)
+}
+
+/// The bit a pattern can match, or all of them when it starts with a
+/// wildcard and could match anything.
+#[inline]
+pub fn pattern_bits(p: &Pattern) -> u64 {
+    let prefix = literal_prefix(p);
+    if prefix.len() < 3 {
+        return u64::MAX;
+    }
+    name_bit(prefix)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{SpecAt, SpecIndex};
@@ -217,33 +246,4 @@ mod tests {
             assert_eq!(indexed, naive, "{name}");
         }
     }
-}
-
-/// A 64-bit filter over what a set of section patterns can match. The bit
-/// comes from the first few bytes of a pattern's literal prefix, so a
-/// section whose bit is missing cannot match any of them and the whole
-/// scan is skipped — which is what keeps a 200-spec script (ld's own is
-/// that big) from costing 200 comparisons per input section.
-#[inline]
-pub fn name_bit(name: &[u8]) -> u64 {
-    // Three bytes distinguish `.te`xt from `.ro`data from `.da`ta; fewer
-    // would put every dotted name in one bucket.
-    let n = name.len().min(3);
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    for &b in &name[..n] {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x1000_0000_01b3);
-    }
-    1u64 << (h >> 58)
-}
-
-/// The bit a pattern can match, or all of them when it starts with a
-/// wildcard and could match anything.
-#[inline]
-pub fn pattern_bits(p: &Pattern) -> u64 {
-    let prefix = literal_prefix(p);
-    if prefix.len() < 3 {
-        return u64::MAX;
-    }
-    name_bit(prefix)
 }

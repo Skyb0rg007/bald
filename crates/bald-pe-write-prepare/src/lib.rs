@@ -1,9 +1,9 @@
 //! Input-section planning for the PE image writer.
 
 pub mod data_crcs;
-mod synthetics;
+pub mod synthetics;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -21,7 +21,16 @@ use bald_pe_write_sections::plan_with_security_timed as plan_sections;
 use bald_pe_write_symbols::{imports, symbols};
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
+#[derive(Clone, Copy)]
+pub struct MergedSection {
+    pub target: OutputSectionId,
+    pub offset: u64,
+}
+
 pub struct Prepared<'a> {
+    pub deferred_merges: Vec<(&'a [u8], &'a [u8])>,
+    pub merged: Vec<Option<MergedSection>>,
+    pub original_sizes: Vec<u64>,
     pub warnings: Vec<String>,
     pub runtime_pseudo_reloc: Option<(OutputSectionId, u64, u64)>,
     pub comdats: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
@@ -68,6 +77,22 @@ pub struct Prepared<'a> {
     /// Per output section, the empty tail an incremental link leaves for a
     /// re-placing patch: (offset in the section, length). Empty elsewhere.
     pub reserves: Vec<(u64, u64)>,
+}
+
+impl Prepared<'_> {
+    pub fn original_size(&self, out: OutputSectionId) -> u64 {
+        self.original_sizes
+            .get(out.index())
+            .copied()
+            .unwrap_or(self.outsecs[out.index()].size)
+    }
+    pub fn canonical(&self, out: OutputSectionId) -> OutputSectionId {
+        self.merged
+            .get(out.index())
+            .copied()
+            .flatten()
+            .map_or(out, |merged| merged.target)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -253,6 +278,7 @@ pub fn prepare_timed<'a>(
         placements,
         traditional_import,
         warnings,
+        deferred_merges,
     } = sections;
     let symbols::SymbolPlan {
         directive_aliases,
@@ -293,6 +319,9 @@ pub fn prepare_timed<'a>(
     } = synthetics;
 
     Ok(Prepared {
+        deferred_merges,
+        merged: Vec::new(),
+        original_sizes: Vec::new(),
         warnings,
         runtime_pseudo_reloc: None,
         comdats,
@@ -333,4 +362,34 @@ pub fn prepare_timed<'a>(
         order,
         reserves: Vec::new(),
     })
+}
+
+/// Append a linker-generated table to the read-only data section before layout.
+pub fn reserve_rdata(prepared: &mut Prepared<'_>, size: u64) -> Result<(OutputSectionId, u64)> {
+    let index = if let Some(&index) = prepared.out_index.get(b".rdata".as_slice()) {
+        index
+    } else {
+        let index = OutputSectionId::from_usize_unchecked(prepared.outsecs.len());
+        prepared.outsecs.push(OutSec {
+            name: b".rdata".to_vec(),
+            chars: 0x40000040,
+            align: 4,
+            size: 0,
+            rva: 0,
+            file_off: 0,
+            has_raw: true,
+        });
+        prepared.out_index.insert(b".rdata", index);
+        prepared.order.push(index);
+        index
+    };
+    let section = &mut prepared.outsecs[index.index()];
+    let offset = bald_arithmetic::checked_align_up(section.size, 4)
+        .context("PE read-only table alignment overflows u64")?;
+    section.size = offset
+        .checked_add(size)
+        .context("PE read-only table size overflows u64")?;
+    section.align = section.align.max(4);
+    section.has_raw = true;
+    Ok((index, offset))
 }

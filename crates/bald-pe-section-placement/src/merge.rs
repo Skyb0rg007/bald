@@ -31,26 +31,10 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
                 "invalid /MERGE directive in {}",
                 object.name
             );
-            // These have dedicated generated directory/range layouts; reject
-            // an unsupported merge instead of publishing a stale data directory.
-            for name in [from, to] {
-                ensure!(
-                    !matches!(
-                        name,
-                        b".rsrc"
-                            | b".reloc"
-                            | b".pdata"
-                            | b".idata"
-                            | b".didat"
-                            | b".edata"
-                            | b".tls"
-                            | b".ctors"
-                            | b".dtors"
-                    ),
-                    "merging directory section `{}` is not supported",
-                    String::from_utf8_lossy(name)
-                );
-            }
+            ensure!(
+                !matches!(from, b".rsrc" | b".reloc") && !matches!(to, b".rsrc" | b".reloc"),
+                "/MERGE cannot merge .rsrc or .reloc with any section"
+            );
             if let Some(previous) = rules.insert(from, to) {
                 ensure!(
                     previous == to,
@@ -75,6 +59,13 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
             target = next;
         }
         resolved.push((from, target));
+    }
+    if resolved
+        .iter()
+        .any(|(from, to)| directory(from) || directory(to))
+    {
+        plan.deferred_merges = resolved;
+        return Ok(());
     }
     // Place uninitialized storage last so it cannot separate initialized data.
     resolved.sort_by_key(|(from, _)| *from == b".bss");
@@ -142,4 +133,19 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
         plan.outsecs[source.index()].has_raw = false;
     }
     Ok(())
+}
+
+fn directory(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b".rsrc"
+            | b".reloc"
+            | b".pdata"
+            | b".idata"
+            | b".didat"
+            | b".edata"
+            | b".tls"
+            | b".ctors"
+            | b".dtors"
+    )
 }

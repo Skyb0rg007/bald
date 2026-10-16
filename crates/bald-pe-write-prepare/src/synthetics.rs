@@ -320,7 +320,7 @@ fn add_output_section(
     index
 }
 
-fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
+pub fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
     let order_key = |name: &[u8]| match name {
         b".text" => 0,
         b".rdata" | b".edata" | b".cvinfo" | b".buildid" => 1,

@@ -172,7 +172,7 @@ pub fn reserve(
         let size = u64::try_from(tables[SAFE_SEH].entries.len())?
             .checked_mul(4)
             .context("SafeSEH table size overflows u64")?;
-        let (index, offset) = bald_pe_image_layout::layout::reserve_rdata(prepared, size)?;
+        let (index, offset) = bald_pe_write_prepare::reserve_rdata(prepared, size)?;
         tables[SAFE_SEH].out = Some(index);
         tables[SAFE_SEH].offset = offset;
     }
@@ -194,7 +194,7 @@ pub fn reserve(
             let size = u64::try_from(table.entries.len())?
                 .checked_mul(4)
                 .context("CFG table size overflows u64")?;
-            let (index, offset) = bald_pe_image_layout::layout::reserve_rdata(prepared, size)?;
+            let (index, offset) = bald_pe_write_prepare::reserve_rdata(prepared, size)?;
             table.out = Some(index);
             table.offset = offset;
         }

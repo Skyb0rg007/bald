@@ -19,35 +19,6 @@ pub struct RelocLayout {
     pub image_end: u64,
 }
 
-/// Append a linker-generated table to the read-only data section before layout.
-pub fn reserve_rdata(prepared: &mut Prepared<'_>, size: u64) -> Result<(OutputSectionId, u64)> {
-    let index = if let Some(&index) = prepared.out_index.get(b".rdata".as_slice()) {
-        index
-    } else {
-        let index = OutputSectionId::from_usize_unchecked(prepared.outsecs.len());
-        prepared.outsecs.push(OutSec {
-            name: b".rdata".to_vec(),
-            chars: 0x40000040,
-            align: 4,
-            size: 0,
-            rva: 0,
-            file_off: 0,
-            has_raw: true,
-        });
-        prepared.out_index.insert(b".rdata", index);
-        prepared.order.push(index);
-        index
-    };
-    let section = &mut prepared.outsecs[index.index()];
-    let offset = checked_align_up(section.size, 4)?;
-    section.size = offset
-        .checked_add(size)
-        .context("PE read-only table size overflows u64")?;
-    section.align = section.align.max(4);
-    section.has_raw = true;
-    Ok((index, offset))
-}
-
 fn checked_align_up(value: u64, alignment: u64) -> Result<u64> {
     if alignment == 0 {
         bail!("PE alignment must be nonzero");
@@ -65,7 +36,7 @@ fn checked_pe_size(value: u64, field: &str) -> Result<()> {
 /// `pe_offset`: where the PE header starts, after the DOS program.
 pub fn place_sections(prepared: &mut Prepared<'_>, pe_offset: usize) -> Result<ImageLayout> {
     let nsec_hint = prepared
-        .outsecs
+        .order
         .len()
         .checked_add(1)
         .context("PE section count overflows usize")?;
@@ -110,6 +81,7 @@ pub fn place_sections(prepared: &mut Prepared<'_>, pe_offset: usize) -> Result<I
     checked_pe_size(image_end, "image size")?;
     checked_pe_size(file_offset, "file size")?;
     usize::try_from(file_offset).context("PE file size exceeds usize")?;
+    bald_pe_directory_merge::place_virtual(prepared)?;
     Ok(ImageLayout {
         headers_size,
         next_rva: rva,
@@ -122,6 +94,11 @@ pub fn section_numbers(prepared: &Prepared<'_>) -> Result<Vec<u16>> {
     let mut numbers = vec![0; prepared.outsecs.len()];
     for (index, &out) in prepared.order.iter().enumerate() {
         numbers[out.index()] = u16::try_from(index + 1).context("too many PE output sections")?;
+    }
+    for (id, merged) in prepared.merged.iter().enumerate() {
+        if let Some(merged) = merged {
+            numbers[id] = numbers[merged.target.index()];
+        }
     }
     Ok(numbers)
 }

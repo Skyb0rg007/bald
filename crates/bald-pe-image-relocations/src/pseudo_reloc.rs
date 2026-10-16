@@ -148,7 +148,7 @@ pub fn reserve<'a>(
         .checked_add(1)
         .and_then(|count| count.checked_mul(12))
         .context("runtime pseudo-relocation table is too large")?;
-    let (out, offset) = bald_pe_image_layout::layout::reserve_rdata(prepared, size)?;
+    let (out, offset) = bald_pe_write_prepare::reserve_rdata(prepared, size)?;
     prepared.runtime_pseudo_reloc = Some((out, offset, size));
     Ok(table)
 }
