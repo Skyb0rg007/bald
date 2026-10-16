@@ -1340,7 +1340,10 @@ fn lld_link_options_parse() {
     for (option, error) in [
         ("/nosuchoption", "unknown option /nosuchoption"),
         ("/nosuch:value", "unknown option /nosuch"),
-        ("/vfsoverlay:o.yaml", "option /vfsoverlay is not supported by bald"),
+        (
+            "/vfsoverlay:o.yaml",
+            "option /vfsoverlay is not supported by bald",
+        ),
         ("/threads:0", "/threads: expected a positive integer"),
         ("/swaprun:tape", "/swaprun: invalid argument: tape"),
         ("/end-lib", "stray /end-lib"),
