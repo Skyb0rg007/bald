@@ -750,6 +750,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 tables.imports.len(),
             ],
             dynamic_got: &dynamic_got,
+            indirect_table: tables.indirect,
         }
         .append(&mut output)?;
     }

@@ -137,6 +137,8 @@ pub struct Final<'a, 'b> {
     pub imported: [usize; 6],
     /// The GOT import of each symbol reached through one.
     pub dynamic_got: &'a BTreeMap<Ref, u32>,
+    /// The indirect function table's index, when the output has one.
+    pub indirect_table: Option<u32>,
 }
 impl Final<'_, '_> {
     pub fn append(&self, output: &mut Vec<u8>) -> Result<()> {
@@ -191,7 +193,78 @@ impl Final<'_, '_> {
         // supplies (__stack_pointer, an import); like wasm-ld, list it once.
         let mut undefined_ids = HashMap::new();
         let mut count = 0;
-        for &r in self.symbols {
+        // As in wasm-ld, the global symbols come first, in the order their
+        // names first appear in the inputs, then each input's local ones.
+        let mut first_seen = HashMap::new();
+        let linker = |oi: usize| self.objects[oi].name.starts_with("<linker-");
+        for (oi, object) in
+            (self.objects.iter().enumerate()).filter(|&(oi, _)| self.active[oi] && !linker(oi))
+        {
+            for (si, s) in object
+                .symbols
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| !s.local())
+            {
+                first_seen
+                    .entry(wrap::output_name(self.opts, s.name))
+                    .or_insert((oi, si));
+            }
+        }
+        const TABLE: &str = "__indirect_function_table";
+        let rank = |r: &Ref| {
+            let s = &self.objects[r.0].symbols[r.1];
+            first_seen
+                .get(wrap::output_name(self.opts, s.name))
+                .copied()
+                .unwrap_or(*r)
+        };
+        // As in wasm-ld, the linker's own symbols are listed when an input
+        // refers to them.
+        let mut globals: Vec<Option<Ref>> = (self.symbols.iter())
+            .filter(|r| !self.objects[r.0].symbols[r.1].local())
+            .filter(|r| {
+                !linker(r.0)
+                    || first_seen.contains_key(wrap::output_name(
+                        self.opts,
+                        self.objects[r.0].symbols[r.1].name,
+                    ))
+            })
+            .map(|&r| Some(r))
+            .collect();
+        // The linker's indirect function table, where an input names it, or
+        // after the inputs' symbols.
+        let table = self.indirect_table.filter(|_| {
+            !(self.symbols.iter()).any(|r| {
+                let s = &self.objects[r.0].symbols[r.1];
+                s.kind == 5 && s.name == TABLE
+            })
+        });
+        if table.is_some() {
+            globals.push(None);
+        }
+        let table_rank = first_seen.get(TABLE).copied().unwrap_or((usize::MAX, 0));
+        globals.sort_by_key(|r| r.map_or(table_rank, |r| rank(&r)));
+        let ordered = globals.into_iter().chain(
+            (self.symbols.iter())
+                .filter(|r| self.objects[r.0].symbols[r.1].local())
+                .map(|&r| Some(r)),
+        );
+        for r in ordered {
+            let Some(r) = r else {
+                let index = table.expect("indirect table symbol");
+                count += 1;
+                symtab.push(5);
+                if (index as usize) < self.imported[5] {
+                    uint(&mut symtab, 0x90);
+                    uint(&mut symtab, index);
+                } else {
+                    uint(&mut symtab, 4);
+                    uint(&mut symtab, index);
+                    name(&mut symtab, TABLE);
+                }
+                continue;
+            };
             let s = &self.objects[r.0].symbols[r.1];
             let value = self.values[&r];
             if s.undefined() {
@@ -208,11 +281,19 @@ impl Final<'_, '_> {
                 flags &= !3;
             }
             if matches!(s.kind, 0 | 2 | 4 | 5) {
-                flags |= 0x40; // Names remain explicit if import names differ.
                 if value >= self.imported[s.kind as usize] as u64 {
                     flags &= !0x10;
+                } else if wrap::output_name(self.opts, s.name) != s.name {
+                    flags |= 0x40;
                 }
             }
+            // wasm-ld defines the indirect function table hidden.
+            if s.kind == 5 && s.name == TABLE && flags & 0x10 == 0 {
+                flags = 4;
+            }
+            // As in wasm-ld, an import's name is its symbol's unless the
+            // symbol names it explicitly.
+            let named = flags & 0x10 == 0 || flags & 0x40 != 0;
             let location = if s.kind == 1
                 && !s.undefined()
                 && !s.absolute()
@@ -230,7 +311,9 @@ impl Final<'_, '_> {
             match s.kind {
                 0 | 2 | 4 | 5 => {
                     uint(&mut symtab, value.try_into()?);
-                    name(&mut symtab, wrap::output_name(self.opts, s.name));
+                    if named {
+                        name(&mut symtab, wrap::output_name(self.opts, s.name));
+                    }
                 }
                 1 => {
                     name(&mut symtab, wrap::output_name(self.opts, s.name));

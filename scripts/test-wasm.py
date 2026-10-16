@@ -3190,6 +3190,24 @@ helper:
                     out=self.link(inputs,'--export=distance','--export=follow',linker=linker)
                     self.assertEqual(self.execute(out,'[String(e.distance()),e.follow()]'),['-4',5],(linker,wide))
 
+    def test_emit_relocs_symbol_table_matches_wasm_ld(self):
+        # As in wasm-ld: global symbols in the order their names first
+        # appear, then locals; no explicit names for defined symbols; the
+        # indirect function table (hidden, or an undefined NO_STRIP import);
+        # the linker's own symbols only when an input names them.
+        a = self.obj('relocs_symbols_a', 'typedef int (*fp)(int); static int sq(int x){return x*x;} int inc(int x){return x+1;} '
+                     'fp table[] = {sq, inc}; const char *msg = "hello"; int counter = 3; extern int other(int); '
+                     'extern int ext_import(int) __attribute__((import_module("m"), import_name("ext_field"))); '
+                     'int run(int i){return table[i&1](i) + counter + msg[1] + other(i) + ext_import(i);}')
+        b = self.obj('relocs_symbols_b', 'static int cache[64]; int other(int i){cache[i&63]+=i; return cache[i&63];}')
+        for inputs in [[a, b], [b, a]]:
+            for flags in [[], ['--import-table']]:
+                listings = []
+                for linker in [BINARY, LLD]:
+                    out = self.link(inputs, '--export=run', '--emit-relocs', *flags, linker=linker)
+                    listings.append(run('llvm-readobj', '--symbols', '-r', out).stdout.split('\n', 2)[2])
+                self.assertEqual(listings[0], listings[1], ([i.name for i in inputs], flags))
+
     def test_pic_data_and_imports_match_wasm_ld(self):
         # As in wasm-ld, PIC data words hold the address relative to the
         # module's bases (0 for an imported symbol) before
