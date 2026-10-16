@@ -235,3 +235,175 @@ fn moving_images_refuse_absolute_targets_but_keep_debug_differences() {
         }
     }
 }
+
+#[test]
+fn interleaved_gp_and_tls_deletions_preserve_distinct_pcrel_pairs() {
+    for arch in ["riscv32", "riscv64"] {
+        let Some(dir) = setup(arch) else { continue };
+        assert!(compile(
+            dir.path(),
+            arch,
+            "interleaved",
+            r#"
+.option norvc
+.text
+.globl caller
+caller:
+.option push
+.option norelax
+ la gp,__global_pointer$
+.option pop
+first:
+ auipc a0,%pcrel_hi(foo)
+ lui a2,%tprel_hi(tls)
+ add a2,a2,tp,%tprel_add(tls)
+second:
+ auipc a1,%pcrel_hi(bar)
+ lw a0,%pcrel_lo(first)(a0)
+ lw a1,%pcrel_lo(second)(a1)
+ j check
+ lw a2,%tprel_lo(tls)(a2)
+check:
+ addi a0,a0,-17
+ addi a1,a1,-29
+ or a0,a0,a1
+ snez a0,a0
+ li a7,93
+ ecall
+.section .sdata,"aw"
+.globl foo,bar
+foo: .word 17
+bar: .word 29
+.section .tdata,"awT",@progbits
+.type tls,@tls_object
+tls: .word 42
+"#
+        ));
+        for partial in [false, true] {
+            let object = if partial {
+                let out = link(dir.path(), &["-r"], &["interleaved"]);
+                assert!(out.status.success(), "{out:?}");
+                std::fs::rename(dir.path().join("out.elf"), dir.path().join("partial.o")).unwrap();
+                "partial"
+            } else {
+                "interleaved"
+            };
+            let out = link(dir.path(), &["-static"], &[object]);
+            assert!(out.status.success(), "{arch} partial={partial}: {out:?}");
+            let image = dir.path().join("out.elf");
+            let first = sym_addr(&image, "first");
+            assert_eq!(
+                first,
+                sym_addr(&image, "second"),
+                "high parts must both be deleted"
+            );
+            let code = read_at_va(&image, first, 8);
+            let gp = sym_addr(&image, "__global_pointer$");
+            for (index, symbol) in ["foo", "bar"].into_iter().enumerate() {
+                let instruction =
+                    u32::from_le_bytes(code[index * 4..index * 4 + 4].try_into().unwrap());
+                assert_eq!(instruction & 0x7f, 3, "expected a load");
+                assert_eq!(instruction >> 15 & 31, 3, "expected GP relaxation");
+                let address = gp.wrapping_add_signed(i64::from(instruction as i32 >> 20));
+                assert_eq!(
+                    address,
+                    sym_addr(&image, symbol),
+                    "{arch} partial={partial} {symbol}"
+                );
+            }
+            let emulator = format!("qemu-{arch}-static");
+            if bald_test_support_base::elf_tools::available(&emulator) {
+                let result = Command::new(&emulator).arg(&image).output().unwrap();
+                assert!(result.status.success(), "{result:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn merged_fragment_addends_resolve_pointers_and_instruction_pairs() {
+    for arch in ["riscv32", "riscv64"] {
+        let Some(dir) = setup(arch) else { continue };
+        let field = if arch == "riscv32" { ".word" } else { ".quad" };
+        assert!(compile(
+            dir.path(),
+            arch,
+            "merged",
+            &format!(
+                r#"
+.option norvc
+.option norelax
+.text
+.globl caller
+caller:
+ lui a0,%hi(.rodata.str1.1+20)
+ addi a0,a0,%lo(.rodata.str1.1+20)
+.Lhigh:
+ auipc a1,%pcrel_hi(.rodata.str1.1+20)
+ addi a1,a1,%pcrel_lo(.Lhigh)
+ ret
+.section .rodata.str1.1,"aMS",@progbits,1
+.Lstrings:
+.asciz "duplicate"
+.asciz "duplicate"
+.globl merged_target
+merged_target: .asciz "target"
+.data
+.globl pointer
+pointer: {field} .rodata.str1.1+20
+.globl first_pointer
+first_pointer: {field} .rodata.str1.1
+"#
+            )
+        ));
+        for partial in [false, true] {
+            let object = if partial {
+                let out = link(dir.path(), &["-r"], &["merged"]);
+                assert!(out.status.success(), "{out:?}");
+                std::fs::rename(dir.path().join("out.elf"), dir.path().join("partial.o")).unwrap();
+                "partial"
+            } else {
+                "merged"
+            };
+            let out = link(dir.path(), &["-static"], &[object]);
+            assert!(out.status.success(), "{out:?}");
+            let image = dir.path().join("out.elf");
+            let target = sym_addr(&image, "merged_target");
+            assert_eq!(read_at_va(&image, target, 7), b"target\0");
+            let width = if arch == "riscv32" { 4 } else { 8 };
+            let pointer = read_at_va(&image, sym_addr(&image, "pointer"), width);
+            let mut bytes = [0; 8];
+            bytes[..width].copy_from_slice(&pointer);
+            assert_eq!(
+                u64::from_le_bytes(bytes),
+                target,
+                "{arch} partial={partial}"
+            );
+            let pointer = read_at_va(&image, sym_addr(&image, "first_pointer"), width);
+            bytes[..width].copy_from_slice(&pointer);
+            assert_eq!(
+                read_at_va(&image, u64::from_le_bytes(bytes), 10),
+                b"duplicate\0"
+            );
+            let start = sym_addr(&image, "caller");
+            let code = read_at_va(&image, start, 16);
+            let words: Vec<_> = code
+                .chunks_exact(4)
+                .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+                .collect();
+            let address = |high: u32, low: u32| {
+                i64::from((high & !4095) as i32) + i64::from(low as i32 >> 20)
+            };
+            assert_eq!(
+                address(words[0], words[1]) as u64,
+                target,
+                "{arch} absolute pair"
+            );
+            assert_eq!(
+                (start + 8).wrapping_add_signed(address(words[2], words[3])),
+                target,
+                "{arch} PC-relative pair"
+            );
+        }
+    }
+}

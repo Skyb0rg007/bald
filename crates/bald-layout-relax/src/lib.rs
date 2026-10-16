@@ -210,9 +210,9 @@ impl PcRelPairs {
                     .push(rela.r_offset as u32);
             }
         }
-        // A high at H collides with deleting the high at H - 4. Remove
-        // those labels directly from the existing low index. This preserves
-        // the wrapping offset rule without a second index or a scan of holes.
+        // Preserve the planner's conservative policy for adjacent high parts.
+        // Remove their labels directly without a second index or a scan of holes.
+        // Apply pairs by input offset even when other deletions collapse labels.
         for rela in relas {
             if is_pcrel_hi20(rela.rtype()) {
                 let label = rela.r_offset.wrapping_sub(4);
@@ -736,11 +736,9 @@ impl Section<'_, '_, '_> {
                         && relaxable(relas, i)
                         && gp_reaches(rela.sym(), rela.r_addend) =>
                 {
-                    // The apply keys a pair by the output address of its
-                    // `auipc`; if the next instruction is itself a high part,
-                    // deleting this one would make the two share a key.
-                    // Cheaper to leave this pair alone than to make that case
-                    // representable.
+                    // Keep the established conservative choice for adjacent
+                    // high parts; other deletions need not be adjacent, so
+                    // apply uses original offsets to distinguish all labels.
                     if collect_pcrel_rebases(
                         relas,
                         obj.symbols,

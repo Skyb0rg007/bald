@@ -121,6 +121,15 @@ fn load_literal(dst: &mut [u8], off: usize, v: i64, err: &dyn Fn(&str) -> Error)
     Ok(())
 }
 
+/// A GOT load's low twelve address bits, scaled by its eight-byte access.
+fn load_slot(dst: &mut [u8], off: usize, slot: u64, err: &dyn Fn(&str) -> Error) -> Result<()> {
+    if slot & 7 != 0 {
+        return Err(err("GOT load address is not 8-byte aligned"));
+    }
+    patch_at(dst, off, 10, 12, ((slot & 0xfff) >> 3) as u32);
+    Ok(())
+}
+
 /// A B/BL to an undefined weak symbol that no PLT entry stands in for
 /// becomes a NOP, as in GNU ld (AAELF64 lets the linker treat it as one, or
 /// as a branch to the next instruction, which is what lld writes).
@@ -180,7 +189,11 @@ pub fn apply<const BE: bool>(
     }
     let sa = s + a;
     let pg = |x: i64| x & !0xfff; // page base
-    let slot_or = |missing: &str| got_slot.ok_or_else(|| err(missing));
+    let slot_or = |missing: &str| {
+        got_slot
+            .map(|slot| slot.wrapping_add_signed(a))
+            .ok_or_else(|| err(missing))
+    };
 
     match rtype {
         R_AARCH64_ABS64 => put64::<BE>(&mut dst[off..], sa as u64),
@@ -246,13 +259,13 @@ pub fn apply<const BE: bool>(
             write32(dst, off, patch_adr(read32(dst, off), v));
         }
         // GOT-relative: ADRP to the GOT slot's page, then a 64-bit load at
-        // its 12-bit offset (>>3 for an 8-byte slot). The addend is ignored
-        // (the slot already resolves the symbol).
+        // its 12-bit offset (>>3 for an 8-byte slot). The addend adjusts the
+        // slot address, rather than the symbol stored in that slot.
         // Without a slot the scan relaxed this ADRP+LDR pair: the ADRP
         // addresses the symbol's page and the LDR becomes an ADD of its
         // low 12 bits (see bald-aarch64-got-relax).
         R_AARCH64_ADR_GOT_PAGE => {
-            let target = got_slot.map_or(sa, |slot| slot as i64);
+            let target = got_slot.map_or(sa, |slot| slot.wrapping_add_signed(a) as i64);
             let v = (pg(target) - pg(p)) >> 12;
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("GOT page out of ±4GB range"));
@@ -260,11 +273,12 @@ pub fn apply<const BE: bool>(
             write32(dst, off, patch_adr(read32(dst, off), v));
         }
         R_AARCH64_LD64_GOT_LO12_NC => {
-            let insn = match got_slot {
-                Some(slot) => patch(read32(dst, off), 10, 12, ((slot & 0xfff) >> 3) as u32),
-                None => bald_aarch64_got_relax::add_replacing(read32(dst, off), sa as u64),
-            };
-            write32(dst, off, insn);
+            if let Some(slot) = got_slot {
+                load_slot(dst, off, slot.wrapping_add_signed(a), err)?;
+            } else {
+                let insn = bald_aarch64_got_relax::add_replacing(read32(dst, off), sa as u64);
+                write32(dst, off, insn);
+            }
         }
         // TLS initial-exec: the GOT slot holds the symbol's TP-relative
         // offset (link-time constant here, or TLS_TPREL64 loader-filled when
@@ -279,8 +293,7 @@ pub fn apply<const BE: bool>(
             write32(dst, off, patch_adr(read32(dst, off), v));
         }
         R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
-            let slot = slot_or("has no GOT slot")?;
-            patch_at(dst, off, 10, 12, ((slot & 0xfff) >> 3) as u32);
+            load_slot(dst, off, slot_or("has no GOT slot")?, err)?;
         }
         // The same slot by a literal load (`-mcmodel=tiny`), or as an offset
         // from the GOT base by MOVZ/MOVK (large model). GNU ld relaxes
@@ -359,7 +372,7 @@ pub fn apply<const BE: bool>(
         R_AARCH64_TLSDESC_ADR_PAGE21 => {
             if let Some(slot) = got_slot {
                 // Kept descriptor or IE relax: adrp x0 to the slot's page.
-                let v = (pg(slot as i64) - pg(p)) >> 12;
+                let v = (pg(slot.wrapping_add_signed(a) as i64) - pg(p)) >> 12;
                 if !(-(1 << 20)..(1 << 20)).contains(&v) {
                     return Err(err("TLSDESC page out of ±4GB range"));
                 }
@@ -378,10 +391,14 @@ pub fn apply<const BE: bool>(
             match (shared, got_slot) {
                 // Kept descriptor: ldr x1, [x0, #desc_lo12] (preserve regs).
                 (true, Some(slot)) => {
-                    patch_at(dst, off, 10, 12, ((slot & 0xfff) >> 3) as u32);
+                    load_slot(dst, off, slot.wrapping_add_signed(a), err)?;
                 }
                 // IE relax: ldr x0, [x0, #gottprel_lo12].
                 (false, Some(slot)) => {
+                    let slot = slot.wrapping_add_signed(a);
+                    if slot & 7 != 0 {
+                        return Err(err("GOT load address is not 8-byte aligned"));
+                    }
                     write32(dst, off, 0xf940_0000 | (((slot & 0xfff) >> 3) as u32) << 10);
                 }
                 // LE relax: movk x0, #tprel & 0xffff.

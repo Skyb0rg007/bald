@@ -142,10 +142,18 @@ fn apply_section<'link>(
     // RISC-V processes a section as a unit (its PC-relative low parts must
     // look up the paired high part), so it takes an entirely separate path.
     if layout.arch.is_riscv() {
+        let merge_layout = merge_layout(layout);
+        let state = std::cell::OnceCell::new();
+        let merged = |sym, addend| {
+            state
+                .get_or_init(|| std::cell::RefCell::new(MergeState::new()))
+                .borrow_mut()
+                .resolve::<false>(job, obj, &merge_layout, sym, addend)
+        };
         if layout.arch.big_endian() {
-            return riscv64::apply_section::<true>(job, dst, obj, resolution, layout, src);
+            return riscv64::apply_section::<true>(job, dst, obj, resolution, layout, src, merged);
         }
-        return riscv64::apply_section::<false>(job, dst, obj, resolution, layout, src);
+        return riscv64::apply_section::<false>(job, dst, obj, resolution, layout, src, merged);
     }
     // ppc64 applies a section as a unit too: a relaxed TLS call carries a
     // marker and a call relocation of which only the marker may act.

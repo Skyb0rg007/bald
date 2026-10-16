@@ -198,3 +198,113 @@ fn scaled_load_store_fields_check_alignment_after_adding_the_addend() {
         }
     }
 }
+
+#[test]
+fn got_and_tls_slot_addends_match_reference_in_final_and_partial_links() {
+    use bald_test_support_lld::{Flavor, reference_lld};
+
+    for target in ["aarch64", "aarch64_be"] {
+        let Some(t) = Fixture::new(target) else {
+            continue;
+        };
+        let script = t.path("got.lds");
+        std::fs::write(
+            &script,
+            "SECTIONS { . = 0x10000; .text : { *(.text) } . = 0x20000; \
+             .got : { got_begin = .; *(.got) } . = 0x30000; \
+             .tdata : { *(.tdata) } .data : { *(.data) } }",
+        )
+        .unwrap();
+        for (relocation, instruction, tls, kind) in [
+            ("ADR_GOT_PAGE", "adrp x3,0", false, 0),
+            ("LD64_GOT_LO12_NC", "ldr x3,[x3]", false, 1),
+            ("GOT_LD_PREL19", "ldr x3,0", false, 2),
+            ("LD64_GOTPAGE_LO15", "ldr x3,[x3]", false, 1),
+            ("TLSIE_ADR_GOTTPREL_PAGE21", "adrp x3,0", true, 0),
+            ("TLSIE_LD64_GOTTPREL_LO12_NC", "ldr x3,[x3]", true, 1),
+            ("TLSDESC_ADR_PAGE21", "adrp x3,0", true, 0),
+            ("TLSDESC_LD64_LO12", "ldr x3,[x3]", true, 1),
+            ("TLSDESC_ADD_LO12", "add x3,x3,0", true, 3),
+        ] {
+            for addend in [-8i64, 0, 1, 8, 4096] {
+                if relocation == "LD64_GOTPAGE_LO15" && addend < 0 {
+                    continue; // This form cannot address below the GOT's page.
+                }
+                let symbol = if tls { "tls" } else { "value" };
+                // Allocate the descriptor even when testing a later instruction.
+                let prefix = if relocation.starts_with("TLSDESC") {
+                    ".reloc .,R_AARCH64_TLSDESC_ADR_PAGE21,tls\nadrp x0,0\n"
+                } else {
+                    ""
+                };
+                let object = t.object("got-input", &format!(
+                    ".text\n{prefix}.globl _start\n_start:\n\
+                     .reloc .,R_AARCH64_{relocation},{symbol}+({addend})\n{instruction}\n\
+                     .data\n.globl value\nvalue: .quad 42\n\
+                     .section .tdata,\"awT\",@progbits\n.globl tls\n.type tls,@tls_object\ntls: .quad 7\n"));
+                for partial in [false, true] {
+                    let input = if partial {
+                        let out = t.link("got-partial.o", &[&object], &["-r"]);
+                        assert!(out.status.success(), "{out:?}");
+                        t.path("got-partial.o")
+                    } else {
+                        object.clone()
+                    };
+                    let flags = ["-shared", "--no-relax", "-T", script.to_str().unwrap()];
+                    let out = t.link("got-bald", &[&input], &flags);
+                    let reference = reference_lld(Flavor::LdLld)
+                        .args(flags)
+                        .arg(&input)
+                        .arg("-o")
+                        .arg(t.path("got-lld"))
+                        .output()
+                        .unwrap();
+                    let valid = match kind {
+                        1 => addend & 7 == 0,
+                        2 => addend & 3 == 0,
+                        _ => true,
+                    };
+                    for result in [&out, &reference] {
+                        assert_eq!(
+                            result.status.success(),
+                            valid,
+                            "{relocation} {addend}: {result:?}"
+                        );
+                    }
+                    if !valid {
+                        continue;
+                    }
+                    for name in ["got-bald", "got-lld"] {
+                        let image = t.path(name);
+                        let place = sym_addr(&image, "_start");
+                        let slot = sym_addr(&image, "got_begin").wrapping_add_signed(addend);
+                        let word =
+                            u32::from_le_bytes(read_at_va(&image, place, 4).try_into().unwrap());
+                        let actual = match kind {
+                            0 => {
+                                let imm = ((word >> 29) & 3) | ((word >> 5) & 0x7ffff) << 2;
+                                let pages = (imm as i32) << 11 >> 11;
+                                (place & !4095).wrapping_add_signed(i64::from(pages) << 12)
+                            }
+                            1 => (word >> 10 & 4095) as u64 * 8,
+                            2 => place.wrapping_add_signed(i64::from((word as i32) << 8 >> 13) * 4),
+                            _ => (word >> 10 & 4095) as u64,
+                        };
+                        let expected = match kind {
+                            0 => slot & !4095,
+                            1 if relocation == "LD64_GOTPAGE_LO15" => {
+                                slot - (sym_addr(&image, "got_begin") & !4095)
+                            }
+                            1 | 3 => slot & 4095,
+                            _ => slot,
+                        };
+                        assert_eq!(
+                            actual, expected,
+                            "{target} {name} {relocation} {addend} partial={partial}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
