@@ -10,10 +10,46 @@ pub fn link<'a>(
     active: &[bool],
     defs: &bald_wasm_definitions::definitions::Definitions<'a>,
     roots: &[String],
-) -> Result<Vec<u8>> {
+) -> Result<bald_wasm_output::output::Linked> {
     check_position_independence(opts, objects, active, defs)?;
     let plan = bald_wasm_partial_plan::plan(opts, objects, active, defs)?;
-    bald_wasm_partial_emit::emit(opts, objects, active, roots, plan)
+    let placed = if opts.record_patch {
+        use bald_wasm_incr_snapshot::record::{Spot, place};
+        let (_, addresses, _) = plan.data_layout.addresses(objects)?;
+        let positions: std::collections::HashMap<_, _> = plan
+            .functions
+            .iter()
+            .enumerate()
+            .map(|(i, &key)| (key, i as u32))
+            .collect();
+        Some(
+            objects
+                .iter()
+                .enumerate()
+                .filter(|&(oi, _)| active[oi])
+                .map(|(oi, object)| {
+                    place(
+                        object,
+                        false,
+                        |ci| positions.get(&(oi, ci)).copied(),
+                        |di| {
+                            addresses
+                                .get(&(oi, di))
+                                .copied()
+                                .map_or(Spot::Fixed, Spot::Address)
+                        },
+                    )
+                })
+                .collect(),
+        )
+    } else {
+        None
+    };
+    let mut linked = bald_wasm_output::output::Linked::new(bald_wasm_partial_emit::emit(
+        opts, objects, active, roots, plan,
+    )?);
+    linked.placed = placed;
+    Ok(linked)
 }
 
 /// As in wasm-ld, `-r --shared` admits no absolute table index or memory

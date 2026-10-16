@@ -105,6 +105,7 @@ class Scenario:
     ballast_mib: int = 0
     pointer: bool = False
     pointer_addend: int = 0
+    tail: bool = False
 
 
 SCENARIOS = [
@@ -115,6 +116,9 @@ SCENARIOS = [
     Scenario("moved-function-address", (("steps", 80), ("steps", 160)), pure=True, pointer=True, option="classic"),
     Scenario("moved-function-address-positive", (("steps", 80), ("steps", 160)), pure=True, pointer=True, pointer_addend=65536, option="classic"),
     Scenario("moved-function-address-negative", (("steps", 80), ("steps", 160)), pure=True, pointer=True, pointer_addend=-65536, option="classic"),
+    Scenario("tail-function-address", (("steps", 80), ("steps", 160)), pure=True, pointer=True, option="classic", tail=True),
+    Scenario("tail-address-positive", (("steps", 80), ("steps", 160)), pure=True, pointer=True, pointer_addend=65536, option="classic", tail=True),
+    Scenario("tail-address-negative", (("steps", 80), ("steps", 160)), pure=True, pointer=True, pointer_addend=-65536, option="classic", tail=True),
     Scenario("slot-overflow", (("steps", 80), ("steps", 160))),
     Scenario("added-function", (("helper", True),)),
     Scenario("added-call", (("call", True),)),
@@ -238,7 +242,7 @@ def classification(verdict, reasons, scenario):
     if verdict != "full":
         return "supported"
     text = " ".join(reasons)
-    if "more than a patch pays for" in text:
+    if "performance policy:" in text or "more than a patch pays for" in text:
         return "performance-policy"
     if any(s in text for s in ("no compatible cache", "existing output changed", "command line changed",
                                 "input manifest", "no incremental state", "no patch snapshot")):
@@ -282,6 +286,8 @@ class Case:
         self.units = [f"unit{i}" for i in range(scenario.changed_files - 1)]
         self.inputs.extend(directory / f"{name}.o" for name in self.units)
         self.set_state(BASE)
+        if scenario.tail:
+            self.inputs = self.inputs[1:] + self.inputs[:1]
 
     def execute(self, command, env=None):
         with self.commands.open("a") as f:
@@ -393,6 +399,11 @@ class Case:
         # Re-placing Mach-O/PE patches intentionally have a different layout.
         if self.target.kind in ("elf", "wasm") and not identical:
             raise RuntimeError("relink differs from scratch bytes")
+        if self.scenario.option == "map":
+            actual_map = Path(f"{self.output}.map").read_text()
+            expected_map = Path(f"{scratch}.map").read_text().replace(str(scratch), str(self.output))
+            if actual_map != expected_map:
+                raise RuntimeError("relink map differs from scratch map")
         actual, expected = self.behavior(self.output), self.behavior(scratch)
         if actual != expected:
             raise RuntimeError(f"relink behavior {actual} != scratch {expected}")
@@ -408,7 +419,14 @@ class Case:
         cold, _ = self.link("cold")
         if cold != "full":
             raise RuntimeError("cold control unexpectedly reused output")
+        original_map = None
+        if self.scenario.option == "map":
+            path = Path(f"{self.output}.map")
+            original_map = path.read_bytes()
+            path.unlink()
         verdict, reasons = self.link("unchanged")
+        if original_map is not None and Path(f"{self.output}.map").read_bytes() != original_map:
+            raise RuntimeError("unchanged relink did not restore the map")
         rows.append(self.row("unchanged", verdict, reasons))
         states = []
         for key, value in self.scenario.edits:
@@ -433,6 +451,8 @@ class Case:
 
 
 def applicable(target, scenario):
+    if scenario.tail and target.kind != "macho":
+        return False
     if scenario.pointer_addend and target.name != "macho-x64":
         return False
     if scenario.pointer and target.kind != "macho":

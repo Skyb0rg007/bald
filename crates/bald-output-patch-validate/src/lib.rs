@@ -3,26 +3,22 @@ use std::ops::Range;
 use anyhow::{Context, Result};
 use bald_elf_abi::{Ehdr, Shdr};
 use bald_elf_types::{
-    Arch, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHF_EXECINSTR, SHN_XINDEX, SHT_NOBITS,
-    SHT_PROGBITS,
+    Arch, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EV_CURRENT, SHF_EXECINSTR,
+    SHN_XINDEX, SHT_NOBITS, SHT_PROGBITS,
 };
-use bald_layout_placement::EHDR_SIZE;
 
 /// The executable file ranges of an already-written output, and the machine
 /// it is for: what a patch needs to fill slack the way the writer did.
 pub fn patched_exec_ranges(map: &[u8]) -> Result<(Arch, Vec<(usize, usize)>)> {
     let (ehdr, table) = section_table(map)?;
-    let arch = Arch::from_machine(ehdr.e_machine)
-        .ok_or_else(|| bald_error::unsupported("patched output has an unsupported ELF machine"))?;
-    if arch.is_32bit() {
-        return Err(bald_error::unsupported(
-            "32-bit incremental output patching is unsupported",
-        ));
-    }
-    let entry_size = std::mem::size_of::<Shdr>();
+    let arch = Arch::from_ident(
+        ehdr.e_machine,
+        ehdr.e_ident[4] == ELFCLASS32,
+        ehdr.e_ident[5] == ELFDATA2MSB,
+    )
+    .ok_or_else(|| bald_error::unsupported("patched output has an unsupported ELF machine"))?;
     let mut ranges = Vec::new();
-    for bytes in table.chunks_exact(entry_size) {
-        let section: Shdr = bytemuck::pod_read_unaligned(bytes);
+    for section in table {
         if section.sh_flags & SHF_EXECINSTR == 0 || section.sh_type == SHT_NOBITS {
             continue;
         }
@@ -46,13 +42,7 @@ pub fn patched_exec_ranges(map: &[u8]) -> Result<(Arch, Vec<(usize, usize)>)> {
 /// whatever the layout put there.
 fn slotted_ranges(map: &[u8]) -> Result<Vec<Range<usize>>> {
     let (ehdr, table) = section_table(map)?;
-    let entry_size = std::mem::size_of::<Shdr>();
-    let header = |index: usize| -> Option<Shdr> {
-        let bytes = table
-            .get(index.checked_mul(entry_size)?..)?
-            .get(..entry_size)?;
-        Some(bytemuck::pod_read_unaligned(bytes))
-    };
+    let header = |index: usize| table.get(index).copied();
     let shstrndx = match ehdr.e_shstrndx {
         SHN_XINDEX => header(0).map_or(0, |first| first.sh_link as usize),
         index => usize::from(index),
@@ -65,8 +55,7 @@ fn slotted_ranges(map: &[u8]) -> Result<Vec<Range<usize>>> {
         })
         .context("patched output has no section-name table")?;
     let mut ranges = Vec::new();
-    for bytes in table.chunks_exact(entry_size) {
-        let section: Shdr = bytemuck::pod_read_unaligned(bytes);
+    for section in table {
         let name = names.get(section.sh_name as usize..).unwrap_or_default();
         if section.sh_flags & SHF_EXECINSTR != 0
             && section.sh_type == SHT_PROGBITS
@@ -97,51 +86,78 @@ fn check_slot(slotted: &[Range<usize>], slot: &Range<usize>) -> Result<()> {
 }
 
 /// An already-written output's ELF header and section-header table.
-fn section_table(map: &[u8]) -> Result<(Ehdr, &[u8])> {
-    let header_bytes = map
-        .get(..usize::try_from(EHDR_SIZE).expect("ELF header size fits usize"))
+fn section_table(map: &[u8]) -> Result<(Ehdr, Vec<Shdr>)> {
+    let ident = map
+        .get(..16)
         .context("patched output has a truncated ELF header")?;
-    let ehdr: Ehdr = bytemuck::try_pod_read_unaligned(header_bytes)
-        .map_err(|_| anyhow::anyhow!("patched output has an invalid ELF header"))?;
-    if ehdr.e_ident[..4] != ELF_MAGIC
-        || ehdr.e_ident[4] != ELFCLASS64
-        || ehdr.e_ident[5] != ELFDATA2LSB
-        || ehdr.e_ident[6] != EV_CURRENT
-    {
-        anyhow::bail!("patched output is not a supported 64-bit ELF file");
-    }
-    let entry_size = std::mem::size_of::<Shdr>();
-    if ehdr.e_shoff == 0 || usize::from(ehdr.e_shentsize) != entry_size {
-        anyhow::bail!("patched output has no valid section-header table");
-    }
-    let start = usize::try_from(ehdr.e_shoff)
-        .context("patched output section-header offset does not fit in memory")?;
-    let section_count = if ehdr.e_shnum == 0 {
-        let first_end = start
-            .checked_add(entry_size)
-            .context("patched output section-header range overflows")?;
-        let first = map
-            .get(start..first_end)
-            .context("patched output has a truncated section-header table")?;
-        let section: Shdr = bytemuck::pod_read_unaligned(first);
-        usize::try_from(section.sh_size)
-            .context("patched output section-header count does not fit in memory")?
-    } else {
-        usize::from(ehdr.e_shnum)
+    anyhow::ensure!(
+        ident[..4] == ELF_MAGIC && ident[6] == EV_CURRENT,
+        "patched output has an invalid ELF header"
+    );
+    let wide = match ident[4] {
+        ELFCLASS64 => true,
+        ELFCLASS32 => false,
+        _ => anyhow::bail!("invalid ELF class"),
     };
-    if section_count == 0 {
-        anyhow::bail!("patched output has no section headers");
-    }
-    let table_size = section_count
-        .checked_mul(entry_size)
-        .context("patched output section-header table is too large")?;
-    let end = start
-        .checked_add(table_size)
-        .context("patched output section-header table overflows")?;
-    let table = map
-        .get(start..end)
-        .context("patched output has a truncated section-header table")?;
-    Ok((ehdr, table))
+    let be = match ident[5] {
+        ELFDATA2LSB => false,
+        ELFDATA2MSB => true,
+        _ => anyhow::bail!("invalid ELF encoding"),
+    };
+    let value = |at: usize, width: usize| -> Result<u64> {
+        let bytes = map
+            .get(at..at.checked_add(width).context("ELF field overflow")?)
+            .context("truncated ELF field")?;
+        Ok(if be {
+            bytes.iter().fold(0, |v, b| (v << 8) | u64::from(*b))
+        } else {
+            bytes.iter().rev().fold(0, |v, b| (v << 8) | u64::from(*b))
+        })
+    };
+    let word = if wide { 8 } else { 4 };
+    let shoff = usize::try_from(value(if wide { 40 } else { 32 }, word)?)?;
+    let entsize = value(if wide { 58 } else { 46 }, 2)? as usize;
+    let count = value(if wide { 60 } else { 48 }, 2)? as usize;
+    let shstr = value(if wide { 62 } else { 50 }, 2)? as u16;
+    anyhow::ensure!(
+        shoff != 0 && entsize == if wide { 64 } else { 40 },
+        "invalid section header table"
+    );
+    let section = |i: usize| -> Result<Shdr> {
+        let at = shoff
+            .checked_add(i.checked_mul(entsize).context("section table overflow")?)
+            .context("section table overflow")?;
+        let _header = map
+            .get(at..at.checked_add(entsize).context("section header overflow")?)
+            .context("truncated section header")?;
+        let field = |offset, size| value(at + offset, size);
+        Ok(Shdr {
+            sh_name: field(0, 4)? as u32,
+            sh_type: field(4, 4)? as u32,
+            sh_flags: field(8, word)?,
+            sh_addr: field(if wide { 16 } else { 12 }, word)?,
+            sh_offset: field(if wide { 24 } else { 16 }, word)?,
+            sh_size: field(if wide { 32 } else { 20 }, word)?,
+            sh_link: field(if wide { 40 } else { 24 }, 4)? as u32,
+            sh_info: field(if wide { 44 } else { 28 }, 4)? as u32,
+            sh_addralign: field(if wide { 48 } else { 32 }, word)?,
+            sh_entsize: field(if wide { 56 } else { 36 }, word)?,
+        })
+    };
+    let count = if count == 0 {
+        usize::try_from(section(0)?.sh_size)?
+    } else {
+        count
+    };
+    anyhow::ensure!(
+        count > 0 && count <= map.len().saturating_sub(shoff) / entsize,
+        "invalid ELF section count"
+    );
+    let mut header: Ehdr = bytemuck::Zeroable::zeroed();
+    header.e_ident.copy_from_slice(ident);
+    header.e_machine = value(18, 2)? as u16;
+    header.e_shstrndx = shstr;
+    Ok((header, (0..count).map(section).collect::<Result<_>>()?))
 }
 
 /// Native output bounds proven against the mapped file used for patching.
@@ -654,4 +670,70 @@ fn compile_transplant(
         },
         bytes: value.to_le_bytes(),
     })
+}
+
+#[cfg(test)]
+mod section_table_tests {
+    use super::patched_exec_ranges;
+    use bald_elf_types::Arch;
+
+    fn fixture(wide: bool, be: bool, machine: u16) -> Vec<u8> {
+        let mut bytes = vec![0; 0x210];
+        bytes[..7].copy_from_slice(&[
+            0x7f,
+            b'E',
+            b'L',
+            b'F',
+            if wide { 2 } else { 1 },
+            if be { 2 } else { 1 },
+            1,
+        ]);
+        let mut put = |at: usize, width: usize, value: u64| {
+            let value = if be {
+                value.to_be_bytes()
+            } else {
+                value.to_le_bytes()
+            };
+            bytes[at..at + width].copy_from_slice(if be {
+                &value[8 - width..]
+            } else {
+                &value[..width]
+            });
+        };
+        put(18, 2, u64::from(machine));
+        let (shoff, word, stride) = if wide { (64, 8, 64) } else { (52, 4, 40) };
+        put(if wide { 40 } else { 32 }, word, shoff as u64);
+        put(if wide { 58 } else { 46 }, 2, stride as u64);
+        put(if wide { 60 } else { 48 }, 2, 2);
+        let section = shoff + stride;
+        put(section + 4, 4, 1);
+        put(section + 8, word, 4);
+        put(section + if wide { 24 } else { 16 }, word, 0x200);
+        put(section + if wide { 32 } else { 20 }, word, 16);
+        bytes
+    }
+
+    #[test]
+    fn ranges_use_original_file_offsets_for_each_width_and_byte_order() {
+        for (wide, be, machine, arch) in [
+            (false, false, 3, Arch::X86),
+            (true, false, 62, Arch::X86_64),
+            (true, true, 183, Arch::Aarch64Be),
+            (true, false, 21, Arch::Ppc64),
+        ] {
+            let bytes = fixture(wide, be, machine);
+            let (actual, ranges) = patched_exec_ranges(&bytes).unwrap();
+            assert_eq!(actual, arch);
+            assert_eq!(ranges, [(0x200, 0x210)]);
+            for len in 0..bytes.len() {
+                assert!(
+                    patched_exec_ranges(&bytes[..len]).is_err(),
+                    "truncation {len}"
+                );
+            }
+            let mut invalid = bytes;
+            invalid[if wide { 60 } else { 48 }..if wide { 62 } else { 50 }].fill(0xff);
+            assert!(patched_exec_ranges(&invalid).is_err());
+        }
+    }
 }

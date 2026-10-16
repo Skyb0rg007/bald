@@ -59,6 +59,8 @@ impl PatchBlobHeader {
             1 => Arch::X86_64,
             2 => Arch::Aarch64,
             3 => Arch::Riscv64,
+            4 => Arch::X86,
+            5 => Arch::Ppc64,
             _ => return None,
         };
         let symtab_idx = match cursor.read_u16_le()? {
@@ -121,7 +123,9 @@ impl PatchBlobHeader {
             Arch::X86_64 => 1,
             Arch::Aarch64 => 2,
             Arch::Riscv64 => 3,
-            _ => unreachable!("only x86-64, aarch64 and riscv64 fingerprints are written"),
+            Arch::X86 => 4,
+            Arch::Ppc64 => 5,
+            _ => unreachable!("only supported ELF fingerprints are written"),
         };
         bytes[offset] = self.has_dynsym as u8 | arch_tag << 1;
         offset += 1;
@@ -230,8 +234,10 @@ impl<'a> PatchBlobPlan<'a> {
         // 32-bit ARM depends on that: its erratum stubs (the Cortex-A8 fix
         // is on by default for ARMv7-A) and CMSE veneers follow the code,
         // which a patch would rewrite without them.
-        if !matches!(fp.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64)
-            || u32::try_from(deletions.len()).is_err()
+        if !matches!(
+            fp.arch,
+            Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::X86 | Arch::Ppc64
+        ) || u32::try_from(deletions.len()).is_err()
             || jobs.iter().any(|job| u32::try_from(job.size).is_err())
             || fp
                 .symtab_idx

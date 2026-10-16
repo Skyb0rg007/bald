@@ -568,22 +568,27 @@ fn comdat_and_relocation_edits_patch_or_fall_back_like_scratch_links() {
 }
 
 #[test]
-fn map_file_relink_names_the_null_veto() {
+fn map_file_relinks_restore_the_proven_map() {
     if !x86_64_host() {
         return;
     }
     let mut t = TestDir::new();
     t.compile("a.s", FAST_A_ASM, &[]);
     t.compile("start.s", FAST_START_ASM, &[]);
-    let map = t.path("out.map");
-    let map = format!("-Map={}", map.display());
+    let map_path = t.path("out.map");
+    let map = format!("-Map={}", map_path.display());
     let args = ["--no-fork", "--stats", map.as_str()];
     let (_, out) = t.link(&args);
     assert_verdict(&out, "full");
+    let expected = std::fs::read(&map_path).unwrap();
+    std::fs::remove_file(&map_path).unwrap();
     let (_, out) = t.link(&args);
-    assert_verdict(&out, "full");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("wrote side outputs"), "{err}");
+    assert_verdict(&out, "null");
+    assert_eq!(std::fs::read(&map_path).unwrap(), expected);
+    std::fs::write(&map_path, b"untrusted report").unwrap();
+    let (_, out) = t.link(&args);
+    assert_verdict(&out, "null");
+    assert_eq!(std::fs::read(&map_path).unwrap(), expected);
 }
 
 /// Rewrite every SHT_RELA table of the object at `path` as SHT_CREL, the

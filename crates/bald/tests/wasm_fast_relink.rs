@@ -166,7 +166,7 @@ fn unchanged_relinks_leave_the_output_alone() {
 }
 
 #[test]
-fn edited_outputs_and_side_reports_relink_in_full() {
+fn edited_outputs_relink_and_deleted_maps_are_restored() {
     if skip() {
         return;
     }
@@ -175,13 +175,22 @@ fn edited_outputs_and_side_reports_relink_in_full() {
     // Someone else wrote the output.
     std::fs::write(t.path("out.wasm"), b"\0asm\x01\0\0\0").unwrap();
     relink(&t, &[], "full");
-    // A map file is a side output a null link would not write.
+    // A sealed map is restored even when the build system deleted it.
     let map = t.path("map.txt");
     let map = map.to_str().unwrap();
     relink(&t, &[&format!("--Map={map}")], "full");
+    let expected = std::fs::read(map).unwrap();
     std::fs::remove_file(map).unwrap();
+    relink(&t, &[&format!("--Map={map}")], "null");
+    assert_eq!(std::fs::read(map).unwrap(), expected);
+    std::fs::write(map, b"edited by someone else").unwrap();
+    relink(&t, &[&format!("--Map={map}")], "null");
+    assert_eq!(std::fs::read(map).unwrap(), expected);
+    // A corrupted retained record cannot vouch for the map.
+    let artifact = t.path("out.wasm.cache.relink-map");
+    std::fs::write(&artifact, b"invalid map proof").unwrap();
     relink(&t, &[&format!("--Map={map}")], "full");
-    assert!(Path::new(map).exists());
+    relink(&t, &[&format!("--Map={map}")], "null");
 }
 
 #[test]
@@ -419,8 +428,8 @@ fn grow(t: &Relink, steps: &str) {
     t.compile("value.c", &source, &["-O1"]);
 }
 
-/// Under `--incremental` each body sits in a slot with room to grow, so
-/// edits that change its size patch in place until it outgrows the slot.
+/// Under `--incremental` bodies retain their function indices across both
+/// in-slot edits and CODE reflow into a larger canonical slot.
 #[test]
 fn incremental_bodies_grow_and_shrink_in_place() {
     if skip() {
@@ -437,9 +446,9 @@ fn incremental_bodies_grow_and_shrink_in_place() {
     assert_eq!(run(&t.path("out.wasm")).as_deref().unwrap_or("55"), "55");
     grow(&t, "");
     relink(&t, &[], "patch");
-    // Far past the slot: the body would need a larger one.
+    // A new canonical slot reframes CODE and moves following data safely.
     grow(&t, &"a = a * 3 + x;".repeat(12));
-    relink(&t, &[], "full");
+    relink(&t, &[], "patch");
     relink(&t, &[], "null");
     // Without --incremental, the same growth relinks in full.
     let mut t = Relink::new(&[]);
@@ -675,4 +684,51 @@ fn coarse_times_prove_the_output_by_the_digest_it_was_written_with() {
     relink(&t, &[], "null");
     flip_last_byte();
     relink(&t, &[], "full");
+}
+
+#[test]
+fn resized_bodies_refresh_build_ids_and_following_data_offsets() {
+    if skip() {
+        return;
+    }
+    for id in ["--build-id=fast", "--build-id=sha1"] {
+        let mut t = Relink::new(&["--incremental", id]);
+        t.add("value.c", &GROW_C.replace("GROW", ""), &["-O1"]);
+        t.add("main.c", MAIN_C, &["-O1"]);
+        t.add("data.c", "volatile int table[3] = {1, 2, 3};", &["-O1"]);
+        relink(&t, &[], "full");
+        for count in [12, 40, 1, 0, 20, 0] {
+            grow(&t, &"a = a * 3 + x;".repeat(count));
+            let helper = format!(
+                "int a = x * 2; {} return a;",
+                "a = a * 3 + x;".repeat(count / 2)
+            );
+            t.compile(
+                "main.c",
+                &MAIN_C.replace("return x * 2;", &helper),
+                &["-O1"],
+            );
+            t.compile(
+                "data.c",
+                &format!("volatile int table[3] = {{{}, 2, 3}};", count + 1),
+                &["-O1"],
+            );
+            relink(&t, &[], "patch");
+            relink(&t, &[], "null");
+        }
+    }
+}
+
+#[test]
+fn relocatable_wasm_relinks_keep_relocation_records_valid() {
+    if skip() {
+        return;
+    }
+    let t = two_objects(&["-r"]);
+    relink(&t, &[], "full");
+    for value in [43, 44, 42] {
+        t.compile("value.c", VALUE_C, &["-O1", &format!("-DVALUE={value}")]);
+        relink(&t, &[], "patch");
+        relink(&t, &[], "null");
+    }
 }

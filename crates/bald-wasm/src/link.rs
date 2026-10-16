@@ -51,6 +51,7 @@ pub fn link(
     if crate::relink::try_fast(opts, &context, cache.commit(), &mut timer) {
         return Ok(());
     }
+    bald_relink_artifact::forget(&context);
     let mut files = Vec::new();
     let result = crate::relink::note_side_inputs(&context, opts)
         .and_then(|()| {
@@ -70,9 +71,21 @@ pub fn link(
         });
     let result = result.map(|placed| {
         timer.phase("wasm-write");
+        let map_manifest = opts
+            .map
+            .as_ref()
+            .and_then(|_| bald_relink_artifact::input_manifest(cache.commit().read()));
         crate::relink::finish(&context, cache.commit(), diagnostics.warnings() > 0);
         timer.phase("wasm-cache");
         crate::relink::record(opts, cache.commit(), &files, placed);
+        if let Some(((cache, map), manifest)) = cache
+            .commit()
+            .cache_path()
+            .zip(opts.map.as_ref())
+            .zip(map_manifest)
+        {
+            bald_relink_artifact::save(cache, &opts.output, map, manifest);
+        }
         timer.phase("wasm-snapshot");
     });
     timer.phase("wasm-finish");
@@ -242,7 +255,7 @@ fn link_impl<'a>(
         timer.phase("wasm-partial-prepare");
         let result = partial::link(opts, &objects, &active, &defs, &roots);
         timer.phase("wasm-partial-link");
-        return result.map(Linked::new);
+        return result;
     }
     let bald_wasm_gc_types::Live {
         linker_names,

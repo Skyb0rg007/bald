@@ -4,9 +4,11 @@ use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES, IMAGE_FILE_MACHINE_AMD64,
-    IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_REL32,
-    IMAGE_REL_AMD64_REL32_5, IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION,
-    IMAGE_REL_ARM64_ADDR32, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_ARM64_BRANCH26, IMAGE_SCN_CNT_CODE,
+    IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB,
+    IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_AMD64_SECREL,
+    IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ADDR32, IMAGE_REL_ARM64_ADDR64,
+    IMAGE_REL_ARM64_BRANCH26, IMAGE_REL_I386_DIR32, IMAGE_REL_I386_DIR32NB, IMAGE_REL_I386_REL32,
+    IMAGE_REL_I386_SECREL, IMAGE_REL_I386_SECTION, IMAGE_SCN_CNT_CODE,
     IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_STATIC, SectionHeader,
 };
 use bald_pdb_incremental::incremental;
@@ -63,8 +65,30 @@ fn is(name: &[u8], prefix: &[u8]) -> bool {
             .strip_prefix(prefix)
             .is_some_and(|v| v.starts_with(b"$"))
 }
+/// The bytes a relocation can rewrite. i386 never relaxes instructions;
+/// its fields can be protected exactly without freezing nearby constants.
+pub fn relocation_window(machine: u16, kind: u16, at: usize, len: usize) -> (usize, usize) {
+    if machine == IMAGE_FILE_MACHINE_I386 {
+        let width = match kind {
+            IMAGE_REL_I386_DIR32
+            | IMAGE_REL_I386_DIR32NB
+            | IMAGE_REL_I386_REL32
+            | IMAGE_REL_I386_SECREL => Some(4),
+            IMAGE_REL_I386_SECTION => Some(2),
+            _ => None,
+        };
+        if let Some(width) = width {
+            return (at.min(len), at.saturating_add(width).min(len));
+        }
+    }
+    (
+        at.saturating_sub(8).min(len),
+        at.saturating_add(16).min(len),
+    )
+}
 fn pc_relative(machine: u16, kind: u16) -> bool {
     match machine {
+        IMAGE_FILE_MACHINE_I386 => kind == IMAGE_REL_I386_REL32,
         IMAGE_FILE_MACHINE_AMD64 => {
             matches!(kind, IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5)
                 || matches!(
@@ -82,6 +106,9 @@ fn pc_relative(machine: u16, kind: u16) -> bool {
 // must already have a retained binding, and each original call edge stays live.
 fn call(machine: u16, bytes: &[u8], at: usize, kind: u16) -> bool {
     match machine {
+        IMAGE_FILE_MACHINE_I386 if kind == IMAGE_REL_I386_REL32 => {
+            at > 0 && matches!(bytes.get(at - 1), Some(0xe8 | 0xe9))
+        }
         IMAGE_FILE_MACHINE_AMD64 if kind == IMAGE_REL_AMD64_REL32 => {
             at.checked_sub(1).and_then(|i| bytes.get(i)) == Some(&0xe8)
                 || at.checked_sub(2).and_then(|i| bytes.get(i..at)) == Some(&[0xff, 0x15])
@@ -233,12 +260,9 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Result<([u8; 16], Vec<[u8; 16]>), &
                 put(&mut out, r.virtual_address as usize);
                 if cached.editable {
                     let at = r.virtual_address as usize;
-                    blob(
-                        &mut out,
-                        bytes
-                            .get(at.saturating_sub(8)..at.saturating_add(16).min(bytes.len()))
-                            .ok_or(RANGE)?,
-                    );
+                    let (start, end) =
+                        relocation_window(o.header.machine, r.rtype, at, bytes.len());
+                    blob(&mut out, bytes.get(start..end).ok_or(RANGE)?);
                 }
             }
         }

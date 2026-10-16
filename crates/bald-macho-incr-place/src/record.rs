@@ -6,28 +6,11 @@ use bald_macho_incr_live::{atom_key, atom_symbols};
 use bald_macho_incr_state::{
     AtomState, GlobalState, ImportState, IncrState, ObjectState, SectionState,
 };
-use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
 use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// The room a placed atom may fill, as the full link's layout gave it.
-/// `frames_slack` is [`bald_macho_core::eh_frame_slack`] of the image's
-/// frames, as the layout decided it.
-pub fn slot(atom: &bald_macho_input::MachoSection, frames_slack: u64) -> u64 {
-    bald_macho_core::incremental_atom_slot(
-        &atom.segname,
-        &atom.sectname,
-        atom.flags,
-        atom.size,
-        frames_slack,
-    )
-}
-
-/// Whether an atom defines an external symbol.
-pub fn defines_external(object: &MachoObject, symbols: &[usize]) -> bool {
-    (symbols.iter()).any(|&index| object.symbols[index].is_ext())
-}
+use bald_macho_incr_live::placement::{defines_external, slot};
 
 /// The state of the image with `uuid`, or `None` if the link was not
 /// incremental.

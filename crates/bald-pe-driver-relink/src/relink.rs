@@ -1,4 +1,5 @@
 //! PE guards around the shared null-link proof and commit machinery.
+use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
 use bald_input_cache_io::stat_path;
 use bald_input_cache_state::{CacheCommit, veto_null};
 use bald_input_load::InputContext;
@@ -19,10 +20,14 @@ pub fn retain_outputs(output: &Path, pdb: Option<&Path>, cache: &Path) {
     }
 }
 
-fn proof_path(cache: CacheCommit<'_>) -> Option<PathBuf> {
+fn named_path(cache: bald_input_cache_state::CacheRead<'_>, suffix: &str) -> Option<PathBuf> {
     let mut path = cache.cache_path()?.as_os_str().to_owned();
-    path.push(".pe-outputs");
+    path.push(suffix);
     Some(path.into())
+}
+
+fn proof_path(cache: CacheCommit<'_>) -> Option<PathBuf> {
+    named_path(cache.read(), ".pe-outputs")
 }
 /// The side outputs at `paths` as they are now, published: the proof records
 /// their ctime, which the rename into place moves, so it is taken after it.
@@ -95,13 +100,18 @@ pub fn try_relink(
     let maps = !request.map_files().is_empty() || request.options.base_file.is_some();
     let patchable = matches!(
         verdict,
-        bald_fast_relink_plan::FastVerdict::Full(
-            bald_fast_relink_plan::FastRelinkMiss::PatchProofFailed
-                | bald_fast_relink_plan::FastRelinkMiss::CommandChanged
+        FastVerdict::Full(
+            FastRelinkMiss::PatchProofFailed
+                | FastRelinkMiss::CommandChanged
+                | FastRelinkMiss::InspectionBytePolicy { .. }
+                | FastRelinkMiss::InspectionFilePolicy { .. }
         )
     );
-    if maps && patchable && stats {
-        eprintln!("bald: incremental patch skipped: a link map was requested");
+    if maps && patchable {
+        if stats {
+            eprintln!("bald: incremental patch skipped: a link map was requested");
+        }
+        return None;
     }
     if !maps && patchable {
         match patch(context, cache, request, timer, stats, &warned) {
@@ -115,13 +125,14 @@ pub fn try_relink(
                         miss.reason
                     );
                 }
+                return None;
             }
         }
     }
-    if !matches!(verdict, bald_fast_relink_plan::FastVerdict::Full(_)) {
+    if !matches!(verdict, FastVerdict::Full(_)) {
         context.record_cached_dependencies();
     }
-    let relinked = !matches!(verdict, bald_fast_relink_plan::FastVerdict::Full(_));
+    let relinked = !matches!(verdict, FastVerdict::Full(_));
     let result = bald_fast_relink::complete_fast_relink(
         cache,
         verdict,
@@ -166,15 +177,11 @@ pub fn record_outputs<'a>(
 }
 
 fn hot_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
-    let mut path = cache.cache_path()?.as_os_str().to_owned();
-    path.push(".pe-hot");
-    Some(path.into())
+    named_path(cache, ".pe-hot")
 }
 
 fn reserve_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
-    let mut path = cache.cache_path()?.as_os_str().to_owned();
-    path.push(".pe-reserve");
-    Some(path.into())
+    named_path(cache, ".pe-reserve")
 }
 
 /// How much more room than its default each output section's reserve gets
@@ -252,9 +259,7 @@ fn mark_hot(context: &InputContext<'_>, names: &[String]) {
 }
 
 fn patch_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
-    let mut path = cache.cache_path()?.as_os_str().to_owned();
-    path.push(".pe-patch");
-    Some(path.into())
+    named_path(cache, ".pe-patch")
 }
 /// The largest re-placing state and in-place snapshot a patch reads. A
 /// full link writes neither when bigger: a stale one goes instead, since
@@ -285,9 +290,7 @@ fn save_bytes(path: &Path, bytes: &[u8]) -> Option<()> {
 }
 /// Where the re-placing patch's state (`bald_pe_incr_state`) is kept.
 pub fn state_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
-    let mut path = cache.cache_path()?.as_os_str().to_owned();
-    path.push(".pe-incr");
-    Some(path.into())
+    named_path(cache, ".pe-incr")
 }
 
 /// Drop the re-placing state before a full link writes the image: should
@@ -355,9 +358,7 @@ pub fn save_state(
 /// (`ArgumentIdentity::churn_args_hash`), for links whose set of those
 /// objects changed.
 fn churn_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
-    let mut path = cache.cache_path()?.as_os_str().to_owned();
-    path.push(".pe-churn");
-    Some(path.into())
+    named_path(cache, ".pe-churn")
 }
 
 pub fn save_patch(context: &InputContext<'_>, bytes: &[u8]) {

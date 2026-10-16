@@ -3,6 +3,7 @@
 
 pub mod imports;
 pub mod match_atoms;
+pub mod placement;
 pub mod weak;
 
 use bald_macho_core::Def;

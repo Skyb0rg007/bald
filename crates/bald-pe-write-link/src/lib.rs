@@ -463,29 +463,31 @@ fn link_output<'a>(
                     |plan| plan.object_digests.clone(),
                 );
                 let empty = rustc_hash::FxHashSet::default();
-                let state = bald_pe_incr_record::record(&bald_pe_incr_record::Inputs {
-                    objects,
-                    prepared: &prepared,
-                    definitions: &symbols.definitions,
-                    absolutes: &symbols.absolutes,
-                    local_rvas: &symbols.local_rvas,
-                    import_slots: &import_addresses.slots,
-                    import_thunks: &import_addresses.thunks,
-                    hot: opts.incremental_inputs.as_ref().unwrap_or(&empty),
-                    archives: &archives.digests,
-                    indexes: &archives.indexes,
-                    importable: &archives.importable,
-                    digests: &digests,
-                    pdb_states: &[],
-                    machine: opts.machine,
-                    image_base: opts.image_base,
-                    image: &file,
-                    entry: &opts.entry,
-                    ignore_local_imports: opts.ignore_local_imports,
-                    guid_imports: (prepared.debug_plan.as_ref())
-                        .is_some_and(|d| d.record_size != 0 && !d.unsigned_record)
-                        .then_some(imports)
-                        .filter(|_| opts.build_id_guid.is_none()),
+                let state = (!prepared.i386).then(|| {
+                    bald_pe_incr_record::record(&bald_pe_incr_record::Inputs {
+                        objects,
+                        prepared: &prepared,
+                        definitions: &symbols.definitions,
+                        absolutes: &symbols.absolutes,
+                        local_rvas: &symbols.local_rvas,
+                        import_slots: &import_addresses.slots,
+                        import_thunks: &import_addresses.thunks,
+                        hot: opts.incremental_inputs.as_ref().unwrap_or(&empty),
+                        archives: &archives.digests,
+                        indexes: &archives.indexes,
+                        importable: &archives.importable,
+                        digests: &digests,
+                        pdb_states: &[],
+                        machine: opts.machine,
+                        image_base: opts.image_base,
+                        image: &file,
+                        entry: &opts.entry,
+                        ignore_local_imports: opts.ignore_local_imports,
+                        guid_imports: (prepared.debug_plan.as_ref())
+                            .is_some_and(|d| d.record_size != 0 && !d.unsigned_record)
+                            .then_some(imports)
+                            .filter(|_| opts.build_id_guid.is_none()),
+                    })
                 });
                 (archives, state)
             })
@@ -528,11 +530,12 @@ fn link_output<'a>(
     let protected = symbols
         .definitions
         .get(b"_load_config_used".as_slice())
+        .or_else(|| symbols.definitions.get(b"__load_config_used".as_slice()))
         .map(|def| {
             let section = &prepared.outsecs[def.out.index()];
             (section.file_off + def.rva - section.rva) as usize
         });
-    let incremental = recorded.map(|(archives, mut state)| {
+    let incremental = recorded.map(|(archives, state)| {
         rayon::join(
             || {
                 incremental::record(
@@ -553,12 +556,15 @@ fn link_output<'a>(
                 )
             },
             || {
-                bald_pe_incr_record::add_pdb_states(&mut state, &pdb.states);
-                state.encode()
+                state.map(|mut state| {
+                    bald_pe_incr_record::add_pdb_states(&mut state, &pdb.states);
+                    state.encode()
+                })
             },
         )
     });
     let (incremental, incremental_state) = incremental.unzip();
+    let incremental_state = incremental_state.flatten();
     phase("pe-incremental-record");
     Ok(LinkOutput {
         incremental,

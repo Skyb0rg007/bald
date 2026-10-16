@@ -3580,3 +3580,55 @@ fn coarse_times_prove_the_image_by_the_digest_it_was_written_with() {
     assert_full(&link(&t, &o, &[]), "edited after a patch");
     assert_eq!(read(&t, "app.exe"), patched);
 }
+
+/// Shared inspection ceilings belong to that proof, not to PE's larger
+/// backend. A refusal there must still let the format try its own patch.
+#[test]
+fn shared_file_inspection_limit_still_tries_the_pe_backend() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry = t.cc("entry.c", "int f000(void); int entry(void){return f000();}");
+    let objects: Vec<_> = (0..129)
+        .map(|i| {
+            t.cc(
+                &format!("f{i:03}.c"),
+                &format!("int f{i:03}(void){{return 42;}}"),
+            )
+        })
+        .collect();
+    let inputs: Vec<_> = std::iter::once(entry.as_path())
+        .chain(objects.iter().map(PathBuf::as_path))
+        .collect();
+    assert_full(&link_nopdb(&t, &inputs), "cold");
+    assert!(null(&link_nopdb(&t, &inputs)));
+    for value in [43, 42, 43] {
+        for i in 0..129 {
+            t.cc(
+                &format!("f{i:03}.c"),
+                &format!("int f{i:03}(void){{return {value};}}"),
+            );
+        }
+        let out = link_nopdb(&t, &inputs);
+        assert_patched(&out, "PE must retry after the shared 128-file ceiling");
+        assert!(!stderr(&out).contains("fast relink fell back to full link"));
+        assert!(null(&link_nopdb(&t, &inputs)));
+        assert_exit(&t, value);
+        let scratch = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args([
+                "--no-fork",
+                "/incremental",
+                "/entry:entry",
+                "/subsystem:console",
+                "/nodefaultlib",
+            ])
+            .arg(format!("/out:{}", t.path("scratch.exe").display()))
+            .args(&inputs)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        assert_ok(&scratch);
+        assert_eq!(read(&t, "app.exe"), read(&t, "scratch.exe"));
+    }
+}

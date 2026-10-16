@@ -1,0 +1,23 @@
+[package]
+name = "bald-elf-relink"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+bald-elf64-view = { path = "../bald-elf64-view" }
+bald-input-cache-patch = { path = "../bald-input-cache-patch" }
+anyhow.workspace = true
+bald-args-common = { path = "../bald-args-common" }
+bald-args-elf = { path = "../bald-args-elf" }
+bald-fast-relink = { path = "../bald-fast-relink" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-load = { path = "../bald-input-load" }
+bald-output-io = { path = "../bald-output-io" }
+bald-relink-artifact = { path = "../bald-relink-artifact" }
+bald-timing = { path = "../bald-timing" }
+
+[lints]
+workspace = true
