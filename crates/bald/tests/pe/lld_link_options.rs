@@ -2428,3 +2428,50 @@ fn print_search_paths_lists_lld_links_order() {
     );
     assert_eq!(bald, listing(reference_lld(Flavor::LldLink)));
 }
+
+/// lld-link's `/SECTIONLAYOUT:file`: the sections the file names (a name per
+/// line, its first word) come first in its order, the rest after them in
+/// their own, with lld-link's warning for a name given twice.
+#[test]
+fn section_layout_orders_output_sections_as_lld_link_does() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "m.c",
+        "int g = 5;\nconst int c = 7;\nint mainCRTStartup(void){ return g + c; }\n",
+    );
+    fs::write(t.path("layout.txt"), ".data\n.rdata extra words\n\n.data\n").unwrap();
+    let sections = |mut command: Command, image: &str| {
+        let output = command
+            .args(["/nodefaultlib", "/subsystem:console"])
+            .arg(format!("/sectionlayout:{}", t.path("layout.txt").display()))
+            .arg(format!("/out:{}", t.path(image).display()))
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("duplicate section '.data' in section layout file, ignoring")
+        );
+        readobj(&["--sections"], &t.path(image))
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("Name: "))
+            .map(|name| name.split_whitespace().next().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let bald = sections(bald_as_lld_link(t.dir.path()), "b.exe");
+    assert_eq!(bald[..2], [".data", ".rdata"]);
+    assert_eq!(bald, sections(reference_lld(Flavor::LldLink), "l.exe"));
+    assert_exits(&t.path("b.exe"), 12);
+}
+
+/// Run `image` where a PE runner is, expecting `code`.
+fn assert_exits(image: &Path, code: i32) {
+    if let Some(mut command) = bald_test_support_pe::pe::pe_command(image) {
+        assert_eq!(command.status().unwrap().code(), Some(code));
+    }
+}

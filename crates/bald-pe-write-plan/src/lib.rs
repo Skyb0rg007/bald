@@ -273,6 +273,8 @@ pub struct PeOptions {
     pub short_section_names: bool,
     /// lld-link's `/STUB`: the DOS program in place of Bald's own.
     pub dos_stub: Option<Vec<u8>>,
+    /// lld-link's `/SECTIONLAYOUT`: output section names to place first.
+    pub section_layout: Vec<Vec<u8>>,
     /// GNU `-x`: that table without the inputs' local symbols.
     pub discard_local_symbols: bool,
     /// GNU `--retain-symbols-file`: the only names that table lists.
@@ -394,6 +396,7 @@ impl Default for PeOptions {
             warn_long_section_names: false,
             short_section_names: false,
             dos_stub: None,
+            section_layout: Vec::new(),
             discard_local_symbols: false,
             retain_symbols: None,
             writable_text: false,

@@ -256,6 +256,7 @@ pub fn load<'link>(
             .iter()
             .chain(&pe_args.manifest_inputs)
             .chain(&pe_args.stub)
+            .chain(&pe_args.section_layout)
             .chain(&resource_paths)
         {
             mmap_input(input_context, path)?;

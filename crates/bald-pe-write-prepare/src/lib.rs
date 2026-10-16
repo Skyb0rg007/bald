@@ -111,6 +111,8 @@ pub struct SyntheticOptions<'a> {
     pub repro: bool,
     /// `/FORCE:UNRESOLVED`: undefined symbols become absolute zero.
     pub force_unresolved: bool,
+    /// lld-link's `/SECTIONLAYOUT`: these output sections first, in order.
+    pub section_layout: &'a [Vec<u8>],
 }
 
 #[derive(Clone, Copy)]

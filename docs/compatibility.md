@@ -1989,6 +1989,10 @@ ones, from COFF objects, import libraries and static archives.
   `-lldmingw`; GNU-style links read no `%LIB%`, as GNU ld reads none).
   `/print-search-paths` lists them as lld-link does, less lld-link's own
   Clang resource directories, which Bald does not search.
+- `/SECTIONLAYOUT:file` puts the output sections the file names (one per
+  line, its first word) first, in its order, and the rest after them in
+  their own, warning of a name given twice, as lld-link does; `.reloc`
+  stays last.
 - `/FIXED` omits base relocations on x64. `/DYNAMICBASE:NO` keeps them but
   disables ASLR. ARM64 requires ASLR. `/NXCOMPAT:NO`, `/ALIGN`, `/FILEALIGN`
   set the corresponding header fields. `/CETCOMPAT` emits extended DLL

@@ -110,7 +110,18 @@ pub(super) fn plan(
             xdata_off,
         })
     };
-    let order = output_order(&sections.outsecs);
+    let mut order = output_order(&sections.outsecs);
+    // lld-link's layoutSections: the listed sections first, in the file's
+    // order, the rest after them in their own.
+    if !opts.section_layout.is_empty() {
+        let rank = |id: &OutputSectionId| {
+            let name = &sections.outsecs[id.index()].name;
+            (opts.section_layout.iter())
+                .position(|listed| listed == name)
+                .unwrap_or(usize::MAX)
+        };
+        order.sort_by_key(rank);
+    }
     Ok(SyntheticPlan {
         delay_layout,
         thunk_base,

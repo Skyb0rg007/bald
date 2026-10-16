@@ -348,6 +348,10 @@ pub fn finish<'link>(
         warn_long_section_names: pe_args.lld_link && !pe_args.debug_dwarf_given,
         short_section_names: pe_args.short_section_names,
         dos_stub: pe_args.stub.as_deref().map(dos_stub).transpose()?,
+        section_layout: match &pe_args.section_layout {
+            Some(path) => section_layout(path, &mut warnings)?,
+            None => Vec::new(),
+        },
         discard_local_symbols: !pe_args.lld_link && discard_locals,
         retain_symbols: retain_symbols
             .filter(|_| !pe_args.lld_link)
@@ -699,4 +703,25 @@ fn implib_modules<'a>(
             (member.to_owned(), object.data, defined)
         })
         .collect()
+}
+
+/// lld-link's `/SECTIONLAYOUT:file`: a section name per line (the first
+/// word; blank lines skipped), each once, with lld-link's warning for a
+/// repeated one.
+fn section_layout(path: &std::path::Path, warnings: &mut Vec<String>) -> Result<Vec<Vec<u8>>> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("could not open {}", path.display()))?;
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let name = line.split(' ').next().unwrap_or(line).as_bytes().to_vec();
+        if names.contains(&name) {
+            warnings.push(format!(
+                "duplicate section '{}' in section layout file, ignoring",
+                String::from_utf8_lossy(&name)
+            ));
+            continue;
+        }
+        names.push(name);
+    }
+    Ok(names)
 }

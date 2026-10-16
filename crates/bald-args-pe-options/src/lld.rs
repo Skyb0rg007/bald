@@ -291,6 +291,7 @@ pub fn handle<'arg>(
         "lto-obj-path" => {
             required()?;
         }
+        "sectionlayout" => pe.section_layout = Some(PathBuf::from(required()?)),
         "print-search-paths" => {
             no_value()?;
             pe.print_search_paths = true;
