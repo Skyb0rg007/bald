@@ -218,9 +218,8 @@ pub fn finish<'link>(
     .unzip();
     // A patch would leave the checksum, hashed timestamp, function order and
     // hot-patch padding stale: these links are always full.
-    // Patching knows x64 and ARM64 images only: a 32-bit link is full.
+    // PE32 records in-place proofs; re-placement remains x64/ARM64-only.
     let incremental = incremental
-        && !i386
         && !release
         && !pe_args.repro
         && pe_args.order.is_empty()

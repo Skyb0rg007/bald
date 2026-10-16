@@ -180,8 +180,7 @@ fn prove<'arg, P: Send>(
         manifest.rename.is_some(),
         reads,
         build,
-    )
-    .ok_or(FastRelinkMiss::PatchProofFailed)?;
+    )?;
     let plan = CacheUpdatePlan {
         repairs: inspection.repairs,
         rename: manifest.rename,

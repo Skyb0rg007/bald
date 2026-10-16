@@ -1,12 +1,13 @@
 use bald_elf_types::{
-    Arch, ET_REL, GRP_COMDAT, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE,
-    R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64,
-    R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_ALIGN, R_RISCV_BRANCH,
-    R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20, R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I,
-    R_RISCV_LO12_S, R_RISCV_NONE, R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S,
-    R_RISCV_RELAX, R_RISCV_RVC_BRANCH, R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6,
-    R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8,
-    R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20,
+    Arch, ET_REL, GRP_COMDAT, R_386_32, R_386_NONE, R_386_PC32, R_386_PLT32, R_AARCH64_ABS16,
+    R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_PREL16, R_AARCH64_PREL32,
+    R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16,
+    R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_ALIGN, R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT,
+    R_RISCV_GOT_HI20, R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I, R_RISCV_LO12_S, R_RISCV_NONE,
+    R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX,
+    R_RISCV_RVC_BRANCH, R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6, R_RISCV_SET8,
+    R_RISCV_SET16, R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16,
+    R_RISCV_SUB32, R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20,
     R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
     R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I,
     R_RISCV_TPREL_LO12_S, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_DTPOFF32,
@@ -55,7 +56,8 @@ fn win_range(off: usize, len: usize) -> (usize, usize) {
 /// whose width this table does not know.
 fn field_width(arch: Arch, rtype: u32) -> Option<usize> {
     Some(match (arch, rtype) {
-        (Arch::X86_64, R_X86_64_NONE)
+        (Arch::X86, R_386_NONE)
+        | (Arch::X86_64, R_X86_64_NONE)
         | (Arch::Aarch64, R_AARCH64_NONE)
         | (Arch::Riscv64, R_RISCV_NONE) => 0,
         // SET6/SUB6 rewrite the low six bits of a byte whose top two the
@@ -66,7 +68,8 @@ fn field_width(arch: Arch, rtype: u32) -> Option<usize> {
         ) => 1,
         (Arch::Aarch64, R_AARCH64_ABS16 | R_AARCH64_PREL16)
         | (Arch::Riscv64, R_RISCV_ADD16 | R_RISCV_SUB16 | R_RISCV_SET16) => 2,
-        (Arch::X86_64, R_X86_64_32 | R_X86_64_32S | R_X86_64_PC32 | R_X86_64_DTPOFF32)
+        (Arch::X86, R_386_32 | R_386_PC32 | R_386_PLT32)
+        | (Arch::X86_64, R_X86_64_32 | R_X86_64_32S | R_X86_64_PC32 | R_X86_64_DTPOFF32)
         | (Arch::Aarch64, R_AARCH64_ABS32 | R_AARCH64_PREL32)
         | (
             Arch::Riscv64,
@@ -166,10 +169,16 @@ fn windows_of(
             continue;
         }
         let riscv_alloc = alloc && arch == Arch::Riscv64;
+        if alloc && arch == Arch::Ppc64 {
+            windows.push((0, section_len));
+            continue;
+        }
         let width = if riscv_alloc {
             riscv_alloc_width(rtype)
         } else {
-            (!alloc).then(|| field_width(arch, rtype)).flatten()
+            (!alloc || arch == Arch::X86)
+                .then(|| field_width(arch, rtype))
+                .flatten()
         };
         windows.push(match width {
             Some(0) => continue,
@@ -443,18 +452,14 @@ fn fingerprint_keeping(
 ) -> Option<Fingerprint> {
     let view = Elf64View::parse(data).ok()?;
     let arch = Arch::from_machine(view.machine())?;
-    // Not ET_REL, or an architecture the in-place patch path does not
-    // handle: LoongArch relaxation deletes bytes the cache does not record
-    // (riscv64's deletions are recorded and confined to windows), and
-    // ELFCLASS32 inputs arrive widened, so their cached fingerprint would
-    // describe a file that is not on disk. ppc64 rewrites instructions
-    // around calls and TLS sequences depending on what they reach, which a
-    // fixed-slot patch cannot revisit.
+    // Transcoded tables retain their target payload bytes. New width/order
+    // paths are checked for same-size edits by the patch planner; ppc64 code
+    // and descriptor sections remain opaque because their rewrites are broader.
     if view.object_type() != ET_REL
-        || arch.is_loongarch()
-        || arch.is_32bit()
-        || arch == Arch::Ppc64
-        || arch.big_endian()
+        || !matches!(
+            arch,
+            Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::X86 | Arch::Ppc64
+        )
     {
         return None;
     }
@@ -538,7 +543,8 @@ fn fingerprint_keeping(
         let section = sec_range(i)?;
         let bytes = bytes_of(section.body);
         let name = section_name_or_empty(view, sh);
-        let eligible = drift_eligible(section.sh_type, section.flags, name);
+        let eligible = drift_eligible(section.sh_type, section.flags, name)
+            && !(arch == Arch::Ppc64 && (section.flags & SHF_EXECINSTR != 0 || name == b".opd"));
         let debug = name.starts_with(b".debug_") || name.starts_with(b".zdebug_");
         let check = match placed {
             None => SectionCheck::Hashed,
@@ -611,7 +617,8 @@ fn fingerprint_keeping(
     // hash. Sizes are compared explicitly per section instead; everything
     // else (names, types, flags, links, alignments, entsizes, the section
     // COUNT) must still match exactly.
-    let mut sh = FNV_OFFSET;
+    let mut sh = mix_bytes(FNV_OFFSET, &data[..24]);
+    sh = mix_bytes(sh, &data[48..52]);
     for e in view.section_table_bytes().as_chunks::<64>().0 {
         sh = mix_bytes(sh, &e[0..24]);
         sh = mix_bytes(sh, &e[40..64]);

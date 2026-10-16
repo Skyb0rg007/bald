@@ -398,7 +398,10 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   percent and leaves files beside the output. When the
   next link has the same command line and linker binary and none of those
   changed (bytes are compared when only timestamps moved), the output is left
-  as it is. Links that write a report or side file (`--Map`, `--print-map`,
+  as it is. A file map (`--Map`) is retained with a digest of the output
+  and input manifest, and restored on null or in-place relinks even if deleted.
+  Map proof reads the whole output; this is a capability, not a timing claim.
+  Links that write other reports or side files (`--print-map`,
   `--trace`, `--trace-symbol`, `--why-extract`, `--print-gc-sections`,
   `--verbose`, `--time-trace`, `--reproduce`, `--lto-obj-path`,
   `--build-id=uuid`), links that warned, and links with bitcode inputs always
@@ -414,17 +417,21 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   not depend on their position). The result is the output a full link
   writes. Unlike a full link, which replaces the output, a patch writes it
   in place, so an output that is a symlink or has other hard links relinks
-  in full. A body must keep its size, or under `--incremental` its slot:
+  in full. Without `--incremental`, a body must keep its size.
   `--incremental` pads each body with `nop`s before its `end` to its length
   plus half plus 24 bytes, rounded up a 1-1.5-2 ladder from 32, and a body
-  may grow or shrink while its new length rounds to the same slot (the code
-  section grew 62% on the benchmark below). Edits that move DWARF, as most
+  may grow or shrink. A new canonical slot reframes CODE, retains unchanged
+  relocated bodies, and shifts following data and snapshot offsets. Resizing
+  with a map, emitted relocations, or opaque/address-bearing custom sections
+  still requires a full link. The code section grew 62% on the benchmark below.
+  Edits that move DWARF, as most
   size changes in `-g` builds do, relink in full. Data is patched where it
   sits in an active segment (including a PIC module's segment at
   `__memory_base`); TLS, passive and pooled-string data, bodies whose data or
   element segment indices are renumbered, and GC/typed-reference objects
   relink in full. An archive member the link left out may change if it
-  defines the same names. No patch is recorded for `-r`,
+  defines the same names. Partial (`-r`) links support same-size edits with
+  their emitted relocation offsets fixed. No patch is recorded for
   `--compress-relocations`. Content-derived `--build-id=fast` and `sha1`
   regenerate their identifiers over the proven patched image, using the normal
   writer's LLVM-compatible chunk-tree hashing; this reads and hashes the whole

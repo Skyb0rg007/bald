@@ -240,7 +240,7 @@ fn write_patch_fields(plan: &PatchPlan, write: &mut impl FnMut(usize, &[u8]) -> 
         );
         valid &= write(
             patch_file.note_size_off,
-            &(patch_file.data.len() as u64).to_le_bytes(),
+            &patch_file.input_size.to_le_bytes(),
         );
         for (offset, check) in &patch_file.additional_checks {
             valid &= write(*offset, &check.to_le_bytes());

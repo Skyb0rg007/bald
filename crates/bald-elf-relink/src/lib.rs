@@ -1,0 +1,132 @@
+//! ELF-specific guards around the shared fast-relink proof and map replay.
+use anyhow::{Context as _, Result};
+use bald_args_common::IcfArg;
+use bald_args_elf::{DebugCompress, LinkArgs};
+use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
+use bald_fast_relink_probe::{cached_fast_relink, renames_are_name_free};
+use bald_input_cache_state as input_cache;
+use bald_input_load::InputContext;
+use bald_output_io::OutputTransaction;
+use bald_timing::Timer;
+
+mod icf;
+mod map;
+
+pub struct Plan {
+    verdict: FastVerdict,
+    map: Option<Vec<u8>>,
+}
+
+pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
+    let cache = context.cache_read();
+    let mut verdict = prove(cache, args);
+    let mut map = None;
+    if args.common.map_file.is_some() && !matches!(verdict, FastVerdict::Full(_)) {
+        map = bald_relink_artifact::load(cache).and_then(|bytes| match &verdict {
+            FastVerdict::Null(plan) if plan.rename.is_none() => Some(bytes),
+            FastVerdict::Patch(plan) if plan.cache.rename.is_none() => map::rewrite(&bytes, plan),
+            _ => None,
+        });
+        if map.is_none() {
+            verdict = FastVerdict::Full(FastRelinkMiss::MapNeedsRebuild);
+        }
+    }
+    if matches!(verdict, FastVerdict::Full(_)) {
+        bald_relink_artifact::forget(context);
+    }
+    Plan { verdict, map }
+}
+
+fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerdict {
+    let verdict = cached_fast_relink(cache, &args.common.inputs);
+    if !renames_are_name_free(&verdict) {
+        return FastVerdict::Full(FastRelinkMiss::InputProofFailed);
+    }
+    // Content and section sizes are inputs to balanced ordering. A patch
+    // preserves yesterday's layout, whereas unchanged inputs can still reuse it.
+    // Erratum sites depend on instruction bytes, so a code edit that keeps
+    // the layout can still need new stubs (or leave stale ones).
+    let errata = &args.elf.optimization;
+    match verdict {
+        FastVerdict::Patch(_) if args.elf.diagnostics.debug_names => {
+            FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
+        }
+        // A relocatable output's sections are written from their inputs'
+        // relocations and symbols, not from slots the patcher can rewrite.
+        FastVerdict::Patch(_) if args.elf.output_kind.is_relocatable() => {
+            FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
+        }
+        FastVerdict::Patch(_) if args.elf.optimization.balanced_order.enabled() => {
+            FastVerdict::Full(FastRelinkMiss::OrderingInputsChanged)
+        }
+        FastVerdict::Patch(_) if errata.fix_cortex_a53_843419 || errata.fix_cortex_a53_835769 => {
+            FastVerdict::Full(FastRelinkMiss::ErratumCodeChanged)
+        }
+        // Identical code folding is decided by section contents.
+        FastVerdict::Patch(plan) if args.common.icf != IcfArg::None && !icf::unchanged(&plan) => {
+            FastVerdict::Full(FastRelinkMiss::FoldingInputsChanged)
+        }
+        FastVerdict::Patch(_) if args.elf.linking.z_flags.cet.rewrite_endbr => {
+            FastVerdict::Full(FastRelinkMiss::EndbrRewrite)
+        }
+        // Compressed output sections are written from blobs, not patched.
+        FastVerdict::Patch(plan)
+            if !args.elf.layout.compress_rules.is_empty()
+                || (args.elf.layout.compress_debug != DebugCompress::None
+                    && plan.output.changes_debug_sections()) =>
+        {
+            FastVerdict::Full(FastRelinkMiss::CompressedOutputChanged)
+        }
+        // A patch rewrites changed sections but not the index built from them.
+        FastVerdict::Patch(plan)
+            if args.elf.diagnostics.gdb_index && plan.output.changes_gdb_index_sources() =>
+        {
+            FastVerdict::Full(FastRelinkMiss::GdbIndexChanged)
+        }
+        // A patch re-relocates changed sections, writing addends back into
+        // dynamic-relocation places, cannot move a section that stopped being
+        // all zeros out of BSS, nor the emitted relocations past a resize.
+        // (riscv64's default is safe: it relocates no riscv64 section.)
+        FastVerdict::Patch(plan)
+            if args.elf.layout.content.zero_to_bss
+                || args.elf.layout.content.apply_dynamic_relocs == Some(false)
+                || (args.elf.optimization.emit_relocs && plan.output.resizes()) =>
+        {
+            FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
+        }
+        verdict => verdict,
+    }
+}
+
+pub fn complete(
+    cache: input_cache::CacheCommit<'_>,
+    plan: Plan,
+    output: &std::path::Path,
+    map: Option<&std::path::Path>,
+    transaction: &OutputTransaction,
+    stats: bool,
+    timer: &mut Timer,
+) -> Option<Result<()>> {
+    let result = bald_fast_relink::complete_fast_relink(
+        cache,
+        plan.verdict,
+        output,
+        transaction,
+        stats,
+        timer,
+    )?;
+    Some(result.and_then(|()| {
+        if let Some(map) = map {
+            bald_relink_artifact::replay(
+                cache.read(),
+                output,
+                map,
+                plan.map
+                    .as_deref()
+                    .context("the recorded map became unavailable")?,
+                transaction,
+            )?;
+        }
+        Ok(())
+    }))
+}

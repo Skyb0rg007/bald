@@ -8,6 +8,7 @@ rust-version.workspace = true
 fuzzing = []
 
 [dependencies]
+bald-relink-artifact = { path = "../bald-relink-artifact" }
 bald-special-output = { path = "../bald-special-output" }
 bald-wasm-memory-types = { path = "../bald-wasm-memory-types" }
 bald-wasm-gc-types = { path = "../bald-wasm-gc-types" }

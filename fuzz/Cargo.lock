@@ -526,9 +526,11 @@ version = "0.1.0"
 dependencies = [
  "bald-ar",
  "bald-input-cache-check",
+ "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-patch",
  "bald-input-cache-state",
+ "bald-input-elf32",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-storage",
@@ -1648,6 +1650,20 @@ name = "bald-ragged-table"
 version = "0.1.0"
 
 [[package]]
+name = "bald-relink-artifact"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-input-cache-io",
+ "bald-input-cache-notes",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-load",
+ "bald-output-io",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-reproduce"
 version = "0.1.0"
 dependencies = [
@@ -1883,6 +1899,7 @@ dependencies = [
  "bald-input-storage",
  "bald-llvm-lto",
  "bald-output-io",
+ "bald-relink-artifact",
  "bald-reproduce",
  "bald-response",
  "bald-special-output",
@@ -2642,9 +2659,11 @@ dependencies = [
  "anyhow",
  "bald-input-archive",
  "bald-wasm-definitions",
+ "bald-wasm-incr-snapshot",
  "bald-wasm-metadata",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-output",
  "bald-wasm-partial-emit",
  "bald-wasm-partial-plan",
 ]

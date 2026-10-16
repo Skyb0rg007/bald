@@ -870,9 +870,11 @@ version = "0.1.0"
 dependencies = [
  "bald-ar",
  "bald-input-cache-check",
+ "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-patch",
  "bald-input-cache-state",
+ "bald-input-elf32",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-storage",
@@ -999,6 +1001,7 @@ dependencies = [
  "bald-elf-finish",
  "bald-elf-memory",
  "bald-elf-prepare",
+ "bald-elf-relink",
  "bald-env",
  "bald-error",
  "bald-fast-relink",
@@ -1021,6 +1024,7 @@ dependencies = [
  "bald-pool-policy",
  "bald-ppc64-save-restore",
  "bald-process-lifetime",
+ "bald-relink-artifact",
  "bald-timing",
  "rayon",
 ]
@@ -1334,6 +1338,26 @@ dependencies = [
  "bald-output-prepopulate",
  "bald-performance-policy",
  "bald-resolve-extract",
+ "bald-timing",
+]
+
+[[package]]
+name = "bald-elf-relink"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-args-elf",
+ "bald-elf-types",
+ "bald-elf64-view",
+ "bald-fast-relink",
+ "bald-fast-relink-plan",
+ "bald-fast-relink-probe",
+ "bald-input-cache-patch",
+ "bald-input-cache-state",
+ "bald-input-load",
+ "bald-output-io",
+ "bald-relink-artifact",
  "bald-timing",
 ]
 
@@ -4072,6 +4096,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-retain",
  "bald-output-stage",
+ "bald-relink-artifact",
  "bald-timing",
  "rayon",
  "rustc-hash",
@@ -7795,6 +7820,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-relink-artifact"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-env",
+ "bald-input-cache-io",
+ "bald-input-cache-notes",
+ "bald-input-cache-state",
+ "bald-input-cache-store",
+ "bald-input-fingerprint",
+ "bald-input-load",
+ "bald-input-name",
+ "bald-input-storage",
+ "bald-output-io",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-reloc"
 version = "0.1.0"
 dependencies = [
@@ -8714,6 +8757,7 @@ dependencies = [
  "bald-input-storage",
  "bald-llvm-lto",
  "bald-output-io",
+ "bald-relink-artifact",
  "bald-reproduce",
  "bald-response",
  "bald-special-output",
@@ -9481,9 +9525,11 @@ dependencies = [
  "anyhow",
  "bald-input-archive",
  "bald-wasm-definitions",
+ "bald-wasm-incr-snapshot",
  "bald-wasm-metadata",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-output",
  "bald-wasm-partial-emit",
  "bald-wasm-partial-plan",
 ]

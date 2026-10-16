@@ -139,3 +139,40 @@ fn a_cache_never_vouches_for_an_output_whose_recording_failed() {
     });
     assert_eq!(links.stored().0, 0);
 }
+
+/// An omitted digest is valid for old large inputs, but never for a fresh
+/// input whose timestamp cannot prove that a later read sees the same bytes.
+#[test]
+fn racy_large_inputs_always_record_a_content_digest() {
+    for racy in [false, true] {
+        let links = Links::new(if racy {
+            "racy-large-note"
+        } else {
+            "settled-large-note"
+        });
+        static DATA: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let data = DATA.get_or_init(|| vec![42; (4 << 20) + 1]);
+        links.link(|handles| {
+            note_input(
+                handles.recorder(),
+                "large.o",
+                data,
+                NoteTime {
+                    mtime_ns: 10,
+                    stamp: 1,
+                },
+                racy,
+                None,
+            );
+            let finalized = finish_recording(handles.commit(), Vec::new()).unwrap();
+            persist_best_effort(finalized, true);
+            finalize_output_best_effort(handles.commit());
+        });
+        links.link(|handles| {
+            let loaded = handles.recorder().read().loaded().unwrap();
+            let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off).unwrap();
+            let note = notes.cursor.next_note().unwrap();
+            assert_eq!(note.content_hash != 0, racy);
+        });
+    }
+}

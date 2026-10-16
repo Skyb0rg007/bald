@@ -112,7 +112,7 @@ impl<'a> SectionHeader<'a> {
     }
 
     #[inline(always)]
-    fn size(self) -> u64 {
+    pub fn size(self) -> u64 {
         self.record.u64_le::<32>()
     }
 

@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-output = { path = "../bald-wasm-output" }
+bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-wasm-metadata = { path = "../bald-wasm-metadata" }
 bald-wasm-definitions = { path = "../bald-wasm-definitions" }

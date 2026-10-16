@@ -326,10 +326,7 @@ fn record_object(
             .relocs(si)
             .map(|r| {
                 let at = r.virtual_address as usize;
-                (
-                    at.saturating_sub(8).min(len),
-                    at.saturating_add(16).min(len),
-                )
+                advanced::relocation_window(object.header.machine, r.rtype, at, len)
             })
             .collect();
         let output = (prepared.outsecs[placement.out.index()].file_off + placement.off) as usize;
