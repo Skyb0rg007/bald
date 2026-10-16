@@ -474,6 +474,7 @@ fn classify_undefined<'link>(
     for index in undefined {
         let global = &mut globals[index];
         let index = GlobalId::from_usize_unchecked(index);
+        let weak_unresolved = inputs.symbols.weak_unresolved;
         let weak_ref = global.strong_ref.is_none();
         if is_linker_defined(global.name) && !is_other_iplt_bound(global.name, rela) {
             global.def = Definition::LinkerDefined;
@@ -535,6 +536,7 @@ fn classify_undefined<'link>(
             // weak reference is never refused.
             && (!inputs.no_undefined
                 || weak_ref
+                || weak_unresolved
                 || matches!(
                     inputs.unresolved,
                     Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles
@@ -552,11 +554,16 @@ fn classify_undefined<'link>(
                 source: DynamicSource::UNRESOLVED,
                 sym_type: global.undef_type,
                 size: 0,
-                weak: weak_ref,
+                weak: weak_ref || weak_unresolved,
             };
-            if matches!(global.strong_ref, Some(StrongReference::File(_))) {
+            if weak_unresolved {
+                global.strong_ref = None;
+            } else if matches!(global.strong_ref, Some(StrongReference::File(_))) {
                 strong_dynamic_references.push(index);
             }
+        } else if weak_unresolved {
+            // gold: what nothing defines is a weak reference.
+            global.strong_ref = None;
         }
     }
     UndefinedClassification {

@@ -527,6 +527,50 @@ fn dead_reloc_in_nonalloc_chooses_the_tombstone() {
     assert!(!out.status.success());
 }
 
+/// gold's `--weak-unresolved-symbols`: a reference nothing defines is weak,
+/// so the link succeeds, the program reads 0 for it, and a dynamic image
+/// lists it as a weak undefined symbol, as gold writes it.
+#[test]
+fn weak_unresolved_symbols_turns_missing_references_weak() {
+    if !x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let src = write_file(
+        &t,
+        "wu.c",
+        "#include <stdio.h>\nextern int missing(void);\n\
+         int main(void){ int (*volatile f)(void) = missing;\n\
+         printf(\"%d\\n\", f == 0); return 0; }\n",
+    );
+    let exe = t.path("wu");
+    let out = driver(&t, "gcc")
+        .arg("-o")
+        .arg(&exe)
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "a missing function links only when made weak"
+    );
+    output_ok(
+        driver(&t, "gcc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&src)
+            .arg("-Wl,--weak-unresolved-symbols"),
+        "gcc/bald",
+    );
+    assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "1\n");
+    let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &exe);
+    let line = dynsym
+        .lines()
+        .find(|line| line.ends_with(" missing"))
+        .unwrap();
+    assert!(line.contains("WEAK") && line.contains("UND"), "{line}");
+}
+
 /// `--print-gc-sections` names what garbage collection removed, the way ld
 /// names it — the same sections, in the same words.
 #[test]

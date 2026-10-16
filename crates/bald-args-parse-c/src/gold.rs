@@ -99,13 +99,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // Only the DWARF sections gdb 7.4 read (gold's list): the rest of a
         // `.debug_*` family is dropped as --strip-debug drops it all.
         "--strip-debug-gdb" => state.common.strip_debug_gdb = true,
-        "--section-ordering-file" | "--weak-unresolved-symbols" | "--strip-debug-non-line" => {
-            bail!(
-                "{arg} is not implemented: a linker script's SECTIONS orders output \
-                 sections, --unresolved-symbols decides what an unresolved reference \
-                 does, and bald's --strip-debug is all-or-nothing"
-            )
-        }
+        // gold: a reference nothing defines becomes a weak one.
+        "--weak-unresolved-symbols" => state.elf_link.z.flags.symbols.weak_unresolved = true,
+        "--section-ordering-file" | "--strip-debug-non-line" => bail!(
+            "{arg} is not implemented: a linker script's SECTIONS orders output \
+                 sections, and --strip-debug-non-line rewrites .debug_info"
+        ),
         s if s.starts_with("--section-ordering-file=") => bail!(
             "{s} is not implemented: a linker script's SECTIONS command orders \
                  output sections"

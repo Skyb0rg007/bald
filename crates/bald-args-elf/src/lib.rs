@@ -908,6 +908,9 @@ pub struct SymbolPolicy {
     /// Run as ld.lld: a script assignment's symbol is typed and placed as
     /// ld.lld does it, not as GNU ld does.
     pub ld_lld: bool,
+    /// gold's `--weak-unresolved-symbols`: a reference nothing defines is
+    /// weak, so it is not an error and binds to 0 (or the loader's answer).
+    pub weak_unresolved: bool,
 }
 
 /// The `-z` requests that are not simple booleans: bits for the loader and

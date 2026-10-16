@@ -557,7 +557,9 @@ their own sections below.
   default explicitly.
 - Undefined references: error by default; warning under
   `--warn-unresolved-symbols` (a shared library's too); written anyway
-  under `--noinhibit-exec`. `--unresolved-symbols=ignore-all` and
+  under `--noinhibit-exec`. gold's `--weak-unresolved-symbols` makes a reference nothing
+  defines weak: no error, 0 in a static image and a weak undefined `.dynsym`
+  entry for the loader in a dynamic one, as gold writes it. `--unresolved-symbols=ignore-all` and
   `ignore-in-shared-libs` waive the check of the shared libraries' own
   references; of those and `--(no-)allow-shlib-undefined` the last given
   decides it, as in GNU ld. `-z defs` instead yields to
