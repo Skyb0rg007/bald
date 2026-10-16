@@ -90,6 +90,21 @@ impl<'a> Lto<'a> {
     /// Opens libLTO for the first bitcode file, `bytes`, and the inputs noted.
     fn session(&mut self, opts: &crate::Options, bytes: &[u8]) -> Result<&Session> {
         if self.session.is_none() {
+            #[cfg(target_os = "linux")]
+            bald_loader_host::prepare_optional_handoff(
+                opts.lto_threads.or(opts.threads) == Some(1),
+                || {
+                    // Avoid another frontend startup on tiny LTO. This runs only
+                    // for actual bitcode, without retaining/allocating CLI state
+                    // or adding filesystem work to native-object links.
+                    opts.inputs
+                        .iter()
+                        .try_fold(0_u64, |total, (path, _)| {
+                            std::fs::metadata(path).map(|m| total.saturating_add(m.len()))
+                        })
+                        .is_ok_and(|bytes| bytes >= 256 * 1024)
+                },
+            );
             let explicit_override = opts.lto_library.is_some()
                 || opts.lto_adapter.helper.is_some()
                 || std::env::var_os("BALD_LTO_ADAPTER").is_some();

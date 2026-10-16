@@ -30,7 +30,7 @@ def main():
     parser.add_argument('--llvm-config', default='llvm-config')
     parser.add_argument('--llvm-license', type=Path, help='LLVM distribution license/notices file')
     parser.add_argument('--cxx', help='compiler override for the shared helper')
-    parser.add_argument('--binaries-dir', type=Path, help='package prebuilt bald and bald-wasm binaries from this directory')
+    parser.add_argument('--binaries-dir', type=Path, help='package prebuilt frontends and their plugin hosts from this directory')
     parser.add_argument('--clang', help='matching SDK Clang for preflight fixtures (defaults to llvm-config bindir)')
     parser.add_argument('--profile', choices=['release', 'ci-test'], default='release')
     parser.add_argument('--jobs', type=int, default=2)
@@ -38,6 +38,9 @@ def main():
     if sys.platform not in ('linux', 'darwin', 'win32'):
         parser.error('supported package hosts are Linux, macOS and Windows')
     suffix = '.exe' if os.name == 'nt' else ''
+    executables = ['bald', 'bald-wasm']
+    if sys.platform == 'linux':
+        executables += ['bald-dynamic', 'bald-wasm-lto']
     if args.jobs < 1:
         parser.error('--jobs must be positive')
     output = args.output.absolute()
@@ -69,7 +72,7 @@ def main():
 
     if args.binaries_dir:
         binaries = args.binaries_dir.resolve()
-        for name in ['bald', 'bald-wasm']:
+        for name in executables:
             if not (binaries/(name+suffix)).is_file():
                 parser.error(f'missing prebuilt executable: {binaries/(name+suffix)}')
     else:
@@ -89,7 +92,7 @@ def main():
         notices = stage/'share/doc/bald'
         for directory in [bindir, backend, notices]:
             directory.mkdir(parents=True)
-        for name in ['bald', 'bald-wasm']:
+        for name in executables:
             shutil.copy2(binaries/(name+suffix), bindir/(name+suffix))
         if os.name == 'nt':
             shutil.copy2(bindir/'bald-wasm.exe', bindir/'wasm-ld.exe')
@@ -111,6 +114,8 @@ def main():
         (backend/'backend.json').write_text(json.dumps(manifest, indent=2)+'\n')
         if (ROOT/'LICENSE').is_file():
             shutil.copy2(ROOT/'LICENSE', notices/'LICENSE')
+        if sys.platform == 'linux':
+            shutil.copy2(ROOT/'crates/bald-wasm/MIMALLOC-NOTICES', notices/'MIMALLOC-NOTICES')
         shutil.copy2(license_path, notices/'LLVM-NOTICES')
         # Debian's copyright files refer to full license texts installed
         # separately. Carry those texts as well when using that notice format.
@@ -139,7 +144,7 @@ def main():
             if executable.read_bytes()[:8] != b'\0asm\x01\0\0\0':
                 raise RuntimeError('Packaged linker did not emit WebAssembly')
         system = {}
-        for path in [bindir/('bald'+suffix), bindir/('bald-wasm'+suffix), *backend.iterdir()]:
+        for path in [*(bindir/(name+suffix) for name in executables), *backend.iterdir()]:
             if path.suffix == '.json':
                 continue
             for name, resolved in dependencies(path, [backend], readobj).items():

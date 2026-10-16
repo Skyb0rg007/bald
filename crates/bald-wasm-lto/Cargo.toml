@@ -17,5 +17,8 @@ bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 hashbrown.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+bald-loader-host = { path = "../bald-loader-host" }
+
 [lints]
 workspace = true

@@ -60,6 +60,25 @@ fn incompatible_tables_fall_back() {
     assert!(read(&[], &[], b"LLVM", 0).unwrap().is_none());
 }
 #[test]
+fn version_four_preserves_order_and_requires_the_exact_producer() {
+    let (mut table, strings) = fixture();
+    let old = read(&table, &strings, b"LLVM", 2).unwrap().unwrap();
+    put(&mut table, 0, 4);
+    let new = read(&table, &strings, b"LLVM", 2).unwrap().unwrap();
+    assert!(new.adapter_symbols_ordered);
+    assert_eq!(new.triple, old.triple);
+    assert_eq!(new.symbols, old.symbols);
+    assert_eq!(
+        names(&table, &strings, b"LLVM", 2).unwrap().unwrap(),
+        [b"a", b"b", b"c", b"d", b"e"]
+    );
+    assert!(read(&table, &strings, b"other", 2).unwrap().is_none());
+    assert!(names(&table, &strings, b"other", 2).unwrap().is_none());
+    assert!(read(&table, &strings, b"LLVM", 1).unwrap().is_none());
+    put(&mut table, 28, u32::MAX);
+    assert!(read(&table, &strings, b"LLVM", 2).is_err());
+}
+#[test]
 fn malformed_ranges_and_truncation_never_panic() {
     let (table, strings) = fixture();
     for length in 0..table.len() {

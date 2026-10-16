@@ -2,14 +2,14 @@
 //! This is LLVM's existing format number, not a Bald protocol version.
 use crate::wasm_metadata::Metadata;
 use anyhow::{ensure, Result};
-use bald_llvm_irsymtab::{range, word};
+use bald_llvm_irsymtab::{has_symbol_layout, range, word};
 use bald_llvm_lto_types::ModuleMetadata;
 use std::borrow::Cow;
 
 fn compatible(table: &[u8], strings: &[u8], producer: &[u8], modules: usize) -> Result<bool> {
     // Unknown or missing layouts and producers must go through LLVM's upgrade
     // path. Never infer symbol order from a table produced by another runtime.
-    if table.len() < 76 || word(table, 0)? != 3 {
+    if !has_symbol_layout(table) {
         return Ok(false);
     }
     let Ok(actual_producer) = range(table, 4, strings, 1) else {

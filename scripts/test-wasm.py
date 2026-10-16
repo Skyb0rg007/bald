@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Differential wasm32/wasm64 integration tests. Requires clang, llvm-ar, Node,
-and the LLVM tools llvm-bcanalyzer, llvm-dis, llvm-dwarfdump, llvm-readobj and obj2yaml.
+and the LLVM tools llvm-as, llvm-bcanalyzer, llvm-dis, llvm-dwarfdump,
+llvm-objdump, llvm-readobj and obj2yaml.
 
 Usage: python3 scripts/test-wasm.py [path/to/bald-wasm]
 The default binary is target/debug/bald-wasm. No timing assumptions.
@@ -29,7 +30,7 @@ CLANG = os.environ.get('CLANG', 'clang')
 LLD = os.environ.get('WASM_LD') or reference_lld('wasm-ld')
 AR = os.environ.get('LLVM_AR', 'llvm-ar')
 NODE = os.environ.get('NODE', 'node')
-for tool in [BINARY, CLANG, LLD, AR, NODE, 'llvm-bcanalyzer', 'llvm-dis', 'llvm-dwarfdump', 'llvm-readobj', 'obj2yaml']:
+for tool in [BINARY, CLANG, LLD, AR, NODE, 'llvm-as', 'llvm-bcanalyzer', 'llvm-dis', 'llvm-dwarfdump', 'llvm-objdump', 'llvm-readobj', 'obj2yaml']:
     if not shutil.which(tool):
         raise SystemExit(f'Required test tool not found: {tool}')
 
@@ -4351,6 +4352,92 @@ counter:
                     again=self.link(sorted(self.dir.glob(native.name+'*')),'--export=result',linker=linker)
                     self.assertEqual(self.execute(again,'e.result(4)'),42)
                 self.assertLess(sizes[1],sizes[0])
+
+    def test_lto_preserves_simd_vectorization(self):
+        # Leave straight-line vectorization for LTO, rather than Clang's
+        # prelink optimizer. Link-time speedups must retain SIMD code quality.
+        source = '''
+            __attribute__((noinline))
+            void scale(int *restrict out, const int *restrict in, int bias) {
+                out[0] = in[0] + bias; out[1] = in[1] + bias;
+                out[2] = in[2] + bias; out[3] = in[3] + bias;
+            }
+            int result(int x) {
+                int in[4] = {x, x+1, x+2, x+3}, out[4];
+                scale(out, in, 2);
+                return out[0] + out[1] + out[2] + out[3];
+            }
+        '''
+        for mode in ('full', 'thin'):
+            obj = self.obj('lto_simd_'+mode, source, '-O2', '-msimd128',
+                           '-fno-slp-vectorize', '-flto='+mode)
+            scalar = self.obj('lto_scalar_'+mode, 'int scalar(int x){return x+1;}', '-flto='+mode)
+            mixed = self.obj('lto_mixed_simd_'+mode,
+                            source.replace('__attribute__((noinline))',
+                                           '__attribute__((noinline,target("simd128")))'),
+                            '-O2', '-fno-slp-vectorize', '-flto='+mode)
+            for objects in ([obj], [scalar, obj], [obj, scalar], [mixed]):
+                out = self.link(objects, '--export=result', '--export=scale', '--thinlto-jobs=1')
+                self.assertEqual(self.execute(out, 'e.result(7)'), 42)
+                assembly = run('llvm-objdump', '-d', out).stdout
+                self.assertIn('i32x4.add', assembly, (mode, objects))
+            # A backend feature override can enable SIMD even when bitcode
+            # has no function target settings. Do not infer a scalar target.
+            ir = run('llvm-dis', obj, '-o', '-').stdout
+            ir = re.sub(r' "target-(?:cpu|features)"="[^"]*"', '', ir)
+            plain = self.dir/('lto_plain_'+mode+'.ll')
+            plain.write_text(ir)
+            run('llvm-as', plain, '-o', plain.with_suffix('.o'))
+            out = self.link([plain.with_suffix('.o')], '--export=result', '--export=scale',
+                            '--thinlto-jobs=1', '-mllvm', '-mattr=+simd128')
+            self.assertEqual(self.execute(out, 'e.result(7)'), 42)
+            self.assertIn('i32x4.add', run('llvm-objdump', '-d', out).stdout, mode)
+
+    def test_lto_companion_preserves_expanded_response_arguments(self):
+        companion = Path(BINARY).with_name('bald-wasm-lto')
+        if sys.platform != 'linux' or not companion.is_file():
+            self.skipTest('requires the Linux LTO companion')
+        install = self.dir/'toolchain with spaces'
+        install.mkdir()
+        binary = install/'bald-wasm'
+        shutil.copy2(BINARY, binary)
+        obj = self.obj('handoff', 'int result(void){return 42;}', '-flto=thin')
+        # Enough real input bytes to amortize the optional host startup.
+        padding = self.obj('handoff_padding', 'const char padding[300000] = {1};')
+        output = self.dir/'handoff.wasm'
+        response = self.dir/'large response.rsp'
+        # Larger than Linux's total exec argument limit. Delete the response
+        # before entering the real companion to catch accidental re-expansion.
+        arguments = [*shlex.split(os.environ.get('BALD_WASM_ARGS', '')),
+                     '--no-entry', '--export=result',
+                     *(f'--export-if-defined=unused_{i}' for i in range(100_000)),
+                     str(obj), str(padding), '-o', str(output)]
+        response.write_text('\n'.join(map(shlex.quote, arguments)))
+        proxy = install/'bald-wasm-lto'
+        proxy.write_text('#!/bin/sh\nset -e\n/bin/rm -- '+shlex.quote(str(response))+
+                         '\nexec '+shlex.quote(str(companion))+' "$@"\n')
+        proxy.chmod(0o755)
+        run(binary, '@'+str(response))
+        self.assertFalse(response.exists())
+        self.assertEqual(self.execute(output, 'e.result()'), 42)
+
+    def test_small_lto_keeps_optional_host_unstarted(self):
+        companion = Path(BINARY).resolve().with_name('bald-wasm-lto')
+        if sys.platform != 'linux' or not companion.is_file():
+            self.skipTest('Linux optional companion')
+        install = self.dir/'tiny toolchain'
+        install.mkdir()
+        binary = install/'bald-wasm'
+        shutil.copy2(BINARY, binary)
+        proxy = install/'bald-wasm-lto'
+        proxy.write_text('#!/bin/sh\nexit 99\n')
+        proxy.chmod(0o755)
+        for mode in ('full', 'thin'):
+            obj = self.obj('tiny_'+mode, 'int result(void){return 42;}', '-flto='+mode)
+            out = self.dir/(mode+'.wasm')
+            run(binary, *shlex.split(os.environ.get('BALD_WASM_ARGS', '')),
+                '--no-entry', '--export=result', obj, '-o', out)
+            self.assertEqual(self.execute(out, 'e.result()'), 42)
 
     def test_full_and_thin_lto_with_lazy_archives(self):
         for mode in ('full', 'thin'):

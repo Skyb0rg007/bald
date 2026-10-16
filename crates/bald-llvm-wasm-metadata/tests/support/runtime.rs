@@ -124,12 +124,37 @@ fn failed_llvm_reconstruction_keeps_all_runtime_candidates() {
     );
 }
 
+#[test]
+fn version_four_intrinsic_hints_avoid_reconstruction() {
+    let runtime = Runtime {
+        libcalls,
+        bitcode_symbols: bitcode,
+        intrinsic,
+    };
+    let producer = b"LLVM";
+    let input = versioned_runtime_input(b"llvm.cos.f32", producer, 4);
+    RECONSTRUCTIONS.with(|count| count.set(0));
+    assert_eq!(
+        runtime.symbols(b"wasm32", &[&input], producer).unwrap(),
+        select(names(), Some(&[b"llvm.cos.f32".to_vec()]), id)
+    );
+    RECONSTRUCTIONS.with(|count| assert_eq!(count.get(), 0));
+    runtime
+        .symbols(b"wasm32", &[&input], b"different LLVM")
+        .unwrap();
+    RECONSTRUCTIONS.with(|count| assert_eq!(count.get(), 1));
+}
+
 fn runtime_input(name: &[u8], producer: &[u8]) -> Vec<u8> {
+    versioned_runtime_input(name, producer, 3)
+}
+
+fn versioned_runtime_input(name: &[u8], producer: &[u8], version: u32) -> Vec<u8> {
     let mut strings = producer.to_vec();
     strings.extend_from_slice(name);
     let mut table = vec![0u8; 112];
     for (at, value) in [
-        (0, 3),
+        (0, version),
         (8, producer.len() as u32),
         (12, 76),
         (16, 1),

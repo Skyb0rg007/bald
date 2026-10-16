@@ -3,14 +3,10 @@
 use bald_error::ErrorKind;
 use bald_native_types::{CliFailure, Completion, Invocation};
 
-#[cfg(target_os = "linux")]
-mod loader_host;
-
 /// Configure the companion for a one-shot frontend linked with static glibc.
 #[cfg(target_os = "linux")]
 pub fn configure_static_loader_host() {
-    loader_host::enable();
-    bald_dynamic_library::library::set_process_loader_host(loader_host::exec);
+    bald_loader_host::configure("bald-dynamic");
 }
 
 /// A companion forced to use static glibc cannot safely load shared plugins.
@@ -99,12 +95,14 @@ fn run(
     let mut arguments = Some(bald_response::Arguments::load()?);
     #[cfg(target_os = "linux")]
     if replay {
-        arguments = Some(loader_host::replay(arguments.take().unwrap())?);
+        // SAFETY: this CLI entry point owns the inherited handoff descriptor;
+        // no Rust File has been constructed from it before replay.
+        arguments = Some(unsafe { bald_loader_host::replay(arguments.take().unwrap())? });
     }
     #[cfg(not(target_os = "linux"))]
     let _ = replay;
     #[cfg(target_os = "linux")]
-    let arguments = loader_host::retain(&mut arguments);
+    let arguments = bald_loader_host::retain(&mut arguments);
     #[cfg(not(target_os = "linux"))]
     let arguments = arguments.as_ref().unwrap();
     let argv: Vec<&str> = arguments.iter().collect();

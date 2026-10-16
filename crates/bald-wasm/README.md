@@ -35,6 +35,17 @@ clang --target=wasm32-unknown-unknown -nostdlib \
 
 `bald-wasm --help` lists the supported options.
 
+On Linux/glibc, Cargo also builds `bald-wasm-lto`. Keep it beside `bald-wasm`
+when installing the binaries manually. Larger LTO invocations hand off to this
+companion, which uses pinned mimalloc 2.3.2 for LLVM's C/C++ allocations while
+retaining the same optimizer settings. Parallel LTO hosts commit arena pages on demand; explicitly serial Wasm LTO
+uses eager commitment for lower latency. Explicit `MIMALLOC_*` overrides are
+preserved. Native-object links use the regular frontend. Dynamically linked frontends also
+keep LTO links with less than 256 KiB of resolved input files in the original
+process, avoiding an extra startup. Required static-runtime handoffs still run.
+A standalone dynamically linked frontend can still use LLVM without the
+optional companion. Cargo installations and the toolchain packager include it.
+
 ### memory64
 
 Compile with `--target=wasm64-unknown-unknown`. The standalone linker infers

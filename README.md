@@ -32,7 +32,7 @@ cargo install --locked --git https://github.com/kevinheavey/bald bald
 | `bald-elf` | `bald-elf` | ELF |
 | `bald-macho` | `bald-macho` | Mach-O |
 | `bald-pe` | `bald-pe` | PE/COFF |
-| `bald-wasm` | `bald-wasm` | WebAssembly |
+| `bald-wasm` | `bald-wasm` and `bald-wasm-lto` | WebAssembly |
 | `bald-lto-build` | `bald-lto-build` | Builds the LTO helper (below) |
 
 **No LLVM is needed** to build or to link objects: the build needs only Rust
@@ -176,6 +176,12 @@ dynamic thread-local storage. Normal object links stay in the static process.
 The companion handoff adds another process startup, which can slow small LTO
 links. For builds that use LTO, invoking `bald-dynamic` directly avoids that
 handoff; both executables are installed by the same Cargo command.
+On Linux/glibc the plugin hosts use pinned mimalloc 2.3.2 for C/C++ allocations.
+Parallel LTO hosts commit arena pages on demand; explicitly serial Wasm LTO
+uses eager commitment for lower latency. Explicit `MIMALLOC_*` overrides are
+preserved. LLVM's optimizer settings stay the same. `bald-wasm` also offers its adjacent
+`bald-wasm-lto` host when a link loads LLVM; native-object links run in the
+regular frontend. See [WebAssembly setup](crates/bald-wasm/README.md#use).
 Other hosts, debug builds and installations without a working static SDK
 retain their dynamic runtime defaults. Set `BALD_DYNAMIC_RUNTIME=1` during
 the build to explicitly select the dynamic runtime. Compact RELR relocations

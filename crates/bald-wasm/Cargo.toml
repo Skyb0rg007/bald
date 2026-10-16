@@ -3,6 +3,15 @@ name = "bald-wasm"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+default-run = "bald-wasm"
+
+[[bin]]
+name = "bald-wasm"
+path = "src/main.rs"
+
+[[bin]]
+name = "bald-wasm-lto"
+path = "src/lto_main.rs"
 
 [features]
 fuzzing = []
@@ -53,6 +62,12 @@ bald-reproduce = { path = "../bald-reproduce" }
 bald-output-io = { path = "../bald-output-io" }
 tempfile.workspace = true
 bald-timing = { path = "../bald-timing" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bald-loader-host = { path = "../bald-loader-host" }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
 
 [lints]
 workspace = true

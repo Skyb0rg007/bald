@@ -8,20 +8,34 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 // A static glibc process cannot safely load libraries with dynamic TLS.
 // One-shot frontends may hand the invocation to a dynamic companion instead.
-static LOADER_HOST: std::sync::OnceLock<fn() -> Result<()>> = std::sync::OnceLock::new();
+enum LoaderHost {
+    Required(fn() -> Result<()>),
+    Optional(fn() -> Result<()>),
+}
+static LOADER_HOST: std::sync::OnceLock<LoaderHost> = std::sync::OnceLock::new();
 
 /// Install a process handoff before any libraries or worker threads exist.
 /// The callback must replace this process or return an error.
 pub fn set_process_loader_host(host: fn() -> Result<()>) {
-    let _ = LOADER_HOST.set(host);
+    let _ = LOADER_HOST.set(LoaderHost::Required(host));
+}
+
+/// Offer a specialized host from a dynamically linked one-shot frontend.
+/// Returning successfully keeps this process when the optional host is absent.
+pub fn set_optional_process_loader_host(host: fn() -> Result<()>) {
+    let _ = LOADER_HOST.set(LoaderHost::Optional(host));
 }
 
 /// Ensure a one-shot process has a dynamic runtime before loading a plugin.
 /// GNU linker plugins use a separate loader but require the same TLS support.
 pub fn require_dynamic_runtime() -> Result<()> {
-    if let Some(host) = LOADER_HOST.get() {
-        host()?;
-        anyhow::bail!("dynamic plugin host returned without replacing this process");
+    match LOADER_HOST.get() {
+        Some(LoaderHost::Required(host)) => {
+            host()?;
+            anyhow::bail!("dynamic plugin host returned without replacing this process");
+        }
+        Some(LoaderHost::Optional(host)) => host()?,
+        None => (),
     }
     Ok(())
 }

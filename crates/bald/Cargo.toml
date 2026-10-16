@@ -438,3 +438,6 @@ path = "tests/macho/import_relink.rs"
 [[test]]
 name = "macho_import_policy"
 path = "tests/macho/import_policy.rs"
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }

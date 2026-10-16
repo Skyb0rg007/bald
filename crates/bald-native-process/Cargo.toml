@@ -18,8 +18,7 @@ bald-run-wrapper = { path = "../bald-run-wrapper" }
 anyhow.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libc.workspace = true
-tempfile.workspace = true
+bald-loader-host = { path = "../bald-loader-host" }
 
 [lints]
 workspace = true

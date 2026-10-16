@@ -12,13 +12,19 @@ pub mod bitstream;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
 
-/// The storage::Header layout this reader understands (LLVM's
-/// `kCurrentVersion`, unchanged since LLVM 11).
+/// The legacy storage::Header version used by the test fixture writer.
 pub const VERSION: usize = 3;
 /// Bytes in storage::Header.
 pub const HEADER_SIZE: usize = 76;
 /// Bytes in one storage::Symbol.
 pub const SYMBOL_SIZE: usize = 24;
+
+/// Versions 3 and 4 share the header, module and symbol fields read here.
+/// Version 4 adds COMDAT selection kinds; these readers do not decode COMDATs.
+/// Other versions must still go through LLVM's reconstruction path.
+pub fn has_symbol_layout(table: &[u8]) -> bool {
+    table.len() >= HEADER_SIZE && matches!(word(table, 0), Ok(3 | 4))
+}
 
 // storage::Symbol::FlagBits.
 const FB_UNDEFINED: u32 = 1 << 3;
@@ -81,7 +87,7 @@ pub fn linker_symbols(data: &[u8]) -> Option<Vec<Symbol<'_>>> {
 /// header. `None` when the file carries no table this reader understands.
 pub fn target_triple(data: &[u8]) -> Option<&[u8]> {
     let tables = bitstream::extract(data).ok()?;
-    if tables.symbols.len() < HEADER_SIZE || word(tables.symbols, 0).ok()? != VERSION {
+    if !has_symbol_layout(tables.symbols) {
         return None;
     }
     range(tables.symbols, 44, tables.strings, 1).ok()
@@ -98,7 +104,7 @@ pub fn producer_major(data: &[u8]) -> Option<u32> {
         Some(producer) => producer.strip_prefix(b"LLVM")?.to_vec(),
         None => {
             let tables = bitstream::extract(data).ok()?;
-            if tables.symbols.len() < HEADER_SIZE || word(tables.symbols, 0).ok()? != VERSION {
+            if !has_symbol_layout(tables.symbols) {
                 return None;
             }
             range(tables.symbols, 4, tables.strings, 1).ok()?.to_vec()
@@ -144,7 +150,7 @@ pub fn archive_producer_major(data: &[u8]) -> Option<u32> {
 }
 
 fn read_symbols<'a>(table: &[u8], strings: &'a [u8]) -> Result<Option<Vec<Symbol<'a>>>> {
-    if table.len() < HEADER_SIZE || word(table, 0)? != VERSION {
+    if !has_symbol_layout(table) {
         return Ok(None);
     }
     let symbols = range(table, 28, table, SYMBOL_SIZE)?;
@@ -242,7 +248,7 @@ mod tests {
     #[test]
     fn unknown_layouts_and_missing_tables_are_opaque() {
         let (mut table, strings) = table(&[("def", FB_GLOBAL)]);
-        table[0] = 4;
+        table[0] = 99;
         assert!(linker_symbols(&bitcode_with_symtab(&table, &strings)).is_none());
         assert!(linker_symbols(b"BC\xc0\xde").is_none());
         assert!(linker_symbols(b"not bitcode").is_none());
@@ -310,6 +316,32 @@ mod tests {
         );
         assert_eq!(producer_major(b"BC\xc0\xde"), None);
         assert_eq!(producer_major(b"not bitcode"), None);
+    }
+
+    #[test]
+    fn version_four_keeps_common_symbol_and_target_fields() {
+        let (mut table, mut strings) =
+            table(&[("def", FB_GLOBAL), ("ref", FB_GLOBAL | FB_UNDEFINED)]);
+        table[0] = 4;
+        let triple = b"wasm32-unknown-unknown";
+        table[44..48].copy_from_slice(&(strings.len() as u32).to_le_bytes());
+        table[48..52].copy_from_slice(&(triple.len() as u32).to_le_bytes());
+        strings.extend_from_slice(triple);
+        let producer = b"23.1.4";
+        table[4..8].copy_from_slice(&(strings.len() as u32).to_le_bytes());
+        table[8..12].copy_from_slice(&(producer.len() as u32).to_le_bytes());
+        strings.extend_from_slice(producer);
+        let file = bitcode_with_symtab(&table, &strings);
+        assert_eq!(target_triple(&file), Some(triple.as_slice()));
+        assert_eq!(producer_major(&file), Some(23));
+        assert_eq!(
+            linker_symbols(&file).unwrap(),
+            [
+                (b"def".as_slice(), SymbolKind::Defined),
+                (b"ref", SymbolKind::Undefined)
+            ]
+        );
+        assert!(!super::has_symbol_layout(&table[..75]));
     }
 
     #[test]

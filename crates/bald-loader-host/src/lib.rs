@@ -1,4 +1,5 @@
-//! Replace a static one-shot process when it first needs a shared plugin.
+//! Handoff to a dedicated one-shot plugin host without re-expanding response files.
+#![cfg(target_os = "linux")]
 use anyhow::{Context, Result, ensure};
 use bald_response::Arguments;
 use std::io::{Read as _, Seek as _, Write as _};
@@ -9,18 +10,51 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+static COMPANION: OnceLock<&'static str> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static ARGUMENTS: OnceLock<Arguments> = OnceLock::new();
+static OPTIONAL: AtomicBool = AtomicBool::new(false);
+static ELIGIBLE: AtomicBool = AtomicBool::new(false);
+static SERIAL_LTO: AtomicBool = AtomicBool::new(false);
 const REPLAY_OPTION: &str = "--bald-internal-expanded-arguments-fd=";
 const MAGIC: &[u8] = b"bald-expanded-arguments-v1\0";
 
-pub(crate) fn enable() {
+/// Configure before argument retention, libraries or worker threads exist.
+pub fn configure(companion: &'static str) {
+    let _ = COMPANION.set(companion);
     ENABLED.store(true, Ordering::Relaxed);
+    bald_dynamic_library::library::set_process_loader_host(exec);
 }
 
-// The static frontend is one-shot. Move its existing buffers into process-
+/// Offer an optimized host without requiring it for standalone dynamic installs.
+pub fn configure_optional(companion: &'static str) {
+    OPTIONAL.store(true, Ordering::Relaxed);
+    let _ = COMPANION.set(companion);
+    ENABLED.store(true, Ordering::Relaxed);
+    bald_dynamic_library::library::set_optional_process_loader_host(|| {
+        static ATTEMPTED: AtomicBool = AtomicBool::new(false);
+        if !ATTEMPTED.swap(true, Ordering::Relaxed)
+            && ELIGIBLE.load(Ordering::Relaxed)
+            && companion_path()?.is_file()
+        {
+            exec()?;
+        }
+        Ok(())
+    });
+}
+
+/// Decide at the first actual LTO input whether an extra startup can pay off.
+/// Native-object links never call this; required handoffs ignore the hint.
+pub fn prepare_optional_handoff(serial: bool, eligible: impl FnOnce() -> bool) {
+    SERIAL_LTO.store(serial, Ordering::Relaxed);
+    if OPTIONAL.load(Ordering::Relaxed) {
+        ELIGIBLE.store(eligible(), Ordering::Relaxed);
+    }
+}
+
+// A configured frontend is one-shot. Move its existing buffers into process-
 // lifetime storage without copying tokens; exec may need them from a worker.
-pub(crate) fn retain(arguments: &mut Option<Arguments>) -> &Arguments {
+pub fn retain(arguments: &mut Option<Arguments>) -> &Arguments {
     if ENABLED.load(Ordering::Relaxed) {
         ARGUMENTS.get_or_init(|| arguments.take().unwrap())
     } else {
@@ -59,7 +93,11 @@ fn snapshot(arguments: &Arguments) -> Result<std::fs::File> {
     Ok(file)
 }
 
-pub(crate) fn replay(arguments: Arguments) -> bald_error::Result<Arguments> {
+/// Restore the expanded command line in a one-shot companion entry point.
+/// # Safety
+/// A descriptor named by the private replay option must be unowned by Rust;
+/// this function takes ownership of the descriptor inherited through exec.
+pub unsafe fn replay(arguments: Arguments) -> bald_error::Result<Arguments> {
     let fd = {
         let mut tokens = arguments.iter();
         let fd = tokens
@@ -93,19 +131,46 @@ pub(crate) fn replay(arguments: Arguments) -> bald_error::Result<Arguments> {
     restore().with_kind(bald_error::ErrorKind::InvalidInvocation)
 }
 
-pub(crate) fn exec() -> Result<()> {
-    let current = std::env::current_exe().context("locating static linker executable")?;
-    let host = current.with_file_name("bald-dynamic");
-    ensure!(
-        host != current,
-        "dynamic loader companion must not be statically linked"
-    );
+fn companion_path() -> Result<std::path::PathBuf> {
+    Ok(
+        std::env::current_exe()?
+            .with_file_name(COMPANION.get().context("configuring plugin host")?),
+    )
+}
+
+fn exec() -> Result<()> {
+    let current = std::env::current_exe().context("locating linker executable")?;
+    let host = current.with_file_name(COMPANION.get().context("configuring plugin host")?);
+    ensure!(host != current, "plugin host must differ from the frontend");
     let arguments = ARGUMENTS
         .get()
         .context("retaining original linker arguments")?;
     let snapshot = snapshot(arguments)?;
     let mut command = std::process::Command::new(&host);
     command.arg(format!("{REPLAY_OPTION}{}", snapshot.as_raw_fd()));
+    // Plugin hosts use mimalloc. Set the default before its constructors can
+    // reserve arenas; setting it in main is too late for the first arena.
+    // Serial LTO benefits from eager commitment; parallel hosts commit on
+    // demand to bound worker arena RSS. Explicit user options take priority.
+    // Preserve both supported environment spellings and the legacy option.
+    if [
+        "MIMALLOC_ARENA_EAGER_COMMIT",
+        "mimalloc_arena_eager_commit",
+        "MIMALLOC_EAGER_REGION_COMMIT",
+        "mimalloc_eager_region_commit",
+    ]
+    .iter()
+    .all(|key| std::env::var_os(key).is_none())
+    {
+        command.env(
+            "MIMALLOC_ARENA_EAGER_COMMIT",
+            if SERIAL_LTO.load(Ordering::Relaxed) {
+                "2"
+            } else {
+                "0"
+            },
+        );
+    }
     if let Some(program) = arguments.program() {
         command.arg0(program);
     }
@@ -123,8 +188,9 @@ pub(crate) fn exec() -> Result<()> {
     // waitpid and receives this host's exit status after the output is ready.
     Err(command.exec()).with_context(|| {
         format!(
-            "cannot execute dynamic plugin host {}; install it beside bald",
-            host.display()
+            "cannot execute plugin host {}; install it beside {}",
+            host.display(),
+            current.file_name().unwrap_or_default().to_string_lossy()
         )
     })
 }
@@ -150,9 +216,12 @@ mod tests {
         let file = super::snapshot(&arguments).unwrap();
         let fd = file.into_raw_fd();
         let command = format!("{}{fd}\0", super::REPLAY_OPTION).into_bytes();
-        let restored = super::replay(
-            bald_response::Arguments::from_expanded(Some("LiNk.ExE".into()), command).unwrap(),
-        )
+        // SAFETY: into_raw_fd transferred ownership of the snapshot descriptor.
+        let restored = unsafe {
+            super::replay(
+                bald_response::Arguments::from_expanded(Some("LiNk.ExE".into()), command).unwrap(),
+            )
+        }
         .unwrap();
         assert_eq!(restored.iter().collect::<Vec<_>>(), tokens);
         assert_eq!(restored.program(), Some(std::ffi::OsStr::new("LiNk.ExE")));

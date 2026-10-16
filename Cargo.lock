@@ -63,6 +63,7 @@ dependencies = [
  "bald-wasm",
  "libc",
  "memmap2",
+ "mold-mimalloc-sys",
  "rayon",
  "tempfile",
 ]
@@ -3838,6 +3839,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-loader-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic-library",
+ "bald-error",
+ "bald-response",
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-lto"
 version = "0.1.0"
 dependencies = [
@@ -5166,14 +5179,13 @@ dependencies = [
  "bald-dynamic-library",
  "bald-error",
  "bald-gcc-lto-route",
+ "bald-loader-host",
  "bald-memory-advice",
  "bald-native-types",
  "bald-output-stage",
  "bald-output-unmap",
  "bald-response",
  "bald-run-wrapper",
- "libc",
- "tempfile",
 ]
 
 [[package]]
@@ -8713,6 +8725,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-llvm-lto",
+ "bald-loader-host",
  "bald-output-io",
  "bald-reproduce",
  "bald-response",
@@ -8743,6 +8756,7 @@ dependencies = [
  "bald-wasm-select",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",
+ "mold-mimalloc-sys",
  "tempfile",
 ]
 
@@ -9347,6 +9361,7 @@ dependencies = [
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
  "bald-llvm-wasm-metadata",
+ "bald-loader-host",
  "bald-wasm-names",
  "bald-wasm-options",
  "hashbrown 0.15.5",
@@ -9933,6 +9948,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cty"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b365fabc795046672053e29c954733ec3b05e4be654ab130fe8f1f94d7051f35"
+
+[[package]]
 name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10094,6 +10115,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
+]
+
+[[package]]
+name = "mold-mimalloc-sys"
+version = "0.1.49"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66a79c372cdbf45bf4548fd4aa40a0b2805ef2ee8e25e5185e11bf2b5c5de366"
+dependencies = [
+ "cc",
+ "cty",
 ]
 
 [[package]]

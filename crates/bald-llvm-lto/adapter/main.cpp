@@ -45,15 +45,15 @@ template <class T> static Error pruningError(T result) {
 // Rust owns the completed object collection and deterministic task ordering.
 class ObjectStream : public CachedFileStream {
   SmallVector<char, 0> bytes;
-  std::function<void(StringRef)> complete;
+  std::function<void(SmallVector<char, 0> &&)> complete;
 public:
-  ObjectStream(std::function<void(StringRef)> complete)
+  ObjectStream(std::function<void(SmallVector<char, 0> &&)> complete)
       : CachedFileStream(nullptr), complete(std::move(complete)) {
     OS = std::make_unique<raw_svector_ostream>(bytes);
   }
   ~ObjectStream() override {
     OS.reset();
-    complete(StringRef(bytes.data(), bytes.size()));
+    complete(std::move(bytes));
   }
 };
 // Forward LLVM's sequential linked-object list writes to the Rust-owned file.
@@ -96,9 +96,21 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
     d.print(printer);
     emit(context, 3 + uint32_t(d.getSeverity()), text.data(), text.size());
   };
-  auto object = [&](unsigned task, StringRef bytes) {
+  struct Completed {
+    SmallVector<char, 0> bytes;
+    std::unique_ptr<MemoryBuffer> cached;
+    bool emitted = false;
+  };
+  std::vector<Completed> completed;
+  bool deferObjects = false;
+  auto object = [&](unsigned task, SmallVector<char, 0> &&bytes) {
     std::lock_guard<std::mutex> lock(diagnostics);
-    emitObject(context, task, bytes.data(), bytes.size());
+    if (deferObjects) {
+      completed[task].bytes = std::move(bytes);
+      completed[task].emitted = true;
+    } else {
+      emitObject(context, task, bytes.data(), bytes.size());
+    }
   };
   // As lld's --lto-emit-llvm: each task's optimized module, not its code.
   if (request.has(wire::EmitLlvm))
@@ -106,7 +118,7 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
       SmallVector<char, 0> bytes;
       raw_svector_ostream stream(bytes);
       WriteBitcodeToFile(module, stream);
-      object(task, StringRef(bytes.data(), bytes.size()));
+      object(task, std::move(bytes));
       return false;
     };
   // As lld's --lto-emit-asm: each task's assembly.
@@ -160,6 +172,9 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
     if (auto e = generator.add(std::move(files[i]), resolutions)) return e;
   }
 
+  deferObjects = request.has(wire::ProcessLifetime) && !request.has(wire::Native)
+      && threads != 1 && generator.getMaxTasks() > 1;
+  if (deferObjects) completed.resize(generator.getMaxTasks());
   auto taskName = [&](unsigned task, const Twine &name) {
     if (request.has(wire::EmitAsm) || savePrelink) {
       std::string record = std::to_string(task) + '\0' + name.str();
@@ -169,7 +184,7 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
   };
   auto add = [&](unsigned task, const Twine &name) -> Expected<std::unique_ptr<CachedFileStream>> {
     taskName(task, name);
-    return std::make_unique<ObjectStream>([&, task](StringRef bytes) { object(task, bytes); });
+    return std::make_unique<ObjectStream>([&, task](SmallVector<char, 0> &&bytes) { object(task, std::move(bytes)); });
   };
   auto cachePath = request.cache.str();
   auto policy = parseCachePruningPolicy(request.cache_policy.str());
@@ -179,12 +194,32 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
     auto c = localCache("bald ThinLTO", "bald-cache", cachePath,
       [&](unsigned task, const Twine &name, std::unique_ptr<MemoryBuffer> buffer) {
         taskName(task, name);
-        object(task, buffer->getBuffer());
+        std::lock_guard<std::mutex> lock(diagnostics);
+        if (deferObjects) {
+          completed[task].cached = std::move(buffer);
+          completed[task].emitted = true;
+        } else {
+          auto bytes = buffer->getBuffer();
+          emitObject(context, task, bytes.data(), bytes.size());
+        }
     });
     if (!c) return c.takeError();
     cache = std::move(*c);
   }
   if (auto e = generator.run(add, cache)) return e;
+  // All LLVM workers have joined. Keep Rust object copies on the caller's
+  // allocator magazine, rather than first-touching one per backend worker.
+  for (unsigned task = 0; task < completed.size(); ++task) {
+    auto &result = completed[task];
+    if (!result.emitted) continue;
+    auto bytes = result.cached ? result.cached->getBuffer()
+        : StringRef(result.bytes.data(), result.bytes.size());
+    std::lock_guard<std::mutex> lock(diagnostics);
+    emitObject(context, task, bytes.data(), bytes.size());
+    result = Completed{};
+  }
+  // Release cache mappings before pruning, including on Windows.
+  completed.clear();
   if (!cachePath.empty())
     if (auto e = pruningError(pruneCache(cachePath, *policy))) return e;
   // As with Bald's ProcessLifetime owners, a one-shot CLI can let exit reclaim

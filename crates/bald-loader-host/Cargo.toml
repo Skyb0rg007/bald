@@ -1,0 +1,15 @@
+[package]
+name = "bald-loader-host"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-dynamic-library = { path = "../bald-dynamic-library" }
+bald-error = { path = "../bald-error" }
+bald-response = { path = "../bald-response" }
+libc.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

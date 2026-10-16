@@ -40,13 +40,20 @@ def main():
     backend = package/'lib/bald/wasm-lto'
     worker = backend/manifest['helper']
     runtime = {}
-    for path in [package/'bin/bald', package/'bin/bald-wasm', worker, backend/manifest['library']]:
+    interpreters = set()
+    executables = [package/'bin'/name for name in ['bald', 'bald-wasm', 'bald-dynamic', 'bald-wasm-lto']]
+    for path in executables:
+        needed = dependencies(path)
+        runtime.update(needed)
+        # The static frontend has no PT_INTERP; its dynamic companion does.
+        if needed:
+            interpreters.add(run('patchelf', '--print-interpreter', path))
+    for path in [worker, backend/manifest['library']]:
         runtime.update(dependencies(path))
     runtime = {name: path for name, path in runtime.items()
                if not name.startswith(('libLLVM', 'libLTO'))}
     assert set(runtime) == set(metadata['system_dependencies']), 'runtime dependency manifest is stale'
-    interpreters = sorted({run('patchelf', '--print-interpreter', path)
-                           for path in [package/'bin/bald', package/'bin/bald-wasm']})
+    interpreters = sorted(interpreters)
     def runtime_file(name, fallback):
         if args.runtime_lib_dir is None:
             return Path(fallback)
@@ -129,7 +136,7 @@ def main():
                                  '--thinlto-cache-policy=prune_interval=0s:cache_size_files=8',
                                  '--thinlto-emit-index-files', '--thinlto-emit-imports-files'])
                             execute('/work/result.wasm', wide)
-                            assert list((root/'work/cache').glob('llvmcache-*')), 'ThinLTO cache stayed empty'
+                            assert list((root/'work/cache').rglob('llvmcache-*')), 'ThinLTO cache stayed empty'
                         assert (root/(objects[0].lstrip('/')+'.thinlto.bc')).is_file()
                         assert (root/(objects[0].lstrip('/')+'.imports')).is_file()
                     partial = f'/work/partial-{name}-{mode}-{wide}.o'
@@ -167,7 +174,7 @@ def main():
             protected = root/'work/protected.wasm'
             protected.write_bytes(b'previous output')
             result = link(name, objects, ['--no-entry', '--export=result'], '/work/protected.wasm', ok=False)
-            assert 'LLVM bitcode requires' in result.stderr, result.stderr
+            assert 'bitcode' in result.stderr and 'libLTO' in result.stderr, result.stderr
             assert protected.read_bytes() == b'previous output'
     report = {'llvm_version': metadata['llvm_version'], 'host': metadata['host'],
               'runtime_library_directory': str(args.runtime_lib_dir) if args.runtime_lib_dir else None,

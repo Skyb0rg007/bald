@@ -41,7 +41,10 @@ path = "src/dynamic.rs"
     # install policy also checks whether a forced-static companion registers
     # its loader guard. The real plugin failure path is checked separately.
     companion = Path(__file__).resolve().parents[1] / "crates/bald/src/dynamic.rs"
-    (source / "dynamic.rs").write_text('''mod bald_bumpalloc {
+    # Allocator bindings have their own ELF/LTO checks; keep this fixture
+    # independent of registry downloads while testing runtime selection.
+    (source / "dynamic.rs").write_text('''mod mold_mimalloc_sys { pub unsafe fn mi_option_set_default(_: i32, _: i64) {} }
+mod bald_bumpalloc {
     pub type Bump = std::alloc::System;
     #[allow(non_upper_case_globals)]
     pub const Bump: Bump = std::alloc::System;
