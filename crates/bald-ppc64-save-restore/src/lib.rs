@@ -291,8 +291,8 @@ fn object(big_endian: bool) -> Vec<u8> {
         e_entry: 0,
         e_phoff: 0,
         e_shoff: sh_off as u64,
-        // The ABI version: ELFv1 or ELFv2.
-        e_flags: if big_endian { 1 } else { 2 },
+        // Big-endian routines work with either ABI; little-endian uses ELFv2.
+        e_flags: if big_endian { 0 } else { 2 },
         e_ehsize: ehdr_size as u16,
         e_phentsize: 0,
         e_phnum: 0,
@@ -383,13 +383,13 @@ mod tests {
     }
 
     #[test]
-    fn the_big_endian_object_is_transcoded_elfv1_with_big_endian_code() {
+    fn the_big_endian_object_is_abi_neutral_with_big_endian_code() {
         let data = super::object(true);
         assert_eq!(
             data[bald_elf_types::EI_TRANSCODED_MSB],
             bald_elf_types::ELFDATA2MSB
         );
-        assert_eq!(u32::from_le_bytes(data[48..52].try_into().unwrap()), 1);
+        assert_eq!(u32::from_le_bytes(data[48..52].try_into().unwrap()), 0);
         // `.text` starts right after the header: `std r14,-144(r1)`.
         assert_eq!(&data[64..68], &0xf9c1_ff70u32.to_be_bytes());
     }

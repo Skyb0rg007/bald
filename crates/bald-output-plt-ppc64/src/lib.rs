@@ -13,14 +13,14 @@
 //! psABI's `.plt`) is left for the loader to fill, as mold leaves it.
 
 use bald_elf_abi::Rela;
+use bald_elf_ppc64::field::write32;
 use bald_elf_ppc64::{
-    BCTR, MTCTR_R12, NOP, PLT_GLINK, PLT_RESOLVER, PLT_TAIL, R_PPC64_JMP_SLOT, STD_R2_24_R1,
-    TOC_BIAS, fits_ha, fits34, ha, lo, r12_from_toc64, save_r2_branch_reaches, thunk_is_far,
+    Abi, BCTR, MTCTR_R12, NOP, PLT_GLINK, PLT_RESOLVER, PLT_TAIL, R_PPC64_JMP_SLOT, STD_R2_24_R1,
+    TOC_BIAS, V2, fits_ha, fits34, ha, lo, r12_from_toc64, save_r2_branch_reaches, thunk_is_far,
 };
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::DynsymMap;
-use bald_output_apply_util::write32;
 
 pub mod v1;
 
@@ -33,23 +33,23 @@ pub(crate) fn branch(from: u64, to: u64) -> u32 {
 
 /// One 16-byte call stub at `at` loading `slot` (an absolute address)
 /// relative to `toc`, then branching to the shared `mtctr r12; bctr`.
-fn write_stub(out: &mut [u8], at: usize, stub_addr: u64, slot: u64, toc: u64, tail: u64) {
+fn write_stub<A: Abi>(out: &mut [u8], at: usize, stub_addr: u64, slot: u64, toc: u64, tail: u64) {
     let v = slot.wrapping_sub(toc);
-    write32(out, at, STD_R2_24_R1);
-    write32(out, at + 4, 0x3d82_0000 | u32::from(ha(v))); // addis r12, r2, slot@toc@ha
-    write32(out, at + 8, 0xe98c_0000 | u32::from(lo(v) & 0xfffc)); // ld r12, slot@toc@l(r12)
-    write32(out, at + 12, branch(stub_addr + 12, tail));
+    write32::<A>(out, at, STD_R2_24_R1);
+    write32::<A>(out, at + 4, 0x3d82_0000 | u32::from(ha(v))); // addis r12, r2, slot@toc@ha
+    write32::<A>(out, at + 8, 0xe98c_0000 | u32::from(lo(v) & 0xfffc)); // ld r12, slot@toc@l(r12)
+    write32::<A>(out, at + 12, branch(stub_addr + 12, tail));
 }
 
 /// A Power10 caller's twin of a call stub: `pld r12, slot@pcrel; mtctr r12;
 /// bctr`. 16-byte aligned, so the prefixed load cannot cross a 64-byte
 /// boundary.
-fn write_notoc_stub(out: &mut [u8], at: usize, stub_addr: u64, slot: u64) {
+fn write_notoc_stub<A: Abi>(out: &mut [u8], at: usize, stub_addr: u64, slot: u64) {
     let v = slot.wrapping_sub(stub_addr);
-    write32(out, at, 0x0410_0000 | ((v >> 16) as u32 & 0x3_ffff));
-    write32(out, at + 4, 0xe580_0000 | (v as u32 & 0xffff));
-    write32(out, at + 8, MTCTR_R12);
-    write32(out, at + 12, BCTR);
+    write32::<A>(out, at, 0x0410_0000 | ((v >> 16) as u32 & 0x3_ffff));
+    write32::<A>(out, at + 4, 0xe580_0000 | (v as u32 & 0xffff));
+    write32::<A>(out, at + 8, MTCTR_R12);
+    write32::<A>(out, at + 12, BCTR);
 }
 
 /// Write `.rela.plt` record `index`: the `JUMP_SLOT` binding `global` at
@@ -71,9 +71,9 @@ pub(crate) fn write_jump_slot(
     out[at..at + 24].copy_from_slice(bytemuck::bytes_of(&r));
 }
 
-fn write_tail(out: &mut [u8], at: usize) {
-    write32(out, at, MTCTR_R12);
-    write32(out, at + 4, BCTR);
+fn write_tail<A: Abi>(out: &mut [u8], at: usize) {
+    write32::<A>(out, at, MTCTR_R12);
+    write32::<A>(out, at + 4, BCTR);
 }
 
 pub struct PltSections<'a> {
@@ -85,7 +85,7 @@ pub struct PltSections<'a> {
 }
 
 /// Write the PLT, its JUMP_SLOT relocations, and nothing into `.got.plt`.
-pub fn write_plt(
+pub fn write_plt<A: Abi>(
     out: &mut [u8],
     symbols: &[GlobalId],
     dynsym_map: &DynsymMap,
@@ -100,7 +100,7 @@ pub fn write_plt(
     } = sections;
     let base = plt.offset as usize;
     let tail = plt.addr + PLT_TAIL;
-    write_tail(out, base + PLT_TAIL as usize);
+    write_tail::<A>(out, base + PLT_TAIL as usize);
 
     // The lazy-binding resolver, mold's: find this code's address, turn the
     // glink stub's (in r12) into an index in r0, and enter the loader's
@@ -123,12 +123,12 @@ pub fn write_plt(
         BCTR,                                    // bctr
     ];
     for (i, insn) in code.into_iter().enumerate() {
-        write32(out, base + PLT_RESOLVER as usize + 4 * i, insn);
+        write32::<A>(out, base + PLT_RESOLVER as usize + 4 * i, insn);
     }
     let toc = got_addr + TOC_BIAS;
     for (i, &global) in symbols.iter().enumerate() {
         let glink = plt.addr + PLT_GLINK + 4 * i as u64;
-        write32(
+        write32::<A>(
             out,
             base + (PLT_GLINK + 4 * i as u64) as usize,
             branch(glink, resolver),
@@ -136,22 +136,22 @@ pub fn write_plt(
         let stub = header_size + 16 * i as u64;
         // `.got.plt` reserves two words for the loader: resolver, link map.
         let slot = got_plt.addr + 8 * (2 + i as u64);
-        write_stub(out, base + stub as usize, plt.addr + stub, slot, toc, tail);
+        write_stub::<A>(out, base + stub as usize, plt.addr + stub, slot, toc, tail);
         let twin = stub + bald_elf_ppc64::plt_notoc_shift(symbols.len() as u64);
-        write_notoc_stub(out, base + twin as usize, plt.addr + twin, slot);
+        write_notoc_stub::<A>(out, base + twin as usize, plt.addr + twin, slot);
         write_jump_slot(out, rela_plt, i as u64, slot, dynsym_map, global);
     }
     // Pad between the glink stubs and the first call stub with traps.
     let glink_end = PLT_GLINK + 4 * symbols.len() as u64;
     for at in (glink_end..header_size).step_by(4) {
-        write32(out, base + at as usize, TRAP);
+        write32::<A>(out, base + at as usize, TRAP);
     }
 }
 
 /// Write IFUNC `index`'s three stubs (see `bald_elf_ppc64::iplt_size`),
 /// all loading the `.igot` slot its resolver fills, and with the first
 /// stub the shared tails.
-pub fn write_iplt_stub(
+pub fn write_iplt_stub<A: Abi>(
     out: &mut [u8],
     iplt: &OutputSection,
     count: usize,
@@ -167,16 +167,19 @@ pub fn write_iplt_stub(
     let at = 16 * index as u64;
     // The address stub: `mflr r0; bl tail; .quad slot - (stub + 8)`.
     let here = iplt.addr + at;
-    write32(out, base + at as usize, 0x7c08_02a6);
-    write32(
+    write32::<A>(out, base + at as usize, 0x7c08_02a6);
+    write32::<A>(
         out,
         base + at as usize + 4,
         branch(here + 4, iplt.addr + address_tail) | 1,
     );
     let disp = slot.wrapping_sub(here + 8);
-    out[base + at as usize + 8..base + at as usize + 16].copy_from_slice(&disp.to_le_bytes());
+    A::put64(
+        &mut out[base + at as usize + 8..base + at as usize + 16],
+        disp,
+    );
     let toc_stub = at + toc_stubs;
-    write_stub(
+    write_stub::<A>(
         out,
         base + toc_stub as usize,
         iplt.addr + toc_stub,
@@ -185,7 +188,7 @@ pub fn write_iplt_stub(
         iplt.addr + toc_tail,
     );
     let twin = at + bald_elf_ppc64::iplt_notoc_shift(count);
-    write_notoc_stub(out, base + twin as usize, iplt.addr + twin, slot);
+    write_notoc_stub::<A>(out, base + twin as usize, iplt.addr + twin, slot);
     if index == 0 {
         // mflr r12 (the address of the stub's displacement); mtlr r0;
         // ld r11, 0(r12); ldx r12, r12, r11; mtctr r12; bctr.
@@ -201,11 +204,11 @@ pub fn write_iplt_stub(
             TRAP,
         ];
         for (i, insn) in code.into_iter().enumerate() {
-            write32(out, tail + 4 * i, insn);
+            write32::<A>(out, tail + 4 * i, insn);
         }
-        write_tail(out, base + toc_tail as usize);
-        write32(out, base + toc_tail as usize + 8, TRAP);
-        write32(out, base + toc_tail as usize + 12, TRAP);
+        write_tail::<A>(out, base + toc_tail as usize);
+        write32::<A>(out, base + toc_tail as usize + 8, TRAP);
+        write32::<A>(out, base + toc_tail as usize + 12, TRAP);
     }
 }
 
@@ -224,7 +227,7 @@ fn pla(at: u64, target: u64) -> [u32; 2] {
 /// thunk whose `b` cannot reach (`save_r2_branch_reaches`), a Power10 thunk
 /// at 60 mod 64 and a TOC caller's thunk to a far target (`thunk_is_far`),
 /// 48 for an r2-saving one to a far target.
-pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usize) {
+pub fn thunk_code_in<A: Abi>(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usize) {
     let toc_branch = |v: u64| {
         [
             0x3d82_0000 | u32::from(ha(v)),
@@ -280,9 +283,14 @@ pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usi
     };
     let mut code = [0u8; 48];
     for (at, word) in code.as_chunks_mut::<4>().0.iter_mut().zip(words) {
-        at.copy_from_slice(&word.to_le_bytes());
+        A::put32(at, *word);
     }
     (code, words.len() * 4)
+}
+
+/// Little-endian ELFv2 thunk, retained for callers that only need its shape.
+pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usize) {
+    thunk_code_in::<V2>(addr, target, kind, toc)
 }
 
 /// Does the thunk `thunk_code` writes reach its target? A `pla` reaches

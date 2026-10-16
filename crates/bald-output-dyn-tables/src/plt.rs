@@ -61,9 +61,18 @@ pub fn write(
         got_addr: layout.got_addr,
     };
     match arch {
-        Arch::Ppc64 => {
-            bald_output_plt_ppc64::write_plt(out, layout.symbols, layout.dynsym_map, ppc64_sections)
-        }
+        Arch::Ppc64 => bald_output_plt_ppc64::write_plt::<bald_elf_ppc64::V2>(
+            out,
+            layout.symbols,
+            layout.dynsym_map,
+            ppc64_sections,
+        ),
+        Arch::Ppc64Be => bald_output_plt_ppc64::write_plt::<bald_elf_ppc64::V2Be>(
+            out,
+            layout.symbols,
+            layout.dynsym_map,
+            ppc64_sections,
+        ),
         Arch::Ppc64V1 => bald_output_plt_ppc64::v1::write_plt(
             out,
             layout.symbols,

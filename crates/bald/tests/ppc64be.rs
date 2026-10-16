@@ -790,23 +790,27 @@ fn static_pie_relocates_itself_and_emit_relocs_keeps_relocations() {
     assert!(t.readelf(&["-r"], "emit").contains("R_PPC64_TOC16_HA"));
 }
 
-/// Big-endian ELFv2 objects (musl's ABI) are not this target: refused by
-/// name, as a little-endian ELFv1 one is by the ppc64le target. And GNU
-/// ld's emulation name for the target is accepted.
+/// GNU ld's emulation accepts both big-endian ABIs; mixing them is invalid.
 #[test]
-fn elfv2_objects_are_refused_and_the_emulation_is_accepted() {
+fn elfv2_abi_headers_are_accepted_and_mixed_abis_are_refused() {
     let Some(t) = setup() else {
         return;
     };
-    t.write("f.c", "int f(void) { return 1; }\n");
-    t.cc(&["-O2", "-c", "f.c"]);
-    t.bald_ok(&["-m", "elf64ppc", "-r", "-o", "ok.o", "f.o"]);
-    let mut bytes = std::fs::read(t.path("f.o")).unwrap();
-    // e_flags sits at 48 in a 64-bit header; 2 says ELFv2.
-    bytes[48..52].copy_from_slice(&2u32.to_be_bytes());
-    std::fs::write(t.path("v2.o"), bytes).unwrap();
-    let out = t.bald(&["-r", "-o", "out.o", "v2.o"]);
-    assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("ELFv2"), "{stderr}");
+    t.write("v1.c", "int v1(void) { return 1; }\n");
+    t.write("v2.c", "int v2(void) { return 2; }\n");
+    t.cc(&["-O2", "-c", "v1.c"]);
+    t.cc(&["-O2", "-mabi=elfv2", "-c", "v2.c"]);
+    for (name, abi) in [("v1", "abiv1"), ("v2", "abiv2")] {
+        t.bald_ok(&["-m", "elf64ppc", "-r", "-o", "ok.o", &format!("{name}.o")]);
+        assert!(t.readelf(&["-h"], "ok.o").contains(abi));
+    }
+    for inputs in [["v1.o", "v2.o"], ["v2.o", "v1.o"]] {
+        let out = t.bald(&["-r", "-o", "out.o", inputs[0], inputs[1]]);
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("incompatible") && stderr.contains("ABI"),
+            "{stderr}"
+        );
+    }
 }

@@ -76,6 +76,8 @@ pub enum Arch {
     Sh4Be,
     /// 32-bit PowerPC (EM_PPC): big-endian, ELFCLASS32, RELA, secure PLT.
     Ppc32,
+    /// Big-endian PowerPC64 ELFv2, with direct function entry points.
+    Ppc64Be,
 }
 
 impl Arch {
@@ -127,6 +129,14 @@ impl Arch {
             .into_iter()
             .find(|arch| arch.big_endian() == big_endian)
     }
+    /// Include the ABI selector in a PowerPC64 input header.
+    pub fn from_header(m: u16, elf32: bool, big: bool, flags: u32) -> Option<Arch> {
+        if m == EM_PPC64 && !elf32 && big && flags & 3 == 2 {
+            Some(Arch::Ppc64Be)
+        } else {
+            Self::from_ident(m, elf32, big)
+        }
+    }
     /// The target an LLVM target triple names, for checking bitcode against
     /// the link before LTO compiles it. `None` for one bald does not link.
     pub fn from_triple(triple: &str) -> Option<Arch> {
@@ -143,6 +153,7 @@ impl Arch {
             "loongarch64" => Arch::LoongArch64,
             "loongarch32" => Arch::LoongArch32,
             "powerpc64le" => Arch::Ppc64,
+            "powerpc64" if triple.contains("musl") => Arch::Ppc64Be,
             "powerpc64" => Arch::Ppc64V1,
             "powerpc" => Arch::Ppc32,
             "s390x" | "systemz" => Arch::S390x,
@@ -165,13 +176,13 @@ impl Arch {
     pub const fn big_endian(self) -> bool {
         matches!(
             self,
-            Arch::S390x | Arch::Sparc64 | Arch::M68k | Arch::Ppc64V1 | Arch::Ppc32
+            Arch::S390x | Arch::Sparc64 | Arch::M68k | Arch::Ppc64V1 | Arch::Ppc64Be | Arch::Ppc32
         ) || matches!(self, Arch::Aarch64Be | Arch::ArmBe | Arch::Sh4Be)
             || matches!(self, Arch::Riscv64Be | Arch::Riscv32Be)
     }
     /// Either 64-bit PowerPC ABI, which share the TOC, relocations and stubs.
     pub const fn is_ppc64(self) -> bool {
-        matches!(self, Arch::Ppc64 | Arch::Ppc64V1)
+        matches!(self, Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1)
     }
     /// Calls may need range-extension thunks.
     pub fn calls_need_thunks(self) -> bool {
@@ -187,7 +198,7 @@ impl Arch {
             Arch::Arm | Arch::ArmBe => EM_ARM,
             Arch::S390x => EM_S390,
             Arch::LoongArch64 | Arch::LoongArch32 => EM_LOONGARCH,
-            Arch::Ppc64 | Arch::Ppc64V1 => EM_PPC64,
+            Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 => EM_PPC64,
             Arch::Sparc64 => EM_SPARCV9,
             Arch::M68k => EM_68K,
             Arch::Ppc32 => EM_PPC,
@@ -258,7 +269,7 @@ impl Arch {
             // GNU ld's elf64loongarch and elf32loongarch text-segment starts.
             Arch::LoongArch64 => 0x1_2000_0000,
             Arch::LoongArch32 => 0x1_0000,
-            Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc32 => 0x1000_0000,
+            Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 | Arch::Ppc32 => 0x1000_0000,
             Arch::Sparc64 => 0x10_0000,
             Arch::M68k => 0x8000_0000,
             _ => 0x40_0000,
@@ -283,7 +294,7 @@ impl Arch {
     /// three the s390x psABI keeps (`_DYNAMIC` first).
     pub const fn got_reserved(self) -> u64 {
         match self {
-            Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc32 | Arch::Sparc64 => 1,
+            Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 | Arch::Ppc32 | Arch::Sparc64 => 1,
             Arch::S390x => 3,
             _ => 0,
         }
@@ -299,7 +310,12 @@ impl Arch {
         match self {
             Arch::Sparc64 => 0,
             // ppc64 (ELFv2) reserves 2 as well: resolver and link_map.
-            _ if self.is_riscv() || self.is_loongarch() || self == Arch::Ppc64 => 2,
+            _ if self.is_riscv()
+                || self.is_loongarch()
+                || matches!(self, Arch::Ppc64 | Arch::Ppc64Be) =>
+            {
+                2
+            }
             _ => 3,
         }
     }

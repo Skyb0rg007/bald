@@ -1,16 +1,14 @@
 //! 64-bit PowerPC: relocation numbers, the psABI's header, symbol and
 //! dynamic-tag constants, and the instruction fields relocation, PLT and
-//! relaxation writers patch, for both of bald's ABIs — little-endian ELFv2
-//! (`powerpc64le`) and big-endian ELFv1 (`powerpc64`, function descriptors
-//! in `.opd`). `Abi` names the one a monomorphized writer serves.
+//! relaxation writers patch, for ELFv2 in either byte order and big-endian
+//! ELFv1 (`powerpc64`, function descriptors in `.opd`). `Abi` names the one a monomorphized writer serves.
 #![no_std]
 #![forbid(unsafe_code)]
 
 pub mod field;
 
-/// One ppc64 ABI and the byte order it comes in: ELFv2 is little-endian and
-/// ELFv1 big-endian, as every Linux distribution ships them. The writers
-/// are generic over it, so neither pays for the other's tests.
+/// One ppc64 ABI and byte order. Writers are generic over both, so the
+/// common little-endian ELFv2 path needs no byte-order branches.
 pub trait Abi: Copy + 'static {
     /// ELFv1: functions are called through descriptors, and the TOC save
     /// slot is `40(r1)`.
@@ -77,6 +75,33 @@ impl Abi for V1 {
     #[inline(always)]
     fn put64(b: &mut [u8], v: u64) {
         b[..8].copy_from_slice(&v.to_be_bytes());
+    }
+}
+
+/// Big-endian ELFv2: ELFv2 call rules with big-endian fields.
+#[derive(Clone, Copy)]
+pub struct V2Be;
+impl Abi for V2Be {
+    const V1: bool = false;
+    #[inline(always)]
+    fn get16(b: &[u8]) -> u16 {
+        V1::get16(b)
+    }
+    #[inline(always)]
+    fn put16(b: &mut [u8], v: u16) {
+        V1::put16(b, v);
+    }
+    #[inline(always)]
+    fn get32(b: &[u8]) -> u32 {
+        V1::get32(b)
+    }
+    #[inline(always)]
+    fn put32(b: &mut [u8], v: u32) {
+        V1::put32(b, v);
+    }
+    #[inline(always)]
+    fn put64(b: &mut [u8], v: u64) {
+        V1::put64(b, v);
     }
 }
 

@@ -58,7 +58,7 @@ impl VeneerLayout<'_> {
         match self.arch {
             arch if arch.is_arm() => bald_elf_arm::branch::thunk_len(target, self.arm_thunks),
             Arch::Ppc32 => bald_elf_ppc32::THUNK_SIZE,
-            Arch::Ppc64 => {
+            Arch::Ppc64 | Arch::Ppc64Be => {
                 let (to, kind) = (target & !(1 << 63 | 3), target & 3);
                 bald_output_plt_ppc64::thunk_code(addr, to, kind, 0).1 as u64
             }
@@ -207,8 +207,17 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 slot_addr,
                 layout.got_base,
             );
+        } else if layout.arch == Arch::Ppc64Be {
+            bald_output_plt_ppc64::write_iplt_stub::<bald_elf_ppc64::V2Be>(
+                out,
+                iplt,
+                layout.resolvers.len(),
+                i,
+                slot_addr,
+                layout.got_base,
+            );
         } else if layout.arch == Arch::Ppc64 {
-            bald_output_plt_ppc64::write_iplt_stub(
+            bald_output_plt_ppc64::write_iplt_stub::<bald_elf_ppc64::V2>(
                 out,
                 iplt,
                 layout.resolvers.len(),
@@ -431,6 +440,8 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
                 let mut wide = [0; 48];
                 wide[..32].copy_from_slice(&code);
                 (wide, len)
+            } else if layout.arch == Arch::Ppc64Be {
+                bald_output_plt_ppc64::thunk_code_in::<bald_elf_ppc64::V2Be>(addr, to, kind, toc)
             } else {
                 bald_output_plt_ppc64::thunk_code(addr, to, kind, toc)
             };

@@ -1,5 +1,5 @@
-//! ppc64 relocation application, for ELFv2 (little-endian) and ELFv1
-//! (big-endian), monomorphized on the ABI.
+//! ppc64 relocation application for ELFv2 in either byte order and ELFv1,
+//! monomorphized on ABI and endianness.
 //!
 //! A section is applied as a unit, like riscv64's: the TLS rewrites decided
 //! by the scan depend on whether the section carries its sequence markers,
@@ -45,8 +45,8 @@ use bald_elf_ppc64::{
     R_PPC64_TPREL16_DS, R_PPC64_TPREL16_HA, R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH,
     R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER, R_PPC64_TPREL16_HIGHERA,
     R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO, R_PPC64_TPREL16_LO_DS,
-    R_PPC64_TPREL34, R_PPC64_TPREL64, TOC_BIAS, V1, V2, fits34, ha, halfword_field, hi, higher,
-    highera, highest, highesta, lo, patch34, reloc_width, rtype_name, toc_relative16,
+    R_PPC64_TPREL34, R_PPC64_TPREL64, TOC_BIAS, V1, V2, V2Be, fits34, ha, halfword_field, hi,
+    higher, highera, highest, highesta, lo, patch34, reloc_width, rtype_name, toc_relative16,
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::Arch;
@@ -254,6 +254,8 @@ pub fn apply_section<'link>(
 ) -> Result<()> {
     if layout.arch == Arch::Ppc64V1 {
         apply_in::<V1>(job, dst, obj, resolution, layout)
+    } else if layout.arch == Arch::Ppc64Be {
+        apply_in::<V2Be>(job, dst, obj, resolution, layout)
     } else {
         apply_in::<V2>(job, dst, obj, resolution, layout)
     }

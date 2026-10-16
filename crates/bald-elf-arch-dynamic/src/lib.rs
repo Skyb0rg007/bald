@@ -318,7 +318,7 @@ pub const fn dynamic(arch: Arch) -> &'static Dynamic {
         Arch::S390x => &S390X,
         Arch::LoongArch64 => &LOONGARCH64,
         Arch::LoongArch32 => &LOONGARCH32,
-        Arch::Ppc64 => &PPC64,
+        Arch::Ppc64 | Arch::Ppc64Be => &PPC64,
         Arch::Ppc64V1 => &PPC64_V1,
         Arch::Sparc64 => &SPARC64,
         Arch::M68k => &M68K,

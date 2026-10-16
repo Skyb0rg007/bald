@@ -426,3 +426,7 @@ path = "tests/elf/file_selectors.rs"
 [[test]]
 name = "pe_directory_merge"
 path = "tests/pe/directory_merge.rs"
+
+[[test]]
+name = "ppc64bev2"
+path = "tests/ppc64bev2.rs"

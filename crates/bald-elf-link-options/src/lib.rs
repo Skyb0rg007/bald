@@ -99,6 +99,18 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 .find_map(|dso| Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian))
         })
         .unwrap_or(Arch::X86_64);
+    let arch = if arch == Arch::Ppc64V1 {
+        let abi = files
+            .iter()
+            .map(|f| (f.e_machine, f.e_flags))
+            .chain(dsos.iter().map(|d| (d.e_machine, d.e_flags)))
+            .find_map(|(machine, flags)| {
+                (machine == bald_elf_types::EM_PPC64 && flags & 3 != 0).then_some(flags & 3)
+            });
+        if abi == Some(2) { Arch::Ppc64Be } else { arch }
+    } else {
+        arch
+    };
     // -EB/-EL name a byte order; the inputs name the target, which has one.
     if let Some(big) = args.elf.optimization.big_endian
         && big != arch.big_endian()
@@ -195,7 +207,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // EM_NONE means the input has no architecture to disagree with —
         // a `-b binary` blob, which belongs in a link for any machine.
         .filter(|f| f.e_machine != 0)
-        .find(|f| Arch::from_ident(f.e_machine, f.elf32, f.big_endian) != Some(arch))
+        .find(|f| {
+            Arch::from_ident(f.e_machine, f.elf32, f.big_endian)
+                != Some(if arch == Arch::Ppc64Be {
+                    Arch::Ppc64V1
+                } else {
+                    arch
+                })
+        })
     {
         return Err(machine_mismatch(
             "object",
@@ -249,7 +268,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             // OUTPUT_ARCH says "powerpc:common64".
             Arch::Ppc64 => want.contains("powerpc"),
             // And the big-endian one "elf64-powerpc".
-            Arch::Ppc64V1 => want.contains("powerpc") && !want.contains("powerpcle"),
+            Arch::Ppc64V1 | Arch::Ppc64Be => {
+                want.contains("powerpc") && !want.contains("powerpcle")
+            }
             // GNU ld's "elf64-sparc", OUTPUT_ARCH(sparc:v9).
             Arch::Sparc64 => want.contains("sparc"),
             // "elf32-m68k", OUTPUT_ARCH(m68k).
@@ -265,10 +286,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             )));
         }
     }
-    if let Some(bad) = dsos
-        .iter()
-        .find(|dso| Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian) != Some(arch))
-    {
+    if let Some(bad) = dsos.iter().find(|dso| {
+        Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian)
+            != Some(if arch == Arch::Ppc64Be {
+                Arch::Ppc64V1
+            } else {
+                arch
+            })
+    }) {
         return Err(machine_mismatch(
             "shared object",
             &bad.name,
@@ -313,35 +338,22 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     } else if arch.is_loongarch() {
         bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags))
             .map_err(anyhow::Error::msg)?
-    } else if arch == Arch::Ppc64 {
-        // The ABI version: 2 is ELFv2, 0 an object that uses nothing
-        // ABI-specific. ELFv1 code calls through function descriptors this
-        // target does not build, so it is refused rather than mislinked.
-        if let Some(bad) = files
+    } else if arch.is_ppc64() {
+        let expected = if arch == Arch::Ppc64V1 { 1 } else { 2 };
+        for (name, flags) in files
             .iter()
-            .filter(|file| file.e_machine == arch.e_machine())
-            .find(|file| file.e_flags & bald_elf_ppc64_abi::EF_PPC64_ABI == 1)
+            .filter(|f| f.e_machine == arch.e_machine())
+            .map(|f| (f.name, f.e_flags))
+            .chain(dsos.iter().map(|d| (&*d.name, d.e_flags)))
         {
-            return Err(bald_error::unsupported(format!(
-                "{}: ppc64 ELFv1 objects are not supported (only the ELFv2 ABI is)",
-                bad.name
-            )));
+            let abi = flags & bald_elf_ppc64_abi::EF_PPC64_ABI;
+            if abi != 0 && abi != expected {
+                return Err(bald_error::unsupported(format!(
+                    "{name}: ppc64 ELFv{abi} ABI is incompatible with ELFv{expected}"
+                )));
+            }
         }
-        2
-    } else if arch == Arch::Ppc64V1 {
-        // Big-endian ELFv2 exists (musl uses it), but it is not this target:
-        // its functions have no descriptors to call through.
-        if let Some(bad) = files
-            .iter()
-            .filter(|file| file.e_machine == arch.e_machine())
-            .find(|file| file.e_flags & bald_elf_ppc64_abi::EF_PPC64_ABI == 2)
-        {
-            return Err(bald_error::unsupported(format!(
-                "{}: big-endian ppc64 ELFv2 objects are not supported (only ELFv1 is)",
-                bad.name
-            )));
-        }
-        1
+        expected
     } else {
         object_flags.chain(dso_flags).next().unwrap_or(0)
     };

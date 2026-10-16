@@ -189,7 +189,11 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         sec_shndx,
         common_shndx,
         tls_vaddr,
-        other_mask: if arch == Arch::Ppc64 { 0xe0 } else { 0 },
+        other_mask: if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
+            0xe0
+        } else {
+            0
+        },
         ifunc_descriptors: arch == Arch::Ppc64V1,
         iplt_stride: if arch == Arch::Ppc32 {
             bald_elf_ppc32::PLT_ENTRY_SIZE

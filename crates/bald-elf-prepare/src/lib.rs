@@ -238,11 +238,16 @@ fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]
     let mut target = raw.iter().find_map(|unit| match unit {
         RawInput::Object(object) => Some((
             object.name,
-            Arch::from_ident(object.e_machine, object.elf32, object.big_endian)?,
+            Arch::from_header(
+                object.e_machine,
+                object.elf32,
+                object.big_endian,
+                object.e_flags,
+            )?,
         )),
         RawInput::Dso(dso) => Some((
             dso.name.as_str(),
-            Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian)?,
+            Arch::from_header(dso.e_machine, dso.elf32, dso.big_endian, dso.e_flags)?,
         )),
         _ => None,
     });
@@ -265,10 +270,17 @@ fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]
         };
         match target {
             None => target = Some((unit.name, arch)),
-            Some((name, expected)) if expected != arch => bail!(
-                "{}: LLVM bitcode for {triple} is incompatible with {name} ({expected:?})",
-                unit.name
-            ),
+            Some((name, expected))
+                if expected != arch
+                    && !(expected.is_ppc64()
+                        && arch.is_ppc64()
+                        && expected.big_endian() == arch.big_endian()) =>
+            {
+                bail!(
+                    "{}: LLVM bitcode for {triple} is incompatible with {name} ({expected:?})",
+                    unit.name
+                )
+            }
             Some(_) => {}
         }
     }

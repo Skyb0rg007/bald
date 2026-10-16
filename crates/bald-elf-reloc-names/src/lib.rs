@@ -17,7 +17,7 @@ pub fn rtype_name(arch: Arch, rtype: u32) -> String {
             name if name.starts_with("R_") => name.to_owned(),
             _ => format!("R_LARCH_<{rtype}>"),
         },
-        Arch::Ppc64 | Arch::Ppc64V1 => bald_elf_ppc64::rtype_name(rtype)
+        Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 => bald_elf_ppc64::rtype_name(rtype)
             .map_or_else(|| format!("R_PPC64_<{rtype}>"), str::to_owned),
         Arch::Ppc32 => bald_elf_ppc32::rtype_name(rtype)
             .map_or_else(|| format!("R_PPC_<{rtype}>"), str::to_owned),

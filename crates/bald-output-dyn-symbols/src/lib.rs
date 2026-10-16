@@ -374,7 +374,7 @@ pub fn write_symbols<'link>(
         // Resolution already merged declaration visibility at the winner.
         // ppc64 also publishes where the definition's local entry point is.
         let mut st_other = g.visibility();
-        if layout.arch == Arch::Ppc64
+        if matches!(layout.arch, Arch::Ppc64 | Arch::Ppc64Be)
             && let Definition::Section(r) = g.def
         {
             st_other |= files[r.file.index()].symbols[r.sym.index()].st_other & 0xe0;

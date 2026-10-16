@@ -146,7 +146,7 @@ struct Object {
 /// `out[..len]`, followed by at least `growth_bound` bytes of room; returns
 /// the rewritten image's length.
 pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
-    let ehdr: Ehdr = read(out, 0).context("truncated ELF header")?;
+    let mut ehdr: Ehdr = read(out, 0).context("truncated ELF header")?;
     if ehdr.e_type != ET_REL || ehdr.e_flags & EF_PPC64_ABI == 2 {
         return Ok(len);
     }
@@ -169,6 +169,16 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
     };
     let syms: Vec<Sym> = table(out, &headers[symtab], name)?;
     let names = headers[shstrndx.min(headers.len() - 1)].sh_offset as usize;
+    // Older assemblers leave ABI bits zero even when descriptors make the
+    // object unambiguously ELFv1. Do not treat it as ABI-neutral in a v2 link.
+    if ehdr.e_flags & EF_PPC64_ABI == 0
+        && headers
+            .iter()
+            .any(|h| h.sh_size != 0 && c_str(out, names + h.sh_name as usize) == b".opd")
+    {
+        ehdr.e_flags |= 1;
+        out[..size_of::<Ehdr>()].copy_from_slice(bytemuck::bytes_of(&ehdr));
+    }
     let opds: Vec<usize> = (1..headers.len())
         .filter(|&i| {
             let h = &headers[i];
@@ -254,7 +264,6 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
         headers[0].sh_size = headers.len() as u64;
     }
     let at = append(out, &mut len, bytemuck::cast_slice(&headers))?;
-    let mut ehdr = ehdr;
     ehdr.e_shoff = at as u64;
     if ehdr.e_shnum != 0 {
         ehdr.e_shnum = headers.len() as u16;

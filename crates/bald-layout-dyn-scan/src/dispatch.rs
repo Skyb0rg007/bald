@@ -71,6 +71,12 @@ pub fn scan_file(
             obj,
             placements,
         ),
+        Arch::Ppc64Be => bald_reloc_scan_ppc64::scan_file_ppc64::<bald_elf_ppc64::V2Be>(
+            &context.inputs,
+            file_idx,
+            obj,
+            placements,
+        ),
         Arch::Ppc64V1 => bald_reloc_scan_ppc64::scan_file_ppc64::<bald_elf_ppc64::V1>(
             &context.inputs,
             file_idx,

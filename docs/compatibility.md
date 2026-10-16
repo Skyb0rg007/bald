@@ -2942,6 +2942,27 @@ programs with PC-relative TLS and mixed TOC calls (`qemu -cpu power10`);
 range thunks (with shrunk branch range); a freestanding self-relocating
 static PIE. Symbolic dynamic relocations match GNU ld's.
 
+## ppc64 ELF (big-endian, ELFv2)
+
+`EM_PPC64`, big-endian ELFCLASS64 with e_flags ABI 2, used by musl.
+The ABI is selected from regular objects or shared libraries. Inputs with
+unspecified ABI bits are accepted, while objects carrying ELFv1 `.opd`
+descriptors and explicit ABI mismatches are rejected. `-m elf64ppc` accepts
+both big-endian ABIs.
+
+Calls, local entries, PLT, TLS relaxation, IFUNC stubs, Power10 PC-relative
+forms, and range thunks use ELFv2 rules with big-endian instruction and data
+fields. Static, dynamic, PIE, static PIE, shared-library, `-r`, and LLVM
+LTO output are supported. ELFv2's limitations listed above still apply.
+Musl itself does not support GNU IFUNC loading; IFUNC stub coverage uses a
+freestanding static relocation loop.
+
+Tests in `crates/bald/tests/ppc64bev2.rs` run GCC and Clang Power8/Power10
+programs and partial links against LLD under QEMU, plus static IFUNC and
+LLVM LTO. With `BALD_PPC64BE_MUSL_ROOT` naming an ELFv2 musl sysroot (with PIC `libc.a` for static PIE), they
+also run threaded static, PIE, and static-PIE programs with cross-DSO calls,
+TLS, and range thunks.
+
 ## ppc64 ELF (big-endian, ELFv1)
 
 `EM_PPC64` big-endian ELFCLASS64 with e_flags ABI 1 or 0 (`-m elf64ppc`, or
@@ -2980,8 +3001,7 @@ code (monomorphized by ABI), plus ELFv1 specifics following mold's
 - `-Os` routines as on ppc64le, big-endian. Base 0x10000000, 64 KiB pages;
   `--gc-sections`, `--icf`, `-r` (GNU ld links it), `--emit-relocs`, static
   PIE.
-- **Not done:** big-endian ELFv2 (musl) is refused by name; pre-binutils-2.20
-  dot-symbol (`.foo`) cross-module calls; GNU ld's `.toc`/`.opd`
+- **Not done:** pre-binutils-2.20 dot-symbol (`.foo`) cross-module calls; GNU ld's `.toc`/`.opd`
   optimizations.
 
 Tests (`crates/bald/tests/ppc64be.rs`) run glibc programs under `qemu-ppc64`:

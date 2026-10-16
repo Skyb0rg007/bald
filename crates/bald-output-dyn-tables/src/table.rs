@@ -268,7 +268,7 @@ pub fn write(
             );
             // ELFv1 has no PLT optimizations to announce; GNU ld and mold
             // write no DT_PPC64_OPT there.
-            if arch == Arch::Ppc64 {
+            if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
                 let opt = u64::from(layout.ppc64_multi_toc) * bald_elf_ppc64::PPC64_OPT_MULTI_TOC;
                 push(&mut entries, bald_elf_ppc64::DT_PPC64_OPT, opt);
             }

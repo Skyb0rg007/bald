@@ -63,7 +63,7 @@ pub fn configure_ifunc_sections(
 
     // ppc64 has an address stub and two call stubs per IFUNC.
     outsecs.secs[iplt_section.index()].size = match arch {
-        Arch::Ppc64 => bald_elf_ppc64::iplt_size(count),
+        Arch::Ppc64 | Arch::Ppc64Be => bald_elf_ppc64::iplt_size(count),
         Arch::Ppc64V1 => bald_elf_ppc64::v1_iplt_size(count),
         // SPARC's canonical stubs call bodies placed after them.
         Arch::Sparc64 => bald_elf_sparc64::iplt_size(count),
@@ -139,7 +139,7 @@ pub fn configure_got_section(
 /// ppc32's `DT_PPC_GOT`, AArch64's `DT_AARCH64_BTI_PLT` and `_PAC_PLT`.
 pub const fn plt_tags(arch: Arch, pads: bool, pac: bool) -> u64 {
     match arch {
-        Arch::Ppc64 => 2,
+        Arch::Ppc64 | Arch::Ppc64Be => 2,
         Arch::Ppc64V1 | Arch::Ppc32 => 1,
         Arch::Aarch64 | Arch::Aarch64Be => pads as u64 + pac as u64,
         _ => 0,

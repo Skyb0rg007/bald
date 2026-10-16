@@ -689,7 +689,7 @@ pub fn scan_pre(
     };
     // A ppc64 call to a global lands on its definition's local entry point,
     // which the definition's st_other gives; keep it in the flag byte too.
-    if opts.arch == Arch::Ppc64 {
+    if matches!(opts.arch, Arch::Ppc64 | Arch::Ppc64Be) {
         bald_reloc_scan_ppc64::record_local_entries(files, resolution, &mut gflags);
     }
     // Scan relocations per file, then merge GOT demands in input order for

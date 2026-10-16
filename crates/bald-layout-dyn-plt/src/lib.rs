@@ -99,7 +99,7 @@ pub fn configure_plt_relocations(
         Arch::X86_64 if ibt => 32,
         // ppc64's header carries a lazy-binding stub per entry, and its call
         // stubs are repeated for Power10 callers after the ordinary ones.
-        Arch::Ppc64 => bald_elf_ppc64::plt_header_size(plt_count),
+        Arch::Ppc64 | Arch::Ppc64Be => bald_elf_ppc64::plt_header_size(plt_count),
         Arch::Ppc64V1 => bald_elf_ppc64::v1_plt_header_size(plt_count),
         Arch::Sh4 | Arch::Sh4Be if !protection.pic => SH4_ABSOLUTE_PLT0_SIZE,
         _ => plt0_size(arch) + stub,
@@ -118,7 +118,8 @@ pub fn configure_plt_relocations(
     };
     section.size = header_size - stub + plt_count * entry_size;
     section.set_generated_alignment(payload_alignment);
-    section.size += u64::from(arch == Arch::Ppc64) * bald_elf_ppc64::plt_notoc_shift(plt_count);
+    section.size += u64::from(matches!(arch, Arch::Ppc64 | Arch::Ppc64Be))
+        * bald_elf_ppc64::plt_notoc_shift(plt_count);
     // It doubles as the `.got.plt` the other targets keep: DT_PLTGOT names it.
     if sparc {
         section.set_generated_alignment(256);

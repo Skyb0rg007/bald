@@ -59,13 +59,14 @@ pub fn code_fill(arch: Arch, dst: &mut [u8], at: u64) {
         | Arch::LoongArch64
         | Arch::LoongArch32
         | Arch::Ppc64
+        | Arch::Ppc64Be
         | Arch::Ppc64V1
         | Arch::Ppc32 => {
             let nop: [u8; 4] = match arch {
                 Arch::Aarch64 | Arch::Aarch64Be => 0xd503_201fu32.to_le_bytes(),
                 Arch::LoongArch64 | Arch::LoongArch32 => la::NOP.to_le_bytes(),
                 Arch::Ppc64 => bald_elf_ppc64::NOP.to_le_bytes(),
-                Arch::Ppc64V1 => bald_elf_ppc64::NOP.to_be_bytes(),
+                Arch::Ppc64V1 | Arch::Ppc64Be => bald_elf_ppc64::NOP.to_be_bytes(),
                 Arch::Ppc32 => bald_elf_ppc32::NOP.to_be_bytes(),
                 _ => 0x0000_0013u32.to_le_bytes(),
             };

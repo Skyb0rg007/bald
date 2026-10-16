@@ -313,7 +313,9 @@ pub fn build_dynamic_shape(
             preemptible: &info.preemptible,
             shared: info.shared,
             plt_map: match opts.output.arch {
-                bald_elf_types::Arch::Ppc64 | bald_elf_types::Arch::Ppc64V1 => &address_plts,
+                bald_elf_types::Arch::Ppc64
+                | bald_elf_types::Arch::Ppc64Be
+                | bald_elf_types::Arch::Ppc64V1 => &address_plts,
                 arch if bald_reloc::plain_plts(arch) => &address_plts,
                 _ => &info.plt_map,
             },

@@ -75,7 +75,7 @@ pub fn default_dirs(arch: Arch, sysroot: &str) -> Vec<String> {
         Arch::LoongArch64 => ("loongarch64-linux-gnu", &["64"]),
         Arch::LoongArch32 => ("loongarch32-linux-gnu", &[]),
         Arch::Ppc64 => ("powerpc64le-linux-gnu", &["64"]),
-        Arch::Ppc64V1 => ("powerpc64-linux-gnu", &["64"]),
+        Arch::Ppc64V1 | Arch::Ppc64Be => ("powerpc64-linux-gnu", &["64"]),
         Arch::Ppc32 => ("powerpc-linux-gnu", &["32"]),
         Arch::S390x => ("s390x-linux-gnu", &["64"]),
         Arch::Sparc64 => ("sparc64-linux-gnu", &["64"]),
@@ -109,6 +109,11 @@ pub fn native(arch: Arch) -> bool {
             Arch::Arm => cfg!(target_arch = "arm"),
             Arch::LoongArch64 => cfg!(target_arch = "loongarch64"),
             Arch::Ppc64 => cfg!(all(target_arch = "powerpc64", target_endian = "little")),
+            Arch::Ppc64Be => cfg!(all(
+                target_arch = "powerpc64",
+                target_endian = "big",
+                target_env = "musl"
+            )),
             Arch::S390x => cfg!(target_arch = "s390x"),
             _ => false,
         }
