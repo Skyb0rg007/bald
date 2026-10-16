@@ -4,6 +4,7 @@ use std::{
     process::{Command, Output},
 };
 
+use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_lto::{HELPER_FILE_NAME, helper::native_helper, llvm_toolchain};
 
 fn success(command: &mut Command) -> Output {
@@ -710,7 +711,7 @@ fn macho_lld_lto_options_reach_the_helper() {
     text("pruned", &policy);
     assert_eq!(entries(), 1);
     for (flag, why) in [
-        ("--lto-emit-llvm", "writes only native objects"),
+        ("--lto-emit-asm", "ld64.lld does not take it"),
         ("--lto-obj-path=x.o", "-object_path_lto"),
         ("--lto-whole-program-visibility", "visibility"),
     ] {
@@ -720,5 +721,191 @@ fn macho_lld_lto_options_reach_the_helper() {
             !output.status.success() && stderr.contains(why),
             "{flag}: {stderr}"
         );
+    }
+}
+
+/// lld's emitted LTO outputs, as LLD 23 writes them: `--lto-emit-llvm` on
+/// Mach-O and `/lldemit:llvm` on PE make the optimized bitcode the output;
+/// `/lldemit:asm` (and ld.lld's MinGW `--lto-emit-asm`) write each LTO
+/// module's assembly beside the output, named as lld-link names it. No
+/// image is linked. ld64.lld takes no `--lto-emit-asm`.
+#[test]
+fn lto_emit_writes_bitcode_or_assembly_as_lld_does() {
+    let Some(worker) = native_helper(Path::new(env!("CARGO_BIN_EXE_bald"))) else {
+        return;
+    };
+    let (bin, library) = llvm_toolchain();
+    let t = tempfile::tempdir().unwrap();
+    let path = |name: &str| t.path().join(name);
+    let compile = |target: &str, mode: &str, name: &str, source: &str| {
+        let src = path(&format!("{name}.c"));
+        let obj = path(&format!("{name}.o"));
+        std::fs::write(&src, source).unwrap();
+        success(
+            Command::new(bin.join("clang"))
+                .args(["-target", target, "-O1", mode, "-fno-stack-protector", "-c"])
+                .arg(src)
+                .arg("-o")
+                .arg(&obj),
+        );
+        obj
+    };
+    let main_source = "int sum(int);\nint main(int argc, char **argv) { return sum(argc); }";
+    let sum_source = "__attribute__((noinline)) int sum(int n) { return n * 3; }";
+    // The functions a bitcode file defines.
+    let defined = |file: &Path| -> Vec<String> {
+        let output = success(
+            Command::new(bin.join("llvm-dis"))
+                .arg(file)
+                .arg("-o")
+                .arg("-"),
+        );
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let mut names: Vec<String> = (text.lines())
+            .filter(|line| line.starts_with("define "))
+            .filter_map(|line| Some(line.split('@').nth(1)?.split('(').next()?.to_owned()))
+            .collect();
+        names.sort();
+        names
+    };
+    let is_bitcode = |file: &Path| {
+        let bytes = std::fs::read(file).unwrap();
+        bytes.starts_with(b"BC\xc0\xde") || bytes.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
+    };
+    let lto = |command: &mut Command| {
+        command
+            .env("BALD_CACHE", "0")
+            .arg("--lto-library")
+            .arg(&library)
+            .arg("--lto-adapter")
+            .arg(&worker);
+    };
+    // Mach-O, full LTO: one module. (`--lto-library` would select PE.)
+    let lto_macho = |command: &mut Command| {
+        command
+            .env("BALD_CACHE", "0")
+            .arg("-lto_library")
+            .arg(&library)
+            .arg("--lto-adapter")
+            .arg(&worker);
+    };
+    let stub = path("libSystem.tbd");
+    std::fs::write(
+        &stub,
+        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
+         install-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos ]\n\
+         \x20   symbols: [ dyld_stub_binder ]\n...\n",
+    )
+    .unwrap();
+    let main = compile("arm64-apple-macos11", "-flto=full", "mmain", main_source);
+    let sum = compile("arm64-apple-macos11", "-flto=full", "msum", sum_source);
+    let macho = [
+        "-arch",
+        "arm64",
+        "-platform_version",
+        "macos",
+        "11.0",
+        "11.0",
+    ];
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    lto_macho(&mut command);
+    command
+        .args(macho)
+        .args([&main, &sum, &stub])
+        .arg("--lto-emit-llvm")
+        .arg("-o")
+        .arg(path("m.bc"));
+    success(&mut command);
+    let reference = path("m-lld.bc");
+    success(
+        reference_lld(Flavor::Ld64Lld)
+            .args(macho)
+            .args([&main, &sum, &stub])
+            .arg("--lto-emit-llvm")
+            .arg("-o")
+            .arg(&reference),
+    );
+    assert!(is_bitcode(&path("m.bc")));
+    // The reference's newer bitcode is beyond this LLVM's llvm-dis.
+    assert!(is_bitcode(&reference));
+    assert_eq!(defined(&path("m.bc")), ["main", "sum"]);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    lto_macho(&mut command);
+    let output = command
+        .args(macho)
+        .args([&main, &sum, &stub])
+        .args(["--lto-emit-asm", "-o"])
+        .arg(path("m.s"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    // PE, full and ThinLTO, in directories of their own as lld-link names
+    // ThinLTO's assembly after its input's directory.
+    for mode in ["-flto=full", "-flto=thin"] {
+        for (linker, directory) in [("bald", "pe-bald"), ("lld", "pe-lld")] {
+            let directory = path(&format!("{directory}{mode}"));
+            std::fs::create_dir_all(&directory).unwrap();
+            let inputs: Vec<_> = [("pmain", main_source), ("psum", sum_source)]
+                .iter()
+                .map(|(name, source)| {
+                    let object = compile("x86_64-pc-windows-msvc", mode, name, source);
+                    let moved = directory.join(format!("{name}.obj"));
+                    std::fs::rename(object, &moved).unwrap();
+                    moved
+                })
+                .collect();
+            for (kind, out) in [("llvm", "app.bc"), ("asm", "app.exe")] {
+                let mut command = if linker == "bald" {
+                    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+                    lto(&mut command);
+                    command
+                } else {
+                    reference_lld(Flavor::LldLink)
+                };
+                command
+                    .current_dir(&directory)
+                    .args(["/entry:main", "/nodefaultlib", "/subsystem:console"])
+                    .arg(format!("/lldemit:{kind}"))
+                    .arg(format!("/out:{out}"))
+                    .args(&inputs);
+                success(&mut command);
+            }
+        }
+        let listing = |directory: &str| -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(path(&format!("{directory}{mode}")))
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(listing("pe-bald"), listing("pe-lld"), "{mode}");
+        assert!(
+            !listing("pe-bald").contains(&"app.exe".to_owned()),
+            "{mode}"
+        );
+        let bitcode = path(&format!("pe-bald{mode}/app.bc"));
+        assert!(is_bitcode(&bitcode), "{mode}");
+        if mode == "-flto=full" {
+            assert!(is_bitcode(&path(&format!("pe-lld{mode}/app.bc"))));
+            assert_eq!(defined(&bitcode), ["main", "sum"]);
+            let assembly =
+                std::fs::read_to_string(path(&format!("pe-bald{mode}/app.exe.lto.s"))).unwrap();
+            assert!(assembly.contains("main:"), "{assembly}");
+        }
+    }
+    // ld.lld's MinGW driver: --lto-emit-asm is /lldemit:asm.
+    let main = compile("x86_64-w64-windows-gnu", "-flto=thin", "gmain", main_source);
+    let sum = compile("x86_64-w64-windows-gnu", "-flto=thin", "gsum", sum_source);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    lto(&mut command);
+    command
+        .args(["-m", "i386pep", "--entry", "main", "--lto-emit-asm", "-o"])
+        .arg(path("g.exe"))
+        .args([&main, &sum]);
+    success(&mut command);
+    for module in ["gmain", "gsum"] {
+        assert!(path(&format!("g.exe.lto.{module}.s")).is_file(), "{module}");
     }
 }

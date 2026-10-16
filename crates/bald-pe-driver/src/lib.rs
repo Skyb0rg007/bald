@@ -16,7 +16,8 @@ pub fn link<'link>(
     let output_transaction = request.output_transaction;
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let result = link_inner(input_context, request, timer).with_kind(ErrorKind::MalformedInput);
-    if result.is_ok() {
+    // `/lldemit` writes no image for a later link to relink.
+    if result.as_ref().is_ok_and(|&linked| linked) {
         relink::record_outputs(
             input_context,
             cache_commit,
@@ -25,15 +26,22 @@ pub fn link<'link>(
         );
     }
     timer.phase("pe-cleanup");
-    result
+    result.map(|_| ())
 }
 
 fn link_inner<'link>(
     input_context: &InputContext<'link>,
     request: LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
-) -> Result<()> {
-    let (loaded, _compact_arena) = bald_pe_driver_load::load(input_context, &request, timer)?;
+) -> Result<bool> {
+    let (mut loaded, _compact_arena) = bald_pe_driver_load::load(input_context, &request, timer)?;
+    // `/lldemit:llvm` or `/lldemit:asm`: what LTO emitted is the output.
+    if let Some(files) = loaded.lto_emitted.take() {
+        for (path, bytes) in files {
+            bald_output_io::write_artifact(&path, &bytes, request.output_transaction)?;
+        }
+        return Ok(false);
+    }
     let post_workers = request.worker_route.map(|route| {
         let bytes = loaded.objects.iter().fold(0u64, |total, object| {
             total.saturating_add(object.data.len() as u64)
@@ -50,4 +58,5 @@ fn link_inner<'link>(
     } else {
         finish()
     }
+    .map(|()| true)
 }

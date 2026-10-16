@@ -6462,6 +6462,7 @@ dependencies = [
  "bald-error",
  "bald-input-cache-state",
  "bald-input-load",
+ "bald-output-io",
  "bald-pe-driver-finish",
  "bald-pe-driver-load",
  "bald-pe-driver-relink",

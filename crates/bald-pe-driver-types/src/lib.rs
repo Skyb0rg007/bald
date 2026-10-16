@@ -21,6 +21,9 @@ pub struct LoadedInputs<'link> {
     /// The live objects' `.drectve` image settings.
     pub settings: bald_pe_driver_directives::ImageSettings,
     pub warnings: Vec<String>,
+    /// `/lldemit:llvm` or `/lldemit:asm`: the files LTO emitted, which are
+    /// the output instead of an image.
+    pub lto_emitted: Option<Vec<(PathBuf, Vec<u8>)>>,
 }
 
 use bald_args_common::Input;

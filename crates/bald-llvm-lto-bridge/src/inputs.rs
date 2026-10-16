@@ -120,6 +120,15 @@ impl Inputs<'_> {
         })?;
         Ok(if request.settings[0] & bald_lto_request::INDEX_ONLY != 0 {
             vec![]
+        } else if request.settings[0] & bald_lto_request::EMIT_ASM != 0 {
+            // Each task's assembly after its module's name and a NUL, which
+            // assembly text never holds.
+            (output.tasks.into_iter())
+                .map(|(task, text)| {
+                    let name = output.names.get(&task).map_or(&[][..], Vec::as_slice);
+                    [name, b"\0", &text].concat()
+                })
+                .collect()
         } else {
             output.tasks.into_values().collect()
         })

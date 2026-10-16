@@ -28,6 +28,7 @@ impl LtoSettings {
             || options.prefix_replace.is_some()
             || options.suffix_replace.is_some()
             || options.debug_pass_manager
+            || options.emit_llvm
     }
 }
 
@@ -49,6 +50,7 @@ pub fn settings(args: &MachoArgs) -> Result<LtoSettings> {
                 "thinlto-prefix-replace" => adapter.prefix_replace = Some(value.to_owned()),
                 "thinlto-object-suffix-replace" => adapter.suffix_replace = Some(value.to_owned()),
                 "debug-pass-manager" => adapter.debug_pass_manager = true,
+                "emit-llvm" => adapter.emit_llvm = true,
                 "lto-partitions" => adapter.partitions = value.parse().ok(),
                 "cache-policy" => policies.push(value),
                 "jobs" if value == "all" => {
@@ -73,7 +75,7 @@ pub fn settings(args: &MachoArgs) -> Result<LtoSettings> {
 /// Why Mach-O LTO cannot do what the plugin option `key` asks.
 fn unsupported(key: &str) -> &'static str {
     match key {
-        "emit-llvm" | "emit-asm" => "the LTO helper writes only native objects",
+        "emit-asm" => "ld64.lld does not take it either",
         "cache-dir" => "ld64 names the cache directory with -cache_path_lto",
         "obj-path" => "ld64 names the object file with -object_path_lto",
         "sample-profile" | "cs-profile-path" | "cs-profile-generate" => {

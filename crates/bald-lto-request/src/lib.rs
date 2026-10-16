@@ -15,6 +15,9 @@ pub const INDEX_ONLY: u32 = 32;
 pub const EMIT_INDEXES: u32 = 64;
 pub const EMIT_IMPORTS: u32 = 128;
 pub const NATIVE: u32 = 256;
+/// Each task's optimized bitcode, or assembly, instead of its object.
+pub const EMIT_LLVM: u32 = 512;
+pub const EMIT_ASM: u32 = 1024;
 #[derive(Default)]
 pub struct Config<'a> {
     pub flags: u32,
@@ -51,7 +54,10 @@ pub fn path(path: &Path) -> Result<&str> {
     path.to_str().context("LTO protocol path is not UTF-8")
 }
 pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
-    ensure!(config.flags & !254 == 0, "invalid LTO flags");
+    ensure!(
+        config.flags & !(254 | EMIT_LLVM | EMIT_ASM) == 0,
+        "invalid LTO flags"
+    );
     ensure!(
         config.opt <= 3 && config.cgo <= 3 && config.partitions > 0,
         "invalid LTO optimization settings"

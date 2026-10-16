@@ -2267,10 +2267,23 @@ and data exports, rebasing).
   `-prune_after_lto` and `-max_relative_cache_size_lto` prune the
   `-cache_path_lto` cache, combined in order as ld64.lld does, through the
   helper or libLTO's C API. Options needing the helper fail without one.
-  Refused: `--lto-emit-llvm` and `--lto-emit-asm` (the helper writes only
-  native objects), `--lto-obj-path` and `--thinlto-cache-dir` (spelled
-  `-object_path_lto` and `-cache_path_lto`), `--lto-whole-program-visibility`
-  and the PGO and remarks options.
+  Refused: `--lto-emit-asm` (ld64.lld does not take it), `--lto-obj-path`
+  and `--thinlto-cache-dir` (spelled `-object_path_lto` and
+  `-cache_path_lto`), `--lto-whole-program-visibility` and the PGO and
+  remarks options.
+- Emitted LTO output, as LLD 23 writes it, with no image linked: Mach-O's
+  `--lto-emit-llvm` and lld-link's `/lldemit:llvm` write the optimized
+  bitcode to the output (LLD writes each LTO task's module there in turn;
+  Bald writes the last task's, which is what one ThinLTO job leaves).
+  `/lldemit:asm` writes the regular LTO module's assembly to
+  `<output>.lto.s` (`.lto.<n>.s` for later partitions) and each ThinLTO
+  module's to `<its directory>/<output's name>.lto.<its stem>.s`;
+  `/lldemit:obj` is the default. In a MinGW link, `--lto-emit-asm` is
+  `/lldemit:asm` as ld.lld's MinGW driver passes it, and Bald takes
+  `--lto-emit-llvm` too, as `/lldemit:llvm`. wasm-ld 23 has neither option.
+  The output cache is bypassed. A helper that predates these (request ABI
+  1, without `bald_lto_abi_version`) is refused, and discovery passes it
+  over: rebuild it with `bald-lto-build`.
 - **LTO helper.** `cargo build` compiles and embeds the matching LLVM shared
   helper using an installed SDK (`LLVM_CONFIG` selects it, `CXX` overrides the
   compiler). For another SDK or packaging, build a separate helper with

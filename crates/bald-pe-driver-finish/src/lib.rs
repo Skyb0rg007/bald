@@ -81,6 +81,7 @@ pub fn finish<'link>(
         subsystem: inferred_subsystem,
         settings,
         warnings: load_warnings,
+        lto_emitted: _,
     } = loaded;
     directives::validate(&objects)?;
     let mut excluded_symbols = pe_args.excluded_symbols.clone();

@@ -95,6 +95,28 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
     d.print(printer);
     emit(context, 3 + uint32_t(d.getSeverity()), text.data(), text.size());
   };
+  auto object = [&](unsigned task, StringRef bytes) {
+    std::lock_guard<std::mutex> lock(diagnostics);
+    emitObject(context, task, bytes.data(), bytes.size());
+  };
+  // As lld's --lto-emit-llvm: each task's optimized module, not its code.
+  if (request.has(wire::EmitLlvm))
+    config.PreCodeGenModuleHook = [&](unsigned task, const Module &module) {
+      SmallVector<char, 0> bytes;
+      raw_svector_ostream stream(bytes);
+      WriteBitcodeToFile(module, stream);
+      object(task, StringRef(bytes.data(), bytes.size()));
+      return false;
+    };
+  // As lld's --lto-emit-asm: each task's assembly.
+  if (request.has(wire::EmitAsm)) {
+#if LLVM_VERSION_MAJOR >= 18
+    config.CGFileType = CodeGenFileType::AssemblyFile;
+#else
+    config.CGFileType = CGFT_AssemblyFile;
+#endif
+    config.Options.MCOptions.AsmVerbose = true;
+  }
   std::string temps = request.temps.str();
   if (!temps.empty()) if (auto e = config.addSaveTemps(temps + ".", true)) return e;
   bool indexOnly = request.has(wire::IndexOnly);
@@ -131,11 +153,14 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
     for (uint8_t bits : request.resolutions[i]) resolutions.push_back(resolution(bits));
     if (auto e = generator.add(std::move(files[i]), resolutions)) return e;
   }
-  auto object = [&](unsigned task, StringRef bytes) {
-    std::lock_guard<std::mutex> lock(diagnostics);
-    emitObject(context, task, bytes.data(), bytes.size());
-  };
-  auto add = [&](unsigned task, const Twine &) -> Expected<std::unique_ptr<CachedFileStream>> {
+
+  auto add = [&](unsigned task, const Twine &name) -> Expected<std::unique_ptr<CachedFileStream>> {
+    // Emitted assembly is named after its module, as lld names the files.
+    if (request.has(wire::EmitAsm)) {
+      std::string record = std::to_string(task) + '\0' + name.str();
+      std::lock_guard<std::mutex> lock(diagnostics);
+      emit(context, 8, record.data(), record.size());
+    }
     return std::make_unique<ObjectStream>([&, task](StringRef bytes) { object(task, bytes); });
   };
   auto cachePath = request.cache.str();
@@ -161,6 +186,7 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
   return Error::success();
 }
 BALD_EXPORT const char *bald_lto_version() { return LLVM_VERSION_STRING; }
+BALD_EXPORT uint32_t bald_lto_abi_version() { return BALD_LTO_ABI_VERSION; }
 // Consumes the InputFiles; Rust destroys the handle afterward, even on failure.
 BALD_EXPORT uint32_t bald_lto_run_configured(
     const RunRequest *request, Inputs *inputs, void *context, Emit emit, EmitObject emitObject) {

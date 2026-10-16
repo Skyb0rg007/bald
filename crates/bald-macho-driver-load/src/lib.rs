@@ -107,6 +107,7 @@ pub fn load<'link>(
         target_cputype,
         explicit_dylibs,
         lto_objects: state.lto_objects,
+        lto_emitted: state.lto_emitted,
         missing_autolinks,
         foreign_objects,
     })

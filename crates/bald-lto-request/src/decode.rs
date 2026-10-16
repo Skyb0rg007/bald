@@ -1,5 +1,5 @@
 //! Validated, borrowed decoding shared by all helper callers.
-use crate::{MAGIC, NATIVE};
+use crate::{EMIT_ASM, EMIT_LLVM, MAGIC, NATIVE};
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 
@@ -55,7 +55,10 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>> {
         *value = r.u32()?;
     }
     ensure!(
-        settings[0] & !510 == 0 && settings[1] <= 3 && settings[2] <= 3 && settings[4] != 0,
+        settings[0] & !(510 | EMIT_LLVM | EMIT_ASM) == 0
+            && settings[1] <= 3
+            && settings[2] <= 3
+            && settings[4] != 0,
         "invalid LTO request settings"
     );
     let mut strings = [&[][..]; 8];

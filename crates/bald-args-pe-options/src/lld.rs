@@ -272,6 +272,18 @@ pub fn handle<'arg>(
         "linkreprofullpathrsp" => pe.full_path_rsp = Some(PathBuf::from(required()?)),
         "build-id" => pe.build_id = flag()?,
         "lldltocache" => pe.lto_cache = Some(PathBuf::from(required()?)),
+        // What LTO writes: objects to link (the default), or, with no
+        // image, the optimized bitcode or the assembly.
+        "lldemit" => {
+            let kind = required()?;
+            let tuning = &mut pe.lto_tuning;
+            (tuning.emit_llvm, tuning.emit_asm) = match kind {
+                "obj" => (false, false),
+                "llvm" => (true, false),
+                "asm" => (false, true),
+                _ => bail!("/lldemit: unknown option: {kind}"),
+            };
+        }
         "lldltocachepolicy" => {
             let Some(policy) = value else {
                 bail!("{arg} requires a value");

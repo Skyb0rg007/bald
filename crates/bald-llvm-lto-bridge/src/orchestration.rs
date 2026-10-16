@@ -103,13 +103,16 @@ fn native_resolutions(
     )?;
     Ok(result)
 }
-/// A probe is neither a published compilation nor a distributed ThinLTO job.
+/// A probe is neither a published compilation nor a distributed ThinLTO job,
+/// and is an object to select COMDATs from whatever the link emits.
 fn probe_request<'a>(request: &'a Request<'a>, module: usize) -> Request<'a> {
     let mut settings = request.settings;
     settings[0] &= !(request_data::PROCESS_LIFETIME
         | request_data::INDEX_ONLY
         | request_data::EMIT_INDEXES
-        | request_data::EMIT_IMPORTS);
+        | request_data::EMIT_IMPORTS
+        | request_data::EMIT_LLVM
+        | request_data::EMIT_ASM);
     settings[4] = 1;
     let mut strings = request.strings;
     strings[0] = &[];

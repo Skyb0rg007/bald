@@ -49,6 +49,10 @@ pub struct Tuning {
     /// lld-link's `-mllvm:` and `/opt:lldlto=` (`-plugin-opt=O2`,
     /// `-plugin-opt=mcpu=`), after the link's own.
     pub backend: Vec<String>,
+    /// lld-link's `/lldemit:llvm` and `/lldemit:asm`: LTO's optimized
+    /// bitcode, or assembly, is the output, with no image.
+    pub emit_llvm: bool,
+    pub emit_asm: bool,
 }
 
 impl Tuning {

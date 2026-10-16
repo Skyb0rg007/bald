@@ -153,6 +153,8 @@ pub struct LoadedInputs<'link> {
     pub target_cputype: i32,
     pub explicit_dylibs: usize,
     pub lto_objects: Vec<(PathBuf, &'link [u8])>,
+    /// `--lto-emit-llvm`: the optimized bitcode, which is the output.
+    pub lto_emitted: Option<&'link [u8]>,
     /// An auto-linked library or framework that was not found, for
     /// `--strict-auto-link` to warn of.
     pub missing_autolinks: Vec<String>,
@@ -184,6 +186,8 @@ pub struct LoadedState<'link> {
     pub archive_members: Vec<ArchiveMember<'link>>,
     pub bitcode: Vec<bald_llvm_lto::native::NativeInput<'link>>,
     pub lto_objects: Vec<(PathBuf, &'link [u8])>,
+    /// `--lto-emit-llvm`: the optimized bitcode, which is the output.
+    pub lto_emitted: Option<&'link [u8]>,
     pub bitcode_members: Vec<(String, bald_llvm_lto::native::NativeInput<'link>)>,
 }
 

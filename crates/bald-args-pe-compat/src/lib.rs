@@ -145,6 +145,12 @@ pub fn mingw_lto(
             tuning.cache_policy = Some(policy.to_owned());
         } else if let Some(count) = option.strip_prefix("lto-partitions=") {
             tuning.partitions = count.parse().ok().filter(|count| *count != 0);
+        } else if option == "emit-asm" {
+            // ld.lld's MinGW driver passes `/lldemit:asm`. It has no
+            // `--lto-emit-llvm`, which Bald takes as `/lldemit:llvm`.
+            tuning.emit_asm = true;
+        } else if option == "emit-llvm" {
+            tuning.emit_llvm = true;
         }
     }
     Ok(())
@@ -346,7 +352,6 @@ const IGNORED_WITH_VALUE: &[&str] = &[
 /// lld-link options Bald recognises but cannot honour.
 pub const UNSUPPORTED: &[&str] = &[
     "lldsavetemps",
-    "lldemit",
     "lto-cs-profile-file",
     "lto-cs-profile-generate",
     "lto-obj-path",

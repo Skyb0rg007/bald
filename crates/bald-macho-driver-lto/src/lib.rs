@@ -153,6 +153,16 @@ pub fn run_lto<'link>(
         if index_only {
             return Ok(());
         }
+        // --lto-emit-llvm: the bitcode is the output. ld64.lld writes each
+        // task's module to it in turn; the last, as with one ThinLTO job.
+        if settings.adapter.emit_llvm {
+            let last = objects
+                .into_iter()
+                .last()
+                .context("LTO emitted no bitcode")?;
+            state.lto_emitted = Some(input_context.storage().retain(last).as_slice());
+            return Ok(());
+        }
         let multiple = objects.len() > 1;
         for (i, object) in objects.into_iter().enumerate() {
             let generated = input_context.storage().retain(object).as_slice();

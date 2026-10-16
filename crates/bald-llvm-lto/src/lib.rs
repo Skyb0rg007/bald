@@ -85,9 +85,12 @@ impl Session {
         self.configure(options)?;
         let compiler = self.helper(helper)?;
         // Index files are written beside the inputs they are named after.
+        // So are emitted assembly files.
         let indexes = adapter_options.index_only
             || adapter_options.emit_indexes
-            || adapter_options.emit_imports;
+            || adapter_options.emit_imports
+            || adapter_options.emit_asm
+            || options.tuning.is_some_and(|tuning| tuning.emit_asm);
         let identifiers: Vec<_> = (0..modules.len())
             .map(|i| match names.get(i).copied().flatten() {
                 Some(name) if indexes => name.to_owned(),
@@ -125,6 +128,8 @@ impl Session {
             codegen_level: tuning.codegen_level.or(adapter_options.codegen_level),
             partitions: tuning.partitions.or(adapter_options.partitions),
             cache_policy: tuning.cache_policy.or(adapter_options.cache_policy.clone()),
+            emit_llvm: tuning.emit_llvm || adapter_options.emit_llvm,
+            emit_asm: tuning.emit_asm || adapter_options.emit_asm,
             ..adapter_options.clone()
         };
         adapter::compile_native(

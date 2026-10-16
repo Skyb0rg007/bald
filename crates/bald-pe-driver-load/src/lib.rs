@@ -368,7 +368,8 @@ pub fn load<'link>(
         ),
     )
     .with_inputs(&datas)
-    .with_wrap(wrap, i386);
+    .with_wrap(wrap, i386)
+    .with_output(request.output);
     let mut command_directives = pe_args.directives.clone();
     if let Some(definition) = &module_definition {
         command_directives.extend(definition.directives.iter().cloned());
@@ -697,6 +698,7 @@ pub fn load<'link>(
             None
         };
     drop(extraction_cache);
+    let lto_emitted = lto.take_emitted();
     let mut comdats = lto.take_comdats();
     // The final selection sees these as decided: warn of them as it would.
     if pe_args.force_multiple {
@@ -756,6 +758,7 @@ pub fn load<'link>(
             subsystem,
             settings,
             warnings,
+            lto_emitted,
         },
         compact_arena,
     ))

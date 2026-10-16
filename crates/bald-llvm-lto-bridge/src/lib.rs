@@ -16,6 +16,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The helper's request ABI (`BALD_LTO_ABI_VERSION` in adapter/abi.h).
+pub const ABI_VERSION: u32 = 2;
+
 #[repr(C)]
 struct Bytes {
     data: *const c_char,
@@ -62,6 +65,21 @@ impl Compiler {
         if version != format!("LLVM version {actual}") {
             return Err(bald_llvm_lto_core::runtime::HelperMismatch(format!(
                 "LLVM helper {actual} does not match libLTO ({version})"
+            ))
+            .into());
+        }
+        // A helper of another request ABI would misread what is asked of it.
+        type AbiVersion = unsafe extern "C" fn() -> u32;
+        // SAFETY: a lookup in the live library; the symbol is checked below.
+        let abi = unsafe { library.symbol(c"bald_lto_abi_version".as_ptr()) };
+        // SAFETY: bald_lto_abi_version takes nothing and returns a u32.
+        let abi = (!abi.is_null())
+            .then(|| unsafe { std::mem::transmute::<*mut c_void, AbiVersion>(abi)() });
+        if abi != Some(ABI_VERSION) {
+            return Err(bald_llvm_lto_core::runtime::HelperMismatch(format!(
+                "LLVM helper {} speaks request ABI {}, not {ABI_VERSION}; rebuild it",
+                path.display(),
+                abi.map_or("1".to_owned(), |abi| abi.to_string())
             ))
             .into());
         }
@@ -138,6 +156,8 @@ struct Output {
     error: Vec<u8>,
     indexed: BTreeSet<Vec<u8>>,
     linked: Option<std::fs::File>,
+    /// Emitted assembly tasks' module names.
+    names: BTreeMap<u32, Vec<u8>>,
 }
 unsafe extern "C" fn emit(context: *mut c_void, kind: u32, data: *const c_char, len: usize) {
     // SAFETY: C++ serializes callbacks, joins its workers before returning,
@@ -170,6 +190,15 @@ unsafe extern "C" fn emit(context: *mut c_void, kind: u32, data: *const c_char, 
                 output.error.extend_from_slice(error.to_string().as_bytes());
             }
         }
+        8 => match bytes.iter().position(|&byte| byte == 0).and_then(|at| {
+            let task = std::str::from_utf8(&bytes[..at]).ok()?.parse().ok()?;
+            Some((task, bytes[at + 1..].to_vec()))
+        }) {
+            Some((task, name)) => {
+                output.names.insert(task, name);
+            }
+            None => output.error.extend_from_slice(b"invalid emitted task name"),
+        },
         _ => output
             .error
             .extend_from_slice(b"invalid LLVM callback kind"),

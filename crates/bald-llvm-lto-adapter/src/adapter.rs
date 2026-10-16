@@ -127,6 +127,11 @@ pub struct Options {
     pub prefix_replace: Option<String>,
     pub suffix_replace: Option<String>,
     pub debug_pass_manager: bool,
+    /// lld's `--lto-emit-llvm`: each task's optimized bitcode, not code.
+    pub emit_llvm: bool,
+    /// lld's `--lto-emit-asm`: each task's assembly, which the compiled
+    /// output holds after its module's name and a NUL (see `split_named`).
+    pub emit_asm: bool,
 }
 impl Options {
     /// Explicit paths are strict. Automatic discovery keeps searching past an
@@ -330,8 +335,9 @@ fn compile_request<'a>(
     native: Option<NativeSymbols<'_>>,
     select: Option<&'a mut Select<'a>>,
 ) -> Result<Vec<Vec<u8>>> {
-    let cache = request
-        .cache
+    // The cache holds objects, which these modes do not produce.
+    let emits = request.options.emit_llvm || request.options.emit_asm;
+    let cache = (request.cache.filter(|_| !emits))
         .map(|root| crate::cache::namespace(root, compiler.cache_fingerprints()?, &request))
         .transpose()?;
     let request = Request {
@@ -380,6 +386,8 @@ fn compile_request<'a>(
             request_data::EMIT_INDEXES,
         ),
         (opts.emit_imports, request_data::EMIT_IMPORTS),
+        (opts.emit_llvm, request_data::EMIT_LLVM),
+        (opts.emit_asm, request_data::EMIT_ASM),
     ] {
         if enabled {
             flags |= bit;
@@ -418,6 +426,15 @@ fn compile_request<'a>(
         "LLVM helper produced no objects"
     );
     Ok(objects)
+}
+
+/// An emitted assembly output (see `Options::emit_asm`): its module's name,
+/// `ld-temp.o` for the regular LTO module, and the assembly.
+pub fn split_named(output: &[u8]) -> (&[u8], &[u8]) {
+    match output.iter().position(|&byte| byte == 0) {
+        Some(at) => (&output[..at], &output[at + 1..]),
+        None => (&[], output),
+    }
 }
 
 #[cfg(test)]

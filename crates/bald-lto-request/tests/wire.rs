@@ -31,3 +31,29 @@ fn ordered_resolutions_are_raw_bytes() {
         .concat()
     );
 }
+
+/// The emit flags travel and decode; a bit past them is refused.
+#[test]
+fn emit_flags_round_trip() {
+    let symbols = Resolutions::Ordered(Vec::new());
+    let modules = [Module {
+        identifier: "m".into(),
+        symbols: &symbols,
+    }];
+    for flags in [bald_lto_request::EMIT_LLVM, bald_lto_request::EMIT_ASM] {
+        let config = Config {
+            flags,
+            partitions: 1,
+            ..Default::default()
+        };
+        let wire = encode(&config, &modules).unwrap();
+        let decoded = bald_lto_request::decode::decode(&wire).unwrap();
+        assert_eq!(decoded.settings[0], flags);
+    }
+    let config = Config {
+        flags: 2048,
+        partitions: 1,
+        ..Default::default()
+    };
+    assert!(encode(&config, &modules).is_err());
+}

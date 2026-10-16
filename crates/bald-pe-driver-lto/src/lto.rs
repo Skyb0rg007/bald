@@ -38,6 +38,10 @@ pub struct Lto<'ctx, 'link> {
     /// The link's inputs, whose bitcode decides which libLTO bald picks.
     link_inputs: Vec<&'link [u8]>,
     wrap: Wrap,
+    /// `/lldemit:llvm` or `/lldemit:asm`: the image's path, and once LTO
+    /// has run, the files it emitted instead (see `crate::emit`).
+    output: PathBuf,
+    emitted: Option<Vec<(PathBuf, Vec<u8>)>>,
 }
 
 /// `--wrap` as it applies to bitcode: the summaries' undefined references
@@ -55,6 +59,16 @@ struct Wrap {
 impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn take_comdats(&mut self) -> crate::comdat::Selection {
         std::mem::take(&mut self.comdats)
+    }
+    /// Where `/lldemit` writes, the image's path.
+    pub fn with_output(mut self, output: &Path) -> Self {
+        output.clone_into(&mut self.output);
+        self
+    }
+    /// What `/lldemit:llvm` or `/lldemit:asm` emitted, to write instead of
+    /// linking an image.
+    pub fn take_emitted(&mut self) -> Option<Vec<(PathBuf, Vec<u8>)>> {
+        self.emitted.take()
     }
     pub fn into_thin_paths(self) -> Vec<PathBuf> {
         self.thin_datas.into_keys().collect()
@@ -89,6 +103,8 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             thin_datas: FxHashMap::default(),
             link_inputs: Vec::new(),
             wrap: Wrap::default(),
+            output: PathBuf::new(),
+            emitted: None,
         }
     }
     /// The link's `--wrap` names; `i386` decorates them.
@@ -187,7 +203,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         }
         let key = (bytes.as_ptr() as usize, bytes.len());
         if !self.inputs.contains_key(&key) {
-            let bitcode = bald_llvm_lto::native::NativeInput::new(bytes);
+            let bitcode = bald_llvm_lto::native::NativeInput::named(bytes, name.clone());
             let session = self.session(bytes)?;
             let metadata = bitcode.metadata(session).map_err(|error| {
                 let version = session.runtime().version();
@@ -409,6 +425,14 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 &mut select,
             )?
         };
+        if self.tuning.emit_llvm || self.tuning.emit_asm {
+            self.emitted = Some(crate::emit::files(
+                &self.output,
+                generated,
+                self.tuning.emit_asm,
+            ));
+            return Ok(None);
+        }
         ensure!(
             generated.iter().all(|object| coff::is_coff(object)),
             "libLTO did not produce a supported COFF object"
