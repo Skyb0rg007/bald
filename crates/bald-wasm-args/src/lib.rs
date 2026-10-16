@@ -535,7 +535,8 @@ pub fn parse(
     } else if !explicit_entry && opts.shared {
         opts.entry = Some("__wasm_call_ctors".to_owned());
     }
-    opts.export_dynamic = explicit_export_dynamic.unwrap_or(opts.shared);
+    // As in wasm-ld, -r --shared output exports nothing by default.
+    opts.export_dynamic = explicit_export_dynamic.unwrap_or(opts.shared && !opts.relocatable);
     if let Some(import) = named_memory_import {
         opts.import_memory = Some(import);
     }
@@ -581,13 +582,8 @@ pub fn parse(
     );
     if opts.pic() {
         ensure!(
-            !opts.relocatable,
-            "{}",
-            if opts.pie {
-                "-r and -pie may not be used together"
-            } else {
-                "PIC output does not support partial links"
-            }
+            !(opts.relocatable && opts.pie),
+            "-r and -pie may not be used together"
         );
         ensure!(
             opts.global_base.is_none_or(|base| base == 0) && matches!(opts.table_base, 0 | 1),
@@ -665,10 +661,6 @@ pub fn parse(
             (
                 opts.global_base.is_some_and(|base| base != 0),
                 "-r and --global-base may not by used together",
-            ),
-            (
-                opts.import_dynamic,
-                "relocatable output does not support --unresolved-symbols=import-dynamic",
             ),
         ];
         let errors = |checks: &[(bool, &str)]| {

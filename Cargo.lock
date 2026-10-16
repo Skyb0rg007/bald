@@ -9366,7 +9366,9 @@ name = "bald-wasm-partial"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-input-archive",
  "bald-wasm-definitions",
+ "bald-wasm-metadata",
  "bald-wasm-object",
  "bald-wasm-options",
  "bald-wasm-partial-emit",

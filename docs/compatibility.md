@@ -3268,7 +3268,10 @@ relocation (PIC data addresses, or dynamic data imports stored in non-PIC
 data), and a reference to it from an input stays undefined, as in wasm-ld 23.
 `--cooperative-threading` (Clang 23's `wasm32-wasip3` links) works as in
 wasm-ld 23 for wasm32 executables and reactors; shared libraries, PIE and
-wasm64 are not supported in that mode yet. The stack comes first in memory
+wasm64 are not supported in that mode yet. As in wasm-ld, `-r --shared` and
+`-r --unresolved-symbols=import-dynamic` write relocatable output with a
+`dylink.0` section, and `-r` output defines its memory (imported as
+`env.memory` with `--import-memory` or `--shared`). The stack comes first in memory
 unless `--no-stack-first` is given. `--export`
 and `--export-if-defined` can name the non-PIC `__stack_pointer`, used or not,
 `__tls_base` with or without shared memory, and `__indirect_function_table`

@@ -145,6 +145,15 @@ target/release/bald-wasm -r first.o second.o -o combined.o
 target/release/bald-wasm --no-entry --export=answer combined.o third.o -o app.wasm
 ```
 
+As in wasm-ld, the output defines the memory that holds its data, or
+imports it as `env.memory` with `--import-memory` or `--shared`.
+`-r --shared` and `-r --unresolved-symbols=import-dynamic` also write a
+`dylink.0` section (no memory or table yet, at the data's alignment), which
+makes the output a dynamic object to later links, and refuse absolute
+addresses as PIC output does (import-dynamic only against undefined
+symbols). wasm-ld 23 crashes on `-r --shared` with data; Bald writes the
+same output as without data, plus its memory alignment.
+
 The linking symbol table is kept even with `--strip-all`. Garbage collection,
 relocation compression and final memory/table layout options are rejected;
 apply them at the final link; the errors are wasm-ld's. As there, `--export`

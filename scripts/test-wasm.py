@@ -3190,6 +3190,66 @@ helper:
                     out=self.link(inputs,'--export=distance','--export=follow',linker=linker)
                     self.assertEqual(self.execute(out,'[String(e.distance()),e.follow()]'),['-4',5],(linker,wide))
 
+    def test_relocatable_shared_and_import_dynamic_match_wasm_ld(self):
+        # As in wasm-ld, -r output defines the memory holding its data, or
+        # imports it as env.memory (first) for --import-memory and --shared;
+        # -r --shared and -r --unresolved-symbols=import-dynamic add a
+        # dylink.0 section with no memory or table yet, at the data's
+        # alignment, and refuse absolute addresses (against undefined symbols
+        # for import-dynamic). wasm-ld 23 crashes linking -r --shared with
+        # data, so that case is checked against bald alone.
+        def summary(path):
+            sections = list(wasm_sections(path.read_bytes()))
+            first = sections[0][1][1:1 + sections[0][1][0]] if sections[0][0] == 0 else None
+            imports = []
+            for kind, payload in sections:
+                if kind != 2:
+                    continue
+                count, pos = read_leb(payload, 0)
+                for _ in range(count):
+                    names = []
+                    for _ in range(2):
+                        length, pos = read_leb(payload, pos)
+                        names.append(payload[pos:pos + length].decode()); pos += length
+                    kind = payload[pos]; pos += 1
+                    imports.append(('.'.join(names), kind))
+                    if kind == 0: _, pos = read_leb(payload, pos)
+                    elif kind == 1: pos += 1; flags, pos = read_leb(payload, pos); _, pos = read_leb(payload, pos); pos = read_leb(payload, pos)[1] if flags & 1 else pos
+                    elif kind == 2: flags, pos = read_leb(payload, pos); _, pos = read_leb(payload, pos); pos = read_leb(payload, pos)[1] if flags & 1 else pos
+                    elif kind == 3: pos += 2
+                    elif kind == 4: pos += 1; _, pos = read_leb(payload, pos)
+            dylink = next((p for k, p in sections if k == 0 and p[1:1 + p[0]] == b'dylink.0'), None)
+            return first, imports, any(k == 5 for k, _ in sections), dylink and dylink[1 + dylink[0]:]
+        code = self.obj('partial_pic_code', 'int other(int); int call(int x){return other(x)+1;}', '-fPIC')
+        data = self.obj('partial_pic_data', 'long long wide = 5; int narrow = 2; int get(void){return narrow;}', '-fPIC')
+        absolute = self.obj('partial_absolute', 'extern int far; int read(void){return far;}')
+        for linker in [BINARY, LLD]:
+            plain = summary(self.partial([code], linker=linker))
+            self.assertNotIn(('env.memory', 2), plain[1], linker)
+            self.assertNotIn(('env.__linear_memory', 2), plain[1], linker)
+            self.assertTrue(plain[2], linker)
+            for flags in [['--shared'], ['--import-memory'], ['--unresolved-symbols=import-dynamic']]:
+                first, imports, memory, dylink = summary(self.partial([code], *flags, linker=linker))
+                self.assertEqual(imports[0] == ('env.memory', 2), flags != ['--unresolved-symbols=import-dynamic'], (linker, flags, imports))
+                self.assertEqual(memory, flags == ['--unresolved-symbols=import-dynamic'], (linker, flags))
+                self.assertEqual(first == b'dylink.0', flags != ['--import-memory'], (linker, flags))
+                if flags != ['--import-memory']:
+                    self.assertEqual(dylink, bytes([1, 4, 0, 0, 0, 0]), (linker, flags))
+            dylink = summary(self.partial([data], '--unresolved-symbols=import-dynamic', linker=linker))[3]
+            self.assertEqual(dylink, bytes([1, 4, 0, 3, 0, 0]), linker)
+            for flags in [['--shared'], ['--unresolved-symbols=import-dynamic']]:
+                result = run(linker, '-r', *flags, absolute, '-o', self.dir/'partial.o', ok=False)
+                self.assertNotEqual(result.returncode, 0, (linker, flags))
+                self.assertIn('relocation R_WASM_MEMORY_ADDR_LEB cannot be used against symbol `far`; recompile with -fPIC',
+                              result.stderr, (linker, flags))
+        first, imports, memory, dylink = summary(self.partial([data], '--shared'))
+        self.assertEqual((first, imports[0], memory, dylink), (b'dylink.0', ('env.memory', 2), False, bytes([1, 4, 0, 3, 0, 0])))
+        # Its dylink.0 makes the output a dynamic object to both linkers.
+        dynamic = self.partial([data], '--unresolved-symbols=import-dynamic')
+        for linker in [BINARY, LLD]:
+            result = run(linker, '--no-entry', dynamic, '-o', self.dir/'static.wasm', ok=False)
+            self.assertIn('attempted static link of dynamic object', result.stderr, linker)
+
     def test_relocatable_option_diagnostics_match_wasm_ld(self):
         obj=self.obj('partial_options','int result(void){return 42;}')
         for flags,message in [

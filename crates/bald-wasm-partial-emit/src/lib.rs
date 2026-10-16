@@ -97,6 +97,33 @@ pub fn emit(
     };
     let mut out = Output::new();
     let mut p = vec![];
+    // As in wasm-ld, -r --shared and -r --unresolved-symbols=import-dynamic
+    // output starts with the dynamic-linking metadata: no memory or table
+    // yet, at the data's alignment.
+    if opts.shared || opts.import_dynamic {
+        let mut info = vec![];
+        uint(&mut info, 0);
+        uint(
+            &mut info,
+            (data_layout.groups.iter())
+                .map(|g| g.align)
+                .max()
+                .unwrap_or(0),
+        );
+        uint(&mut info, 0);
+        uint(&mut info, 0);
+        p.push(1);
+        blob(&mut p, &info);
+        out.custom("dylink.0", &p);
+        p.clear();
+    }
+    // As in wasm-ld, the output defines the memory that holds the data,
+    // unless --import-memory or --shared asks for the import.
+    let memory_import = (opts.import_memory.as_ref())
+        .map(|(module, name)| (module.as_str(), name.as_str()))
+        .or(opts.shared.then_some(("env", "memory")));
+    let mut memory = vec![if memory64 { 4 } else { 0 }];
+    uint(&mut memory, data_end.div_ceil(65536).try_into()?);
     uint(&mut p, types.values.len() as u32);
     for ty in &types.values {
         p.extend(ty);
@@ -105,8 +132,14 @@ pub fn emit(
     p.clear();
     uint(
         &mut p,
-        imports.len() as u32 + 1 + tables.imports.len() as u32,
+        imports.len() as u32 + u32::from(memory_import.is_some()) + tables.imports.len() as u32,
     );
+    if let Some((module, field)) = memory_import {
+        name(&mut p, module);
+        name(&mut p, field);
+        p.push(2);
+        p.extend(&memory);
+    }
     for (kind, import) in &imports {
         name(&mut p, import.module);
         name(&mut p, import.name);
@@ -132,12 +165,9 @@ pub fn emit(
         p.push(1);
         ty.write(&mut p);
     }
-    name(&mut p, "env");
-    name(&mut p, "__linear_memory");
-    // As in clang's objects, the memory holds the data.
-    p.extend([2, if memory64 { 4 } else { 0 }]);
-    uint(&mut p, data_end.div_ceil(65536).try_into()?);
-    out.section(2, &p);
+    if p.len() > 1 {
+        out.section(2, &p);
+    }
     p.clear();
     uint(&mut p, functions.len() as u32);
     for &(oi, ci) in &functions {
@@ -151,6 +181,12 @@ pub fn emit(
             ty.write(&mut p);
         }
         out.section(4, &p);
+    }
+    if memory_import.is_none() {
+        p.clear();
+        uint(&mut p, 1);
+        p.extend(&memory);
+        out.section(5, &p);
     }
     if !tags.is_empty() {
         p.clear();
