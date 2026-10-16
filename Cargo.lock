@@ -3909,6 +3909,11 @@ dependencies = [
 name = "bald-macho-aliases"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-link-synthetics",
+ "bald-macho-names",
  "bald-macho-types",
  "rustc-hash",
 ]
@@ -4849,6 +4854,7 @@ dependencies = [
  "anyhow",
  "bald-arithmetic",
  "bald-input-types",
+ "bald-macho-aliases",
  "bald-macho-atoms",
  "bald-macho-coalesce",
  "bald-macho-core",

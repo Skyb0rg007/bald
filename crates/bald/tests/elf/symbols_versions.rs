@@ -4409,3 +4409,133 @@ fn linked_images_list_undefined_globals_in_symtab_like_lld() {
     assert_eq!(tables[0][1].len(), 4, "{:?}", tables[0]);
     assert_eq!(tables[0], tables[1]);
 }
+
+#[test]
+fn archive_reader_precedes_a_late_common_with_a_later_upgrade() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let reader = ".text\n.globl reader\nreader: mov x(%rip),%eax\n ret\n";
+    let three = ".data\n.globl x\n .balign 4
+x: .long 3\n";
+    let nine = ".data\n.globl x\n .balign 4
+x: .long 9\n";
+    let common = ".comm x,4,4\n";
+    let line: [(&str, &[&str]); 3] = [
+        ("lib.a", &[reader, three]),
+        ("late.o", &[common]),
+        ("s9.a", &[nine]),
+    ];
+    for count in [0, 300] {
+        assert_eq!(
+            gnu_and_bald_line_exit_codes(" call reader\n", &line, count),
+            (Some(3), Some(3))
+        );
+    }
+}
+
+#[test]
+fn weak_archive_definitions_follow_extraction_order() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let first = ".data\n.weak x\n .balign 4
+x: .long 42\n.text\n.globl helper\nhelper: ret\n";
+    let second = ".data\n.weak x\n .balign 4
+x: .long 3\n.text\n.globl reader\nreader: call helper\n mov x(%rip),%eax\n ret\n";
+    for count in [0, 300] {
+        assert_eq!(
+            gnu_and_bald_exit_codes(
+                " call reader\n",
+                &[("lib.a", &[first, second])],
+                false,
+                count
+            ),
+            (Some(3), Some(3))
+        );
+        assert_eq!(
+            gnu_and_bald_exit_codes(
+                " call reader\n call helper\n call reader\n",
+                &[("lib.a", &[first, second])],
+                false,
+                count
+            ),
+            (Some(42), Some(42))
+        );
+    }
+}
+
+#[test]
+fn archive_map_does_not_revisit_a_defined_name_after_it_becomes_common() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let weak = ".data\n.weak x\n .balign 4
+x: .long 3\n";
+    let strong = ".data\n.globl x\n .balign 4
+x: .long 9\n";
+    let reader = ".comm x,4,4\n.text\n.globl reader\nreader: mov x(%rip),%eax\n ret\n";
+    for count in [0, 300] {
+        let line: [(&str, &[&str]); 2] = [("weak.o", &[weak]), ("lib.a", &[strong, reader])];
+        assert_eq!(
+            gnu_and_bald_line_exit_codes(" call reader\n", &line, count),
+            (Some(0), Some(0))
+        );
+        let line: [(&str, &[&str]); 2] = [("weak.o", &[weak]), ("lib.a", &[reader, strong])];
+        assert_eq!(
+            gnu_and_bald_line_exit_codes(" call reader\n", &line, count),
+            (Some(9), Some(9))
+        );
+    }
+}
+
+#[test]
+fn ld_lld_weak_archive_definitions_follow_reference_extraction() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let helper = t.obj(
+        "helper.s",
+        ".data\n.weak x\nx: .long 42\n.text\n.globl helper\nhelper: ret\n",
+        &[],
+    );
+    let reader = t.obj("reader.s", ".data\n.weak x\nx: .long 3\n.text\n.globl reader\nreader: call helper\n mov x(%rip),%eax\n ret\n", &[]);
+    t.archive("weak.a", &[&helper, &reader], "rcs");
+    let bald_lld = t.path("ld.lld");
+    bald_test_support_base::fs::make_file_link(bald_executable(), &bald_lld).unwrap();
+    for (calls, expected) in [
+        ("call reader", 3),
+        ("call reader\n call helper\n call reader", 42),
+    ] {
+        let main = t.obj(
+            "start.s",
+            &format!(
+                ".text\n.globl _start\n_start:\n {calls}\n mov %eax,%edi\n mov $60,%eax\n syscall\n"
+            ),
+            &[],
+        );
+        for linker in [reference_lld_path(Flavor::LdLld), bald_lld.clone()] {
+            let exe = t.path("out");
+            let out = Command::new(&linker)
+                .args(["-static", "-o"])
+                .arg(&exe)
+                .arg(&main)
+                .arg(t.path("weak.a"))
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}: {}",
+                linker.display(),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(
+                run(&exe).status.code(),
+                Some(expected),
+                "{}",
+                linker.display()
+            );
+        }
+    }
+}

@@ -60,7 +60,7 @@ pub struct FinishDynamic<'a> {
     /// exports, bound by flat lookup rather than weak-bound.
     pub interposable: &'a FxHashSet<NameId>,
     /// Imports the export trie re-exports from their dylibs.
-    pub reexports: &'a [NameId],
+    pub reexports: &'a [(NameId, NameId)],
 }
 
 pub struct FinishPolicies<'a> {
@@ -146,12 +146,12 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     });
     // A re-export names its dylib by ordinal, and is weak if the dylib's
     // definition is, which makes the image MH_WEAK_DEFINES, as in ld64.
-    for &name in context.dynamic.reexports {
-        let Some(ordinal) = context.dynamic.import_ordinal.get(&name) else {
+    for &(name, target) in context.dynamic.reexports {
+        let Some(ordinal) = context.dynamic.import_ordinal.get(&target) else {
             continue;
         };
         let bytes = &context.link.names[name];
-        let weak = dylib_weak_exports.contains(bytes);
+        let weak = dylib_weak_exports.contains(&context.link.names[target]);
         weak_defines |= weak;
         exports.push(bald_macho_dyld::Export {
             name: bytes,
@@ -159,7 +159,11 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             weak,
             thread_local: false,
             absolute: false,
-            reexport: true,
+            reexport: Some(if name == target {
+                b""
+            } else {
+                &context.link.names[target]
+            }),
         });
     }
     let (export, dyld) = std::thread::scope(|scope| {

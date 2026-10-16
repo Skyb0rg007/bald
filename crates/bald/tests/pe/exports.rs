@@ -2768,3 +2768,80 @@ fn lldmingw_takes_lld_link_mingw_options() {
         assert_runs_42(&image);
     }
 }
+
+/// GNU auto-export includes absolute definitions, with DATA import members.
+#[test]
+fn gnu_auto_exports_include_absolute_definitions() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    for (target, machine, reference, prefix) in [
+        (
+            "x86_64-w64-windows-gnu",
+            "i386pep",
+            "x86_64-w64-mingw32-ld",
+            "",
+        ),
+        ("i686-w64-windows-gnu", "i386pe", "i686-w64-mingw32-ld", "_"),
+    ] {
+        if !has(reference) {
+            continue;
+        }
+        let source = t.path("absolute-auto.s");
+        let object = t.path("absolute-auto.o");
+        fs::write(&source,format!(".globl {prefix}absolute_value\n.set {prefix}absolute_value,0x1234\n.globl {prefix}hidden_absolute\n.set {prefix}hidden_absolute,0x5678\n.text\n.globl {prefix}entry\n{prefix}entry: ret\n")).unwrap();
+        run(Command::new("clang")
+            .arg(format!("--target={target}"))
+            .arg("-c")
+            .arg(&source)
+            .arg("-o")
+            .arg(&object));
+        let mut exports = Vec::new();
+        for (label, linker) in [
+            ("bald", bald_executable()),
+            ("gnu", PathBuf::from(reference)),
+        ] {
+            let dll = t.path(&format!("absolute-{label}.dll"));
+            let def = t.path(&format!("absolute-{label}.def"));
+            let lib = t.path(&format!("absolute-{label}.lib"));
+            let mut command = Command::new(linker);
+            command
+                .args([
+                    "-m",
+                    machine,
+                    "--dll",
+                    "--image-base=0x10000000",
+                    "--exclude-symbols=hidden_absolute",
+                    "-e",
+                    "entry",
+                ])
+                .arg("--output-def")
+                .arg(&def)
+                .arg("--out-implib")
+                .arg(&lib)
+                .arg("-o")
+                .arg(&dll)
+                .arg(&object);
+            command.arg("--export-all-symbols");
+            run(&mut command);
+            let dump = readobj(&["--coff-exports"], &dll);
+            assert!(dump.contains("Name: absolute_value"), "{label}: {dump}");
+            assert!(!dump.contains("Name: hidden_absolute"), "{dump}");
+            let normalized: Vec<_> = dump
+                .lines()
+                .filter(|line| line.contains("Name: ") || line.contains("RVA: "))
+                .map(str::to_owned)
+                .collect();
+            exports.push(normalized);
+            let definition = fs::read_to_string(def).unwrap();
+            assert!(
+                definition.lines().any(|line| line.split_whitespace().next()
+                    == Some("absolute_value")
+                    && line.contains("DATA")),
+                "{definition}"
+            );
+        }
+        assert_eq!(exports[0], exports[1]);
+    }
+}

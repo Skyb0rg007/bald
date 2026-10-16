@@ -341,6 +341,8 @@ fn add_all_symbols(
                             | bald_coff_types::IMAGE_SCN_MEM_EXECUTE)
                         == 0
                 })
+            } else if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE {
+                true
             } else if symbol.common_size().is_some() && commons.contains_key(symbol_name) {
                 // Only allocated commons survive overrides by strong definitions.
                 true

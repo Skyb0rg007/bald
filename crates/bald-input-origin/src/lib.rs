@@ -6,9 +6,20 @@
 pub struct Origin {
     archive_name_len: u32,
     rank: u32,
+    extraction_order: u32,
 }
 
 impl Origin {
+    pub fn extraction_order(self) -> u32 {
+        self.extraction_order
+    }
+    pub fn with_extraction_order(self, extraction_order: u32) -> Self {
+        Self {
+            extraction_order,
+            ..self
+        }
+    }
+
     #[inline]
     pub fn archive_name_len(self) -> u32 {
         self.archive_name_len

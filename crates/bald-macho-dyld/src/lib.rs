@@ -193,9 +193,9 @@ pub struct Export<'a> {
     pub thread_local: bool,
     /// An `N_ABS` symbol, whose `addr` is its value less the image base.
     pub absolute: bool,
-    /// A dylib's symbol re-exported under its own name: `addr` is that
-    /// dylib's ordinal (`-reexported_symbols_list`).
-    pub reexport: bool,
+    /// Re-export import name, empty when unchanged. `addr` is the source
+    /// dylib's ordinal; a nonempty name implements a renamed `-alias`.
+    pub reexport: Option<&'a [u8]>,
 }
 
 // --- Export trie -----------------------------------------------------------
@@ -208,7 +208,7 @@ pub struct Export<'a> {
 
 struct TrieNode<'a> {
     /// Terminal payload if a full export name ends at this node.
-    terminal: Option<(u64, u64)>, // (flags, addr)
+    terminal: Option<(u64, u64, &'a [u8])>, // (flags, addr)
     edges: Vec<(&'a [u8], usize)>, // (substring, child index)
     /// Byte offset of this node in the serialized blob (filled during layout).
     offset: usize,
@@ -356,12 +356,12 @@ fn build_trie<'a>(exports: &[&Export<'a>]) -> Vec<TrieNode<'a>> {
             kind | EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION
         } else {
             kind
-        } | if export.reexport {
+        } | if export.reexport.is_some() {
             EXPORT_SYMBOL_FLAGS_REEXPORT
         } else {
             0
         };
-        nodes[node].terminal = Some((flags, export.addr));
+        nodes[node].terminal = Some((flags, export.addr, export.reexport.unwrap_or_default()));
     }
     nodes
 }
@@ -392,9 +392,15 @@ fn uleb_size(value: u64) -> usize {
 
 /// A re-export's terminal ends with the name it imports, empty for the
 /// same name: just the terminating NUL.
-fn terminal_size(terminal: Option<(u64, u64)>) -> usize {
-    terminal.map_or(0, |(flags, addr)| {
-        uleb_size(flags) + uleb_size(addr) + usize::from(flags & EXPORT_SYMBOL_FLAGS_REEXPORT != 0)
+fn terminal_size(terminal: Option<(u64, u64, &[u8])>) -> usize {
+    terminal.map_or(0, |(flags, addr, import_name)| {
+        uleb_size(flags)
+            + uleb_size(addr)
+            + if flags & EXPORT_SYMBOL_FLAGS_REEXPORT != 0 {
+                import_name.len() + 1
+            } else {
+                0
+            }
     })
 }
 
@@ -427,10 +433,12 @@ fn serialize_node(nodes: &[TrieNode], i: usize, out: &mut [u8], at: &mut usize) 
     }
     let n = &nodes[i];
     put_uleb(out, at, terminal_size(n.terminal) as u64);
-    if let Some((flags, addr)) = n.terminal {
+    if let Some((flags, addr, import_name)) = n.terminal {
         put_uleb(out, at, flags);
         put_uleb(out, at, addr);
         if flags & EXPORT_SYMBOL_FLAGS_REEXPORT != 0 {
+            out[*at..*at + import_name.len()].copy_from_slice(import_name);
+            *at += import_name.len();
             out[*at] = 0;
             *at += 1;
         }
@@ -476,7 +484,7 @@ mod tests {
                 weak: false,
                 thread_local: false,
                 absolute: false,
-                reexport: false,
+                reexport: None,
             },
             Export {
                 name: b"_foobar",
@@ -484,7 +492,7 @@ mod tests {
                 weak: false,
                 thread_local: false,
                 absolute: false,
-                reexport: false,
+                reexport: None,
             },
             Export {
                 name: b"_baz",
@@ -492,7 +500,7 @@ mod tests {
                 weak: false,
                 thread_local: false,
                 absolute: false,
-                reexport: false,
+                reexport: None,
             },
         ]);
         assert!(!blob.is_empty());
@@ -587,7 +595,7 @@ mod tests {
                 weak: index % 3 == 0,
                 thread_local: false,
                 absolute: false,
-                reexport: false,
+                reexport: None,
             })
             .collect();
         let mut decoded = decode_trie(&encode_exports(exports));

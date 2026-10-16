@@ -12,7 +12,7 @@ use bald_resolve_lazy_table::{EntryRef, LazyTable, build_lazy_table};
 use bald_resolve_scan_order::ScanOrder;
 use bald_resolve_types::{name_confirm, name_hash};
 
-use crate::{LtoObjects, Roots};
+use crate::{LtoObjects, Roots, Selection};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
 
@@ -28,6 +28,7 @@ struct Worklist<'link, 'table> {
     queue: Vec<QueueEntry<'table>>,
     causes: Vec<Cause<'link>>,
     live: Vec<bool>,
+    order: Vec<usize>,
 }
 
 struct Pipeline<'a, 'link> {
@@ -44,12 +45,15 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     pre: Option<&PreParsed<'link>>,
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
-) -> Result<Vec<bool>> {
+) -> Result<Selection> {
     u32::try_from(files.len()).context("linker input count exceeds u32")?;
     let name_hash_keys = storage.name_hash().keys();
     let live = eager_inputs(files);
     if live.iter().all(|is_live| *is_live) {
-        return Ok(live);
+        return Ok(Selection {
+            live,
+            order: Vec::new(),
+        });
     }
     let Roots {
         undefined,
@@ -161,7 +165,7 @@ fn extract<'link, T, R>(
     live: Vec<bool>,
     chosen: &mut Chosen,
     mut why: Option<&mut Vec<WhyExtract<'link>>>,
-) -> Result<Vec<bool>>
+) -> Result<Selection>
 where
     T: ExtractionInput<'link>,
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
@@ -186,6 +190,7 @@ where
         queue: Vec::new(),
         causes: Vec::new(),
         live,
+        order: Vec::new(),
     };
     seed_command_line(storage, name_hash_keys, undefined, want_why, &mut worklist);
     let command_line_seeds = worklist.queue.len();
@@ -248,6 +253,24 @@ where
     if chosen.lld_order {
         worklist.read_definitions = read_definitions(&file_seeds);
     }
+    if file_seeds
+        .iter()
+        .any(|seed| !seed.deferred_commons.is_empty())
+    {
+        if !chosen.in_order() && !chosen.lld_order {
+            chosen.contest();
+        }
+        for (file, seed) in file_seeds.iter().enumerate() {
+            worklist.read_definitions.extend(
+                seed.deferred_commons
+                    .iter()
+                    .map(|common| common.read_at(file)),
+            );
+        }
+        worklist
+            .read_definitions
+            .sort_unstable_by_key(|&(input, _, _)| input);
+    }
     let deferred_commons: Vec<_> = (file_seeds.iter())
         .flat_map(|file| file.deferred_commons.iter().copied())
         .collect();
@@ -261,8 +284,10 @@ where
     );
     drop_defined_command_line_seeds(&mut worklist, command_line_seeds, want_why);
     // The references read before these commons extract their own pick.
-    for common in &deferred_commons {
-        common.apply();
+    if !chosen.in_order() {
+        for common in &deferred_commons {
+            common.apply();
+        }
     }
     loop {
         drain_with_pipeline(
@@ -288,7 +313,11 @@ where
             &mut scan,
             &mut worklist,
         ) {
-            return Ok(worklist.live);
+            chosen.reorder_weaks(lazy.order(), &mut worklist.order);
+            return Ok(Selection {
+                live: worklist.live,
+                order: worklist.order,
+            });
         }
     }
 }
@@ -841,6 +870,7 @@ where
             read_definitions: &worklist.read_definitions,
         },
         |member, cause| {
+            worklist.order.push(member);
             if let Some(records) = why.as_deref_mut()
                 && let Some((symbol, referrer)) = cause
             {

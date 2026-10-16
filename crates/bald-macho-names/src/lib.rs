@@ -144,6 +144,12 @@ impl ObjectNames {
     }
 
     #[inline]
+    /// Canonicalize references after resolving aliases of imports.
+    pub fn remap(&mut self, map: impl Fn(NameId) -> NameId) {
+        for name in &mut self.names {
+            *name = map(*name);
+        }
+    }
     pub fn finish(&mut self) {
         self.starts.push(self.names.len());
     }

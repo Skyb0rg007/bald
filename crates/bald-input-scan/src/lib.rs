@@ -2,7 +2,7 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use bald_dynamic::validate_elf_string_table;
 use bald_elf_abi::Sym;
-use bald_elf_types::{SHN_COMMON, SHN_UNDEF, SHT_STRTAB, SHT_SYMTAB, STB_WEAK};
+use bald_elf_types::{SHF_GROUP, SHN_COMMON, SHN_UNDEF, SHT_STRTAB, SHT_SYMTAB, STB_WEAK};
 use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
@@ -403,6 +403,14 @@ fn scan_member_impl<'link>(
                 c,
             };
             let binding = st_info >> 4;
+            if binding == STB_WEAK
+                && !undefined
+                && view
+                    .section(st_shndx as usize)
+                    .is_some_and(|section| section.flags() & SHF_GROUP != 0)
+            {
+                globals[gi].flags |= GsymMeta::GROUPED_DEFINITION;
+            }
             let summary = if undefined {
                 if binding == STB_WEAK {
                     LazySym::WeakUndef(nm)
@@ -428,7 +436,7 @@ fn scan_member_impl<'link>(
                 let (LazySym::Def(name) | LazySym::StrongDef(name)) = *symbol else {
                     continue;
                 };
-                row.flags = default_version_flag(true, name);
+                row.flags |= default_version_flag(true, name);
             }
         }
         meta = globals;

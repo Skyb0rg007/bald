@@ -244,7 +244,16 @@ where
 {
     if chosen.visits.is_some() {
         return settle_in_scan_order(
-            lazy, chosen, members, rename, queue, causes, live, head, on_extract,
+            lazy,
+            chosen,
+            members,
+            rename,
+            queue,
+            causes,
+            live,
+            head,
+            read_definitions,
+            on_extract,
         );
     }
     if chosen.lld_order {
@@ -315,6 +324,7 @@ fn settle_in_scan_order<'a, 'link, 'table, M, R, E>(
     causes: &mut Vec<Cause<'link>>,
     live: &mut [bool],
     head: &mut usize,
+    read_definitions: &[ReadDefinition<'table>],
     on_extract: &mut E,
 ) -> Result<()>
 where
@@ -340,11 +350,20 @@ where
     // other is to them).
     let mut defined: (Visit, FxHashSet<usize>) = Default::default();
     while let Some((visit, sweep, position)) = pending.pop() {
+        chosen.map_walk.advance(
+            lazy,
+            members,
+            (visit, sweep, queue[position].target()),
+            read_definitions,
+        );
         if defined.0 != visit {
             defined = (visit, FxHashSet::default());
         }
         let entry = queue[position];
         let (key, archive) = (entry.entry.key(), order.archive_start(entry.target()));
+        if entry.upgrade_common && chosen.map_walk.skipped(key, entry.target()) {
+            continue;
+        }
         if !entry.upgrade_common
             && (defined.1.contains(&key)
                 || (entry.entry.dup() && chosen.walked.contains(&(key, archive))))
@@ -731,7 +750,7 @@ where
             candidates.len() - 1
         });
     }
-    let names: Vec<Vec<usize>> = candidates
+    let names: Vec<Vec<(usize, u8)>> = candidates
         .par_iter()
         .with_min_len(64)
         .map(|&member| members(member).map_or_else(Vec::new, |s| Chosen::multi_names(s).collect()))

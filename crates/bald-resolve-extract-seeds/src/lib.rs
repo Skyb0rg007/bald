@@ -44,6 +44,10 @@ impl<'table> DefinitionSeed<'table> {
         }
     }
 
+    pub fn read_at(&self, input: usize) -> (usize, &'table std::sync::atomic::AtomicU8, u8) {
+        (input, self.target, self.state)
+    }
+
     #[inline]
     pub fn apply(&self) {
         raise_definition_state(self.target, self.state);

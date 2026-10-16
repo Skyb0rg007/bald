@@ -16,6 +16,7 @@ pub(crate) struct Request<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub names: &'a NameTable<'a>,
     pub globals: &'a FxHashMap<NameId, Def>,
+    pub import_aliases: &'a FxHashMap<NameId, NameId>,
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
 }
 
@@ -24,7 +25,7 @@ pub(crate) struct Request<'a> {
 pub(crate) fn plan<'a>(
     request: Request<'a>,
     imports: &mut FxHashSet<NameId>,
-) -> Result<Vec<NameId>> {
+) -> Result<Vec<(NameId, NameId)>> {
     let Request {
         opts,
         mode,
@@ -32,15 +33,21 @@ pub(crate) fn plan<'a>(
         names,
         globals,
         import_ordinal,
+        import_aliases,
     } = request;
     let reexported = opts.reexported_symbols;
-    if opts.undefined.is_empty() && reexported.is_none() && opts.exported_symbols.is_none() {
+    if opts.undefined.is_empty()
+        && reexported.is_none()
+        && opts.exported_symbols.is_none()
+        && import_aliases.is_empty()
+    {
         return Ok(Vec::new());
     }
+    let canonical = |id: &NameId| import_aliases.get(id).copied().unwrap_or(*id);
     let from_dylib = |id: &NameId| {
         !globals.contains_key(id)
             && import_ordinal
-                .get(id)
+                .get(&canonical(id))
                 .is_some_and(|ordinal| ordinal.raw() > 0)
     };
     let plain = |patterns: Option<&'a [String]>| {
@@ -65,14 +72,16 @@ pub(crate) fn plan<'a>(
         .chain(plain(reexported));
     for name in listed {
         if let Some(id) = names.find(name.as_bytes()).filter(from_dylib) {
-            imports.insert(id);
+            imports.insert(canonical(&id));
         }
     }
     // ld64 re-exports single symbols only from a dylib.
-    if mode != OutputMode::Dylib || (reexported.is_none() && opts.exported_symbols.is_none()) {
+    if mode != OutputMode::Dylib
+        || (reexported.is_none() && opts.exported_symbols.is_none() && import_aliases.is_empty())
+    {
         return Ok(Vec::new());
     }
-    let mut reexports: Vec<NameId> = (imports.iter().copied())
+    let mut reexports: Vec<(NameId, NameId)> = (imports.iter().copied())
         .filter(|id| from_dylib(id))
         .filter(|&id| {
             let name = &names[id];
@@ -82,7 +91,25 @@ pub(crate) fn plan<'a>(
                     && !(opts.unexported_symbols)
                         .is_some_and(|patterns| matches_symbol_pattern(name, patterns))
         })
+        .map(|id| (id, id))
         .collect();
-    reexports.sort_unstable_by_key(|id| id.index());
+    for (&alias, &target) in import_aliases {
+        if !from_dylib(&alias) {
+            continue;
+        }
+        let name = &names[alias];
+        if reexported.is_some_and(|p| matches_symbol_pattern(name, p))
+            || (opts
+                .exported_symbols
+                .is_none_or(|p| matches_symbol_pattern(name, p))
+                && !opts
+                    .unexported_symbols
+                    .is_some_and(|p| matches_symbol_pattern(name, p)))
+        {
+            imports.insert(target);
+            reexports.push((alias, target));
+        }
+    }
+    reexports.sort_unstable_by_key(|(id, _)| id.index());
     Ok(reexports)
 }

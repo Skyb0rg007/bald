@@ -92,6 +92,9 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
         return Ok(None);
     }
     let kept = decode(request.trie).ok_or("the export trie cannot be read")?;
+    if kept.iter().any(|(_, (flags, _))| flags & 0x08 != 0) {
+        return Err("an image with re-exports must link in full".into());
+    }
     let mut exports: Vec<Export<'_>> = (kept.iter())
         .filter(|(name, _)| !touched.contains(name.as_slice()))
         .map(|(name, (flags, addr))| Export {
@@ -100,7 +103,7 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
             weak: flags & WEAK_DEFINITION != 0,
             thread_local: flags & 3 == KIND_THREAD_LOCAL,
             absolute: flags & 3 == KIND_ABSOLUTE,
-            reexport: flags & 0x08 != 0,
+            reexport: None,
         })
         .collect();
     exports.extend(
@@ -241,7 +244,7 @@ mod tests {
             weak,
             thread_local: false,
             absolute: false,
-            reexport: false,
+            reexport: None,
         }
     }
 

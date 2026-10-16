@@ -76,6 +76,7 @@ pub fn link<'link>(
         section_boundaries,
         commons,
         alias_common_targets,
+        import_aliases,
         mut weak_imports,
         hidden_weak,
     } = prepare(
@@ -177,6 +178,7 @@ pub fn link<'link>(
             names: &names,
             globals: &globals,
             import_ordinal: &import_ordinal,
+            import_aliases: &import_aliases,
         },
         &mut import_all,
     )?;

@@ -387,6 +387,8 @@ impl GsymMeta {
     pub const DEFAULT_VERSION: u32 = 1;
     /// A hidden, internal or protected undefined reference.
     pub const LOCAL_REFERENCE: u32 = 2;
+    /// Group selection, rather than weak precedence, chooses this definition.
+    pub const GROUPED_DEFINITION: u32 = 4;
 }
 
 /// Shared width of the name-route partitions used by resolution and COMDAT.
@@ -496,6 +498,7 @@ impl CacheRecordId {
 const _: [(); 4] = [(); std::mem::size_of::<Option<CacheRecordId>>()];
 
 /// A parsed relocatable object file. All slices point into link-owned storage.
+#[derive(Clone)]
 pub struct ObjectFile<'link> {
     /// Display name (path, or "archive(member)"). Borrowed for the process
     /// lifetime — command-line paths borrow process-lifetime argv and archive

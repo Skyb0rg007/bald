@@ -1,6 +1,8 @@
 //! Which provider each name with several takes, as the archive-extraction
 //! drain chooses them, and where GNU ld's scan may have chosen another.
 
+pub mod map_walk;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,6 +30,10 @@ enum Claim {
 /// table entry, and how; kept across the drain's rounds.
 #[derive(Default)]
 pub struct Chosen {
+    pub map_walk: map_walk::MapWalk,
+    weak_definers: FxHashMap<usize, usize>,
+    weak_pairs: Vec<(usize, usize)>,
+    weak_order: FxHashSet<usize>,
     providers: FxHashMap<usize, (usize, Claim)>,
     /// A reference took, or found, another provider of such a name than
     /// the one chosen, and GNU ld's scan may have met it first.
@@ -397,6 +403,17 @@ impl Chosen {
         'table: 'a,
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     {
+        for (first, second) in std::mem::take(&mut self.weak_pairs) {
+            let order = lazy.order();
+            if order.archive_start(first) == order.archive_start(second)
+                && self.first_swept((lazy, members), queue, first)
+                && self.first_swept((lazy, members), queue, second)
+            {
+                self.weak_order.extend([first, second]);
+            } else {
+                self.contest();
+            }
+        }
         let mut noted: Vec<Unproved> = std::mem::take(&mut self.redefined)
             .into_iter()
             .map(|member| (member, None))
@@ -437,6 +454,29 @@ impl Chosen {
             };
             if !self.first_swept((lazy, members), queue, member) && unless.is_none_or(walked_on) {
                 self.contest();
+            }
+        }
+    }
+
+    /// Members proven to be extracted in the first map sweep follow map order.
+    pub fn reorder_weaks(&self, order: &ScanOrder, extracted: &mut [usize]) {
+        if self.weak_order.is_empty() {
+            return;
+        }
+        let mut archives: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+        for (position, &member) in extracted.iter().enumerate() {
+            if self.weak_order.contains(&member) {
+                archives
+                    .entry(order.archive_start(member))
+                    .or_default()
+                    .push(position);
+            }
+        }
+        for positions in archives.values() {
+            let mut members: Vec<_> = positions.iter().map(|&i| extracted[i]).collect();
+            members.sort_unstable();
+            for (&position, member) in positions.iter().zip(members) {
+                extracted[position] = member;
             }
         }
     }
@@ -560,14 +600,27 @@ impl Chosen {
         order: &ScanOrder,
         entry: &QueueEntry<'_>,
         member: usize,
-        names: impl IntoIterator<Item = usize>,
+        names: impl IntoIterator<Item = (usize, u8)>,
     ) {
         let claim = if Self::scan_pick(entry, member) {
             Claim::Scan
         } else {
             Claim::Lld
         };
-        for key in names {
+        for (key, weak) in names {
+            if weak != 0 && !self.in_order() {
+                if let Some(&first) = self.weak_definers.get(&key) {
+                    if first != member {
+                        self.weak_pairs.push((first, member));
+                        if self.lld_watch {
+                            *self.lld_conflict.get_mut() = true;
+                        }
+                    }
+                } else if weak == 2 {
+                    self.weak_definers.insert(key, member);
+                }
+            }
+
             let chosen = *self.providers.entry(key).or_insert((member, claim));
             // A provider extracted for another name stays either way.
             if chosen.1 == Claim::Picked && chosen.0 != member && !order.backward(chosen.0, member)
@@ -581,16 +634,28 @@ impl Chosen {
     /// member defines, as a common symbol too: GNU ld finds such a name
     /// defined, so only a common upgrade extracts another provider.
     pub fn multi_names(
-        (symbols, _, resolved): MemberSymbols<'_, '_, '_>,
-    ) -> impl Iterator<Item = usize> {
+        (symbols, metadata, resolved): MemberSymbols<'_, '_, '_>,
+    ) -> impl Iterator<Item = (usize, u8)> {
         symbols
             .iter()
             .zip(resolved)
-            .filter_map(|(symbol, entry)| match (symbol, entry) {
+            .enumerate()
+            .filter_map(move |(index, (symbol, entry))| match (symbol, entry) {
                 (LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_), Some(entry))
-                    if entry.multi() =>
+                    if entry.multi() || (entry.dup() && matches!(symbol, LazySym::Def(_))) =>
                 {
-                    Some(entry.key())
+                    Some((
+                        entry.key(),
+                        if matches!(symbol, LazySym::Def(_))
+                            && !metadata
+                                .get(index)
+                                .is_some_and(|m| m.flags & GsymMeta::GROUPED_DEFINITION != 0)
+                        {
+                            1 + u8::from(entry.regular_state() == NO_DEF)
+                        } else {
+                            0
+                        },
+                    ))
                 }
                 _ => None,
             })

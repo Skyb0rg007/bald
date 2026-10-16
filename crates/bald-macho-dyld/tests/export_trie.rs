@@ -69,7 +69,7 @@ fn shared_prefixes_and_uleb_boundaries_round_trip() {
             weak,
             thread_local: false,
             absolute: false,
-            reexport: false,
+            reexport: None,
         });
     }
     exports.reverse();

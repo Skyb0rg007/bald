@@ -2437,3 +2437,107 @@ fn undefined_option_takes_a_dylib_symbol() {
             .any(|symbol| symbol.name == "_printf" && symbol.n_type == 1)
     );
 }
+
+/// Apple ld64's alias proxies retain the original dylib import name in the
+/// re-export terminal (LinkEdit.hpp, ExportInfoAtom::encode). LLD 23 refuses it.
+#[test]
+fn aliases_of_dylib_symbols_reexport_the_original_import_name() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let long = format!("_{}", "long_import_".repeat(18));
+    std::fs::write(&stub,format!("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ dyld_stub_binder, _printf, {long} ]\n    weak-symbols: [ _weak ]\n...\n")).unwrap();
+    for (arch, target) in [
+        ("arm64", "arm64-apple-macos11"),
+        ("x86_64", "x86_64-apple-macos11"),
+    ] {
+        let object = t.cc_for(
+            target,
+            "alias-use.c",
+            "int renamed(const char *, ...); int use_alias(void) { return renamed(\"%d\",42); }",
+        );
+        for version in ["11.0", "13.0"] {
+            let flags = [
+                "-dylib",
+                "-platform_version",
+                "macos",
+                version,
+                version,
+                "-alias",
+                "_middle",
+                "_renamed",
+                "-alias",
+                "_printf",
+                "_middle",
+                "-alias",
+                "_weak",
+                "_renamed_weak",
+                "-alias",
+                &long,
+                "_long_alias",
+                "-u",
+                "_renamed",
+            ];
+            let image = ld64_link_ok(&t, arch, "alias.dylib", &[&object, &stub], &flags);
+            let path = t.path("alias.dylib");
+            let exports = exports_trie(&path);
+            for (alias, real) in [
+                ("_renamed", "_printf"),
+                ("_middle", "_printf"),
+                ("_renamed_weak", "_weak"),
+                ("_long_alias", long.as_str()),
+            ] {
+                let row = exports
+                    .iter()
+                    .find(|row| row.contains(&format!("[re-export] {alias} ")))
+                    .unwrap_or_else(|| panic!("{exports:?}"));
+                assert!(row.contains(real), "{row}");
+            }
+            assert!(header_flags(&path).contains("WEAK_DEFINES"));
+            let undefined: Vec<_> = symbol_table(&image)
+                .into_iter()
+                .filter(|s| s.n_type == 1)
+                .map(|s| s.name)
+                .collect();
+            assert!(
+                undefined.iter().any(|s| s == "_printf")
+                    && !undefined.iter().any(|s| s == "_renamed"),
+                "{undefined:?}"
+            );
+            let fixups = fixups_text(&path);
+            assert!(
+                fixups.contains("_printf") && !fixups.contains("_renamed"),
+                "{fixups}"
+            );
+            let hidden = [&flags[..], &["-unexported_symbol", "_renamed"]].concat();
+            ld64_link_ok(&t, arch, "hidden.dylib", &[&object, &stub], &hidden);
+            assert!(
+                !exports_trie(&t.path("hidden.dylib"))
+                    .iter()
+                    .any(|row| row.contains("[re-export] _renamed "))
+            );
+            let list = t.path("alias-reexports.txt");
+            std::fs::write(&list, "_renamed\n").unwrap();
+            let listed = [
+                &flags[..],
+                &["-reexported_symbols_list", list.to_str().unwrap()],
+            ]
+            .concat();
+            ld64_link_ok(&t, arch, "listed.dylib", &[&object, &stub], &listed);
+            assert!(
+                exports_trie(&t.path("listed.dylib"))
+                    .iter()
+                    .any(|row| row.contains("_renamed ") && row.contains("_printf"))
+            );
+            // A list can expose just the final alias without exposing intermediates.
+            let only = [&flags[..], &["-exported_symbol", "_renamed"]].concat();
+            ld64_link_ok(&t, arch, "filtered.dylib", &[&object, &stub], &only);
+            let exports = exports_trie(&t.path("filtered.dylib"));
+            assert_eq!(exports.len(), 1, "{exports:?}");
+            assert!(
+                exports[0].contains("_renamed") && exports[0].contains("_printf"),
+                "{exports:?}"
+            );
+        }
+    }
+}

@@ -859,7 +859,16 @@ pub fn resolve_mid<'link>(
                         ));
                         continue;
                     }
-                    if rank > g.rank {
+                    let earlier_weak = rank == RANK_WEAK
+                        && g.rank == RANK_WEAK
+                        && matches!(g.def, Definition::Section(previous) if {
+                            let previous = files[previous.file.index()];
+                            let current_order = obj.origin.extraction_order();
+                            let previous_order = previous.origin.extraction_order();
+                            current_order != 0 && previous_order != 0
+                                && current_order < previous_order
+                        });
+                    if rank > g.rank || earlier_weak {
                         record_displaced(&mut positional_history, g, gidx);
                         g.def = Definition::Section(InputSymbolId::from_usize_unchecked(
                             file_idx, sym_idx,

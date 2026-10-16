@@ -54,7 +54,7 @@ pub fn collect<'a>(input: &ExportInputs<'a, '_>) -> Exports<'a> {
             weak: false,
             thread_local: false,
             absolute: false,
-            reexport: false,
+            reexport: None,
         });
     }
     filter_exports(&mut exports, input.exported, input.unexported);
@@ -113,7 +113,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                         weak: false,
                         thread_local: false,
                         absolute: true,
-                        reexport: false,
+                        reexport: None,
                     });
                 }
                 if !symbol.is_defined_sect() {
@@ -154,7 +154,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                     thread_local: sections[placement.out_sec.index()].flags & SECTION_TYPE
                         == S_THREAD_LOCAL_VARIABLES,
                     absolute: false,
-                    reexport: false,
+                    reexport: None,
                 })
             })
         })
@@ -166,7 +166,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
             weak: false,
             thread_local: false,
             absolute: false,
-            reexport: false,
+            reexport: None,
         },
     ));
     // Aliases inherit the chosen target's kind, weakness and visibility,
@@ -216,7 +216,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                         weak: false,
                         thread_local: false,
                         absolute: false,
-                        reexport: false,
+                        reexport: None,
                     }
                 } else {
                     continue;

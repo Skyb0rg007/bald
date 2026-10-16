@@ -31,6 +31,7 @@ pub struct Prepared<'link> {
     /// Referenced `section$start$`/`section$end$` symbols, placed after layout.
     pub section_boundaries: bald_macho_link_synthetics::boundaries::Boundaries,
     pub commons: FxHashMap<NameId, CommonDefinition>,
+    pub import_aliases: FxHashMap<NameId, NameId>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub weak_imports: FxHashSet<NameId>,
     pub hidden_weak: FxHashSet<NameId>,
@@ -143,7 +144,7 @@ pub fn prepare<'link>(
         incremental: opts.header.incremental,
         deduplicate_strings: opts.header.deduplicate_strings,
     };
-    let ((object_names, boundary_names), split) = rayon::join(
+    let ((mut object_names, boundary_names), split) = rayon::join(
         || {
             let mut object_names = ObjectNames::with_capacity(symbol_names.len(), total_symbols);
             // Names that may be section$ or segment$ bound references.
@@ -202,7 +203,8 @@ pub fn prepare<'link>(
         mut globals,
         commons,
         alias_common_targets,
-        weak_imports,
+        import_aliases,
+        mut weak_imports,
         hidden_weak,
     } = symbols::resolve(symbols::ResolveInputs {
         aliases: opts.aliases,
@@ -217,11 +219,22 @@ pub fn prepare<'link>(
         live: live.as_ref(),
         max_default_common_align: opts.max_default_common_align,
     })?;
+    if !import_aliases.is_empty() {
+        object_names.remap(|id| import_aliases.get(&id).copied().unwrap_or(id));
+        weak_imports = symbols::weak_imports(
+            &objects,
+            &dylib_plan.uses,
+            &dylib_plan.import_ordinal,
+            &object_names,
+        );
+    }
     // ld64 fails a `-u` name nothing defines, as an initial undefine.
     for name in opts.undefined {
         let id = names.find(name.as_bytes());
         if !id.is_some_and(|id| {
-            globals.contains_key(&id) || dylib_plan.import_ordinal.contains_key(&id)
+            globals.contains_key(&id)
+                || dylib_plan.import_ordinal.contains_key(&id)
+                || import_aliases.contains_key(&id)
         }) {
             anyhow::bail!("undefined symbol {name}, referenced from -u");
         }
@@ -250,6 +263,7 @@ pub fn prepare<'link>(
         section_boundaries,
         commons,
         alias_common_targets,
+        import_aliases,
         weak_imports,
         hidden_weak,
     })

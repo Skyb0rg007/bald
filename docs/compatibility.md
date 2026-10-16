@@ -1499,7 +1499,11 @@ its address.
   defines or nothing defines is an error, as is the list outside a dylib.
   Unlike ld64.lld, an executable re-exports nothing, as in ld64. `-u` and
   the lists' plain names that a dylib defines are undefined symbols of
-  the image even if no object refers to them. Such images relink in full.
+  the image even if no object refers to them. `-alias` also accepts dylib
+  symbols: alias chains export the new name with the original import name
+  and source ordinal, preserving weak definitions and export-list filters.
+  Object references to these aliases bind to the original dylib name.
+  Such images relink in full.
 - `-warn_duplicate_libraries` reports repeated archives and dylib install
   names; `-warn_unused_dylibs` reports explicit dylibs supplying no live
   symbols. `-no_warn_*` disables them. Unchanged links repeat requested
@@ -1820,7 +1824,8 @@ ones, from COFF objects, import libraries and static archives.
 
 - `-shared` builds a DLL: `.drectve` `/EXPORT:` directives
   (`__declspec(dllexport)`) produce `.edata` and IMAGE_FILE_DLL.
-- `--export-all-symbols` exports external definitions, filtered by
+- `--export-all-symbols` exports external definitions, including absolute
+  definitions as DATA exports (GNU ld), filtered by
   `--exclude-symbols` and `--exclude-libs` (comma- or colon-separated; `ALL`
   excludes every archive) and by `.drectve` `-exclude-symbols:` directives,
   which rustc emits for MinGW targets. Explicit exports override filters. Archive

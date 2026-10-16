@@ -65,7 +65,7 @@ trait ArchivePopulation<'link>: Sized + Sync {
         pre: Option<&PreParsed<'link>>,
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
-    ) -> Result<Vec<bool>>;
+    ) -> Result<resolve::Selection>;
 
     fn materialize(
         self,
@@ -117,7 +117,7 @@ impl<'link> ArchivePopulation<'link> for RawArchivePopulation<'link> {
         pre: Option<&PreParsed<'link>>,
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
-    ) -> Result<Vec<bool>> {
+    ) -> Result<resolve::Selection> {
         resolve::select_live_raw_pipelined(storage, &self.0, roots, pre, on_parsed, why)
     }
 
@@ -172,7 +172,7 @@ impl<'link> ArchivePopulation<'link> for LoadedArchivePopulation<'link> {
         pre: Option<&PreParsed<'link>>,
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
-    ) -> Result<Vec<bool>> {
+    ) -> Result<resolve::Selection> {
         resolve::select_live_pipelined(storage, &self.0, roots, pre, on_parsed, why)
     }
 
@@ -268,7 +268,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     // Eager objects are already parsed. Their edge scan shares the extraction
     // window, whose serial reachability drain would otherwise leave workers
     // idle. Both population adapters expose only their eager object variant.
-    let live = if let Some(pipeline) = gc_pipeline.as_ref() {
+    let resolve::Selection { live, order } = if let Some(pipeline) = gc_pipeline.as_ref() {
         rayon::join(select, || {
             population
                 .units()
@@ -319,11 +319,23 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     })?;
     timer.phase("extract");
     let MaterializedInputs {
-        files,
+        mut files,
         dsos,
         file_indices,
         dso_indices,
     } = population.materialize(storage, &live, pre.as_ref())?;
+    let mut extracted = vec![0u32; live.len()];
+    for (position, member) in order.into_iter().enumerate() {
+        extracted[member] = position as u32 + 1;
+    }
+    for (object, &input) in files.iter_mut().zip(&file_indices) {
+        if extracted[input] != 0 {
+            *object = storage.retain(bald_input_types::ObjectFile {
+                origin: object.origin.with_extraction_order(extracted[input]),
+                ..(**object).clone()
+            });
+        }
+    }
     Ok(PreparedLink {
         archive_members,
         write_workers: None,

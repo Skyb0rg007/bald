@@ -11,6 +11,7 @@ use std::collections::hash_map::Entry;
 pub struct Plan {
     pub globals: FxHashMap<NameId, Def>,
     pub commons: FxHashMap<NameId, CommonDefinition>,
+    pub import_aliases: FxHashMap<NameId, NameId>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub weak_imports: FxHashSet<NameId>,
     /// Weak names whose merged visibility is hidden: every copy is private
@@ -65,11 +66,21 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     if let Some(live) = live {
         commons.retain(|name, _| live.name_is_referenced(name.index()));
     }
-    let alias_common_targets = resolve_aliases(aliases, &commons, &mut globals, names, demangle)?;
+    let aliases = bald_macho_aliases::resolve::resolve(
+        aliases,
+        &commons,
+        &mut globals,
+        names,
+        import_ordinal,
+        demangle,
+    )?;
+    let alias_common_targets = aliases.commons;
+    let import_aliases = aliases.imports;
     Ok(Plan {
         globals,
         commons,
         alias_common_targets,
+        import_aliases,
         weak_imports,
         hidden_weak,
     })
@@ -211,67 +222,7 @@ fn common_symbols(
     commons
 }
 
-fn resolve_aliases(
-    aliases: &[(String, String)],
-    commons: &FxHashMap<NameId, CommonDefinition>,
-    globals: &mut FxHashMap<NameId, Def>,
-    names: &mut NameTable,
-    demangle: bool,
-) -> Result<FxHashMap<NameId, NameId>> {
-    let mut common_targets = FxHashMap::default();
-    let mut alias_names = FxHashSet::default();
-    for (_, alias) in aliases {
-        let alias_id = names.intern_unchecked(alias.as_bytes());
-        if !alias_names.insert(alias_id)
-            || globals.contains_key(&alias_id)
-            || commons.contains_key(&alias_id)
-        {
-            bail!(
-                "duplicate symbol: {}",
-                diagnostic_symbol(alias.as_bytes(), demangle)
-            );
-        }
-    }
-    let mut pending: Vec<_> = aliases
-        .iter()
-        .map(|(real, alias)| (real.as_str(), alias.as_str()))
-        .collect();
-    while !pending.is_empty() {
-        let mut next = Vec::new();
-        let mut progressed = false;
-        for (real, alias) in pending {
-            let real_id = names.intern_unchecked(real.as_bytes());
-            let alias_id = names.intern_unchecked(alias.as_bytes());
-            let common_target = common_targets
-                .get(&real_id)
-                .copied()
-                .or_else(|| commons.contains_key(&real_id).then_some(real_id));
-            if let Some(target) = common_target {
-                globals.insert(alias_id, Def::Common { addr: 0 });
-                common_targets.insert(alias_id, target);
-                progressed = true;
-            } else if let Some(&definition) = globals.get(&real_id) {
-                globals.insert(alias_id, definition);
-                progressed = true;
-            } else {
-                next.push((real, alias));
-            }
-        }
-        if !progressed {
-            let (real, alias) = next[0];
-            bail!(
-                "-alias {} {}: no definition of {} in this link",
-                diagnostic_symbol(real.as_bytes(), demangle),
-                diagnostic_symbol(alias.as_bytes(), demangle),
-                diagnostic_symbol(real.as_bytes(), demangle),
-            );
-        }
-        pending = next;
-    }
-    Ok(common_targets)
-}
-
-fn weak_imports(
+pub(super) fn weak_imports(
     objects: &[MachoObject],
     dylib_uses: &[bald_macho_core::DylibUse],
     import_ordinal: &FxHashMap<NameId, DylibOrdinal>,

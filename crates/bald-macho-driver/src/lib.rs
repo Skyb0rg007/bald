@@ -409,6 +409,7 @@ fn link_inner(
         roots: &(undefined.iter())
             .chain(macho_args.exported_symbols.iter().flatten())
             .chain(macho_args.reexported_symbols.iter().flatten())
+            .chain(macho_args.aliases.iter().map(|(real, _)| real))
             .map(String::as_bytes)
             .filter(|name| !name.iter().any(|byte| b"*?[".contains(byte)))
             .collect::<Vec<_>>(),
