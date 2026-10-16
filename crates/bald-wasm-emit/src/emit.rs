@@ -165,6 +165,16 @@ impl Final<'_, '_> {
         let combined = self.opts.pic() && !self.opts.shared_memory;
         let segment_index = segments::AddressIndex::new(self.segments);
         let data_location = |value: u64| -> Option<(u32, u64)> {
+            // Cooperative threading's TLS templates stay segments of their
+            // own in PIC output.
+            let template = (self.opts.cooperative_threading)
+                .then(|| segment_index.containing_or_end(value))
+                .flatten()
+                .map(|index| &self.segments[index])
+                .filter(|s| s.runtime.tls);
+            if let Some(s) = template {
+                return s.runtime.index.map(|i| (i, value - s.runtime.address));
+            }
             if combined {
                 return (data_offsets.len() > self.passive_data.len())
                     .then_some((self.passive_data.len() as u32, value));

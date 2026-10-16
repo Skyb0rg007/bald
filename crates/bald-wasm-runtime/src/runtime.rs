@@ -146,7 +146,9 @@ pub fn init_tls(segments: &[Segment], tls: &Tls<'_>, memory64: bool) -> Vec<u8> 
             body.push(0x24);
             uint(&mut body, tls.global);
         }
-        tls.update_got(&mut body, memory64);
+        if tls.set.is_none() {
+            tls.update_got(&mut body, memory64);
+        }
         // Clear alignment gaps and anything left out of the template,
         // including reused allocations, unless one segment covers the block.
         let mut templates = segments.iter().filter(|s| s.tls);
@@ -172,9 +174,37 @@ pub fn init_tls(segments: &[Segment], tls: &Tls<'_>, memory64: bool) -> Vec<u8> 
             copy(&mut body, index, segment.size);
         }
     }
-    crate::shared::emit_stores(&mut body, tls.stores, Some(tls.global), memory64);
+    if tls.set.is_some() {
+        cooperative_fixups(&mut body, tls, 0, memory64);
+    } else {
+        crate::shared::emit_stores(&mut body, tls.stores, Some(tls.global), memory64);
+    }
     body.push(0x0b);
     body
+}
+
+/// With cooperative threading, a thread's TLS GOT entries and the pointers
+/// its block holds are relative to the block address in `local`: there is
+/// no TLS base global to read.
+fn cooperative_fixups(body: &mut Vec<u8>, tls: &Tls<'_>, local: u32, memory64: bool) {
+    let add = if memory64 { 0x7c } else { 0x6a };
+    for &(global, offset) in tls.got {
+        body.push(0x20);
+        uint(body, local);
+        ptr(body, offset, memory64);
+        body.extend([add, 0x24]);
+        uint(body, global);
+    }
+    for (offset, value) in tls.stores {
+        body.push(0x20);
+        uint(body, local);
+        ptr(body, *offset, memory64);
+        body.push(add);
+        value.emit(body, memory64);
+        body.push(if memory64 { 0x37 } else { 0x36 }); // pointer store
+        uint(body, if memory64 { 3 } else { 2 });
+        uint(body, 0);
+    }
 }
 
 /// With cooperative threading, the start function copies the main thread's
@@ -186,21 +216,51 @@ pub fn init_memory_cooperative(
     tls: &Tls<'_>,
     clear_bss: bool,
     memory64: bool,
+    memory_base: Option<u32>,
 ) -> Vec<u8> {
-    let mut body = vec![0];
+    let add = if memory64 { 0x7c } else { 0x6a };
+    // As in wasm-ld: the address, then the module's base.
+    let address = |body: &mut Vec<u8>, offset| {
+        ptr(body, offset, memory64);
+        if let Some(base) = memory_base {
+            body.push(0x23);
+            uint(body, base);
+            body.push(add);
+        }
+    };
+    // PIC output keeps the TLS block's address in a local, and also sets
+    // __init_tls_base from it.
+    let pic_tls = memory_base.is_some() && segments.iter().any(|s| s.tls && s.index.is_some());
+    let mut body = if pic_tls {
+        vec![1, 1, if memory64 { 0x7e } else { 0x7f }]
+    } else {
+        vec![0]
+    };
     for segment in segments {
         match segment.index {
             Some(index) if segment.tls => {
-                ptr(&mut body, segment.address, memory64);
+                address(&mut body, segment.address);
+                let set = tls.set.expect("cooperative TLS base setter");
                 if segment.address == tls.base {
-                    ptr(&mut body, segment.address, memory64);
+                    if pic_tls {
+                        body.extend([0x22, 0, 0x20, 0, 0x24]);
+                        uint(&mut body, tls.global);
+                    } else {
+                        address(&mut body, segment.address);
+                    }
                     body.push(0x10);
-                    uint(&mut body, tls.set.expect("cooperative TLS base setter"));
+                    uint(&mut body, set);
+                    if pic_tls {
+                        body.extend([0x20, 0]);
+                    }
                 }
                 copy(&mut body, index, segment.size);
+                if pic_tls && segment.address == tls.base {
+                    cooperative_fixups(&mut body, tls, 0, memory64);
+                }
             }
             None if clear_bss && !segment.tls => {
-                ptr(&mut body, segment.address, memory64);
+                address(&mut body, segment.address);
                 i32(&mut body, 0);
                 ptr(&mut body, segment.size.into(), memory64);
                 body.extend([0xfc, 11, 0]);

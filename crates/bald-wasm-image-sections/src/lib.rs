@@ -106,7 +106,15 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             // Cooperative threading's immutable initial stack pointer, and
             // the main thread's TLS block, or 0 without TLS, as in wasm-ld.
             "__init_stack_pointer" => (false, stack_top),
-            "__init_tls_base" => (true, if tls_size == 0 { 0 } else { tls_base }),
+            // PIC output sets it at startup.
+            "__init_tls_base" => (
+                true,
+                if tls_size == 0 || opts.pic() {
+                    0
+                } else {
+                    tls_base
+                },
+            ),
             "__memory_base" => (mutable, 0),
             "__table_base" => (mutable, opts.table_base),
             // Set at startup with shared memory and for PIC TLS.

@@ -144,8 +144,12 @@ release or loader works.
   stub (see the README's static link features).
 - **Cooperative threading.** `--cooperative-threading` (WASI P3) follows
   wasm-ld 23 for wasm32 executables and reactors, checked by
-  `test_cooperative_threading` against wasm-ld and at run time. Bald refuses
-  it with `--shared` and `--pie` for now.
+  `test_cooperative_threading` against wasm-ld and at run time, PIC
+  included. In PIC output, wasm-ld 23 sets TLS GOT entries only in
+  `__wasm_init_tls` and stores TLS-held pointers relative to
+  `__init_tls_base`, the main thread's block; Bald also sets the main
+  thread's GOT entries at startup and stores each thread's pointers in its
+  own block.
 - **Cooperative threading in wasm64.** wasm-ld 23 gives `__wasm_set_tls_base`
   and `__wasm_get_tls_base` `i32` values in wasm64 output too, so it rejects
   objects that pass the TLS base as an `i64` pointer, and Clang 23's

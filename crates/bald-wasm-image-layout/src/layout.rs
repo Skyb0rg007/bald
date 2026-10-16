@@ -190,7 +190,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             let d = &objects[oi].data[di];
             objects[oi].relocs(d).iter().any(|rel| {
                 if opts.pic() {
-                    !(opts.shared_memory && d.tls) && matches!(rel.kind, 2 | 5 | 16 | 19)
+                    !(opts.multithreaded() && d.tls) && matches!(rel.kind, 2 | 5 | 16 | 19)
                 } else {
                     !d.tls
                         && matches!(rel.kind, 2 | 5 | 16 | 19)

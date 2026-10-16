@@ -358,11 +358,31 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             data_count += 1;
         }
     }
+    // PIC output combines its active data into one segment at
+    // __memory_base; with cooperative threading the TLS templates follow
+    // it, passive, as in wasm-ld.
+    let pic_templates = opts.pic() && opts.cooperative_threading;
+    let combined_data = if pic_templates {
+        output_segments
+            .iter()
+            .any(|s| s.runtime.index.is_some() && !s.runtime.tls)
+    } else {
+        data_end != 0
+    };
+    if pic_templates {
+        let mut next = passive_data.len() as u32 + u32::from(combined_data);
+        for segment in output_segments.iter_mut().filter(|s| s.runtime.tls) {
+            if segment.runtime.index.is_some() {
+                segment.runtime.index = Some(next);
+                next += 1;
+            }
+        }
+    }
     let segments: Vec<_> = output_segments.iter().map(|s| s.runtime.clone()).collect();
     let tls_got: Vec<_> = got
         .iter()
         .filter(|(r, _)| {
-            opts.shared_memory
+            opts.multithreaded()
                 && !dynamic_got.contains_key(r)
                 && !objects[r.0].symbols[r.1].undefined()
                 && objects[r.0].symbols[r.1].flags & 0x100 != 0
@@ -410,7 +430,15 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         stores: &tls_stores,
     };
     let output_data_count = if opts.pic() && !opts.shared_memory {
-        passive_data.len() as u32 + u32::from(data_end != 0)
+        passive_data.len() as u32
+            + u32::from(combined_data)
+            + if pic_templates {
+                (output_segments.iter())
+                    .filter(|s| s.runtime.tls && s.runtime.index.is_some())
+                    .count() as u32
+            } else {
+                0
+            }
     } else {
         data_count
     };
@@ -475,6 +503,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     &tls,
                     initialize_imported_bss,
                     memory64,
+                    opts.pic().then_some(0),
                 ),
             );
         } else if initialize_imported_bss && !opts.shared_memory {
@@ -496,7 +525,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     got.iter()
                         .filter(|(r, _)| {
                             !dynamic_got.contains_key(r)
-                                && (!opts.shared_memory
+                                && (!opts.multithreaded()
                                     || objects[r.0].symbols[r.1].flags & 0x100 == 0)
                         })
                         .map(|(&r, &index)| (index, target_address(r, 0))),
@@ -506,7 +535,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             for &(oi, di) in &data {
                 let d = &objects[oi].data[di];
                 for rel in objects[oi].relocs(d) {
-                    if !(opts.shared_memory && d.tls) && matches!(rel.kind, 2 | 5 | 16 | 19) {
+                    if !(opts.multithreaded() && d.tls) && matches!(rel.kind, 2 | 5 | 16 | 19) {
                         ensure!(
                             rel.width() == if memory64 { 8 } else { 4 },
                             "dynamic data relocation width does not match memory width"
@@ -634,20 +663,28 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             p.push(1);
             blob(&mut p, objects[oi].data[di].bytes);
         }
-        if data_end != 0 {
-            let stored_end = output_segments
-                .iter()
-                .filter(|s| s.runtime.index.is_some())
+        let combined = || {
+            (output_segments.iter())
+                .filter(|s| s.runtime.index.is_some() && !(pic_templates && s.runtime.tls))
+        };
+        if combined_data {
+            let stored_end = combined()
                 .map(|s| s.runtime.address + s.bytes.len() as u64)
                 .max()
                 .unwrap_or(0);
             let mut merged = vec![0; usize::try_from(stored_end)?];
-            for segment in output_segments.iter().filter(|s| s.runtime.index.is_some()) {
+            for segment in combined() {
                 let start = segment.runtime.address as usize;
                 merged[start..start + segment.bytes.len()].copy_from_slice(&segment.bytes);
             }
             p.extend([0, 0x23, 0, 0x0b]);
             blob(&mut p, &merged);
+        }
+        for segment in (output_segments.iter()).filter(|s| pic_templates && s.runtime.tls) {
+            if segment.runtime.index.is_some() {
+                p.push(1);
+                blob(&mut p, &segment.bytes);
+            }
         }
         section(&mut output, 11, &p);
     }

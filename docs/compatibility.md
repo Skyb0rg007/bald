@@ -3267,9 +3267,9 @@ it. `__wasm_apply_data_relocs` exists, and is exported, only when it applies a
 relocation (PIC data addresses, or dynamic data imports stored in non-PIC
 data), and a reference to it from an input stays undefined, as in wasm-ld 23.
 `--cooperative-threading` (Clang 23's `wasm32-wasip3` links) works as in
-wasm-ld 23 for executables and reactors (in wasm64 with `i64` TLS base
-functions, where wasm-ld 23's are `i32` and its output invalid); shared
-libraries and PIE are not supported in that mode yet. As in wasm-ld, `-r --shared` and
+wasm-ld 23 for executables, reactors, shared libraries and PIE (in wasm64
+with `i64` TLS base functions, where wasm-ld 23's are `i32` and its output
+invalid). As in wasm-ld, `-r --shared` and
 `-r --unresolved-symbols=import-dynamic` write relocatable output with a
 `dylink.0` section, and `-r` output defines its memory (imported as
 `env.memory` with `--import-memory` or `--shared`). The stack comes first in memory

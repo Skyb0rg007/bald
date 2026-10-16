@@ -5165,10 +5165,25 @@ end_function
             result = run(linker, '--no-entry', '--cooperative-threading', '--shared-memory', tls,
                          '-o', self.dir/'coop.wasm', ok=False)
             self.assertIn('--cooperative-threading is incompatible with --shared-memory', result.stderr, linker)
-        # Bald does not implement the PIC form yet.
-        result = run(BINARY, '--no-entry', '--cooperative-threading', '--pie', tls,
-                     '-o', self.dir/'coop.wasm', ok=False)
-        self.assertIn('does not support --shared or --pie yet', result.stderr)
+        # PIC output: the TLS template is passive after the combined data,
+        # and the start function sets __init_tls_base from __memory_base.
+        pic = self.cooperative_object('coop_tls_pic', '\t.globaltype\t__memory_base, i32, immutable\n' + COOPERATIVE_TLS.replace(
+            'i32.const\t0\n\ti32.load\tword', 'global.get\t__memory_base\n\ti32.const\tword@MBREL\n\ti32.add\n\ti32.load\t0'))
+        loader = ('''const m=new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));let base=-1;
+const env={memory:new WebAssembly.Memory({initial:4}),__memory_base:65536,__table_base:1,
+ __indirect_function_table:new WebAssembly.Table({initial:4,element:"anyfunc"}),
+ __wasm_set_tls_base:v=>{base=v},__wasm_get_tls_base:()=>base};
+const e=new WebAssembly.Instance(m,{env}).exports;const r=[base,e.get()];e.bump();r.push(e.get());
+e.__wasm_init_tls(0x30000);r.push(base,e.get(),WebAssembly.Module.imports(m).map(i=>i.name).filter(n=>n.includes("tls")));
+console.log(JSON.stringify(r))''')
+        results = []
+        for linker in [BINARY, LLD]:
+            out = self.link([pic], '--shared', '--cooperative-threading', '--export=get', '--export=bump',
+                            '--export=__wasm_init_tls', linker=linker)
+            results.append(json.loads(run(NODE, '-e', loader, out).stdout))
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0][1:5], [16, 17, 0x30000, 16])
+        self.assertEqual(results[0][5], ['__wasm_set_tls_base', '__wasm_get_tls_base'])
 
     def test_cooperative_threading_wasm64(self):
         # wasm-ld 23 gives the TLS base functions i32 values in wasm64 output

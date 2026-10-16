@@ -6,7 +6,7 @@ pub struct Address {
     pub offset: u64,
 }
 impl Address {
-    fn emit(&self, body: &mut Vec<u8>, memory64: bool) {
+    pub fn emit(&self, body: &mut Vec<u8>, memory64: bool) {
         if let Some(global) = self.global {
             body.push(0x23); // global.get
             uint(body, global);

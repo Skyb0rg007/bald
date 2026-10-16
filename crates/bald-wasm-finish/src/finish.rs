@@ -226,8 +226,24 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 data_names[index] = Some(objects[oi].data_names[di].into());
             }
             if opts.pic() && !opts.shared_memory {
-                if data_end != 0 {
+                // Cooperative threading's TLS templates follow the combined
+                // data, which is there when anything else is stored.
+                let templates = opts.cooperative_threading;
+                let combined = if templates {
+                    (output_segments.iter()).any(|s| s.runtime.index.is_some() && !s.runtime.tls)
+                } else {
+                    data_end != 0
+                };
+                if combined {
                     data_names[passive_data.len()] = Some(".data".into());
+                }
+                for segment in output_segments
+                    .iter()
+                    .filter(|s| templates && s.runtime.tls)
+                {
+                    if let Some(index) = segment.runtime.index {
+                        data_names[index as usize] = Some(segment.name.as_str().into());
+                    }
                 }
             } else {
                 for segment in &output_segments {
@@ -255,7 +271,9 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     crate::reports::Location::Function(value as u32)
                 } else if s.kind == 1 {
                     let segment = segment_index.containing(value).map(|i| &output_segments[i]);
-                    let (index, offset) = if opts.pic() && !opts.shared_memory {
+                    let template =
+                        segment.is_some_and(|o| opts.cooperative_threading && o.runtime.tls);
+                    let (index, offset) = if opts.pic() && !opts.shared_memory && !template {
                         ((data_end != 0).then_some(0), value)
                     } else {
                         (

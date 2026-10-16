@@ -218,16 +218,18 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         !opts.gc
             || symbols.iter().any(|r| {
                 let s = &objects[r.0].symbols[r.1];
-                s.kind == 2 && s.undefined() && s.name == "__stack_pointer"
+                s.kind == 2 && s.undefined() && s.name == opts.stack_pointer_name()
             })
     };
     if opts.pic() {
+        // With cooperative threading the stack pointer is the immutable value
+        // each thread starts from.
         for (name, mutable) in [
             ("__memory_base", false),
             ("__table_base", false),
-            ("__stack_pointer", true),
+            (opts.stack_pointer_name(), !opts.cooperative_threading),
         ] {
-            if name == "__stack_pointer" && !stack_pointer() {
+            if name == opts.stack_pointer_name() && !stack_pointer() {
                 continue;
             }
             global_import_ids.insert(("env", name), global_imports.len() as u32);
@@ -375,14 +377,22 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 );
                 values.insert(*r, u64::from(index));
             }
-            (2, name @ ("__memory_base" | "__table_base" | "__stack_pointer")) if opts.pic() => {
+            (
+                2,
+                name @ ("__memory_base"
+                | "__table_base"
+                | "__stack_pointer"
+                | "__init_stack_pointer"),
+            ) if opts.pic() && global_import_ids.contains_key(&("env", name)) => {
                 // LLVM objects may declare base globals mutable. The PIC ABI
                 // supplies immutable bases; the stack pointer remains mutable.
                 let index = global_import_ids[&("env", name)];
                 ensure!(
                     o.globals[s.index as usize].ty & 0xff == u32::from(pointer_type)
                         && (name != "__stack_pointer"
-                            || o.globals[s.index as usize].ty & 0x100 != 0),
+                            || o.globals[s.index as usize].ty & 0x100 != 0)
+                        && (name != "__init_stack_pointer"
+                            || o.globals[s.index as usize].ty & 0x100 == 0),
                     "invalid PIC global type for {name} in {}: {:#x}, expected {:#x}",
                     member(&o.name),
                     o.globals[s.index as usize].ty,
@@ -756,7 +766,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     s.kind == 0
                         && match s.name {
                             "__wasm_call_ctors" => true,
-                            "__wasm_init_tls" => opts.shared_memory,
+                            "__wasm_init_tls" => opts.multithreaded(),
                             _ => false,
                         }
                 };

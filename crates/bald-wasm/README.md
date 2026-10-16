@@ -313,8 +313,11 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   (0 without TLS); these, `__tls_size` and `__tls_align` stay for the
   embedder. The function table is exported unless it is imported. TLS
   needs bulk memory but not atomics. As in wasm-ld, an input that uses the
-  `__stack_pointer` global is an error, and so is `--shared-memory`. Bald
-  refuses `--shared` and `--pie` in this mode for now. In wasm64 output the
+  `__stack_pointer` global is an error, and so is `--shared-memory`. In
+  `--shared` and `--pie` output the TLS template follows the combined data,
+  the start function sets `__init_tls_base` to its `__memory_base`-relative
+  address, and the loader-provided table is not exported; the stack pointer
+  is the imported, immutable `__init_stack_pointer`. In wasm64 output the
   two functions take and return `i64` pointers, unlike wasm-ld 23 (see
   [PARITY.md](PARITY.md)).
 - Imported or exported memory; imported, exported or growable table32/table64
