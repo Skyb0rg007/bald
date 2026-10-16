@@ -97,8 +97,12 @@ fn disassemble(path: &Path) -> String {
     run(Command::new("llvm-objdump").arg("-d").arg(path))
 }
 
+/// `--exclude-libs` meets bitcode definitions, as GNU ld's export filter
+/// does, in the objects code generation made, which no archive holds: an
+/// excluded archive's bitcode is exported like the rest (GCC's LTO plugin
+/// and GNU ld do the same), and `--exclude-symbols` still filters by name.
 #[test]
-fn excluded_bitcode_archives_require_symbol_level_export_filters() {
+fn excluded_bitcode_archives_export_as_gnu_ld_does() {
     let Some(lto) = library() else { return };
     let t = P::new();
     let main = t.cc(
@@ -108,27 +112,32 @@ fn excluded_bitcode_archives_require_symbol_level_export_filters() {
     let helper = cc(
         &t,
         "helper",
-        "int helper(void) { return 42; }",
+        "int helper(void) { return 42; } int unused(void) { return 7; }",
         "x86_64-pc-windows-msvc",
         "-flto",
     );
     for thin in [false, true] {
         let lib = archive(&t, if thin { "thin" } else { "regular" }, &[&helper], thin);
-        let rejected = run_err(
-            command(&t, &lto, "x64")
+        let exports = |extra: &[&str]| {
+            run(command(&t, &lto, "x64")
                 .args(["/dll", "--export-all-symbols"])
+                .args(extra)
                 .arg(&main)
-                .arg(&lib)
-                .arg("--exclude-libs=ALL"),
+                .arg(&lib));
+            let table = readobj(&["--coff-exports"], &t.path("app.exe"));
+            let mut names: Vec<String> = table
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("Name: "))
+                .map(str::to_owned)
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(
+            exports(&["--exclude-libs=ALL"]),
+            ["entry", "helper", "unused"]
         );
-        assert!(
-            rejected.contains("cannot filter selected LLVM bitcode"),
-            "{rejected}"
-        );
-        run(command(&t, &lto, "x64")
-            .args(["/dll", "--export-all-symbols", "--exclude-symbols=helper"])
-            .arg(&main)
-            .arg(&lib));
+        assert_eq!(exports(&["--exclude-symbols=helper"]), ["entry", "unused"]);
     }
 }
 

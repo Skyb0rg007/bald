@@ -1664,7 +1664,10 @@ fn unknown_and_unsupported_options_fail_by_name() {
     for (option, expected) in [
         ("/bogusoption", "unknown option /bogusoption"),
         ("/bogus-option:value", "unknown option /bogus-option"),
-        ("/vfsoverlay:o.yaml", "option /vfsoverlay is not supported by bald"),
+        (
+            "/vfsoverlay:o.yaml",
+            "option /vfsoverlay is not supported by bald",
+        ),
         (
             "/thinlto-index-only",
             "option /thinlto-index-only is not supported by bald",

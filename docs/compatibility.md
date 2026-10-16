@@ -1773,9 +1773,11 @@ ones, from COFF objects, import libraries and static archives.
   `--exclude-symbols` and `--exclude-libs` (comma- or colon-separated; `ALL`
   excludes every archive) and by `.drectve` `-exclude-symbols:` directives,
   which rustc emits for MinGW targets. Explicit exports override filters. Archive
-  filtering covers regular and thin archives; LLVM bitcode selected from an
-  excluded archive is rejected because LTO loses its source identity (use
-  symbol exclusions or explicit exports). On an executable, as in GNU ld
+  filtering covers regular and thin archives. LLVM bitcode from an
+  excluded archive is exported like the rest, as GNU ld (with GCC's LTO
+  plugin) exports it: its definitions reach the export filter in the
+  objects code generation made, which no archive holds; symbol exclusions
+  still apply. On an executable, as in GNU ld
   and lld's MinGW driver, it gives the image an export table of its own
   symbols, and `--output-def` lists them without a `LIBRARY` line.
 - `--output-def` and `--out-implib` write a definition file and a

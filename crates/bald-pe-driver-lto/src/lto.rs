@@ -282,20 +282,6 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             let Some(key) = self.summaries.get(&(object.data.as_ptr() as usize)) else {
                 continue;
             };
-            let filter = bald_pe_write_plan::export_filter::AutoExportFilter {
-                symbols: &[],
-                libraries: if roots.export_all {
-                    roots.filter.libraries
-                } else {
-                    &[]
-                },
-                modules: &[],
-            };
-            ensure!(
-                filter.allows(&object.name, b""),
-                "--exclude-libs cannot filter selected LLVM bitcode from {}; use --exclude-symbols or explicit exports",
-                object.name
-            );
             let input = self.inputs.get_mut(key).unwrap();
             ensure!(
                 seen.insert(*key) || !input.has_strong_definitions,
@@ -349,6 +335,13 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             }
         }
         if roots.export_all {
+            // GNU ld's export filter meets these definitions in the objects
+            // code generation made, in no archive: `--exclude-libs` and
+            // `--exclude-modules-for-implib` keep none of them unexported.
+            let filter = bald_pe_write_plan::export_filter::AutoExportFilter {
+                symbols: roots.filter.symbols,
+                ..Default::default()
+            };
             for key in &self.selected {
                 let input = &self.inputs[key];
                 for (name, flags) in &input
@@ -358,7 +351,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 {
                     if !matches!(flags & 0x700, 0x400 | 0x500)
                         && flags & 0x3800 != 0x800
-                        && roots.filter.allows(&input.name, name)
+                        && filter.allows(&input.name, name)
                     {
                         self.visible.insert(std::str::from_utf8(name)?.to_owned());
                     }
