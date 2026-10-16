@@ -90,11 +90,12 @@ fn cli_errors_expose_stable_categories() {
         "invalid-invocation",
     );
 
+    // TARGET(binary) is supported; with no INPUT it is an empty link.
     let target = t.path("target.ld");
     std::fs::write(&target, "TARGET(binary)\n").unwrap();
     category(
         &run(&[OsStr::new("-T"), target.as_os_str()]),
-        "unsupported-feature",
+        "invalid-invocation",
     );
 
     let malformed = t.path("malformed.o");
