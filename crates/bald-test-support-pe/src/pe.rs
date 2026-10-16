@@ -126,10 +126,16 @@ pub fn bald(entry: &str, out: &Path) -> Command {
 pub fn bald_as_lld_link(dir: &Path) -> Command {
     let link = dir.join(format!("lld-link{}", std::env::consts::EXE_SUFFIX));
     if !link.exists() {
+        // Threads of one test may race to make it: one link is enough.
         #[cfg(unix)]
-        std::os::unix::fs::symlink(crate::bald_executable(), &link).unwrap();
+        let made = std::os::unix::fs::symlink(crate::bald_executable(), &link);
         #[cfg(not(unix))]
-        std::fs::copy(crate::bald_executable(), &link).unwrap();
+        let made = std::fs::copy(crate::bald_executable(), &link).map(drop);
+        if let Err(error) = made
+            && error.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            panic!("cannot link {}: {error}", link.display());
+        }
     }
     let mut command = Command::new(link);
     command.arg("--no-fork");
