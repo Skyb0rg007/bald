@@ -187,7 +187,9 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
         .iter()
         .enumerate()
         .filter_map(|(ci, cmd)| match cmd {
-            Command::Output(os) if !sc.dropped(ci) => Some((ci as i64, os.name.as_bytes())),
+            Command::Output(os) if !sc.dropped(ci) && !os.overwrite_orphan => {
+                Some((ci as i64, os.name.as_bytes()))
+            }
             _ => None,
         })
         .map(

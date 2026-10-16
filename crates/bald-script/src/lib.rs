@@ -504,10 +504,6 @@ mod tests {
 
         for (src, needle) in [
             (
-                "SECTIONS { .text : { *(.text) } } OVERWRITE_SECTIONS { .foo : { *(.foo) } }",
-                "matches no SECTIONS description",
-            ),
-            (
                 "OVERWRITE_SECTIONS { x = 1; }",
                 "output section descriptions",
             ),

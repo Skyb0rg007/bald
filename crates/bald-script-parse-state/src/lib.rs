@@ -101,24 +101,27 @@ impl Acc {
         if !self.inserts.is_empty() {
             return Err("OVERWRITE_SECTIONS cannot be combined with INSERT".into());
         }
-        for output in std::mem::take(&mut self.overwrite) {
+        for mut output in std::mem::take(&mut self.overwrite) {
+            output.overwrite = true;
             if !self.saw_sections {
                 self.commands.push(Command::Output(output));
                 continue;
             }
             let replaced = self.commands.iter_mut().find_map(|command| match command {
-                Command::Output(existing) if existing.name == output.name => Some(existing),
+                Command::Output(existing)
+                    if !existing.overwrite_orphan && existing.name == output.name =>
+                {
+                    Some(existing)
+                }
                 _ => None,
             });
-            let Some(existing) = replaced else {
-                return Err(format!(
-                    "OVERWRITE_SECTIONS: {} matches no SECTIONS description; placing \
-                     it as an orphan is not implemented",
-                    output.name
-                )
-                .into());
-            };
-            *existing = output;
+            if let Some(existing) = replaced {
+                output.overwrite_orphan = existing.overwrite_orphan;
+                *existing = output;
+            } else {
+                output.overwrite_orphan = true;
+                self.commands.push(Command::Output(output));
+            }
         }
         // The replaced descriptions' specs are gone and the new ones were
         // numbered after everything: number them again in document order.

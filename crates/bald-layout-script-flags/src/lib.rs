@@ -113,3 +113,28 @@ pub fn addressed_outputs(script: &Sections) -> Vec<&str> {
     }
     names
 }
+
+/// Inputless overwrite descriptions inherit allocation and writability from
+/// the preceding description with input, as LLD does before orphan sorting.
+pub fn overwrite_flags(
+    script: &Sections,
+    outsecs: &[OutputSection],
+    command: usize,
+    fed: impl Fn(usize) -> bool,
+) -> u64 {
+    script.commands[..command]
+        .iter()
+        .enumerate()
+        .filter_map(|(ci, description)| {
+            if !matches!(description, Command::Output(_)) {
+                return None;
+            }
+            outsecs.iter().enumerate().find_map(|(oi, output)| {
+                (output.script_index() == Some(ci)
+                    && (fed(oi) || output.backend_metadata != 0 || output.merged))
+                    .then_some(output.flags & (SHF_ALLOC | SHF_WRITE))
+            })
+        })
+        .next_back()
+        .unwrap_or(SHF_ALLOC)
+}

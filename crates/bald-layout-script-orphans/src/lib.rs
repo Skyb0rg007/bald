@@ -6,6 +6,8 @@
 //! symbol assignments but before an assignment to `.`, which belongs to the
 //! next section.
 
+mod overwrite;
+
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_REL, SHT_RELA};
 use bald_layout_merge_types::OutputSection;
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -123,6 +125,13 @@ pub fn positions(
     fed: &[bool],
     command_sections: &[Option<usize>],
 ) -> Vec<Option<(i64, u32)>> {
+    if sc
+        .commands
+        .iter()
+        .any(|c| matches!(c, Command::Output(o) if o.overwrite_orphan))
+    {
+        return overwrite::positions(sc, outsecs, fed, command_sections);
+    }
     let commands = &sc.commands;
     let script_names = |name: &[u8]| {
         commands.iter().enumerate().any(|(ci, c)| {
@@ -454,4 +463,28 @@ fn next_section(at: usize, dot_assignment: Option<usize>, next: Option<Statement
         Some(assign) if next.is_none_or(|s| !s.inputs || s.flags & ALLOC != 0) => assign,
         _ => at,
     }
+}
+
+/// A point in the interleaved script and physical-section walk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OrphanAnchor {
+    Section(usize),
+    Command(usize),
+}
+
+/// Empty overwrite descriptions, with the physical section after which their
+/// assignments execute. Nonempty descriptions use the ordinary section events.
+pub fn empty_overwrite_positions(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    fed: &[bool],
+) -> Vec<(usize, Option<OrphanAnchor>)> {
+    let mut by_command = vec![None; sc.commands.len()];
+    for (oi, output) in outsecs.iter().enumerate() {
+        if let Some(ci) = output.script_index() {
+            by_command[ci] = Some(oi);
+        }
+    }
+    if !sc.commands.iter().enumerate().any(|(ci, command)| matches!(command, Command::Output(output) if output.overwrite_orphan && by_command[ci].is_none())) { return Vec::new(); }
+    overwrite::empty_positions(sc, outsecs, fed, &by_command)
 }

@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_script_orphans::OrphanAnchor;
 use bald_layout_script_state::Event;
 use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashMap;
@@ -13,9 +14,31 @@ pub fn events(
     order: &[OutputSectionId],
     outsecs: &[OutputSection],
     anchors: &[i64],
+    placements: &[&mut [bald_layout_placement::Placement]],
 ) -> Vec<Event> {
     let commands = &sections.commands;
+    let empty = if commands
+        .iter()
+        .any(|command| matches!(command, Command::Output(output) if output.overwrite_orphan))
+    {
+        bald_layout_script_orphans::empty_overwrite_positions(
+            sections,
+            outsecs,
+            &crate::fed_sections(outsecs, placements),
+        )
+    } else {
+        Vec::new()
+    };
     let output_command = |output: &OutputSection| output.script_index();
+    let overwrite_orphan =
+        |ci: usize| matches!(&commands[ci], Command::Output(o) if o.overwrite_orphan);
+    let present_orphans: Vec<usize> = order
+        .iter()
+        .filter_map(|section| {
+            output_command(&outsecs[section.index()]).filter(|&ci| overwrite_orphan(ci))
+        })
+        .collect();
+    let mut late_orphans = Vec::new();
     // Each INSERT's commands run where it puts them; a script that replaces
     // the layout is one run of commands.
     let groups: Vec<Range<usize>> = if sections.insert().is_some() {
@@ -70,6 +93,10 @@ pub fn events(
     let mut run_to = |events: &mut Vec<Event>, cursors: &mut [usize], group: usize, end: usize| {
         while cursors[group] < end.min(groups[group].end) {
             let command = cursors[group];
+            if present_orphans.contains(&command) || empty.iter().any(|&(ci, _)| ci == command) {
+                cursors[group] += 1;
+                continue;
+            }
             events.push(match &commands[command] {
                 Command::Output(_) => nonallocated
                     .remove(&command)
@@ -91,9 +118,22 @@ pub fn events(
         }
         let section = section.index();
         if outsecs[section].flags & SHF_ALLOC == 0 {
+            if let Some(command) =
+                output_command(&outsecs[section]).filter(|&ci| overwrite_orphan(ci))
+            {
+                late_orphans.push(Event::Section(section, Some(command)));
+            }
             continue;
         }
         match output_command(&outsecs[section]) {
+            Some(command) if overwrite_orphan(command) => {
+                if let Some(target) = anchors.get(section).and_then(|&a| usize::try_from(a).ok())
+                    && let Some(group) = group_of(target)
+                {
+                    run_to(&mut events, &mut cursors, group, target + 1);
+                }
+                events.push(Event::Section(section, Some(command)));
+            }
             Some(command) => {
                 if let Some(group) = group_of(command) {
                     run_to(&mut events, &mut cursors, group, command);
@@ -115,5 +155,26 @@ pub fn events(
     for group in 0..groups.len() {
         run_to(&mut events, &mut cursors, group, usize::MAX);
     }
-    events
+    events.extend(late_orphans);
+    let mut result = Vec::with_capacity(events.len() + empty.len());
+    result.extend(
+        empty
+            .iter()
+            .filter(|(_, after)| after.is_none())
+            .map(|&(ci, _)| Event::Command(ci)),
+    );
+    for event in events {
+        let anchor = match &event {
+            Event::Section(oi, _) => OrphanAnchor::Section(*oi),
+            Event::Command(ci) => OrphanAnchor::Command(*ci),
+        };
+        result.push(event);
+        result.extend(
+            empty
+                .iter()
+                .filter(|(_, after)| *after == Some(anchor))
+                .map(|&(ci, _)| Event::Command(ci)),
+        );
+    }
+    result
 }

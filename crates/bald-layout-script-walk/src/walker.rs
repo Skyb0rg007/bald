@@ -133,6 +133,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.inputs.layout.order,
             self.outsecs,
             self.inputs.anchors,
+            self.placements,
         );
         for event in events {
             self.handle_event(event)?;
@@ -245,11 +246,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let before = self.dot;
                 // Nothing went in it: ld drops it without moving `.`, but
                 // it has the address it would have had.
-                let mut body_dot = self.dot;
+                let start = if output.overwrite_orphan && output.nonalloc {
+                    0
+                } else {
+                    self.dot
+                };
+                let mut body_dot = start;
                 let address = output
                     .addr
                     .as_ref()
-                    .map_or(Ok(self.dot), |address| self.eval(address, self.dot));
+                    .map_or(Ok(start), |address| self.eval(address, start));
                 let align = output
                     .align
                     .as_ref()
@@ -392,6 +398,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 vma_region = Some(index);
             } else {
                 vma_region = None;
+            }
+            if output.overwrite_orphan
+                && !fixed_address
+                && self.outsecs[section].flags & SHF_ALLOC == 0
+            {
+                self.dot = 0;
             }
             if !fixed_address && let Some(address) = &output.addr {
                 self.dot = self.eval(address, self.dot)?;
@@ -951,23 +963,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             } else {
                 (Vec::new(), 0, 0, None)
             };
-        for (id, within, offset) in absorbed
-            .into_iter()
-            .filter(|&(id, within, _)| id.index() != within)
-        {
-            let (addr, lma, file) = {
-                let o = &self.outsecs[within];
-                (o.addr, o.lma, o.offset)
-            };
-            let noload = self.outsecs[within].is_nobits();
-            let synthetic = &mut self.outsecs[id.index()];
-            if noload && bald_layout_script_types::metadata_name(&synthetic.name) {
-                synthetic.sh_type = SHT_NOBITS;
-            }
-            synthetic.addr = addr + offset;
-            synthetic.lma = lma + offset;
-            synthetic.offset = file + offset;
-        }
+        bald_layout_script_output::place_absorbed(self.outsecs, absorbed);
         Ok(PassResult {
             segments,
             file_offset,

@@ -1,0 +1,264 @@
+//! LLD orphan placement for scripts containing unmatched OVERWRITE_SECTIONS.
+//! Keep the descriptions as commands so their bodies are replayed, while
+//! finding their physical position by LLD's rank-proximity rule.
+use crate::OrphanAnchor;
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_PROGBITS};
+use bald_layout_merge_types::OutputSection;
+use bald_script_sections::{Command, Sections};
+
+#[derive(Clone, Copy)]
+enum Entry {
+    Command(usize),
+    Orphan(usize),
+    Empty(usize, u32),
+}
+
+pub(super) fn positions(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    fed: &[bool],
+    by_command: &[Option<usize>],
+) -> Vec<Option<(i64, u32)>> {
+    let mut positions = vec![None; outsecs.len()];
+    let mut command = -1;
+    let mut ordinal = 0;
+    for entry in plan(sc, outsecs, fed, by_command) {
+        match entry {
+            Entry::Command(ci) => {
+                command = ci as i64;
+                ordinal = 0;
+            }
+            Entry::Orphan(oi) => {
+                positions[oi] = Some((command, ordinal));
+                ordinal += 1;
+            }
+            Entry::Empty(_, _) => {}
+        }
+    }
+    positions
+}
+
+pub(crate) fn empty_positions(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    fed: &[bool],
+    by_command: &[Option<usize>],
+) -> Vec<(usize, Option<OrphanAnchor>)> {
+    let mut previous = None;
+    let mut result = Vec::new();
+    for entry in plan(sc, outsecs, fed, by_command) {
+        match entry {
+            Entry::Orphan(oi) => previous = Some(OrphanAnchor::Section(oi)),
+            Entry::Command(ci) => {
+                previous = Some(match by_command[ci] {
+                    Some(oi) => OrphanAnchor::Section(oi),
+                    None => OrphanAnchor::Command(ci),
+                });
+            }
+            Entry::Empty(ci, _) => result.push((ci, previous)),
+        }
+    }
+    result
+}
+
+fn plan(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    fed: &[bool],
+    by_command: &[Option<usize>],
+) -> Vec<Entry> {
+    let marked = |ci: usize| matches!(&sc.commands[ci], Command::Output(o) if o.overwrite_orphan);
+    let mut list: Vec<Entry> = (0..sc.commands.len())
+        .filter(|&ci| !marked(ci))
+        .map(Entry::Command)
+        .collect();
+    let mut orphans: Vec<Entry> = outsecs
+        .iter()
+        .enumerate()
+        .filter_map(|(oi, output)| match output.script_index() {
+            Some(ci) if marked(ci) => Some(Entry::Orphan(oi)),
+            Some(_) => None,
+            None if sc.claim_linker_made(&output.name).is_none() => Some(Entry::Orphan(oi)),
+            None => None,
+        })
+        .collect();
+    // Empty descriptions retain their assignments and inherit the previous
+    // description's flags even though they contribute no section header.
+    let mut inherited = (1 << 27) | (1 << 9) | (1 << 11);
+    for (ci, command) in sc.commands.iter().enumerate() {
+        if let Command::Output(output) = command {
+            if let Some(oi) = by_command[ci] {
+                if fed.get(oi).copied().unwrap_or(false)
+                    || outsecs[oi].backend_metadata != 0
+                    || outsecs[oi].merged
+                {
+                    let flags = outsecs[oi].flags;
+                    inherited = if flags & SHF_WRITE != 0 {
+                        (1 << 27) | (1 << 14) | (1 << 8) | (1 << 7)
+                    } else {
+                        (1 << 27) | (1 << 9) | (1 << 11)
+                    };
+                    if flags & SHF_ALLOC == 0 {
+                        inherited |= 1 << 26;
+                    }
+                }
+            } else if output.overwrite_orphan {
+                let value = if output.nonalloc {
+                    (1 << 27) | (1 << 26)
+                } else {
+                    inherited
+                };
+                orphans.push(Entry::Empty(ci, value));
+            }
+        }
+    }
+    let rank_of = |entry: Entry| match entry {
+        Entry::Orphan(oi) => rank(&outsecs[oi]),
+        Entry::Empty(_, value) => value,
+        Entry::Command(_) => unreachable!(),
+    };
+    orphans.sort_by_key(|&entry| {
+        let ci = match entry {
+            Entry::Orphan(oi) => outsecs[oi].script_index().unwrap_or(usize::MAX),
+            Entry::Empty(ci, _) => ci,
+            Entry::Command(_) => unreachable!(),
+        };
+        (rank_of(entry), ci)
+    });
+    let output_of = |entry: Entry| match entry {
+        Entry::Orphan(oi) => Some(oi),
+        Entry::Command(ci) if !sc.dropped(ci) => by_command.get(ci).copied().flatten(),
+        Entry::Command(_) | Entry::Empty(_, _) => None,
+    };
+    let anchor_rank = |entry: Entry| {
+        let oi = output_of(entry)?;
+        let output = &outsecs[oi];
+        (fed.get(oi).copied().unwrap_or(false) || output.backend_metadata != 0 || output.merged)
+            .then(|| rank(output))
+    };
+    // LLD leaves the initial image-start assignment ahead of every orphan.
+    let begin = list.iter().position(|entry| match entry {
+        Entry::Command(ci) => !matches!(&sc.commands[*ci], Command::Assign(a) if !a.is_dot()),
+        Entry::Orphan(_) | Entry::Empty(_, _) => true,
+    }).map_or(0, |at| at + usize::from(matches!(list[at], Entry::Command(ci) if matches!(&sc.commands[ci], Command::Assign(_)))));
+    let must_after = !sc.phdrs().is_empty() || !sc.regions().is_empty();
+    let mut next = 0;
+    while next < orphans.len() {
+        let value = rank_of(orphans[next]);
+        let end = next + orphans[next..].partition_point(|&entry| rank_of(entry) == value);
+        let mut at = list.len();
+        if value & (1 << 26) == 0 {
+            let mut closest = None;
+            let mut max_proximity = 0;
+            for (index, &entry) in list.iter().enumerate().skip(begin) {
+                let Some(other) = anchor_rank(entry) else {
+                    continue;
+                };
+                let proximity = (value ^ other).leading_zeros();
+                if proximity > max_proximity || proximity == max_proximity && other <= value {
+                    closest = Some((index, other));
+                    max_proximity = proximity;
+                }
+            }
+            if let Some((index, other)) = closest {
+                at = index;
+                if other <= value || must_after {
+                    at += 1;
+                    for (index, &entry) in list.iter().enumerate().skip(at) {
+                        let Some(other) = anchor_rank(entry) else {
+                            continue;
+                        };
+                        if (value ^ other).leading_zeros() != max_proximity {
+                            break;
+                        }
+                        at = index + 1;
+                    }
+                } else {
+                    while at > begin && anchor_rank(list[at - 1]).is_none() {
+                        at -= 1;
+                    }
+                }
+                if !list[at..].iter().any(|&entry| anchor_rank(entry).is_some()) {
+                    at = list.len();
+                } else {
+                    while at < list.len()
+                        && matches!(list[at], Entry::Command(ci) if matches!(&sc.commands[ci], Command::Assign(a) if !a.is_dot()))
+                    {
+                        at += 1;
+                    }
+                }
+            }
+        }
+        // LLD inserts equal-rank orphans together, including descriptions
+        // containing only data commands and thus ineligible as anchors.
+        list.splice(at..at, orphans[next..end].iter().copied());
+        next = end;
+    }
+    list
+}
+
+/// LLD's permission, TLS, RELRO and NOBITS rank bits. The large-section bit
+/// has meaning on x86-64; other supported ELF targets do not use it here.
+fn rank(section: &OutputSection) -> u32 {
+    let mut rank = 1 << 27;
+    if section.flags & SHF_ALLOC == 0 {
+        return rank | (1 << 26);
+    }
+    let write = section.flags & SHF_WRITE != 0;
+    let executable = section.flags & SHF_EXECINSTR != 0;
+    let large = section.flags & 0x1000_0000 != 0;
+    if !write && !executable {
+        if !large {
+            rank |= 1 << 9;
+        }
+        rank |= if section.name.as_ref() == b".interp" {
+            1
+        } else if section.sh_type == SHT_NOTE {
+            2
+        } else if section.sh_type != SHT_PROGBITS {
+            3
+        } else {
+            1 << 11
+        };
+    } else if executable {
+        rank |= match (large, write) {
+            (true, true) => 1 << 16,
+            (true, false) => 1 << 10,
+            (false, true) => 1 << 13,
+            (false, false) => 1 << 12,
+        };
+    } else {
+        rank |= 1 << 14;
+        if section.flags & SHF_TLS == 0 {
+            rank |= 1 << 7;
+        }
+        let name = section.name.as_ref();
+        let relro = section.flags & SHF_TLS != 0
+            || matches!(
+                name,
+                b".dynamic"
+                    | b".got"
+                    | b".got2"
+                    | b".toc"
+                    | b".ctors"
+                    | b".dtors"
+                    | b".jcr"
+                    | b".eh_frame"
+                    | b".fini_array"
+                    | b".init_array"
+                    | b".preinit_array"
+            )
+            || name.starts_with(b".data.rel.ro")
+            || name.starts_with(b".bss.rel.ro");
+        if !relro {
+            rank |= 1 << 8;
+        }
+        if large {
+            rank |= 1 << 9;
+        }
+    }
+    if section.is_nobits() {
+        rank |= 1 << 6;
+    }
+    rank
+}

@@ -778,8 +778,11 @@ their own sections below.
   them though the members share addresses.
 - lld's `OVERWRITE_SECTIONS`: each description replaces the `SECTIONS`
   description of its name, in place, or joins the built-in layout when there
-  is no `SECTIONS` command. One that replaces nothing in a `SECTIONS` script
-  (lld places it as an orphan) is refused.
+  is no `SECTIONS` command. Unmatched descriptions in a `SECTIONS` script
+  are placed as orphans using lld's section-rank proximity rule; their
+  addresses, data commands and symbols are evaluated at that position.
+  Overwrite input patterns take precedence over ordinary `SECTIONS` patterns,
+  and inputless overwrite descriptions inherit allocation and write flags.
 - `INPUT_SECTION_FLAGS`, `INCLUDE`, `ENTRY`, `INPUT`/`GROUP`, `STARTUP`,
   `SEARCH_DIR`, `OUTPUT`, `EXTERN`, `PROVIDE[_HIDDEN]`, `ASSERT`, `VERSION`,
   `LD_FEATURE("SANE_EXPR")`.

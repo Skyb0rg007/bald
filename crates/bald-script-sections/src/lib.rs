@@ -2,7 +2,7 @@ use bald_input_origin::{Origin, Source};
 use bald_script_decls::{AddressOverrides, Insert, MemoryRegion, PhdrDecl};
 use bald_script_expr::{Assign, Expr};
 use bald_script_file_match::FilePattern;
-use bald_script_spec_index::{SpecAt, SpecIndex, literal_prefix};
+use bald_script_spec_index::{SpecAt, SpecIndex, name_bit, pattern_bits};
 use bald_symbol_pattern::Pattern;
 
 bald_id::define_u32_id! {
@@ -154,6 +154,7 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
                     sensitive |= file_sensitive_spec(spec);
                     idx.add(
                         SpecAt {
+                            ordinary: true,
                             cmd_index: ci,
                             item_index: ii,
                         },
@@ -167,6 +168,7 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
                         sensitive |= file_sensitive_spec(spec);
                         idx.add(
                             SpecAt {
+                                ordinary: !os.overwrite,
                                 cmd_index: ci,
                                 item_index: ii,
                             },
@@ -180,33 +182,6 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool) {
     }
     idx.finish();
     (idx, sensitive)
-}
-
-/// A 64-bit filter over what a set of section patterns can match. The bit
-/// comes from the first few bytes of a pattern's literal prefix, so a
-/// section whose bit is missing cannot match any of them and the whole
-/// scan is skipped — which is what keeps a 200-spec script (ld's own is
-/// that big) from costing 200 comparisons per input section.
-fn name_bit(name: &[u8]) -> u64 {
-    // Three bytes distinguish `.te`xt from `.ro`data from `.da`ta; fewer
-    // would put every dotted name in one bucket.
-    let n = name.len().min(3);
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    for &b in &name[..n] {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x1000_0000_01b3);
-    }
-    1u64 << (h >> 58)
-}
-
-/// The bit a pattern can match, or all of them when it starts with a
-/// wildcard and could match anything.
-fn pattern_bits(p: &Pattern) -> u64 {
-    let prefix = literal_prefix(p);
-    if prefix.len() < 3 {
-        return u64::MAX;
-    }
-    name_bit(prefix)
 }
 
 /// A command inside an output section's body.
@@ -244,6 +219,10 @@ pub struct Fill {
 #[derive(Clone, Debug, Default)]
 pub struct OutputSection {
     pub name: String,
+    /// An unmatched OVERWRITE_SECTIONS description, placed as an orphan.
+    pub overwrite_orphan: bool,
+    /// This description takes input-selection precedence over SECTIONS.
+    pub overwrite: bool,
     /// Explicit start address (`.text 0x1000 : { ... }`).
     pub addr: Option<Expr>,
     /// `: ALIGN(n)` — the section's alignment, overriding the inputs' max.

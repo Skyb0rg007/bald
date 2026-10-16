@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
 use bald_elf_abi::Phdr;
-use bald_elf_types::{PF_R, PT_LOAD, PT_PHDR, SHF_ALLOC};
+use bald_elf_types::{PF_R, PT_LOAD, PT_PHDR, SHF_ALLOC, SHT_NOBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::ehdr_size;
 use bald_layout_script_state::{
@@ -462,4 +462,28 @@ pub fn write_relocatable_bytes(
         }
     }
     Ok(())
+}
+
+/// Place synthetic sections inside the output section that absorbed them.
+pub fn place_absorbed(
+    outsecs: &mut [OutputSection],
+    absorbed: impl IntoIterator<Item = (OutputSectionId, usize, u64)>,
+) {
+    for (id, within, offset) in absorbed
+        .into_iter()
+        .filter(|&(id, within, _)| id.index() != within)
+    {
+        let (addr, lma, file) = {
+            let o = &outsecs[within];
+            (o.addr, o.lma, o.offset)
+        };
+        let noload = outsecs[within].is_nobits();
+        let synthetic = &mut outsecs[id.index()];
+        if noload && bald_layout_script_types::metadata_name(&synthetic.name) {
+            synthetic.sh_type = SHT_NOBITS;
+        }
+        synthetic.addr = addr + offset;
+        synthetic.lma = lma + offset;
+        synthetic.offset = file + offset;
+    }
 }

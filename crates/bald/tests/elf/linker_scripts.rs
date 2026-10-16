@@ -3742,3 +3742,52 @@ fn implicit_script_absolutes_are_script_symbols_in_pie() {
     let exe = t.link_ok(&["-pie", script.to_str().unwrap()]);
     assert_eq!(symbol_value(&exe, "ext2"), Some(0x2000));
 }
+
+#[test]
+fn unmatched_overwrite_sections_use_lld_orphan_positions_and_replay_their_bodies() {
+    if !x86_64_host() {
+        return;
+    }
+    for (index, (extra_flags, prefix, sections, description)) in [
+        ("a", "", ". = 0x400000; .text ALIGN(0x1000) : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) }", ".new : { begin = .; *(.extra) BYTE(9) end = .; }"),
+        ("a", "", ". = 0x400000; image_begin = .; .text ALIGN(0x1000) : { *(.text) } text_end = .; .rodata ALIGN(0x1000) : { *(.rodata) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) } image_end = .;", ".new : { begin = .; *(.extra) BYTE(9) end = .; }"),
+        ("aw", "", ". = 0x400000; .text ALIGN(0x1000) : { *(.text) } .rodata ALIGN(0x1000) : { *(.rodata) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) }", ".new : ALIGN(8) { begin = .; *(.extra) BYTE(9) end = .; }"),
+        ("a", "", ". = 0x400000; .text ALIGN(0x1000) : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) }", ".new 0x500000 : { begin = .; *(.extra) BYTE(9) end = .; }"),
+        ("a", "MEMORY { ram (rwx) : ORIGIN = 0x400000, LENGTH = 1M }", ". = ORIGIN(ram); .text ALIGN(0x1000) : { *(.text) } >ram .rodata ALIGN(0x1000) : { *(.rodata) } >ram .data ALIGN(0x1000) : { *(.data) } >ram .bss : { *(.bss) } >ram", ".new : { begin = .; *(.extra) BYTE(9) end = .; } >ram"),
+        ("a", "PHDRS { text PT_LOAD FILEHDR PHDRS FLAGS(5); data PT_LOAD FLAGS(6); }", ". = 0x400000; .text ALIGN(0x1000) : { *(.text) } :text .rodata ALIGN(0x1000) : { *(.rodata) } :text .data ALIGN(0x1000) : { *(.data) } :data .bss : { *(.bss) } :data", ".new : { begin = .; *(.extra) BYTE(9) end = .; } :text"),
+        ("", "", ". = 0x400000; .text ALIGN(0x1000) : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) }", ".new (INFO) : { begin = .; *(.extra) BYTE(9) end = .; }"),
+        ("a", "", ". = 0x400000; .text ALIGN(0x1000) : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) }", ".new : { begin = .; *(.extra) BYTE(9) end = .; } .other : { BYTE(7) } .empty : { assigned = .; }"),
+        ("a", "PHDRS { text PT_LOAD FILEHDR PHDRS FLAGS(5); data PT_LOAD FLAGS(6); }", ". = 0x400000; .text ALIGN(0x1000) : { *(.text) } :text .rodata ALIGN(0x1000) : { *(.rodata) } :text .data ALIGN(0x1000) : { *(.data) } :data .bss : { *(.bss) } :data", ".new : { begin = .; *(.extra) BYTE(9) end = .; }"),
+        ("a", "", ". = 0x400000; .text ALIGN(0x1000) : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) }", ".new : { BYTE(99) } .new : { begin = .; *(.extra) BYTE(9) end = .; }"),
+        ("a", "", ". = 0x400000; .text ALIGN(0x1000) : { *(.text .extra) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) }", ".new : { begin = .; *(.extra) BYTE(9) end = .; }"),
+        ("a", "", ". = 0x400000; .text ALIGN(0x1000) : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) }", ".empty : { assigned = .; } .new : { begin = .; *(.extra) BYTE(9) end = .; }"),
+        ("a", "", ". = 0x400000; .text ALIGN(0x1000) : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .bss : { *(.bss) }", ".new : { begin = .; *(.extra) BYTE(9) end = .; } .empty (INFO) : { assigned = .; }"),
+    ].into_iter().enumerate() {
+        let mut t = TestDir::new();
+        let object = t.compile("orphan.s", &format!(
+            ".globl _start\n.text\n_start:\n cmpb $1, begin(%rip)\n jne 1f\n cmpb $9, begin+3(%rip)\n jne 1f\n xor %edi,%edi\n jmp 2f\n1: mov $1,%edi\n2: mov $60,%eax\n syscall\n.section .extra,\"{extra_flags}\"\n.byte 1,2,3\n.section .rodata,\"a\"\n.byte 5\n.data\n.byte 4\n.bss\n.space 8\n"), &[]);
+        let script = write_file(&t, "orphan.ld", format!("{prefix}\nSECTIONS {{ {sections} }}\nOVERWRITE_SECTIONS {{ {description} }}\n"));
+        let bald = t.link_ok(&["-T", script.to_str().unwrap()]);
+        let reference = t.path("lld");
+        output_ok(reference_lld(Flavor::LdLld).arg("-T").arg(&script).arg(&object).arg("-o").arg(&reference), "lld unmatched overwrite");
+        // Compare physical order, size and relative addresses independently
+        // of program-header layout.
+        let layout = |path: &Path| {
+            let rows = allocated(path);
+            let base = rows.first().map_or(0, |r| r.1);
+            rows.into_iter().map(|(name, addr, size)| (name, addr - base, size)).collect::<Vec<_>>()
+        };
+        assert_eq!(layout(&bald), layout(&reference), "case {index}: {description}");
+        let start = symbol_value(&bald, "begin").unwrap();
+        assert_eq!(Some(start), symbol_value(&reference, "begin"), "case {index}");
+        assert_eq!(symbol_value(&bald, "end"), Some(start + 4));
+        for name in ["image_begin", "text_end", "image_end", "assigned"] {
+            assert_eq!(symbol_value(&bald, name), symbol_value(&reference, name), "case {index}: {name}");
+        }
+        assert_eq!(find(&section_table(&bald), ".new").2, 4);
+        if !extra_flags.is_empty() {
+            assert_eq!(run(&bald).status.code(), Some(0), "case {index}");
+            assert_eq!(run(&reference).status.code(), Some(0), "lld case {index}");
+        }
+    }
+}

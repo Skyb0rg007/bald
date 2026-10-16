@@ -419,6 +419,13 @@ pub fn apply_script_order(
             .body
             .iter()
             .any(|c| matches!(c, SecCommand::Assign(a) if a.is_dot()));
+        let flags = if os.overwrite_orphan {
+            bald_layout_script_flags::overwrite_flags(sc, &outsecs.secs, ci, |oi| {
+                contribs.iter().any(|input| input.out_sec.index() == oi)
+            })
+        } else {
+            bald_layout_script_flags::script_only_flags(os)
+        };
         let idx = match outsecs.by_command.get(&ci).copied().or_else(|| {
             outsecs
                 .by_name
@@ -431,7 +438,7 @@ pub fn apply_script_order(
             // section to have created it, and still exists.
             None if writes_bytes => outsecs.get_script_sec(
                 os.name.as_bytes(),
-                bald_layout_script_flags::script_only_flags(os),
+                flags,
                 empty_output_type(os.name.as_bytes()),
                 ci,
             ),
@@ -441,7 +448,7 @@ pub fn apply_script_order(
                 } else {
                     SHT_NOBITS
                 };
-                outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, sh_type, ci)
+                outsecs.get_script_sec(os.name.as_bytes(), if os.overwrite_orphan { flags } else { SHF_ALLOC | SHF_WRITE }, sh_type, ci)
             }
             None if !relocatable && os
                 .body
