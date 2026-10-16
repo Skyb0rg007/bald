@@ -41,6 +41,10 @@ fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         + std::mem::size_of::<std::sync::OnceLock<FxHashMap<InputSectionId, InputSectionId>>>()
         + 2 * std::mem::size_of::<bool>() // plt and iplt retpoline flags
         // dynamic.plt gained a reserved-but-empty state
+        // image.gnu_stack (an Option where a size was) and dead_reloc rules
+        + std::mem::size_of::<Option<u64>>()
+        - std::mem::size_of::<u64>()
+        + std::mem::size_of::<Vec<(String, u64)>>()
         + std::mem::size_of::<DynamicPlt>()
         - std::mem::size_of::<Option<PltSections>>()
         - std::mem::size_of::<rustc_hash::FxHashSet<InputSectionId>>(); // icf_folded

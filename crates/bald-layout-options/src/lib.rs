@@ -60,6 +60,8 @@ pub struct ImageOptions<'a> {
     pub execute_only: bool,
     /// PT_GNU_STACK's p_memsz (`-z stack-size`), or no header (`-z nognustack`).
     pub gnu_stack: Option<u64>,
+    /// `-z dead-reloc-in-nonalloc=GLOB=VALUE` rules, in order.
+    pub dead_reloc: &'a [(String, u64)],
     pub shared: bool,
     pub incremental: bool,
     pub relocatable: bool,

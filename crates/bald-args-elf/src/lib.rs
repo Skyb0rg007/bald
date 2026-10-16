@@ -926,6 +926,10 @@ pub struct ZFlags {
     /// should give this program; `-z nognustack` (lld) writes no such header.
     pub stack_size: Option<u64>,
     pub nognustack: bool,
+    /// lld's `-z dead-reloc-in-nonalloc=GLOB=VALUE`, in order: what a
+    /// matching non-allocated section's reference to a discarded section
+    /// holds instead of 0 (1 in `.debug_ranges` and `.debug_loc`).
+    pub dead_reloc: Vec<(String, u64)>,
     /// `-z notext` (`Some(true)`): a dynamic relocation against a read-only
     /// section marks the output DT_TEXTREL. `-z text` (`Some(false)`) makes
     /// such a relocation fail the link, which is the default (as in ld.lld)

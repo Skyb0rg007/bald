@@ -640,7 +640,10 @@ their own sections below.
   `--compress-debug-sections` to any non-allocated section; the last matching
   rule wins. Both apply to `-r` output too, as in GNU ld and lld; a section
   is kept compressed only if that makes it smaller. Dead code's addresses in
-  `.debug_ranges` and DWARF 4 `.debug_loc` become 1 (lld), elsewhere 0.
+  `.debug_ranges` and DWARF 4 `.debug_loc` become 1 (lld), elsewhere 0. lld's
+  `-z dead-reloc-in-nonalloc=GLOB=VALUE` picks the value for the non-allocated
+  sections GLOB matches (the last matching rule wins; a 32-bit field holds
+  the value truncated), as in lld.
 - `--gdb-index` builds `.gdb_index` from the final image's DWARF. It matches
   `gdb-add-index` output (DWARF 3–5, type units, `--gc-sections` range lists,
   large C++ builds).
@@ -1038,9 +1041,7 @@ their own sections below.
   with `l`, which ld reads as `-l` (`-library=b` is the library `ibrary=b`);
   abbreviations are not accepted. Otherwise, as
   getopt allows, short options take joined values (`-uSYM`, `-RPATH`,
-  `-aarchive`). An unknown `-z` keyword warns and is ignored (lld's
-  `-z dead-reloc-in-nonalloc=`, which changes the
-  output, is refused; run as GNU ld, `-z rel` and `-z rela` warn and are
+  `-aarchive`). An unknown `-z` keyword warns and is ignored (run as GNU ld, `-z rel` and `-z rela` warn and are
   ignored, as in ld.bfd, while run as ld.lld they are refused except where
   they name the format bald writes: REL on i386 and ARM, RELA elsewhere),
   and of

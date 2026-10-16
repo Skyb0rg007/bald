@@ -919,6 +919,8 @@ pub struct ImageLayout {
     pub no_section_headers: bool,
     /// PT_GNU_STACK's p_memsz (`-z stack-size=N`); None: `-z nognustack`.
     pub gnu_stack: Option<u64>,
+    /// `-z dead-reloc-in-nonalloc=GLOB=VALUE` rules, in order.
+    pub dead_reloc: Vec<(String, u64)>,
     /// p_align for LOAD segments; 1 under `-N`/`-n`.
     pub load_align: u64,
     /// `--filler`: the byte for file gaps between sections.

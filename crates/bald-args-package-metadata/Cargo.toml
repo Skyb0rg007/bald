@@ -1,0 +1,10 @@
+[package]
+name = "bald-args-package-metadata"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+
+[lints]
+workspace = true

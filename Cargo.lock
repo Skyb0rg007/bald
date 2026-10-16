@@ -213,6 +213,13 @@ name = "bald-args-macho"
 version = "0.1.0"
 
 [[package]]
+name = "bald-args-package-metadata"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "bald-args-parse-a"
 version = "0.1.0"
 dependencies = [
@@ -236,6 +243,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-macho",
+ "bald-args-package-metadata",
  "bald-args-pe",
  "bald-args-pe-gnu",
  "bald-args-script",
@@ -5217,6 +5225,7 @@ dependencies = [
  "bald-output-apply-x86-64",
  "bald-reloc",
  "bald-resolve-types",
+ "bald-symbol-pattern",
 ]
 
 [[package]]

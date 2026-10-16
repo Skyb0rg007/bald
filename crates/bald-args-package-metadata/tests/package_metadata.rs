@@ -1,4 +1,4 @@
-use bald_args_values::check_package_metadata;
+use bald_args_package_metadata::check_package_metadata;
 
 #[test]
 fn rejects_trailing_commas() {

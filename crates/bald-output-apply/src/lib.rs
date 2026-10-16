@@ -309,14 +309,20 @@ fn apply_relocations_arch<
     // ld clears a non-allocated section's references to discarded
     // sections, to 1 in `.debug_ranges` and DWARF 4 `.debug_loc` (as lld
     // does) so a range or location list does not end early at a 0,0 pair.
+    // lld's `-z dead-reloc-in-nonalloc=GLOB=VALUE` chooses the value
+    // instead, the last rule matching the section's name.
     let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
-    let tombstone = i64::from(
-        unallocated
-            && matches!(
-                obj.section_name(&obj.sections[shndx]),
-                b".debug_ranges" | b".debug_loc"
-            ),
-    );
+    let tombstone = if unallocated {
+        let name = obj.section_name(&obj.sections[shndx]);
+        let rule = (layout.dead_reloc.iter().rev())
+            .find(|(glob, _)| bald_symbol_pattern::matches_glob(glob, name));
+        match rule {
+            Some(&(_, value)) => value as i64,
+            None => i64::from(matches!(name, b".debug_ranges" | b".debug_loc")),
+        }
+    } else {
+        0
+    };
     let file_placements = &*layout.placements[job.section.file().index()];
     let mut i = 0;
     let mut aarch64_plt = (usize::MAX, None);
@@ -431,7 +437,7 @@ fn apply_relocations_arch<
             if unallocated {
                 match bald_output_apply_routing::kept_twin(obj, layout, job, sym_idx) {
                     Some(twin) => value = twin,
-                    None => a = tombstone,
+                    None => a = narrow_tombstone(layout.arch, rtype, tombstone),
                 }
             } else {
                 bald_output_apply_routing::discarded_target(obj, shndx, sym_idx, rela.r_offset)?;
@@ -700,4 +706,20 @@ fn apply_relocations_arch<
         }
     }
     Ok(())
+}
+
+/// A `-z dead-reloc-in-nonalloc` value as a 32-bit word holds it: lld
+/// writes the value truncated to the field, which a range check would
+/// otherwise refuse.
+#[cold]
+fn narrow_tombstone(arch: Arch, rtype: u32, tombstone: i64) -> i64 {
+    let word = arch.is_32bit()
+        || arch == Arch::X86_64 && rtype == R_X86_64_32
+        || arch.is_aarch64() && rtype == bald_elf_types::R_AARCH64_ABS32
+        || arch.is_riscv() && rtype == bald_elf_types::R_RISCV_32;
+    if word {
+        i64::from(tombstone as u32)
+    } else {
+        tombstone
+    }
 }

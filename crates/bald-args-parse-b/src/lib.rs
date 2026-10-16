@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use bald_args_elf::Magic;
 use bald_args_macho::MachoArgs;
+use bald_args_package_metadata::check_package_metadata;
 use bald_args_pe::PeArgs;
 use bald_args_script::{read_remap_file, read_symbol_list};
 use bald_args_state::{
@@ -15,8 +16,8 @@ use bald_args_state::{
     InputState, OptimizationState, ParseAction, SavedInputState,
 };
 use bald_args_values::{
-    check_emulation, check_package_metadata, handle_z, parse_address, parse_hash_style,
-    parse_memtag_mode, parse_pe_alignment, parse_pe_size_pair, parse_pe_u16, parse_section_address,
+    check_emulation, handle_z, parse_address, parse_hash_style, parse_memtag_mode,
+    parse_pe_alignment, parse_pe_size_pair, parse_pe_u16, parse_section_address,
     parse_section_start, parse_u64, parse_unresolved, push_defsym,
 };
 

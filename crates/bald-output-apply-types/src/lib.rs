@@ -296,6 +296,8 @@ pub struct RelocationLayout<'a, 'link> {
     pub iplt: &'a IpltTable,
     pub iplt_resolvers: &'a [u64],
     pub igot_addr: u64,
+    /// `-z dead-reloc-in-nonalloc=GLOB=VALUE` rules, in order.
+    pub dead_reloc: &'a [(String, u64)],
 }
 
 impl<'a, 'link> RelocationLayout<'a, 'link> {
@@ -346,6 +348,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             x86_call_nop: layout.target.x86_call_nop,
             x86_relax: layout.target.x86_relax,
             arm: layout.target.arm,
+            dead_reloc: &layout.image.dead_reloc,
             unapplied: None,
             iplt: &layout.synthetic.iplt,
             iplt_resolvers: &layout.synthetic.iplt_resolvers,

@@ -410,6 +410,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         cet: args.elf.linking.z_flags.cet,
         execute_only: args.elf.optimization.execute_only,
         // `-z nognustack` writes no PT_GNU_STACK, whose p_memsz is the size.
+        dead_reloc: &args.elf.linking.z_flags.dead_reloc,
         gnu_stack: (!args.elf.linking.z_flags.nognustack)
             .then(|| args.elf.linking.z_flags.stack_size.unwrap_or(0)),
         shared: args.elf.output_kind.is_shared(),

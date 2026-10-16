@@ -454,6 +454,79 @@ fn just_symbols_collide_with_the_links_definitions_as_in_gnu_ld() {
     }
 }
 
+/// lld's `-z dead-reloc-in-nonalloc=GLOB=VALUE` chooses what a matching
+/// non-allocated section's reference to a discarded section holds: the
+/// last matching rule's value, truncated to a 32-bit field. Without one,
+/// 0, or 1 in `.debug_ranges`. The bytes are lld 23's.
+#[test]
+fn dead_reloc_in_nonalloc_chooses_the_tombstone() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("dr.s", ".globl _start\n.section .text._start,\"ax\"\n_start: ret\n.section .text.dead,\"ax\"\ndead: ret\n.section .debug_info,\"\",@progbits\n.quad dead + 4\n.long dead\n.section .debug_ranges,\"\",@progbits\n.quad dead\n.section .foo,\"\",@progbits\n.quad dead\n", &[]);
+    let words = |exe: &Path, section: &str| {
+        let dump = readelf_stdout(&["-x", section], exe);
+        let line = dump
+            .lines()
+            .find(|l| l.trim_start().starts_with("0x"))
+            .unwrap();
+        line.split_whitespace()
+            .skip(1)
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let cases: [(&[&str], [&str; 3]); 3] = [
+        (
+            &[],
+            [
+                "00000000 00000000 00000000",
+                "01000000 00000000 ................",
+                "00000000 00000000 ........",
+            ],
+        ),
+        (
+            &["-z", "dead-reloc-in-nonalloc=.debug_*=0xffffffffffffffff"],
+            [
+                "ffffffff ffffffff ffffffff",
+                "ffffffff ffffffff ........",
+                "00000000 00000000 ........",
+            ],
+        ),
+        (
+            &[
+                "-z",
+                "dead-reloc-in-nonalloc=.debug_*=0xfffffffe",
+                "-z",
+                "dead-reloc-in-nonalloc=.foo=7",
+                "-z",
+                "dead-reloc-in-nonalloc=.debug_info=5",
+            ],
+            [
+                "05000000 00000000 05000000",
+                "feffffff 00000000 ........",
+                "07000000 00000000 ........",
+            ],
+        ),
+    ];
+    for (args, want) in cases {
+        let exe = t.link_ok(&[&["--gc-sections"][..], args].concat());
+        for (section, want) in [".debug_info", ".debug_ranges", ".foo"]
+            .into_iter()
+            .zip(want)
+        {
+            assert!(
+                words(&exe, section).starts_with(&want[..17]),
+                "{args:?} {section}: {}",
+                words(&exe, section)
+            );
+        }
+    }
+    let (_, out) = t.link(&["-z", "dead-reloc-in-nonalloc=.foo"]);
+    assert!(!out.status.success());
+}
+
 /// `--print-gc-sections` names what garbage collection removed, the way ld
 /// names it — the same sections, in the same words.
 #[test]
