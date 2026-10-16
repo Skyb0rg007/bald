@@ -914,7 +914,7 @@ fn target_binary_and_create_object_symbols() {
     let script = write_file(
         &t,
         "tb.ld",
-        &format!(
+        format!(
             "TARGET(binary)\nINPUT({})\nTARGET(elf64-x86-64)\n\
              SECTIONS {{ . = 0x400000; .text : {{ CREATE_OBJECT_SYMBOLS *(.text) }} \
              .data : {{ *(.data) }} }}\n",
