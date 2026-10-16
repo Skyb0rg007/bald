@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-definition = { path = "../bald-pe-definition" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-pe-implib = { path = "../bald-pe-implib" }

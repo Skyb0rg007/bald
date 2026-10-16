@@ -1934,6 +1934,11 @@ ones, from COFF objects, import libraries and static archives.
   name, as GNU ld does.
 - Module-definition `SECTIONS`/`SEGMENTS` apply `READ`, `WRITE`, `EXECUTE`
   and `SHARED` like `/SECTION`.
+- A GNU-style link takes a `.def` file's `IMPORTS` as GNU ld does:
+  `internal = dll.name`, `dll.name`, `internal = dll.ordinal` and
+  `dll.ext.name` (with `== name` for the name the DLL exports) import from
+  the DLL as an import library would, after every other input. lld-link
+  has no `IMPORTS` and refuses it, as do lld-link-style links.
 
 ### Options
 

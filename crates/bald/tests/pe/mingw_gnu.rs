@@ -814,3 +814,49 @@ fn exclude_modules_for_implib_ship_the_objects_in_the_import_library() {
         assert!(!exports[0].iter().any(|line| line.contains("helper")));
     }
 }
+
+/// A `.def` file's `IMPORTS`, as GNU ld reads them: `internal = dll.name`,
+/// `dll.name` and `internal = dll.ordinal`, which import from the DLL as an
+/// import library would, on x86-64 and i386.
+#[test]
+fn definition_imports_import_as_gnu_ld_does() {
+    for arch in ["x86_64", "i686"] {
+        let gcc = format!("{arch}-w64-mingw32-gcc");
+        if !have(&gcc) {
+            continue;
+        }
+        let t = P::new();
+        std::fs::write(
+            t.path("d.c"),
+            "int foo(void){ return 1; }\nint bar(void){ return 20; }\nint qux(void){ return 300; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            t.path("d.def"),
+            "LIBRARY d.dll\nEXPORTS\n foo @1\n bar @2\n qux @3\n",
+        )
+        .unwrap();
+        run(Command::new(&gcc)
+            .current_dir(t.dir.path())
+            .args(["-shared", "d.c", "d.def", "-o", "d.dll"]));
+        compile(
+            &t,
+            &gcc,
+            "m.c",
+            "#include <stdio.h>\nint myfoo(void); int bar(void); int baz(void);\n\
+             int main(){ printf(\"%d\\n\", myfoo() + bar() + baz()); return 0; }\n",
+            &[],
+        );
+        std::fs::write(
+            t.path("m.def"),
+            "IMPORTS\n myfoo = d.foo\n d.bar\n baz = d.3\n",
+        )
+        .unwrap();
+        run(&mut gcc_bald(
+            &gcc,
+            t.dir.path(),
+            &["m.o", "m.def", "-o", "m.exe"],
+        ));
+        assert_eq!(output(&t, "m.exe"), "321\r\n", "{arch}");
+    }
+}

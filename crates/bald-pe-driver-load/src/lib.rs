@@ -320,6 +320,23 @@ pub fn load<'link>(
         object_datas.push(archive);
         object_modes.push(InputMode::default());
     }
+    // A GNU-style `.def` file's IMPORTS, after every other input, as GNU
+    // ld adds them once the inputs are loaded.
+    if let Some(definition) = module_definition.as_ref().filter(|d| !d.imports.is_empty()) {
+        let machine = (pe_args.machine)
+            .or_else(|| {
+                object_datas
+                    .iter()
+                    .find_map(|data| library_data_machine(data))
+            })
+            .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
+        for (name, archive) in bald_pe_dll_import::definition_imports(machine, &definition.imports)?
+        {
+            object_paths.push(format!("<IMPORTS {name}>").into());
+            object_datas.push(input_context.storage().retain(archive).as_slice());
+            object_modes.push(InputMode::default());
+        }
+    }
     paths = object_paths;
     datas = object_datas;
     // 32-bit x86 decorates C names with a leading underscore; the entry is

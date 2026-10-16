@@ -6450,6 +6450,7 @@ dependencies = [
  "anyhow",
  "bald-coff-archive",
  "bald-error",
+ "bald-pe-definition",
  "bald-pe-implib",
  "bald-pe-write-types",
 ]

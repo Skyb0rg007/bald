@@ -22,6 +22,83 @@ pub struct ModuleDefinition {
     pub exports: Vec<String>,
     /// Section attributes translated to the shared /SECTION grammar.
     pub directives: Vec<String>,
+    /// GNU ld's `IMPORTS`.
+    pub imports: Vec<DefImport>,
+}
+
+/// One `IMPORTS` entry, as GNU ld's deffilep.y reads it:
+/// `[internal =] module[.ext].(name | ordinal) [== its_name]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DefImport {
+    /// The name the link refers to it by; the import's own name if none.
+    pub internal: Option<String>,
+    /// The DLL, with `.dll` unless the entry named an extension.
+    pub module: String,
+    /// The name to import, or `None` for `ordinal`.
+    pub name: Option<String>,
+    pub ordinal: Option<u16>,
+    /// `== its_name`: the name the DLL exports it by, if not `name`.
+    pub its_name: Option<String>,
+}
+
+impl DefImport {
+    /// The symbol name the link resolves, without i386's `_`.
+    pub fn symbol(&self) -> &str {
+        (self.internal.as_deref())
+            .or(self.name.as_deref())
+            .unwrap_or_default()
+    }
+}
+
+/// The `IMPORTS` entries of one line.
+fn import_specs(source: &str, line: usize, tokens: &[Token]) -> Result<Vec<DefImport>> {
+    let mut imports = Vec::new();
+    let mut at = 0;
+    let word = |at: usize| tokens.get(at).and_then(Token::word).map(|(word, _)| word);
+    while at < tokens.len() {
+        let mut import = DefImport::default();
+        if matches!(tokens.get(at + 1), Some(Token::Equal)) {
+            import.internal = Some(
+                word(at)
+                    .with_context(|| format!("{source}:{line}: import name expected"))?
+                    .to_owned(),
+            );
+            at += 2;
+        }
+        let target = word(at).with_context(|| format!("{source}:{line}: import expected"))?;
+        at += 1;
+        let parts: Vec<&str> = target.split('.').collect();
+        let (module, ext, last) = match parts[..] {
+            [module, ext, last] => (module, ext, last),
+            [module, last] => (module, "dll", last),
+            _ => bail!("{source}:{line}: `{target}` is not module.name or module.ext.name"),
+        };
+        ensure!(
+            !module.is_empty() && !last.is_empty(),
+            "{source}:{line}: `{target}` is not module.name or module.ext.name"
+        );
+        import.module = format!("{module}.{ext}");
+        if last.bytes().all(|b| b.is_ascii_digit()) {
+            let ordinal = last
+                .parse()
+                .with_context(|| format!("{source}:{line}: bad ordinal {last}"))?;
+            import.ordinal = Some(ordinal);
+            ensure!(
+                import.internal.is_some(),
+                "{source}:{line}: an import by ordinal needs `name =`"
+            );
+        } else {
+            import.name = Some(last.to_owned());
+        }
+        if matches!(tokens.get(at), Some(Token::EqualEqual)) {
+            let its =
+                word(at + 1).with_context(|| format!("{source}:{line}: name expected after =="))?;
+            import.its_name = Some(its.to_owned());
+            at += 2;
+        }
+        imports.push(import);
+    }
+    Ok(imports)
 }
 
 impl ModuleDefinition {
@@ -574,6 +651,7 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
     let mut result = ModuleDefinition::default();
     // Which block continuation lines belong to.
     let (mut in_exports, mut in_sections) = (false, false);
+    let mut in_imports = false;
     // The current EXPORTS block's tokens, each with its line.
     let mut exports: Vec<(usize, Token)> = Vec::new();
     for (index, raw_line) in text.lines().enumerate() {
@@ -594,6 +672,13 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
             exports.extend(tokens.into_iter().map(|token| (line_number, token)));
             continue;
         }
+        if in_imports && !statement {
+            result
+                .imports
+                .extend(import_specs(source, line_number, &tokens)?);
+            continue;
+        }
+        in_imports = false;
         let block = std::mem::take(&mut exports);
         result.exports.extend(export_specs(source, &block, gnu)?);
         if is_keyword(&tokens[0], "SECTIONS") || is_keyword(&tokens[0], "SEGMENTS") {
@@ -691,6 +776,12 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
         if is_keyword(&tokens[0], "DESCRIPTION") {
             // lld-link 23 has no DESCRIPTION.
             bail!("{source}:{line_number}: unknown directive `DESCRIPTION`");
+        }
+        if gnu && is_keyword(&tokens[0], "IMPORTS") {
+            (in_exports, in_sections, in_imports) = (false, false, true);
+            let entries = import_specs(source, line_number, &tokens[1..])?;
+            result.imports.extend(entries);
+            continue;
         }
         for directive in ["IMPORTS", "CODE", "DATA", "STUB", "EXETYPE"] {
             if is_keyword(&tokens[0], directive) {

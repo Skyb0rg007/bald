@@ -212,6 +212,54 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     }))
 }
 
+/// The import libraries GNU ld makes of a `.def` file's `IMPORTS`
+/// (`pe_process_import_defs`): per DLL, in order of first mention, the
+/// DLL's name and an archive whose members import each entry by name or
+/// ordinal under its internal name (i386's with the leading `_`, but for a
+/// fastcall `@name`).
+pub fn definition_imports(
+    machine: u16,
+    imports: &[bald_pe_definition::DefImport],
+) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut modules: Vec<(String, Vec<ExportSymbol>)> = Vec::new();
+    for import in imports {
+        let symbol = import.symbol().to_owned();
+        let imported = import.its_name.as_deref().or(import.name.as_deref());
+        let renames = (import.ordinal.is_none() && imported != Some(symbol.as_str())).then(|| {
+            Box::new(bald_pe_write_types::ExportRenames {
+                export_as: imported.map(str::to_owned),
+                ..Default::default()
+            })
+        });
+        let export = ExportSymbol {
+            name: symbol,
+            symbol: None,
+            ordinal: import.ordinal.unwrap_or(0),
+            explicit_ordinal: import.ordinal.is_some(),
+            is_data: false,
+            noname: import.ordinal.is_some(),
+            private: false,
+            is_constant: false,
+            forwarder: None,
+            renames,
+        };
+        match modules
+            .iter_mut()
+            .find(|(name, _)| name.eq_ignore_ascii_case(&import.module))
+        {
+            Some((_, exports)) => exports.push(export),
+            None => modules.push((import.module.clone(), vec![export])),
+        }
+    }
+    modules
+        .into_iter()
+        .map(|(name, exports)| {
+            let archive = bald_pe_implib::import_library(machine, &name, &exports)?;
+            Ok((name, archive))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{import_library, is_dll};
