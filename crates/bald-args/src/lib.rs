@@ -15,8 +15,9 @@ use bald_args_common::{CommonArgs, Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{
     Bsymbolic, DiagnosticsArgs, DynamicArgs, ElfArgs, LayoutArgs, LinkingArgs, Magic,
-    OptimizationArgs, OrphanHandling, OutputKind, RawFormat, ScriptArgs, SectionOrder,
+    OptimizationArgs, OrphanHandling, OutputKind, ScriptArgs, SectionOrder,
 };
+use bald_args_elf_formats::RawFormat;
 use bald_args_types::Args;
 
 use bald_args_spelling::canonical_option;

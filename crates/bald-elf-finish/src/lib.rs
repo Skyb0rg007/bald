@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use bald_args_common::IcfArg;
-use bald_args_elf::{LinkArgs, RawFormat};
+use bald_args_elf::LinkArgs;
+use bald_args_elf_formats::RawFormat;
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};

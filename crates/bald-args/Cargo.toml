@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-elf-formats = { path = "../bald-args-elf-formats" }
 bald-args-lto = { path = "../bald-args-lto" }
 bald-args-script = { path = "../bald-args-script" }
 bald-script-sort-section = { path = "../bald-script-sort-section" }

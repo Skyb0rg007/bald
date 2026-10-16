@@ -147,6 +147,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-args-elf-formats",
  "bald-args-lto",
  "bald-args-parse-a",
  "bald-args-parse-b",
@@ -184,6 +185,7 @@ version = "0.1.0"
 dependencies = [
  "bald-aarch64-errata-types",
  "bald-args-common",
+ "bald-args-elf-formats",
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-layout-control",
@@ -191,6 +193,10 @@ dependencies = [
  "bald-symbol-pattern",
  "bald-version-script",
 ]
+
+[[package]]
+name = "bald-args-elf-formats"
+version = "0.1.0"
 
 [[package]]
 name = "bald-args-lto"
@@ -373,6 +379,7 @@ version = "0.1.0"
 dependencies = [
  "bald-args-common",
  "bald-args-elf",
+ "bald-args-elf-formats",
  "bald-args-macho",
  "bald-args-pe",
  "bald-balanced-order-types",
@@ -399,6 +406,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-args-elf-formats",
  "bald-args-state",
  "bald-elf-types",
  "bald-layout-control",
@@ -1040,6 +1048,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-args-elf-formats",
  "bald-arm-cmse",
  "bald-elf-common-policy",
  "bald-elf-diagnostics",
@@ -2491,6 +2500,7 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-args-elf-formats",
  "bald-arithmetic",
  "bald-arm-attributes",
  "bald-arm-exidx",
@@ -3198,6 +3208,7 @@ version = "0.1.0"
 dependencies = [
  "bald-aarch64-errata-types",
  "bald-args-elf",
+ "bald-args-elf-formats",
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-dynamic",

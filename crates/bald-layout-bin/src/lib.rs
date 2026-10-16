@@ -49,7 +49,7 @@ pub struct BinFinishOptions<'a> {
     pub force_common: bool,
     pub sort_common: bald_args_elf::SortCommon,
     pub package_metadata: Option<&'a str>,
-    pub memtag_mode: Option<bald_args_elf::MemtagMode>,
+    pub memtag_mode: Option<bald_args_elf_formats::MemtagMode>,
     pub memtag_heap: bool,
     pub memtag_stack: bool,
     /// `-z ibt`, `-z shstk`, `-z cet-report=` and the ISA-level requests.

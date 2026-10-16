@@ -627,7 +627,7 @@ pub struct OptimizationArgs {
     /// `--android-memtag-mode=<none|sync|async>` and the heap/stack
     /// switches: the `.note.android.memtag` note that tells Android's loader
     /// to run this program with memory tagging.
-    pub memtag_mode: Option<MemtagMode>,
+    pub memtag_mode: Option<bald_args_elf_formats::MemtagMode>,
     pub memtag_heap: bool,
     pub memtag_stack: bool,
     /// `--execute-only`: the text segment is executable and not readable.
@@ -675,7 +675,7 @@ pub struct OptimizationArgs {
     /// `--oformat binary|ihex|srec` (or a script's `OUTPUT_FORMAT`):
     /// write the loadable image itself rather than an ELF around it, laid
     /// out as GNU ld lays out such an image, with no headers to load.
-    pub oformat: Option<RawFormat>,
+    pub oformat: Option<bald_args_elf_formats::RawFormat>,
     /// `--print-memory-usage`: report how much of each MEMORY region the
     /// link spent.
     pub print_memory_usage: bool,
@@ -716,25 +716,6 @@ impl OptimizationArgs {
 pub struct LinkArgs<'view, 'arg> {
     pub common: &'view CommonArgs<'arg>,
     pub elf: &'view ElfArgs,
-}
-
-/// `--android-memtag-mode`: how the kernel should report a tag mismatch.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum MemtagMode {
-    None,
-    Sync,
-    Async,
-}
-
-impl MemtagMode {
-    /// The value the note carries, from Android's `NT_ANDROID_TYPE_MEMTAG`.
-    pub fn bits(self) -> u32 {
-        match self {
-            MemtagMode::None => 0,
-            MemtagMode::Async => 1,
-            MemtagMode::Sync => 2,
-        }
-    }
 }
 
 /// `--sort-common`: the alignment order common symbols are allocated in.
@@ -829,29 +810,6 @@ pub enum FixV4bx {
     None,
     Rewrite,
     Interworking,
-}
-
-/// A loadable image written without the ELF around it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum RawFormat {
-    /// The bytes, laid out by load address (`objcopy -O binary`).
-    Binary,
-    /// Intel HEX records.
-    Ihex,
-    /// Motorola S-records.
-    Srec,
-}
-
-impl RawFormat {
-    /// The BFD target name, as `--oformat` and `OUTPUT_FORMAT` spell it.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "binary" => Self::Binary,
-            "ihex" => Self::Ihex,
-            "srec" => Self::Srec,
-            _ => return None,
-        })
-    }
 }
 
 /// `-z call-nop=`: the byte that pads `call *foo@GOTPCREL(%rip)` rewritten

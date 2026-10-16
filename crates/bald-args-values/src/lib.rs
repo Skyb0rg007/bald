@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use bald_args_diagnostics::Diagnostics;
-use bald_args_elf::{BuildId, DebugCompress, HashStyle, MemtagMode, OrphanHandling, Unresolved};
+use bald_args_elf::{BuildId, DebugCompress, HashStyle, OrphanHandling, Unresolved};
+use bald_args_elf_formats::MemtagMode;
 use bald_args_state::{PrintRequest, ZOptions};
 use bald_elf_types::{
     DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
@@ -875,8 +876,8 @@ fn record_defsym(
     state.defsym_order.push((kind, index));
 }
 
-pub fn check_oformat(name: &str) -> Result<Option<bald_args_elf::RawFormat>> {
-    if let Some(format) = bald_args_elf::RawFormat::from_name(name) {
+pub fn check_oformat(name: &str) -> Result<Option<bald_args_elf_formats::RawFormat>> {
+    if let Some(format) = bald_args_elf_formats::RawFormat::from_name(name) {
         return Ok(Some(format));
     }
     if name.starts_with("elf64") || name.starts_with("elf32") || name == "default" {

@@ -2,9 +2,10 @@ use std::path::PathBuf;
 
 use bald_args_common::{IcfArg, Input, InputKind};
 use bald_args_elf::{
-    Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, MemtagMode,
-    OrphanHandling, SectionOrder, UndefAction, Unresolved, ZFlags,
+    Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, OrphanHandling,
+    SectionOrder, UndefAction, Unresolved, ZFlags,
 };
+use bald_args_elf_formats::MemtagMode;
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
 use bald_call_graph_types::NamedCallGraphEdge;
@@ -463,7 +464,7 @@ pub struct OptimizationState {
     pub balanced_order: bald_balanced_order_types::BalancedOrder,
     pub call_graph_profile_sort: bald_call_graph_types::CallGraphProfileSort,
     pub call_graph_order: Vec<NamedCallGraphEdge>,
-    pub oformat: Option<bald_args_elf::RawFormat>,
+    pub oformat: Option<bald_args_elf_formats::RawFormat>,
     pub print_memory_usage: bool,
     pub check_sections: bool,
     pub emit_relocs: bool,
