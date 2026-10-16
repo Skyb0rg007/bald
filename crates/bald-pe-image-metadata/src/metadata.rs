@@ -374,6 +374,7 @@ pub fn pdb(
         page_size: options.pdb_page_size,
         type_server_dir: options.type_server_dir.as_deref(),
         injected_sources: &options.natvis,
+        named_streams: &options.pdb_streams,
         linker: options
             .pdb_environment
             .as_ref()

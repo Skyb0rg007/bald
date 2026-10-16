@@ -2149,8 +2149,9 @@ library. Incremental patches keep these records as a fresh link writes
 them (see [PE incremental relinking](pe-incremental.md)); a re-placing
 patch that changes the image's section table (`.reloc` grows, shrinks or
 goes) updates the PDB's section headers, section map and `S_SECTION`
-records to match. `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP` and embedded
-`/NATVIS` are supported; as in lld-link, `/PDBSOURCEPATH` roots relative
+records to match. `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP`, embedded
+`/NATVIS` and `/PDBSTREAM:name=file` (a named stream of the file's bytes;
+one that cannot be read is skipped with lld-link's warning) are supported; as in lld-link, `/PDBSOURCEPATH` roots relative
 module, object and source names, in its own path style (POSIX when it
 starts with `/`, Windows otherwise), keeping a `\\server` or `//server`
 network root; LLVM and native DIA read the injected sources. Name

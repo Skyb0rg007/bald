@@ -51,6 +51,8 @@ pub struct BuildOptions<'a> {
     /// Final image directory, used after the recorded and object-relative PDB paths.
     pub type_server_dir: Option<&'a std::path::Path>,
     pub injected_sources: &'a [(String, Vec<u8>)],
+    /// lld-link's `/PDBSTREAM:name=file`: named streams of the files' bytes.
+    pub named_streams: &'a [(String, Vec<u8>)],
     /// lld-link's `* Linker *` module, last, when given.
     pub linker: Option<bald_pdb_linker::Environment<'a>>,
     /// The linker module's contributions (their module is set) and its
@@ -443,7 +445,15 @@ pub fn write_pdb_with_prepared_types_timed(
         bald_pdb_uses::uses::encode(guid, &types, &indexes.module_refs)
     });
     phase("pe-pdb-uses");
-    let named = injected::add(options.injected_sources, &name_ids, &mut streams)?;
+    let mut named = injected::add(options.injected_sources, &name_ids, &mut streams)?;
+    for (name, content) in options.named_streams {
+        anyhow::ensure!(
+            named.iter().all(|(existing, _)| existing != name),
+            "Stream already exists: {name}"
+        );
+        named.push((name.clone(), u32::try_from(streams.len())?));
+        streams.push(content.clone());
+    }
     streams[1] = info_stream(guid, &named)?;
     phase("pe-pdb-streams");
     bald_pdb_msf_write::write::write_msf(

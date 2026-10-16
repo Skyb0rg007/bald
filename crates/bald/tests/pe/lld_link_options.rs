@@ -2597,3 +2597,37 @@ fn duplicate_weak_definitions_follow_lld_allow_duplicate_weak() {
         }
     }
 }
+
+/// lld-link's `/PDBSTREAM:name=file`: the PDB holds a stream of that name
+/// with the file's bytes; a file that cannot be read is skipped with
+/// lld-link's warning.
+#[test]
+fn pdbstream_adds_a_named_stream() {
+    if !tools() || !has("llvm-pdbutil") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("m.c", "int mainCRTStartup(void){ return 0; }\n");
+    fs::write(t.path("s.txt"), b"hello stream\n").unwrap();
+    let pdb = t.path("m.pdb");
+    let output = bald_as_lld_link(t.dir.path())
+        .args(["/nodefaultlib", "/subsystem:console", "/debug"])
+        .arg(format!("/pdb:{}", pdb.display()))
+        .arg(format!("/pdbstream:mystream={}", t.path("s.txt").display()))
+        .arg(format!(
+            "/pdbstream:other={}",
+            t.path("missing.txt").display()
+        ))
+        .arg(format!("/out:{}", t.path("m.exe").display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(stderr(&output).contains("Cannot open input file:"));
+    run(Command::new("llvm-pdbutil")
+        .args(["export", "-stream=mystream"])
+        .arg(format!("-out={}", t.path("out.bin").display()))
+        .arg(&pdb));
+    assert_eq!(fs::read(t.path("out.bin")).unwrap(), b"hello stream\n");
+}

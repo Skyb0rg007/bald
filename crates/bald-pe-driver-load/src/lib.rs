@@ -261,6 +261,10 @@ pub fn load<'link>(
         {
             mmap_input(input_context, path)?;
         }
+        // A `/PDBSTREAM` file that cannot be read is skipped with a warning.
+        for (_, path) in &pe_args.pdb_streams {
+            let _ = mmap_input(input_context, path);
+        }
     }
     let mut datas = load_unique_inputs(&paths, |path| mmap_input(input_context, path))?;
     // SCons emits raw Windows resource streams with an .obj suffix. Route

@@ -367,7 +367,6 @@ pub const UNSUPPORTED: &[&str] = &[
     "thinlto-remote-compiler-prepend-arg",
     "vfsoverlay",
     "print-symbol-order",
-    "pdbstream",
 ];
 
 #[cfg(test)]

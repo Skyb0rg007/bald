@@ -351,6 +351,16 @@ pub fn finish<'link>(
         warn_long_section_names: pe_args.lld_link && !pe_args.debug_dwarf_given,
         short_section_names: pe_args.short_section_names,
         dos_stub: pe_args.stub.as_deref().map(dos_stub).transpose()?,
+        // As lld-link: a file that cannot be read is skipped, with a warning.
+        pdb_streams: (pe_args.pdb_streams.iter())
+            .filter_map(|(name, path)| match std::fs::read(path) {
+                Ok(bytes) => Some((name.clone(), bytes)),
+                Err(_) => {
+                    warnings.push(format!("Cannot open input file: {}", path.display()));
+                    None
+                }
+            })
+            .collect(),
         section_layout: match &pe_args.section_layout {
             Some(path) => section_layout(path, &mut warnings)?,
             None => Vec::new(),

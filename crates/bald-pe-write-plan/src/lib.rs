@@ -297,6 +297,8 @@ pub struct PeOptions {
     /// The PDB's `* Linker *` environment: cwd, program, PDB path, command.
     pub pdb_environment: Option<[String; 4]>,
     pub natvis: Vec<(String, Vec<u8>)>,
+    /// lld-link's `/PDBSTREAM`: (name, contents).
+    pub pdb_streams: Vec<(String, Vec<u8>)>,
     /// Discard unreferenced COMDAT sections after duplicate selection.
     pub gc_sections: bool,
     /// Fold identical code and compatible COMDAT metadata.
@@ -414,6 +416,7 @@ impl Default for PeOptions {
             pdb_environment: None,
             pdb_source_path: None,
             natvis: Vec::new(),
+            pdb_streams: Vec::new(),
             gc_sections: false,
             icf: IcfMode::None,
             image_base: 0x1_4000_0000,

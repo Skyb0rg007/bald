@@ -291,6 +291,11 @@ pub fn handle<'arg>(
         "lto-obj-path" => {
             required()?;
         }
+        "pdbstream" => {
+            let (name, file) = required()?.split_once('=').unwrap_or((required()?, ""));
+            pe.pdb_streams.retain(|(existing, _)| existing != name);
+            pe.pdb_streams.push((name.to_owned(), PathBuf::from(file)));
+        }
         "sectionlayout" => pe.section_layout = Some(PathBuf::from(required()?)),
         "print-search-paths" => {
             no_value()?;
